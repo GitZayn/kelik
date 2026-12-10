@@ -2,7 +2,7 @@
   "bin": {
     "kelik": "dist/cli.js"
   },
-  "description": "Kelik \u2014 a programming language for building lightweight websites. Compiler: Lexer \u2192 Parser \u2192 AST \u2192 Semantic Analysis \u2192 HTML/CSS/JS.",
+  "description": "Kelik \u2014 an agent-safe programming language for building lightweight websites. Closed vocabulary, deterministic output, structured diagnostics with machine-applicable fixes, verifiable proof records. Compiler: Lexer \u2192 Parser \u2192 AST \u2192 Semantic Analysis \u2192 HTML/CSS or canvas.",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0",
@@ -15,7 +15,11 @@
     "kelik",
     "compiler",
     "programming-language",
-    "website"
+    "website",
+    "ai-agents",
+    "static-site",
+    "canvas",
+    "seo"
   ],
   "license": "MIT",
   "main": "dist/index.js",
@@ -24,9 +28,28 @@
     "build": "tsc",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build",
+    "gen-grammar": "npm run build && node dist/cli.js grammar > grammar.json && node scripts/gen-textmate.mjs"
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "1.2.0"
+  "version": "2.0.0",
+  "homepage": "https://kelik-theta.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GitZayn/kelik.git"
+  },
+  "bugs": {
+    "url": "https://github.com/GitZayn/kelik/issues"
+  },
+  "files": [
+    "dist",
+    "grammar.json",
+    "llms.txt",
+    "docs/SPEC.md",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ]
 }

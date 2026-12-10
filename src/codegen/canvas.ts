@@ -1,23 +1,38 @@
 /**
- * Canvas code generation (the PRIMARY target).
+ * Canvas code generation (the opt-in "canvas" target; "html" is the
+ * default since spec 2.0).
  *
- * Output is a minimal HTML shell whose only body element is a
- * <canvas>; the entire page is drawn by generated JavaScript.
- * There are no HTML/CSS content elements and no content styling:
- * the only CSS in the shell is (a) a body/canvas sizing reset and
- * (b) the visually-hidden utility for the text mirror below.
- * Both are shell mechanics, not content presentation.
+ * Output is a minimal HTML shell whose visible body elements are a
+ * <canvas> and a small "Reader view" button; the entire page is
+ * drawn by generated JavaScript. There are no HTML/CSS content
+ * elements and no content styling in canvas mode: the only CSS in
+ * the shell is (a) a body/canvas sizing reset, (b) the
+ * visually-hidden utility for the text mirror below, and (c) the
+ * Reader-view styles that render that same mirror visibly when the
+ * visitor asks for it. All three are shell mechanics, not content
+ * presentation.
  *
  * SEO / accessibility hybrid: alongside the canvas, the shell
  * carries a semantic text mirror (<div class="kelik-mirror">) that
  * contains EXACTLY the same strings, in the same order, as the
  * canvas draws — headings, paragraphs, links, image alt text,
- * form labels, button text. It exists so crawlers and assistive
- * technology can read the page. It adds no keywords and no
- * bot-only text (anti-cloaking): visible canvas content and
- * mirror content are identical by construction, because both are
- * generated from the same scene tree. A <noscript> style un-hides
- * the mirror so the page still reads correctly with JS off.
+ * form labels, button text — structured with native landmarks
+ * (header/nav/main/footer/aside). It exists so crawlers and
+ * assistive technology can read the page, which makes canvas pages
+ * indexable; ranking equivalence with the HTML target is NOT
+ * claimed (see SPEC §7.1.3). It adds no keywords and no bot-only
+ * text (anti-cloaking): visible canvas content and mirror content
+ * are identical by construction, because both are generated from
+ * the same scene tree. The Reader view renders this one mirror
+ * visibly (single source — no divergent copy); a <noscript> style
+ * un-hides it so the page still reads correctly with JS off.
+ *
+ * Keyboard model: interactive scene nodes carry a focus-order
+ * index (`fo`) assigned in document (reading) order; the runtime
+ * sorts hit regions by it, so Tab/Shift-Tab traverse links,
+ * buttons, inputs and videos in reading order with a drawn focus
+ * outline, Enter/Space activate, and Tab past either end moves to
+ * the Reader view button.
  *
  * All strings embedded in the generated JS go through
  * JSON.stringify (with <, >, & and line-separator escaping), so
@@ -144,12 +159,12 @@ export type SceneNode =
       k: "stack" | "nav" | "list" | "header" | "section" | "footer" | "main" | "sidebar";
       c: SceneNode[];
     }
-  | { t: "a"; href: string; x: string; act?: number }
-  | { t: "btn"; x: string; act: string; sub?: number; dark?: number }
+  | { t: "a"; href: string; x: string; act?: number; fo?: number }
+  | { t: "btn"; x: string; act: string; sub?: number; dark?: number; fo?: number }
   | { t: "img"; src: string; alt: string; w: number; h: number }
-  | { t: "in"; name: string; type: string; ph: string; req: number }
+  | { t: "in"; name: string; type: string; ph: string; req: number; fo?: number }
   | { t: "form"; title: string; c: SceneNode[] }
-  | { t: "vid"; src: string }
+  | { t: "vid"; src: string; fo?: number }
   | { t: "quote"; x: string; attr: string }
   | { t: "spacer"; h: number }
   | { t: "plugin"; html: string; ops: SceneNode[]; c: SceneNode[] };
@@ -384,7 +399,12 @@ function buildTheme(ast: ProgramNode): Theme {
 /* Semantic text mirror (identical strings, same order)                */
 /* ------------------------------------------------------------------ */
 
-function mirrorNode(node: SceneNode): string {
+interface MirrorContext {
+  /** Deterministic counter for mirror form-field ids. */
+  field: number;
+}
+
+function mirrorNode(node: SceneNode, ctx: MirrorContext): string {
   switch (node.t) {
     case "h":
       return `<h${node.l}>${escapeHtml(node.x)}</h${node.l}>`;
@@ -408,17 +428,23 @@ function mirrorNode(node: SceneNode): string {
       return `<table>${rows}</table>`;
     }
     case "btn":
-      return `<p>${escapeHtml(node.x)}</p>`;
+      return `<button type="${node.sub ? "submit" : "button"}">${escapeHtml(node.x)}</button>`;
     case "img": {
       let html = `<img src="${escapeAttr(node.src)}" alt="${escapeAttr(node.alt)}"`;
       if (node.w) html += ` width="${node.w}"`;
       if (node.h) html += ` height="${node.h}"`;
       return html + ">";
     }
-    case "in":
-      return `<p>${escapeHtml(node.name)}</p>`;
+    case "in": {
+      ctx.field += 1;
+      const id = `kelik-f-${ctx.field}`;
+      let html = `<label for="${id}">${escapeHtml(node.name)}</label><input id="${id}" type="${escapeAttr(node.type.toLowerCase())}"`;
+      if (node.ph) html += ` placeholder="${escapeAttr(node.ph)}"`;
+      if (node.req) html += " required";
+      return html + ">";
+    }
     case "vid":
-      return "<p>Video</p>";
+      return `<p><a href="${escapeAttr(node.src)}">Video</a></p>`;
     case "quote": {
       const attr = node.attr ? `<p>${escapeHtml(node.attr)}</p>` : "";
       return `<blockquote><p>${escapeHtml(node.x)}</p>${attr}</blockquote>`;
@@ -428,28 +454,63 @@ function mirrorNode(node: SceneNode): string {
     case "plugin":
       // The mirror uses the plugin's own HTML rendering (the same
       // strings its canvas ops draw), plus any child content.
-      return node.html + node.c.map(mirrorNode).join("");
+      return node.html + node.c.map((c) => mirrorNode(c, ctx)).join("");
     case "form": {
       const title = node.title ? `<h2>${escapeHtml(node.title)}</h2>` : "";
-      return title + node.c.map(mirrorNode).join("");
+      return `<form>${title}${node.c.map((c) => mirrorNode(c, ctx)).join("")}</form>`;
     }
     case "box": {
       if (node.k === "list") {
         const items = node.c
-          .map((c) => (c.t === "li" ? mirrorNode(c) : `<li>${mirrorNode(c)}</li>`))
+          .map((c) => (c.t === "li" ? mirrorNode(c, ctx) : `<li>${mirrorNode(c, ctx)}</li>`))
           .join("");
         return `<ul>${items}</ul>`;
       }
-      const inner = node.c.map(mirrorNode).join("");
+      const inner = node.c.map((c) => mirrorNode(c, ctx)).join("");
       if (node.k === "nav") return `<nav>${inner}</nav>`;
       if (node.k === "header") return `<header>${inner}</header>`;
       if (node.k === "section") return `<section>${inner}</section>`;
       if (node.k === "footer") return `<footer>${inner}</footer>`;
       if (node.k === "main") return `<main>${inner}</main>`;
-      if (node.k === "sidebar") return `<aside>${inner}</aside>`;
+      if (node.k === "sidebar") return `<aside aria-label="Sidebar">${inner}</aside>`;
       return inner;
     }
   }
+}
+
+/**
+ * The mirror document: same strings, same order as the canvas, with
+ * native landmarks. Top-level HEADER/FOOTER boxes stay outside the
+ * main landmark; when the page has no top-level MAIN, the remaining
+ * content is wrapped in one so the mirror always exposes header /
+ * main / footer landmarks (spec 2.0 §7.1.5).
+ */
+function buildMirror(scene: SceneNode[]): string {
+  const ctx: MirrorContext = { field: 0 };
+  const pieces = scene.map((node) => ({ node, html: mirrorNode(node, ctx) }));
+  const hasMain = scene.some((n) => n.t === "box" && n.k === "main");
+  if (hasMain) return pieces.map((p) => p.html).join("");
+  let out = "";
+  let mainOpen = false;
+  for (const piece of pieces) {
+    const isLandmarkEdge =
+      piece.node.t === "box" && (piece.node.k === "header" || piece.node.k === "footer");
+    if (isLandmarkEdge) {
+      if (mainOpen) {
+        out += "</main>";
+        mainOpen = false;
+      }
+      out += piece.html;
+    } else {
+      if (!mainOpen) {
+        out += "<main>";
+        mainOpen = true;
+      }
+      out += piece.html;
+    }
+  }
+  if (mainOpen) out += "</main>";
+  return out;
 }
 
 function firstHeading(nodes: SceneNode[]): string | undefined {
@@ -543,6 +604,7 @@ function imgFor(src){if(!imgs[src]){var im=new Image();im.onload=function(){layo
 function vidFor(src){if(!vids[src]){var v=document.createElement('video');v.src=src;v.preload='metadata';vids[src]=v}return vids[src]}
 function layout(){items=[];hits=[];formY=-1;firstInput=-1;FG=null;HDR=0;
 ${feat.sidebar ? RT_LAYOUT_SB : RT_LAYOUT_PLAIN}
+ hits.sort(function(a,b){return (a.n.fo||0)-(b.n.fo||0)});firstInput=-1;for(var fi=0;fi<hits.length;fi++){if(hits[fi].kind==='in'){firstInput=fi;break}}
  var ms=Math.max(0,contentH-H);if(scrollY>ms)scrollY=ms;if(scrollY<0)scrollY=0}
 ${feat.sidebar ? `function laySidebar(n,x,w,y){
  var sy=y+14,sv=FG;FG=T.sbFg;
@@ -623,7 +685,7 @@ ${feat.table ? `  else if(it.k==='trow'){if(it.head){cx.fillStyle=T.btnBg;cx.fil
   else if(it.k==='vid'){var v=vidFor(it.n.src);cx.fillStyle='#000000';cx.fillRect(it.x,it.y,it.w,it.h);if(v.readyState>=2){cx.drawImage(v,it.x,it.y,it.w,it.h)}if(v.paused){cx.fillStyle='#ffffff';cx.beginPath();var px=it.x+it.w/2,py=it.y+it.h/2;cx.moveTo(px-14,py-18);cx.lineTo(px+18,py);cx.lineTo(px-14,py+18);cx.closePath();cx.fill();cx.font=font(T.base-2,0);cx.fillText('Video',it.x+8,it.y+8)}}
   else if(it.k==='in'){var foc=focusIdx>=0&&hits[focusIdx]&&hits[focusIdx].n===it.n;rr(it.x,it.y,it.w,it.h,6);cx.fillStyle='#ffffff';cx.fill();cx.lineWidth=foc?2:1;cx.strokeStyle=it.n.inv?'#d93025':foc?'#1a73e8':'#999999';cx.stroke();cx.font=font(T.base,0);var val=it.n.type==='PASSWORD'?String(it.n.v||'').replace(/./g,'\\u2022'):(it.n.v||'');if(val){cx.fillStyle='#111111';cx.fillText(val,it.x+10,it.y+11)}else if(it.n.ph){cx.fillStyle='#888888';cx.fillText(it.n.ph,it.x+10,it.y+11)}if(foc&&caretOn){cx.fillStyle='#111111';var cw2=cx.measureText(val).width;cx.fillRect(it.x+11+cw2,it.y+10,1,20)}}
  }
- if(focusIdx>=0&&hits[focusIdx]){var fh=hits[focusIdx];cx.lineWidth=2;cx.strokeStyle='#1a73e8';cx.strokeRect(fh.x-3,fh.y-3,fh.w+6,fh.h+6)}}
+ if(focusIdx>=0&&hits[focusIdx]){var fh=hits[focusIdx];cx.lineWidth=2;cx.strokeStyle='#111111';cx.strokeRect(fh.x-6,fh.y-6,fh.w+12,fh.h+12);cx.lineWidth=3;cx.strokeStyle='#ffffff';cx.strokeRect(fh.x-4,fh.y-4,fh.w+8,fh.h+8);cx.lineWidth=2;cx.strokeStyle='#0b57d0';cx.strokeRect(fh.x-2,fh.y-2,fh.w+4,fh.h+4)}}
 function hitAt(px,py){var y=py+scrollY;for(var i=hits.length-1;i>=0;i--){var h=hits[i];if(px>=h.x&&px<=h.x+h.w&&y>=h.y&&y<=h.y+h.h)return i}return -1}
 function scrollToY(y){var ms=Math.max(0,contentH-H);scrollY=Math.max(0,Math.min(y,ms));draw()}
 function ensureVisible(h){if(h.y<scrollY)scrollToY(h.y-10);else if(h.y+h.h>scrollY+H)scrollToY(h.y+h.h-H+10);else draw()}
@@ -641,11 +703,12 @@ cv.addEventListener('wheel',function(e){e.preventDefault();scrollToY(scrollY+e.d
 var touchY=null;cv.addEventListener('touchstart',function(e){touchY=e.touches[0].clientY},{passive:true});
 cv.addEventListener('touchmove',function(e){if(touchY===null)return;var y=e.touches[0].clientY;scrollToY(scrollY+(touchY-y));touchY=y;e.preventDefault()},{passive:false});
 cv.addEventListener('keydown',function(e){
- if(e.key==='Tab'){e.preventDefault();if(!hits.length)return;focusIdx=e.shiftKey?(focusIdx<=0?hits.length-1:focusIdx-1):(focusIdx+1)%hits.length;ensureVisible(hits[focusIdx]);return}
+ if(e.key==='Tab'){e.preventDefault();if(!hits.length)return;if(e.shiftKey){if(focusIdx<=0){focusIdx=-1;draw();document.getElementById('kelik-reader').focus();return}focusIdx-=1}else{if(focusIdx>=hits.length-1){focusIdx=-1;draw();document.getElementById('kelik-reader').focus();return}focusIdx+=1}ensureVisible(hits[focusIdx]);return}
  var h=focusIdx>=0?hits[focusIdx]:null;
  if(e.key==='Enter'){if(h&&h.kind==='in'){var f=findForm({c:S});if(f)submitForm(f)}else if(h){activate(h)}return}
+ if(e.key===' '||e.key==='Spacebar'){e.preventDefault();if(h&&h.kind==='in'){h.n.v=String(h.n.v||'')+' ';h.n.inv=0;draw()}else if(h){activate(h)}else{scrollToY(scrollY+H*0.9)}return}
  if(h&&h.kind==='in'){if(e.key==='Backspace'){h.n.v=String(h.n.v||'').slice(0,-1);h.n.inv=0;e.preventDefault();draw()}else if(e.key.length===1){h.n.v=String(h.n.v||'')+e.key;h.n.inv=0;draw()}return}
- if(e.key==='PageDown'){scrollToY(scrollY+H*0.9)}else if(e.key==='PageUp'){scrollToY(scrollY-H*0.9)}});
+ if(e.key==='PageDown'||e.key==='ArrowDown'){scrollToY(scrollY+H*0.9)}else if(e.key==='PageUp'||e.key==='ArrowUp'){scrollToY(scrollY-H*0.9)}});
 setInterval(function(){caretOn=!caretOn;if(focusIdx>=0&&hits[focusIdx]&&hits[focusIdx].kind==='in')draw()},530);
 window.addEventListener('resize',function(){setup();layout();draw()});
 setup();layout();draw();
@@ -657,13 +720,116 @@ setup();layout();draw();
 /* ------------------------------------------------------------------ */
 
 // Shell-only CSS: canvas sizing reset + the visually-hidden mirror
-// utility. No content is styled by CSS in this target.
+// utility + Reader-view chrome. In canvas mode no content is styled
+// by CSS; the .kelik-reader rules style the mirror only while the
+// visitor has switched to Reader view (spec 2.0 §7.1.5).
+const READER_CSS =
+  "#kelik-reader{position:fixed;top:8px;right:8px;z-index:10;font:14px system-ui,sans-serif;padding:6px 12px;border:1px solid #888;border-radius:6px;background:#fff;color:#111;cursor:pointer}" +
+  "#kelik-reader:focus-visible{outline:3px solid #0b57d0;outline-offset:2px}" +
+  "body.kelik-reader{overflow:auto}body.kelik-reader canvas{display:none}" +
+  "body.kelik-reader .kelik-mirror{position:static;width:auto;height:auto;overflow:visible;clip:auto;clip-path:none;white-space:normal;max-width:760px;margin:0 auto;padding:24px 20px 48px;font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#111;background:#fff}" +
+  "body.kelik-reader .kelik-mirror h1{font-size:2em;line-height:1.2}body.kelik-reader .kelik-mirror h2{font-size:1.5em;line-height:1.25}body.kelik-reader .kelik-mirror h3{font-size:1.17em}" +
+  "body.kelik-reader .kelik-mirror a{color:#0b57d0}body.kelik-reader .kelik-mirror nav a{margin-right:14px}body.kelik-reader .kelik-mirror aside a{display:block;padding:4px 0}body.kelik-reader .kelik-mirror img{max-width:100%;height:auto}" +
+  "body.kelik-reader .kelik-mirror input{display:block;margin:4px 0 14px;padding:8px;font:inherit;width:100%;max-width:420px;box-sizing:border-box}" +
+  "body.kelik-reader .kelik-mirror button{padding:8px 16px;font:inherit;cursor:pointer}" +
+  "body.kelik-reader .kelik-mirror table{border-collapse:collapse}body.kelik-reader .kelik-mirror th,body.kelik-reader .kelik-mirror td{border:1px solid #ccc;padding:6px 10px;text-align:left}" +
+  "body.kelik-reader .kelik-mirror pre{overflow:auto;background:#f4f4f4;padding:12px}";
+
 const SHELL_CSS =
   "html,body{margin:0;padding:0;overflow:hidden}canvas{display:block}" +
-  ".kelik-mirror{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}";
+  ".kelik-mirror{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}" +
+  READER_CSS;
 
 const NOSCRIPT_CSS =
-  "html,body{overflow:auto}.kelik-mirror{position:static;width:auto;height:auto;overflow:visible;clip:auto;clip-path:none;white-space:normal}";
+  "html,body{overflow:auto}#kelik-reader{display:none}.kelik-mirror{position:static;width:auto;height:auto;overflow:visible;clip:auto;clip-path:none;white-space:normal}";
+
+// Reader-view toggle (canvas target only). Swaps the canvas for the
+// same .kelik-mirror node rendered visibly — one content source, so
+// reader text can never diverge from canvas text. #reader in the URL
+// opens in Reader view; #focus=N pre-focuses focus region N (used by
+// screenshots and keyboard testing).
+const READER_JS = `
+var rb=document.getElementById('kelik-reader');
+function setReader(on){document.body.classList.toggle('kelik-reader',on);rb.setAttribute('aria-pressed',on?'true':'false');rb.textContent=on?'Canvas view':'Reader view';if(!on){setup();layout();draw()}}
+rb.addEventListener('click',function(){setReader(!document.body.classList.contains('kelik-reader'))});
+if(location.hash.indexOf('reader')>=0)setReader(true);
+var fm=/focus=([0-9]+)/.exec(location.hash);if(fm&&hits.length){focusIdx=Math.min(parseInt(fm[1],10),hits.length-1);ensureVisible(hits[focusIdx])}
+window.__kelik={focusOrder:function(){return hits.map(function(h){return h.kind})},reader:function(){return document.body.classList.contains('kelik-reader')}};
+`;
+
+const READER_BUTTON = `<button id="kelik-reader" type="button" aria-pressed="false">Reader view</button>`;
+
+/** One keyboard-focusable region, in reading order. */
+export interface FocusEntry {
+  kind: "link" | "button" | "input" | "video";
+  label: string;
+}
+
+/**
+ * The page's keyboard focus order: every interactive scene node
+ * (link, button, input, video) in document (reading) order. The
+ * runtime sorts its hit regions by the `fo` index assigned here, so
+ * Tab traversal follows this sequence regardless of layout quirks
+ * (sidebar columns, header bands).
+ */
+export function focusOrder(scene: readonly SceneNode[]): FocusEntry[] {
+  const entries: FocusEntry[] = [];
+  const walk = (node: SceneNode): void => {
+    switch (node.t) {
+      case "a":
+        entries.push({ kind: "link", label: node.x });
+        return;
+      case "btn":
+        entries.push({ kind: "button", label: node.x });
+        return;
+      case "in":
+        entries.push({ kind: "input", label: node.name });
+        return;
+      case "vid":
+        entries.push({ kind: "video", label: "Video" });
+        return;
+      case "box":
+      case "form":
+        for (const child of node.c) walk(child);
+        return;
+      case "plugin":
+        for (const op of node.ops) walk(op);
+        for (const child of node.c) walk(child);
+        return;
+      default:
+        return;
+    }
+  };
+  for (const node of scene) walk(node);
+  return entries;
+}
+
+/** Assign `fo` (focus-order index) to interactive nodes in reading order. */
+function assignFocusOrder(scene: SceneNode[]): void {
+  let next = 0;
+  const walk = (node: SceneNode): void => {
+    switch (node.t) {
+      case "a":
+      case "btn":
+      case "in":
+      case "vid":
+        node.fo = next;
+        next += 1;
+        return;
+      case "box":
+      case "form":
+        for (const child of node.c) walk(child);
+        return;
+      case "plugin":
+        for (const op of node.ops) walk(op);
+        for (const child of node.c) walk(child);
+        return;
+      default:
+        return;
+    }
+  };
+  for (const node of scene) walk(node);
+}
 
 /** Build the scene tree, appending the proof badge as a footer link. */
 export function buildScene(
@@ -679,6 +845,7 @@ export function buildScene(
       c: [{ t: "a", href: BADGE_URL, x: badgeText }],
     });
   }
+  assignFocusOrder(scene);
   return scene;
 }
 
@@ -840,27 +1007,28 @@ export function assembleCanvas(
       ? `${title}: ${description}`
       : title;
 
-  const mirror = scene.map(mirrorNode).join("");
+  const mirror = buildMirror(scene);
 
   let html = `<!DOCTYPE html><html lang="${lang}"><head>`;
   html += `<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">`;
   html += `<title>${escapeHtml(title)}</title>`;
   if (description) html += `<meta name="description" content="${escapeAttr(description)}">`;
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
-  // Proof record (spec 1.2): mirrored in a meta tag and a comment.
+  // Proof record: mirrored in a meta tag and a comment.
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
   html += `<script type="application/ld+json">${jsonLd}</script>`;
   html += `<style>${SHELL_CSS}</style>`;
   html += `<noscript><style>${NOSCRIPT_CSS}</style></noscript>`;
   html += "</head><body>";
-  html += `<canvas id="z" role="img" aria-label="${escapeAttr(summary)}" aria-describedby="kelik-text" tabindex="0"></canvas>`;
+  html += READER_BUTTON;
+  html += `<canvas id="z" role="application" aria-label="${escapeAttr(summary)}" aria-describedby="kelik-text" tabindex="0"></canvas>`;
   const mirrorDiv = `<div class="kelik-mirror" id="kelik-text">${mirror}</div>`;
   html += mirrorDiv;
   const sceneJson = embedJson(scene);
   const themeJson = embedJson(theme);
   const runtime = buildRuntime(runtimeFeatures(scene, theme));
-  html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}</script>`;
+  html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${READER_JS}</script>`;
   html += "</body></html>";
   return {
     doc: html,
@@ -872,6 +1040,7 @@ export function assembleCanvas(
       scene: byteLen(sceneJson),
       theme: byteLen(themeJson),
       mirror: byteLen(mirrorDiv),
+      reader: byteLen(READER_JS) + byteLen(READER_CSS) + byteLen(READER_BUTTON),
     },
   };
 }

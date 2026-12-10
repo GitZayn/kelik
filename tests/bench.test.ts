@@ -24,7 +24,7 @@ describe("runBench", () => {
       expect(result.requests).toBeGreaterThanOrEqual(1);
       expect(result.errors).toBe(0);
       expect(result.compileMs).toBeGreaterThanOrEqual(0);
-      expect(result.target).toBe("canvas");
+      expect(result.target).toBe("html"); // spec-2.0 default
     }
   });
 
@@ -32,7 +32,7 @@ describe("runBench", () => {
     const [zeeHtml] = runBench([ENTRIES[2]!], { target: "html" });
     // 1 document + 1 referenced image.
     expect(zeeHtml!.requests).toBe(2);
-    const [zeeCanvas] = runBench([ENTRIES[2]!]);
+    const [zeeCanvas] = runBench([ENTRIES[2]!], { target: "canvas" });
     expect(zeeCanvas!.requests).toBeGreaterThanOrEqual(2);
   });
 

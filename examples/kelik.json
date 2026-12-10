@@ -1,1 +1,8 @@
-{"entry":"testimonial.kelik","name":"kelik-examples","outDir":"dist","plugins":["./plugins/testimonial.js"],"target":"canvas"}
+{
+  "entry": "testimonial.kelik",
+  "name": "kelik-examples",
+  "outDir": "dist",
+  "plugins": [
+    "./plugins/testimonial.js"
+  ]
+}

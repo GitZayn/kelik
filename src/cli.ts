@@ -35,9 +35,9 @@ import { verifyDocument } from "./verify.js";
 const VERSION = `kelik ${COMPILER_VERSION}`;
 
 const USAGE = `Usage:
-  kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]
-                                                   Compile one file (default target: canvas)
-  kelik check <input.kelik> [--target canvas|html] [--json]
+  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--json]
+                                                   Compile one file (default target: html)
+  kelik check <input.kelik> [--target html|canvas] [--json]
                                                    Check a file without writing output
   kelik verify <file.html> [--json]              Verify an emitted file against its proof record
   kelik build [dir]                               Build a project (kelik.json, default: current directory)
@@ -48,9 +48,10 @@ const USAGE = `Usage:
   kelik --version                                 Print the version
   kelik --help                                    Print this help
 
-Targets:
-  canvas   Minimal shell + <canvas>; the page is drawn by generated JavaScript (default)
-  html     Lightweight semantic HTML/CSS`;
+Targets (selection: --target flag, then HEAD TARGET, then the default):
+  html     Lightweight semantic HTML/CSS (default since spec 2.0)
+  canvas   Minimal shell + <canvas>; the page is drawn by generated JavaScript,
+           with a semantic mirror and a built-in Reader view`;
 
 type Target = "canvas" | "html";
 
@@ -192,7 +193,7 @@ function readInput(input: string): ReadResult {
 
 function runCompile(
   source: string,
-  target: Target,
+  target: Target | undefined,
   plugins: KelikPlugin[],
   defaultBudget?: number | null,
 ): CompileResult | null {
@@ -242,7 +243,7 @@ function htmlName(input: string): string {
 async function commandCompile(args: string[]): Promise<number> {
   let input: string | null = null;
   let output: string | null = null;
-  let target: Target = "canvas";
+  let target: Target | undefined;
   let json = false;
 
   for (let i = 0; i < args.length; i += 1) {
@@ -304,7 +305,7 @@ async function commandCompile(args: string[]): Promise<number> {
       `${JSON.stringify(
         {
           ok,
-          target,
+          target: result.target,
           bytes: result.stats.bytes,
           gzipBytes: result.stats.gzipBytes,
           requests: result.stats.requests,
@@ -335,7 +336,7 @@ async function commandCompile(args: string[]): Promise<number> {
       ? ""
       : `, budget ${result.stats.budgetLimit} bytes: OK (${result.bytes} used)`;
   process.stdout.write(
-    `Compiled ${input} -> ${destination} (${result.bytes} bytes, ${target} target${budgetNote})\n`,
+    `Compiled ${input} -> ${destination} (${result.bytes} bytes, ${result.target} target${budgetNote})\n`,
   );
   return 0;
 }
@@ -347,7 +348,7 @@ async function commandCompile(args: string[]): Promise<number> {
 async function commandCheck(args: string[]): Promise<number> {
   let input: string | null = null;
   let json = false;
-  let target: Target = "canvas";
+  let target: Target | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--json") json = true;
@@ -429,7 +430,7 @@ async function commandBuild(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, project.target, loaded.plugins, project.budget);
+  const result = runCompile(source, project.target ?? undefined, loaded.plugins, project.budget);
   if (result === null) return 1;
 
   printDiagnosticsHuman(result.diagnostics, source, entryPath);
@@ -438,7 +439,7 @@ async function commandBuild(args: string[]): Promise<number> {
   const destination = path.join(dir, project.outDir, htmlName(project.entry));
   if (!writeOutput(destination, result.html)) return 1;
   process.stdout.write(
-    `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${project.target} target)\n`,
+    `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target)\n`,
   );
   return 0;
 }
@@ -462,7 +463,7 @@ async function commandAst(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, "canvas", loaded.plugins);
+  const result = runCompile(source, undefined, loaded.plugins);
   if (result === null) return 1;
 
   if (result.ast === null) {
@@ -532,6 +533,19 @@ async function commandMigrate(args: string[]): Promise<number> {
     return 1;
   }
 
+  // Whether the page pins its output target itself (spec 2.0 HEAD
+  // TARGET). A 1.x file without one relied on the old canvas default.
+  let hasTarget = false;
+  try {
+    const { ast } = parse(source, createRegistry(loaded.plugins));
+    hasTarget = ast?.page?.head?.props.some((p) => p.name === "TARGET") ?? false;
+  } catch {
+    hasTarget = /^\s*TARGET\s+"/im.test(source);
+  }
+  const defaultChangeNote = hasTarget
+    ? ""
+    : `\nDefault target changed in spec 2.0: this file has no HEAD TARGET, so it now compiles to "html" (spec 1.x defaulted to "canvas"). It still compiles unchanged; add TARGET "canvas" to HEAD to keep the canvas output.\n`;
+
   if (declared === null) {
     process.stdout.write(`Spec version: undeclared (assumes current ${SPEC_VERSION})\n`);
     return 0;
@@ -555,6 +569,15 @@ async function commandMigrate(args: string[]): Promise<number> {
   if (declMajor === curMajor) {
     process.stdout.write(
       `Spec version: ${declared} is newer than compiler ${SPEC_VERSION}; some ${declared} features may be unsupported.\n`,
+    );
+    return 0;
+  }
+  if ((declMajor ?? 0) >= 1 && (declMajor ?? 0) < (curMajor ?? 0)) {
+    // Spec 2.0's breaking change is the default output target only
+    // (§12): 1.x programs still compile, so migration is a report,
+    // not a rewrite.
+    process.stdout.write(
+      `Spec version: ${declared} (compiler implements ${SPEC_VERSION}); compatible — 1.x files still compile under 2.0.${defaultChangeNote}`,
     );
     return 0;
   }

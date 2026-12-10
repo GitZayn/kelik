@@ -892,10 +892,14 @@ export function parse(source: string, registry?: PluginRegistry): ParseResult {
       const [declMajor, declMinor] = declared.version.split(".").map(Number);
       const [curMajor, curMinor] = SPEC_VERSION.split(".").map(Number);
       if (declMajor !== curMajor || (declMinor ?? 0) > (curMinor ?? 0)) {
+        const note =
+          declMajor === 1 && (curMajor ?? 0) > 1
+            ? `; 1.x files still compile, but the default target is now "html" — add TARGET "canvas" to HEAD to keep canvas output (run kelik migrate for details)`
+            : "";
         all.push(
           warning(
             "KL3016",
-            `File targets spec ${declared.version}; compiler implements ${SPEC_VERSION}`,
+            `File targets spec ${declared.version}; compiler implements ${SPEC_VERSION}${note}`,
             declared.span,
           ),
         );

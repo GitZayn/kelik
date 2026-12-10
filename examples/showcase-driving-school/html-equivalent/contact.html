@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact and Book | PassFirst Driving School Leeds</title>
+  <meta name="description" content="Book driving lessons in Leeds with PassFirst. Send the enquiry form or call 07123 456789.">
+  <meta name="author" content="PassFirst Driving School">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <h1>PassFirst Driving School</h1>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-label="Toggle navigation">Menu</button>
+      <nav class="main-nav" aria-label="Main">
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="prices.html">Prices</a></li>
+          <li><a href="passes.html">Recent Passes</a></li>
+          <li><a href="contact.html" class="active" aria-current="page">Contact</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1 class="page-title">Book your first lesson</h1>
+    <p>Tell us a little about yourself and we will reply within one working day with times that suit you. Prefer to talk? Call 07123 456789, Monday to Saturday, 8am to 8pm.</p>
+
+    <form class="enquiry" novalidate>
+      <h2>Lesson enquiry</h2>
+
+      <label for="full-name">Full Name</label>
+      <input id="full-name" name="full-name" type="text" placeholder="Your name" required>
+      <p class="error" data-error-for="full-name"></p>
+
+      <label for="phone">Phone</label>
+      <input id="phone" name="phone" type="tel" placeholder="07123 456789" required>
+      <p class="error" data-error-for="phone"></p>
+
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" placeholder="you@example.co.uk">
+      <p class="error" data-error-for="email"></p>
+
+      <label for="test-date">Test Date</label>
+      <input id="test-date" name="test-date" type="date">
+      <p class="error" data-error-for="test-date"></p>
+
+      <label for="experience">Experience</label>
+      <input id="experience" name="experience" type="text" placeholder="Complete beginner, some lessons, test soon...">
+      <p class="error" data-error-for="experience"></p>
+
+      <button type="submit">Send enquiry</button>
+    </form>
+
+    <section class="card">
+      <h2>Areas covered</h2>
+      <p>We pick up across Leeds, including Headingley, Harehills, Roundhay, Chapel Allerton, Morley, Pudsey and Horsforth. Test routes covered: Harehills and Horsforth test centres.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>PassFirst Driving School, Leeds. Call 07123 456789 or use the contact page to book.</p>
+    <p>Copyright <span id="year">2026</span> PassFirst Driving School.</p>
+  </footer>
+</body>
+</html>

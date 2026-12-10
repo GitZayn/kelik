@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 1.2`. Keywords are
+   them). Start the file with `// kelik: 2.0`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -44,12 +44,13 @@ disagree, the spec wins.
    both valid values) gets no fix — decide it yourself.
 5. **Compile.** `kelik compile page.kelik --json` writes the output
    document and prints `{ ok, target, bytes, gzipBytes, requests,
-   budget, proofBytes, proof, parts, diagnostics }`. Default target
-   is `canvas` (see below); `--target html` selects the HTML/CSS
-   target. A page may cap its own weight with `HEAD BUDGET "20KB"`
+   budget, proofBytes, proof, parts, diagnostics }`. Target
+   selection: `--target` flag, then the page's `HEAD TARGET`, then
+   `html` (the spec-2.0 default; see below). A page may cap its own weight with `HEAD BUDGET "20KB"`
    (decimal units): over budget is KL3022 (the message names the
    largest byte contributors — shrink those), within 10% warns
-   KL3023. `kelik check --target html` measures the html output.
+   KL3023. `kelik check` measures the resolved target;
+   `--target canvas` measures the canvas output.
 6. **Verify the proof.** Every output embeds a proof record (sizes,
    build hash, mirror-equivalence hashes, contrast pairs, budget,
    badge). `kelik verify page.html --json` recomputes every claim
@@ -87,7 +88,7 @@ result = compile(source);
 | `kelik grammar` | `grammar.json`: the machine-readable language definition |
 | `kelik bench [files...] --json` | Per-file compile stats as JSON (incl. budget compliance) |
 | `kelik verify <file.html> --json` | `{ ok, target, bytes, claims, proof }` — every proof claim recomputed from the file |
-| `kelik migrate <file>` | Reports the spec version the file targets (same-major minors are compatible; other majors exit 1) |
+| `kelik migrate <file>` | Reports the spec version the file targets; 1.x files are compatible under 2.0 and get the default-target note (add `TARGET "canvas"` to keep canvas output); unsupported majors exit 1 |
 
 A diagnostic in JSON:
 
@@ -120,7 +121,7 @@ table (with meanings) is `errorCodes` in `grammar.json` and SPEC §8.
 | --- | --- | --- |
 | KL1001–1003 | lexer | unterminated string, unexpected character, bad escape |
 | KL2001–2007 | parser | expected token, unclosed block, unexpected END, missing string, END name mismatch, content outside PAGE, duplicate PAGE |
-| KL3001–3023 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023) |
+| KL3001–3024 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024) |
 | KL4001–4002 | project | unreadable/invalid `kelik.json`, invalid project field |
 
 ## Applying fixes
@@ -148,6 +149,8 @@ Fixes the compiler currently generates:
 | KL3003 `javascript:` URL | Replace the URL with `"#"` |
 | KL3004 invalid ACTION | Replace with the closest valid action when within edit distance 3 |
 | KL3008 invalid INPUT TYPE | Replace with the closest valid type when within edit distance 3 |
+| KL3021 invalid BUDGET | Replace with `BUDGET "20KB"` |
+| KL3024 invalid TARGET | Replace with the closest of `"html"`/`"canvas"` (default `"html"`) |
 
 After applying a fix, always recompile: positions in later
 diagnostics refer to the pre-fix source.
@@ -197,15 +200,27 @@ plugins from sources you trust.
 
 ## Targets and determinism
 
-- **`canvas` (default).** A minimal HTML shell hosting a `<canvas>`;
-  all layout and text are drawn by generated JavaScript — no
-  HTML/CSS content elements. A visually-hidden semantic mirror
-  (title/meta/JSON-LD plus text identical to the canvas content)
-  keeps the page indexable and accessible, with a `<noscript>`
-  fallback. The mirror always matches the visible content exactly.
-- **`html`.** Lightweight semantic HTML/CSS: only-needed CSS rules,
-  system fonts, lazy images, and JavaScript only when a button
-  carries an action.
+- **`html` (default since 2.0).** Lightweight semantic HTML/CSS:
+  only-needed CSS rules, system fonts, lazy images, and JavaScript
+  only when a button carries an action. Full DOM, zero hidden-text
+  risk — the recommended target for SEO-critical pages.
+- **`canvas` (opt-in: `HEAD TARGET "canvas"` or `--target canvas`).**
+  A minimal HTML shell hosting a `<canvas>`; all layout and text are
+  drawn by generated JavaScript — no HTML/CSS content elements. A
+  visually-hidden semantic mirror (title/meta/JSON-LD plus text
+  identical to the canvas content, with native landmarks and real
+  form controls) keeps the page indexable, a built-in Reader view
+  renders that same mirror visibly, keyboard focus follows reading
+  order with a drawn outline, and a `<noscript>` fallback un-hides
+  the mirror. The mirror always matches the visible content exactly
+  (proof-checked). Indexable is the claim; ranking equivalence with
+  HTML is not claimed and is under measurement (examples/seo-test).
+
+Target selection order: `--target` flag / `kelik.json` `"target"` >
+`HEAD TARGET` > `html`. An invalid `TARGET` is KL3024 with a fix.
+1.x files without `TARGET` still compile — to html now; add
+`TARGET "canvas"` to keep their 1.x rendering (`kelik migrate`
+reports this).
 
 Compiling the same source with the same options produces
 byte-identical output — no timestamps, no randomness, no
@@ -231,11 +246,12 @@ badge; absent, it costs zero bytes.
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"1.2"`) and `ast.declaredVersion` (what
+the compiler implements, `"2.0"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
-of the same major are compatible — minors are additive).
-`kelik migrate <file>` reports the declared version; in 1.2 it is
-a no-op check that defines the upgrade path.
+of the same major are compatible — minors are additive; a 1.x file
+under 2.0 gets the default-target note in its warning).
+`kelik migrate <file>` reports the declared version and, for 1.x
+files, the 2.0 default-target change.
 
 ## Working on the compiler
 
@@ -257,14 +273,15 @@ a no-op check that defines the upgrade path.
 
 ## Language card
 
-Kelik 1.2 — line-oriented; one command per line; blocks close with
+Kelik 2.0 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 1.2`. Exactly one `PAGE` per file.
+with `// kelik: 2.0`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
-`HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE) · `STYLE`
+`HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
+TARGET `"html"`|`"canvas"` — default html) · `STYLE`
 (global style props + element rules: element keyword line opens a
 rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
 raw lines, never executed).
@@ -320,7 +337,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 1.2
+// kelik: 2.0
 PAGE "Home"
 HEAD
     TITLE "Home"
@@ -336,12 +353,13 @@ END PAGE
 ```
 
 **Agent commands:** `kelik grammar` (language definition) ·
-`kelik check <file> --json` (diagnostics; `--target html` measures
-the html output for budgets) · `kelik compile <file> --json`
+`kelik check <file> --json` (diagnostics; budgets measured against
+the resolved target) · `kelik compile <file> --json`
 (build + stats + proof + parts) · `kelik verify <file.html>
 --json` (recompute proof claims) · `kelik ast <file>` ·
 `kelik bench --json`. Diagnostics carry stable `KL####` codes;
 apply a diagnostic's `fix.edits` in reverse order, then recompile.
-Targets: `canvas` (default) and `html`. Full spec: docs/SPEC.md.
+Targets: `html` (default) and `canvas` — selection: `--target` >
+`HEAD TARGET` > `html`. Full spec: docs/SPEC.md.
 
 <!-- LANGUAGE CARD END -->

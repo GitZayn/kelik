@@ -2,14 +2,15 @@
  * Code generation entry point: AST -> one self-contained document.
  *
  * Targets:
- *  - "canvas" (default): minimal shell + <canvas> + generated JS
- *    that draws the whole page, plus a semantic text mirror for
- *    search engines and assistive tech. No HTML/CSS content
+ *  - "html" (default since spec 2.0): lightweight semantic HTML/CSS,
+ *    only-needed rules, zero JavaScript unless a button carries an
+ *    action.
+ *  - "canvas": minimal shell + <canvas> + generated JS that draws the
+ *    whole page, plus a semantic text mirror for search engines and
+ *    assistive tech and a built-in Reader view. No HTML/CSS content
  *    elements are used for layout or styling.
- *  - "html": lightweight semantic HTML/CSS, only-needed rules,
- *    zero JavaScript unless a button carries an action.
  *
- * Both targets embed the spec-1.2 proof record (src/proof.ts) and
+ * Both targets embed the proof record (src/proof.ts) and
  * report named byte contributors (`parts`) so budget failures can
  * name the largest costs. `budgetBytes` is the effective budget
  * (page BUDGET, or the project default); undefined reads the
@@ -40,7 +41,7 @@ export interface CodegenResult {
 
 export function generate(
   ast: ProgramNode,
-  target: Target = "canvas",
+  target: Target = "html",
   registry?: PluginRegistry,
   budgetBytes?: number | null,
 ): CodegenResult {

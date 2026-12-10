@@ -9,13 +9,14 @@
  *   generate(ast)    — code generation
  */
 
-export { compile, type CompileResult, type CompileOptions, type CompileStats, type Target } from "./compiler.js";
+export { compile, pageTarget, resolveTarget, type CompileResult, type CompileOptions, type CompileStats, type Target } from "./compiler.js";
 export { parse, type ParseResult } from "./parser.js";
 export { tokenize, type LexResult } from "./lexer.js";
 export { analyze } from "./semantic.js";
 export { generate, type CodegenResult } from "./codegen/index.js";
 export { print } from "./printer.js";
-export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, type GrammarJson } from "./grammar.js";
+export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEFAULT_TARGET, type GrammarJson } from "./grammar.js";
+export { buildScene, focusOrder, type FocusEntry, type SceneNode } from "./codegen/canvas.js";
 export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
 export {
   parseBudget,
@@ -60,4 +61,4 @@ export type {
 } from "./ast.js";
 export type { Token, TokenKind } from "./tokens.js";
 
-export const VERSION = "1.2.0";
+export const VERSION = "2.0.0";

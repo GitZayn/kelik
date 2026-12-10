@@ -172,9 +172,11 @@ describe("codegen dispatch: generate() and compile() targets", () => {
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 
-  it("generate(ast) defaults to the canvas target", () => {
+  it("generate(ast) defaults to the html target (spec 2.0)", () => {
     const { ast } = parse(readExample("plain.kelik"));
-    expect(generate(ast!).html).toContain("<canvas");
+    expect(generate(ast!).html).not.toContain("<canvas");
+    expect(generate(ast!).html).toContain("<h1>Hello</h1>");
+    expect(generate(ast!, "canvas").html).toContain("<canvas");
   });
 
   it("generateJs emits runtime code when the page has actions", () => {
@@ -201,7 +203,7 @@ describe("codegen dispatch: generate() and compile() targets", () => {
     // The AST is returned for tooling, stamped with the spec version.
     expect(result.ast).not.toBeNull();
     expect(result.ast?.kind).toBe("Program");
-    expect(result.ast?.specVersion).toBe("1.2");
+    expect(result.ast?.specVersion).toBe("2.0");
     // Stats: byte size, gzip size and request count.
     expect(result.stats.bytes).toBe(result.bytes);
     expect(result.stats.gzipBytes).toBeGreaterThan(0);

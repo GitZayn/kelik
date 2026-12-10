@@ -1,16 +1,43 @@
 # Kelik
 
-**Kelik is a small programming language for building websites.** You write a
-page in plain, readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and
-the Kelik compiler turns it into a single self-contained file that runs in
-any browser. No frameworks, no build chains, no dependency trees: one
-`.kelik` file in, one `.html` file out.
+**Kelik is a small programming language for building websites, designed so
+that AI agents (and people) cannot produce broken or unsafe pages with
+it.** You write a page in plain, readable blocks — `PAGE`, `HEAD`, `BODY`,
+`H1`, `BUTTON` — and the Kelik compiler turns it into a single
+self-contained file that runs in any browser.
 
-Kelik was created by Zain (Zee Developers) with one rule above all others:
-**the output must be lighter than hand-written HTML/CSS, so sites load
-fast.** Everything in the compiler — the grammar, the code generators, the
-test budgets — serves that rule and the people (and AI agents) writing
-Kelik.
+Why that matters, in order:
+
+1. **Safe by construction.** Kelik has a *closed vocabulary*: the complete
+   set of commands, properties, actions and input types is fixed and
+   published in `grammar.json`. Author text is always a quoted string the
+   compiler escapes for its context, URLs pass an allowlist (`http:`,
+   `https:`, `mailto:`, `tel:`, relative — `javascript:` is a compile
+   error), and there is no arbitrary JavaScript in Kelik source. An agent
+   writing Kelik **cannot emit broken markup, unclosed tags, or script
+   injection** — those are unrepresentable, not merely discouraged.
+2. **Deterministic output.** Same source + same options → byte-identical
+   file, every run, proof record included. Diffs and caches are
+   trustworthy.
+3. **Structured errors with machine-applicable fixes.** Every problem is a
+   diagnostic with a stable code (`KL3002`, …), an exact source span, and
+   for many errors a `fix` of concrete text edits an agent applies and
+   re-checks. Agent output either compiles or fails fixably — never
+   silently half-works.
+4. **Verifiable output.** Every compiled page embeds a proof record
+   (sizes, build hash, visible/mirror text hashes, request count,
+   accessibility checks, budget compliance). Anyone can run
+   `kelik verify page.html` and recompute every claim from the file
+   itself. A page can also carry a weight contract (`BUDGET "20KB"`) the
+   compiler enforces at build time.
+5. **Lightweight.** Output is a single file with only-needed CSS, system
+   fonts, and zero JavaScript unless a button carries an action. A plain
+   page is **1,409 bytes** including its proof record (measured below).
+   Lightweight is a real benefit, but it is the supporting claim — the
+   four points above are the reason Kelik exists.
+
+Kelik was created by Zain (Zee Developers). The language is specified in
+[`docs/SPEC.md`](docs/SPEC.md) (spec 2.0); the compiler is version 2.0.0.
 
 ## Quick start
 
@@ -18,116 +45,169 @@ Kelik.
 npm install
 npm run build
 node dist/cli.js compile examples/zee-developers.kelik
-# -> zee-developers.html  (canvas target, the default)
+# -> zee-developers.html  (html target, the default since spec 2.0)
 ```
 
-For classic HTML/CSS output instead:
+Pin a page to the canvas target in its `HEAD`, or per compile:
+
+```kelik
+HEAD
+    TITLE "My Page"
+    TARGET "canvas"
+END HEAD
+```
 
 ```sh
-node dist/cli.js compile examples/zee-developers.kelik --target html
+node dist/cli.js compile examples/zee-developers.kelik --target canvas
+node dist/cli.js check examples/contact.kelik          # diagnostics, no output written
+node dist/cli.js verify zee-developers.html            # recompute the proof record
+node dist/cli.js build                                 # build a kelik.json project
 ```
 
-Check a file without writing output, or build a whole project:
+Target selection order: `--target` flag (or `kelik.json` `"target"`)
+→ the page's `HEAD TARGET` → **`html`**. An invalid `TARGET` value is
+error KL3024 with a fix.
 
-```sh
-node dist/cli.js check examples/contact.kelik
-node dist/cli.js build            # reads kelik.json in the current directory
-```
-
-Give a page a weight budget and a proof badge (v1.2), then verify the
-result — see [`examples/budget.kelik`](examples/budget.kelik):
-
-```sh
-node dist/cli.js compile examples/budget.kelik   # fails if output exceeds BUDGET "20KB"
-node dist/cli.js verify budget.html              # recomputes every proof claim from the file
-```
+**Migrating from 1.x:** spec 2.0's breaking change is only the default
+target. 1.x files still compile; a file without `TARGET` now produces
+HTML where 1.x produced canvas. Add `TARGET "canvas"` to keep the
+canvas output. `kelik migrate <file>` reports this per file, and
+compiling a 1.x file warns KL3016 with the same note.
 
 ## Two output targets
 
-### Canvas target (default) — a hybrid document
+### HTML target (default)
 
-`kelik compile page.kelik` produces a **hybrid document**:
+Semantic HTML + inline CSS, with a tiny action runtime only when the
+page uses actions. Native text selection, native form controls, full
+assistive-technology support, the smallest bytes. **This is the
+recommended target for SEO-critical pages** — it is a full DOM with
+zero hidden-text risk.
 
-- A minimal HTML shell whose only visible element is a `<canvas>`. All
-  layout, text and interaction are drawn by generated JavaScript — headings,
-  paragraphs, buttons, links, images, forms — with hit-testing, pointer
-  cursors, scrolling, and full keyboard support (Tab to move between
-  interactive regions, Enter to activate, a visible focus ring).
-- A **visually-hidden semantic mirror layer** (`.kelik-mirror`) containing the
-  *identical* content as real HTML — headings, paragraphs, links, image alt
-  text — hidden with the CSS clip technique (never `display:none`).
-- `<title>` and meta description from the `HEAD` block, plus JSON-LD
-  `WebPage` structured data.
-- Accessibility wiring: the canvas carries `role="img"`, an `aria-label`,
-  `aria-describedby` pointing at the mirror, and `tabindex="0"`.
-- A `<noscript>` fallback that un-hides the mirror, so the page still reads
-  correctly with JavaScript disabled.
+### Canvas target (`TARGET "canvas"` or `--target canvas`)
 
-**SEO, honestly:** Google indexes the mirror text, the meta tags and the
-JSON-LD — the same content a visitor sees drawn on the canvas. The canvas
-*pixels* themselves are not indexed, and ranking still depends on content
-quality and backlinks exactly like any other site; Kelik gives Google
-clean, structured, identical content to index, not a ranking shortcut. The
-mirror is an accessibility pattern (the text equivalent of the canvas,
-like alt text for an image), **not cloaking**: the compiler guarantees —
-and the test suite verifies — that every string in the mirror comes from
-the source program and matches what the canvas draws.
+A hybrid document: a minimal shell whose visible layer is a `<canvas>`
+drawn entirely by generated JavaScript (layout, text, hit-testing,
+scrolling, forms), plus:
 
-Trade-offs of the canvas target, stated plainly:
+- a **visually-hidden semantic mirror** (`.kelik-mirror`) containing the
+  *identical* content as real HTML with native landmarks
+  (`header`/`nav`/`main`/`footer`), headings, links, image alt text and
+  real labelled form controls — hidden with the CSS clip technique,
+  never `display:none`;
+- a built-in **Reader view** button that swaps the canvas for that same
+  mirror rendered visibly (text selection, find-in-page, screen-reader
+  parity), and back — one content source, so the two views can never
+  diverge;
+- full **keyboard support**: Tab/Shift-Tab traverse links, buttons,
+  inputs and videos in reading order with a drawn focus outline,
+  Enter/Space activate, and Tab past either end reaches the Reader
+  view button;
+- `<title>`/meta/JSON-LD from `HEAD`, and a `<noscript>` fallback that
+  un-hides the mirror.
 
-- **Larger output.** The drawing/hit-testing/keyboard runtime is a fixed
-  cost of roughly 11 KB (see measured sizes below). A canvas page is
-  bigger than its HTML-target equivalent.
-- **No text selection** of the drawn content, and find-in-page works on
-  the mirror text rather than the pixels.
-- **Accessibility is good but not native.** Screen readers get the mirror
-  and the canvas labelling; keyboard users get real focus handling. It is
-  still not the same as native HTML controls.
-- The mirror itself costs a few hundred bytes (measured below).
+Canvas costs more bytes (fixed runtime, measured below) and drawn text
+is selectable only in Reader view. Choose it when you want identical,
+compiler-controlled rendering everywhere; choose HTML for native
+behaviour and the smallest, safest-for-SEO output.
 
-### HTML target (`--target html`)
+## SEO: what we know and what we are measuring
 
-Classic semantic HTML + CSS, with a tiny action runtime only when the page
-uses actions. Choose it when you need native text selection, native form
-controls, the smallest possible bytes, or maximum compatibility with
-assistive technology. It is also the target with the strict lightweight
-budgets enforced by tests.
+- **HTML target:** ordinary semantic HTML. Nothing hidden, nothing
+  unusual for a crawler to process. Use it when search matters most.
+- **Canvas target:** the mirror makes the page **indexable** — a crawler
+  can read the same headings, paragraphs, links and alt text a visitor
+  sees drawn, because the mirror text is identical to the visible
+  content by construction. That is an accessibility pattern (the text
+  equivalent of the canvas, like `alt` text for an image), not
+  cloaking, and the equivalence is machine-verifiable: the proof record
+  hashes both texts and `kelik verify` recomputes them. The proof
+  guarantees the mirror matches the canvas — it is **not** a guarantee
+  from Google about indexing or ranking.
+- **What we do not claim:** ranking equivalence between canvas and HTML
+  output. Indexable is not the same as ranking the same; ranking
+  depends on relevance, links, authority and many other factors.
+  Whether search engines extract canvas-mirror content as completely
+  as HTML content is an empirical question, and Kelik ships the
+  measuring instrument instead of an assertion:
+  [`examples/seo-test/`](examples/seo-test/README.md) contains two
+  identical-content pages (one per target) and a Search Console
+  comparison protocol (URL Inspection rendered HTML, heading
+  extraction, exact-phrase indexing, 7/28-day repeats, success
+  criteria).
 
-## Architecture
+## What Kelik is not
 
-```
-  page.kelik
-      │
-      ▼
-  ┌─────────┐   tokens    ┌─────────┐   AST    ┌──────────┐
-  │  Lexer  │ ──────────▶ │ Parser  │ ───────▶ │ Semantic │
-  └─────────┘             └─────────┘          └────┬─────┘
-                                                    │ diagnostics
-                                                    ▼
-  ┌────────────────┐  HTML   ┌──────────────────────────────┐
-  │  HTML target   │ ◀────── │           CodeGen            │
-  │  (html/css/js) │         │  canvas (default) │  html    │
-  └────────────────┘         └──────────────┬───────────────┘
-  ┌────────────────┐                        │
-  │ Canvas target  │ ◀──────────────────────┘
-  │ (hybrid shell) │        one self-contained .html file
-  └────────────────┘
-```
+- **Not a general HTML replacement.** The vocabulary is closed by
+  design: no arbitrary HTML, CSS or JavaScript, no custom elements, no
+  escape hatch. If a page needs a widget Kelik cannot express, Kelik
+  is the wrong tool for that page (plugins can add commands, within
+  the same safety model).
+- **Not a multi-page framework.** Each `.kelik` file is one page.
+  Shared headers/footers are repeated per file (2.0 has no
+  includes/templates — see the honest limits in
+  [`docs/SHOWCASE.md`](docs/SHOWCASE.md)).
+- **Not a backend.** Forms validate and acknowledge in the browser;
+  sending enquiries anywhere real needs a form endpoint, as with any
+  static site.
+- **Canvas is not native HTML.** Even with landmarks, Reader view and
+  keyboard support, canvas text selection exists only in Reader view,
+  mobile virtual keyboards/IME have no native field to attach to, and
+  form fields lack native autofill. The HTML target has none of these
+  limits.
 
-Every phase reports problems as structured diagnostics (stable codes like
-`KL3003`, severity, source span, and — for many errors — a machine-appliable
-fix) instead of throwing. The pipeline is deterministic: compiling the same
-source twice produces byte-identical output.
+## Measured output sizes
+
+Compiler `stats.bytes`, Kelik 2.0.0, bundled examples. Every size
+includes the embedded proof record (~1.1 KB) and, on canvas, the
+Reader view (2,332 B) and mirror.
+
+| Example | HTML target | gzip | Canvas target | gzip |
+| --- | ---: | ---: | ---: | ---: |
+| `plain.kelik` | 1,409 B | 590 B | 16,675 B | 6,008 B |
+| `contact.kelik` | 2,763 B | 1,252 B | 17,336 B | 6,218 B |
+| `zee-developers.kelik` | 3,103 B | 1,402 B | 18,158 B | 6,477 B |
+| `budget.kelik` (budget 20,000) | 2,389 B | 1,046 B | 18,051 B | 6,476 B |
+| `tutorial.kelik` (TARGET canvas) | — | — | 27,576 B | 9,301 B |
+
+How to read this honestly:
+
+- The **HTML target** is small because the compiler emits only what
+  the page uses: CSS rules only for elements present, **zero
+  JavaScript** when the page has no actions, system fonts, minified
+  output, lazy images. The test suite enforces budgets including the
+  proof record (plain page < 1,500 B; the Zee Developers page
+  < 3,400 B), and authors can enforce their own with `BUDGET`.
+- The **canvas target** pays a fixed cost: runtime 11,682 B on the
+  plain page (layout, drawing, hit-testing, keyboard, forms) +
+  Reader view 2,332 B + scene/theme/mirror/proof. Content growth on
+  top is small (plain → full marketing page ≈ +1.5 KB). Before 2.0
+  the plain canvas page was 13,599 B; the +3,076 B is the Reader
+  view, landmark mirror with real form controls, and reading-order
+  focus handling — measured, and reported per compile in `parts`
+  (`runtime`, `reader`, `mirror`, `proof`, …).
+- Both targets are single self-contained files (images the page
+  references are the only extra requests). `stats` reports `bytes`,
+  `gzipBytes` and `requests` so page weight is never a guess.
+
+A fuller comparison — a four-page driving-school site in Kelik vs the
+same site hand-written in HTML/CSS/JS, with line counts, per-page
+weights, first-visit vs repeat-visit costs, and the errors the
+compiler caught during authoring — is in
+[`docs/SHOWCASE.md`](docs/SHOWCASE.md).
 
 ## Language tour
 
 ```kelik
+// kelik: 2.0
 PAGE "Hello"
 
 HEAD
     TITLE "Hello Page"
     DESCRIPTION "My first Kelik page"
     LANGUAGE "English"
+    BUDGET "20KB"
+    BADGE TRUE
 END HEAD
 
 STYLE
@@ -166,308 +246,157 @@ END BODY
 END PAGE
 ```
 
-The essentials:
+- **Blocks** open with a keyword and close with `END` (named closers
+  like `END BODY` preferred). Mismatched ends are KL2005.
+- **HEAD props:** `TITLE`, `DESCRIPTION`, `LANGUAGE`, `AUTHOR`,
+  `BUDGET`, `BADGE`, `TARGET` (`"html"` | `"canvas"`).
+- **Leaf commands** take one string: `H1`, `H2`, `H3`, `P`, `TEXT`,
+  `ITEM`, `CODE` (monospace box), `CELL` (table cell).
+- **Containers:** `HEADER`, `NAV`, `MAIN`, `SECTION`, `FOOTER`, `DIV`,
+  `LIST`, `TABLE` (with `ROW`/`CELL`), `SIDEBAR` (tutorial chapter
+  nav), `FORM` (optional title string).
+- **Property blocks:** `IMAGE`, `LINK`, `BUTTON`, `INPUT`, `VIDEO`
+  take `KEY "value"` / `KEY TRUE` lines; `BUTTON "text"` is inline
+  shorthand.
+- **Actions** are closed (`OPEN_CONTACT`, `SUBMIT_FORM`); anything
+  else is KL3004. No arbitrary JavaScript exists in Kelik source.
+- **Strings** support `\"`, `\\`, `\n`; `//` starts a comment;
+  keywords are case-insensitive (write UPPERCASE).
 
-- **Blocks** open with a keyword and close with `END` (or `END HEAD`,
-  `END BODY`, `END PAGE`). Mismatched ends are compile errors (KL2005).
-- **Leaf commands** take one string: `H1 "…"`, `H2`, `H3`, `P`, `TEXT`,
-  `ITEM`, and (v1.1) `CODE` for monospace code boxes (`\n` separates
-  lines) and `CELL` for table cells. A leaf without its string is KL2004.
-- **Containers** group children: `HEADER`, `NAV`, `MAIN`, `SECTION`,
-  `FOOTER`, `DIV`, `LIST`, `TABLE`, `FORM`, and (v1.1) `SIDEBAR` —
-  chapter navigation (`H3` headings + `LINK`s, `ACTIVE TRUE` marks the
-  current chapter) that becomes a left column on wide screens and a link
-  row on narrow ones — plus `ROW` for table rows (first `ROW` = header).
-- **Tutorial layout (v1.1).** A `HEADER` with a style `BACKGROUND` is a
-  full-width band (logo + right-aligned nav); a `SECTION` with a
-  `BACKGROUND` is a note/example box; `BUTTON` accepts
-  `VARIANT "dark"`. Together with `SIDEBAR`, `CODE` and `TABLE` these
-  build W3Schools-style tutorial pages — see
-  [`examples/tutorial.kelik`](examples/tutorial.kelik).
-- **Property blocks** — `IMAGE`, `LINK`, `BUTTON`, `INPUT`, `VIDEO` — take
-  `KEY "value"` / `KEY TRUE` lines. `BUTTON "text"` is the inline shorthand.
-- **Budget contract (v1.2).** `HEAD BUDGET "20KB"` caps the emitted size
-  per target — compilation fails (KL3022) over budget, warns (KL3023)
-  within 10%. `BADGE TRUE` adds a small "Built with Kelik · {size} ·
-  verified" footer badge. Every output embeds a verifiable proof record
-  (below).
-- **Strings** support `\"`, `\\` and `\n` escapes. `//` starts a comment.
-- **Actions** are a closed, safe vocabulary (`OPEN_CONTACT`,
-  `SUBMIT_FORM`, …) — anything else is KL3004. There is no arbitrary
-  JavaScript in Kelik source.
+Full language: [`docs/SPEC.md`](docs/SPEC.md). Examples:
+[`examples/`](examples/README.md).
 
-See [`examples/`](examples/README.md) for four complete programs and
-`docs/SPEC.md` for the full language specification.
+## Page-weight budgets and proof records
+
+`HEAD BUDGET "20KB"` (decimal units; `KiB`/`MiB` binary) makes page
+weight a contract: over budget fails compilation with KL3022 naming
+the size, overage and largest contributors; within 10% warns KL3023;
+a malformed budget is KL3021 with a fix. A `kelik.json` `"budget"`
+sets the project default; a page `BUDGET` overrides it. Budgets are
+checked per target against the whole emitted document.
+
+Every output embeds a **proof record** (same compact JSON in an HTML
+comment and `<meta name="kelik-proof">`): byte/gzip sizes, a
+deterministic build hash, SHA-256 of visible text and mirror text
+(equal on every valid page — the anti-cloaking rule, machine-checked
+by third parties with `kelik verify`, and explicitly not a Google
+guarantee), external-request count, accessibility checks (ALT
+coverage, heading order, WCAG contrast pairs), budget and badge
+claims. `kelik verify` recomputes all of it from the file; flipping
+any content byte fails. `BADGE TRUE` renders a small verified footer
+badge ("Built with Kelik · {size} · verified"); absent, it costs zero
+bytes.
 
 ## CLI reference
 
 ```
-kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]
-kelik check   <input.kelik> [--target canvas|html] [--json]
+kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--json]
+kelik check   <input.kelik> [--target html|canvas] [--json]
 kelik verify  <file.html> [--json]
 kelik build   [dir]
 kelik ast     <input.kelik>
 kelik grammar
 kelik migrate <input.kelik>
-kelik bench   [input.kelik]
-kelik --version
-kelik --help
+kelik bench   [files...] [--json]
+kelik --version | --help
 ```
 
 Exit codes: `0` success (warnings allowed), `1` compile/read errors,
-`2` usage errors (unknown command, flag, or `--target` value).
+`2` usage errors. `--json` modes exist so agents and editors never
+parse human output. `check` codegens internally, so budget
+diagnostics measure the real output for the resolved target.
 
-- `compile` — compile one file. Canvas target by default; `--target html`
-  for HTML/CSS output. `--json` prints a machine-readable result (output
-  path, diagnostics, stats) instead of the human summary.
-- `check` — lex, parse and semantically check without writing output.
-  It codegens internally, so budget diagnostics (KL3022 over budget,
-  KL3023 within 10%) are measured against the real output for
-  `--target` (default canvas). `--json` prints diagnostics as a JSON
-  array with stable codes, severities, positions and fixes — the form
-  AI agents and editors should consume.
-- `verify` — recompute an emitted file's proof record from the file
-  itself (sizes, build hash, mirror equivalence, contrast, budget,
-  badge) and print PASS/FAIL per claim. Exit 0 pass / 1 fail;
-  `--json` for structured claims.
-- `build` — build a project from `kelik.json` (see below).
-- `ast` — print the parsed AST as JSON (including `specVersion`).
-- `grammar` — print the machine-readable language definition
-  (`grammar.json` content): every command, property, action and error code.
-- `migrate` — check a file's `// kelik: <version>` header against the
-  supported spec version and report what a migration would do.
-- `bench` — compile benchmarks and output-size report, including a
-  Budget compliance column (limit, OK/OVER, % used).
-
-## Project format
-
-An optional `kelik.json` in the project directory:
-
-```json
-{
-  "name": "my-site",
-  "entry": "index.kelik",
-  "outDir": "dist",
-  "target": "canvas"
-}
-```
-
-| Field    | Meaning                                  | Default            |
-|----------|------------------------------------------|--------------------|
-| `name`   | Project name                             | directory name     |
-| `entry`  | Entry `.kelik` file                     | `main.kelik` or `index.kelik` |
-| `outDir` | Output directory for `kelik build`      | `dist`             |
-| `target` | `"canvas"` or `"html"`                   | `"canvas"`         |
-| `budget` | Default page-weight budget, e.g. `"20KB"` (a page `BUDGET` overrides it) | none |
-
-A missing `kelik.json` is fine — defaults apply. Invalid JSON or field
-types are reported as KL4001/KL4002 diagnostics.
-
-## Page-weight budgets (v1.2)
-
-A page can promise a maximum weight, and the compiler enforces it:
-
-```kelik
-HEAD
-    TITLE "Budget Demo"
-    BUDGET "20KB"
-    BADGE TRUE
-END HEAD
-```
-
-- `BUDGET` takes a size string — `"20KB"`, `"1500B"`, `"1.5MB"` —
-  in **decimal units** (1KB = 1000 bytes; `KiB`/`MiB` are binary).
-  A malformed budget is KL3021 with a fix.
-- The budget is checked **per target** against the whole emitted
-  document, proof record and badge included. Over budget, compilation
-  fails with KL3022 naming the actual size, the budget, the overage
-  and the largest contributors (runtime, scene, mirror, CSS, body,
-  proof, shell). Within 10% of the limit, KL3023 warns.
-  `kelik check --target html` measures the HTML output instead.
-- `"budget": "20KB"` in `kelik.json` sets a project default; a page
-  `BUDGET` overrides it. `kelik bench` shows compliance per file.
-
-## Proof records and `kelik verify` (v1.2)
-
-Every compiled page embeds a **proof record** — the same compact JSON
-in an HTML comment and in `<meta name="kelik-proof">` — claiming the
-output's byte and gzip sizes, a deterministic build hash, SHA-256
-hashes of the visible text and the mirror text (equal on every valid
-page: the anti-cloaking rule, machine-checked), the external-request
-count (distinct http(s) image/video URLs; 0 unless the author
-referenced one), accessibility checks (image ALT coverage, heading
-order, WCAG contrast ratios for the theme's colour pairs — black on
-white = 21), budget compliance, and badge presence. The record is
-deterministic (no timestamps) and costs ~1.1 KB, reported as
-`stats.proofBytes`.
-
-```sh
-kelik verify budget.html          # PASS/FAIL per claim, exit 0/1
-kelik verify budget.html --json   # structured claims for agents
-```
-
-`verify` trusts nothing: it recomputes every claim from the file
-itself. Flipping any content byte breaks the build hash; tampering
-with any proof field breaks its claim or the hash (the hash zeroes
-only the size/gzip/hash fields themselves). With `BADGE TRUE`, the
-page also carries a small footer badge — "Built with Kelik · 15.0 KB
-· verified" — linking to the Kelik commands page; the badge's size
-text is itself a verified claim. Without `BADGE`, the badge costs
-zero bytes.
-
-## Lightweight output guarantees
-
-Measured on the bundled examples (compiler `stats.bytes`, v1.2.0,
-2026-12-10; every size includes the embedded proof record):
-
-| Example             | HTML target | Canvas target (hybrid) |
-|---------------------|------------:|-----------------------:|
-| `plain.kelik`      |   1,409 B   |               13,599 B |
-| `contact.kelik`    |   2,763 B   |               14,006 B |
-| `zee-developers.kelik` | 3,103 B |               15,043 B |
-| `budget.kelik`     |   2,389 B   |               14,957 B (budget 20,000: OK) |
-
-Gzipped (what a typical server actually sends): plain 590 B / 5,151 B,
-zee-developers 1,406 B / 5,569 B (HTML / canvas). Before v1.2 the same
-pages were 356 B / 12,506 B (plain) and 1,868 B / 13,808 B
-(zee-developers): the proof record costs 1,053 B on the plain page
-(1,235 B on zee-developers, which has more contrast pairs) — measured
-per compile as `stats.proofBytes`, and counted inside any `BUDGET`.
-
-How to read this honestly:
-
-- **HTML target** is tiny because the compiler emits only what the page
-  uses: CSS rules only for elements present (a plain page ships no `nav a`
-  or `form input` rules), **zero JavaScript** when the page has no actions,
-  system fonts, minified output, lazy-loaded images. The test suite
-  enforces budgets including the proof record: plain page < 1,500 B,
-  the full Zee Developers page < 3,400 B. Authors can enforce their
-  own per-page budgets with `BUDGET` (above).
-- **Canvas target** pays a fixed runtime cost (~11 KB: layout, drawing,
-  hit-testing, keyboard, form handling) plus the content data and the SEO
-  mirror (85 B on the plain page, 448 B on the Zee Developers page —
-  measured, and asserted by the test suite to stay a small part of the
-  total). Content growth on top of the runtime is small: the full
-  marketing page is only ~1.2 KB more than the plain page. Every canvas
-  document is a single file with no external CSS/JS requests (images
-  referenced by the page are the only additional requests).
-- Both targets are single self-contained files. `stats` from `compile()`
-  reports `bytes`, `gzipBytes` and `requests` so page weight is never a
-  guess.
-
-## Security model
-
-Kelik output is safe by construction, not by sanitising afterwards:
-
-- **All text is escaped** for its context — HTML text, HTML attributes,
-  JS string literals, and the `</script>` breakout case inside canvas
-  data. The test suite compiles adversarial strings (quotes, backslashes,
-  `</script>`, `<script>alert(1)</script>`) and verifies the output.
-- **Closed action vocabulary.** Buttons can only trigger known actions
-  (KL3004 rejects anything else); there is no `eval`, no arbitrary script
-  injection point, and no way for source text to become code.
-- **URL allow-listing.** `javascript:` and other dangerous schemes are
-  compile errors (KL3003); `https:`, `http:`, `mailto:`, `tel:` and
-  relative URLs are allowed.
-- **Input types are a closed set** (KL3008) — no `FILE` uploads or other
-  surprise controls.
-- **Duplicate form field ids are errors** (KL3013), so generated forms
-  cannot silently collide.
-- **The SEO mirror cannot cloak.** Mirror content is generated from the
-  same AST the canvas draws, and tests verify every mirror string exists
-  in the source program.
+Project format (`kelik.json`, optional): `name`, `entry` (default
+`main.kelik`/`index.kelik`), `outDir` (default `dist`), `target`
+(`"html"`/`"canvas"`; overrides `HEAD TARGET` in builds; unset =
+page `TARGET`, then html), `budget`, `plugins`. Invalid fields are
+KL4001/KL4002.
 
 ## For AI agents
 
-Kelik is designed to be written, checked and improved by AI agents as
-easily as by people:
+- **`kelik grammar`** prints `grammar.json`: every command, property,
+  action, input type, target (plus `defaultTarget`) and error code,
+  generated from the compiler's single source of truth
+  (`src/grammar.ts`) so it cannot drift from the analyzer.
+- **`kelik check --json`** returns structured diagnostics with stable
+  codes, spans, and `fix` edits. Apply fixes in reverse document
+  order (`applyFix`/`applyEdits` in the API), recompile, repeat.
+- **Programmatic API:** `compile(source, { target, plugins,
+  defaultBudget })` → `{ output, diagnostics, ast, target, stats,
+  proof, parts }`; `pageTarget`/`resolveTarget`, `buildScene`/
+  `focusOrder`, `verifyDocument`, `print` (AST round-trips through
+  the printer). `compile()` never throws.
+- **Plugins** add `plugin:NAME` commands through a documented API
+  (see `examples/plugins/`); `kelik bench` measures size/speed so
+  improvements are proven.
+- **Agent docs:** [`docs/AGENTS.md`](docs/AGENTS.md) (workflow +
+  one-screen language card) and [`llms.txt`](llms.txt).
 
-- **`kelik grammar`** prints `grammar.json`: the complete machine-readable
-  language definition (commands, properties, actions, input types, error
-  codes) generated from the compiler's own source of truth — an agent
-  never has to guess the syntax.
-- **`kelik check --json`** returns structured diagnostics: stable codes
-  (`KL1001`…`KL4002`), severity, exact line/column spans, and for many
-  errors a `fix` with concrete text edits an agent can apply directly.
-- **`kelik ast`** emits the AST as JSON with `specVersion`, and the AST
-  round-trips through the source printer, so agents can transform programs
-  structurally and print them back.
-- **Programmatic API:** `compile(source, { target, plugins, defaultBudget })`
-  returns `{ output, html, diagnostics, ast, target, stats, bytes, proof,
-  parts }` — everything an agent needs without shelling out, including
-  the embedded proof record and per-part byte costs. `verifyDocument(html)`
-  recomputes a proof from a file. Output is **deterministic**
-  (byte-identical across runs, proof included), so diffs and caches
-  are trustworthy.
-- **Plugins** let agents (and humans) extend the compiler — new checks,
-  transforms and generators — through a documented plugin API with an
-  example plugin; `kelik bench` measures compile speed and output size so
-  improvements are proven, not claimed.
-- **Agent docs:** `docs/AGENTS.md` and `llms.txt` give agents a one-screen
-  language card and the full workflow (write → `check --json` → apply
-  fixes → compile → `verify`). Spec versioning (`// kelik: 1.2`
-  headers + `kelik migrate`) keeps agent-written code valid across
-  releases.
+## Editor support
+
+[`editors/vscode/`](editors/vscode/README.md): TextMate highlighting
+generated from `grammar.json` (`scripts/gen-textmate.mjs`), snippets,
+and live diagnostics via `kelik check --json` on open/save
+(`kelik.cliPath` setting).
+
+## Security model
+
+Safe by construction, not sanitised afterwards: all text escaped per
+context (HTML text/attributes, JS string literals, `</script>`
+breakout — adversarial strings are in the test suite); closed action
+and input-type vocabularies (KL3004/KL3008); URL allowlist (KL3003);
+style values cannot break out of their declaration (KL3019);
+duplicate form ids are errors (KL3013); the canvas mirror is
+generated from the same scene the canvas draws and its equivalence
+is proof-checked. Plugins are local code with compiler-level trust —
+only load plugins from sources you trust.
+
+## Architecture
+
+```
+page.kelik → Lexer → Parser → AST → Semantic Analysis → CodeGen ─┬─ html target
+                                                                  └─ canvas target
+                                                       (proof record embedded by both)
+```
+
+Every phase reports structured diagnostics instead of throwing.
+`src/grammar.ts` is the single source of truth for language tables;
+the analyzer imports it and `grammar.json` serializes it.
 
 ## Milestone status
 
 | # | Milestone | Status |
 |---|-----------|--------|
-| 1 | Foundation | Done |
-| 2 | Specification | Done |
-| 3 | Lexer | Done |
-| 4 | Parser | Done |
-| 5 | AST | Done |
-| 6 | Semantic analysis | Done |
-| 7 | Code generation (HTML target) | Done |
-| 8 | CSS generation | Done |
-| 9 | JS generation (action runtime) | Done |
-| 10 | Canvas target (hybrid SEO) | Done |
-| 11 | CLI (incl. `--target`, `--json`) | Done |
-| 12 | Project format | Done |
-| 13 | Agent-first layer | Implemented (grammar, fixes, AST JSON, migrate) |
-| 14 | Self-improvement loop (plugins, bench) | Implemented (plugin API, bench) |
-| 15 | Editor support | Not started |
-| 16 | Playground | Not started |
-| 17 | Testing | 228 tests, all passing |
-| 18 | Security | Implemented + tested |
-| 19 | Documentation | Done (this README + spec + milestones) |
-| 20 | Integration | Done — build, typecheck and full suite green |
-| 21 | Release | Not started |
+| 1–12 | Foundation → project format | Done |
+| 13 | Agent-first layer (grammar, fixes, AST JSON, migrate) | Done |
+| 14 | Self-improvement loop (plugins, bench) | Done |
+| 15 | Budget contract + proof records (1.2) | Done |
+| 16 | External-review fixes (2.0): html default, canvas a11y + Reader view, honest positioning, VS Code extension, npm prep, showcase + SEO test | Done |
+| 17 | Playground | Not started |
+| 18 | Testing | 264 tests, all passing |
+| 19 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
-Full per-milestone reports: [`docs/MILESTONES.md`](docs/MILESTONES.md).
+Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
+[`CHANGELOG.md`](CHANGELOG.md).
 
 ## Contributing / testing
 
 ```sh
 npm install
-npm run build       # tsc -> dist/
-npm test            # vitest run (tests/**/*.test.ts)
-npm run typecheck   # tsc --noEmit
+npm run build        # tsc -> dist/
+npm test             # vitest run (264 tests)
+npm run typecheck    # tsc --noEmit
+npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```
 
-The test suite is organised by compiler phase:
-
-- `tests/lexer.test.ts` — tokens, escapes, comments, positions, KL1xxx.
-- `tests/parser.test.ts` — AST structure, block errors KL2xxx, recovery.
-- `tests/semantic.test.ts` — KL3xxx rules (required props, URLs, actions,
-  input types, duplicate ids, title warning).
-- `tests/codegen.test.ts` — HTML target output, escaping, byte budgets,
-  determinism, `compile()` API surface and stats.
-- `tests/canvas.test.ts` — canvas shell, drawing/hit-testing/keyboard,
-  script-breakout safety, hybrid SEO mirror (JSON-LD, equivalence,
-  anti-cloaking, clip hiding, noscript), byte cost.
-- `tests/cli.test.ts` — compile/check/build exit codes and files,
-  `--target`, `--json`, `ast`, `grammar`, `migrate`, project loading.
-- `tests/budget-proof.test.ts` — budget parsing/enforcement (KL3021–
-  3023), proof contents, contrast math, verify pass/tamper-fail,
-  badge rendering, CLI verify/check/bench budget behaviour.
-- Agent/plugin/bench suites live alongside these (`tests/agent.test.ts`,
-  `tests/plugins.test.ts`, `tests/bench.test.ts`).
-
-Rules of the house: new language behaviour needs a spec entry, a stable
-diagnostic code, and a test; output-size regressions fail the byte-budget
-tests; the canvas mirror must always match the drawn content exactly.
+Suites by phase: lexer, parser, semantic, codegen, canvas,
+target-a11y (target selection, focus order, Reader view), cli,
+budget-proof, agent, plugins, bench, tutorial-layout, showcase,
+vscode-grammar. House rules: new language behaviour needs a spec
+entry, a stable diagnostic code, and a test; output-size regressions
+fail the byte-budget tests; the canvas mirror must always match the
+drawn content exactly; ranking claims require measurement, not
+assertion.
 
 ## License
 

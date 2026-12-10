@@ -10,7 +10,7 @@ function readExample(name: string): string {
 }
 
 function compileCanvas(source: string): { html: string; bytes: number } {
-  const result = compile(source); // canvas is the default target
+  const result = compile(source, { target: "canvas" }); // explicit: html is the default since spec 2.0
   expect(
     result.diagnostics.filter((d) => d.severity === "error"),
   ).toEqual([]);
@@ -37,7 +37,9 @@ function bodyShell(html: string): string {
   const body = html.match(/<body[^>]*>([\s\S]*?)<\/body>/)?.[1] ?? html;
   const noScripts = body
     .replace(/<script[^>]*>[\s\S]*?<\/script>/g, "")
-    .replace(/<noscript[^>]*>[\s\S]*?<\/noscript>/g, "");
+    .replace(/<noscript[^>]*>[\s\S]*?<\/noscript>/g, "")
+    // The Reader-view toggle is shell chrome (spec 2.0), not page content.
+    .replace(/<button id="kelik-reader"[^>]*>[\s\S]*?<\/button>/g, "");
   return stripHiddenMirror(noScripts);
 }
 
@@ -165,9 +167,10 @@ function visibleCss(html: string): string {
 describe("canvas target: shell shape", () => {
   const { html } = compileCanvas(readExample("zee-developers.kelik"));
 
-  it("is the default target of compile()", () => {
+  it("is no longer the default target of compile() (html is, since spec 2.0)", () => {
     const result = compile(readExample("zee-developers.kelik"));
-    expect(result.target).toBe("canvas");
+    expect(result.target).toBe("html");
+    expect(result.html).not.toContain("<canvas");
   });
 
   it("contains a <canvas> element", () => {
@@ -192,11 +195,18 @@ describe("canvas target: shell shape", () => {
     expect(html).toMatch(/class="[^"]*\bkelik-mirror\b/);
   });
 
-  it("has no content-styling CSS (only shell reset + mirror utility)", () => {
+  it("has no content-styling CSS outside Reader view (shell reset + mirror utility + reader chrome)", () => {
     const css = visibleCss(html);
-    expect(css).not.toContain("nav a");
-    expect(css).not.toContain("form input");
-    expect(css).not.toMatch(/(^|})\s*(h1|h2|h3|p|button|ul|ol|form|input|a)\s*[{,]/);
+    // Reader-view rules are scoped to body.kelik-reader; strip them and
+    // the toggle button's own rule, then no content selectors may remain.
+    const canvasCss = css
+      .replace(/body\.kelik-reader[^{]*\{[^}]*\}/g, "")
+      .replace(/#kelik-reader[^{]*\{[^}]*\}/g, "");
+    expect(canvasCss).not.toContain("nav a");
+    expect(canvasCss).not.toContain("form input");
+    expect(canvasCss).not.toMatch(/(^|})\s*(h1|h2|h3|p|button|ul|ol|form|input|a)\s*[{,]/);
+    // Reader view does style the mirror, but only under .kelik-reader.
+    expect(css).toContain("body.kelik-reader .kelik-mirror");
   });
 
   it("is a single self-contained file (no external CSS/JS references)", () => {
@@ -329,9 +339,10 @@ describe("canvas target: generateCanvas / generate dispatch", () => {
     expect(scriptContent(html)).toContain("fillText");
   });
 
-  it("generate(ast) defaults to canvas; generate(ast, 'html') gives HTML", () => {
+  it("generate(ast) defaults to html; generate(ast, 'canvas') gives canvas", () => {
     const { ast } = parse(readExample("plain.kelik"));
-    expect(generate(ast!).html).toContain("<canvas");
+    expect(generate(ast!).html).not.toContain("<canvas");
+    expect(generate(ast!).html).toContain("<h1>Hello</h1>");
     expect(generate(ast!, "canvas").html).toContain("<canvas");
     const htmlTarget = generate(ast!, "html");
     expect(htmlTarget.html).toContain("<h1>Hello</h1>");
@@ -427,7 +438,7 @@ describe("canvas target: hybrid SEO / accessibility layer", () => {
 
   it("canvas exposes accessibility attributes", () => {
     const canvasTag = html.match(/<canvas[^>]*>/)?.[0] ?? "";
-    expect(canvasTag).toContain('role="img"');
+    expect(canvasTag).toContain('role="application"');
     expect(canvasTag).toMatch(/aria-label="[^"]+"/);
     expect(canvasTag).toContain('aria-describedby="kelik-text"');
     expect(canvasTag).toContain('tabindex="0"');

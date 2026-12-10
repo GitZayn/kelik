@@ -1,5 +1,5 @@
 {
-  "specVersion": "1.2",
+  "specVersion": "2.0",
   "language": "Kelik",
   "commands": [
     {
@@ -54,6 +54,16 @@
           "type": "boolean",
           "required": false,
           "description": "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent."
+        },
+        {
+          "name": "TARGET",
+          "type": "string",
+          "required": false,
+          "values": [
+            "html",
+            "canvas"
+          ],
+          "description": "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024."
         }
       ],
       "example": "HEAD\n    TITLE \"Home\"\nEND HEAD",
@@ -835,6 +845,16 @@
       "type": "boolean",
       "required": false,
       "description": "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent."
+    },
+    {
+      "name": "TARGET",
+      "type": "string",
+      "required": false,
+      "values": [
+        "html",
+        "canvas"
+      ],
+      "description": "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024."
     }
   ],
   "actions": [
@@ -854,9 +874,10 @@
     "dark"
   ],
   "targets": [
-    "canvas",
-    "html"
+    "html",
+    "canvas"
   ],
+  "defaultTarget": "html",
   "errorCodes": [
     {
       "code": "KL1001",
@@ -985,6 +1006,10 @@
     {
       "code": "KL3023",
       "meaning": "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)."
+    },
+    {
+      "code": "KL3024",
+      "meaning": "Invalid HEAD TARGET: the value must be \"html\" or \"canvas\" (spec 2.0; the CLI --target flag overrides TARGET, and with neither the target is \"html\")."
     },
     {
       "code": "KL4001",

@@ -180,8 +180,8 @@ describe("proof record contents", () => {
       expect(fromComment).not.toBeNull();
       expect(fromMeta).toEqual(fromComment);
       const proof = fromComment!;
-      expect(proof.kelik).toBe("1.2.0");
-      expect(proof.spec).toBe("1.2");
+      expect(proof.kelik).toBe("2.0.0");
+      expect(proof.spec).toBe("2.0");
       expect(proof.target).toBe(target);
       expect(proof.bytes).toBe(Buffer.byteLength(doc, "utf8"));
       expect(proof.gzip).toBe(gzipSync(doc).length);
@@ -309,7 +309,7 @@ describe("verify", () => {
 
   it("fails after proof tampering in both copies (version field)", () => {
     const result = compile(PLAIN, { target: "html" });
-    const tampered = result.html!.replaceAll('"kelik":"1.2.0"', '"kelik":"1.1.0"');
+    const tampered = result.html!.replaceAll('"kelik":"2.0.0"', '"kelik":"1.2.0"');
     const report = verifyDocument(tampered);
     expect(report.ok).toBe(false);
     expect(report.claims.find((c) => c.name === "build-hash")?.ok).toBe(false);
@@ -359,7 +359,7 @@ describe("grammar, printer and bench integration", () => {
     expect(row?.budgetOverBy).toBe(0);
     expect(row?.budgetUsedPct).toBeGreaterThan(0);
 
-    const [over] = runBench([{ name: "over", source: page('    BUDGET "10KB"') }]);
+    const [over] = runBench([{ name: "over", source: page('    BUDGET "10KB"') }], { target: "canvas" });
     expect(over?.budgetOk).toBe(false);
     expect(over?.budgetOverBy).toBeGreaterThan(0);
     expect(over?.errors).toBeGreaterThan(0);
@@ -419,17 +419,17 @@ describe("cli: verify / check / bench", () => {
     expect(parsed.claims.map((c) => c.name)).toContain("mirror-equivalent");
   });
 
-  it("check warns KL3023 near budget and exits 0; --target html measures html", async () => {
+  it("check warns KL3023 near budget and exits 0; the default html target measures html", async () => {
     const measured = compile(PLAIN, { target: "canvas" });
     const limit = Math.round(measured.bytes / 0.95);
     writeFileSync(join(dir, "near.kelik"), page(`    BUDGET "${limit}B"`));
-    expect(await main(["check", "near.kelik"])).toBe(0);
+    expect(await main(["check", "near.kelik", "--target", "canvas"])).toBe(0);
     expect(stderrText).toContain("KL3023");
 
     stdoutText = "";
     stderrText = "";
-    // Same page against the html target is far from its canvas-sized budget.
-    expect(await main(["check", "near.kelik", "--target", "html"])).toBe(0);
+    // Same page against the default (html) target is far from its canvas-sized budget.
+    expect(await main(["check", "near.kelik"])).toBe(0);
     expect(stderrText).not.toContain("KL3023");
   });
 

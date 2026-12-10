@@ -401,13 +401,63 @@ aspirations.
 
 ## Milestone 21 — Release
 
-- **Status:** Not started
-- **Implemented:** Nothing yet. Package metadata is release-shaped
-  (`kelik` 1.0.0, MIT, `bin` entry), but no publish has happened.
-- **Files:** `package.json`
-- **Tests:** Release gate = full suite green at Milestone 20.
-- **Results:** —
+- **Status:** Prepared (2.0.0), publish pending Zain's step
+- **Implemented:** npm release prep at 2.0.0: `files` whitelist,
+  LICENSE (MIT), homepage/repository metadata, `prepack` build,
+  `RELEASE.md` checklist ending in the exact publish command.
+  `npm pack` verified (175.8 kB, 73 files); packed CLI smoke-tested
+  from the tarball (`--version`, compile + verify). Registry name
+  `kelik` returned 404 at prep time (apparently available).
+- **Files:** `package.json`, `LICENSE`, `RELEASE.md`
+- **Tests:** Release gate = full suite green (264 tests at 2.0.0).
+- **Results:** Tarball contents match the whitelist; no publish yet.
 - **Known bugs:** —
-- **Remaining:** Version bump policy, changelog, npm publish, Studio
-  compiler swap, announcement.
-- **Verified at integration:** ☐
+- **Remaining:** `npm login && npm publish` (Zain), Studio compiler
+  swap, announcement.
+- **Verified at integration:** ☑ 2026-12-10 — pack + tarball CLI verified; publish outstanding
+
+## Milestone 0 — External-review fixes (2.0.0, 2026-12-10)
+
+Ordered after an external review criticised Kelik's defaults and
+positioning. Supersedes the canvas-default parts of Milestones
+10–12 above (historical reports kept as written).
+
+- **Status:** Done
+- **Implemented:**
+  - FIX 1 — `html` is the default target; `HEAD TARGET` pins a
+    page's target; CLI/project target overrides; invalid TARGET =
+    KL3024 with fix. Breaking → spec 2.0 / compiler 2.0.0 (§12).
+    1.x files still compile; `kelik migrate` + KL3016 report the
+    default change. Tutorial example pins `TARGET "canvas"`.
+  - FIX 2 — Canvas accessibility: compile-time reading-order focus
+    indices, runtime hit sorting, multi-ring focus outline,
+    Enter/Space activation, Tab exit to the Reader view button;
+    landmark mirror (header/nav/main/footer/aside, real form
+    controls); Reader view rendering the single mirror visibly.
+    Screenshots: `docs/screenshots/reader-view.png`, `focus.png`.
+  - FIX 3 — Honest positioning: README leads with agent-safety;
+    "What Kelik is not"; SEO section claims indexability only,
+    ranking equivalence under measurement; proof wording states
+    machine-verifiability, not a Google guarantee.
+  - FIX 4 — VS Code extension (`editors/vscode/`): TextMate grammar
+    generated from `grammar.json`, snippets, `kelik check --json`
+    diagnostics; compiles clean.
+  - FIX 5 — npm prep (above, Milestone 21).
+  - FIX 6 — Showcase driving-school site + hand-written equivalent
+    (`docs/SHOWCASE.md` with measured numbers) and SEO-test pair
+    with Search Console protocol (`examples/seo-test/`).
+- **Tests:** 264 passing (228 before): +target selection, focus
+  order, Reader view, showcase, SEO-pair mirror equivalence,
+  VS Code grammar coverage.
+- **Results:** Plain page: HTML 1,409 B (unchanged apart from proof
+  version fields), canvas 13,599 → 16,675 B (Reader view 2,332 B +
+  landmarks/focus, reported in `parts`). Showcase: 474 Kelik lines
+  vs 480 HTML/CSS/JS lines; first page 4,096 B single-file vs
+  7,258 B three-file; 3 KL3004 diagnostics caught and fixed.
+- **Known bugs:** Canvas-mode form fields remain drawn controls
+  (no IME/mobile keyboard; Reader view exposes real inputs). No
+  includes/templates — multi-page sites repeat shared chrome.
+- **Remaining:** SEO measurement run (deploy seo-test pair);
+  tutorial site sources need `TARGET "canvas"` before recompiling
+  under 2.0; npm publish (Zain).
+- **Verified at integration:** ☑ 2026-12-10 — build, typecheck, 264/264 tests, pack + verify green

@@ -20,6 +20,7 @@ import {
   HEAD_PROPS as HEAD_PROP_SPECS,
   INPUT_TYPES,
   STYLE_PROPS as STYLE_PROP_SPECS,
+  TARGETS,
   commandByName,
   propNamesOf,
   requiredPropNamesOf,
@@ -275,6 +276,31 @@ class Analyzer {
               endLine: budget.span.endLine,
               endColumn: budget.span.endColumn,
               newText: 'BUDGET "20KB"',
+            },
+          ],
+        },
+      );
+    }
+    const targetProp = getProp(head.props, "TARGET");
+    if (
+      targetProp !== undefined &&
+      typeof targetProp.value === "string" &&
+      !TARGETS.includes(targetProp.value.trim().toLowerCase())
+    ) {
+      const closest = closestMatch(targetProp.value.trim().toLowerCase(), TARGETS) ?? "html";
+      this.reportError(
+        "KL3024",
+        `Invalid TARGET "${targetProp.value}": expected "html" or "canvas" (the CLI --target flag overrides TARGET; with neither, the target is "html")`,
+        targetProp.span,
+        {
+          description: `Change TARGET to "${closest}"`,
+          edits: [
+            {
+              line: targetProp.span.line,
+              column: targetProp.span.column,
+              endLine: targetProp.span.endLine,
+              endColumn: targetProp.span.endColumn,
+              newText: `TARGET "${closest}"`,
             },
           ],
         },

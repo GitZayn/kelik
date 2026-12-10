@@ -1,0 +1,104 @@
+// kelik: 2.0
+// PassFirst Driving School — home page. Default "html" target;
+// add TARGET "canvas" to HEAD to render the same page on canvas.
+PAGE "PassFirst Driving School"
+
+HEAD
+    TITLE "PassFirst Driving School | Driving Lessons in Leeds"
+    DESCRIPTION "Manual and automatic driving lessons in Leeds. Calm, patient tuition, first-lesson offers and a high first-time pass rate."
+    LANGUAGE "English"
+    AUTHOR "PassFirst Driving School"
+    BUDGET "12KB"
+    BADGE TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#F7FAFC"
+    COLOR "#14213D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#0B6E4F"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+
+    LINK
+        COLOR "#0B6E4F"
+    END
+
+    HEADER
+        BACKGROUND "#14213D"
+        COLOR "#FFFFFF"
+    END
+
+    SECTION
+        BACKGROUND "#E8F3EE"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1 "PassFirst Driving School"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "index.html"
+                ACTIVE TRUE
+            END
+            LINK
+                TEXT "Prices"
+                URL "prices.html"
+            END
+            LINK
+                TEXT "Recent Passes"
+                URL "passes.html"
+            END
+            LINK
+                TEXT "Contact"
+                URL "contact.html"
+            END
+        END
+    END
+
+    MAIN
+        SECTION
+            H1 "Learn to drive in Leeds — calmly, and pass first time"
+            P "PassFirst is a small, friendly driving school covering Leeds and the surrounding areas. Lessons are one-to-one, in a modern dual-controlled car, and built around your pace — no shouting, no rushing, no wasted hours."
+            LINK
+                TEXT "Book your first lesson"
+                URL "contact.html"
+            END
+        END
+
+        SECTION
+            H2 "Why learners choose PassFirst"
+            LIST
+                ITEM "Manual and automatic lessons, seven days a week"
+                ITEM "Door-to-door pick-up from home, work or college"
+                ITEM "Mock tests on real Leeds test routes before your big day"
+                ITEM "Theory test help included in every lesson package"
+                ITEM "Patient, DVSA-approved instructors with 12+ years of experience"
+            END
+        END
+
+        SECTION
+            H2 "New to driving?"
+            P "Your first lesson is a relaxed introduction: we cover the controls, get you moving in a quiet area, and agree a plan for the weeks ahead. Most learners are driving on real roads by lesson two."
+            IMAGE
+                SOURCE "images/first-lesson.jpg"
+                ALT "A PassFirst instructor and learner in a dual-controlled car"
+                WIDTH "800"
+                HEIGHT "450"
+            END
+        END
+    END
+
+    FOOTER
+        P "PassFirst Driving School, Leeds. Call 07123 456789 or use the contact page to book."
+        P "Copyright 2026 PassFirst Driving School."
+    END
+END BODY
+
+END PAGE

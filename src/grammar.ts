@@ -17,10 +17,16 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "1.2";
+export const SPEC_VERSION = "2.0";
 
-/** Compiler version (semantic versioning; 1.2.0 implements spec 1.2). */
-export const COMPILER_VERSION = "1.2.0";
+/** Compiler version (semantic versioning; 2.0.0 implements spec 2.0). */
+export const COMPILER_VERSION = "2.0.0";
+
+/** Output targets a page may declare with HEAD TARGET (spec 2.0). */
+export const TARGETS: string[] = ["html", "canvas"];
+
+/** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
+export const DEFAULT_TARGET = "html";
 
 export interface PropSpec {
   name: string;
@@ -65,6 +71,7 @@ export const HEAD_PROPS: PropSpec[] = [
   { name: "AUTHOR", type: "string", required: false, description: "Page author." },
   { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it." },
   { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
+  { name: "TARGET", type: "string", required: false, values: ["html", "canvas"], description: "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024." },
 ];
 
 /** Properties allowed inside STYLE and STYLE element rules. All optional strings. */
@@ -284,6 +291,7 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3021", meaning: "Invalid BUDGET format: expected a size such as \"20KB\", \"1500B\" or \"1.5MB\" (decimal units; KiB/MiB binary)." },
   { code: "KL3022", meaning: "Budget exceeded: the emitted output is larger than the page BUDGET (or the kelik.json default budget). The message reports actual bytes, budget bytes, overage and the largest contributors." },
   { code: "KL3023", meaning: "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)." },
+  { code: "KL3024", meaning: "Invalid HEAD TARGET: the value must be \"html\" or \"canvas\" (spec 2.0; the CLI --target flag overrides TARGET, and with neither the target is \"html\")." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
 ];
@@ -346,6 +354,8 @@ export interface GrammarJson {
   inputTypes: string[];
   buttonVariants: string[];
   targets: string[];
+  /** Target used when neither --target nor HEAD TARGET is given. */
+  defaultTarget: string;
   errorCodes: { code: string; meaning: string }[];
 }
 
@@ -404,7 +414,8 @@ export function buildGrammarJson(registry?: PluginRegistryLike): GrammarJson {
     actions: [...ACTIONS],
     inputTypes: [...INPUT_TYPES],
     buttonVariants: [...BUTTON_VARIANTS],
-    targets: ["canvas", "html"],
+    targets: [...TARGETS],
+    defaultTarget: DEFAULT_TARGET,
     errorCodes: ERROR_CODES.map((e) => ({ ...e })),
   };
 }

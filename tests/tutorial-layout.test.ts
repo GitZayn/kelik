@@ -91,7 +91,7 @@ function diagnosticsOf(source: string) {
 describe("grammar: v1.1 tutorial-layout additions", () => {
   it("registers SIDEBAR, CODE, ROW, CELL and the new props", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("1.2");
+    expect(grammar.specVersion).toBe("2.0");
     const names = grammar.commands.map((c) => c.name);
     for (const name of ["SIDEBAR", "CODE", "ROW", "CELL"]) {
       expect(names).toContain(name);
@@ -232,7 +232,7 @@ END PAGE
 
 describe("canvas target: tutorial layout", () => {
   it("emits sidebar, code, table and dark-button scene data", () => {
-    const result = compile(TUTORIAL_SOURCE);
+    const result = compile(TUTORIAL_SOURCE, { target: "canvas" });
     expect(errorsOf(TUTORIAL_SOURCE)).toEqual([]);
     const html = result.html!;
     expect(html).toContain('"k":"sidebar"');
@@ -253,9 +253,9 @@ describe("canvas target: tutorial layout", () => {
   });
 
   it("keeps sidebar links, code text and table cells in the mirror", () => {
-    const html = compile(TUTORIAL_SOURCE).html!;
+    const html = compile(TUTORIAL_SOURCE, { target: "canvas" }).html!;
     const mirror = html.match(/<div class="kelik-mirror"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
-    expect(mirror).toContain("<aside>");
+    expect(mirror).toContain('<aside aria-label="Sidebar">');
     expect(mirror).toContain('aria-current="page"');
     expect(mirror).toContain("<pre>");
     expect(mirror).toContain("Hello, world");
@@ -273,7 +273,7 @@ BODY
 END BODY
 END PAGE
 `;
-    const html = compile(source).html!;
+    const html = compile(source, { target: "canvas" }).html!;
     const closers = html.split("</script>").length - 1;
     const openers = (html.match(/<script[\s>]/g) ?? []).length;
     expect(closers).toBe(openers);
@@ -298,7 +298,7 @@ BODY
 END BODY
 END PAGE
 `;
-    const html = compile(source).html!;
+    const html = compile(source, { target: "canvas" }).html!;
     expect(html).toContain("legacy cell");
     expect(html).not.toContain('"t":"table"');
   });
@@ -309,11 +309,11 @@ BODY
     H1 "Plain"
 END BODY
 END PAGE
-`).html!;
+`, { target: "canvas" }).html!;
     expect(plain).not.toContain("laySidebar");
     expect(plain).not.toContain("layTable");
     expect(plain).not.toContain("slink");
-    const rich = compile(TUTORIAL_SOURCE).html!;
+    const rich = compile(TUTORIAL_SOURCE, { target: "canvas" }).html!;
     expect(rich).toContain("laySidebar");
     expect(rich).toContain("layTable");
   });

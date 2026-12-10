@@ -1,0 +1,100 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Kelik",
+  "scopeName": "source.kelik",
+  "fileTypes": [
+    "kelik"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#plugin"
+    },
+    {
+      "include": "#command"
+    },
+    {
+      "include": "#property"
+    },
+    {
+      "include": "#boolean"
+    },
+    {
+      "include": "#number"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.kelik",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.kelik",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kelik",
+              "match": "\\\\."
+            },
+            {
+              "name": "constant.numeric.kelik",
+              "match": "\\b[0-9]+(?:\\.[0-9]+)?(?:px|em|rem|%|KB|MB|KiB|MiB|B)?\\b"
+            }
+          ]
+        }
+      ]
+    },
+    "plugin": {
+      "patterns": [
+        {
+          "name": "support.type.plugin.kelik",
+          "match": "(?i)\\bplugin:[A-Za-z][A-Za-z0-9]*\\b"
+        }
+      ]
+    },
+    "command": {
+      "patterns": [
+        {
+          "name": "keyword.control.kelik",
+          "match": "(?i)\\b(?:SECTION|SIDEBAR|SCRIPT|HEADER|FOOTER|BUTTON|STYLE|TABLE|IMAGE|INPUT|VIDEO|PAGE|HEAD|BODY|TEXT|ITEM|CODE|CELL|MAIN|LIST|LINK|FORM|NAV|DIV|ROW|H1|H2|H3|P|END)\\b"
+        }
+      ]
+    },
+    "property": {
+      "patterns": [
+        {
+          "name": "variable.parameter.kelik",
+          "match": "(?i)\\b(?:DESCRIPTION|PLACEHOLDER|BACKGROUND|LINEHEIGHT|LANGUAGE|REQUIRED|PADDING|DISPLAY|VARIANT|AUTHOR|BUDGET|TARGET|RADIUS|MARGIN|HEIGHT|WEIGHT|BORDER|SOURCE|ACTIVE|ACTION|TITLE|BADGE|COLOR|WIDTH|ALIGN|FONT|SIZE|TEXT|TYPE|NAME|GAP|ALT|URL)\\b"
+        }
+      ]
+    },
+    "boolean": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.kelik",
+          "match": "(?i)\\b(?:TRUE|FALSE)\\b"
+        }
+      ]
+    },
+    "number": {
+      "patterns": [
+        {
+          "name": "constant.numeric.kelik",
+          "match": "\\b[0-9]+(?:\\.[0-9]+)?\\b"
+        }
+      ]
+    }
+  }
+}

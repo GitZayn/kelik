@@ -1,0 +1,118 @@
+// kelik: 2.0
+PAGE "PassFirst Contact"
+
+HEAD
+    TITLE "Contact and Book | PassFirst Driving School Leeds"
+    DESCRIPTION "Book driving lessons in Leeds with PassFirst. Send the enquiry form or call 07123 456789."
+    LANGUAGE "English"
+    AUTHOR "PassFirst Driving School"
+    BUDGET "12KB"
+    BADGE TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#F7FAFC"
+    COLOR "#14213D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#0B6E4F"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+
+    LINK
+        COLOR "#0B6E4F"
+    END
+
+    HEADER
+        BACKGROUND "#14213D"
+        COLOR "#FFFFFF"
+    END
+
+    SECTION
+        BACKGROUND "#E8F3EE"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1 "PassFirst Driving School"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "index.html"
+            END
+            LINK
+                TEXT "Prices"
+                URL "prices.html"
+            END
+            LINK
+                TEXT "Recent Passes"
+                URL "passes.html"
+            END
+            LINK
+                TEXT "Contact"
+                URL "contact.html"
+                ACTIVE TRUE
+            END
+        END
+    END
+
+    MAIN
+        H1 "Book your first lesson"
+        P "Tell us a little about yourself and we will reply within one working day with times that suit you. Prefer to talk? Call 07123 456789, Monday to Saturday, 8am to 8pm."
+
+        FORM "Lesson enquiry"
+            INPUT
+                TYPE "TEXT"
+                NAME "Full Name"
+                PLACEHOLDER "Your name"
+                REQUIRED TRUE
+            END
+
+            INPUT
+                TYPE "TEL"
+                NAME "Phone"
+                PLACEHOLDER "07123 456789"
+                REQUIRED TRUE
+            END
+
+            INPUT
+                TYPE "EMAIL"
+                NAME "Email"
+                PLACEHOLDER "you@example.co.uk"
+            END
+
+            INPUT
+                TYPE "DATE"
+                NAME "Test Date"
+                PLACEHOLDER "If you have a test booked"
+            END
+
+            INPUT
+                TYPE "TEXT"
+                NAME "Experience"
+                PLACEHOLDER "Complete beginner, some lessons, test soon..."
+            END
+
+            BUTTON
+                TEXT "Send enquiry"
+                ACTION "SUBMIT_FORM"
+            END
+        END
+
+        SECTION
+            H2 "Areas covered"
+            P "We pick up across Leeds, including Headingley, Harehills, Roundhay, Chapel Allerton, Morley, Pudsey and Horsforth. Test routes covered: Harehills and Horsforth test centres."
+        END
+    END
+
+    FOOTER
+        P "PassFirst Driving School, Leeds. Call 07123 456789 or use the contact page to book."
+        P "Copyright 2026 PassFirst Driving School."
+    END
+END BODY
+
+END PAGE

@@ -7,6 +7,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [2.0.0] - 2026-12-10
+
+External-review release (language spec 2.0, **breaking**): the
+default output target is now `html`, canvas accessibility is
+upgraded, positioning is honest about SEO, and the editor/npm/
+showcase groundwork lands. 1.x programs still compile; see
+"Changed" for the one behavioural break and its remedy.
+
+### Changed (breaking)
+
+- **Default target: `canvas` → `html`.** A compile with no
+  `--target` flag and no page target now emits semantic HTML/CSS.
+  Target selection order: `--target` flag / `kelik.json` `"target"`
+  > `HEAD TARGET` > `html`. Remedy for 1.x canvas pages: add
+  `TARGET "canvas"` to `HEAD`. Compiling a 1.x file warns KL3016
+  naming the change; `kelik migrate` reports it per file.
+  `generate(ast)` and `runBench` defaults follow the same rule;
+  `kelik.json` `"target"` is now optional (unset = page TARGET,
+  then html) instead of defaulting to canvas.
+- **SEO positioning.** Docs now claim *indexability* for canvas
+  pages (mirror text identical to visible content, machine-
+  verifiable via the proof record — explicitly not a Google
+  guarantee) and no longer imply ranking equivalence with HTML.
+  The HTML target is recommended for SEO-critical pages; ranking
+  equivalence is under measurement via `examples/seo-test/`.
+- Canvas element role `img` → `application` (it is interactive).
+
+### Added
+
+- **`HEAD TARGET`** (`"html"` | `"canvas"`, case-insensitive) pins a
+  page's output target in source. Invalid values are **KL3024**
+  with a machine-applicable fix; boolean values are KL3010.
+  `grammar.json` gains the TARGET prop, `defaultTarget`, and the
+  KL3024 code entry. API: `pageTarget()`, `resolveTarget()`.
+- **Canvas Reader view:** a built-in toggle button swaps the canvas
+  for the semantic mirror rendered visibly (text selection,
+  find-in-page, screen-reader parity) and back — single content
+  source, canvas target only (2,332 B, reported as the `reader`
+  byte part). `#reader` opens in Reader view; `#focus=N`
+  pre-focuses a focus region.
+- **Canvas keyboard focus order:** interactive scene nodes carry a
+  compile-time focus-order index in reading order; the runtime
+  sorts hit regions by it. Tab/Shift+Tab traverse links, buttons,
+  inputs and videos in reading order with a multi-ring drawn
+  outline; Enter/Space activate; Tab past either end reaches the
+  Reader view button. API: `buildScene()`, `focusOrder()`.
+- **Mirror landmarks:** header/nav/main/footer/aside structure
+  (loose content wrapped in `<main>`), `aria-current` on the active
+  link, real `<button>`s and labelled `<input>`s in a `<form>`.
+- **VS Code extension** (`editors/vscode/`): TextMate grammar
+  generated from `grammar.json` (`scripts/gen-textmate.mjs`),
+  snippets, and diagnostics via `kelik check --json`
+  (`kelik.cliPath` setting).
+- **Showcase:** `examples/showcase-driving-school/` — a four-page
+  driving-school site in Kelik plus the same site hand-written in
+  HTML/CSS/JS, with measured comparison in `docs/SHOWCASE.md`
+  (474 vs 480 source lines; Kelik first page 4,096 B single-file
+  vs 7,258 B three-file first visit; 3 KL3004 diagnostics caught
+  and fixed during authoring).
+- **SEO test assets:** `examples/seo-test/` — identical-content
+  canvas/HTML pages with a Search Console indexability protocol.
+- **npm release prep:** package metadata, `files` whitelist,
+  LICENSE, `RELEASE.md` checklist. `npm pack` verified (175.8 kB
+  tarball, 73 files); packed CLI smoke-tested. Not yet published.
+
+### Notes
+
+- Plain-page sizes: HTML 1,409 B (unchanged apart from proof
+  version fields); canvas 13,599 B → 16,675 B (Reader view 2,332 B
+  + landmark mirror + focus handling, all reported in `parts`).
+- 264 tests passing (was 228): target selection, focus order,
+  Reader view, showcase, SEO-pair equivalence, VS Code grammar
+  coverage.
+- **Site recompile note:** existing canvas sites (e.g. the Kelik
+  tutorial site sources) must declare `TARGET "canvas"` in each
+  page's `HEAD` to keep their canvas rendering under 2.0.
+
 ## [1.2.0] - 2026-12-10
 
 Budget-contract release (language spec 1.2, additive over 1.1):

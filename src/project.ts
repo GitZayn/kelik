@@ -21,8 +21,12 @@ export interface KelikProject {
   name: string;
   entry: string;
   outDir: string;
-  /** Code generation target; "canvas" is the default. */
-  target: "canvas" | "html";
+  /**
+   * Project code generation target, or null when kelik.json does not
+   * set one (the page's HEAD TARGET, then the spec-2.0 "html"
+   * default, applies). A set project target overrides HEAD TARGET.
+   */
+  target: "canvas" | "html" | null;
   /** Plugin module paths, relative to the project directory. */
   plugins: string[];
   /** Default page-weight budget in bytes ("budget": "20KB"), if set. */
@@ -41,7 +45,7 @@ function defaultProject(dir: string): KelikProject {
     : existsSync(indexEntry)
       ? "index.kelik"
       : "main.kelik";
-  return { name, entry, outDir: "dist", target: "canvas", plugins: [], budget: null };
+  return { name, entry, outDir: "dist", target: null, plugins: [], budget: null };
 }
 
 function describeType(value: unknown): string {

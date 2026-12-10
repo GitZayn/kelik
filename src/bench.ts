@@ -61,7 +61,9 @@ export interface BenchOptions {
  * instead of throwing, so one broken entry cannot sink a bench run.
  */
 export function runBench(entries: BenchEntry[], options: BenchOptions = {}): BenchResult[] {
-  const target = options.target ?? "canvas";
+  // No explicit target: each entry resolves its own (HEAD TARGET, then
+  // the spec-2.0 "html" default) inside compile().
+  const target = options.target;
   return entries.map((entry) => {
     const started = performance.now();
     const result = compile(entry.source, {

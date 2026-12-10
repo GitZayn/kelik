@@ -1,0 +1,136 @@
+// kelik: 2.0
+PAGE "PassFirst Prices"
+
+HEAD
+    TITLE "Lesson Prices | PassFirst Driving School Leeds"
+    DESCRIPTION "Driving lesson prices in Leeds: single lessons, block bookings and intensive courses. No hidden charges."
+    LANGUAGE "English"
+    AUTHOR "PassFirst Driving School"
+    BUDGET "12KB"
+    BADGE TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#F7FAFC"
+    COLOR "#14213D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#0B6E4F"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+
+    LINK
+        COLOR "#0B6E4F"
+    END
+
+    HEADER
+        BACKGROUND "#14213D"
+        COLOR "#FFFFFF"
+    END
+
+    SECTION
+        BACKGROUND "#E8F3EE"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1 "PassFirst Driving School"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "index.html"
+            END
+            LINK
+                TEXT "Prices"
+                URL "prices.html"
+                ACTIVE TRUE
+            END
+            LINK
+                TEXT "Recent Passes"
+                URL "passes.html"
+            END
+            LINK
+                TEXT "Contact"
+                URL "contact.html"
+            END
+        END
+    END
+
+    MAIN
+        H1 "Lesson prices"
+        P "Straightforward pricing, paid lesson by lesson or in blocks. Every price includes pick-up and drop-off, fuel, and use of the car for your test when you book a package."
+
+        TABLE
+            ROW
+                CELL "Lesson"
+                CELL "Duration"
+                CELL "Price"
+            END
+            ROW
+                CELL "First lesson (new learners)"
+                CELL "1 hour"
+                CELL "£25"
+            END
+            ROW
+                CELL "Standard lesson"
+                CELL "1 hour"
+                CELL "£38"
+            END
+            ROW
+                CELL "Standard lesson"
+                CELL "2 hours"
+                CELL "£72"
+            END
+            ROW
+                CELL "Block of 10 hours"
+                CELL "10 hours"
+                CELL "£350"
+            END
+            ROW
+                CELL "Block of 20 hours"
+                CELL "20 hours"
+                CELL "£680"
+            END
+            ROW
+                CELL "Intensive course"
+                CELL "30 hours in 2 weeks"
+                CELL "£1,050"
+            END
+            ROW
+                CELL "Motorway lesson (after passing)"
+                CELL "2 hours"
+                CELL "£80"
+            END
+        END
+
+        SECTION
+            H2 "Good to know"
+            LIST
+                ITEM "Automatic lessons are the same price as manual"
+                ITEM "Cancel or move a lesson free of charge with 48 hours notice"
+                ITEM "Theory test support is included — practice questions and hazard perception tips"
+                ITEM "You can pay by bank transfer or card after each lesson"
+            END
+        END
+
+        SECTION
+            H2 "Ready to start?"
+            P "Book a first lesson for £25 and see how it feels. There is no obligation to buy a block afterwards."
+            LINK
+                TEXT "Book your first lesson"
+                URL "contact.html"
+            END
+        END
+    END
+
+    FOOTER
+        P "PassFirst Driving School, Leeds. Call 07123 456789 or use the contact page to book."
+        P "Copyright 2026 PassFirst Driving School."
+    END
+END BODY
+
+END PAGE

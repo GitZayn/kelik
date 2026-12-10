@@ -1,20 +1,28 @@
 # Kelik Language Specification
 
-**Version:** 1.2
-**Status:** Stable for the v1.2 compiler (additive over 1.1: the budget
-contract `BUDGET`, the proof badge `BADGE`, embedded proof records and
-`kelik verify`; 1.1 was additive over 1.0 with the tutorial-layout
-commands `SIDEBAR`, `CODE`, `ROW`, `CELL`, `LINK ACTIVE`, `BUTTON VARIANT`)
+**Version:** 2.0
+**Status:** Stable for the v2.0 compiler. 2.0 is a breaking release
+(§12): the default output target changed from `canvas` to `html`, and
+pages may pin their target with the new `HEAD TARGET` property. It
+also upgrades the canvas target's accessibility (reading-order
+keyboard focus, landmark mirror, Reader view — §7.1.5). 1.2 added the
+budget contract `BUDGET`, the proof badge `BADGE`, embedded proof
+records and `kelik verify`; 1.1 added the tutorial-layout commands
+`SIDEBAR`, `CODE`, `ROW`, `CELL`, `LINK ACTIVE`, `BUTTON VARIANT`.
 **File extension:** `.kelik`
 
-Kelik is a programming language for building lightweight websites. A Kelik
+Kelik is a programming language for building lightweight websites,
+designed so that AI agents and people cannot produce broken or unsafe
+pages with it: the vocabulary is closed, output is deterministic,
+errors are structured and fixable, and results are verifiable. A Kelik
 program describes one web page — its metadata, its styling, and its content —
 in a line-oriented block language, and the Kelik compiler turns it into a
-single self-contained web page. The primary output target draws the entire
-page on an HTML `<canvas>` element (see §7.1); an alternative target emits
-conventional HTML/CSS (§7.2).
+single self-contained web page. The default output target emits
+conventional semantic HTML/CSS (§7.2); an opt-in canvas target draws
+the entire page on an HTML `<canvas>` element with a semantic mirror
+and Reader view (§7.1). Target selection is specified in §7.3.
 
-This document is the normative specification of Kelik v1.2: its alphabet,
+This document is the normative specification of Kelik v2.0: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -31,7 +39,7 @@ blocks:
 | `HEAD`   | Page metadata: title, description, language, author, budget, badge. |
 | `STYLE`  | Page-wide style properties and per-element style rules.        |
 | `BODY`   | The visible content: headings, text, images, links, forms…     |
-| `SCRIPT` | Reserved for future use; parsed but never executed in v1.2.     |
+| `SCRIPT` | Reserved for future use; parsed but never executed.     |
 
 Example:
 
@@ -85,15 +93,23 @@ END PAGE
 
 Design goals, in priority order:
 
-1. **Readable by non-programmers.** One command per line, plain English
-   keywords, no punctuation soup.
-2. **Lightweight output.** The compiled page is a single file with no
+1. **Safe by construction.** The vocabulary is closed (every command,
+   property, action and input type is enumerated in `grammar.json`), so
+   a program — human- or agent-written — cannot express broken markup,
+   unsafe URLs, or script injection. Author text can never inject
+   markup or script into the output (§11).
+2. **Helpful, machine-applicable errors.** Every problem is a diagnostic
+   with a stable code, a source span, a message that says what to fix,
+   and for many errors a concrete fix (§8). A program either compiles
+   or fails fixably.
+3. **Deterministic, verifiable output.** Same input and options produce
+   byte-identical output, and every output embeds a proof record any
+   third party can recompute with `kelik verify` (§7.5, §7.6).
+4. **Lightweight output.** The compiled page is a single file with no
    frameworks and no external requests (except images the author referenced).
-   See §7.3.
-3. **Safe by construction.** Author text can never inject markup or script
-   into the output (§11).
-4. **Helpful errors.** Every problem is a diagnostic with a stable code, a
-   source span, and a message that says what to fix (§8).
+   See §7.4.
+5. **Readable by non-programmers.** One command per line, plain English
+   keywords, no punctuation soup.
 
 ---
 
@@ -162,10 +178,10 @@ is terminated exactly like every other line.
 
 ### 3.2 Keywords
 
-The reserved words of Kelik v1.2 are:
+The reserved words of Kelik v2.0 are:
 
 - Structure: `PAGE HEAD BODY STYLE SCRIPT END`
-- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE`
+- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE TARGET`
 - Leaf commands: `H1 H2 H3 P TEXT ITEM CODE CELL`
 - Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW`
 - Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM`
@@ -338,7 +354,9 @@ constraints complete the syntax. Violations are parser (KL2xxx) or semantic
    `declaredVersion` (§5). Minor versions are additive (§12), so a file
    declaring an older minor of the same major compiles without comment;
    KL3016 warns only when the declared major differs from the compiler's,
-   or the declared minor is newer than the compiler implements.
+   or the declared minor is newer than the compiler implements. A 1.x
+   file under a 2.x compiler still compiles (§12); its KL3016 warning
+   names the 2.0 default-target change and the `TARGET "canvas"` remedy.
 9. **Tutorial-layout placement (v1.1).** The EBNF lets `SIDEBAR`, `ROW`,
    and `CELL` appear anywhere a container or leaf may appear; semantic
    analysis checks their placement and warns (KL3020) when it is wrong:
@@ -368,7 +386,7 @@ source.
 
 | Node          | Produced by | Contents |
 | ------------- | ----------- | -------- |
-| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"1.2"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"2.0"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
 | `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
 | `HeadNode`    | `HEAD`      | `props: Prop[]`. |
 | `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
@@ -435,6 +453,7 @@ required) is an error (KL3010). A missing required property is an error
 | `AUTHOR`      | Page author.                                         |
 | `BUDGET`      | Page-weight budget contract (v1.2): a size string such as `"20KB"` (§6.7). |
 | `BADGE`       | Boolean (v1.2). `TRUE` renders the proof badge (§7.5). Defaults to `FALSE`. |
+| `TARGET`      | Output target (v2.0): `"html"` or `"canvas"`, case-insensitive (§7.3). Any other value is an error (KL3024, with a fix); a boolean value is KL3010. Absent means no page-level pin. |
 
 **IMAGE**:
 
@@ -507,7 +526,7 @@ the largest byte contributors (runtime, scene, mirror, CSS, body,
 proof, shell — measured from the code-generation parts). Output within
 10% of the limit (at least 90% used, but not over) warns KL3023 and
 still compiles; `kelik check` therefore warns near the limit and fails
-over it, measuring against its `--target` (default `canvas`).
+over it, measuring against the resolved target (§7.3: `--target`, then `HEAD TARGET`, then `html`).
 
 A project may set a default budget with `"budget": "20KB"` in
 `kelik.json` (§10.2); a page `BUDGET` overrides it. The proof record
@@ -599,21 +618,24 @@ semantic analysis, both emit **one self-contained HTML file**, and both obey
 the lightweight-output rules of §7.4. They differ in how the page is
 rendered:
 
-- **`canvas` (primary, default).** The file is a minimal shell plus
-  generated JavaScript that draws the entire page — layout, text, colours,
-  and interaction — on a `<canvas>` element, accompanied by a
-  visually-hidden semantic mirror of the page content for search engines
-  and assistive technology (§7.1).
-- **`html` (alternative, `--target html`).** The file is conventional
-  semantic HTML with inline CSS and, only when needed, a small JavaScript
+- **`html` (default since 2.0).** The file is conventional semantic
+  HTML with inline CSS and, only when needed, a small JavaScript
   runtime (§7.2).
+- **`canvas` (opt-in).** The file is a minimal shell plus generated
+  JavaScript that draws the entire page — layout, text, colours, and
+  interaction — on a `<canvas>` element, accompanied by a
+  visually-hidden semantic mirror of the page content for search engines
+  and assistive technology, and a Reader view that renders that mirror
+  visibly (§7.1).
 
-### 7.1 Canvas target (primary)
+Which target a compile uses is resolved by §7.3.
+
+### 7.1 Canvas target (opt-in)
 
 #### 7.1.1 Architecture decision record
 
-**Decision.** The primary code-generation target renders the page on a
-`<canvas>` element. The emitted document contains no HTML/CSS content
+**Decision (v1.0; default superseded in 2.0, see below).** The canvas
+code-generation target renders the page on a `<canvas>` element. The emitted document contains no HTML/CSS content
 elements for layout or styling: every heading, paragraph, image, link,
 button, and form field is drawn by generated JavaScript. The document is a
 **hybrid**: alongside the canvas it carries a visually-hidden semantic
@@ -632,23 +654,43 @@ differences.
 | --------- | ---------- |
 | Canvas-drawn text is not indexable by search engines by itself. | The semantic mirror layer (§7.1.2) carries the identical text in real HTML, plus title/meta/JSON-LD. Google indexes the mirror; see §7.1.3 for an honest account of what that does and does not achieve. |
 | Screen readers cannot read canvas-drawn text. | The mirror is a genuine text alternative: the canvas is labelled and described by it (§7.1.5), and the mirror is reachable by assistive technology. |
-| Text cannot be selected, copied, or found with find-in-page. | Accepted. The mirror text is present in the document but visually hidden, so it is not selectable in the rendered page either. Authors who need selectable text should use the `html` target. |
+| Drawn text cannot be selected, copied, or found with find-in-page. | Mitigated in 2.0: the built-in Reader view (§7.1.5) renders the mirror visibly with basic styling — selectable, findable, screen-reader parity — and back. Drawn pixels themselves remain unselectable; authors who need native text behaviour by default should use the `html` target. |
 | Generated JavaScript is larger than the HTML target's output: layout, text wrapping, hit-testing, and input handling are a fixed engine cost. | The engine is emitted once and driven by a compact data description of the page (§7.1.4), and everything is minified (§7.4). The compiler reports the measured byte cost of each target, including the mirror, at build time. |
-| Mobile virtual keyboards and IME input have no native field to attach to. | v1.0 uses keyboard events on the focusable canvas (§7.1.6); desktop keyboards work fully. Mobile text entry is a known v1.0 limitation, documented in §7.1.6. |
+| Mobile virtual keyboards and IME input have no native field to attach to. | The engine uses keyboard events on the focusable canvas (§7.1.6); desktop keyboards work fully. Mobile text entry on the canvas is a known limitation, documented in §7.1.6. Reader view exposes real form controls. |
 | Form fields lack native browser behaviours (autofill, native validation UI). | The engine implements required-field validation and field types itself (§7.1.6). Authors needing native form behaviour should use the `html` target. |
+
+**Superseding decision (2.0).** Canvas remains a fully supported
+target, but it is no longer the default. The default is the target
+with native semantics, the smallest output, and zero hidden-text
+risk — `html`. Canvas is chosen explicitly (`HEAD TARGET "canvas"`,
+`--target canvas`, or a project `"target"`) when identical,
+compiler-controlled rendering is the goal. Rationale: external review
+established that defaulting every page to a drawn surface imposed
+canvas's costs (runtime bytes, non-native text and forms) on authors
+who never asked for them, while its SEO story required more honesty
+than "the mirror handles it" (§7.1.3). The 1.0 rationale above still
+holds for authors who opt in.
 
 #### 7.1.2 The hybrid document: visual layer + semantic mirror
 
 A canvas-target document has two layers describing **the same page**:
 
-1. **Visual layer.** One `<canvas>` element and the generated script that
-   draws on it. This is everything a sighted visitor sees and interacts
-   with.
+1. **Visual layer.** One `<canvas>` element, the generated script that
+   draws on it, and a small Reader-view toggle button (§7.1.5). The
+   canvas is everything a sighted visitor sees and interacts with in
+   canvas mode.
 2. **Semantic mirror layer.** A visually-hidden `<div>` containing the
-   page's content as ordinary semantic HTML: headings as `<h1>`–`<h3>`,
-   paragraphs as `<p>`, list items as `<li>`, links as `<a href>`, images
-   as `<img alt>`, form fields as labelled `<input>`s — the same mapping
-   as the HTML target (§7.2), minus all styling. The mirror is hidden with
+   page's content as ordinary semantic HTML with native landmarks:
+   `HEADER`/`NAV`/`MAIN`/`FOOTER`/`SECTION`/`SIDEBAR` become
+   `<header>`/`<nav>`/`<main>`/`<footer>`/`<section>`/`<aside>`, and
+   when the page has no top-level `MAIN` the remaining content is
+   wrapped in one, so the mirror always exposes header/main/footer
+   landmarks. Headings are `<h1>`–`<h3>` (hierarchy preserved),
+   paragraphs `<p>`, list items `<li>`, links `<a href>` (the `ACTIVE`
+   link carries `aria-current="page"`), images `<img alt>`, buttons
+   real `<button>`s, and form fields real `<label for>` + `<input>`
+   controls inside a `<form>` — the same mapping as the HTML target
+   (§7.2), minus styling. The mirror is hidden with
    the standard visually-hidden clip technique (`position:absolute;
    width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0);
    clip-path:inset(50%); white-space:nowrap`), **never** `display:none` or
@@ -680,13 +722,26 @@ canvas-drawn visuals themselves contribute nothing to indexing — pixels are
 not text.
 
 The mirror therefore makes the page **indexable**: its content can be
-discovered, understood, and ranked. It does not **guarantee ranking**.
-Ranking depends on content quality, relevance, backlinks, site authority,
-and the other usual factors, exactly as for any page. What the mirror
-removes is the structural barrier that would otherwise make a canvas page
-invisible to search. The mirror adds bytes to the output; the compiler
-reports the measured cost (mirror bytes and total bytes) at build time so
-authors can see the trade.
+discovered and read by a crawler. That is the claim, and it is the
+whole claim. This specification does **not** claim that a canvas page
+ranks equivalently to the same page on the HTML target, and the
+compiler's proof record (§7.5) does not either: the proof makes
+mirror equivalence *machine-verifiable by third parties* (anyone can
+run `kelik verify` and recompute that mirror text equals visible
+text), which is a statement about the document, explicitly **not a
+Google guarantee** about indexing or ranking. Ranking depends on
+content quality, relevance, backlinks, site authority, and the other
+usual factors. What the mirror removes is the structural barrier that
+would otherwise make a canvas page invisible to search; whether
+search engines extract mirror content as completely as HTML content
+is an empirical question, measured by the protocol in
+`examples/seo-test/` (identical-content pages per target, Search
+Console URL Inspection comparison, 7/28-day repeats). Until that
+measurement says otherwise, the `html` target — a full DOM with zero
+hidden-text risk — is the recommendation for SEO-critical pages
+(§7.3). The mirror adds bytes to the output; the compiler reports the
+measured cost (mirror bytes and total bytes) at build time so authors
+can see the trade.
 
 #### 7.1.4 Rendering semantics
 
@@ -809,25 +864,50 @@ for the properties above.
 
 #### 7.1.5 Accessibility
 
-- The canvas carries `role="img"` and an `aria-label` summarizing the page
-  (page title plus a short description of the page's main content and
-  actions), and `aria-describedby` pointing at the mirror container, so
-  assistive technology presents the mirror as the canvas's description.
-- The mirror itself is ordinary semantic HTML in reading order, so screen
-  reader users get the full content: headings, text, links with their
-  destinations, image alternatives, and form labels.
-- Interactive regions are keyboard-operable (§7.1.6): Tab and Shift+Tab
-  move through links, buttons, and fields in document order with a drawn
-  focus ring; Enter or Space activates the focused link or button; typing
-  edits the focused field.
-- A `<noscript>` fallback un-hides the mirror (a shell style rule inside
-  `<noscript>` resets the visually-hidden clipping), so the page's content
-  is fully readable with JavaScript disabled.
+- The canvas carries `role="application"`, an `aria-label` summarizing
+  the page (page title plus its first heading or description), and
+  `aria-describedby` pointing at the mirror container, so assistive
+  technology presents the mirror as the canvas's description. (2.0
+  changed the role from `img`: the canvas is interactive, and `img`
+  would misdescribe it.)
+- The mirror is ordinary semantic HTML in reading order with native
+  landmarks (§7.1.2), so screen-reader users get the full content:
+  headings with hierarchy preserved, text, links with destinations
+  and `aria-current` on the active link, image alternatives, and real
+  labelled form controls.
+- **Keyboard focus order (2.0).** Every interactive scene node (link,
+  button, input, video) carries a focus-order index assigned in
+  document (reading) order at compile time; the runtime sorts its hit
+  regions by that index, so Tab/Shift+Tab traverse the page in
+  reading order regardless of layout (sidebar columns, header bands).
+  The focused region is drawn with a multi-ring outline (dark outer
+  ring, light halo, blue inner ring) so it is visible on any
+  background. Enter or Space activates the focused link, button or
+  video; typing edits the focused field. Tab past the last region
+  (or Shift+Tab before the first) moves focus to the Reader view
+  button, so the page's full focus order is: Reader view button,
+  then the canvas regions in reading order.
+- **Reader view (2.0).** A small "Reader view" button (top corner,
+  `aria-pressed` toggle) swaps the canvas for the mirror rendered
+  visibly with basic clean styling — text selection, find-in-page,
+  and screen-reader parity — and back ("Canvas view"). Reader view
+  reuses the single mirror node; it never injects a second copy of
+  the content, so reader text cannot diverge from canvas text. The
+  Reader-view runtime and styles exist only on the canvas target
+  (reported as the `reader` byte part). A `#reader` URL fragment
+  opens the page in Reader view; `#focus=N` pre-focuses focus
+  region N (for keyboard testing and screenshots).
+- A `<noscript>` fallback un-hides the mirror (a shell style rule
+  inside `<noscript>` resets the visually-hidden clipping and hides
+  the Reader view button), so the page's content is fully readable
+  with JavaScript disabled.
 
-Known limits, stated plainly: the mirror's form fields are text
-alternatives, not operable controls, for assistive-technology users — form
-submission through the canvas requires the keyboard model of §7.1.6.
-Authors whose pages must be fully operable by assistive technology should
+Known limits, stated plainly: in canvas mode, form fields are drawn
+controls operated through the keyboard model of §7.1.6 — they are
+fully keyboard-operable, but they are not native controls (no
+autofill, no IME, no mobile virtual keyboard). Reader view and the
+noscript fallback expose the mirror's real form controls. Authors
+whose pages must be natively operable by assistive technology should
 use the `html` target.
 
 #### 7.1.6 Interaction model
@@ -836,9 +916,8 @@ use the `html` target.
   input, and video placeholder. Pointer events are mapped through the
   scroll offset and DPR transform into page coordinates and tested against
   regions in reverse paint order (topmost first).
-- **Hover.** Moving the pointer over a link or button sets the `pointer`
-  cursor and draws the element's hover state (link underline emphasized;
-  button slightly darkened); over an input, the `text` cursor.
+- **Hover.** Moving the pointer over an interactive region sets the
+  `pointer` cursor; elsewhere the `default` cursor.
 - **Activation.** Clicking a link navigates to its (validated, §6.3) URL
   in the same tab. Clicking a button runs its action (§6.5):
   `OPEN_CONTACT` scrolls the form into view and focuses its first field;
@@ -846,32 +925,35 @@ use the `html` target.
   outlined and the first is focused), then draws a thank-you message in
   place of the form's button area and resets the fields.
 - **Keyboard.** The canvas is focusable (`tabindex="0"`). Tab/Shift+Tab
-  cycle interactive regions in document order, scrolling the focused
-  region into view and drawing a focus ring. Enter/Space activates a
-  focused link or button. When an input is focused: printable characters
-  insert at the caret; Backspace/Delete edit; Left/Right/Home/End move
-  the caret; Enter submits the enclosing form (equivalent to
-  `SUBMIT_FORM`); the caret blinks via `requestAnimationFrame`. When no
-  input is focused, arrow keys and PageUp/PageDown scroll.
-- **Mobile keyboards (v1.0 limitation).** The shell contains no `<input>`
-  element for the operating system to attach a virtual keyboard or IME to
-  (§7.1.8), so text entry on touch devices is not available in v1.0;
-  drawn fields can be focused and submitted, but not typed into, on such
-  devices. This is a deliberate consequence of the shell contract. A
-  future revision may amend the contract to permit a single hidden
-  keyboard-capture input; until then, pages whose primary purpose is form
-  entry on mobile should use the `html` target.
+  move through interactive regions in reading order (§7.1.5),
+  scrolling the focused region into view and drawing its focus
+  outline; Tab past either end moves to the Reader view button.
+  Enter/Space activates a focused link, button or video. When an
+  input is focused: printable characters append at the caret (the
+  caret is always at the end of the value in 2.0 — there is no
+  mid-text caret movement), Backspace deletes the last character,
+  Space types a space, and Enter submits the enclosing form
+  (equivalent to `SUBMIT_FORM`); the caret blinks on a timer. When
+  no input is focused, Space, arrow keys and PageUp/PageDown scroll.
+- **Mobile keyboards (known limitation).** Canvas-mode fields are
+  drawn, not native `<input>` elements, so there is nothing for a
+  virtual keyboard or IME to attach to; drawn fields can be focused
+  and submitted, but not typed into, on touch devices. Reader view
+  (§7.1.5) exposes the mirror's real inputs, which do accept touch
+  keyboards. Pages whose primary purpose is form entry on mobile
+  should use the `html` target.
 - **Touch.** Taps activate regions like clicks; vertical drags scroll.
 
 #### 7.1.7 v1.0 rendering limitations
 
 The canvas engine implements the layout model of §7.1.4 and no more.
-Specifically, v1.0 does not implement: flex/grid layout (`DISPLAY` values
-other than `none` are block), justified text, text selection, in-page
-video playback, or CSS animations/transitions. These are limitations of
-the target, not of the language: the same program compiled with
-`--target html` gets the browser's full CSS behaviour for the properties
-it uses.
+Specifically, the canvas target does not implement: flex/grid layout
+(`DISPLAY` values other than `none` are block), justified text, text
+selection of drawn pixels (Reader view, §7.1.5, provides selectable
+text), in-page video playback controls beyond play/pause, or CSS
+animations/transitions. These are limitations of the target, not of
+the language: the same program compiled for the `html` target gets
+the browser's full CSS behaviour for the properties it uses.
 
 #### 7.1.8 Shell contract
 
@@ -884,26 +966,33 @@ nothing else:
    (§7.5) as one `<meta name="kelik-proof">` and one
    `<!--kelik-proof:...-->` comment; one JSON-LD
    `<script type="application/ld+json">` `WebPage` block (§7.1.2); one
-   shell `<style>` element.
+   shell `<style>` element; one `<noscript>` element containing a
+   `<style>` that un-hides the mirror and hides the Reader view button.
 3. The shell `<style>` may contain only: a margin/padding reset for
-   `html,body`; `canvas{display:block}`; the page `background` colour
-   from the global `BACKGROUND` property (so the page does not flash
-   white before the script runs); and the visually-hidden utility class
-   used by the mirror. It must not contain any rule that styles page
-   content — there is no styled content; content is drawn.
-4. In `<body>`: one `<canvas id="kelik" tabindex="0" role="img"
-   aria-label="…" aria-describedby="kelik-mirror">` element, whose
-   fallback content is a short text summary for browsers without canvas
-   support; one `<div id="kelik-mirror">` with the visually-hidden class
-   containing the semantic mirror (§7.1.2); one `<noscript>` element
-   containing a `<style>` that un-hides the mirror; and one `<script>`
-   element with the generated engine and scene description.
+   `html,body` (including `overflow:hidden`, since the canvas scrolls
+   virtually); `canvas{display:block}`; the visually-hidden utility
+   class used by the mirror; and the Reader-view chrome (the toggle
+   button's own rule and rules scoped under `body.kelik-reader` that
+   style the mirror while Reader view is active). It must not contain
+   any rule that styles page content in canvas mode — there is no
+   styled content; content is drawn.
+4. In `<body>`: one Reader view toggle
+   `<button id="kelik-reader" type="button" aria-pressed="false">`;
+   one `<canvas id="z" tabindex="0" role="application"
+   aria-label="…" aria-describedby="kelik-text">` element; one
+   `<div class="kelik-mirror" id="kelik-text">` containing the
+   semantic mirror (§7.1.2); and one `<script>` element with the
+   scene description, theme, generated engine, and Reader-view
+   toggle code.
 
-No other elements, attributes, or styles are permitted in the shell. In
-particular there are no content-styling CSS rules, no external resources,
-and no hidden keyboard-capture input in v1.2 (§7.1.6).
+No other elements, attributes, or styles are permitted in the shell.
+In particular there are no content-styling CSS rules in canvas mode,
+no external resources, and no hidden keyboard-capture input (§7.1.6).
+The Reader view button's label ("Reader view"/"Canvas view") is
+shell chrome, not page content: it is excluded from the mirror, the
+scene, and the proof record's visible-text hash.
 
-### 7.2 HTML target (`--target html`)
+### 7.2 HTML target (default)
 
 The HTML target emits semantic HTML with a single inline `<style>` block
 and, only when the page contains a `FORM` or any `ACTION`, a small inline
@@ -953,19 +1042,40 @@ The semantic mirror of §7.1.2 is the same content mapping without the
 `<style>` block or runtime; the two targets share this mapping code path
 so mirror and HTML-target content agree by construction.
 
-### 7.3 Choosing a target
+### 7.3 Target selection and choosing a target
+
+**Selection (normative, v2.0).** The target for a compile is resolved
+in this order:
+
+1. An explicit target: the CLI `--target` flag, a `kelik.json`
+   `"target"` in project builds (§10.2), or the `target` option of
+   the programmatic `compile()` API.
+2. The page's `HEAD TARGET` property (§6.2), when present and valid.
+3. `html`.
+
+An invalid `TARGET` value is KL3024 (error, with a fix) — resolution
+never silently guesses. `kelik check` and budget enforcement (§6.7)
+measure the resolved target. The resolved target is reported in
+compile output and in the proof record's `target` field.
+
+**Choosing.** `html` is the default because it is the target with
+native semantics, the smallest output, and zero hidden-text risk.
+Choose `canvas` explicitly when identical, compiler-controlled
+rendering is the goal.
 
 | Need | Target |
 | ---- | ------ |
-| Default; identical appearance everywhere; drawn surface | `canvas` |
-| Selectable/copyable text, find-in-page | `html` |
-| Fully operable forms for assistive technology; native autofill | `html` |
-| Text entry on mobile devices (v1.0) | `html` |
-| Smallest possible output for a simple page | `html` (no engine cost) |
-| In-page video playback | `html` |
+| Default; smallest output; SEO-critical pages | `html` |
+| Selectable/copyable text by default, find-in-page | `html` |
+| Native form controls; autofill; text entry on mobile | `html` |
+| In-page video playback with native controls | `html` |
+| Identical drawn appearance in every browser | `canvas` |
+| Drawn surface with Reader view as the text fallback | `canvas` |
 
-Both targets are indexable: the canvas target via its mirror (§7.1.3), the
-HTML target natively.
+Both targets are indexable: the HTML target natively, the canvas
+target via its mirror (§7.1.3). Indexable is not a ranking claim;
+§7.1.3 states what is known, what is not claimed, and how the open
+question is being measured.
 
 ### 7.4 Lightweight output rules
 
@@ -1036,7 +1146,12 @@ the identical normalisation, so it reconciles purely decorative
 framing without hiding content differences. On the canvas target the
 two hashes are computed from genuinely different layers (the scene
 the canvas draws vs the mirror HTML), which makes the equality claim
-a machine-checked form of the anti-cloaking rule (§7.1.2).
+a machine-checked form of the anti-cloaking rule (§7.1.2). The
+equality claim is *machine-verifiable by third parties*: anyone can
+run `kelik verify` on the shipped file and recompute both hashes.
+It is a claim about the document's internal consistency, explicitly
+not a guarantee from any search engine about indexing or ranking
+(§7.1.3).
 
 **Build hash (normative).** Replace the proof JSON payload in both
 the comment and the meta with the canonical proof JSON (object keys
@@ -1122,6 +1237,7 @@ reused or renumbered within a major version (§12).
 | KL3021 | error    | semantic | Invalid `BUDGET` format (v1.2): expected a size such as `"20KB"` (§6.7). Carries a fix. |
 | KL3022 | error    | semantic | Budget exceeded (v1.2): emitted output larger than the effective `BUDGET`. Reports actual bytes, budget bytes, overage and largest contributors (§6.7). |
 | KL3023 | warning  | semantic | Near budget (v1.2): emitted output within 10% of the `BUDGET` limit (§6.7). |
+| KL3024 | error    | semantic | Invalid `TARGET` (v2.0): `HEAD TARGET` is not `"html"` or `"canvas"` (§6.2, §7.3). Carries a fix. |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
@@ -1199,10 +1315,15 @@ breaking change (§12).
 18. **Duplicate properties: first wins, with a warning.**
     *Rationale:* matches the AST's lookup rule and CSS's forgiving
     spirit; the warning tells the author one of the two is dead.
-19. **Canvas is the primary target, with a semantic mirror.** (§7.1.1.)
-    *Rationale:* the language author's direction that output contain no
-    HTML/CSS content elements; the mirror keeps the result indexable and
-    accessible without compromising that direction.
+19. **Canvas renders with a semantic mirror; HTML is the default
+    target (2.0).** (§7.1.1, §7.3.) *Rationale:* the 1.0 direction —
+    output containing no HTML/CSS content elements, kept indexable and
+    accessible by the mirror — remains available as an explicit
+    choice. External review showed defaulting to it imposed canvas's
+    costs on every page and overstated its SEO position; 2.0 makes
+    the native, smallest, zero-hidden-text-risk target the default
+    and canvas opt-in via `TARGET "canvas"`. Supersedes the 1.0 form
+    of this decision ("canvas is the primary target").
 20. **No raw-HTML escape hatch.** There is no way to embed arbitrary HTML
     or CSS in a Kelik program. *Rationale:* an escape hatch would void
     the safety guarantees of §11 and the mirror's anti-cloaking rule.
@@ -1227,6 +1348,25 @@ breaking change (§12).
     *Rationale:* a proof that can be switched off proves nothing about
     the pages that matter; the record's ~1.1 KB cost is measured and
     reported instead of hidden, and the budget contract counts it.
+26. **Target selection is explicit, then page, then html (v2.0).**
+    CLI/project target beats `HEAD TARGET`, which beats the `html`
+    default (§7.3); an invalid `TARGET` is KL3024, never a silent
+    guess. *Rationale:* a page should be able to pin its rendering
+    in source (so recompiling a canvas site keeps its look), while
+    tooling retains the final say; 1.x files without `TARGET` keep
+    compiling and are told exactly what changed (`kelik migrate`).
+27. **Reader view renders the mirror, never a copy (v2.0).** The
+    canvas target's text fallback is the single mirror node shown
+    visibly (§7.1.5). *Rationale:* a second, divergent text copy
+    would void the anti-cloaking rule and the proof's
+    mirror-equivalence claim; one source keeps both true by
+    construction.
+28. **Indexability is claimed; ranking equivalence is measured, not
+    claimed (v2.0).** (§7.1.3.) *Rationale:* the mirror makes canvas
+    pages indexable — a verifiable property of the document. Whether
+    search engines treat mirror content like HTML content is an
+    empirical question; Kelik ships the measurement protocol
+    (`examples/seo-test/`) instead of an assertion.
 
 ---
 
@@ -1240,36 +1380,37 @@ One file is one page (§9.16). Compiling `about.kelik` produces
 
 ### 10.2 Project file: `kelik.json`
 
-A multi-page site is a project: a directory containing a `kelik.json`
-file and the page sources it lists.
+A project is a directory containing a `kelik.json` file. The file is
+optional: a missing file means defaults apply and no diagnostic is
+produced. `kelik build [dir]` compiles the project's entry file into
+its output directory; single-file commands (`compile`, `check`) load
+the nearest `kelik.json` (the input file's directory first, then the
+working directory) for its `plugins` and `budget` defaults.
 
 ```json
 {
   "name": "zee-developers",
-  "version": "1.0",
-  "target": "canvas",
-  "pages": ["index.kelik", "about.kelik", "contact.kelik"],
-  "output": "dist",
-  "options": {
-    "minify": true
-  }
+  "entry": "index.kelik",
+  "outDir": "dist",
+  "target": "html",
+  "budget": "20KB",
+  "plugins": ["./plugins/testimonial.js"]
 }
 ```
 
 | Field     | Type     | Required | Meaning |
 | --------- | -------- | -------- | ------- |
-| `name`    | string   | yes      | Project name. |
-| `version` | string   | yes      | Kelik language version the project targets (`"1.0"`). |
-| `target`  | string   | no       | `"canvas"` (default) or `"html"`. The CLI `--target` flag overrides it. |
-| `pages`   | string[] | yes      | Page source files, relative to the project root. Each compiles to a same-named `.html` file (`index.kelik` → `index.html`). |
-| `output`  | string   | no       | Output directory, relative to the project root. Default `"dist"`. |
-| `options.minify` | boolean | no | Minify generated output (§7.4). Default `true`. |
-| `budget`  | string   | no       | Default page-weight budget for every page, e.g. `"20KB"` (§6.7). A page `BUDGET` overrides it. |
+| `name`    | string   | no       | Project name. Default: the directory name. |
+| `entry`   | string   | no       | Entry `.kelik` file `kelik build` compiles. Default: `main.kelik`, else `index.kelik` when present. |
+| `outDir`  | string   | no       | Output directory, relative to the project root. Default `"dist"`. |
+| `target`  | string   | no       | `"html"` or `"canvas"`. Overrides the entry page's `HEAD TARGET` in builds (§7.3). Unset: the page's `TARGET`, then `html`. |
+| `budget`  | string/number | no  | Default page-weight budget, e.g. `"20KB"` (§6.7). A page `BUDGET` overrides it. |
+| `plugins` | string[] | no       | Plugin module paths, relative to the project root (§13). |
 
-Links between pages use ordinary relative URLs (`URL "/about.html"` or
-`URL "about.html"`), validated by the URL policy (§6.3). The compiler does
-not rewrite URLs between targets: a project's pages share one target, so
-links are consistent.
+Invalid JSON is KL4001; an invalid field value is KL4002. Links
+between pages use ordinary relative URLs (`URL "about.html"`),
+validated by the URL policy (§6.3); the compiler does not rewrite
+URLs between targets.
 
 ---
 
@@ -1314,26 +1455,40 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **1.2**). The
-  compiler is versioned with semantic versioning; compiler 1.2.0
-  implements language 1.2. Language 1.2 is additive over 1.1 (the
-  `BUDGET`/`BADGE` head properties, proof records, `kelik verify`,
-  three diagnostic codes); language 1.1 was additive over 1.0
+- The language is versioned `MAJOR.MINOR` (this document: **2.0**). The
+  compiler is versioned with semantic versioning; compiler 2.0.0
+  implements language 2.0.
+- **Language 2.0 is a breaking release.** The breaking change is the
+  default output target: a compile with no explicit target and no
+  `HEAD TARGET` produced `canvas` under 1.x and produces `html`
+  under 2.0. Everything else in 2.0 is additive: the `TARGET` head
+  property, diagnostic KL3024, canvas accessibility upgrades
+  (reading-order focus, landmark mirror, Reader view), and
+  `grammar.json`'s `defaultTarget` field. 1.2 was additive over 1.1
+  (the `BUDGET`/`BADGE` head properties, proof records, `kelik
+  verify`, three diagnostic codes); 1.1 was additive over 1.0
   (tutorial-layout commands, two properties, one diagnostic code).
-  Older programs compile unchanged — output gains the proof record —
-  and `kelik migrate` reports them compatible.
+- **1.x files still compile under 2.0.** No 1.x program becomes an
+  error. A 1.x file without `TARGET` changes *output* (html instead
+  of canvas); adding `TARGET "canvas"` to its `HEAD` restores the
+  1.x rendering exactly. Compiling a file that declares a 1.x
+  version warns KL3016 naming this change, and `kelik migrate`
+  reports it per file (compatible, with the default-target note when
+  the file has no `TARGET`). Files declaring a major the compiler
+  does not implement (e.g. 0.x or 3.x) are not migrated automatically.
 - **Minor language versions are additive:** new commands, properties,
   actions, and diagnostic codes may be added; existing programs keep their
   meaning. New diagnostic codes take the next free number in their range.
 - **Major language versions may break:** removing or changing a command,
-  property, or any decision in §9 requires a major version bump.
+  property, a default, or any decision in §9 requires a major version bump.
 - Diagnostic codes are never reused or renumbered within a major version,
   so tooling and documentation can rely on them.
-- A project's `kelik.json` declares the language version it targets
-  (§10.2). A compiler refuses a project whose major version it does not
-  implement, and warns when the project's minor version is newer than its
-  own.
-- Deprecated features (none in v1.0) are announced in a minor version,
+- A file declares the language version it targets with a
+  `// kelik: X.Y` header (§4.1 item 7). A compiler warns (KL3016) when
+  the declared major differs from its own, or the declared minor is
+  newer than it implements; older minors of the same major compile
+  without comment.
+- Deprecated features (none so far) are announced in a minor version,
   keep working with a warning for at least one minor cycle, and are
   removed only in a major version.
 
@@ -1349,16 +1504,19 @@ alongside this specification in the compiler repository.)
 - **`grammar.json`** — a machine-readable definition of the language:
   the keyword table (§3.2), the EBNF productions (§4), per-block property
   tables with required flags and value kinds (§6.2, §6.4), the URL and
-  action policies (§6.3, §6.5), and the diagnostic code table (§8). It is
+  action policies (§6.3, §6.5), the output targets with the default
+  target (§7.3), and the diagnostic code table (§8). It is
   generated from the same source of truth the semantic analyzer uses, so
   the machine-readable and human-readable definitions cannot drift apart.
   Where `grammar.json` and this document disagree, this document wins and
   the discrepancy is a bug.
 - **Structured diagnostics.** Every diagnostic is available as JSON:
-  `{ "severity", "code", "message", "span": { "line", "column", "endLine",
-  "endColumn" }, "suggestion"? }`. Codes are the stable ZV codes of §8.
-  Where a mechanical fix exists (a mistyped command, a missing required
-  property), `suggestion` carries the fix in machine-applicable form.
+  `{ "severity", "code", "message", "line", "column", "endLine",
+  "endColumn", "fix"? }`. Codes are the stable KL codes of §8. Where a
+  mechanical fix exists (a mistyped command, a missing required
+  property, an invalid `TARGET`), `fix` carries `{ description, edits }`
+  in machine-applicable form (apply edits in reverse document order,
+  then recompile).
 - **AST as JSON + source printer.** The AST (§5) serializes to JSON
   losslessly, and the source printer renders an AST back to canonical
   Kelik source (uppercase keywords, one command per line, standard
@@ -1380,7 +1538,8 @@ alongside this specification in the compiler repository.)
   `llms.txt` (index of documentation for language models), and a one-screen
   language card (the whole language on one page: commands, properties,
   actions, error codes) accompany this specification.
-- **Migration.** A `kelik migrate` command upgrades a project between
-  language versions. In v1.0 it is a stub that verifies the declared
-  version (§10.2) and reports that no migration is needed; it exists so
-  the upgrade path is defined before the first breaking change.
+- **Migration.** `kelik migrate <file>` reports the spec version a
+  file declares and what moving to the compiler's version means: for
+  1.x files under 2.0 it reports compatibility plus the
+  default-target change (and the `TARGET "canvas"` remedy when the
+  file has no `TARGET`); for unsupported majors it exits 1 (§12).

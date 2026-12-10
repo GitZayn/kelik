@@ -1,9 +1,10 @@
-// kelik: 1.1
+// kelik: 2.0
 PAGE "Kelik Tutorial"
 HEAD
     TITLE "Kelik Tutorial"
     DESCRIPTION "Learn Kelik — the language for building websites without HTML, CSS or JavaScript."
     AUTHOR "Zain"
+    TARGET "canvas"
 END HEAD
 STYLE
     BACKGROUND "#ffffff"

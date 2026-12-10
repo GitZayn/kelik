@@ -89,20 +89,30 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("cli: compile (canvas default target)", () => {
-  it("compiles to a canvas document by default and returns 0", async () => {
+describe("cli: compile (html default target)", () => {
+  it("compiles to an HTML document by default and returns 0", async () => {
     writeFileSync(join(dir, "hello.kelik"), VALID_SOURCE);
 
     const code = await main(["compile", "hello.kelik"]);
 
     expect(code).toBe(0);
     const html = readOnlyOutput(dir);
-    expect(html).toContain("<canvas");
+    expect(html).not.toContain("<canvas");
+    expect(html).toContain("<h1>Hello</h1>");
     expect(html).toContain("<title>Hello Page</title>");
-    // No visible <h1> element: heading text is drawn on the canvas
-    // (and mirrored in the hidden SEO layer, not as a visible heading
-    // outside .kelik-mirror — see tests/canvas.test.ts for that check).
-    expect(html).toContain("Hello");
+    expect(consoleOutput()).toContain("html target");
+  });
+
+  it("honours HEAD TARGET \"canvas\" without a flag", async () => {
+    writeFileSync(
+      join(dir, "hello.kelik"),
+      VALID_SOURCE.replace('    TITLE "Hello Page"', '    TITLE "Hello Page"\n    TARGET "canvas"'),
+    );
+
+    const code = await main(["compile", "hello.kelik"]);
+
+    expect(code).toBe(0);
+    expect(readOnlyOutput(dir)).toContain("<canvas");
   });
 
   it("returns 1 and writes nothing when semantic analysis fails", async () => {
@@ -200,7 +210,7 @@ describe("cli: meta commands", () => {
 });
 
 describe("cli: build with kelik.json", () => {
-  it("builds the project entry into outDir (canvas by default)", async () => {
+  it("builds the project entry into outDir (html by default)", async () => {
     writeFileSync(join(dir, "index.kelik"), VALID_SOURCE);
     writeFileSync(
       join(dir, "kelik.json"),
@@ -215,7 +225,8 @@ describe("cli: build with kelik.json", () => {
 
     expect(code).toBe(0);
     const html = readOnlyOutput(join(dir, "dist"));
-    expect(html).toContain("<canvas");
+    expect(html).not.toContain("<canvas");
+    expect(html).toContain("<h1>Hello</h1>");
     expect(html).toContain("<title>Hello Page</title>");
   });
 
@@ -294,7 +305,8 @@ describe("cli: agent-first commands", () => {
     const parsed = parseJsonOutput(stdoutText) as Record<string, unknown>;
     const stats = parsed.stats as { bytes?: unknown } | undefined;
     expect(typeof (stats?.bytes ?? parsed.bytes)).toBe("number");
-    expect(readOnlyOutput(dir)).toContain("<canvas");
+    expect(parsed.target).toBe("html");
+    expect(readOnlyOutput(dir)).toContain("<h1>Hello</h1>");
   });
 
   it("ast prints the AST as JSON with kind Program and specVersion", async () => {
@@ -305,7 +317,7 @@ describe("cli: agent-first commands", () => {
     expect(code).toBe(0);
     const parsed = parseJsonOutput(stdoutText) as Record<string, unknown>;
     expect(parsed.kind).toBe("Program");
-    expect(parsed.specVersion).toBe("1.2");
+    expect(parsed.specVersion).toBe("2.0");
   });
 
   it("grammar prints machine-readable grammar JSON", async () => {
@@ -316,7 +328,7 @@ describe("cli: agent-first commands", () => {
       specVersion?: unknown;
       commands?: unknown[];
     };
-    expect(parsed.specVersion).toBe("1.2");
+    expect(parsed.specVersion).toBe("2.0");
     expect(Array.isArray(parsed.commands)).toBe(true);
     const names = (parsed.commands ?? []).map((c) =>
       typeof c === "string"
@@ -328,7 +340,7 @@ describe("cli: agent-first commands", () => {
     expect(names).toContain("FORM");
   });
 
-  it("migrate accepts a file declaring kelik 1.0", async () => {
+  it("migrate accepts a file declaring kelik 1.0 and reports the default-target change", async () => {
     writeFileSync(
       join(dir, "hello.kelik"),
       `// kelik: 1.0\n${VALID_SOURCE}`,
@@ -338,6 +350,8 @@ describe("cli: agent-first commands", () => {
 
     expect(code).toBe(0);
     expect(consoleOutput()).toContain("1.0");
+    expect(consoleOutput()).toContain("Default target changed in spec 2.0");
+    expect(consoleOutput()).toContain('TARGET "canvas"');
   });
 
   it("migrate rejects an unsupported kelik 0.9 file", async () => {

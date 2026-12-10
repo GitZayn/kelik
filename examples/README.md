@@ -5,9 +5,9 @@ produces. Compile any of them with:
 
 ```sh
 node dist/cli.js compile examples/zee-developers.kelik
-# canvas target (default): hybrid document — canvas visuals + SEO mirror
-node dist/cli.js compile examples/zee-developers.kelik --target html
-# HTML target: classic semantic HTML/CSS
+# html target (default since spec 2.0): semantic HTML/CSS
+node dist/cli.js compile examples/zee-developers.kelik --target canvas
+# canvas target: hybrid document — canvas visuals + semantic mirror + Reader view
 ```
 
 ## `plain.kelik` — the smallest useful page
@@ -33,7 +33,7 @@ What it demonstrates:
 - The lightweight guarantee: because the page uses no actions, forms or
   navigation, the compiled output contains **no JavaScript at all** and only
   the CSS rules the page actually needs. The test suite budgets this example
-  at **under 1,500 bytes** of HTML (including the v1.2 proof record).
+  at **under 1,500 bytes** of HTML (including the proof record).
 
 ## `contact.kelik` — forms and inputs
 
@@ -95,6 +95,22 @@ What it demonstrates:
   budget, badge) from the file itself.
 - The footer badge — "Built with Kelik · 15.0 KB · verified" — whose
   size text is itself a verified claim.
+
+## `showcase-driving-school/` — a four-page site (2.0)
+
+A complete UK driving-school website (home, prices, recent passes,
+contact form) on the default html target, with the same site
+hand-written in HTML/CSS/JS beside it for comparison. Measured
+numbers, the authoring check-loop log, and honest limits:
+[`docs/SHOWCASE.md`](../docs/SHOWCASE.md).
+
+## `seo-test/` — canvas vs HTML indexability measurement (2.0)
+
+Two identical-content pages differing only in `TARGET`, plus the
+Search Console protocol for measuring whether the canvas mirror is
+indexed as completely as HTML. Kelik claims indexability, not
+ranking equivalence — this folder is how the open question gets
+measured.
 
 ## Running the examples through the tests
 

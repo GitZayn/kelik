@@ -5,14 +5,19 @@
  * compile() runs the whole pipeline and never throws: every problem is
  * reported as a Diagnostic, and output is null when any error occurred.
  *
- * Targets:
- *  - "canvas" (default, Zain's direction 2026-12-10): a hybrid document — a
- *    minimal HTML shell whose visual layer is a <canvas> drawn entirely by
- *    generated JavaScript (no HTML/CSS content elements for layout/styling),
- *    plus a visually-hidden semantic mirror layer (title/meta/JSON-LD and
- *    text identical to the canvas content) so the page is indexable and
- *    accessible, with a <noscript> fallback.
- *  - "html": the HTML/CSS target (lightweight, SEO-friendly).
+ * Targets (selection order, spec 2.0): an explicit CompileOptions.target
+ * (the CLI --target flag, or a kelik.json "target" in project builds)
+ * wins; otherwise the page's HEAD TARGET property; otherwise "html".
+ *  - "html" (default since spec 2.0): semantic HTML/CSS, zero JavaScript
+ *    unless a button carries an action. The recommended target for
+ *    SEO-critical pages.
+ *  - "canvas": a hybrid document — a minimal HTML shell whose visual
+ *    layer is a <canvas> drawn entirely by generated JavaScript (no
+ *    HTML/CSS content elements for layout/styling), plus a
+ *    visually-hidden semantic mirror layer (title/meta/JSON-LD and text
+ *    identical to the canvas content) so the page is indexable, a
+ *    built-in Reader view that renders the mirror visibly, and a
+ *    <noscript> fallback.
  *
  * Budget contract (spec 1.2): a HEAD BUDGET (or a project default
  * budget) caps the emitted size per target. Over-budget output is
@@ -109,10 +114,30 @@ const EMPTY_STATS: CompileStats = {
   proofBytes: 0,
 };
 
+/** The HEAD TARGET a page declares ("html" | "canvas"), or null. */
+export function pageTarget(ast: ProgramNode | null): Target | null {
+  const head = ast?.page?.head;
+  if (!head) return null;
+  const prop = getProp(head.props, "TARGET");
+  if (!prop || typeof prop.value !== "string") return null;
+  const value = prop.value.trim().toLowerCase();
+  return value === "html" || value === "canvas" ? value : null;
+}
+
+/**
+ * Target selection (spec 2.0): explicit option (CLI --target / project
+ * target) > HEAD TARGET > "html". An invalid HEAD TARGET is KL3024
+ * (semantic analysis), so resolution falls back to "html" only for
+ * reporting; the compile still fails on the diagnostic.
+ */
+export function resolveTarget(ast: ProgramNode | null, explicit?: Target): Target {
+  return explicit ?? pageTarget(ast) ?? "html";
+}
+
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
-  const target: Target = options.target ?? "canvas";
   const registry = createRegistry(options.plugins ?? []);
   const { ast, diagnostics } = parse(source, registry);
+  const target: Target = resolveTarget(ast, options.target);
   const all: Diagnostic[] = [...diagnostics];
 
   if (ast && ast.page) {

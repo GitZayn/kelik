@@ -1,0 +1,58 @@
+// kelik: 2.0
+// SEO comparison page — HTML target. Content is IDENTICAL to
+// seo-test-canvas.kelik; only the TARGET line differs. See README.md
+// in this folder for the Search Console comparison protocol.
+PAGE "Kelik SEO Test"
+
+HEAD
+    TITLE "Kelik SEO Test Page"
+    DESCRIPTION "A controlled page for measuring how search engines index Kelik canvas output versus Kelik HTML output."
+    LANGUAGE "English"
+    TARGET "html"
+END HEAD
+
+BODY
+    HEADER
+        H1 "Kelik SEO Test"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "/"
+            END
+            LINK
+                TEXT "About"
+                URL "/about"
+            END
+        END
+    END
+
+    MAIN
+        H1 "Measuring search indexing honestly"
+        P "This page exists to compare two ways of publishing the same content. One version is semantic HTML. The other is drawn on a canvas with a semantic mirror. Everything else — headings, paragraphs, lists and links — is identical."
+
+        H2 "Kelik mirror indexability measurement"
+        P "The phrase Kelik mirror indexability measurement appears in this heading and paragraph so index coverage can be checked with an exact-phrase search. If a search engine can find this sentence, it has read the text of the page, whichever target produced it."
+
+        H2 "What is being compared"
+        LIST
+            ITEM "Whether the page is indexed at all"
+            ITEM "Which headings the search engine extracts"
+            ITEM "Whether the exact phrase above is searchable"
+            ITEM "How the rendered HTML compares in URL Inspection"
+        END
+
+        H2 "What is not being claimed"
+        P "Indexability is not ranking. This test measures whether the text is discoverable and understood; it does not promise any position in search results. Ranking depends on relevance, authority and many other factors."
+
+        SECTION
+            H2 "Method in brief"
+            P "Deploy both pages, inspect each URL in Search Console, compare the rendered HTML and extracted headings, then repeat the checks after 7 and 28 days. The full protocol is in the README beside this file."
+        END
+    END
+
+    FOOTER
+        P "Kelik SEO test page. Published for measurement, not marketing."
+    END
+END BODY
+
+END PAGE

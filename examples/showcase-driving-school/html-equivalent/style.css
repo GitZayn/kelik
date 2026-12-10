@@ -1,0 +1,183 @@
+/* PassFirst Driving School — hand-written equivalent stylesheet */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.6;
+  background: #f7fafc;
+  color: #14213d;
+}
+
+header.site-header {
+  background: #14213d;
+  color: #ffffff;
+}
+
+.header-inner {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+
+.header-inner h1 {
+  font-size: 24px;
+  margin: 0;
+}
+
+nav.main-nav { margin-left: auto; }
+
+nav.main-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+nav.main-nav a {
+  color: #ffffff;
+  text-decoration: none;
+}
+
+nav.main-nav a:hover { text-decoration: underline; }
+
+nav.main-nav a.active {
+  font-weight: bold;
+  text-decoration: underline;
+}
+
+.nav-toggle {
+  display: none;
+  margin-left: auto;
+  background: none;
+  border: 1px solid #ffffff;
+  color: #ffffff;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 20px;
+}
+
+section.card {
+  background: #e8f3ee;
+  border-radius: 8px;
+  padding: 20px;
+  margin: 20px 0;
+}
+
+h1.page-title { font-size: 32px; line-height: 1.25; }
+h2 { font-size: 24px; }
+
+a { color: #0b6e4f; }
+
+a.cta {
+  display: inline-block;
+  background: #0b6e4f;
+  color: #ffffff;
+  text-decoration: none;
+  padding: 12px 22px;
+  border-radius: 8px;
+  font-weight: bold;
+}
+
+img.responsive {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+table.prices {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 20px 0;
+  background: #ffffff;
+}
+
+table.prices th {
+  background: #0b6e4f;
+  color: #ffffff;
+  text-align: left;
+  padding: 10px 14px;
+}
+
+table.prices td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #dddddd;
+}
+
+table.prices tr:nth-child(even) td { background: #f1f5f3; }
+
+form.enquiry label {
+  display: block;
+  font-weight: bold;
+  margin: 16px 0 4px;
+}
+
+form.enquiry input {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  padding: 10px;
+  font-size: 16px;
+  border: 1px solid #999999;
+  border-radius: 6px;
+}
+
+form.enquiry input.invalid { border-color: #d93025; }
+
+form.enquiry .error {
+  color: #d93025;
+  font-size: 14px;
+  min-height: 1em;
+}
+
+form.enquiry button {
+  margin-top: 20px;
+  background: #0b6e4f;
+  color: #ffffff;
+  border: 0;
+  padding: 12px 22px;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.thanks {
+  background: #e8f3ee;
+  border-radius: 8px;
+  padding: 16px 20px;
+  font-weight: bold;
+}
+
+footer.site-footer {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 20px;
+  border-top: 1px solid #dddddd;
+  font-size: 14px;
+}
+
+@media (max-width: 700px) {
+  .nav-toggle { display: block; }
+  nav.main-nav {
+    display: none;
+    width: 100%;
+    margin-left: 0;
+  }
+  nav.main-nav.open { display: block; }
+  nav.main-nav ul { flex-direction: column; gap: 10px; padding: 10px 0; }
+  h1.page-title { font-size: 26px; }
+}

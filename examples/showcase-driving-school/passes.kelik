@@ -1,0 +1,116 @@
+// kelik: 2.0
+PAGE "PassFirst Recent Passes"
+
+HEAD
+    TITLE "Recent Passes | PassFirst Driving School Leeds"
+    DESCRIPTION "Recent PassFirst learners who passed their driving test in Leeds — most of them first time."
+    LANGUAGE "English"
+    AUTHOR "PassFirst Driving School"
+    BUDGET "12KB"
+    BADGE TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#F7FAFC"
+    COLOR "#14213D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#0B6E4F"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+
+    LINK
+        COLOR "#0B6E4F"
+    END
+
+    HEADER
+        BACKGROUND "#14213D"
+        COLOR "#FFFFFF"
+    END
+
+    SECTION
+        BACKGROUND "#E8F3EE"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1 "PassFirst Driving School"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "index.html"
+            END
+            LINK
+                TEXT "Prices"
+                URL "prices.html"
+            END
+            LINK
+                TEXT "Recent Passes"
+                URL "passes.html"
+                ACTIVE TRUE
+            END
+            LINK
+                TEXT "Contact"
+                URL "contact.html"
+            END
+        END
+    END
+
+    MAIN
+        H1 "Recent passes"
+        P "A few of the learners who passed with PassFirst this year. Most passed first time, with five or fewer minor faults."
+
+        SECTION
+            H2 "Aisha — passed first time, Harehills"
+            IMAGE
+                SOURCE "images/pass-aisha.jpg"
+                ALT "Aisha holding her pass certificate next to the PassFirst car"
+                WIDTH "800"
+                HEIGHT "450"
+            END
+            P "I was nervous about roundabouts, but we practised the exact ones on my test route until they felt easy. Passed with just two minors."
+        END
+
+        SECTION
+            H2 "Tom — passed first time, Headingley"
+            IMAGE
+                SOURCE "images/pass-tom.jpg"
+                ALT "Tom smiling with his pass certificate"
+                WIDTH "800"
+                HEIGHT "450"
+            END
+            P "Booked the 20-hour block after two lessons elsewhere. Clear plan every week, mock test the week before, and I passed first go."
+        END
+
+        SECTION
+            H2 "Priya — automatic, passed with zero minors"
+            IMAGE
+                SOURCE "images/pass-priya.jpg"
+                ALT "Priya giving a thumbs up beside the automatic PassFirst car"
+                WIDTH "800"
+                HEIGHT "450"
+            END
+            P "Automatic lessons fit around my shifts. My instructor worked around my rota and I passed with a clean sheet."
+        END
+
+        SECTION
+            H2 "Your photo could be next"
+            P "Start with a £25 first lesson and a plan built around your test date."
+            LINK
+                TEXT "Book your first lesson"
+                URL "contact.html"
+            END
+        END
+    END
+
+    FOOTER
+        P "PassFirst Driving School, Leeds. Call 07123 456789 or use the contact page to book."
+        P "Copyright 2026 PassFirst Driving School."
+    END
+END BODY
+
+END PAGE
