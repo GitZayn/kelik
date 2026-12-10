@@ -1,3 +1,4 @@
+import { SPEC_VERSION } from "../src/grammar.js";
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { compile } from "../src/compiler.js";
@@ -59,16 +60,24 @@ describe("html target: zee-developers example", () => {
     expect(html).toContain('href="/contact"');
   });
 
-  it("lazy-loads images", () => {
-    expect(html).toContain('loading="lazy"');
+  it("lazy-loads images (hero image is eager for LCP)", () => {
+    // Spec 3.7 asset pipeline: the first (hero) image loads eagerly
+    // with sync decoding; later images lazy-load.
+    expect(html).toContain('loading="eager"');
     expect(html).toContain('src="/images/website.jpg"');
     expect(html).toContain('alt="Website Development"');
   });
 
-  it("stays under the 4800-byte lightweight budget incl. proof record (HTML target)", () => {
+  it("stays under the 6200-byte lightweight budget incl. proof record (HTML target)", () => {
     // Spec 3.1: the mobile hamburger nav (CSS + markup) is part of
-    // this page; a plain page without nav/code stays ~1.5 KB.
-    expect(bytes).toBeLessThan(4800);
+    // this page; a plain page without nav/code stays ~2.3 KB.
+    // Budget raised from 5100 in the 3.8 polish pass: the page now
+    // carries the a11y baseline (skip link + focus-visible +
+    // focus-modality rules), page-enter/pressed smoothness CSS and
+    // a11y proof fields — deliberate weight, gzip stays ~1.6 KB.
+    // Raised 5900 → 6200 in the 3.8 builder pass: block links
+    // carry a 44px tap-target minimum height (engine QA budget).
+    expect(bytes).toBeLessThan(6200);
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 });
@@ -80,11 +89,15 @@ describe("html target: plain example (lightweight guarantees)", () => {
     expect(html).not.toContain("<script");
   });
 
-  it("stays under the 1520-byte budget incl. proof record (HTML target)", () => {
-    // 1504 bytes at 3.3: the proof's gzip fixed-point pad ("pad":"0",
-    // ~18 bytes across both copies) engages for this hash; without
-    // it the page is 1486 bytes. The pad is version-dependent.
-    expect(bytes).toBeLessThan(1520);
+  it("stays under the 2400-byte budget incl. proof record (HTML target)", () => {
+    // 1504 bytes at 3.3. Since then the plain page gained the
+    // spec 3.4 smoothness baseline (page-enter), the 3.6/3.7 a11y
+    // baseline (skip link, focus-visible ring, a11y proof fields)
+    // and the 3.8 focus-modality rules; pressed-state and
+    // carousel rules are gated on use. 2277 bytes at 3.8, gzip
+    // ~1.1 KB. The proof's gzip fixed-point pad ("pad":"0") is
+    // version-dependent.
+    expect(bytes).toBeLessThan(2400);
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 
@@ -208,7 +221,7 @@ describe("codegen dispatch: generate() and compile() targets", () => {
     // The AST is returned for tooling, stamped with the spec version.
     expect(result.ast).not.toBeNull();
     expect(result.ast?.kind).toBe("Program");
-    expect(result.ast?.specVersion).toBe("3.3");
+    expect(result.ast?.specVersion).toBe(SPEC_VERSION);
     // Stats: byte size, gzip size and request count.
     expect(result.stats.bytes).toBe(result.bytes);
     expect(result.stats.gzipBytes).toBeGreaterThan(0);

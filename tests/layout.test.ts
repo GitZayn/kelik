@@ -13,7 +13,7 @@ import vm from "node:vm";
 
 import { compile } from "../src/compiler.js";
 import { parse } from "../src/parser.js";
-import { buildGrammarJson } from "../src/grammar.js";
+import { buildGrammarJson, SPEC_VERSION } from "../src/grammar.js";
 import { canonicalize, print } from "../src/printer.js";
 import { buildScene, focusOrder, sceneVisibleTokens } from "../src/codegen/canvas.js";
 import { verifyDocument } from "../src/verify.js";
@@ -145,6 +145,10 @@ function runCanvas(html: string, width: number, height = 900): RuntimeSandbox {
       return { addColorStop() {} };
     },
     setTransform() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    clearRect() {},
     fillRect() {},
     fillText() {},
     beginPath() {},
@@ -190,7 +194,7 @@ function runCanvas(html: string, width: number, height = 900): RuntimeSandbox {
       documentElement: { clientWidth: width, clientHeight: height },
       body: { classList: { toggle() {}, contains: () => false } },
       createElement() {
-        return { style: {}, addEventListener() {}, focus() {}, paused: true, readyState: 0 };
+        return { style: {}, addEventListener() {}, focus() {}, paused: true, readyState: 0, width: 0, height: 0, getContext: () => ctx };
       },
     },
     location: { hash: "", assign() {} },
@@ -283,7 +287,7 @@ describe("layout grammar and semantic checks", () => {
     expect(columns?.children.filter(isContainer).map((n) => n.tag)).toEqual(["DIV", "DIV"]);
 
     const printed = print(ast as NonNullable<typeof ast>);
-    expect(printed.startsWith("// kelik: 3.3\n")).toBe(true);
+    expect(printed.startsWith(`// kelik: ${SPEC_VERSION}\n`)).toBe(true);
     expect(printed).toContain("COLUMNS");
     expect(printed).toContain("CAROUSEL");
     expect(printed).toContain('BACKGROUNDIMAGE "layout-hero.jpg"');
@@ -295,7 +299,7 @@ describe("layout grammar and semantic checks", () => {
     );
   });
 
-  it("COLUMNS accepts 2-4 container children and warns KL3025 otherwise", () => {
+  it("COLUMNS accepts 2-6 container children and warns KL3025 otherwise", () => {
     const column = (label: string) => `        DIV\n            H3 "${label}"\n            P "Text ${label}"\n        END`;
     const valid = page(`    H1 "T"\n    COLUMNS\n${column("One")}\n${column("Two")}\n${column("Three")}\n    END`);
     expect(codes(compile(valid, { target: "html" }).diagnostics)).not.toContain("KL3025");
@@ -305,10 +309,16 @@ describe("layout grammar and semantic checks", () => {
     expect(codes(oneResult.diagnostics)).toContain("KL3025");
     expect(oneResult.html).not.toBeNull();
 
+    // Spec 3.9: five- and six-column rows are valid (how-it-works
+    // step rows); seven still warns.
     const five = page(
       `    H1 "T"\n    COLUMNS\n${["A", "B", "C", "D", "E"].map(column).join("\n")}\n    END`,
     );
-    expect(codes(compile(five, { target: "html" }).diagnostics)).toContain("KL3025");
+    expect(codes(compile(five, { target: "html" }).diagnostics)).not.toContain("KL3025");
+    const seven = page(
+      `    H1 "T"\n    COLUMNS\n${["A", "B", "C", "D", "E", "F", "G"].map(column).join("\n")}\n    END`,
+    );
+    expect(codes(compile(seven, { target: "html" }).diagnostics)).toContain("KL3025");
 
     const loose = page(`    H1 "T"\n    COLUMNS\n        P "Loose text"\n${column("One")}\n${column("Two")}\n    END`);
     const looseResult = compile(loose, { target: "html" });
@@ -346,7 +356,8 @@ describe("layout grammar and semantic checks", () => {
     }
 
     const widthPage = (width: string) => page('    H1 "T"\n    P "Body"', `    WIDTH "${width}"`);
-    expect(compile(widthPage("1100px"), { target: "html" }).html).toContain("max-width:1100px");
+    // WIDTH is the content column; .wrap max-width adds the 2x20px padding (border-box).
+    expect(compile(widthPage("1100px"), { target: "html" }).html).toContain("max-width:1140px");
     for (const bad of ["300px", "2000px", "wide"]) {
       const result = compile(widthPage(bad), { target: "html" });
       expect(result.html).toBeNull();
@@ -378,7 +389,7 @@ describe("layout HTML target", () => {
   const css = styleContent(html);
 
   it("uses a 1100px content column inside full-bleed bands", () => {
-    expect(css).toContain(".wrap{max-width:1100px");
+    expect(css).toContain(".wrap{max-width:1140px"); // 1100px content + padding
     expect(html).toContain('<header class="band"><div class="wrap">');
     expect(html).toContain('<section class="band k-bgsec"');
     expect(html).toContain('<footer class="band"');
@@ -387,14 +398,14 @@ describe("layout HTML target", () => {
 
   it("defaults the content column to 860px", () => {
     const plain = compileOk(page('    H1 "T"\n    P "Body"'), "html").html;
-    expect(styleContent(plain)).toContain(".wrap{max-width:860px");
+    expect(styleContent(plain)).toContain(".wrap{max-width:900px"); // 860px content + padding
   });
 
   it("renders COLUMNS as a stacking CSS grid", () => {
     expect(css).toContain(".cols{display:grid}");
     expect(html).toContain("grid-template-columns:repeat(3,1fr)");
     expect(html).toContain("grid-template-columns:repeat(2,1fr)");
-    expect(css).toContain("@media(max-width:759px){.cols{grid-template-columns:1fr!important}.cols-2m{grid-template-columns:1fr 1fr!important}");
+    expect(css).toContain("@media(max-width:760px){.cols{grid-template-columns:1fr!important}.cols-2m{grid-template-columns:1fr 1fr!important}");
   });
 
   it("renders the hero background image, overlay and accessible description", () => {
@@ -412,7 +423,8 @@ describe("layout HTML target", () => {
   });
 
   it("renders the carousel with scroll-snap, controls and auto-advance JS", () => {
-    expect(html).toContain('class="car" data-car');
+    expect(html).toContain('class="car ');
+    expect(html).toContain("data-car");
     expect(html).toContain("--pv:3");
     expect(html).toContain('class="car-track"');
     expect(html).toContain('aria-label="Previous slides"');
@@ -427,7 +439,7 @@ describe("layout HTML target", () => {
   });
 
   it("renders image radius and cover sizing", () => {
-    expect(html).toContain('style="border-radius:24px;height:300px;object-fit:cover;display:block;object-position:50% 0%;width:100%"');
+    expect(html).toContain('style="height:300px;border-radius:24px;object-fit:cover;display:block;object-position:50% 0%;width:100%"');
     expect(html).toContain('style="height:320px;object-fit:cover;width:100%"');
     expect(css).toContain("img{max-width:100%;height:auto}");
   });
@@ -452,7 +464,8 @@ describe("layout HTML target", () => {
       ),
       "html",
     ).html;
-    expect(overlap).toContain("margin-top:-80px;position:relative");
+    expect(overlap).toContain("margin-top:-80px;");
+    expect(overlap).toContain("position:relative");
   });
 
   it("keeps column and slide reading order in the document", () => {

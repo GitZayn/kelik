@@ -5,6 +5,7 @@
  * proof validity, and budget accounting for the edit runtime.
  */
 
+import { COMPILER_VERSION, SPEC_VERSION } from "../src/grammar.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -385,23 +386,37 @@ END PAGE
 
   function normalisedHash(doc: string): string {
     const swapped = doc
-      .replaceAll('"kelik":"3.3.0"', '"kelik":"2.0.0"')
-      .replaceAll('"spec":"3.3"', '"spec":"2.0"');
+      .replaceAll(`"kelik":"${COMPILER_VERSION}"`, '"kelik":"2.0.0"')
+      .replaceAll(`"spec":"${SPEC_VERSION}"`, '"spec":"2.0"');
     const proof = extractProof(swapped).fromComment;
     if (!proof) throw new Error("no proof");
     delete proof.pad;
     return sha256(normaliseDocument(swapped, proof));
   }
 
-  it("html output matches the 3.3 golden hash", () => {
+  it("html output matches the 3.7 golden hash", () => {
+    // Recaptured in the 3.8 polish pass: pointer-focus outline
+    // reset + tap-highlight removal in the a11y baseline CSS.
+    // Recaptured again for the 3.8 builder pass: block-link
+    // 44px tap-target minimum height.
     const result = compile(HTML_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "062c86f2377e4a8382b8e9128c3f789e7c4d4c3b5bce5fda1361cda986212482",
+      "78bdd525f29c4561f72568d58ee5ba8cbf57c6667c438f4cace89c88b80f8843",
     );
   });
 
-  it("canvas output matches the 3.3 golden hash", () => {
-    // Recaptured for spec 3.2 (hash unchanged in 3.3: non-data output is byte-identical apart from version fields, which the normalisation swaps out) (native scroll + overlay canvas + pointer
+  it("canvas output matches the 3.7 golden hash", () => {
+    // Recaptured for spec 3.7 (interactions runtime, a11y proof
+    // fields + skip link, tap-target CSS). Recaptured again in
+    // the 3.7 WH a11y pass: canvas heading layout now honours
+    // per-heading style overrides (SIZE/WEIGHT/COLOR/ALIGN/
+    // margins/FONT from block-form heading props) and the header
+    // brand rule covers H2 brands, changing normalised bytes.
+    // Recaptured again in
+    // the 3.7 Supabase milestone: canvas scene/mirror gained
+    // data-panel call/pay handling and the mirror switch gained
+    // an explicit default, changing normalised output bytes. Earlier: spec 3.2
+    // (native scroll + overlay canvas + pointer
     // direction-lock + SVG supersampling + fixed-height box centring).
     // Previously recaptured during the WH parity pass: the canvas runtime now resets
     // cx.letterSpacing before measuring/drawing links, pills, buttons and
@@ -413,10 +428,17 @@ END PAGE
     // form inputs take the page background/foreground colours (dark pages
     // no longer get white fields), clip their text to the field box, and
     // widen to 560px, and carousel slides crop from the centre instead
-    // of the top.
+    // of the top. Recaptured in the 3.8 polish pass: focus-visible
+    // modality (no ring on pointer focus), wrap-carousel eased
+    // animation, Reader toggle visually hidden until keyboard
+    // focus, sticky/text-stroke field collision fix, performance
+    // guard. Recaptured again for spec 3.8 version fields.
+    // Recaptured in the 3.9 device-matrix pass: fixed-header brand
+    // fitting (brand/tagline measured at rendered size, shrunk to
+    // one line, SZ override cleared for the brand render).
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "d52918564d1d0fa75aa0769cc0810125ed69efbdbb0bf71959b580beafe2d212",
+      "016fa69d9f4fbc88844caea4dadeb3f267f5b3d0035e0b1a94ff53db9b879f07",
     );
   });
 });

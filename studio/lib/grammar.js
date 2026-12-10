@@ -1,0 +1,1011 @@
+/**
+ * Kelik language tables — the SINGLE SOURCE OF TRUTH for the language.
+ *
+ * The semantic analyzer imports its property tables from here, and
+ * `buildGrammarJson()` serializes the same tables into `grammar.json`,
+ * the machine-readable language definition AI agents read before
+ * generating Kelik source (docs/SPEC.md §13). Because both consumers
+ * share these constants, the human spec, the analyzer, and the
+ * agent-facing grammar cannot drift apart.
+ *
+ * This module imports nothing at runtime, so it can be loaded on its
+ * own (e.g. to regenerate grammar.json) without the rest of the
+ * compiler. Plugin registries are accepted through a structural type
+ * (see PluginRegistryLike) rather than an import of plugins.ts, which
+ * keeps this module dependency-free; the real PluginRegistry from
+ * plugins.ts satisfies the structural type.
+ */
+/** Language spec version implemented by this compiler. */
+export const SPEC_VERSION = "3.8";
+/** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
+export const COMPILER_VERSION = "3.8.0";
+/** Output targets a page may declare with HEAD TARGET (spec 2.0). */
+export const TARGETS = ["html", "canvas"];
+/** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
+export const DEFAULT_TARGET = "html";
+/** Values allowed for BUTTON ACTION. */
+export const ACTIONS = ["OPEN_CONTACT", "SUBMIT_FORM"];
+/** Values allowed for INPUT TYPE. SELECT and TEXTAREA arrived in spec 3.4. */
+export const INPUT_TYPES = [
+    "TEXT",
+    "EMAIL",
+    "PASSWORD",
+    "NUMBER",
+    "TEL",
+    "DATE",
+    "SELECT",
+    "TEXTAREA",
+];
+/** Values allowed for a DATA FIELD type (spec 3.3; RELATION/OWNER spec 3.8 — SELECT/TEXTAREA are form-only). */
+export const FIELD_TYPES = ["TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE", "MONEY", "BOOL", "CHOICE", "RELATION", "OWNER"];
+/** ONDELETE behaviours for RELATION fields (spec 3.8). */
+export const ONDELETE_MODES = ["RESTRICT", "CASCADE", "SETNULL"];
+/** PERMIT actors that are not role names (spec 3.8). */
+export const PERMIT_ACTORS = ["public", "authenticated", "owner-row"];
+/** Values allowed for DATA / DATAFORM SUBMIT (spec 3.3). */
+export const SUBMIT_MODES = ["direct", "pr", "queue"];
+/** Values allowed for DATA REPO visibility (spec 3.3). */
+export const REPO_VISIBILITIES = ["private", "public"];
+/** Values allowed for ACCOUNT LOGIN (spec 3.3). */
+export const LOGIN_MODES = ["github", "supabase", "api"];
+/** Properties allowed inside HEAD. */
+export const HEAD_PROPS = [
+    { name: "TITLE", type: "string", required: false, description: "Page title (browser tab / search result title). Missing TITLE warns (KL3009)." },
+    { name: "DESCRIPTION", type: "string", required: false, description: "Meta description for search engines." },
+    { name: "LANGUAGE", type: "string", required: false, description: "Page language, e.g. \"English\"." },
+    { name: "AUTHOR", type: "string", required: false, description: "Page author." },
+    { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it." },
+    { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
+    { name: "TARGET", type: "string", required: false, values: ["html", "canvas"], description: "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024." },
+    { name: "EDIT", type: "boolean", required: false, description: "TRUE enables Click-to-Edit mode (spec 2.1): the page compiles to an editable canvas page (page.edit.html) where clicking text edits it in place and Save downloads the updated .kelik source. Edit mode selects the canvas target, overriding TARGET \"html\" (the CLI prints a note). The CLI --edit flag enables it for one compile. Default FALSE; zero output cost when absent." },
+    { name: "ANALYTICS", type: "string", required: false, description: "Spec 3.5. Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\". Emits the standard gtag.js snippet in both targets and records an analytics proof claim. Anything not matching G-<letters/digits> is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it." },
+    { name: "CANONICAL", type: "string", required: false, description: "Spec 3.9. The page's canonical absolute https URL, e.g. \"https://kelik.zee-developers.co.uk/forms.html\". Emits <link rel=\"canonical\"> plus Open Graph and Twitter tags derived from TITLE, DESCRIPTION and OGIMAGE, in both targets. Anything that is not an absolute https URL is KL3042." },
+    { name: "OGIMAGE", type: "string", required: false, description: "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042." },
+];
+/** Values allowed for BUSINESS TYPE (spec 3.5): schema.org types. */
+export const BUSINESS_TYPES = [
+    "LocalBusiness",
+    "DrivingSchool",
+    "ProfessionalService",
+    "Store",
+    "Restaurant",
+    "HealthAndBeautyBusiness",
+    "HomeAndConstructionBusiness",
+    "AutomotiveBusiness",
+    "EducationalOrganization",
+    "MedicalBusiness",
+    "LegalService",
+    "RealEstateAgent",
+];
+/** Properties allowed inside BUSINESS (spec 3.5). */
+export const BUSINESS_PROPS = [
+    { name: "NAME", type: "string", required: true, description: "Business name for schema.org LocalBusiness JSON-LD (KL3042 when missing)." },
+    { name: "TYPE", type: "string", required: false, values: [...BUSINESS_TYPES], description: "schema.org @type (default \"LocalBusiness\"). Other values are KL3042." },
+    { name: "PHONE", type: "string", required: false, description: "Contact telephone, e.g. \"+447729820644\" (KL3042 when malformed)." },
+    { name: "AREA", type: "string", required: false, description: "Areas served, comma-separated, e.g. \"Luton, Dunstable\" → schema.org areaServed list." },
+    { name: "HOURS", type: "string", required: false, description: "Opening hours in schema.org shorthand, e.g. \"Mo-Fr 08:00-20:00\" → openingHours." },
+    { name: "PRICE", type: "string", required: false, description: "Price range, e.g. \"££\" → priceRange." },
+    { name: "URL", type: "string", required: false, description: "Canonical business URL (KL3003 scheme policy applies)." },
+    { name: "EMAIL", type: "string", required: false, description: "Contact email (KL3042 when malformed)." },
+];
+/** FORM delivery properties (spec 3.5), written as leading FORM prop lines. */
+export const FORM_PROPS = [
+    { name: "ACTION", type: "string", required: false, description: "Where the form delivers (spec 3.5): \"web3forms\" (preset for api.web3forms.com) or an https:// endpoint URL (http://localhost allowed for local testing). The generated page POSTs JSON with fetch, shows success only on a 2xx response, and includes a honeypot field bots fill and humans never see. A FORM without ACTION does not deliver enquiries and warns KL3041." },
+    { name: "KEY", type: "string", required: false, description: "Web3Forms access key (public by design — it ships in the page like every Web3Forms form). May instead come from kelik.json \"forms.web3formsKey\". Missing or placeholder keys warn KL3041 and the form refuses to send with an honest configuration message." },
+    { name: "SUBJECT", type: "string", required: false, description: "Email subject sent with Web3Forms submissions." },
+    { name: "SUCCESS", type: "string", required: false, description: "Message shown after a confirmed (2xx) submission. Default: \"Thank you! Your message has been received.\"" },
+    { name: "ERROR", type: "string", required: false, description: "Message shown when delivery fails. Default: \"Sorry — your message could not be sent. Please try again or contact us directly.\"" },
+];
+/** Properties allowed inside STYLE and STYLE element rules. All optional strings. */
+export const STYLE_PROPS = [
+    { name: "BACKGROUND", type: "string", required: false, description: "Background color, e.g. \"#F5F8FC\"." },
+    { name: "COLOR", type: "string", required: false, description: "Text color, e.g. \"#172B4D\"." },
+    { name: "FONT", type: "string", required: false, description: "Font family, e.g. \"Arial\"." },
+    { name: "SIZE", type: "string", required: false, description: "Font size, e.g. \"16px\". On a heading rule (H1/H2/H3) it may be a fluid CSS clamp such as \"clamp(41.6px,7vw,76.8px)\" (spec 3.4): the size then follows the viewport width between the two bounds." },
+    { name: "RADIUS", type: "string", required: false, description: "Border radius, e.g. \"8px\", or per-corner \"24px 24px 0px 0px\" (top-left top-right bottom-right bottom-left; spec 3.4)." },
+    { name: "PADDING", type: "string", required: false, description: "Inner spacing, e.g. \"12px\"." },
+    { name: "MARGIN", type: "string", required: false, description: "Outer spacing, e.g. \"8px\"." },
+    { name: "WIDTH", type: "string", required: false, description: "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content." },
+    { name: "HEIGHT", type: "string", required: false, description: "Height, e.g. \"auto\"." },
+    { name: "ALIGN", type: "string", required: false, description: "Text alignment: \"left\", \"center\" or \"right\"." },
+    { name: "WEIGHT", type: "string", required: false, description: "Font weight, e.g. \"bold\" or \"700\"." },
+    { name: "BORDER", type: "string", required: false, description: "Border, e.g. \"1px solid #DDDDDD\" (style solid | dashed | dotted; spec 3.4)." },
+    { name: "DISPLAY", type: "string", required: false, description: "Display mode, e.g. \"block\" or \"flex\"." },
+    { name: "GAP", type: "string", required: false, description: "Gap between flex/grid children, e.g. \"16px\". On COLUMNS it sets the column gap (default 24px); on CAROUSEL the slide gap (default 18px)." },
+    { name: "LINEHEIGHT", type: "string", required: false, description: "Line height, e.g. \"1.5\"." },
+    { name: "STICKY", type: "string", required: false, description: "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Anywhere else it warns KL3025 and is ignored; other values are KL3010." },
+    { name: "SHADOW", type: "string", required: false, description: "Spec 3.0. Box shadow for bands, cards, buttons and images: \"none\" (default), the presets \"card\" (strong, 0 12px 34px) or \"soft\" (0 6px 18px), or an explicit CSS shadow such as \"0 10px 28px rgba(226,35,26,0.35)\" (offset-x, offset-y, blur, optional spread, colour; spec 3.4). Anything else is KL3010." },
+    { name: "LETTERSPACING", type: "string", required: false, description: "Spec 3.0. Letter spacing, e.g. \"2px\" or \"0.18em\" (KL3026 when malformed)." },
+    { name: "TRANSFORM", type: "string", required: false, description: "Spec 3.0. Text transform: \"uppercase\", \"lowercase\", \"capitalize\" or \"none\" (KL3010 otherwise). Visual only — the mirror keeps the authored text." },
+    { name: "BACKGROUNDIMAGE", type: "string", required: false, description: "Spec 3.0. Hero background image URL for a SECTION/HEADER/FOOTER/DIV (cover-cropped behind the band's content). Pair with OVERLAY and BGALT; a missing BGALT warns KL3027. The URL follows the §6.3 policy (KL3003)." },
+    { name: "OVERLAY", type: "string", required: false, description: "Spec 3.0. Colour wash over a BACKGROUNDIMAGE: \"dark\" (rgba(0,0,0,0.45)), \"light\" (rgba(255,255,255,0.55)) or a CSS colour such as \"rgba(1,10,30,0.6)\" (KL3010 otherwise)." },
+    { name: "BGALT", type: "string", required: false, description: "Spec 3.0. Accessible description of a BACKGROUNDIMAGE, carried into the mirror and the HTML alt text exactly like an IMAGE ALT. Required in practice: BACKGROUNDIMAGE without BGALT warns KL3027." },
+    { name: "MARGINTOP", type: "string", required: false, description: "Spec 3.0. Top margin, e.g. \"24px\"; negative values such as \"-70px\" overlap the previous element (KL3026 when malformed)." },
+    { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.0. Bottom margin, e.g. \"24px\" (KL3026 when malformed)." },
+    { name: "VISIBLE", type: "string", required: false, description: "Spec 3.0. On CAROUSEL: slides visible at once on wide screens, \"1\" to \"4\" (default \"1\"; narrow screens always show one). KL3010 outside that range." },
+    { name: "GUTTER", type: "string", required: false, description: "Spec 3.4. Page-level STYLE property: the minimum side gutter of the content column, e.g. \"20px\" (default \"24px\"). With WIDTH \"1140px\" and GUTTER \"20px\" the content column matches a CSS container of max-width 1180px with 20px padding." },
+    { name: "SPACING", type: "string", required: false, description: "Spec 3.4. Page-level STYLE property: trailing space the renderer adds after each box, image, button and pill, e.g. \"0px\" for exact CSS-style spacing driven only by margins and padding. Unset keeps the legacy rhythm (10–18px)." },
+    { name: "RATIOS", type: "string", required: false, description: "Spec 3.4. On COLUMNS: column widths as a comma list of fr shares, fixed px widths or \"auto\" (natural content width), e.g. \"1.05fr,0.95fr\" or \"700px,412px\". Unset splits evenly." },
+    { name: "VALIGN", type: "string", required: false, description: "Spec 3.4. On COLUMNS: vertical alignment of the columns against the tallest one: \"top\" (default), \"center\" or \"bottom\"." },
+    { name: "JUSTIFY", type: "string", required: false, description: "Spec 3.4. On COLUMNS with RATIOS \"auto,auto\": \"space-between\" pushes the first column to the left edge and the last to the right edge (natural widths). Default packs from the left." },
+    { name: "ANCHOR", type: "string", required: false, description: "Spec 3.4. On a DIV that follows another element: \"bottom\" overlays the box against the previous sibling's bottom edge (like a caption card over a photo), combined with ANCHOROFFSET and INSET. The overlay does not advance the flow." },
+    { name: "ANCHOROFFSET", type: "string", required: false, description: "Spec 3.4. With ANCHOR \"bottom\": distance from the previous sibling's bottom edge to the overlay's bottom edge, e.g. \"16px\"." },
+    { name: "INSET", type: "string", required: false, description: "Spec 3.4. With ANCHOR \"bottom\": left/right inset of the overlay inside the previous sibling, e.g. \"16px\"." },
+    { name: "ASPECT", type: "string", required: false, description: "Spec 3.4. On IMAGE or CAROUSEL: width/height ratio for the cover crop, e.g. \"4/4.4\" or \"3/3.4\". The image fills its width and the height follows the ratio (CSS aspect-ratio)." },
+    { name: "ASPECTMID", type: "string", required: false, description: "Spec 3.4. Like ASPECT, applied at viewport widths up to 1024px." },
+    { name: "ASPECTSMALL", type: "string", required: false, description: "Spec 3.4. Like ASPECT, applied at viewport widths up to 760px." },
+    { name: "POSITION", type: "string", required: false, description: "Spec 3.0/3.4. On IMAGE with a cover crop: \"top\", \"center\", \"bottom\", or exact CSS object-position percentages such as \"50% 62%\" (spec 3.4)." },
+    { name: "ICON", type: "string", required: false, description: "Spec 3.4. On LINK or BUTTON: URL of a small icon image drawn inside the pill/button before the text (e.g. a phone glyph). Pair with ICONSIZE." },
+    { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. Icon box size for ICON, e.g. \"17px\" (default \"17px\")." },
+    { name: "MINWIDTH", type: "string", required: false, description: "Spec 3.4. On LINK or BUTTON: minimum pill/button width, e.g. \"200px\" (CSS min-width)." },
+    { name: "SLIDEWIDTH", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: fixed slide width, e.g. \"330px\"; slides scroll by one card and the next card peeks in. Unset divides the width by VISIBLE." },
+    { name: "WRAP", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a DIV: \"true\" lays children inline, wrapping to the next line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere." },
+    { name: "DOTCOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: inactive dot colour, e.g. \"rgba(255,255,255,0.25)\"." },
+    { name: "DOTACTIVECOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: active dot colour, e.g. \"#e8262f\"." },
+    { name: "BTNBACKGROUND", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: prev/next button background colour." },
+    { name: "BTNBORDER", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: prev/next button border, e.g. \"1px solid rgba(255,255,255,0.14)\"." },
+    { name: "TRACKPAD", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: space above the slides inside the track, e.g. \"6px\"." },
+    { name: "RESULTCOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: structured-caption RESULT line colour." },
+    { name: "METACOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: structured-caption DATE line colour." },
+    { name: "TAGBACKGROUND", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: structured-caption TAG pill background." },
+    { name: "TAGBORDER", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: structured-caption TAG pill border." },
+    { name: "TAGCOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: structured-caption TAG pill text colour." },
+    { name: "NAME", type: "string", required: false, description: "Spec 3.4. On SLIDE: structured caption name line (with RESULT, DATE, TAG). On INPUT it stays the field label." },
+    { name: "RESULT", type: "string", required: false, description: "Spec 3.4. On SLIDE: structured caption result line under NAME." },
+    { name: "DATE", type: "string", required: false, description: "Spec 3.4. On SLIDE: structured caption date text (left of the meta row)." },
+    { name: "TAG", type: "string", required: false, description: "Spec 3.4. On SLIDE: structured caption tag pill text (right of the meta row)." },
+    { name: "OPTIONS", type: "string", required: false, description: "Spec 3.4. On INPUT TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\"." },
+    { name: "LABELSIZE", type: "string", required: false, description: "Spec 3.4. On INPUT: field label font size, e.g. \"14.72px\"." },
+    { name: "MARKER", type: "string", required: false, description: "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets." },
+    { name: "STROKE", type: "string", required: false, description: "Spec 3.4. On TEXT or a heading style: outline-only text, e.g. \"2px #0b4fc0\" (CSS -webkit-text-stroke with transparent fill)." },
+    { name: "GLOW", type: "string", required: false, description: "Spec 3.4. On a card DIV: a radial glow clipped to the card's top-right corner, e.g. \"rgba(43,127,255,0.35)\"." },
+    { name: "BORDERLEFT", type: "string", required: false, description: "Spec 3.4. Left border only, e.g. \"1px solid rgba(255,255,255,0.07)\" (CSS border-left)." },
+    { name: "BORDERRIGHT", type: "string", required: false, description: "Spec 3.4. Right border only (CSS border-right)." },
+    { name: "BORDERTOP", type: "string", required: false, description: "Spec 3.4. Top border only (CSS border-top)." },
+    { name: "BORDERBOTTOM", type: "string", required: false, description: "Spec 3.4. Bottom border only (CSS border-bottom). On the HEADER rule it draws the header's bottom rule." },
+    { name: "BLUR", type: "string", required: false, description: "Spec 3.4. Backdrop blur radius for a translucent band (sticky header, overlay card), e.g. \"12px\" (CSS backdrop-filter: blur). Canvas samples what is behind the band." },
+    { name: "ACTIVEBACKGROUND", type: "string", required: false, description: "Spec 3.4. On the LINK rule: background of the active navigation link, e.g. \"rgba(43,127,255,0.18)\"." },
+    { name: "COLUMNS", type: "string", required: false, description: "Spec 3.4. On FORM: field grid column count, \"1\" or \"2\" (default \"1\"). Pair with INPUT FULL \"true\" for full-width fields." },
+    { name: "FULL", type: "string", required: false, description: "Spec 3.4. On INPUT inside a 2-column FORM: \"true\" spans both columns." },
+    { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Unknown class is KL3043." },
+    { name: "LIFT", type: "string", required: false, description: "Spec 3.4. Vertical lift in px, e.g. \"2px\": the element (and its contents) rises by this much — normally inside a class HOVER/ACTIVE variant (CSS transform: translateY). Both targets animate it." },
+    { name: "MARGINLEFT", type: "string", required: false, description: "Spec 3.4. Left margin in px (CSS margin-left)." },
+    { name: "MARGINRIGHT", type: "string", required: false, description: "Spec 3.4. Right margin in px (CSS margin-right)." },
+    { name: "FONTSTYLE", type: "string", required: false, description: "Spec 3.4. Font style: \"italic\" | \"normal\" (CSS font-style)." },
+    { name: "NOWRAP", type: "string", required: false, description: "Spec 3.4. Keep text on one line: \"true\" | \"false\" (CSS white-space: nowrap)." },
+    { name: "ELLIPSIS", type: "string", required: false, description: "Spec 3.4. Truncate overflowing NOWRAP text with an ellipsis: \"true\" | \"false\" (CSS text-overflow: ellipsis)." },
+    { name: "OVERFLOW", type: "string", required: false, description: "Spec 3.4. Clip children to the box: \"hidden\" | \"visible\" (CSS overflow)." },
+    { name: "MINHEIGHT", type: "string", required: false, description: "Spec 3.4. Minimum box height in px (CSS min-height)." },
+    { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. Disable a BUTTON/LINK/INPUT (dimmed, not clickable): \"true\" | \"false\"." },
+    { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" (<=760px) | \"mid\" (<=1024px) (CSS display: none in a media query)." },
+    { name: "PADDINGSMALL", type: "string", required: false, description: "Spec 3.4. PADDING override at <=760px." },
+    { name: "SIZESMALL", type: "string", required: false, description: "Spec 3.4. Font-size override at <=760px." },
+    { name: "WIDTHSMALL", type: "string", required: false, description: "Spec 3.4. WIDTH override at <=760px." },
+    { name: "HEIGHTSMALL", type: "string", required: false, description: "Spec 3.4. HEIGHT override at <=760px (e.g. a logo plate that shrinks on small screens)." },
+    { name: "BGSIZE", type: "string", required: false, description: "Spec 3.4. Background-image fit on a box with BACKGROUND-IMAGE: \"cover\" | \"contain\" (CSS background-size)." },
+    { name: "ID", type: "string", required: false, description: "Spec 3.7. Element identity for interactions: ONCLICK \"TOGGLE <id>\" shows/hides this element. Ids start with a letter and use letters, digits, - and _; duplicates are KL3047." },
+    { name: "REVEAL", type: "string", required: false, values: ["fade", "slide", "zoom"], description: "Spec 3.7. Animate this element in when it scrolls into view: \"fade\", \"slide\" or \"zoom\". Content is fully visible without JavaScript and under prefers-reduced-motion. Other values are KL3048." },
+    { name: "SHOWIF", type: "string", required: false, description: "Spec 3.7. Inside a FORM: show this element only while another field matches, e.g. SHOWIF \"Experience EQUALS Yes\" (operators EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). Hidden fields are disabled so they never submit. Unknown fields are KL3047." },
+    { name: "OPEN", type: "string", required: false, description: "Spec 3.7. On a TOGGLE target: \"true\" starts it visible (default: TOGGLE targets start hidden). On ACCORDION: the 1-based initially open item." },
+    { name: "HIDDEN", type: "string", required: false, description: "Spec 3.7. \"true\" starts this element hidden (revealed by ONCLICK \"SHOW <id>\"). The content stays in the mirror and the HTML source." },
+    { name: "ARIA", type: "string", required: false, description: "Spec 3.7. Accessible label (aria-label) for this element, e.g. ARIA \"Main navigation\" on a NAV when the page has several (KL3053 warns without it)." },
+    { name: "BGPOSITION", type: "string", required: false, description: "Spec 3.4. Background-image position, e.g. \"50% 30%\" (CSS background-position)." },
+    { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour for INPUT/BUTTON/LINK (CSS outline colour on :focus)." },
+    { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" shows the focus ring on pointer focus too; default is keyboard-only (:focus-visible), so clicks show no border." },
+    { name: "UNDERLINE", type: "string", required: false, description: "Spec 3.4. On LINK (rule or element): \"true\" (default) underlines plain links, \"false\" removes the underline (CSS text-decoration)." },
+    { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between a LINK/BUTTON icon and its label (default 12.4px: 10px flex gap + 0.15em)." },
+    { name: "POSITIONMID", type: "string", required: false, description: "Spec 3.4. IMAGE object-position override at 761-1024px, e.g. \"50% 58%\"." },
+    { name: "POSITIONSMALL", type: "string", required: false, description: "Spec 3.4. IMAGE object-position override at <=760px." },
+];
+/** Commands that may appear as body content (inside BODY, containers and FORM). */
+export const BODY_COMMANDS = [
+    "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
+    "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
+    "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
+    "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM", "SLIDE",
+    "DATATABLE", "DATAFORM", "DATASTATS", "USE",
+    "INCLUDE", "SLOT", "PAGES",
+    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS",
+    "PLAYGROUND", "PRESET",
+];
+/** Values allowed for BUTTON VARIANT. */
+export const BUTTON_VARIANTS = ["primary", "dark", "outline", "pill"];
+/** Values allowed for the SHADOW style preset (spec 3.0). */
+export const SHADOW_PRESETS = ["none", "card", "soft"];
+/** Values allowed for the TRANSFORM style property (spec 3.0). */
+export const TEXT_TRANSFORMS = ["uppercase", "lowercase", "capitalize", "none"];
+/** Values allowed for IMAGE POSITION (spec 3.0 cover-crop anchor). */
+export const IMAGE_POSITIONS = ["top", "center", "bottom"];
+function leaf(name, example, description) {
+    return { name, kind: "leaf", props: [], example, description };
+}
+/** Heading style override props accepted in block form (spec 3.7). */
+export const HEADING_PROPS = [
+    { name: "SIZE", type: "string", required: false, description: "Spec 3.7. Visual size override for this heading only, e.g. SIZE \"20px\" or a clamp(...). Lets an H2 keep H3 size so the accessible outline need not change the design." },
+    { name: "WEIGHT", type: "string", required: false, description: "Spec 3.7. Font weight override for this heading, e.g. WEIGHT \"900\"." },
+    { name: "COLOR", type: "string", required: false, description: "Spec 3.7. Text colour override for this heading." },
+    { name: "ALIGN", type: "string", required: false, description: "Spec 3.7. Text alignment override: left, center or right." },
+    { name: "MARGINTOP", type: "string", required: false, description: "Spec 3.7. Top margin override for this heading." },
+    { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.7. Bottom margin override for this heading." },
+    { name: "FONT", type: "string", required: false, description: "Spec 3.7. Font family override for this heading." },
+    { name: "CLASS", type: "string", required: false, description: "Spec 3.7. Apply style classes from STYLES to this heading (SIZE/WEIGHT/COLOR/ALIGN/FONT/margins from the class; the heading's own props win)." },
+];
+function headingLeaf(name, example, description) {
+    return { name, kind: "leaf", props: HEADING_PROPS, example, description };
+}
+function container(name, example, description) {
+    return { name, kind: "container", props: [], children: [...BODY_COMMANDS], example, description };
+}
+/** Every built-in command, in document order. */
+export const COMMANDS = [
+    {
+        name: "PAGE",
+        kind: "page",
+        props: [],
+        children: ["HEAD", "STYLE", "BODY", "SCRIPT", "ACCOUNT", "DATA", "ACTION", "PAYMENT", "FUNCTION", "SCHEDULE", "ON", "API", "COMPONENT", "LAYOUT", "BUSINESS", "FONT", "STYLES"],
+        example: 'PAGE "Home"\nBODY\n    H1 "Hello"\nEND BODY\nEND PAGE',
+        description: "Root block. Exactly one per file. Takes an optional quoted page name; closed by END PAGE.",
+    },
+    {
+        name: "HEAD",
+        kind: "block",
+        props: HEAD_PROPS,
+        example: 'HEAD\n    TITLE "Home"\nEND HEAD',
+        description: "Page metadata. Property lines only; closed by END HEAD.",
+    },
+    {
+        name: "STYLE",
+        kind: "block",
+        props: STYLE_PROPS,
+        example: 'STYLE\n    BACKGROUND "#F5F8FC"\n    BUTTON\n        BACKGROUND "#1677FF"\n    END\nEND STYLE',
+        description: "Global style properties plus per-element rules (an element keyword line opens a rule block closed by END). Closed by END STYLE.",
+    },
+    {
+        name: "STYLES",
+        kind: "block",
+        props: [],
+        children: ["CLASS"],
+        example: 'STYLES\n    CLASS "card"\n        PADDING "20px"\n        RADIUS "16px"\n        HOVER\n            LIFT "2px"\n        END\n        MOBILE\n            PADDING "14px"\n        END\n    END\nEND STYLES',
+        description: "Class library (spec 3.4): reusable named style bundles applied with CLASS \"card\" on elements. A page-level block (direct child of PAGE or LAYOUT); kelik.json \"styles\" adds project classes shared by every page. Cascade: EXTENDS base, then classes in listed order (later wins), then the element's own props. CLASS blocks hold style props plus HOVER/ACTIVE/FOCUS state variants and MOBILE (≤760px) / TABLET (761–1024px) breakpoint variants, identical on both targets. Unknown class is KL3043; unused page class warns KL3046.",
+    },
+    {
+        name: "CLASS",
+        kind: "block",
+        props: STYLE_PROPS,
+        example: 'CLASS "btn-primary" EXTENDS "btn"\n    BACKGROUND "#03409e"\nEND',
+        description: "One style class inside STYLES (spec 3.4). CLASS \"name\" [EXTENDS \"base\"] opens the block; style prop lines follow (the STYLE property set, TOKEN references allowed), then optional HOVER/ACTIVE/FOCUS/MOBILE/TABLET variant blocks. Closed by END. Composition: EXTENDS merges the base class under this one (cycles are KL3044).",
+    },
+    {
+        name: "BODY",
+        kind: "block",
+        props: [],
+        children: [...BODY_COMMANDS],
+        example: 'BODY\n    H1 "Hello"\nEND BODY',
+        description: "Page content. Required (KL3012 when missing); closed by END BODY.",
+    },
+    {
+        name: "SCRIPT",
+        kind: "block",
+        props: [],
+        example: "SCRIPT\nEND SCRIPT",
+        description: "Reserved raw lines, stored in the AST and never executed or emitted in v1.0. Closed by END SCRIPT.",
+    },
+    headingLeaf("H1", 'H1 "Main heading"', "Top-level heading. Takes one quoted string on the same line, or block form (spec 3.1) with a TEXT line plus ACCENT lines colouring exact substrings: H1 / TEXT \"LEARN. DRIVE. SUCCEED.\" / ACCENT \"DRIVE.\" \"#1B5FD9\" / END. An ACCENT segment that does not occur in TEXT (in order, non-overlapping) or has an invalid colour is KL3028. The plain text used by the mirror, proof and screen readers is always the TEXT string. Spec 3.7: block form also accepts style override lines (SIZE/WEIGHT/COLOR/ALIGN/MARGINTOP/MARGINBOTTOM/FONT/CLASS) so the accessible heading level can keep its visual size."),
+    headingLeaf("H2", 'H2 "Section heading"', "Second-level heading. One quoted string, or the spec 3.1 block form with TEXT + ACCENT lines (see H1)."),
+    headingLeaf("H3", 'H3 "Sub heading"', "Third-level heading. One quoted string, or the spec 3.1 block form with TEXT + ACCENT lines (see H1)."),
+    leaf("P", 'P "A paragraph of text."', "Paragraph. Takes one quoted string."),
+    leaf("TEXT", 'TEXT "Inline text"', "Plain text line. Takes one quoted string."),
+    leaf("ITEM", 'ITEM "First item"', "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."),
+    leaf("CODE", 'CODE "PAGE \\"Hello\\"\\nBODY"', "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed."),
+    leaf("CELL", 'CELL "Lightweight"', "Table cell. Only renders inside ROW (KL3020 elsewhere). Takes one quoted string."),
+    container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."),
+    container("NAV", "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND", "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."),
+    container("MAIN", "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND", "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."),
+    container("SECTION", "SECTION\n    H2 \"Services\"\nEND", "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."),
+    container("FOOTER", "FOOTER\n    P \"Copyright 2026\"\nEND", "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."),
+    container("DIV", "DIV\n    P \"Grouped content\"\nEND", "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."),
+    {
+        name: "COLUMNS",
+        kind: "container",
+        props: [],
+        children: ["DIV", "SECTION"],
+        example: "COLUMNS\n    DIV\n        H3 \"One\"\n        P \"First column.\"\n    END\n    DIV\n        H3 \"Two\"\n        P \"Second column.\"\n    END\nEND",
+        description: "Side-by-side columns (spec 3.0). Holds 2–4 column children, each a DIV or SECTION with its own content; fewer, more, or non-container children warn KL3025 and still render. Columns are equal width with a 24px gap (GAP style prop changes it), side by side at 760px viewport and wider; below that they stack, except that fixed-width children (WIDTH style prop) flow into wrapped rows and four plain (unstyled) children form a 2x2 grid (spec 3.1). Reading/focus order is column order. Equal widths only in 3.0.",
+    },
+    {
+        name: "CAROUSEL",
+        kind: "container",
+        props: [],
+        children: ["SLIDE"],
+        example: "CAROUSEL\n    SLIDE\n        SOURCE \"/photos/one.jpg\"\n        ALT \"First pass\"\n        CAPTION \"Jobin — Passed in Leighton Buzzard\"\n    END\n    SLIDE\n        SOURCE \"/photos/two.jpg\"\n        ALT \"Second pass\"\n    END\nEND",
+        description: "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). Non-SLIDE children warn KL3025.",
+    },
+    {
+        name: "CALLBAR",
+        kind: "container",
+        props: [],
+        children: ["LINK", "BUTTON"],
+        example: "CALLBAR\n    LINK\n        TEXT \"Call 07729 820644\"\n        URL \"tel:+447729820644\"\n        BACKGROUND \"#D90416\"\n    END\n    LINK\n        TEXT \"WhatsApp\"\n        URL \"https://wa.me/447729820644\"\n        BACKGROUND \"#1FAA55\"\n    END\nEND",
+        description: "Sticky mobile call bar (spec 3.1): a bottom-fixed row of LINK/BUTTON actions shown only on screens narrower than 760px (canvas: drawn fixed above the scrolling page; HTML: position:fixed in a max-width media query). Direct child of BODY; 2-4 actions share the bar width equally. Non-LINK/BUTTON children or a nested CALLBAR warn KL3029. The mirror and Reader view expose the same links as a \"Quick contact\" navigation landmark. Page content gains bottom padding so the bar never covers the footer.",
+    },
+    container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
+    {
+        name: "TABLE",
+        kind: "container",
+        props: [],
+        children: ["ROW"],
+        example: "TABLE\n    ROW\n        CELL \"Feature\"\n        CELL \"Meaning\"\n    END\n    ROW\n        CELL \"Lightweight\"\n        CELL \"356 bytes\"\n    END\nEND",
+        description: "Data table. Children are ROW blocks of CELL leaves; the first ROW renders as the header row. Non-ROW children are KL3020 and render as plain stacked content (v1.0 compatibility).",
+    },
+    {
+        name: "ROW",
+        kind: "container",
+        props: [],
+        children: ["CELL"],
+        example: "ROW\n    CELL \"One\"\n    CELL \"Two\"\nEND",
+        description: "Table row. Only meaningful inside TABLE (KL3020 elsewhere). CELL children are its columns.",
+    },
+    {
+        name: "SIDEBAR",
+        kind: "container",
+        props: [],
+        children: ["H3", "LINK"],
+        example: "SIDEBAR\n    H3 \"Tutorial\"\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n        ACTIVE TRUE\n    END\nEND",
+        description: "Tutorial sidebar. As a direct child of BODY it becomes the page's left column (H3 group headings + LINK chapter links; ACTIVE TRUE highlights the current chapter). On narrow screens it collapses behind a \"Chapters\" toggle, closed by default, so the article is not pushed below a link dump (spec 3.1); the mirror and Reader view keep every link. Other children are KL3020.",
+    },
+    {
+        name: "IMAGE",
+        kind: "propBlock",
+        props: [
+            { name: "SOURCE", type: "string", required: true, description: "Image URL or path (http:, https: or relative)." },
+            { name: "ALT", type: "string", required: false, description: "Alternative text for accessibility (KL3014 when missing)." },
+            { name: "WIDTH", type: "string", required: false, description: "Display width, e.g. \"600px\". The image never exceeds its column width; aspect ratio is preserved unless HEIGHT is set." },
+            { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"340px\". With HEIGHT the image fills the box with cover cropping (uniform card/slider images); without it the natural aspect ratio is kept (spec 3.0). \"auto\" keeps the aspect ratio." },
+            { name: "RADIUS", type: "string", required: false, description: "Corner radius, e.g. \"12px\" (spec 3.0; px/em/rem/% — KL3026 otherwise). A TEXT line after the IMAGE is the caption pattern." },
+            { name: "POSITION", type: "string", required: false, description: "Cover-crop anchor: \"top\", \"center\" (default), \"bottom\", or exact percentages such as \"50% 62%\" (spec 3.4; KL3010 otherwise)." },
+            { name: "POSITIONMID", type: "string", required: false, description: "Spec 3.4. POSITION override at viewport widths 761-1024px, e.g. \"50% 58%\"." },
+            { name: "POSITIONSMALL", type: "string", required: false, description: "Spec 3.4. POSITION override at viewport widths up to 760px." },
+            { name: "WIDTHSMALL", type: "string", required: false, description: "Spec 3.4. WIDTH override at viewport widths up to 760px." },
+            { name: "HEIGHTSMALL", type: "string", required: false, description: "Spec 3.4. HEIGHT override at viewport widths up to 760px." },
+            { name: "ASPECT", type: "string", required: false, description: "Spec 3.4. Width/height ratio for the cover crop, e.g. \"4/4.4\": the image fills its width and the height follows the ratio (CSS aspect-ratio). Overrides HEIGHT." },
+            { name: "ASPECTMID", type: "string", required: false, description: "Spec 3.4. ASPECT applied at viewport widths up to 1024px." },
+            { name: "ASPECTSMALL", type: "string", required: false, description: "Spec 3.4. ASPECT applied at viewport widths up to 760px." },
+            { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Border drawn around the image, e.g. \"1px solid rgba(255,255,255,0.18)\"." },
+            { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Box shadow under the image, e.g. \"0 18px 50px rgba(0,0,0,0.45)\" or a preset (\"card\"/\"soft\")." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+        ],
+        example: 'IMAGE\n    SOURCE "/images/hero.jpg"\n    ALT "Hero image"\n    RADIUS "12px"\nEND',
+        description: "Image block. SOURCE is required (KL3002). Caption pattern: follow the IMAGE with a TEXT line.",
+    },
+    {
+        name: "SLIDE",
+        kind: "propBlock",
+        props: [
+            { name: "SOURCE", type: "string", required: true, description: "Slide image URL or path (http:, https: or relative)." },
+            { name: "ALT", type: "string", required: false, description: "Alternative text for accessibility (KL3014 when missing)." },
+            { name: "CAPTION", type: "string", required: false, description: "Caption under the slide image. Text before \" — \" renders bold as the slide title. For structured captions use NAME/RESULT/DATE/TAG instead (spec 3.4)." },
+            { name: "NAME", type: "string", required: false, description: "Spec 3.4. Structured caption name line (display font, uppercase)." },
+            { name: "RESULT", type: "string", required: false, description: "Spec 3.4. Structured caption result line under NAME." },
+            { name: "DATE", type: "string", required: false, description: "Spec 3.4. Structured caption date text (left of the meta row)." },
+            { name: "TAG", type: "string", required: false, description: "Spec 3.4. Structured caption tag pill text (right of the meta row)." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the link and makes it unclickable." },
+            { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
+            { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
+            { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+        ],
+        example: 'SLIDE\n    SOURCE "/photos/pass.jpg"\n    ALT "A learner who just passed"\n    CAPTION "Jobin — Passed in Leighton Buzzard"\nEND',
+        description: "One carousel slide (spec 3.0). Only meaningful inside CAROUSEL (KL3025 elsewhere, where it renders as an image with its caption).",
+    },
+    {
+        name: "LINK",
+        kind: "propBlock",
+        props: [
+            { name: "TEXT", type: "string", required: false, description: "Visible link text." },
+            { name: "URL", type: "string", required: true, description: "Link target: http:, https:, mailto:, tel: or a relative URL (KL3003 otherwise)." },
+            { name: "ACTIVE", type: "boolean", required: false, description: "TRUE marks the current page's link; inside SIDEBAR it renders highlighted. In HTML output it adds class=\"active\" and aria-current=\"page\"." },
+            { name: "BACKGROUND", type: "string", required: false, description: "Spec 3.0. With BACKGROUND the link renders as a pill button (call/WhatsApp CTAs) instead of underlined text." },
+            { name: "COLOR", type: "string", required: false, description: "Spec 3.0. Text colour for a pill link (default: the LINK style colour, or white on a BACKGROUND)." },
+            { name: "RADIUS", type: "string", required: false, description: "Spec 3.0. Pill corner radius, e.g. \"999px\" (default pill radius)." },
+            { name: "BORDER", type: "string", required: false, description: "Spec 3.0. Pill border, e.g. \"1px solid rgba(255,255,255,0.2)\" (ghost buttons)." },
+            { name: "WIDTH", type: "string", required: false, description: "Spec 3.0. \"full\" stretches a pill link to its column width; a size such as \"220px\" fixes its width." },
+            { name: "INLINE", type: "boolean", required: false, description: "Spec 3.1. TRUE makes the link flow in a wrapping row with neighbouring INLINE or pill links (chip rows) instead of stacking one per line. Pill links (with BACKGROUND) flow automatically in runs of two or more." },
+            { name: "SIZE", type: "string", required: false, description: "Spec 3.4. Font size for this link/pill, e.g. \"16px\" (default: the base size). Plain links take the LINK rule's SIZE when set." },
+            { name: "WEIGHT", type: "string", required: false, description: "Spec 3.4. Font weight for this link, e.g. \"700\"." },
+            { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Pill padding, e.g. \"14px 26px\": the pill height is the text line-height plus the vertical padding and borders (CSS box model)." },
+            { name: "ICON", type: "string", required: false, description: "Spec 3.4. URL of a small icon drawn inside the pill before the text (e.g. a phone glyph)." },
+            { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")." },
+            { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between the icon and the label (default 12.4px)." },
+            { name: "FONT", type: "string", required: false, description: "Spec 3.4. Font stack for this link, e.g. \"\\\"Arial Narrow\\\", Arial, sans-serif\"." },
+            { name: "SIZESMALL", type: "string", required: false, description: "Spec 3.4. Font size at viewports up to 760px wide." },
+            { name: "LETTERSPACING", type: "string", required: false, description: "Spec 3.4. Letter spacing in px or em, e.g. \"0.03em\"." },
+            { name: "MARGINTOP", type: "string", required: false, description: "Spec 3.4. Space before this link's line." },
+            { name: "MINWIDTH", type: "string", required: false, description: "Spec 3.4. Minimum pill width, e.g. \"200px\" (CSS min-width)." },
+            { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Pill box shadow, e.g. \"0 10px 28px rgba(226,35,26,0.35)\" or a preset." },
+            { name: "LINEHEIGHT", type: "string", required: false, description: "Spec 3.4. Line-height multiplier used for this link's height and row pitch, e.g. \"1.6\"." },
+            { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.4. Space after this link's line (row gap in link lists), e.g. \"8px\"." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the button and makes it unclickable." },
+            { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
+            { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
+            { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+        ],
+        example: 'LINK\n    TEXT "About"\n    URL "/about"\nEND',
+        description: "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter). BACKGROUND turns it into a pill CTA link (spec 3.0).",
+    },
+    {
+        name: "BUTTON",
+        kind: "propBlock",
+        props: [
+            { name: "TEXT", type: "string", required: false, description: "Button label. The inline form BUTTON \"Label\" sets this without a block." },
+            { name: "ACTION", type: "string", required: false, values: [...ACTIONS], description: "OPEN_CONTACT scrolls to the contact form; SUBMIT_FORM submits the enclosing form (KL3004 otherwise)." },
+            { name: "ONCLICK", type: "string", required: false, description: "Spec 3.7 safe interaction: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" (element with that ID), \"OPEN <id>\" / \"CLOSE <id>\" (a MODAL), \"COPY <text>\" (copy text to the clipboard), \"SHARE\" (Web Share API, falls back to copying the page link). Also written ON CLICK TOGGLE \"<id>\". Unknown verbs are KL3048; unknown ids are KL3047. No arbitrary JavaScript ever runs." },
+            { name: "VARIANT", type: "string", required: false, values: [...BUTTON_VARIANTS], description: "primary (default, the BUTTON style colours), dark (dark #282A35 background, white text), outline (transparent with a coloured border and text) or pill (fully rounded) (KL3010 otherwise)." },
+            { name: "BACKGROUND", type: "string", required: false, description: "Spec 3.0. This button's background colour, overriding the BUTTON style (e.g. a red call button beside a green WhatsApp button)." },
+            { name: "COLOR", type: "string", required: false, description: "Spec 3.0. This button's text colour, overriding the BUTTON style." },
+            { name: "WIDTH", type: "string", required: false, description: "Spec 3.0. \"full\" stretches the button to its column width; a size such as \"220px\" fixes its width (KL3010 otherwise)." },
+            { name: "INLINE", type: "boolean", required: false, description: "Spec 3.1. TRUE makes the button flow in a wrapping row with neighbouring INLINE buttons/links instead of taking its own line." },
+            { name: "SIZE", type: "string", required: false, description: "Spec 3.4. Button font size, e.g. \"16px\" (default: the base size)." },
+            { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Button padding, e.g. \"14px 26px\": the height is the text line-height plus the vertical padding and borders (CSS box model)." },
+            { name: "ICON", type: "string", required: false, description: "Spec 3.4. URL of a small icon drawn inside the button before the text." },
+            { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")." },
+            { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between the icon and the label (default 12.4px)." },
+            { name: "FONT", type: "string", required: false, description: "Spec 3.4. Font stack for this button." },
+            { name: "WEIGHT", type: "string", required: false, description: "Spec 3.4. Font weight for this button, e.g. \"800\"." },
+            { name: "SIZESMALL", type: "string", required: false, description: "Spec 3.4. Font size at viewports up to 760px wide." },
+            { name: "MARGINTOP", type: "string", required: false, description: "Spec 3.4. Space before the button." },
+            { name: "LINEHEIGHT", type: "string", required: false, description: "Spec 3.4. Line-height multiplier for the button label height (default 1.6). HTML <button> elements use a normal line-height (~1.15) in browsers; set \\\"1.15\\\" with MINHEIGHT to reproduce a native submit button's height." },
+            { name: "MINHEIGHT", type: "string", required: false, description: "Spec 3.4. Minimum button height, e.g. \\\"52px\\\" (CSS min-height)." },
+            { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.4. Space after the button." },
+            { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the button and makes it unclickable." },
+            { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
+            { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
+            { name: "MINWIDTH", type: "string", required: false, description: "Spec 3.4. Minimum button width, e.g. \"200px\"." },
+            { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Button box shadow, e.g. \"0 10px 28px rgba(226,35,26,0.35)\" or a preset." },
+            { name: "RADIUS", type: "string", required: false, description: "Spec 3.4. Button corner radius override, e.g. \"999px\"." },
+            { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Button border, e.g. \"2px solid rgba(255,255,255,0.14)\" (counts into the box height like CSS)." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+        ],
+        example: 'BUTTON\n    TEXT "Get Started"\n    ACTION "OPEN_CONTACT"\nEND',
+        description: "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style; \"outline\" and \"pill\" are the spec-3.0 variants.",
+    },
+    {
+        name: "INPUT",
+        kind: "propBlock",
+        props: [
+            { name: "TYPE", type: "string", required: true, values: [...INPUT_TYPES], description: "Field type (KL3008 otherwise)." },
+            { name: "NAME", type: "string", required: true, description: "Field name; also derives the element ID, so names must be unique per page (KL3013)." },
+            { name: "PLACEHOLDER", type: "string", required: false, description: "Placeholder text shown in the empty field." },
+            { name: "REQUIRED", type: "boolean", required: false, description: "TRUE makes the field required." },
+            { name: "OPTIONS", type: "string", required: false, description: "Spec 3.4. For TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\". The PLACEHOLDER is the empty prompt." },
+            { name: "FULL", type: "string", required: false, description: "Spec 3.4. \"true\" spans both columns of a 2-column FORM grid." },
+            { name: "HEIGHT", type: "string", required: false, description: "Spec 3.4. Field box height, e.g. \"52px\" (TEXTAREA default \"130px\")." },
+            { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Field inner padding, e.g. \"13px 15px\"." },
+            { name: "RADIUS", type: "string", required: false, description: "Spec 3.4. Field corner radius, e.g. \"12px\"." },
+            { name: "BACKGROUND", type: "string", required: false, description: "Spec 3.4. Field background colour, e.g. \"#010a1e\"." },
+            { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Field border, e.g. \"1px solid rgba(255,255,255,0.22)\"." },
+            { name: "SIZE", type: "string", required: false, description: "Spec 3.4. Field text size, e.g. \"16px\"." },
+            { name: "LABELSIZE", type: "string", required: false, description: "Spec 3.4. Field label size, e.g. \"14.72px\" (labels are weight 800)." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the field and makes it uneditable." },
+            { name: "SHOWIF", type: "string", required: false, description: "Spec 3.7. Show this field only while another field matches: SHOWIF \"Experience EQUALS Yes\" (EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). While hidden the field is disabled and never submits. The watched field must exist in the same FORM (KL3047)." },
+            { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
+            { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
+            { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+        ],
+        example: 'INPUT\n    TYPE "EMAIL"\n    NAME "Email"\n    REQUIRED TRUE\nEND',
+        description: "Form field. TYPE and NAME are required (KL3002). Only submits inside FORM (KL3011 elsewhere).",
+    },
+    {
+        name: "VIDEO",
+        kind: "propBlock",
+        props: [
+            { name: "SOURCE", type: "string", required: true, description: "Video URL or path (http:, https: or relative)." },
+            { name: "WIDTH", type: "string", required: false, description: "Display width, e.g. \"640px\"." },
+            { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"360px\"." },
+        ],
+        example: 'VIDEO\n    SOURCE "/videos/intro.mp4"\nEND',
+        description: "Video block. SOURCE is required (KL3002).",
+    },
+    {
+        name: "FORM",
+        kind: "form",
+        props: FORM_PROPS,
+        children: [...BODY_COMMANDS],
+        example: 'FORM "Contact Form"\n    ACTION "web3forms"\n    SUBJECT "Website enquiry"\n    INPUT\n        TYPE "TEXT"\n        NAME "Full Name"\n    END\n    BUTTON\n        TEXT "Send"\n        ACTION "SUBMIT_FORM"\n    END\nEND',
+        description: "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it. Leading prop lines (spec 3.5) configure delivery: ACTION \"web3forms\" or an https endpoint makes the generated page POST the fields as JSON (honeypot included, success shown only on a confirmed 2xx response); without ACTION the form does not deliver and warns KL3041. Instance style props (COLUMNS/GAP) may also lead the block.",
+    },
+    {
+        name: "INCLUDE",
+        kind: "leaf",
+        props: [],
+        example: 'INCLUDE "partials/header.kelik"',
+        description: "Compile-time inclusion (spec 3.5): splices the body commands of a partial file in place. Partials hold bare body commands (no PAGE wrapper) and may INCLUDE further partials; cycles and missing files are KL3038. Diagnostics inside a partial name the partial file. Paths resolve relative to the including file (project builds and CLI compiles provide the resolver).",
+    },
+    {
+        name: "LAYOUT",
+        kind: "block",
+        props: [],
+        children: ["HEAD", "STYLE", "BODY"],
+        example: 'LAYOUT "main"',
+        description: "Shared page shell (spec 3.5). In a page, the line LAYOUT \"main\" applies the named layout file: its HEAD theme and STYLE merge under the page's own (page wins), and its BODY wraps the page BODY at the SLOT. Layout files live in kelik.json \"layouts\" or layouts/<name>.kelik and contain one LAYOUT block with HEAD/STYLE/BODY. Layout nav links for the current page are marked ACTIVE automatically. Unknown layouts, missing/duplicate SLOTs and nested layouts are KL3039.",
+    },
+    {
+        name: "SLOT",
+        kind: "leaf",
+        props: [],
+        example: 'SLOT "content"',
+        description: "Content slot inside a LAYOUT file's BODY (spec 3.5): replaced by the page's BODY children during layout merge. Exactly one per layout; a SLOT surviving into a page is KL3039.",
+    },
+    {
+        name: "PAGES",
+        kind: "leaf",
+        props: [],
+        example: "PAGES",
+        description: "Generated navigation (spec 3.5): expands to one LINK per entry of the kelik.json \"pages\" list, with the current page's link marked ACTIVE. Typically placed inside a layout NAV. Without a project page list it warns KL3039 and renders nothing.",
+    },
+    {
+        name: "TABS",
+        kind: "container",
+        props: [
+            { name: "ID", type: "string", required: false, description: "Widget id (auto-assigned k-tabs-N when absent)." },
+            { name: "ACTIVE", type: "string", required: false, description: "Spec 3.7. 1-based initially selected tab (default 1; KL3048 out of range)." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+        ],
+        children: ["TAB"],
+        example: 'TABS\n    TAB "Manual"\n        P "Manual lessons in a dual-control Golf."\n    END\n    TAB "Automatic"\n        P "Automatic lessons for a calmer start."\n    END\nEND',
+        description: "Tabbed panels (spec 3.7): holds TAB blocks only (KL3048 otherwise). HTML renders the WAI-ARIA tabs pattern (arrow-key navigation, aria-selected); canvas draws a tab bar with keyboard-focusable tabs. Every panel's content is in the mirror.",
+    },
+    {
+        name: "TAB",
+        kind: "container",
+        props: [],
+        children: [...BODY_COMMANDS],
+        example: 'TAB "Manual"\n    P "Manual lessons."\nEND',
+        description: "One tab panel (spec 3.7): TAB \"Label\" plus panel content. Only inside TABS (KL3048 elsewhere).",
+    },
+    {
+        name: "PLAYGROUND",
+        kind: "container",
+        props: [
+            { name: "COMPILER", type: "string", required: false, description: "Spec 3.9. URL of the in-browser Kelik compiler bundle (relative same-origin path such as \"kelik-compiler.js\", or https). The HTML target loads it and compiles the visitor's edits live; outputs are real compiler output. KL3076 when missing or not a valid URL." },
+            { name: "HEIGHT", type: "string", required: false, description: "Spec 3.9. Preview height, e.g. \"420px\" (default 420px; KL3076 when malformed)." },
+            { name: "ID", type: "string", required: false, description: "Widget id (auto-assigned k-pg-N when absent)." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+        ],
+        children: ["PRESET"],
+        example: 'PLAYGROUND\n    COMPILER "kelik-compiler.js"\n    PRESET "Hello page"\n        CODE "PAGE \\"Hello\\"\\nBODY\\n    H1 \\"Hello\\"\\nEND BODY\\nEND PAGE"\n    END\nEND',
+        description: "Live Kelik playground (spec 3.9): holds PRESET blocks only (KL3076 otherwise). HTML emits an editor with preset buttons, a live preview iframe, diagnostics and the real output size/proof summary, wired to the COMPILER bundle. Canvas renders the presets as code samples with a note; the mirror carries the same text. Without JavaScript the presets remain readable as code.",
+    },
+    {
+        name: "PRESET",
+        kind: "container",
+        props: [],
+        children: ["CODE"],
+        example: 'PRESET "Hello page"\n    CODE "PAGE \\"Hello\\"\\nBODY\\n    H1 \\"Hello\\"\\nEND BODY\\nEND PAGE"\nEND',
+        description: "One playground preset (spec 3.9): PRESET \"Label\" plus one CODE block holding Kelik source. Only inside PLAYGROUND (KL3076 elsewhere).",
+    },
+    {
+        name: "ACCORDION",
+        kind: "container",
+        props: [
+            { name: "ID", type: "string", required: false, description: "Widget id (auto-assigned k-acc-N when absent)." },
+            { name: "MULTI", type: "boolean", required: false, description: "Spec 3.7. TRUE allows several items open at once (default: opening one closes the others)." },
+            { name: "OPEN", type: "string", required: false, description: "Spec 3.7. 1-based initially open item (default: all closed; KL3048 out of range)." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+        ],
+        children: ["ITEM"],
+        example: 'ACCORDION\n    ITEM "How much are lessons?"\n        P "From £38 per hour."\n    END\n    ITEM "Which areas do you cover?"\n        P "Luton, Dunstable and Leighton Buzzard."\n    END\nEND',
+        description: "Collapsible sections (spec 3.7): holds ITEM blocks only (KL3048 otherwise). Each item header is a real button with aria-expanded in HTML; canvas headers are keyboard-focusable hit regions. All item content is in the mirror.",
+    },
+    {
+        name: "MODAL",
+        kind: "container",
+        props: [
+            { name: "TITLE", type: "string", required: false, description: "Spec 3.7. Dialog heading and accessible name (default: the modal id)." },
+            { name: "CLOSE", type: "string", required: false, description: "Spec 3.7. Close button text (default \"Close\")." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+        ],
+        children: [...BODY_COMMANDS],
+        example: 'MODAL "book"\n    TITLE "Book a lesson"\n    P "Call 07729 820644 or send the form."\nEND',
+        description: "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror.",
+    },
+    {
+        name: "COUNTDOWN",
+        kind: "propBlock",
+        props: [
+            { name: "LABEL", type: "string", required: false, description: "Spec 3.7. Text before the timer, e.g. \"Offer ends in\"." },
+            { name: "DONE", type: "string", required: false, description: "Spec 3.7. Text shown after the target passes (default \"Countdown finished\")." },
+        ],
+        example: 'COUNTDOWN "2027-01-01T09:00"\n    LABEL "New year offer ends in"\n    DONE "Offer ended"\nEND',
+        description: "Live countdown (spec 3.7) to an ISO date or datetime (KL3048 when malformed). Updates every second; without JavaScript it shows the target date. Naive datetimes use the visitor's local time.",
+    },
+    {
+        name: "OPENHOURS",
+        kind: "propBlock",
+        props: [
+            { name: "HOURS", type: "string", required: true, description: "Spec 3.7. Opening hours: \"Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed\". Days Mo/Tu/We/Th/Fr/Sa/Su, ranges and comma lists; a close before its open runs past midnight. KL3048 when malformed." },
+            { name: "OPEN", type: "string", required: false, description: "Spec 3.7. Badge text while open (default \"Open now\"); {closes} expands to the closing time." },
+            { name: "CLOSED", type: "string", required: false, description: "Spec 3.7. Badge text while closed (default \"Closed\"); {next} expands to the next opening, {hours} to the HOURS text." },
+        ],
+        example: 'OPENHOURS\n    HOURS "Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed"\n    OPEN "Open now — call us"\n    CLOSED "Closed — opens {next}"\nEND',
+        description: "Live open/closed badge (spec 3.7) computed from HOURS in the visitor's local time, refreshed every minute. Without JavaScript it shows the opening hours text.",
+    },
+    {
+        name: "FONT",
+        kind: "block",
+        props: [
+            { name: "SOURCE", type: "string", required: true, description: "Spec 3.7. Local font file (woff2/woff/ttf/otf, self-hosted with font-display: swap and preload) or \"google:Family:400,700\" for Google Fonts (opt-in; Google sees visitor IPs — see SPEC §7.9). KL3055 when invalid." },
+            { name: "WEIGHT", type: "string", required: false, description: "Spec 3.7. Font weight 100-900 or \"variable\" (default 400)." },
+            { name: "STYLE", type: "string", required: false, values: ["normal", "italic"], description: "Spec 3.7. Font style (default \"normal\")." },
+            { name: "DISPLAY", type: "string", required: false, values: ["swap", "block", "fallback", "optional"], description: "Spec 3.7. font-display strategy (default \"swap\")." },
+        ],
+        example: 'FONT "Inter"\n    SOURCE "fonts/inter.woff2"\n    WEIGHT "400"\nEND',
+        description: "Font declaration (spec 3.7): a page-level block (direct child of PAGE or LAYOUT). Declaring a font makes it available to STYLE FONT \"Inter\". Canvas waits for declared fonts before first paint (800ms cap) so text never flashes in a fallback face.",
+    },
+    {
+        name: "BUSINESS",
+        kind: "block",
+        props: BUSINESS_PROPS,
+        example: 'BUSINESS\n    NAME "WH Driving School"\n    TYPE "DrivingSchool"\n    PHONE "+447729820644"\n    AREA "Luton, Dunstable"\nEND',
+        description: "Business identity (spec 3.5): a page-level block emitted as schema.org LocalBusiness JSON-LD in both targets and recorded as a proof claim. NAME is required; TYPE must be a known schema.org business type (KL3042).",
+    },
+    {
+        name: "ACCOUNT",
+        kind: "block",
+        props: [
+            { name: "LOGIN", type: "string", required: true, values: [...LOGIN_MODES], description: "Login provider for Kelik Data pages. \"github\" (spec 3.3): the visitor signs in with a GitHub token entered at runtime — tokens are never written in source (KL3030) and never embedded in output. \"supabase\" (spec 3.7): Supabase email/password or magic-link sign-in; roles (owner/staff/kitchen) come from the profiles table and row-level security decides who may read or write. \"api\" (spec 3.8): sign-in against the generated MySQL/PostgreSQL API (email + password; the API issues a signed token and enforces roles/permits server-side). LOGIN must match a DATA backend on the page (KL3057)." },
+        ],
+        example: 'ACCOUNT\n    LOGIN "github"\nEND',
+        description: "Kelik Data login (spec 3.3). A page-level block (direct child of PAGE) declaring how data panels on this page sign in: LOGIN \"github\" for GitHub-backend tables (token + password at runtime; the token is stored only in the browser, encrypted) or LOGIN \"supabase\" for Supabase-backend tables (email/password or magic link; roles enforced by row-level security). LOGIN is required (KL3035) and must match a DATA backend on the page (KL3057). Writes (DATATABLE EDITABLE TRUE, DATAFORM SUBMIT \"direct\") require a matching ACCOUNT (KL3034); moderated public submissions (SUBMIT \"pr\"/\"queue\") do not.",
+    },
+    {
+        name: "DATA",
+        kind: "block",
+        props: [
+            { name: "GITHUB", type: "string", required: false, description: "GitHub backend (default): repository holding the table, as \"owner/repo\" (KL3032 otherwise). May be written on the DATA line (DATA \"orders\" GITHUB \"owner/repo\") or as a GITHUB prop line inside the block." },
+            { name: "SUPABASE", type: "string", required: false, description: "Supabase backend (spec 3.7): project URL, e.g. \"https://your-ref.supabase.co\". May be written on the DATA line (DATA \"orders\" SUPABASE \"https://...\") or as a SUPABASE prop line; a kelik.json \"supabase\" entry can supply it instead. Invalid or missing connection is KL3057." },
+            { name: "MYSQL", type: "string", required: false, description: "MySQL backend (spec 3.8): base URL of the generated API, e.g. \"https://api.example.com\". May be written on the DATA line (DATA \"orders\" MYSQL \"https://...\") or as a MYSQL prop line; a kelik.json \"sql\" entry can supply it instead. The browser only talks to the API — database credentials live only in the API's environment. Invalid or missing API URL is KL3073." },
+            { name: "POSTGRES", type: "string", required: false, description: "PostgreSQL backend (spec 3.8): base URL of the generated API, e.g. \"https://api.example.com\". May be written on the DATA line (DATA \"orders\" POSTGRES \"https://...\") or as a POSTGRES prop line; a kelik.json \"sql\" entry can supply it instead. Invalid or missing API URL is KL3073." },
+            { name: "ANONKEY", type: "string", required: false, description: "Supabase anon (public) key. Safe to publish — row-level security is the security boundary. Required for Supabase tables (KL3057); a service_role/secret key here is a hard error (KL3030)." },
+            { name: "PUBLIC", type: "boolean", required: false, description: "Supabase backend: TRUE allows anonymous reads (RLS public-select policy), e.g. a public menu. A table with PRIVATE fields may not be PUBLIC (KL3058)." },
+            { name: "REPO", type: "string", required: false, values: [...REPO_VISIBILITIES], description: "Repository visibility: \"private\" (default) or \"public\". A table with PRIVATE fields in a public repository fails compilation (KL3033) — private client data never goes to a public repo, not even encrypted. A kelik.json \"data\" entry written by kelik db create records the real visibility and overrides this declaration." },
+            { name: "SUBMIT", type: "string", required: false, values: [...SUBMIT_MODES], description: "Default write mode for forms bound to this table: \"direct\" (signed-in writes land immediately), \"pr\" (GitHub backend: submissions open a branch + Pull Request for the owner to merge; signed-out visitors get a prefilled GitHub issue link) or \"queue\" (Supabase backend: submissions insert as status=pending for the owner to approve). \"pr\" on Supabase / \"queue\" on GitHub is KL3036. Default \"direct\"." },
+            { name: "SEALKEY", type: "string", required: false, description: "Pin the owner's seal public key (base64, 32 bytes; kelik db sealkey prints it). The runtime refuses to seal PRIVATE submissions when schema.json publishes a different key, so a swapped key cannot redirect submissions (KL3056 for a malformed pin). Optional but recommended for PR-mode tables." },
+            { name: "ROLES", type: "string", required: false, description: "Spec 3.8, Supabase backend: comma-separated role names for this project, e.g. ROLES \"owner,staff,kitchen,customer\". Generated SQL constrains profiles.role to the union of declared roles (default owner/staff/kitchen). PERMIT actors must be declared roles or public/authenticated/owner-row (KL3064)." },
+            { name: "PERMIT", type: "string", required: false, description: "Spec 3.8, Supabase backend: one access rule per line — PERMIT \"READ staff,owner\", PERMIT \"WRITE owner-row,staff\", PERMIT \"DELETE owner\". Actors: public (anyone), authenticated (any signed-in user), owner-row (the row's OWNER field equals the signed-in user), or a role name from ROLES. Compiled to row-level-security policies. Operations without a PERMIT keep the defaults: staff read/write, owner delete, public read only with PUBLIC TRUE, plus owner-row read/write when the table has an OWNER field. PERMIT READ public on a table with PRIVATE fields is KL3058." },
+        ],
+        children: ["FIELD"],
+        example: 'DATA "orders" GITHUB "owner/repo"\n    FIELD "name" TEXT PRIVATE\n    FIELD "phone" TEL PRIVATE\n    FIELD "sofa" TEXT\nEND',
+        description: "A Kelik Data table (spec 3.3 GitHub backend; spec 3.7 Supabase backend; spec 3.8 MySQL/PostgreSQL backends). Page-level block (direct child of PAGE). The DATA language is identical on every backend — the author switches one word. GitHub: the table lives in the named repository as data/<table>.json with its schema in schema.json; reads and writes go through the GitHub Contents API with SHA-checked commits and bounded conflict retry; PRIVATE fields are AES-GCM-encrypted in the browser before anything is sent. Supabase: the table is a Postgres table created by `kelik db create --backend supabase` (generated SQL: RLS policies, moderation status column, realtime, RPCs); PRIVATE fields are restricted by row-level security and ENCRYPTED fields are additionally AES-GCM-encrypted client-side. MySQL/PostgreSQL: the table lives in the owner's own database behind a generated serverless API (`kelik db create --backend mysql|postgres` writes the SQL schema plus a deployable Cloudflare Worker / Vercel function API with parameterized queries, token auth and PERMIT enforcement; credentials live only in the API's environment). Choose GitHub for free, small, tens-of-writes-a-day data; Supabase for managed realtime/transactions/roles/payments; MySQL/PostgreSQL when the data must live in a database the owner already runs.",
+    },
+    {
+        name: "FIELD",
+        kind: "leaf",
+        props: [],
+        example: 'FIELD "phone" TEL PRIVATE',
+        description: "One column of a DATA table (spec 3.3). Form: FIELD \"name\" TYPE [\"options\"|\"target\"] [PRIVATE] [ENCRYPTED] [PERUSER] [REQUIRED] [ONDELETE CASCADE]. TYPE is one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE, MONEY, BOOL, CHOICE, RELATION, OWNER (KL3031 otherwise); CHOICE carries comma-separated options: FIELD \"size\" CHOICE \"S,M,L\"; RELATION carries its target table: FIELD \"customer_id\" RELATION \"customers\" (spec 3.8 — a foreign key on Supabase, a stored record id resolved client-side on GitHub; ONDELETE RESTRICT (default) / CASCADE / SETNULL; forms render a picker of target records; unknown targets are KL3063). OWNER (spec 3.8, Supabase only) holds the signed-in user's id: forms never ask for it, generated RLS lets each user see/edit only their own rows unless PERMIT says otherwise. PERUSER (spec 3.8) with ENCRYPTED derives the AES-GCM key per signed-in user instead of one shared password key; it requires an OWNER field (KL3064). PRIVATE marks client data: on the GitHub backend values are AES-GCM-encrypted client-side before storage and the compiler refuses PRIVATE fields in public repositories (KL3033); on the Supabase backend PRIVATE fields are restricted by row-level security and forbid PUBLIC tables (KL3058), and ENCRYPTED adds client-side AES-GCM on top so the database holds only ciphertext. Names are lowercase slugs (KL3037 for invalid or reserved names: id, created, updated, plus created_at/updated_at/status on Supabase). FIELD only belongs inside DATA.",
+    },
+    {
+        name: "DATATABLE",
+        kind: "propBlock",
+        props: [
+            { name: "TITLE", type: "string", required: false, description: "Heading shown above the table. Default: the table name, capitalised." },
+            { name: "EDITABLE", type: "boolean", required: false, description: "TRUE shows Add / Edit / Delete controls to signed-in users (requires a matching ACCOUNT, KL3034). Default FALSE: read-only view (private repositories still need sign-in to read)." },
+            { name: "LIVE", type: "boolean", required: false, description: "Spec 3.7, Supabase backend: TRUE subscribes to realtime changes — new/changed rows appear without refresh (kitchen-display style). On the GitHub backend LIVE is KL3060." },
+            { name: "ROWCALL", type: "string", required: false, description: "Spec 3.7, Supabase backend: name of an ACTION to offer as a per-row button (e.g. ROWCALL \"sell-item\" sells one unit of that row via the transactional RPC). Unknown actions are KL3059; GitHub backend is KL3060." },
+            { name: "ROWCALLLABEL", type: "string", required: false, description: "Label for the ROWCALL button. Default: the action name, capitalised." },
+            { name: "FILTER", type: "string", required: false, description: "Show only rows matching field=value, e.g. FILTER \"status=pending\" for a moderation queue. The field must be declared (or status). On Supabase the filter runs server-side and the field gets an index." },
+            { name: "JOIN", type: "string", required: false, description: "Spec 3.8: display related fields through RELATION fields, e.g. JOIN \"customers.name,customers.phone\". Each entry is target.field where this table has a RELATION field to that target and the field exists there (KL3063 otherwise). Supabase embeds server-side (PostgREST); GitHub resolves client-side from loaded records." },
+            { name: "PAGE", type: "string", required: false, description: "Spec 3.8: page size for server-side pagination, e.g. PAGE \"50\". Supabase fetches one page at a time (Range + count) with Previous/Next controls; GitHub paginates client-side over loaded records. Must be a positive whole number (KL3066)." },
+            { name: "SEARCH", type: "string", required: false, description: "Spec 3.8: comma-separated fields a search box matches (case-insensitive contains), e.g. SEARCH \"name,item\". Supabase searches server-side (ilike) and indexes the fields; GitHub searches loaded records client-side. Unknown fields are KL3066." },
+            { name: "SORT", type: "string", required: false, description: "Spec 3.8: sort order \"field asc\" or \"field desc\" (\"created\" sorts by creation time). Supabase sorts server-side; GitHub sorts client-side. Unknown fields/directions are KL3066." },
+        ],
+        example: 'DATATABLE "orders"\n    TITLE "Orders"\n    EDITABLE TRUE\nEND',
+        description: "A live table bound to a DATA table (spec 3.3): DATATABLE \"orders\" renders the records from the GitHub repository, decrypting PRIVATE fields after sign-in. Offline, it shows the last synced copy with an honest \"offline\" banner. The table name must match a DATA block (KL3034). Dynamic rows are never part of the static mirror or proof text — the mirror carries the heading, field labels and sign-in note only.",
+    },
+    {
+        name: "DATAFORM",
+        kind: "propBlock",
+        props: [
+            { name: "TITLE", type: "string", required: false, description: "Form heading. Default: \"Add to <table>\"." },
+            { name: "SUBMIT", type: "string", required: false, values: [...SUBMIT_MODES], description: "Write mode for this form: \"direct\" writes the record (requires a matching ACCOUNT, KL3034); \"pr\" (GitHub) opens a Pull Request for the owner to merge; \"queue\" (Supabase) inserts as status=pending for the owner to approve. Default: the table's SUBMIT." },
+            { name: "BUTTON", type: "string", required: false, description: "Submit button label. Default \"Send\"." },
+        ],
+        example: 'DATAFORM "orders"\n    TITLE "Ask about a sofa"\n    SUBMIT "pr"\n    BUTTON "Send enquiry"\nEND',
+        description: "An add-record form generated from a DATA table's FIELD definitions (spec 3.3). PRIVATE fields are encrypted in the browser before submission in every mode. The table name must match a DATA block (KL3034).",
+    },
+    {
+        name: "DATASTATS",
+        kind: "propBlock",
+        props: [
+            { name: "TITLE", type: "string", required: false, description: "Heading shown above the statistics. Default: the table name, capitalised." },
+            { name: "SUM", type: "string", required: false, description: "Comma-separated NUMBER/MONEY fields to total, e.g. SUM \"total\". Unknown or non-numeric fields are KL3075." },
+            { name: "COUNT", type: "boolean", required: false, description: "TRUE shows the record count. At least one of SUM/COUNT/RECENT is required (KL3075)." },
+            { name: "RECENT", type: "boolean", required: false, description: "TRUE shows the most recent record's date. At least one of SUM/COUNT/RECENT is required (KL3075)." },
+        ],
+        example: 'DATASTATS "orders"\n    TITLE "Orders at a glance"\n    COUNT TRUE\n    SUM "total"\n    RECENT TRUE\nEND',
+        description: "Live aggregate statistics for a DATA table (spec 3.8): record count, sums of NUMBER/MONEY fields and the latest record date — the building block of generated admin dashboards (`kelik admin`). Works on every backend: Supabase and the generated MySQL/PostgreSQL API aggregate server-side; the GitHub backend aggregates loaded records (PRIVATE sums stay locked until sign-in). The table name must match a DATA block (KL3034); dynamic values are never part of the static mirror or proof text.",
+    },
+    {
+        name: "COMPONENT",
+        kind: "block",
+        props: [],
+        children: [...BODY_COMMANDS],
+        example: 'COMPONENT "PriceCard"\n    PROP "title" TEXT REQUIRED\n    PROP "price" TEXT "Ask for a quote"\n    DIV\n        H3 "{{title}}"\n        P "{{price}}"\n        SLOT "content"\n    END DIV\nEND COMPONENT',
+        description: "A reusable, parameterised body template (spec 3.8). Page-level block (direct child of PAGE). PROP lines declare parameters (PROP \"name\" TYPE [\"default\"] [REQUIRED]); the remaining body commands form the template. {{name}} placeholders in leaf text and string prop values are substituted when the component is instantiated with USE; the single SLOT \"content\" is replaced by the USE block's children. Expansion happens at compile time (like INCLUDE), so both targets render identical output and diagnostics inside a template point at the template. Duplicate components are KL3070; prop problems KL3071; cycles/multiple SLOTs KL3072.",
+    },
+    {
+        name: "USE",
+        kind: "block",
+        props: [],
+        children: [...BODY_COMMANDS],
+        example: 'USE "PriceCard"\n    title "Manual lessons"\n    price "£38/hr"\n    P "First lesson half price."\nEND USE',
+        description: "Instantiate a COMPONENT (spec 3.8): USE \"PriceCard\" followed by lowercase prop lines (title \"…\") and optional slot children, closed by END USE. A bare USE \"Name\" line works when every prop has a default. Unknown components are KL3070 (with a did-you-mean fix); unknown/missing props are KL3071; providing slot children to a component without a SLOT is KL3072. Components may USE other components (depth 16, cycles refused).",
+    },
+    {
+        name: "ACTION",
+        kind: "block",
+        props: [
+            { name: "TABLE", type: "string", required: true, description: "Supabase DATA table whose numeric field the action decrements atomically (KL3059 otherwise)." },
+            { name: "DECREMENT", type: "string", required: true, description: "NUMBER or MONEY field reduced by the BY quantity inside one transaction; the RPC refuses when stock is insufficient, so concurrent sells cannot oversell." },
+            { name: "BY", type: "string", required: false, description: "Quantity parameter name. Default \"qty\"." },
+            { name: "INSERT", type: "string", required: false, description: "Optional Supabase DATA table receiving a new row in the same transaction (e.g. the order record)." },
+        ],
+        example: 'ACTION "sell-item"\n    TABLE "menu"\n    DECREMENT "stock"\n    BY "qty"\n    INSERT "orders"\nEND',
+        description: "A transactional operation (spec 3.7, Supabase backend). Page-level block compiled to a Postgres RPC (kelik_<name>) by `kelik db create --backend supabase`: it decrements stock and inserts the order row atomically, raising an error when stock is insufficient. Invoke it with CALL or a DATATABLE ROWCALL button. ACTIONs on GitHub tables are KL3059 — transactions need Postgres.",
+    },
+    {
+        name: "CALL",
+        kind: "propBlock",
+        props: [
+            { name: "QTY", type: "string", required: false, description: "Quantity passed to the ACTION's BY parameter (positive whole number, KL3059 otherwise). Other props become RPC parameters by lowercased name." },
+            { name: "ID", type: "string", required: false, description: "Row id of the ACTION's TABLE to act on. DATATABLE ROWCALL supplies the row id automatically; standalone CALL buttons usually need ID." },
+        ],
+        example: 'CALL "sell-item" "Sell one"\n    QTY 1\nEND',
+        description: "A button invoking an ACTION RPC (spec 3.7): CALL \"sell-item\" \"Sell\". The label defaults to the action name. Results (including \"insufficient stock\") are reported honestly beside the button. Unknown actions are KL3059.",
+    },
+    {
+        name: "PAYMENT",
+        kind: "block",
+        props: [
+            { name: "SUCCESS", type: "string", required: false, description: "Page the customer returns to after paying (also set as the Payment Link's confirmation redirect in Stripe). The runtime marks the order paid when the return URL carries kelik_paid=<order-id>; a generated Supabase Edge Function snippet handles the Stripe webhook for server-verified confirmation." },
+        ],
+        children: ["LINK"],
+        example: 'PAYMENT "stripe"\n    LINK "https://buy.stripe.com/test_..."\n    LINK "20" "https://buy.stripe.com/test_..."\n    SUCCESS "thanks.html"\nEND',
+        description: "Stripe Payment Links (spec 3.7). Page-level block: PAYMENT \"stripe\" with LINK lines — LINK \"<url>\" is the default link, LINK \"<amount>\" \"<url>\" maps an amount (major units) to its link for PAYBUTTON AMOUNT. Checkout happens entirely on Stripe's hosted page: card data never touches Kelik, and no secret key is ever needed in the page. Non-Stripe links are KL3061.",
+    },
+    {
+        name: "PAYBUTTON",
+        kind: "propBlock",
+        props: [
+            { name: "LINK", type: "string", required: false, description: "A Stripe Payment Link for this button, overriding the PAYMENT block's links (KL3061 when not a Stripe link)." },
+            { name: "AMOUNT", type: "string", required: false, description: "FIELD name whose value on the visitor's latest record selects the matching PAYMENT LINK amount (e.g. AMOUNT \"total\"). Unknown fields are KL3061. Dynamic per-amount links beyond the declared map need the Stripe API — see SPEC §13.6." },
+            { name: "ORDER", type: "string", required: false, description: "DATA table whose latest record id travels as client_reference_id, so the paid return (or webhook) can mark that record paid." },
+            { name: "SUCCESS", type: "string", required: false, description: "Return page after payment for this button (overrides PAYMENT SUCCESS)." },
+        ],
+        example: 'PAYBUTTON "Pay now"\n    AMOUNT "total"\n    ORDER "orders"\nEND',
+        description: "A Stripe Payment Link button (spec 3.7): PAYBUTTON \"Pay now\". Renders an anchor to the hosted Stripe checkout; on return with kelik_paid=<id> the runtime marks the order paid (Supabase) and shows confirmation. Without a PAYMENT block or LINK it is KL3061.",
+    },
+    {
+        name: "FUNCTION",
+        kind: "block",
+        props: [
+            { name: "TABLE", type: "string", required: true, description: "Supabase DATA table the function works with: the generated Edge Function gets a typed row type and FIELD-derived input validation for it (KL3065 otherwise)." },
+            { name: "AUTH", type: "string", required: false, values: ["required", "none"], description: "\"required\" (default): the generated function rejects callers without a valid Supabase user token. \"none\": public endpoint (still validates input). Trigger-invoked functions receive the row payload from the database webhook." },
+        ],
+        example: 'FUNCTION "send-confirmation"\n    TABLE "orders"\n    AUTH "required"\nEND',
+        description: "Backend business logic (spec 3.8, Supabase backend). Page-level block compiled by `kelik db create --backend supabase` to a Supabase Edge Function scaffold (supabase/functions/kelik-<name>/index.ts): typed table access, auth check, and input validation generated from the table's FIELD definitions; the handler body is clearly marked for the owner to complete (Kelik generates and validates the shell — it does not invent business logic). Deploy with `supabase functions deploy kelik-<name>`. Invoke from ON triggers or SCHEDULE jobs. FUNCTIONs on GitHub-only pages are KL3065.",
+    },
+    {
+        name: "ON",
+        kind: "leaf",
+        props: [],
+        example: 'ON INSERT "orders" CALL "send-confirmation"',
+        description: "Database trigger (spec 3.8): ON INSERT \"orders\" CALL \"send-confirmation\" — after a row event (INSERT, UPDATE or DELETE) on the named Supabase table, invoke the named FUNCTION. Generated SQL installs a Postgres trigger that posts the row to the Edge Function via pg_net (enable the pg_net extension; the function must be deployed). Unknown tables/functions are KL3065.",
+    },
+    {
+        name: "SCHEDULE",
+        kind: "block",
+        props: [
+            { name: "CRON", type: "string", required: true, description: "Five-field cron expression, e.g. \"0 8 * * *\" for daily 08:00 UTC. Invalid expressions are KL3065." },
+            { name: "CALL", type: "string", required: false, description: "FUNCTION to invoke on the schedule. Default: the schedule's own name." },
+        ],
+        example: 'SCHEDULE "daily-report"\n    CRON "0 8 * * *"\n    CALL "daily-report"\nEND',
+        description: "Scheduled job (spec 3.8): compiled to a pg_cron job that invokes the named FUNCTION on the cron expression (enable the pg_cron extension; generated SQL includes the enable step). Unknown functions are KL3065.",
+    },
+    {
+        name: "API",
+        kind: "leaf",
+        props: [],
+        example: 'API "menu" PUBLIC',
+        description: "Documented REST surface (spec 3.8): API \"menu\" PUBLIC publishes a read-only PostgREST view of the table (PRIVATE and ENCRYPTED fields excluded by column) that anyone may read; API \"orders\" AUTHENTICATED documents the table endpoint under row-level security. `kelik db create --backend supabase` writes API.md with endpoints and curl examples. GitHub-backend tables and unknown tables are KL3066.",
+    },
+];
+/** Diagnostic code table (docs/SPEC.md §8), mirrored into grammar.json. */
+export const ERROR_CODES = [
+    { code: "KL1001", meaning: "Unterminated string: missing closing quote before end of line." },
+    { code: "KL1002", meaning: "Unexpected character (including digit-led runs such as 16px, which must be quoted strings)." },
+    { code: "KL1003", meaning: "Invalid escape sequence in a string; the character is treated literally." },
+    { code: "KL2001", meaning: "Expected token: a required token or end of line was not found." },
+    { code: "KL2002", meaning: "Unclosed block: end of input reached inside an open block." },
+    { code: "KL2003", meaning: "Unexpected END: an END with no matching open block." },
+    { code: "KL2004", meaning: "Missing string: a leaf command (H1, P, ...) reached end of line without its quoted string." },
+    { code: "KL2005", meaning: "END name mismatch: END <NAME> does not match the innermost open block." },
+    { code: "KL2006", meaning: "Content outside PAGE: a file must contain exactly one PAGE block." },
+    { code: "KL2007", meaning: "Duplicate PAGE block: a program may contain only one PAGE." },
+    { code: "KL3001", meaning: "Unknown command or style selector in this position." },
+    { code: "KL3002", meaning: "Missing required property (e.g. IMAGE without SOURCE)." },
+    { code: "KL3003", meaning: "Invalid URL: scheme not in the allowlist (http:, https:, mailto:, tel:, relative), or empty URL." },
+    { code: "KL3004", meaning: "Invalid ACTION: only OPEN_CONTACT and SUBMIT_FORM are allowed; SUBMIT_FORM must be inside a FORM (error); OPEN_CONTACT without a FORM falls back to an email link (warning)." },
+    { code: "KL3005", meaning: "Duplicate block: a second HEAD, STYLE, BODY or SCRIPT in one page (the first wins)." },
+    { code: "KL3006", meaning: "Unknown property for the enclosing block; the property is ignored (warning)." },
+    { code: "KL3007", meaning: "Duplicate property; the first occurrence wins (warning)." },
+    { code: "KL3008", meaning: "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE." },
+    { code: "KL3009", meaning: "Missing TITLE in HEAD (warning)." },
+    { code: "KL3010", meaning: "ITEM outside LIST (warning); also invalid plugin property value kind or value outside its allowlist (error)." },
+    { code: "KL3011", meaning: "INPUT outside FORM: inputs only submit inside a FORM (warning)." },
+    { code: "KL3012", meaning: "Missing BODY block (error), or empty BODY rendering no content (warning)." },
+    { code: "KL3013", meaning: "Duplicate generated element ID: two INPUT NAMEs produce the same ID." },
+    { code: "KL3014", meaning: "Missing ALT text (spec 3.7): an IMAGE or SLIDE has no ALT property. ALT \"\" is allowed only for purely decorative images (error, with a fix)." },
+    { code: "KL3015", meaning: "Unknown plugin command: no registered plugin provides this plugin:NAME command." },
+    { code: "KL3016", meaning: "Spec version mismatch: the file declares a different // kelik: X.Y version than the compiler implements (warning)." },
+    { code: "KL3017", meaning: "Invalid plugin: a plugin or command shape is malformed, a command is registered twice, or a plugin check() threw." },
+    { code: "KL3019", meaning: "Invalid style value: contains < > { } ; url( or expression(." },
+    { code: "KL3020", meaning: "Misplaced structural command: CELL outside ROW, ROW outside TABLE, a non-ROW child of TABLE, a non-H3/LINK child of SIDEBAR, or SIDEBAR not a direct child of BODY (warning; the content still renders in a fallback form)." },
+    { code: "KL3021", meaning: "Invalid BUDGET format: expected a size such as \"20KB\", \"1500B\" or \"1.5MB\" (decimal units; KiB/MiB binary)." },
+    { code: "KL3022", meaning: "Budget exceeded: the emitted output is larger than the page BUDGET (or the kelik.json default budget). The message reports actual bytes, budget bytes, overage and the largest contributors." },
+    { code: "KL3023", meaning: "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)." },
+    { code: "KL3024", meaning: "Invalid HEAD TARGET: the value must be \"html\" or \"canvas\" (spec 2.0; the CLI --target flag overrides TARGET, and with neither the target is \"html\")." },
+    { code: "KL3025", meaning: "Layout structure (spec 3.0): COLUMNS with fewer than 2 or more than 4 column children or a non-DIV/SECTION child; CAROUSEL with a non-SLIDE child or no slides; SLIDE outside CAROUSEL; STICKY outside HEADER (warning; the content still renders in a fallback form)." },
+    { code: "KL3026", meaning: "Invalid size value (spec 3.0): IMAGE RADIUS/WIDTH/HEIGHT, page-level STYLE WIDTH (a px value between 480px and 1600px), LETTERSPACING or MARGINTOP/MARGINBOTTOM is malformed or out of range (error, with a fix)." },
+    { code: "KL3027", meaning: "BACKGROUNDIMAGE without BGALT (spec 3.0): a hero background image needs an accessible description (warning)." },
+    { code: "KL3028", meaning: "Invalid heading ACCENT (spec 3.1): the segment does not occur in the heading TEXT (segments must occur in order and must not overlap), the segment is empty, or the colour is not a valid CSS colour (error, with a fix)." },
+    { code: "KL3029", meaning: "Misplaced CALLBAR content (spec 3.1): CALLBAR holds LINK/BUTTON actions only (2-4 of them) and belongs as a direct child of BODY (warning; other children still render in a fallback form)." },
+    { code: "KL3030", meaning: "Secret in source (spec 3.3): a GitHub-token-shaped string (ghp_/github_pat_/…) or a TOKEN property appears in the source. Tokens are entered at runtime and never written in source or embedded in output (error; remove the secret and rotate it if it was real)." },
+    { code: "KL3031", meaning: "Invalid DATA schema (spec 3.3): table name is not a lowercase slug, a table has no FIELD lines, a FIELD type is not one of TEXT/EMAIL/PASSWORD/NUMBER/TEL/DATE/MONEY/BOOL/CHOICE/RELATION/OWNER, a field name repeats, two DATA blocks share a table name, or FIELD appears outside DATA (error)." },
+    { code: "KL3032", meaning: "Invalid DATA repository reference (spec 3.3): GITHUB is missing or is not \"owner/repo\", or REPO is not \"private\"/\"public\" (error)." },
+    { code: "KL3033", meaning: "PRIVATE fields in a public repository (spec 3.3): a DATA table with PRIVATE fields targets a public GitHub repository. Private client data never goes to a public repo, not even encrypted — make the repository private (error)." },
+    { code: "KL3034", meaning: "Data binding problem (spec 3.3): DATATABLE/DATAFORM names a table with no DATA block, a write view (EDITABLE TRUE or SUBMIT \"direct\") has no ACCOUNT block, or a DATA table is never displayed (error for bindings/writes, warning for an unused table)." },
+    { code: "KL3035", meaning: "Invalid ACCOUNT block (spec 3.3): LOGIN is missing or is not \"github\", a second ACCOUNT block appears, or ACCOUNT declares login on a page with no DATA table (error; warning when unused)." },
+    { code: "KL3036", meaning: "Invalid SUBMIT mode (spec 3.3): expected \"direct\" or \"pr\" (error, with a fix)." },
+    { code: "KL3037", meaning: "Invalid FIELD name (spec 3.3): field names are lowercase slugs (a-z, 0-9, _) and must not be the reserved record keys id, created or updated (error)." },
+    { code: "KL3038", meaning: "INCLUDE problem (spec 3.5): the partial path is empty, the file cannot be resolved, includes nest deeper than 16 levels, or an include cycle exists (error)." },
+    { code: "KL3039", meaning: "LAYOUT/PAGES problem (spec 3.5): unknown or unresolvable layout, duplicate LAYOUT, layout without exactly one SLOT, nested layout, a SLOT outside layout merge, or PAGES without a project page list (error; warning for PAGES without pages and layout name mismatch)." },
+    { code: "KL3040", meaning: "Unknown design token (spec 3.5): a TOKEN \"name\" reference has no matching entry in the project tokens (kelik.json \"tokens\") (error)." },
+    { code: "KL3041", meaning: "Form delivery problem (spec 3.5): ACTION is not \"web3forms\" or an https endpoint (error); a FORM without ACTION does not deliver enquiries, a Web3Forms form has a missing/placeholder KEY, KEY is set without the web3forms preset, or an ACTION form has no INPUT fields (warning)." },
+    { code: "KL3042", meaning: "Invalid integration (spec 3.5): ANALYTICS is not a GA4 measurement ID (G-…), or BUSINESS is missing NAME, has an unknown TYPE, or a malformed PHONE/EMAIL/HOURS value (error)." },
+    { code: "KL3043", meaning: "Unknown class (spec 3.4): an element's CLASS names a class that no STYLES block defines (error, with a did-you-mean fix)." },
+    { code: "KL3044", meaning: "Invalid class composition (spec 3.4): EXTENDS names an unknown class, or the EXTENDS chain cycles (error)." },
+    { code: "KL3045", meaning: "Duplicate or malformed class (spec 3.4): two CLASS blocks in one STYLES share a name, or a class name is not a valid identifier (letters, digits, - and _, starting with a letter) (error)." },
+    { code: "KL3046", meaning: "Unused class (spec 3.4): a page STYLES class is never applied on the page (warning)." },
+    { code: "KL3047", meaning: "Interaction target problem (spec 3.7): an ONCLICK verb or SHOWIF names an element id / form field that does not exist, OPEN/CLOSE names something that is not a MODAL, or two elements share one ID (error, with a did-you-mean fix)." },
+    { code: "KL3048", meaning: "Invalid interaction (spec 3.7): unknown ONCLICK verb, malformed element ID, REVEAL outside fade/slide/zoom, malformed COUNTDOWN target or OPENHOURS HOURS, TABS/ACCORDION holding non-TAB/non-ITEM content or no panels, ACTIVE/OPEN out of range, or SHOWIF outside a FORM (error)." },
+    { code: "KL3049", meaning: "Unreachable interaction (spec 3.7): a MODAL nothing opens, or an ID element no ONCLICK references (warning)." },
+    { code: "KL3050", meaning: "Heading order (spec 3.7): the first heading is not H1, a heading level is skipped (H1 then H3), or the page has more than one H1 (warning, with a fix)." },
+    { code: "KL3051", meaning: "Colour contrast (spec 3.7): a text/background pair is below WCAG AA (4.5:1, or 3:1 for large text). The message gives the computed ratio and a suggested replacement colour (warning, with a fix)." },
+    { code: "KL3052", meaning: "Tap target (spec 3.7): a BUTTON or LINK is smaller than 44px tall from its explicit HEIGHT/PADDING/SIZE (warning)." },
+    { code: "KL3053", meaning: "Landmarks (spec 3.7): the page has no MAIN landmark, several NAV landmarks without ARIA labels, or repeated top-level HEADER/FOOTER landmarks (warning)." },
+    { code: "KL3054", meaning: "Accessible name (spec 3.7): a LINK or BUTTON has no text or ARIA label, or its text is non-descriptive (\"click here\") (warning)." },
+    { code: "KL3055", meaning: "Invalid FONT (spec 3.7): missing SOURCE, unknown font file type, malformed google: source, or WEIGHT outside 100-900/variable (error)." },
+    { code: "KL3056", meaning: "Invalid SEALKEY pin (spec 3.3, audit hardening): a DATA SEALKEY value is not base64 encoding 32 bytes (error, with a fix). A valid pin makes the runtime refuse to seal when schema.json publishes a different seal key." },
+    { code: "KL3062", meaning: "Asset problem (spec 3.7): an image referenced by the page has no entry in the asset manifest, or the manifest is malformed (warning; the original image is used). Run kelik assets to generate responsive variants." },
+    { code: "KL3070", meaning: "Component problem (spec 3.8): USE names no declared COMPONENT (error, with a did-you-mean fix), a COMPONENT is declared twice or has an empty template (error), or a COMPONENT is never used (warning)." },
+    { code: "KL3071", meaning: "Component prop problem (spec 3.8): USE sets an undeclared prop or omits a REQUIRED one, a PROP name is invalid/duplicated, or a {{placeholder}} names no declared PROP (error, with fixes where a correction is mechanical)." },
+    { code: "KL3072", meaning: "Component expansion problem (spec 3.8): a component (indirectly) USEs itself or nests deeper than 16 levels, a template has more than one SLOT, or USE provides slot children to a component without a SLOT (error)." },
+    { code: "KL3073", meaning: "MySQL/PostgreSQL configuration (spec 3.8): a MYSQL/POSTGRES table has no generated-API base URL or the URL is not https (loopback http allowed for development) (error, with fixes). Database connection strings are never valid here — credentials live only in the API's environment." },
+    { code: "KL3074", meaning: "MySQL/PostgreSQL privacy/submit (spec 3.8): a PUBLIC table declares PRIVATE fields, SUBMIT \"pr\" on a SQL backend, or ENCRYPTED queue submissions without a SEALKEY (error). Mirrors KL3058 for the generated-API backends." },
+    { code: "KL3075", meaning: "DATASTATS problem (spec 3.8): no statistic requested (SUM/COUNT/RECENT), SUM names an unknown or non-numeric field, or COUNT/RECENT is not TRUE/FALSE (error, with fixes)." },
+    { code: "KL3076", meaning: "PLAYGROUND problem (spec 3.9): PRESET outside PLAYGROUND, non-PRESET content inside PLAYGROUND, non-CODE content inside PRESET, a missing/empty preset label or code, no presets, a missing or invalid COMPILER bundle URL, or a malformed HEIGHT (error, with fixes)." },
+    { code: "KL3063", meaning: "Relation problem (spec 3.8): a RELATION field names no DATA table, relates across backends/projects, omits its target, or uses ONDELETE SETNULL while REQUIRED; or a DATATABLE JOIN names a target the table does not relate to, or a field the target does not declare (error)." },
+    { code: "KL3064", meaning: "Permission problem (spec 3.8): an OWNER field on the GitHub backend, more than one OWNER field, OWNER REQUIRED on a queue table, PERUSER without ENCRYPTED or without an OWNER field, an invalid ROLES name, or a PERMIT naming an unknown operation/actor or owner-row on a table with no OWNER field (error)." },
+    { code: "KL3065", meaning: "Backend logic problem (spec 3.8): a FUNCTION with no valid Supabase TABLE or bad AUTH, an ON trigger naming an unknown table/function, a SCHEDULE with an invalid cron expression or unknown CALL target, or duplicate FUNCTION/SCHEDULE names (error)." },
+    { code: "KL3066", meaning: "API/query problem (spec 3.8): an API line naming an unknown or GitHub-backend table, a duplicate API declaration, or a DATATABLE PAGE/SEARCH/SORT that is invalid (non-positive page size, unknown field, bad direction) (error)." },
+    { code: "KL3057", meaning: "Supabase configuration (spec 3.7): a SUPABASE table has no/invalid project URL or ANONKEY, or ACCOUNT LOGIN does not match any DATA backend on the page (error, with fixes)." },
+    { code: "KL3058", meaning: "Supabase privacy (spec 3.7): a PUBLIC table declares PRIVATE fields (error — anonymous reads would expose client data); ENCRYPTED on the GitHub backend is redundant (warning)." },
+    { code: "KL3059", meaning: "ACTION/CALL binding (spec 3.7): invalid or duplicate ACTION, TABLE/DECREMENT/INSERT naming no suitable Supabase table/field, CALL or ROWCALL naming no ACTION, or a bad QTY (error)." },
+    { code: "KL3060", meaning: "Realtime on the wrong backend (spec 3.7): LIVE or ROWCALL on a GitHub-backend table — realtime channels and RPCs need the Supabase backend (error)." },
+    { code: "KL3061", meaning: "Payments (spec 3.7): unsupported PAYMENT provider, missing/non-Stripe Payment Link, bad LINK amount, PAYBUTTON with nothing to pay with, or AMOUNT naming no FIELD (error)." },
+    { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
+    { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
+];
+/** Look up a plugin command by full (`plugin:NAME`) or bare (`NAME`) name. */
+export function findPluginCommand(registry, name) {
+    if (registry === undefined)
+        return undefined;
+    const bare = name.replace(/^plugin:/i, "");
+    const viaGet = registry.get?.(name) ?? registry.get?.(bare) ?? registry.get?.(`plugin:${bare}`);
+    if (viaGet !== undefined)
+        return viaGet;
+    return registry
+        .list?.()
+        .find((cmd) => cmd.name === name ||
+        cmd.name === bare ||
+        cmd.name.replace(/^plugin:/i, "") === bare);
+}
+/** The canonical `plugin:NAME` form of a plugin command name. */
+export function pluginCommandName(name) {
+    return /^plugin:/i.test(name) ? `plugin:${name.slice("plugin:".length)}` : `plugin:${name}`;
+}
+/**
+ * Build the machine-readable language definition. When a plugin
+ * registry is given, plugin commands are merged in with namespaced
+ * `plugin:NAME` names and a `plugin` field naming their plugin.
+ */
+export function buildGrammarJson(registry) {
+    const commands = COMMANDS.map((cmd) => ({
+        ...cmd,
+        props: cmd.props.map((p) => ({ ...p })),
+        ...(cmd.children ? { children: [...cmd.children] } : {}),
+    }));
+    // Map bare command names to the plugin that registered them.
+    const pluginByCommand = new Map();
+    for (const plugin of registry?.plugins ?? []) {
+        for (const cmd of plugin.commands) {
+            pluginByCommand.set(cmd.name.replace(/^plugin:/i, "").toUpperCase(), plugin.name);
+        }
+    }
+    for (const pluginCmd of registry?.list?.() ?? []) {
+        const name = pluginCommandName(pluginCmd.name);
+        // Plugin kinds map onto core kinds: a plugin "block" is a prop
+        // block (prop lines until END); "leaf" and "container" carry over.
+        const kind = pluginCmd.kind === "leaf"
+            ? "leaf"
+            : pluginCmd.kind === "container"
+                ? "container"
+                : "propBlock";
+        const children = pluginCmd.children ?? (kind === "container" ? [...BODY_COMMANDS] : undefined);
+        commands.push({
+            name,
+            kind,
+            props: (pluginCmd.props ?? []).map((p) => ({ ...p })),
+            ...(children ? { children: [...children] } : {}),
+            example: pluginCmd.example ?? `${name}\nEND`,
+            ...(pluginCmd.description ? { description: pluginCmd.description } : {}),
+            plugin: pluginCmd.plugin ??
+                pluginByCommand.get(name.slice("plugin:".length).toUpperCase()) ??
+                "plugin",
+        });
+    }
+    return {
+        specVersion: SPEC_VERSION,
+        compilerVersion: COMPILER_VERSION,
+        language: "Kelik",
+        commands,
+        styleProps: STYLE_PROPS.map((p) => ({ ...p })),
+        headProps: HEAD_PROPS.map((p) => ({ ...p })),
+        actions: [...ACTIONS],
+        inputTypes: [...INPUT_TYPES],
+        fieldTypes: [...FIELD_TYPES],
+        submitModes: [...SUBMIT_MODES],
+        repoVisibilities: [...REPO_VISIBILITIES],
+        loginModes: [...LOGIN_MODES],
+        buttonVariants: [...BUTTON_VARIANTS],
+        shadowPresets: [...SHADOW_PRESETS],
+        textTransforms: [...TEXT_TRANSFORMS],
+        imagePositions: [...IMAGE_POSITIONS],
+        businessTypes: [...BUSINESS_TYPES],
+        formProps: FORM_PROPS.map((p) => ({ ...p })),
+        businessProps: BUSINESS_PROPS.map((p) => ({ ...p })),
+        targets: [...TARGETS],
+        defaultTarget: DEFAULT_TARGET,
+        errorCodes: ERROR_CODES.map((e) => ({ ...e })),
+    };
+}
+/** The built-in grammar (no plugins), ready to serialize as grammar.json. */
+export const GRAMMAR = buildGrammarJson();
+/** Look up a built-in command spec by name (uppercase). */
+export function commandByName(name) {
+    return COMMANDS.find((cmd) => cmd.name === name.toUpperCase());
+}
+/** Property names allowed on a command. */
+export function propNamesOf(command) {
+    return command.props.map((p) => p.name);
+}
+/** Required property names of a command. */
+export function requiredPropNamesOf(command) {
+    return command.props.filter((p) => p.required).map((p) => p.name);
+}
+//# sourceMappingURL=grammar.js.map

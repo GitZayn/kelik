@@ -1,0 +1,423 @@
+/**
+ * Engine visual QA (spec 3.6): deterministic checks over a built
+ * project — static analysis of the emitted HTML plus headless
+ * browser checks (screenshots at 1300px and 390px, overflow,
+ * tap targets, broken images, console errors).
+ *
+ * Thresholds are fixed constants, so the same project always
+ * produces the same verdict. Browser checks degrade to "skipped"
+ * with a reason when no Chromium is available; static checks
+ * always run.
+ */
+// Kelik Studio browser shim: the QA preview server is CLI-only.
+// browserChecks already degrades to a skip when playwright-core
+// cannot load, which is always the case in a browser.
+const createServer = () => { throw new Error("Kelik Studio browser build: createServer needs a filesystem — use the kelik CLI"); };
+// Report files are only written when outDir is set; Studio's QA
+// panel renders results itself, so these are inert no-ops.
+const mkdirSync = () => {};
+const writeFileSync = () => {};
+// Kelik Studio browser shim: the POSIX path subset the engine's
+// pure file-map logic uses (buildProject resolves INCLUDE/LAYOUT
+// paths with path.posix). Disk paths never reach a real filesystem.
+const __kelikPath = (() => {
+  const sep = "/";
+  const normalize = (input) => {
+    const absolute = input.startsWith("/");
+    const parts = [];
+    for (const part of input.split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+        else if (!absolute) parts.push("..");
+      } else {
+        parts.push(part);
+      }
+    }
+    const joined = parts.join("/");
+    if (absolute) return "/" + joined;
+    return joined === "" ? "." : joined;
+  };
+  const join = (...parts) => normalize(parts.filter((part) => part !== "").join("/"));
+  const dirname = (input) => {
+    const normalized = normalize(input);
+    const at = normalized.lastIndexOf("/");
+    if (at === -1) return ".";
+    if (at === 0) return "/";
+    return normalized.slice(0, at);
+  };
+  const basename = (input, ext) => {
+    const normalized = normalize(input);
+    let base = normalized.slice(normalized.lastIndexOf("/") + 1);
+    if (ext && base.endsWith(ext)) base = base.slice(0, -ext.length);
+    return base;
+  };
+  const extname = (input) => {
+    const base = basename(input);
+    const at = base.lastIndexOf(".");
+    return at <= 0 ? "" : base.slice(at);
+  };
+  const relative = (from, to) => {
+    const fromParts = normalize(from).split("/").filter((part) => part !== "." && part !== "");
+    const toParts = normalize(to).split("/").filter((part) => part !== "." && part !== "");
+    let shared = 0;
+    while (shared < fromParts.length && shared < toParts.length && fromParts[shared] === toParts[shared]) {
+      shared += 1;
+    }
+    const parts = [...Array(fromParts.length - shared).fill(".."), ...toParts.slice(shared)];
+    return parts.length === 0 ? "." : parts.join("/");
+  };
+  const posix = { sep, normalize, join, dirname, basename, extname, relative };
+  return { ...posix, posix };
+})();
+const path = __kelikPath;
+import { verifyDocument } from "../verify.js";
+import { buildProject } from "./project-io.js";
+export const QA_VIEWPORTS = [
+    { id: "desktop-1300", width: 1300, height: 900 },
+    { id: "mobile-390", width: 390, height: 844 },
+];
+/** Minimum tap-target height/width in px (WCAG 2.5.8 AA is 24; Kelik holds 44). */
+export const TAP_TARGET_MIN = 44;
+/** Horizontal overflow tolerance in px. */
+export const OVERFLOW_TOLERANCE = 1;
+/* ------------------------------------------------------------------ */
+/* Static checks                                                       */
+/* ------------------------------------------------------------------ */
+function stripTags(html) {
+    return html
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+function attr(tag, name) {
+    const match = new RegExp(`${name}\\s*=\\s*"([^"]*)"`, "i").exec(tag);
+    return match ? match[1] : null;
+}
+function staticChecks(files, build) {
+    const checks = [];
+    const add = (id, label, status, detail, page) => {
+        checks.push({ id, label, status, detail, ...(page ? { page } : {}) });
+    };
+    const errorCount = build.pages.reduce((n, p) => n + p.result.diagnostics.filter((d) => d.severity === "error").length, 0);
+    add("compile", "Project compiles without errors", build.ok ? "pass" : "fail", build.ok ? `${build.pages.length} page(s) compiled` : `${errorCount} compile error(s) — run kelik repair`);
+    if (!build.ok)
+        return checks;
+    const pagePaths = new Set(build.pages.map((p) => p.path));
+    let formFound = false;
+    let formDeliverable = false;
+    let schemaFound = false;
+    for (const page of build.pages) {
+        const html = page.result.html;
+        const verify = verifyDocument(html);
+        add("verify", "Proof record verifies", verify.ok ? "pass" : "fail", verify.ok ? "all proof claims hold" : verify.claims.filter((c) => !c.ok).map((c) => c.name).join(", "), page.path);
+        const title = /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
+        add("seo-title", "Title present (10–70 chars)", title.length >= 10 && title.length <= 70 ? "pass" : title.length > 0 ? "warn" : "fail", title ? `"${title}" (${title.length} chars)` : "no <title>", page.path);
+        const description = /<meta[^>]+name="description"[^>]+content="([^"]*)"/i.exec(html)?.[1] ?? "";
+        add("seo-description", "Meta description present", description.length >= 40 ? "pass" : description.length > 0 ? "warn" : "fail", description ? `${description.length} chars` : "no meta description", page.path);
+        const h1Count = (html.match(/<h1[\s>]/gi) ?? []).length;
+        add("seo-h1", "Exactly one H1", h1Count === 1 ? "pass" : "fail", `${h1Count} H1 element(s)`, page.path);
+        const imgs = html.match(/<img\b[^>]*>/gi) ?? [];
+        const missingAlt = imgs.filter((tag) => {
+            const alt = attr(tag, "alt");
+            return alt === null || alt.trim() === "";
+        });
+        add("images-alt", "Every image has alt text", missingAlt.length === 0 ? "pass" : "fail", imgs.length === 0 ? "no images" : `${imgs.length - missingAlt.length}/${imgs.length} images have alt text`, page.path);
+        const brokenLocal = [];
+        for (const tag of imgs) {
+            const src = attr(tag, "src");
+            if (!src || /^(https?:|data:)/i.test(src))
+                continue;
+            const local = src.replace(/^\//, "").split(/[?#]/)[0];
+            if (files[local] === undefined)
+                brokenLocal.push(local);
+        }
+        add("images-exist", "Local image files exist", brokenLocal.length === 0 ? "pass" : "fail", brokenLocal.length === 0 ? "all local images present" : `missing: ${brokenLocal.join(", ")}`, page.path);
+        const hrefs = [...html.matchAll(/<a\b[^>]*href="([^"]*)"/gi)].map((m) => m[1]);
+        const deadLinks = hrefs.filter((href) => {
+            if (/^(https?:|mailto:|tel:|#)/i.test(href))
+                return false;
+            const target = href.replace(/^\//, "").split(/[?#]/)[0];
+            return target !== "" && !pagePaths.has(target);
+        });
+        add("links-internal", "Internal links resolve", deadLinks.length === 0 ? "pass" : "fail", deadLinks.length === 0 ? "all internal links resolve" : `dead: ${[...new Set(deadLinks)].join(", ")}`, page.path);
+        const sections = html.match(/<section\b[^>]*>[\s\S]*?<\/section>/gi) ?? [];
+        const emptySections = sections.filter((s) => stripTags(s) === "");
+        add("empty-sections", "No empty sections", emptySections.length === 0 ? "pass" : "fail", emptySections.length === 0 ? `${sections.length} section(s) have content` : `${emptySections.length} empty section(s)`, page.path);
+        const proof = page.result.proof;
+        if (proof) {
+            const failing = proof.a11y.contrast.filter((pair) => pair[4] === false);
+            add("contrast", "Text contrast ≥ 4.5:1 (WCAG AA)", failing.length === 0 ? "pass" : "fail", failing.length === 0
+                ? `${proof.a11y.contrast.length} colour pair(s) pass`
+                : failing.map((p) => `${p[0]} ${p[3]}:1`).join(", "), page.path);
+            if (proof.integrations?.business)
+                schemaFound = true;
+            if (proof.forms && proof.forms.configured > 0)
+                formDeliverable = true;
+        }
+        if (/<form\b/i.test(html))
+            formFound = true;
+    }
+    add("form", "Enquiry form present and deliverable", formFound && formDeliverable ? "pass" : formFound ? "warn" : "fail", formFound
+        ? formDeliverable
+            ? "form posts to a configured endpoint"
+            : "form exists but cannot deliver yet (missing/placeholder endpoint key — see TODO.md)"
+        : "no <form> on any page");
+    add("schema", "LocalBusiness structured data present", schemaFound ? "pass" : "warn", schemaFound ? "schema.org JSON-LD emitted from BUSINESS" : "no BUSINESS block — add one for local search");
+    return checks;
+}
+/* ------------------------------------------------------------------ */
+/* Browser checks                                                      */
+/* ------------------------------------------------------------------ */
+const MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".json": "application/json",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain",
+    ".xml": "application/xml",
+};
+function distFiles(files, build) {
+    const dist = {};
+    for (const page of build.pages) {
+        if (page.result.html !== null)
+            dist[page.path] = page.result.html;
+    }
+    for (const [name, content] of Object.entries(files)) {
+        if (/\.(svg|png|jpe?g|webp|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
+            dist[name] = content;
+        }
+    }
+    return dist;
+}
+function startServer(dist) {
+    return new Promise((resolve) => {
+        const server = createServer((req, res) => {
+            const urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname).replace(/^\//, "");
+            const key = urlPath === "" ? "index.html" : urlPath;
+            const content = dist[key];
+            if (content === undefined) {
+                res.writeHead(404, { "content-type": "text/plain" });
+                res.end("not found");
+                return;
+            }
+            res.writeHead(200, { "content-type": MIME[path.extname(key).toLowerCase()] ?? "application/octet-stream" });
+            res.end(content);
+        });
+        server.listen(0, "127.0.0.1", () => {
+            const address = server.address();
+            const port = typeof address === "object" && address !== null ? address.port : 0;
+            resolve({ server, origin: `http://127.0.0.1:${port}` });
+        });
+    });
+}
+async function browserChecks(files, build, options) {
+    const checks = [];
+    const screenshots = [];
+    const viewports = options.viewports ?? QA_VIEWPORTS;
+    let chromium;
+    try {
+        ({ chromium } = await import("playwright-core"));
+    }
+    catch {
+        checks.push({ id: "browser", label: "Headless browser checks", status: "skip", detail: "playwright-core is not installed" });
+        return { checks, screenshots };
+    }
+    const dist = distFiles(files, build);
+    const { server, origin } = await startServer(dist);
+    let browser = null;
+    try {
+        try {
+            browser = await chromium.launch();
+        }
+        catch (err) {
+            const reason = err instanceof Error ? err.message.split("\n")[0] : String(err);
+            checks.push({ id: "browser", label: "Headless browser checks", status: "skip", detail: `Chromium unavailable: ${reason}` });
+            return { checks, screenshots };
+        }
+        for (const viewport of viewports) {
+            const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
+            for (const page of build.pages) {
+                const tab = await context.newPage();
+                const consoleErrors = [];
+                tab.on("console", (msg) => {
+                    if (msg.type() === "error")
+                        consoleErrors.push(msg.text().slice(0, 160));
+                });
+                tab.on("pageerror", (err) => consoleErrors.push(String(err).slice(0, 160)));
+                await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+                await tab.waitForTimeout(150);
+                // The probe runs inside the browser; DOM types are accessed
+                // through globalThis casts so the Node-targeted tsconfig
+                // (no DOM lib) stays clean.
+                const probe = (await tab.evaluate(({ tapMin }) => {
+                    const g = globalThis;
+                    const doc = g.document.documentElement;
+                    const overflowPx = Math.max(0, doc.scrollWidth - g.innerWidth);
+                    const smallTargets = [];
+                    for (const el of g.document.querySelectorAll("button, input, select, textarea, a[href]")) {
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0)
+                            continue;
+                        const style = g.getComputedStyle(el);
+                        if (style.visibility === "hidden" || style.display === "none" || style.opacity === "0")
+                            continue;
+                        // Honeypots and other deliberately hidden fields are not
+                        // tap targets: skip aria-hidden subtrees and hidden inputs.
+                        const closest = el.closest;
+                        if (closest && closest.call(el, '[aria-hidden="true"]') !== null)
+                            continue;
+                        if (String(el.type ?? "") === "hidden")
+                            continue;
+                        // Inline text links inside sentences are exempt (WCAG 2.5.8);
+                        // check controls and pill/block links.
+                        const tagName = String(el.tagName);
+                        const isControl = /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(tagName);
+                        const isPill = tagName === "A" && (style.display !== "inline" || style.backgroundColor !== "rgba(0, 0, 0, 0)");
+                        if (!isControl && !isPill)
+                            continue;
+                        if (rect.height < tapMin || rect.width < tapMin) {
+                            smallTargets.push({
+                                label: String(el.textContent ?? tagName).trim().slice(0, 40) || tagName,
+                                width: Math.round(rect.width),
+                                height: Math.round(rect.height),
+                            });
+                        }
+                    }
+                    const brokenImages = [];
+                    for (const img of g.document.querySelectorAll("img")) {
+                        if (img.complete === true && img.naturalWidth === 0) {
+                            brokenImages.push(String(img.getAttribute("src") ?? ""));
+                        }
+                    }
+                    let emptySections = 0;
+                    for (const section of g.document.querySelectorAll("section")) {
+                        const text = String(section.textContent ?? "").trim();
+                        const hasImg = section.querySelector("img") !== null;
+                        if (text === "" && !hasImg)
+                            emptySections += 1;
+                    }
+                    return { overflowPx, smallTargets, brokenImages, emptySections };
+                }, { tapMin: TAP_TARGET_MIN }));
+                checks.push({
+                    id: "overflow",
+                    label: "No horizontal overflow",
+                    status: probe.overflowPx <= OVERFLOW_TOLERANCE ? "pass" : "fail",
+                    detail: probe.overflowPx <= OVERFLOW_TOLERANCE ? "page fits the viewport" : `overflows by ${probe.overflowPx}px`,
+                    page: page.path,
+                    viewport: viewport.id,
+                });
+                checks.push({
+                    id: "tap-targets",
+                    label: `Tap targets ≥ ${TAP_TARGET_MIN}px`,
+                    status: probe.smallTargets.length === 0 ? "pass" : "fail",
+                    detail: probe.smallTargets.length === 0
+                        ? "all controls are large enough"
+                        : probe.smallTargets.map((t) => `"${t.label}" ${t.width}×${t.height}`).join(", "),
+                    page: page.path,
+                    viewport: viewport.id,
+                });
+                checks.push({
+                    id: "broken-images",
+                    label: "Images load in browser",
+                    status: probe.brokenImages.length === 0 ? "pass" : "fail",
+                    detail: probe.brokenImages.length === 0 ? "all images loaded" : `broken: ${probe.brokenImages.join(", ")}`,
+                    page: page.path,
+                    viewport: viewport.id,
+                });
+                checks.push({
+                    id: "console-errors",
+                    label: "No console errors",
+                    status: consoleErrors.length === 0 ? "pass" : "fail",
+                    detail: consoleErrors.length === 0 ? "clean console" : consoleErrors.slice(0, 3).join(" | "),
+                    page: page.path,
+                    viewport: viewport.id,
+                });
+                checks.push({
+                    id: "empty-sections-browser",
+                    label: "No empty sections (rendered)",
+                    status: probe.emptySections === 0 ? "pass" : "fail",
+                    detail: probe.emptySections === 0 ? "all sections render content" : `${probe.emptySections} empty section(s)`,
+                    page: page.path,
+                    viewport: viewport.id,
+                });
+                if (options.outDir) {
+                    const shotName = `${page.path.replace(/\.html$/, "")}-${viewport.id}.png`;
+                    const shotPath = path.join(options.outDir, "screenshots", shotName);
+                    mkdirSync(path.dirname(shotPath), { recursive: true });
+                    await tab.screenshot({ path: shotPath, fullPage: true });
+                    screenshots.push({ page: page.path, viewport: viewport.id, path: shotPath });
+                }
+                await tab.close();
+            }
+            await context.close();
+        }
+    }
+    finally {
+        if (browser)
+            await browser.close().catch(() => undefined);
+        server.close();
+    }
+    return { checks, screenshots };
+}
+/* ------------------------------------------------------------------ */
+/* Report rendering                                                    */
+/* ------------------------------------------------------------------ */
+function renderQaHtml(report) {
+    const rows = report.checks
+        .map((c) => `<tr><td>${c.status.toUpperCase()}</td><td>${c.label}</td><td>${c.page ?? ""}</td><td>${c.viewport ?? ""}</td><td>${c.detail.replace(/</g, "&lt;")}</td></tr>`)
+        .join("\n");
+    const shots = report.screenshots
+        .map((s) => `<figure><figcaption>${s.page} · ${s.viewport}</figcaption><img src="screenshots/${path.basename(s.path)}" alt="Screenshot of ${s.page} at ${s.viewport}" style="max-width:100%"></figure>`)
+        .join("\n");
+    return [
+        `<!DOCTYPE html>`,
+        `<html lang="en"><head><meta charset="utf-8"><title>Kelik QA report</title>`,
+        `<style>body{font-family:Arial,sans-serif;margin:2rem;color:#14213D}table{border-collapse:collapse}td,th{border:1px solid #CBD5E1;padding:6px 10px;text-align:left}</style></head><body>`,
+        `<h1>Kelik QA report — ${report.ok ? "PASS" : "FAIL"}</h1>`,
+        `<p>${report.summary.pass} passed · ${report.summary.fail} failed · ${report.summary.warn} warnings · ${report.summary.skip} skipped</p>`,
+        `<table><tr><th>Status</th><th>Check</th><th>Page</th><th>Viewport</th><th>Detail</th></tr>`,
+        rows,
+        `</table>`,
+        shots,
+        `</body></html>`,
+        ``,
+    ].join("\n");
+}
+/**
+ * Run QA over a project file map. Writes qa-report.json,
+ * qa-report.html and screenshots when outDir is set.
+ */
+export async function qaProjectFiles(files, options = {}) {
+    const build = buildProject(files);
+    const checks = staticChecks(files, build);
+    let screenshots = [];
+    if (build.ok && options.browser !== false) {
+        const browserResult = await browserChecks(files, build, options);
+        checks.push(...browserResult.checks);
+        screenshots = browserResult.screenshots;
+    }
+    else if (build.ok) {
+        checks.push({ id: "browser", label: "Headless browser checks", status: "skip", detail: "disabled (--no-browser)" });
+    }
+    const summary = {
+        pass: checks.filter((c) => c.status === "pass").length,
+        fail: checks.filter((c) => c.status === "fail").length,
+        warn: checks.filter((c) => c.status === "warn").length,
+        skip: checks.filter((c) => c.status === "skip").length,
+    };
+    const report = { ok: summary.fail === 0, checks, screenshots, summary };
+    if (options.outDir) {
+        mkdirSync(options.outDir, { recursive: true });
+        writeFileSync(path.join(options.outDir, "qa-report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        writeFileSync(path.join(options.outDir, "qa-report.html"), renderQaHtml(report), "utf8");
+    }
+    return report;
+}

@@ -39,7 +39,9 @@ function bodyShell(html: string): string {
     .replace(/<script[^>]*>[\s\S]*?<\/script>/g, "")
     .replace(/<noscript[^>]*>[\s\S]*?<\/noscript>/g, "")
     // The Reader-view toggle is shell chrome (spec 2.0), not page content.
-    .replace(/<button id="kelik-reader"[^>]*>[\s\S]*?<\/button>/g, "");
+    .replace(/<button id="kelik-reader"[^>]*>[\s\S]*?<\/button>/g, "")
+    // The skip link is accessibility chrome (spec 3.7), not page content.
+    .replace(/<a class="k-skip"[^>]*>[\s\S]*?<\/a>/g, "");
   return stripHiddenMirror(noScripts);
 }
 
@@ -185,8 +187,10 @@ describe("canvas target: shell shape", () => {
     const shell = bodyShell(html);
     expect(shell).toContain("<canvas");
     expect(shell).not.toMatch(CONTENT_TAG);
-    // Content strings live inside the mirror, not as visible body children.
-    expect(shell).not.toContain("We Build Modern Websites");
+    // Content strings live inside the mirror, not as visible body
+    // children. (The canvas aria-label legitimately names the page
+    // heading for assistive technology; strip it before checking.)
+    expect(shell.replace(/aria-label="[^"]*"/g, "")).not.toContain("We Build Modern Websites");
     expect(mirrorHtml(html)).toContain("We Build Modern Websites");
   });
 
@@ -210,7 +214,8 @@ describe("canvas target: shell shape", () => {
   });
 
   it("is a single self-contained file (no external CSS/JS references)", () => {
-    expect(html).not.toContain("<link");
+    // Tag form only: the runtime JS legitimately contains "li<links.length".
+    expect(html).not.toMatch(/<link[\s>]/);
     expect(html).not.toContain("<script src");
   });
 });
@@ -423,6 +428,9 @@ describe("canvas target: hybrid SEO / accessibility layer", () => {
 
   it("anti-cloaking: mirror has no strings absent from the source program", () => {
     const allowed = astTextSet(source);
+    // "Skip to content" is accessibility chrome emitted by the
+    // compiler on both targets, not page content.
+    allowed.add("Skip to content");
     for (const text of textNodes(mirror)) {
       expect(
         allowed.has(text),

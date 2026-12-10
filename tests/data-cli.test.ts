@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { main } from "../src/cli.js";
 import { loadProject } from "../src/project.js";
 import { GitHubClient, writeTableFile } from "../src/data/github.js";
-import { parseTableFile, type DataTableSchema } from "../src/data/schema.js";
+import { parseTableFile, tombstoneRecord, type DataTableSchema } from "../src/data/schema.js";
+import { deriveDataKeys, encryptFieldV2 } from "../src/data/crypto.js";
 import { startMockGitHub, type MockGitHub } from "./mock-github.js";
 
 const SOURCE_V1 = `PAGE "Orders"
@@ -162,7 +163,7 @@ describe("kelik db", () => {
           id: "r1",
           created: "2026-12-10T00:00:00.000Z",
           updated: "2026-12-10T00:00:00.000Z",
-          fields: { name: { k: "aes-gcm", iv: "aXY=", ct: "Y3Q=" }, item: "Sofa" },
+          fields: { name: { k: "aes-gcm", iv: "AAAAAAAAAAAAAAAA", ct: "AAAAAAAAAAAAAAAAAAAAAAAA" }, item: "Sofa" },
         },
       ],
       "seed",
@@ -204,5 +205,98 @@ describe("kelik db", () => {
     const code = await main(["build"]);
     expect(code).toBe(1);
     expect(stderrText).toContain("KL3033");
+  });
+
+  it("compact removes old tombstones and keeps recent ones", async () => {
+    expect(await main(["db", "create", "orders"])).toBe(0);
+    const client = new GitHubClient({ token: "test-token", apiBase: mock.base });
+    const table: DataTableSchema = {
+      name: "orders",
+      repo: "GitZayn/kelik-demo-orders",
+      visibility: "private",
+      submit: "pr",
+      fields: [
+        { name: "name", type: "TEXT", private: true, required: true },
+        { name: "item", type: "TEXT", private: false, required: false },
+      ],
+    };
+    const live = {
+      id: "r1",
+      created: "2026-12-10T00:00:00.000Z",
+      updated: "2026-12-10T00:00:00.000Z",
+      rev: 1,
+      fields: { item: "Sofa" },
+    };
+    const oldTomb = tombstoneRecord({ ...live, id: "r2" }, "2020-01-01T00:00:00.000Z");
+    const newTomb = tombstoneRecord({ ...live, id: "r3" }, new Date().toISOString());
+    await writeTableFile(client, table, [live, oldTomb, newTomb], "seed");
+    stdoutText = "";
+    expect(await main(["db", "compact", "--json"])).toBe(0);
+    const result = JSON.parse(stdoutText) as { totalRemoved: number };
+    expect(result.totalRemoved).toBe(1);
+    const data = await client.getFile("GitZayn", "kelik-demo-orders", "data/orders.json");
+    const records = parseTableFile(data?.text ?? "", "orders", table).records;
+    expect(records.map((r) => r.id).sort()).toEqual(["r1", "r3"]);
+    // --days 0 without --force refuses.
+    expect(await main(["db", "compact", "--days", "0"])).toBe(1);
+  });
+
+  it("rotate-password re-encrypts PRIVATE values and republishes the verifier", async () => {
+    expect(await main(["db", "create", "orders"])).toBe(0);
+    const client = new GitHubClient({ token: "test-token", apiBase: mock.base });
+    const table: DataTableSchema = {
+      name: "orders",
+      repo: "GitZayn/kelik-demo-orders",
+      visibility: "private",
+      submit: "pr",
+      fields: [
+        { name: "name", type: "TEXT", private: true, required: true },
+        { name: "item", type: "TEXT", private: false, required: false },
+      ],
+    };
+    const oldKeys = await deriveDataKeys("old password 123", "GitZayn/kelik-demo-orders");
+    const sealed = await encryptFieldV2(
+      oldKeys,
+      { repo: "GitZayn/kelik-demo-orders", table: "orders", recordId: "r1", field: "name" },
+      "Aisha Khan",
+    );
+    await writeTableFile(
+      client,
+      table,
+      [{ id: "r1", created: "2026-12-10T00:00:00.000Z", updated: "2026-12-10T00:00:00.000Z", rev: 1, fields: { name: sealed, item: "Sofa" } }],
+      "seed",
+    );
+    process.env.KELIK_DATA_PASSWORD = "old password 123";
+    process.env.KELIK_DATA_NEW_PASSWORD = "short";
+    expect(await main(["db", "rotate-password"])).toBe(1);
+    expect(stderrText).toContain("at least 10");
+    process.env.KELIK_DATA_NEW_PASSWORD = "new password 456";
+    stdoutText = "";
+    expect(await main(["db", "rotate-password", "--json"])).toBe(0);
+    const result = JSON.parse(stdoutText) as { totalRotated: number; ok: boolean };
+    expect(result.ok).toBe(true);
+    expect(result.totalRotated).toBe(1);
+    const data = await client.getFile("GitZayn", "kelik-demo-orders", "data/orders.json");
+    const records = parseTableFile(data?.text ?? "", "orders", table).records;
+    const { decryptFieldAny } = await import("../src/data/crypto.js");
+    const newKeys = await deriveDataKeys("new password 456", "GitZayn/kelik-demo-orders");
+    expect(
+      await decryptFieldAny(
+        newKeys,
+        { repo: "GitZayn/kelik-demo-orders", table: "orders", recordId: "r1", field: "name" },
+        records[0]?.fields.name as never,
+      ),
+    ).toBe("Aisha Khan");
+    await expect(
+      decryptFieldAny(
+        oldKeys,
+        { repo: "GitZayn/kelik-demo-orders", table: "orders", recordId: "r1", field: "name" },
+        records[0]?.fields.name as never,
+      ),
+    ).rejects.toThrow();
+    const schema = await client.getFile("GitZayn", "kelik-demo-orders", "schema.json");
+    expect(schema?.text).toContain('"verifier"');
+    delete process.env.KELIK_DATA_PASSWORD;
+    delete process.env.KELIK_DATA_NEW_PASSWORD;
   });
 });

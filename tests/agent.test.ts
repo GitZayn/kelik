@@ -47,15 +47,17 @@ function findDiag(diagnostics: Diagnostic[], code: string): Diagnostic {
 }
 
 describe("grammar.json", () => {
-  it("has specVersion 3.3 and the full command table", () => {
+  it("has the current specVersion and the full command table", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("3.3");
+    expect(grammar.specVersion).toBe(SPEC_VERSION);
     expect(grammar.specVersion).toBe(SPEC_VERSION);
     expect(grammar.language).toBe("Kelik");
     expect(grammar.targets).toEqual(["html", "canvas"]);
     expect(grammar.defaultTarget).toBe("html");
     expect(grammar.actions).toEqual(["OPEN_CONTACT", "SUBMIT_FORM"]);
-    expect(grammar.inputTypes).toEqual(["TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE"]);
+    expect(grammar.inputTypes).toEqual([
+      "TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE", "SELECT", "TEXTAREA",
+    ]);
 
     const names = grammar.commands.map((c) => c.name);
     for (const expected of [
@@ -84,7 +86,7 @@ describe("grammar.json", () => {
     expect(grammar.styleProps.map((p) => p.name)).toContain("BACKGROUND");
     expect(grammar.styleProps.every((p) => !p.required && p.type === "string")).toBe(true);
     expect(grammar.headProps.map((p) => p.name)).toEqual([
-      "TITLE", "DESCRIPTION", "LANGUAGE", "AUTHOR", "BUDGET", "BADGE", "TARGET", "EDIT",
+      "TITLE", "DESCRIPTION", "LANGUAGE", "AUTHOR", "BUDGET", "BADGE", "TARGET", "EDIT", "ANALYTICS", "CANONICAL", "OGIMAGE",
     ]);
     expect(grammar.headProps.find((p) => p.name === "TARGET")?.values).toEqual(["html", "canvas"]);
     expect(grammar.headProps.find((p) => p.name === "EDIT")?.type).toBe("boolean");
@@ -101,7 +103,8 @@ describe("grammar.json", () => {
       "KL2001", "KL2002", "KL2003", "KL2004", "KL2005", "KL2006", "KL2007",
       "KL3001", "KL3002", "KL3003", "KL3004", "KL3005", "KL3006", "KL3007",
       "KL3008", "KL3009", "KL3010", "KL3011", "KL3012", "KL3013", "KL3014",
-      "KL3015", "KL3016", "KL3017", "KL3019", "KL3020", "KL3021", "KL3022", "KL3023", "KL3024", "KL4001", "KL4002",
+      "KL3015", "KL3016", "KL3017", "KL3019", "KL3020", "KL3021", "KL3022", "KL3023", "KL3024",
+      "KL3038", "KL3039", "KL3040", "KL3041", "KL3042", "KL4001", "KL4002",
     ]) {
       expect(codes).toContain(code);
     }
@@ -301,7 +304,7 @@ describe("printer round-trip", () => {
       const first = parse(source);
       expect(first.ast).not.toBeNull();
       const printed = print(first.ast as NonNullable<typeof first.ast>);
-      expect(printed.startsWith("// kelik: 3.3\n")).toBe(true);
+      expect(printed.startsWith(`// kelik: ${SPEC_VERSION}\n`)).toBe(true);
 
       const second = parse(printed);
       expect(second.ast).not.toBeNull();
@@ -357,12 +360,12 @@ describe("printer round-trip", () => {
 describe("spec version plumbing", () => {
   it("stamps specVersion and reads declaredVersion from the header", () => {
     const withHeader = parse(`// kelik: 3.0\n${pageWith('    H1 "Hi"')}`);
-    expect(withHeader.ast?.specVersion).toBe("3.3");
+    expect(withHeader.ast?.specVersion).toBe(SPEC_VERSION);
     expect(withHeader.ast?.declaredVersion).toBe("3.0");
     expect(withHeader.diagnostics.filter((d) => d.code === "KL3016")).toEqual([]);
 
     const withoutHeader = parse(pageWith('    H1 "Hi"'));
-    expect(withoutHeader.ast?.specVersion).toBe("3.3");
+    expect(withoutHeader.ast?.specVersion).toBe(SPEC_VERSION);
     expect(withoutHeader.ast?.declaredVersion).toBeNull();
   });
 
@@ -377,7 +380,7 @@ describe("spec version plumbing", () => {
     expect(result.ast?.declaredVersion).toBe("2.3");
     const diag = findDiag(result.diagnostics, "KL3016");
     expect(diag.severity).toBe("warning");
-    expect(diag.message).toContain("File targets spec 2.3; compiler implements 3.3");
+    expect(diag.message).toContain(`File targets spec 2.3; compiler implements ${SPEC_VERSION}`);
     expect(diag.message).toContain("full-bleed");
     const compiled = compile(`// kelik: 2.3\n${pageWith('    H1 "Hi"')}`);
     expect(compiled.html).not.toBeNull();
@@ -388,7 +391,7 @@ describe("spec version plumbing", () => {
     expect(result.ast?.declaredVersion).toBe("1.2");
     const diag = findDiag(result.diagnostics, "KL3016");
     expect(diag.severity).toBe("warning");
-    expect(diag.message).toContain("File targets spec 1.2; compiler implements 3.3");
+    expect(diag.message).toContain(`File targets spec 1.2; compiler implements ${SPEC_VERSION}`);
     expect(diag.message).toContain('TARGET "canvas"');
     // A warning, not an error: the 1.x program still compiles (to html).
     const compiled = compile(`// kelik: 1.2\n${pageWith('    H1 "Hi"')}`);
@@ -401,6 +404,6 @@ describe("spec version plumbing", () => {
     expect(result.ast?.declaredVersion).toBe("0.9");
     const diag = findDiag(result.diagnostics, "KL3016");
     expect(diag.severity).toBe("warning");
-    expect(diag.message).toContain("File targets spec 0.9; compiler implements 3.3");
+    expect(diag.message).toContain(`File targets spec 0.9; compiler implements ${SPEC_VERSION}`);
   });
 });

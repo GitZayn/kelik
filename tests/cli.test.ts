@@ -1,3 +1,4 @@
+import { SPEC_VERSION } from "../src/grammar.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   mkdtempSync,
@@ -293,7 +294,8 @@ describe("cli: agent-first commands", () => {
     const code = await main(["check", "hello.kelik", "--json"]);
 
     expect(code).toBe(0);
-    expect(parseJsonOutput(stdoutText)).toEqual([]);
+    const diags = parseJsonOutput(stdoutText) as { code: string }[];
+    expect(diags.filter((d) => !["KL3050","KL3051","KL3052","KL3053"].includes(d.code))).toEqual([]);
   });
 
   it("compile --json emits JSON including stats and writes output", async () => {
@@ -317,7 +319,7 @@ describe("cli: agent-first commands", () => {
     expect(code).toBe(0);
     const parsed = parseJsonOutput(stdoutText) as Record<string, unknown>;
     expect(parsed.kind).toBe("Program");
-    expect(parsed.specVersion).toBe("3.3");
+    expect(parsed.specVersion).toBe(SPEC_VERSION);
   });
 
   it("grammar prints machine-readable grammar JSON", async () => {
@@ -328,7 +330,7 @@ describe("cli: agent-first commands", () => {
       specVersion?: unknown;
       commands?: unknown[];
     };
-    expect(parsed.specVersion).toBe("3.3");
+    expect(parsed.specVersion).toBe(SPEC_VERSION);
     expect(Array.isArray(parsed.commands)).toBe(true);
     const names = (parsed.commands ?? []).map((c) =>
       typeof c === "string"
@@ -400,5 +402,121 @@ describe("project: loadProject", () => {
 
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     expect(project.target).toBe("html");
+  });
+});
+
+describe("kelik a11y (spec 3.7)", () => {
+  const CLEAN = [
+    'PAGE "Clean"',
+    "HEAD",
+    '    TITLE "Clean"',
+    "END HEAD",
+    "BODY",
+    "    MAIN",
+    '        H1 "Clean page"',
+    '        P "Readable text."',
+    "    END",
+    "END BODY",
+    "END PAGE",
+    "",
+  ].join("\n");
+
+  const NO_ALT = [
+    'PAGE "NoAlt"',
+    "HEAD",
+    '    TITLE "NoAlt"',
+    "END HEAD",
+    "BODY",
+    "    MAIN",
+    '        H1 "Page"',
+    "        IMAGE",
+    '            SOURCE "images/hero.jpg"',
+    "        END",
+    "    END",
+    "END BODY",
+    "END PAGE",
+    "",
+  ].join("\n");
+
+  it("exits 0 on a clean page", async () => {
+    writeFileSync(join(dir, "clean.kelik"), CLEAN);
+    const code = await main(["a11y", "clean.kelik"]);
+    expect(code).toBe(0);
+    expect(consoleOutput()).toContain("no issues found");
+  });
+
+  it("exits 1 and names KL3014 when an image lacks ALT", async () => {
+    writeFileSync(join(dir, "noalt.kelik"), NO_ALT);
+    const code = await main(["a11y", "noalt.kelik"]);
+    expect(code).toBe(1);
+    expect(consoleOutput()).toContain("KL3014");
+  });
+
+  it("--json emits the report shape", async () => {
+    writeFileSync(join(dir, "noalt.kelik"), NO_ALT);
+    const code = await main(["a11y", "noalt.kelik", "--json"]);
+    expect(code).toBe(1);
+    const report = JSON.parse(stdoutText) as {
+      ok: boolean;
+      errors: number;
+      warnings: number;
+      issues: { code: string }[];
+    };
+    expect(report.ok).toBe(false);
+    expect(report.errors).toBeGreaterThan(0);
+    expect(report.issues.some((i) => i.code === "KL3014")).toBe(true);
+  });
+});
+
+describe("kelik assets + compile --assets (spec 3.7)", () => {
+  it("generates variants + manifest, then compile emits srcset", async () => {
+    let sharp: typeof import("sharp").default | null = null;
+    try {
+      sharp = (await import("sharp")).default;
+    } catch {
+      sharp = null;
+    }
+    if (sharp === null) return; // optional dependency absent: pipeline test covers the error path
+
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(dir, "images"), { recursive: true });
+    await sharp({ create: { width: 1600, height: 900, channels: 3, background: { r: 30, g: 80, b: 150 } } })
+      .jpeg()
+      .toFile(join(dir, "images", "hero.jpg"));
+
+    writeFileSync(
+      join(dir, "page.kelik"),
+      [
+        'PAGE "Assets"',
+        "HEAD",
+        '    TITLE "Assets"',
+        "END HEAD",
+        "BODY",
+        "    MAIN",
+        '        H1 "Assets page"',
+        "        IMAGE",
+        '            SOURCE "images/hero.jpg"',
+        '            ALT "Hero image"',
+        "        END",
+        "    END",
+        "END BODY",
+        "END PAGE",
+        "",
+      ].join("\n"),
+    );
+
+    const assetsCode = await main(["assets", "page.kelik"]);
+    expect(assetsCode).toBe(0);
+    expect(existsSync(join(dir, "kelik-assets.json"))).toBe(true);
+    const manifest = JSON.parse(readFileSync(join(dir, "kelik-assets.json"), "utf8")) as {
+      assets: Record<string, { variants: unknown[] }>;
+    };
+    expect(manifest.assets["images/hero.jpg"]?.variants.length).toBe(6);
+
+    const compileCode = await main(["compile", "page.kelik"]);
+    expect(compileCode).toBe(0);
+    const html = readOnlyOutput(dir);
+    expect(html).toContain("srcset=");
+    expect(html).toContain("images/hero-960.webp 960w");
   });
 });

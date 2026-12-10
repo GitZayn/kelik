@@ -259,7 +259,9 @@ describe("parser: errors", () => {
   });
 
   it("recovers and reports two separate errors in one file", () => {
-    const source = pageWithBody(["    P", "    P"].join("\n"));
+    // CELL has no block form (unlike P since spec 3.4), so two bare
+    // CELL lines each report KL2004.
+    const source = pageWithBody(["    CELL", "    CELL"].join("\n"));
     const { diagnostics } = parse(source);
     const missing = diagnostics.filter((d) => d.code === "KL2004");
     expect(missing.length).toBeGreaterThanOrEqual(2);
