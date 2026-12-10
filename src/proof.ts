@@ -441,10 +441,25 @@ export function decodeEntities(text: string): string {
  * plus `<img alt>` values (the text alternative of an image).
  * Script and style contents are skipped.
  */
+const INLINE_TAGS: ReadonlySet<string> = new Set([
+  "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em",
+  "i", "kbd", "mark", "q", "s", "samp", "small",
+  "strong", "sub", "sup", "time", "u", "var", "wbr",
+]);
+
 export function extractTokens(fragment: string): string[] {
   const tokens: string[] = [];
   const pattern = /<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>|[^<]+/gi;
   const hiddenStack: string[] = [];
+  // Inline markup (accent spans, emphasis) does not split a text
+  // token: scene tokens are whole strings, so body text must join
+  // across inline tags and split only at block boundaries.
+  let pending = "";
+  let fragDepth = 0;
+  const flush = (): void => {
+    if (pending !== "") tokens.push(decodeEntities(pending));
+    pending = "";
+  };
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(fragment)) !== null) {
     const piece = match[0];
@@ -469,14 +484,31 @@ export function extractTokens(fragment: string): string[] {
         continue;
       }
       if (/^<img[\s>]/i.test(piece)) {
+        flush();
         const alt = /\balt="([^"]*)"/i.exec(piece);
         if (alt !== null) tokens.push(decodeEntities(alt[1] as string));
+        continue;
       }
+      // Fragment spans — heading accents (marked font-size:inherit)
+      // and CODE highlight spans (class tk-*) — are pieces of one
+      // text node and join on open and close; every other tag —
+      // including TEXT-element spans, which are whole text nodes —
+      // splits.
+      if (tag === "span" && !closing && (piece.includes("font-size:inherit") || /class="tk-/.test(piece))) {
+        fragDepth++;
+        continue;
+      }
+      if (tag === "span" && closing && fragDepth > 0) {
+        fragDepth--;
+        continue;
+      }
+      if (!INLINE_TAGS.has(tag)) flush();
       continue;
     }
     if (hiddenStack.length > 0) continue;
-    tokens.push(decodeEntities(piece));
+    pending += piece;
   }
+  flush();
   return tokens;
 }
 

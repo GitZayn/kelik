@@ -613,7 +613,7 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
         ctx.toggle = (ctx.toggle ?? 0) + 1;
         const id = `k-sb-${ctx.toggle}`;
         const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
-        return `<aside${style}><input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-sb-b">Chapters <span aria-hidden="true">▾</span></label><div class="sb-links">${inner}</div></aside>`;
+        return `<aside${style}><input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-sb-b" aria-label="Chapters"><span aria-hidden="true">Chapters ▾</span></label><div class="sb-links">${inner}</div></aside>`;
       }
       const tag = CONTAINER_TAGS[node.tag];
       const bg = bgImageProps(ctx, node.tag, props);
@@ -681,6 +681,7 @@ export function astVisibleTokens(
   const walk = (node: BodyNode): void => {
     switch (node.kind) {
       case "Leaf":
+        if (node.tag === "CODE" && node.codeTitle) tokens.push(node.codeTitle);
         tokens.push(node.text);
         return;
       case "Container": {
@@ -729,14 +730,9 @@ export function astVisibleTokens(
         tokens.push(propString(node.props, "ALT") ?? "");
         const caption = propString(node.props, "CAPTION");
         if (caption) {
-          // The renderer splits "Name — rest" into <strong>Name</strong>
-          // + text; tokenise the same way so the hashes agree.
-          const di = caption.indexOf(" — ");
-          if (di >= 0) {
-            tokens.push(caption.slice(0, di), caption.slice(di + 3));
-          } else {
-            tokens.push(caption);
-          }
+          // One token: the renderer's <strong> name split is inline
+          // markup, which extractTokens joins back into one token.
+          tokens.push(caption);
         }
         return;
       }

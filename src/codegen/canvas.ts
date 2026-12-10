@@ -1714,9 +1714,12 @@ export function sceneVisibleTokens(scene: readonly SceneNode[]): string[] {
       case "h":
       case "p":
       case "li":
-      case "code":
       case "a":
       case "btn":
+        tokens.push(node.x);
+        return;
+      case "code":
+        if (node.title) tokens.push(node.title);
         tokens.push(node.x);
         return;
       case "table":
