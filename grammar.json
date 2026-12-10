@@ -1572,7 +1572,7 @@
       "kind": "leaf",
       "props": [],
       "example": "CODE \"PAGE \\\"Hello\\\"\\nBODY\"",
-      "description": "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed."
+      "description": "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed. Block form (CODE … END) takes TEXT plus TITLE/HIGHLIGHT and style overrides (CLASS, SIZE, PADDING, COLOR, BACKGROUND, RADIUS, LINEHEIGHT, FONT, MARGINTOP, MARGINBOTTOM) so a code window can shrink on small screens."
     },
     {
       "name": "CELL",

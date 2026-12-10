@@ -480,7 +480,7 @@ export type SceneNode =
   | { t: "h"; l: number; x: string; e?: number; ac?: AcSeg[]; sz?: number; szS?: number; wt?: number; fg?: string; al?: string; mt?: number; mb?: number; fnt?: string }
   | { t: "p"; x: string; e?: number; tx?: number; ac?: AcSeg[] }
   | { t: "li"; x: string; e?: number; ac?: AcSeg[] }
-  | { t: "code"; x: string; e?: number; title?: string; hl?: number }
+  | { t: "code"; x: string; e?: number; title?: string; hl?: number; sz?: number; szS?: number }
   | ({ t: "table"; rows: string[][]; er?: number[][] } & IxFields)
   | ({
       t: "box";
@@ -1617,7 +1617,25 @@ function sceneNode(
         return { t: "h", l: level, x: node.text, ...(ac ? { ac } : {}), ...(e !== undefined ? { e } : {}), ...ov };
       }
       if (node.tag === "ITEM") return { t: "li", x: node.text, ...(ac ? { ac } : {}), ...(e !== undefined ? { e } : {}) };
-      if (node.tag === "CODE") return { t: "code", x: node.text, ...(node.codeTitle ? { title: node.codeTitle } : {}), ...(node.highlight ? { hl: 1 } : {}), ...(e !== undefined ? { e } : {}) };
+      if (node.tag === "CODE") {
+        // CODE style overrides: class base SIZE, MOBILE variant
+        // SIZE (szS), own SIZE prop wins; clamp min feeds szS.
+        const cProps = node.props ?? [];
+        const cMerged = classBaseMap(cProps, sc);
+        for (const p of cProps) {
+          if (typeof p.value === "string" && p.name.toUpperCase() !== "CLASS") cMerged.set(p.name.toUpperCase(), p.value);
+        }
+        const cov: { sz?: number; szS?: number } = {};
+        const cSize = cMerged.get("SIZE");
+        if (cSize) {
+          const clamp = parseClamp(cSize);
+          if (clamp) { cov.sz = clamp[2]; cov.szS = clamp[0]; }
+          else if (/^-?\d+(?:\.\d+)?px$/.test(cSize.trim())) cov.sz = parsePx(cSize, 0);
+        }
+        const mobSize = classVariantMap(cProps, sc, "mobile").get("SIZE");
+        if (mobSize && /^-?\d+(?:\.\d+)?px$/.test(mobSize.trim())) cov.szS = parsePx(mobSize, 0);
+        return { t: "code", x: node.text, ...(node.codeTitle ? { title: node.codeTitle } : {}), ...(node.highlight ? { hl: 1 } : {}), ...(e !== undefined ? { e } : {}), ...cov };
+      }
       if (node.tag === "TEXT") return { t: "p", x: node.text, tx: 1, ...(ac ? { ac } : {}), ...(e !== undefined ? { e } : {}) };
       // CELL outside a table ROW (KL3020 upstream) falls back to text.
       return { t: "p", x: node.text, ...(ac ? { ac } : {}), ...(e !== undefined ? { e } : {}) };
@@ -3124,7 +3142,7 @@ function layCore(n,x,w,y){` : `function lay(n,x,w,y){`}
  if(n.t==='h'){var st=HDR&&n.l===1?T.h3:n.l===1?T.h1:n.l===2?T.h2:T.h3;if(hideMatch(st.hide))return y;var hsz=n.sz!==undefined?(W<=760&&n.szS!==undefined?n.szS:n.sz):st.s;var hst={s:hsz,b:n.wt!==undefined?n.wt:st.w,c:n.fg||FG||st.c,a:n.al||AL||st.a,lh:st.lh,ls:st.ls,lse:st.lse,tr:st.tr,hd:1,f:n.fnt||st.f,cl:n.sz!==undefined?null:st.cl,stk:st.stk,it:st.it,szS:n.sz!==undefined?n.szS:st.szS,nwr:st.nwr,ell:st.ell};${feat.accent ? `if(n.ac)return addRichText(n.x,n.ac,hst,x,w,y+(n.mt!==undefined?n.mt:st.mt),n.mb!==undefined?n.mb:st.mb${EVN});` : ""}return addText(n.x,hst,x,w,y+(n.mt!==undefined?n.mt:st.mt),n.mb!==undefined?n.mb:st.mb${EVN})}
  if(n.t==='p'){var ps=n.tx?T.tx:T.p;if(hideMatch(ps.hide))return y;var pst={s:ps.s,b:ps.w,c:FG||ps.c,a:AL||ps.a,lh:ps.lh,ls:ps.ls,lse:ps.lse,tr:ps.tr,f:ps.f,stk:ps.stk,it:ps.it,szS:ps.szS,nwr:ps.nwr,ell:ps.ell};${feat.accent ? `if(n.ac)return addRichText(n.x,n.ac,pst,x,w,y+ps.mt,ps.mb${EVN});` : ""}return addText(n.x,pst,x,w,y+ps.mt,ps.mb${EVN})}
  if(n.t==='li'){var lfs=SZ||T.p.s;if(MARK==='check'){var clh=lfs*1.6;items.push({k:'check',x:x,y:y+1});var cst={s:lfs,b:T.p.w,c:FG||T.p.c,a:'left',lh:1.6,ls:LS||T.p.ls,tr:TR||T.p.tr};${feat.accent ? `if(n.ac)return addRichText(n.x,n.ac,cst,x+38,w-38,y,12${EVN});` : ""}return addText(n.x,cst,x+38,w-38,y,12${EVN})}var f=font(lfs,T.p.w),lh=Math.round(lfs*1.35),lines=wrap(xf(n.x,TR||T.p.tr),f,w-20,LS||T.p.ls),out=[];for(var i=0;i<lines.length;i++)out.push({s:lines[i],x:x+20,y:y+i*lh});items.push({k:'tx',lines:[{s:'\\u2022',x:x,y:y}],font:f,color:FG||T.link,ls:0});${feat.accent ? `if(n.ac){var lst={s:lfs,b:T.p.w,c:FG||T.p.c,a:'left',lh:1.35,ls:LS||T.p.ls,tr:TR||T.p.tr};return addRichText(n.x,n.ac,lst,x+20,w-20,y,9${EVN})}` : ""}items.push({k:'tx',lines:out,font:f,color:FG||T.p.c,ls:LS||T.p.ls${EVN}});return y+lines.length*lh+9}
-${feat.code ? ` if(n.t==='code'){var cf=T.codeS+'px '+T.mono,clh=Math.round(T.codeS*1.6),cls=String(n.x).split('\\n');cx.font=cf;cx.letterSpacing='0px';var maxw=Math.max(40,w-36),wl=[];for(var ci2=0;ci2<cls.length;ci2++){var ln=cls[ci2];if(cx.measureText(ln).width<=maxw){wl.push(ln);continue}var rest=ln,first=1;while(rest.length){var take=rest.length;while(take>1&&cx.measureText(rest.slice(0,take)).width>maxw)take--;var cut=take;if(take<rest.length){var sp2=rest.lastIndexOf(' ',take);if(sp2>take*0.4)cut=sp2+1}wl.push((first?'':'  ')+rest.slice(0,cut).replace(/\\s+$/,''));rest=rest.slice(cut).replace(/^\\s+/,'');first=0}}var th=n.title?34:0;var ch=wl.length*clh+28+th;items.push({k:'code',x:x,y:y,w:w,h:ch,lines:wl,font:cf,lh:clh,title:n.title||'',hl:n.hl?1:0,th:th${EVN}});return y+ch+16}
+${feat.code ? ` if(n.t==='code'){var cs=n.sz||T.codeS;if(w<760&&n.szS)cs=n.szS;var cf=cs+'px '+T.mono,clh=Math.round(cs*1.6),cls=String(n.x).split('\\n');cx.font=cf;cx.letterSpacing='0px';var maxw=Math.max(40,w-36),wl=[];for(var ci2=0;ci2<cls.length;ci2++){var ln=cls[ci2];if(cx.measureText(ln).width<=maxw){wl.push(ln);continue}var rest=ln,first=1;while(rest.length){var take=rest.length;while(take>1&&cx.measureText(rest.slice(0,take)).width>maxw)take--;var cut=take;if(take<rest.length){var sp2=rest.lastIndexOf(' ',take);if(sp2>take*0.4)cut=sp2+1}wl.push((first?'':'  ')+rest.slice(0,cut).replace(/\\s+$/,''));rest=rest.slice(cut).replace(/^\\s+/,'');first=0}}var th=n.title?34:0;var ch=wl.length*clh+28+th;items.push({k:'code',x:x,y:y,w:w,h:ch,lines:wl,font:cf,lh:clh,title:n.title||'',hl:n.hl?1:0,th:th${EVN}});return y+ch+16}
 ` : ""}${feat.table ? ` if(n.t==='table'){var tr2=layTable(n,x,w,y);return tr2}
 ` : ""}${feat.carousel ? ` if(n.t==='car'){var cr2=layCar(n,x,w,y);return cr2}
 ` : ""}

@@ -994,10 +994,14 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
     case "Leaf": {
       if (node.tag === "CODE") {
         const body = node.highlight ? highlightKelik(node.text) : escapeHtml(node.text);
+        const codeProps = node.props ?? [];
+        const codeStyle = instanceStyle(codeProps, node.tag);
+        const codeClass = classAttr(node, codeProps, ctx);
         if (node.codeTitle !== undefined) {
-          return `<div class="codewin"><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
+          const winClass = classAttr(node, codeProps, ctx, ["codewin"]);
+          return `<div${winClass}${codeStyle}><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
         }
-        return `<pre><code>${body}</code></pre>`;
+        return `<pre${codeClass}${codeStyle}><code>${body}</code></pre>`;
       }
       const tag = LEAF_TAGS[node.tag];
       // Spec 3.7 heading style overrides: CLASS + SIZE/WEIGHT/…
