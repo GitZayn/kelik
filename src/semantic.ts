@@ -142,6 +142,15 @@ const REQUIRED_PROP_PLACEHOLDERS: Readonly<Record<string, string>> = {
   TYPE: '"TEXT"',
 };
 
+/** CSS colour check for ACCENT colours (spec 3.1): hex, rgb()/rgba()/hsl()/hsla(), or a bare colour keyword. */
+function isValidColorValue(value: string): boolean {
+  const v = value.trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(v)) return true;
+  if (/^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/.test(v)) return true;
+  if (/^[a-zA-Z]+$/.test(v)) return true;
+  return false;
+}
+
 /** Fix for KL3002: insert the missing property as the block's first line. */
 function missingPropFix(nodeSpan: SourceSpan, propName: string, label: string): FixSuggestion {
   const placeholder = REQUIRED_PROP_PLACEHOLDERS[propName] ?? '""';
@@ -568,6 +577,59 @@ class Analyzer {
           if (!KNOWN_LEAF_TAGS.has(node.tag)) {
             this.reportError("KL3001", `Unknown command "${node.tag}"`, node.span);
           }
+          // Spec 3.1 heading accents: each segment must occur in
+          // the heading text, in order, without overlapping, and
+          // carry a valid colour.
+          if (node.accents && node.accents.length > 0) {
+            let cursor = 0;
+            for (const accent of node.accents) {
+              if (accent.text.length === 0) {
+                this.reportError("KL3028", `Empty ACCENT segment in ${node.tag}: name a substring of the heading text`, accent.span);
+                continue;
+              }
+              const at = node.text.indexOf(accent.text, cursor);
+              if (at < 0) {
+                this.reportError(
+                  "KL3028",
+                  `ACCENT segment "${accent.text}" does not occur in the ${node.tag} text "${node.text}" at or after position ${cursor}: segments must occur in order and must not overlap`,
+                  accent.span,
+                  {
+                    description: `Change the ACCENT segment to an exact substring of "${node.text}"`,
+                    edits: [
+                      {
+                        line: accent.span.line,
+                        column: accent.span.column,
+                        endLine: accent.span.endLine,
+                        endColumn: accent.span.endColumn,
+                        newText: `ACCENT "${node.text.slice(cursor, cursor + accent.text.length)}" "${accent.color}"`,
+                      },
+                    ],
+                  },
+                );
+              } else {
+                cursor = at + accent.text.length;
+              }
+              if (!isValidColorValue(accent.color)) {
+                this.reportError(
+                  "KL3028",
+                  `Invalid ACCENT colour "${accent.color}": use a CSS colour such as "#1B5FD9"`,
+                  accent.span,
+                  {
+                    description: `Replace "${accent.color}" with a CSS colour such as "#1B5FD9"`,
+                    edits: [
+                      {
+                        line: accent.span.line,
+                        column: accent.span.column,
+                        endLine: accent.span.endLine,
+                        endColumn: accent.span.endColumn,
+                        newText: `ACCENT "${accent.text}" "#1B5FD9"`,
+                      },
+                    ],
+                  },
+                );
+              }
+            }
+          }
           if (node.tag === "ITEM" && !context.inList) {
             this.reportWarning("KL3010", "ITEM outside LIST: items only render inside a LIST", node.span);
           }
@@ -595,6 +657,20 @@ class Analyzer {
             this.checkValueKinds(instanceProps, STYLE_PROP_SPECS, node.tag);
             this.checkStyleValues(instanceProps);
             this.checkLayoutStyleProps(instanceProps, node.tag, node.tag);
+          }
+          if (node.tag === "CALLBAR") {
+            if (!context.topLevel) {
+              this.reportWarning("KL3029", "CALLBAR is not a direct child of BODY: the mobile call bar belongs at page level", node.span);
+            }
+            const actions = node.children.filter((c) => c.kind === "Link" || c.kind === "Button");
+            if (actions.length < 2 || actions.length > 4) {
+              this.reportWarning("KL3029", `CALLBAR holds ${actions.length} action(s): a call bar takes 2 to 4 LINK/BUTTON actions`, node.span);
+            }
+            for (const child of node.children) {
+              if (child.kind !== "Link" && child.kind !== "Button") {
+                this.reportWarning("KL3029", `CALLBAR child is not a LINK or BUTTON: a call bar holds actions only`, child.span);
+              }
+            }
           }
           if (node.tag === "COLUMNS") {
             if (node.children.length < 2 || node.children.length > 4) {

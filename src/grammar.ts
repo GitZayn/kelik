@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.0";
+export const SPEC_VERSION = "3.1";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.0.0";
+export const COMPILER_VERSION = "3.1.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -108,7 +108,7 @@ export const STYLE_PROPS: PropSpec[] = [
 export const BODY_COMMANDS: string[] = [
   "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
   "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
-  "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL",
+  "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
   "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM", "SLIDE",
 ];
 
@@ -171,16 +171,16 @@ export const COMMANDS: CommandSpec[] = [
     example: "SCRIPT\nEND SCRIPT",
     description: "Reserved raw lines, stored in the AST and never executed or emitted in v1.0. Closed by END SCRIPT.",
   },
-  leaf("H1", 'H1 "Main heading"', "Top-level heading. Takes one quoted string on the same line."),
-  leaf("H2", 'H2 "Section heading"', "Second-level heading. Takes one quoted string."),
-  leaf("H3", 'H3 "Sub heading"', "Third-level heading. Takes one quoted string."),
+  leaf("H1", 'H1 "Main heading"', "Top-level heading. Takes one quoted string on the same line, or block form (spec 3.1) with a TEXT line plus ACCENT lines colouring exact substrings: H1 / TEXT \"LEARN. DRIVE. SUCCEED.\" / ACCENT \"DRIVE.\" \"#1B5FD9\" / END. An ACCENT segment that does not occur in TEXT (in order, non-overlapping) or has an invalid colour is KL3028. The plain text used by the mirror, proof and screen readers is always the TEXT string."),
+  leaf("H2", 'H2 "Section heading"', "Second-level heading. One quoted string, or the spec 3.1 block form with TEXT + ACCENT lines (see H1)."),
+  leaf("H3", 'H3 "Sub heading"', "Third-level heading. One quoted string, or the spec 3.1 block form with TEXT + ACCENT lines (see H1)."),
   leaf("P", 'P "A paragraph of text."', "Paragraph. Takes one quoted string."),
   leaf("TEXT", 'TEXT "Inline text"', "Plain text line. Takes one quoted string."),
   leaf("ITEM", 'ITEM "First item"', "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."),
   leaf("CODE", 'CODE "PAGE \\"Hello\\"\\nBODY"', "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed."),
   leaf("CELL", 'CELL "Lightweight"', "Table cell. Only renders inside ROW (KL3020 elsewhere). Takes one quoted string."),
-  container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."),
-  container("NAV", "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND", "Navigation container, typically holding LINK blocks."),
+  container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."),
+  container("NAV", "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND", "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."),
   container("MAIN", "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND", "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."),
   container("SECTION", "SECTION\n    H2 \"Services\"\nEND", "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."),
   container("FOOTER", "FOOTER\n    P \"Copyright 2026\"\nEND", "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."),
@@ -191,7 +191,7 @@ export const COMMANDS: CommandSpec[] = [
     props: [],
     children: ["DIV", "SECTION"],
     example: "COLUMNS\n    DIV\n        H3 \"One\"\n        P \"First column.\"\n    END\n    DIV\n        H3 \"Two\"\n        P \"Second column.\"\n    END\nEND",
-    description: "Side-by-side columns (spec 3.0). Holds 2–4 column children, each a DIV or SECTION with its own content; fewer, more, or non-container children warn KL3025 and still render. Columns are equal width with a 24px gap (GAP style prop changes it), side by side at 760px viewport and wider, stacked below. Reading/focus order is column order. Equal widths only in 3.0.",
+    description: "Side-by-side columns (spec 3.0). Holds 2–4 column children, each a DIV or SECTION with its own content; fewer, more, or non-container children warn KL3025 and still render. Columns are equal width with a 24px gap (GAP style prop changes it), side by side at 760px viewport and wider; below that they stack, except that fixed-width children (WIDTH style prop) flow into wrapped rows and four plain (unstyled) children form a 2x2 grid (spec 3.1). Reading/focus order is column order. Equal widths only in 3.0.",
   },
   {
     name: "CAROUSEL",
@@ -200,6 +200,14 @@ export const COMMANDS: CommandSpec[] = [
     children: ["SLIDE"],
     example: "CAROUSEL\n    SLIDE\n        SOURCE \"/photos/one.jpg\"\n        ALT \"First pass\"\n        CAPTION \"Jobin — Passed in Leighton Buzzard\"\n    END\n    SLIDE\n        SOURCE \"/photos/two.jpg\"\n        ALT \"Second pass\"\n    END\nEND",
     description: "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). Non-SLIDE children warn KL3025.",
+  },
+  {
+    name: "CALLBAR",
+    kind: "container",
+    props: [],
+    children: ["LINK", "BUTTON"],
+    example: "CALLBAR\n    LINK\n        TEXT \"Call 07729 820644\"\n        URL \"tel:+447729820644\"\n        BACKGROUND \"#D90416\"\n    END\n    LINK\n        TEXT \"WhatsApp\"\n        URL \"https://wa.me/447729820644\"\n        BACKGROUND \"#1FAA55\"\n    END\nEND",
+    description: "Sticky mobile call bar (spec 3.1): a bottom-fixed row of LINK/BUTTON actions shown only on screens narrower than 760px (canvas: drawn fixed above the scrolling page; HTML: position:fixed in a max-width media query). Direct child of BODY; 2-4 actions share the bar width equally. Non-LINK/BUTTON children or a nested CALLBAR warn KL3029. The mirror and Reader view expose the same links as a \"Quick contact\" navigation landmark. Page content gains bottom padding so the bar never covers the footer.",
   },
   container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
   {
@@ -224,7 +232,7 @@ export const COMMANDS: CommandSpec[] = [
     props: [],
     children: ["H3", "LINK"],
     example: "SIDEBAR\n    H3 \"Tutorial\"\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n        ACTIVE TRUE\n    END\nEND",
-    description: "Tutorial sidebar. As a direct child of BODY it becomes the page's left column (H3 group headings + LINK chapter links; ACTIVE TRUE highlights the current chapter). On narrow screens it collapses to a horizontal link row. Other children are KL3020.",
+    description: "Tutorial sidebar. As a direct child of BODY it becomes the page's left column (H3 group headings + LINK chapter links; ACTIVE TRUE highlights the current chapter). On narrow screens it collapses behind a \"Chapters\" toggle, closed by default, so the article is not pushed below a link dump (spec 3.1); the mirror and Reader view keep every link. Other children are KL3020.",
   },
   {
     name: "IMAGE",
@@ -263,6 +271,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "RADIUS", type: "string", required: false, description: "Spec 3.0. Pill corner radius, e.g. \"999px\" (default pill radius)." },
       { name: "BORDER", type: "string", required: false, description: "Spec 3.0. Pill border, e.g. \"1px solid rgba(255,255,255,0.2)\" (ghost buttons)." },
       { name: "WIDTH", type: "string", required: false, description: "Spec 3.0. \"full\" stretches a pill link to its column width; a size such as \"220px\" fixes its width." },
+      { name: "INLINE", type: "boolean", required: false, description: "Spec 3.1. TRUE makes the link flow in a wrapping row with neighbouring INLINE or pill links (chip rows) instead of stacking one per line. Pill links (with BACKGROUND) flow automatically in runs of two or more." },
     ],
     example: 'LINK\n    TEXT "About"\n    URL "/about"\nEND',
     description: "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter). BACKGROUND turns it into a pill CTA link (spec 3.0).",
@@ -277,6 +286,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "BACKGROUND", type: "string", required: false, description: "Spec 3.0. This button's background colour, overriding the BUTTON style (e.g. a red call button beside a green WhatsApp button)." },
       { name: "COLOR", type: "string", required: false, description: "Spec 3.0. This button's text colour, overriding the BUTTON style." },
       { name: "WIDTH", type: "string", required: false, description: "Spec 3.0. \"full\" stretches the button to its column width; a size such as \"220px\" fixes its width (KL3010 otherwise)." },
+      { name: "INLINE", type: "boolean", required: false, description: "Spec 3.1. TRUE makes the button flow in a wrapping row with neighbouring INLINE buttons/links instead of taking its own line." },
     ],
     example: 'BUTTON\n    TEXT "Get Started"\n    ACTION "OPEN_CONTACT"\nEND',
     description: "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style; \"outline\" and \"pill\" are the spec-3.0 variants.",
@@ -352,6 +362,8 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3025", meaning: "Layout structure (spec 3.0): COLUMNS with fewer than 2 or more than 4 column children or a non-DIV/SECTION child; CAROUSEL with a non-SLIDE child or no slides; SLIDE outside CAROUSEL; STICKY outside HEADER (warning; the content still renders in a fallback form)." },
   { code: "KL3026", meaning: "Invalid size value (spec 3.0): IMAGE RADIUS/WIDTH/HEIGHT, page-level STYLE WIDTH (a px value between 480px and 1600px), LETTERSPACING or MARGINTOP/MARGINBOTTOM is malformed or out of range (error, with a fix)." },
   { code: "KL3027", meaning: "BACKGROUNDIMAGE without BGALT (spec 3.0): a hero background image needs an accessible description (warning)." },
+  { code: "KL3028", meaning: "Invalid heading ACCENT (spec 3.1): the segment does not occur in the heading TEXT (segments must occur in order and must not overlap), the segment is empty, or the colour is not a valid CSS colour (error, with a fix)." },
+  { code: "KL3029", meaning: "Misplaced CALLBAR content (spec 3.1): CALLBAR holds LINK/BUTTON actions only (2-4 of them) and belongs as a direct child of BODY (warning; other children still render in a fallback form)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
 ];

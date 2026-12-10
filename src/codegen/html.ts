@@ -8,6 +8,8 @@
 
 import type {
   BodyNode,
+  ContainerNode,
+  LeafNode,
   ContainerTag,
   LeafTag,
   PluginNode,
@@ -129,6 +131,7 @@ const CONTAINER_TAGS: Record<ContainerTag, string> = {
   ROW: "tr",
   COLUMNS: "div",
   CAROUSEL: "div",
+  CALLBAR: "nav",
 };
 
 /** Kelik STYLE property -> CSS property for instance styles (spec 3.0). */
@@ -219,6 +222,8 @@ const INPUT_TYPES: Record<string, string> = {
 };
 
 interface RenderContext {
+  /** Counter for unique mobile-toggle checkbox ids (spec 3.1). */
+  toggle?: number;
   /** Input ids already used, so duplicates get a numeric suffix. */
   usedIds: Set<string>;
   registry?: PluginRegistry;
@@ -414,14 +419,97 @@ function renderFlow(children: BodyNode[], inForm: boolean, ctx: RenderContext): 
   return out;
 }
 
+/**
+ * Heading text with spec 3.1 ACCENT segments wrapped in coloured
+ * spans. Segments are matched sequentially (semantic analysis
+ * guarantees they occur in order); the concatenated text is
+ * identical to the plain heading, so proof tokens are unchanged.
+ */
+function accentHtml(node: LeafNode): string {
+  if (!node.accents || node.accents.length === 0) return escapeHtml(node.text);
+  let out = "";
+  let cursor = 0;
+  for (const accent of node.accents) {
+    const at = node.text.indexOf(accent.text, cursor);
+    if (at < 0) continue;
+    out += escapeHtml(node.text.slice(cursor, at));
+    const color = accent.color.trim();
+    const safe = /^#[0-9a-fA-F]{3,8}$/.test(color) || /^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/.test(color) || /^[a-zA-Z]+$/.test(color);
+    out += safe
+      ? `<span style="color:${escapeAttr(color)};font-size:inherit;font-weight:inherit;line-height:inherit">${escapeHtml(accent.text)}</span>`
+      : escapeHtml(accent.text);
+    cursor = at + accent.text.length;
+  }
+  out += escapeHtml(node.text.slice(cursor));
+  return out;
+}
+
+const BURGER_SVG =
+  '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+
+/**
+ * Header children with the spec 3.1 mobile menu: when the header
+ * holds a NAV, a checkbox + hamburger label precede it. Desktop
+ * CSS always shows the nav; mobile CSS hides it until the box is
+ * checked. The pill CTA stays in the header row beside the button.
+ */
+function renderHeaderChildren(node: ContainerNode, inForm: boolean, ctx: RenderContext): string {
+  const hasNav = node.children.some((c) => c.kind === "Container" && c.tag === "NAV");
+  if (!hasNav) return node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+  ctx.toggle = (ctx.toggle ?? 0) + 1;
+  const id = `k-mnav-${ctx.toggle}`;
+  return node.children
+    .map((c) => {
+      if (c.kind === "Container" && c.tag === "NAV") {
+        const navStyle = instanceStyle(c.props ?? [], c.tag);
+        const links = c.children.map((x) => renderNode(x, inForm, ctx, false)).join("");
+        return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label><nav class="k-mnav"${navStyle}>${links}</nav>`;
+      }
+      return renderNode(c, inForm, ctx, false);
+    })
+    .join("");
+}
+
+const KELIK_KEYWORDS: ReadonlySet<string> = new Set([
+  "PAGE", "HEAD", "STYLE", "BODY", "SCRIPT", "H1", "H2", "H3", "P", "TEXT", "ITEM",
+  "CODE", "CELL", "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST",
+  "TABLE", "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR", "IMAGE", "LINK",
+  "BUTTON", "INPUT", "VIDEO", "FORM", "SLIDE", "END", "ACCENT", "TITLE",
+  "HIGHLIGHT", "TRUE", "FALSE",
+]);
+
+/**
+ * Deterministic Kelik syntax colouring (spec 3.1): comments,
+ * strings, keywords and numbers wrapped in spans. Tokenisation
+ * mirrors the canvas highlighter; all text is escaped first.
+ */
+function highlightKelik(text: string): string {
+  const re = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b([A-Z][A-Z0-9]*)\b|(\b[0-9]+(?:\.[0-9]+)?\b)/gm;
+  let out = "";
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    out += escapeHtml(text.slice(last, m.index));
+    const cls = m[1] ? "tk-c" : m[2] ? "tk-s" : m[3] ? (KELIK_KEYWORDS.has(m[3]) ? "tk-k" : "") : "tk-n";
+    out += cls ? `<span class="${cls}">${escapeHtml(m[0])}</span>` : escapeHtml(m[0]);
+    last = m.index + m[0].length;
+  }
+  out += escapeHtml(text.slice(last));
+  return out;
+}
+
 function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = false): string {
   switch (node.kind) {
     case "Leaf": {
       if (node.tag === "CODE") {
-        return `<pre><code>${escapeHtml(node.text)}</code></pre>`;
+        const body = node.highlight ? highlightKelik(node.text) : escapeHtml(node.text);
+        if (node.codeTitle !== undefined) {
+          return `<div class="codewin"><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
+        }
+        return `<pre><code>${body}</code></pre>`;
       }
       const tag = LEAF_TAGS[node.tag];
-      return `<${tag}>${escapeHtml(node.text)}</${tag}>`;
+      return `<${tag}>${accentHtml(node)}</${tag}>`;
     }
     case "Container": {
       const props = node.props ?? [];
@@ -463,7 +551,25 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
               : `<div>${renderNode(c, inForm, ctx, false)}</div>`,
           )
           .join("");
-        return `<div class="cols"${combined}>${inner}</div>`;
+        // Spec 3.1 mobile columns: fixed-width children flow into
+        // wrapped rows; four plain children form a 2x2 grid.
+        const childStyled = (c: BodyNode): boolean =>
+          c.kind === "Container" &&
+          (c.props ?? []).some((p) =>
+            ["BACKGROUND", "BORDER", "SHADOW", "BACKGROUNDIMAGE"].includes(p.name.toUpperCase()),
+          );
+        const childFixed = (c: BodyNode): boolean =>
+          c.kind === "Container" &&
+          (c.props ?? []).some(
+            (p) => p.name.toUpperCase() === "WIDTH" && typeof p.value === "string" && /px$/.test(p.value.trim()),
+          );
+        const colsClass =
+          node.children.length >= 2 && node.children.every(childFixed)
+            ? "cols cols-flow"
+            : node.children.length === 4 && !node.children.some(childStyled)
+              ? "cols cols-2m"
+              : "cols";
+        return `<div class="${colsClass}"${combined}>${inner}</div>`;
       }
       if (node.tag === "CAROUSEL") {
         const slides = node.children.filter((c) => c.kind === "Slide") as PropBlockNode[];
@@ -499,6 +605,16 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       if (node.tag === "MAIN") {
         return `<main${style}>${renderFlow(node.children, inForm, ctx)}</main>`;
       }
+      if (node.tag === "CALLBAR") {
+        const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+        return `<nav class="callbar" aria-label="Quick contact"${style}>${inner}</nav>`;
+      }
+      if (node.tag === "SIDEBAR") {
+        ctx.toggle = (ctx.toggle ?? 0) + 1;
+        const id = `k-sb-${ctx.toggle}`;
+        const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+        return `<aside${style}><input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-sb-b">Chapters <span aria-hidden="true">▾</span></label><div class="sb-links">${inner}</div></aside>`;
+      }
       const tag = CONTAINER_TAGS[node.tag];
       const bg = bgImageProps(ctx, node.tag, props);
       const hasBg =
@@ -514,10 +630,13 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
         const bgLayer = bg
           ? `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}">${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`
           : "";
-        const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+        const inner = renderHeaderChildren(node, inForm, ctx);
         return `<${tag}${classAttr}${style}>${bgLayer}<div class="wrap">${inner}</div></${tag}>`;
       }
-      const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+      const inner =
+        node.tag === "HEADER"
+          ? renderHeaderChildren(node, inForm, ctx)
+          : node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
       if (bg) {
         const bgLayer = `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}">${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`;
         return `<${tag} class="k-bgsec"${style}>${bgLayer}<div style="position:relative">${inner}</div></${tag}>`;

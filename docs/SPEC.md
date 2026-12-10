@@ -1874,9 +1874,22 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **3.0**). The
-  compiler is versioned with semantic versioning; compiler 3.0.0
-  implements language 3.0.
+- The language is versioned `MAJOR.MINOR` (this document: **3.1**). The
+  compiler is versioned with semantic versioning; compiler 3.1.0
+  implements language 3.1.
+- **Language 3.1 is an additive minor release (mobile parity).** It
+  adds the block-form heading with `ACCENT` segments (KL3028), the
+  `CALLBAR` container (KL3029), block-form `CODE` with `TITLE` /
+  `HIGHLIGHT`, and the `INLINE` property on `LINK`/`BUTTON`, plus
+  renderer behaviour under 760px: hamburger navigation for
+  `HEADER`+`NAV`, a collapsible Chapters bar for `SIDEBAR`, chip
+  flow for pill/`INLINE` link runs, `COLUMNS` flow/2×2 mobile
+  modes, CODE line wrapping, hero overlay anchoring, equal-height
+  column cards, a uniform spacing rhythm, 48px minimum tap
+  targets, and the Reader-view button's bottom-right home. No 3.0
+  program becomes an error; a bare `H1`/`CODE` line now opens the
+  block form (a missing `TEXT` reports KL2004 with a fix).
+  Mobile constructs are documented in §13.4.
 - **Language 2.3 is an additive minor release.** It adds voice- **Language 3.0 is a breaking release.** The breaking change is a
   rendering default: page-flow `HEADER`/`SECTION`/`FOOTER` elements
   with a background now bleed edge-to-edge (pre-3.0 bands were inset
@@ -2246,3 +2259,61 @@ section states the contract.
   check/explain/verify loop); docs/VOICE.md carries a worked
   example. The three paths (command transcripts, microphone,
   agent intent) are documented side by side so none is oversold.
+
+
+### 13.4 Mobile rendering (v3.1)
+
+Under a 760px viewport width both targets rearrange the same
+blocks; authors write no mobile-specific code.
+
+- **Hamburger navigation.** A `HEADER` containing a `NAV` shows a
+  46px menu button instead of the link row. Canvas: tapping (or
+  Enter/Space when focused) toggles a panel listing the nav links
+  and any header pill CTA; Escape closes it. HTML: a visually
+  hidden checkbox + label (SVG burger, no JavaScript) toggles the
+  same panel; the checkbox is keyboard-focusable with a visible
+  focus ring. The header brand shrinks to fit beside the logo and
+  wraps to two lines rather than clipping.
+- **SIDEBAR.** Renders as a "Chapters" toggle bar, collapsed by
+  default; expanding shows the chapter links stacked. Desktop
+  keeps the full column. The mirror/Reader view always lists
+  every link.
+- **Standalone NAV bands** flow as wrapping chips (canvas) or a
+  horizontally scrollable row (HTML) — never a multi-line wrap.
+  Pattern guidance: a chapter strip that duplicates the sidebar
+  belongs on chapter pages only; landing pages should rely on the
+  header nav + sidebar so visitors never see two competing menus.
+- **Chip flow.** Consecutive pill links (with `BACKGROUND`) or
+  `INLINE TRUE` links/buttons flow into wrapping rows. `COLUMNS`
+  whose children all carry a pixel `WIDTH` flows like badges,
+  shrinking a pair to fit two per row when each fits 66% of the
+  column; exactly four plain children form a 2×2 grid; anything
+  else stacks. Column cards whose band starts at the column top
+  stretch to the row height.
+- **ACCENT.** Block-form headings colour segments of the heading
+  text. Segments must occur in `TEXT` in order without overlap
+  and carry a valid colour (KL3028, with fixes). Colour is the
+  only difference: mirror, proof and accessibility text use the
+  plain `TEXT`.
+- **CALLBAR.** 2–4 `LINK`/`BUTTON` children of a direct BODY
+  child render as a bottom-fixed bar (72px) on mobile and
+  nothing on desktop; page content gains bottom padding so the
+  bar never covers text. Canvas hits for the bar are pinned to
+  the viewport. Misplacement or non-action children warn KL3029.
+- **CODE.** Long lines wrap on canvas (continuation lines indent
+  two spaces) and scroll horizontally on HTML. Block-form `CODE`
+  with `TITLE "page.kelik"` and `HIGHLIGHT TRUE` adds a window
+  title bar and syntax colouring (keywords, strings, comments,
+  numbers; palette adapts to the CODE background luminance). The
+  title text joins the mirror so proof hashes stay honest.
+- **Hero overlays.** A child with a negative `MARGINTOP` following
+  a sibling is anchored so its bottom sits 16px above the
+  previous sibling's visual bottom (clamped to stay 8px below
+  the previous sibling's top); the parent's height follows the
+  previous sibling. Cover images (`HEIGHT` + `POSITION`) cap at
+  1.2× their laid width on mobile so overlay cards sit inside
+  the photo instead of below a tall crop.
+- **Spacing rhythm.** Band sections pad 24px vertically, cards
+  20px, cards inside `COLUMNS` 16px; pill/button tap targets are
+  at least 48px tall. The Reader-view button is fixed
+  bottom-right (88px up when a CALLBAR is present on mobile).

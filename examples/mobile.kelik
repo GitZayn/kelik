@@ -1,0 +1,92 @@
+// kelik: 3.1
+// Mobile parity demo (spec 3.1): hamburger nav, accent heading,
+// chip flow, CODE window chrome and a CALLBAR. Compile it and
+// narrow the browser below 760px to see the mobile layout.
+PAGE "Mobile Demo"
+
+HEAD
+    TITLE "Mobile Demo"
+    DESCRIPTION "Kelik 3.1 mobile constructs"
+    TARGET "canvas"
+END HEAD
+
+STYLE
+    BACKGROUND "#0b1220"
+    COLOR "#e8eef7"
+    FONT "Arial"
+    HEADER
+        BACKGROUND "#0b1220"
+        COLOR "#ffffff"
+    END
+    CODE
+        BACKGROUND "#0e1830"
+        COLOR "#cfe3ff"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1
+            TEXT "WH Driving School"
+            ACCENT "WH" "#2b7fff"
+        END
+        NAV
+            LINK
+                TEXT "Home"
+                URL "/"
+            END
+            LINK
+                TEXT "Lessons"
+                URL "/lessons"
+            END
+            LINK
+                TEXT "07729 820644"
+                URL "tel:+447729820644"
+                BACKGROUND "#d90416"
+            END
+        END
+    END
+
+    SECTION
+        H1
+            TEXT "LEARN. DRIVE. SUCCEED."
+            ACCENT "DRIVE." "#0b4fc0"
+            ACCENT "SUCCEED." "#e8262f"
+        END
+        P "On a phone the header collapses to a hamburger, these pills flow into rows, and the call bar pins to the bottom of the screen."
+        LINK
+            TEXT "Call now"
+            URL "tel:+447729820644"
+            BACKGROUND "#d90416"
+        END
+        LINK
+            TEXT "WhatsApp"
+            URL "https://wa.me/447729820644"
+            BACKGROUND "#1faa55"
+        END
+        CODE
+            TITLE "page.kelik"
+            HIGHLIGHT TRUE
+            TEXT "H1\n    TEXT \"LEARN. DRIVE. SUCCEED.\"\n    ACCENT \"DRIVE.\" \"#0b4fc0\"\nEND"
+        END
+    END
+
+    CALLBAR
+        LINK
+            TEXT "Call"
+            URL "tel:+447729820644"
+            BACKGROUND "#d90416"
+        END
+        LINK
+            TEXT "WhatsApp"
+            URL "https://wa.me/447729820644"
+            BACKGROUND "#1faa55"
+        END
+        LINK
+            TEXT "Enquire"
+            URL "/contact"
+            BACKGROUND "rgba(255,255,255,0.08)"
+        END
+    END
+END BODY
+END PAGE

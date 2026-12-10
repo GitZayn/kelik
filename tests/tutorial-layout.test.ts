@@ -91,7 +91,7 @@ function diagnosticsOf(source: string) {
 describe("grammar: v1.1 tutorial-layout additions", () => {
   it("registers SIDEBAR, CODE, ROW, CELL and the new props", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("3.0");
+    expect(grammar.specVersion).toBe("3.1");
     const names = grammar.commands.map((c) => c.name);
     for (const name of ["SIDEBAR", "CODE", "ROW", "CELL"]) {
       expect(names).toContain(name);
@@ -335,7 +335,7 @@ describe("html target: tutorial layout parity", () => {
     expect(html).toContain("aside a.active{background:#04AA6D");
     expect(html).toContain("th{background:#04AA6D");
     expect(html).toContain("button.dark{background:#282A35");
-    expect(html).toContain("@media(max-width:760px)");
+    expect(html).toContain("@media(max-width:759px)");
     // Header band + section band backgrounds from STYLE.
     expect(html).toContain("background:#282A35");
     expect(html).toContain("background:#FFF4A3");

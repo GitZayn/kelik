@@ -259,7 +259,7 @@ describe("parser: errors", () => {
   });
 
   it("recovers and reports two separate errors in one file", () => {
-    const source = pageWithBody(["    H1", "    P"].join("\n"));
+    const source = pageWithBody(["    P", "    P"].join("\n"));
     const { diagnostics } = parse(source);
     const missing = diagnostics.filter((d) => d.code === "KL2004");
     expect(missing.length).toBeGreaterThanOrEqual(2);
@@ -269,9 +269,11 @@ describe("parser: errors", () => {
   });
 
   it("recovers across different error kinds", () => {
+    // Spec 3.1: a bare H1/H2 opens the heading block form; the
+    // block reports its missing TEXT (KL2004) and recovers.
     const source = pageWithBody(["    H1", "    H2"].join("\n"));
     const { ast, diagnostics } = parse(source);
-    expect(codes(diagnostics).filter((c) => c === "KL2004")).toHaveLength(2);
+    expect(codes(diagnostics).filter((c) => c === "KL2004")).toHaveLength(1);
     // A (partial) AST is still returned so later phases can run.
     expect(ast).not.toBeNull();
   });

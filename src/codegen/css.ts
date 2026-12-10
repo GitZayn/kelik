@@ -7,7 +7,7 @@
  * output is minified (no whitespace beyond what CSS requires).
  */
 
-import type { ProgramNode, Prop } from "../ast.js";
+import type { BodyNode, ProgramNode, Prop } from "../ast.js";
 import { walkBody } from "../ast.js";
 
 /** Kelik STYLE property name -> CSS property name. */
@@ -241,7 +241,40 @@ export function generateCss(ast: ProgramNode): string {
   if (used.has("COLUMNS")) {
     const cols = rule(".cols");
     addDecl(cols, "display", "grid");
-    rawRules.push(`@media(max-width:759px){.cols{grid-template-columns:1fr!important}}`);
+    rawRules.push(
+      `@media(max-width:759px){.cols{grid-template-columns:1fr!important}.cols-2m{grid-template-columns:1fr 1fr!important}.cols-flow{display:flex;flex-wrap:wrap}.cols-flow>*{flex:0 1 auto;max-width:100%}}`,
+    );
+  }
+  // Spec 3.1 mobile chrome: hamburger menu, sidebar Chapters
+  // toggle, call bar, scrollable nav strips. Toggles are
+  // visually-hidden checkboxes (keyboard-focusable) with styled
+  // labels; desktop always shows the nav/sidebar links.
+  if (used.has("HEADER") || used.has("SIDEBAR")) {
+    const tgl = rule(".k-tgl");
+    addDecl(tgl, "position", "absolute");
+    addDecl(tgl, "opacity", "0");
+    addDecl(tgl, "width", "1px");
+    addDecl(tgl, "height", "1px");
+    addDecl(tgl, "overflow", "hidden");
+  }
+  if (used.has("HEADER")) {
+    const mnavB = rule(".k-mnav-b");
+    addDecl(mnavB, "display", "none");
+    rawRules.push(
+      `@media(max-width:759px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 14px}header h1{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1{order:2}header a.pill{order:2;padding:8px 14px;min-height:40px;font-size:14px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav{display:flex}}`,
+    );
+    // Non-header nav strips scroll horizontally on mobile
+    // instead of wrapping raggedly (spec 3.1).
+    rawRules.push(
+      `@media(max-width:759px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}}`,
+    );
+  }
+  if (used.has("CALLBAR")) {
+    const cb = rule(".callbar");
+    addDecl(cb, "display", "none");
+    rawRules.push(
+      `@media(max-width:759px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(4,12,32,.96)}.callbar a,.callbar button{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:50px;border-radius:14px;font-weight:700;text-decoration:none}body{padding-bottom:86px}}`,
+    );
   }
   if (used.has("CAROUSEL")) {
     const carTrack = rule(".car-track");
@@ -341,6 +374,7 @@ export function generateCss(ast: ProgramNode): string {
     const button = rule("button");
     addDecl(button, "border", "0");
     addDecl(button, "padding", "12px 22px");
+    addDecl(button, "min-height", "48px");
     addDecl(button, "cursor", "pointer");
     addDecl(button, "font-size", "16px");
     if (darkButton) {
@@ -383,8 +417,10 @@ export function generateCss(ast: ProgramNode): string {
       addDecl(main, "margin-left", Number.isFinite(px) ? `${px + 20}px` : "270px");
     }
     // Media queries need nested braces, so they are emitted raw.
+    const sbB = rule(".k-sb-b");
+    addDecl(sbB, "display", "none");
     rawRules.push(
-      `@media(max-width:760px){aside{width:100%;float:none}main{margin-left:0}}`,
+      `@media(max-width:759px){aside{width:100%;float:none;padding:0}main{margin-left:0}.k-sb-b{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;font-weight:700;cursor:pointer}.k-tgl:focus-visible+.k-sb-b{outline:3px solid #0b57d0;outline-offset:-3px}aside .sb-links{display:none;padding-bottom:10px}aside .k-tgl:checked~.sb-links{display:block}}`,
     );
   }
   if (used.has("CODE")) {
@@ -393,6 +429,55 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(pre, "border-left", `5px solid ${linkColor}`);
     addDecl(pre, "padding", "16px 18px");
     addDecl(pre, "overflow-x", "auto");
+    addDecl(pre, "max-width", "100%");
+    const codeBg = ruleValue("CODE", "BACKGROUND") ?? "#fff";
+    const codeChrome = (() => {
+      let found = false;
+      const walkC = (nodes: readonly BodyNode[]): void => {
+        for (const n of nodes) {
+          if (n.kind === "Leaf" && n.tag === "CODE" && (n.codeTitle !== undefined || n.highlight)) found = true;
+          if (n.kind === "Container") walkC(n.children);
+        }
+      };
+      walkC(ast.page?.body?.children ?? []);
+      return found;
+    })();
+    if (codeChrome) {
+    const codeDark = (() => {
+      const m = /^#([0-9a-fA-F]{6})$/.exec(codeBg.trim());
+      if (!m) return false;
+      const v = parseInt(m[1], 16);
+      return (0.299 * (v >> 16 & 255) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255 < 0.45;
+    })();
+    const codewin = rule(".codewin");
+    addDecl(codewin, "border", "1px solid #dddddd");
+    addDecl(codewin, "border-radius", "8px");
+    addDecl(codewin, "overflow", "hidden");
+    addDecl(codewin, "margin", "0 0 16px");
+    const codebar = rule(".codebar");
+    addDecl(codebar, "display", "flex");
+    addDecl(codebar, "align-items", "center");
+    addDecl(codebar, "gap", "7px");
+    addDecl(codebar, "padding", "9px 12px");
+    addDecl(codebar, "background", codeDark ? "rgba(255,255,255,0.08)" : "rgba(127,127,127,0.12)");
+    addDecl(codebar, "font-size", "13px");
+    addDecl(codebar, "font-weight", "700");
+    const cdot = rule(".cdot");
+    addDecl(cdot, "width", "11px");
+    addDecl(cdot, "height", "11px");
+    addDecl(cdot, "border-radius", "50%");
+    addDecl(cdot, "background", "#e8262f");
+    addDecl(rule(".cdot:nth-child(2)"), "background", "#f5a623");
+    addDecl(rule(".cdot:nth-child(3)"), "background", "#1faa55");
+    addDecl(rule(".codetitle"), "margin-left", "6px");
+    addDecl(rule(".codewin pre"), "margin", "0");
+    addDecl(rule(".codewin pre"), "border-left", "none");
+    addDecl(rule(".codewin pre"), "border-radius", "0");
+    addDecl(rule(".tk-k"), "color", codeDark ? "#ff7b72" : "#cf222e");
+    addDecl(rule(".tk-s"), "color", codeDark ? "#a5d6ff" : "#0a3069");
+    addDecl(rule(".tk-c"), "color", codeDark ? "#8b949e" : "#6e7781");
+    addDecl(rule(".tk-n"), "color", codeDark ? "#79c0ff" : "#0550ae");
+    }
     addDecl(pre, "font-family", "Consolas,'Courier New',monospace");
     addDecl(pre, "line-height", "1.6");
   }
@@ -407,9 +492,9 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(th, "padding", "10px 14px");
     const td = rule("td");
     addDecl(td, "padding", "10px 14px");
-    addDecl(td, "border-bottom", "1px solid #ddd");
+    addDecl(td, "border-bottom", "1px solid rgba(127,127,127,0.25)");
     const zebra = rule("tr:nth-child(even) td");
-    addDecl(zebra, "background", "#F1F1F1");
+    addDecl(zebra, "background", "rgba(127,127,127,0.07)");
   }
   if (used.has("SECTION") && ruleValue("SECTION", "BACKGROUND")) {
     const section = rule("section");

@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.1.0] - 2026-12-10
+
+Mobile parity + renderer quality release (language spec 3.1).
+Phones are first-class: the same blocks rearrange under 760px on
+both targets. No 3.0 program becomes an error; new constructs are
+opt-in (ACCENT, CALLBAR, CODE chrome, INLINE).
+
+### Added
+
+- **Mobile navigation.** A `HEADER` holding a `NAV` collapses to a
+  hamburger button under 760px (canvas tap-toggle panel; HTML
+  checkbox pattern, no JavaScript). Header pill CTAs stay reachable
+  inside the open panel; the brand shrinks/wraps instead of
+  clipping; Escape closes open menus; the mirror and Reader view
+  expose the same links.
+- **`ACCENT` heading segments.** Block-form headings
+  (`H1` / `TEXT "..."` / `ACCENT "DRIVE." "#0b4fc0"` / `END`)
+  colour part of a heading on both targets. The plain `TEXT`
+  remains the mirror/proof/accessibility string. Invalid segments
+  report **KL3028** with a machine-applicable fix.
+- **`CALLBAR`.** A mobile-only bottom-fixed Call/WhatsApp bar
+  (2–4 LINK/BUTTON children, direct BODY child) on both targets;
+  misuse warns **KL3029**. The mirror renders it as a
+  "Quick contact" nav landmark.
+- **Collapsible SIDEBAR.** Under 760px the sidebar becomes a
+  "Chapters" toggle bar, collapsed by default, instead of a link
+  dump pushing the article down. Standalone NAV bands flow as
+  wrapping chips on mobile.
+- **CODE window chrome.** Block-form `CODE` with `TITLE` and
+  `HIGHLIGHT TRUE` renders a title bar and syntax-colours Kelik
+  keywords, strings, comments and numbers (theme-aware on dark
+  code backgrounds). Plain `CODE` is unchanged.
+- **`INLINE` links/buttons + chip flow.** Runs of pill links or
+  `INLINE TRUE` links/buttons flow into wrapping rows instead of
+  stacking one per line. `COLUMNS` with fixed-width children flows
+  like badges (shrinking pairs to fit two per row); four plain
+  children become a 2×2 grid on mobile.
+- **Equal-height columns.** Card bands that start at a column top
+  stretch to the row height on canvas (HTML grid already did).
+  Nested columns get tighter band padding (16px) for a consistent
+  spacing rhythm; band padding is uniform (24px), cards 20px.
+- **CODE wrapping.** Canvas CODE wraps long lines (continuation
+  indented); HTML already scrolled. No clipped code text at 390px.
+- **Hero overlay anchoring.** A negative-MARGINTOP card over a
+  cover image is anchored so its bottom sits 16px above the
+  image's visual bottom at any width (no empty gap below the
+  card); cover images cap at 1.2× their width on mobile.
+- **Reader-view button** now lives bottom-right with a shadow on
+  all widths (above the CALLBAR on mobile) instead of overlapping
+  the header brand.
+- **Tap targets** for pills/buttons are at least 48px tall;
+  table headers get button-colour contrast and zebra rows work
+  on dark themes; heading scale retuned (H1 2.35×, H2 1.75×,
+  H3 1.3× base).
+- New tutorial chapter "Kelik Mobile" and `examples/mobile.kelik`.
+
+### Changed
+
+- More canvas runtime chunks are feature-gated (box layout, chip
+  flow, video, quote, code highlighting): the plain canvas page
+  shrank from 18,647 B to 17,070 B despite the new features.
+- `examples/budget.kelik` budget raised 20 KB → 26 KB (the 3.1
+  runtime carries the mobile menu and Reader chrome).
+
 ## [3.0.0] - 2026-12-10
 
 Layout parity release (language spec 3.0, **breaking** per §12):

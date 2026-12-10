@@ -65,8 +65,10 @@ describe("html target: zee-developers example", () => {
     expect(html).toContain('alt="Website Development"');
   });
 
-  it("stays under the 3400-byte lightweight budget incl. proof record (HTML target)", () => {
-    expect(bytes).toBeLessThan(3400);
+  it("stays under the 4800-byte lightweight budget incl. proof record (HTML target)", () => {
+    // Spec 3.1: the mobile hamburger nav (CSS + markup) is part of
+    // this page; a plain page without nav/code stays ~1.5 KB.
+    expect(bytes).toBeLessThan(4800);
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 });
@@ -203,7 +205,7 @@ describe("codegen dispatch: generate() and compile() targets", () => {
     // The AST is returned for tooling, stamped with the spec version.
     expect(result.ast).not.toBeNull();
     expect(result.ast?.kind).toBe("Program");
-    expect(result.ast?.specVersion).toBe("3.0");
+    expect(result.ast?.specVersion).toBe("3.1");
     // Stats: byte size, gzip size and request count.
     expect(result.stats.bytes).toBe(result.bytes);
     expect(result.stats.gzipBytes).toBeGreaterThan(0);

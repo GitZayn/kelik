@@ -63,6 +63,7 @@ const CONTAINER_TAGS: ReadonlySet<string> = new Set([
   "ROW",
   "COLUMNS",
   "CAROUSEL",
+  "CALLBAR",
 ]);
 
 const PROP_BLOCK_KINDS: Readonly<Record<string, PropBlockKind>> = {
@@ -748,6 +749,18 @@ class Parser {
   private parseLeaf(tag: LeafTag): LeafNode {
     const opener = this.advance();
     const next = this.peek();
+    // Spec 3.1: headings (H1/H2/H3) may use block form —
+    //   H1
+    //       TEXT "LEARN. DRIVE. SUCCEED."
+    //       ACCENT "DRIVE." "#1B5FD9"
+    //   END
+    // ACCENT names an exact substring of TEXT and its colour.
+    if ((tag === "H1" || tag === "H2" || tag === "H3") && next.kind === "Newline") {
+      return this.parseHeadingBlock(tag, opener);
+    }
+    if (tag === "CODE" && next.kind === "Newline") {
+      return this.parseCodeBlock(opener);
+    }
     if (next.kind !== "String") {
       this.report("KL2004", `Missing string after ${tag}`, next.span, {
         description: `Add a quoted string after ${tag}`,
@@ -772,6 +785,193 @@ class Parser {
       text: tokenText(textToken),
       span: spanBetween(opener.span, last.span),
       textSpan: textToken.span,
+    };
+  }
+
+  /** Parse a block-form heading (spec 3.1): TEXT + ACCENT lines, closed by END. */
+  private parseHeadingBlock(tag: LeafTag, opener: Token): LeafNode {
+    this.blockStack.push(`END ${tag}`);
+    this.expectEndOfLine(tag, opener);
+    let text = "";
+    let textSpan: SourceSpan | undefined;
+    let seenText = false;
+    const accents: { text: string; color: string; span: SourceSpan }[] = [];
+    let last: Token = opener;
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd(tag);
+        closed = true;
+        break;
+      }
+      const word = this.wordOf(token);
+      if (word === "TEXT") {
+        const keyTok = this.advance();
+        const valTok = this.peek();
+        if (valTok.kind !== "String") {
+          this.report("KL2004", `Missing string after TEXT in ${tag} block`, valTok.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        if (seenText) {
+          this.report("KL3007", `Duplicate TEXT in ${tag} block; the first occurrence wins`, keyTok.span);
+        } else {
+          seenText = true;
+          text = tokenText(valTok);
+          textSpan = valTok.span;
+        }
+        last = this.expectEndOfLine(tag, valTok);
+        continue;
+      }
+      if (word === "ACCENT") {
+        const keyTok = this.advance();
+        const segTok = this.peek();
+        if (segTok.kind !== "String") {
+          this.report("KL2001", `Expected a quoted segment after ACCENT in ${tag} block`, segTok.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        const colTok = this.peek();
+        if (colTok.kind !== "String") {
+          this.report("KL2001", `Expected a quoted colour after the ACCENT segment in ${tag} block`, colTok.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        accents.push({
+          text: tokenText(segTok),
+          color: tokenText(colTok),
+          span: spanBetween(keyTok.span, colTok.span),
+        });
+        last = this.expectEndOfLine(tag, colTok);
+        continue;
+      }
+      this.report(
+        "KL2001",
+        `Expected TEXT, ACCENT or END in ${tag} block, found ${describe(token)}`,
+        token.span,
+      );
+      this.skipToNextLine();
+    }
+    if (!closed) {
+      this.reportUnclosed(tag, `Unclosed ${tag} block: missing END`, opener.span);
+    }
+    this.blockStack.pop();
+    if (!seenText) {
+      this.report("KL2004", `Missing TEXT line in ${tag} block`, opener.span, {
+        description: `Add a TEXT line inside the ${tag} block`,
+        edits: [
+          {
+            line: opener.span.endLine + 1,
+            column: 1,
+            endLine: opener.span.endLine + 1,
+            endColumn: 1,
+            newText: '    TEXT ""\n',
+          },
+        ],
+      });
+    }
+    return {
+      kind: "Leaf",
+      tag,
+      text,
+      ...(accents.length > 0 ? { accents } : {}),
+      span: spanBetween(opener.span, last.span),
+      ...(textSpan ? { textSpan } : {}),
+    };
+  }
+
+  /** Parse a block-form CODE (spec 3.1): TEXT + optional TITLE / HIGHLIGHT, closed by END. */
+  private parseCodeBlock(opener: Token): LeafNode {
+    this.blockStack.push("END CODE");
+    this.expectEndOfLine("CODE", opener);
+    let text = "";
+    let textSpan: SourceSpan | undefined;
+    let seenText = false;
+    let codeTitle: string | undefined;
+    let highlight = false;
+    let last: Token = opener;
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("CODE");
+        closed = true;
+        break;
+      }
+      const word = this.wordOf(token);
+      if (word === "TEXT" || word === "TITLE") {
+        const keyTok = this.advance();
+        const valTok = this.peek();
+        if (valTok.kind !== "String") {
+          this.report("KL2004", `Missing string after ${word} in CODE block`, valTok.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        if (word === "TEXT") {
+          if (seenText) {
+            this.report("KL3007", "Duplicate TEXT in CODE block; the first occurrence wins", keyTok.span);
+          } else {
+            seenText = true;
+            text = tokenText(valTok);
+            textSpan = valTok.span;
+          }
+        } else {
+          codeTitle = tokenText(valTok);
+        }
+        last = this.expectEndOfLine("CODE", valTok);
+        continue;
+      }
+      if (word === "HIGHLIGHT") {
+        this.advance();
+        const valTok = this.peek();
+        if (valTok.kind === "Boolean") {
+          this.advance();
+          highlight = tokenText(valTok).toUpperCase() === "TRUE";
+          last = this.expectEndOfLine("CODE", valTok);
+        } else {
+          this.report("KL2001", "Expected TRUE or FALSE after HIGHLIGHT in CODE block", valTok.span);
+          this.skipToNextLine();
+        }
+        continue;
+      }
+      this.report("KL2001", `Expected TEXT, TITLE, HIGHLIGHT or END in CODE block, found ${describe(token)}`, token.span);
+      this.skipToNextLine();
+    }
+    if (!closed) {
+      this.reportUnclosed("CODE", "Unclosed CODE block: missing END", opener.span);
+    }
+    this.blockStack.pop();
+    if (!seenText) {
+      this.report("KL2004", "Missing TEXT line in CODE block", opener.span, {
+        description: "Add a TEXT line inside the CODE block",
+        edits: [
+          {
+            line: opener.span.endLine + 1,
+            column: 1,
+            endLine: opener.span.endLine + 1,
+            endColumn: 1,
+            newText: '    TEXT ""\n',
+          },
+        ],
+      });
+    }
+    return {
+      kind: "Leaf",
+      tag: "CODE",
+      text,
+      ...(codeTitle !== undefined ? { codeTitle } : {}),
+      ...(highlight ? { highlight: true } : {}),
+      span: spanBetween(opener.span, last.span),
+      ...(textSpan ? { textSpan } : {}),
     };
   }
 

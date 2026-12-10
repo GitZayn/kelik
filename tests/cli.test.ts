@@ -317,7 +317,7 @@ describe("cli: agent-first commands", () => {
     expect(code).toBe(0);
     const parsed = parseJsonOutput(stdoutText) as Record<string, unknown>;
     expect(parsed.kind).toBe("Program");
-    expect(parsed.specVersion).toBe("3.0");
+    expect(parsed.specVersion).toBe("3.1");
   });
 
   it("grammar prints machine-readable grammar JSON", async () => {
@@ -328,7 +328,7 @@ describe("cli: agent-first commands", () => {
       specVersion?: unknown;
       commands?: unknown[];
     };
-    expect(parsed.specVersion).toBe("3.0");
+    expect(parsed.specVersion).toBe("3.1");
     expect(Array.isArray(parsed.commands)).toBe(true);
     const names = (parsed.commands ?? []).map((c) =>
       typeof c === "string"

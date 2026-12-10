@@ -89,6 +89,23 @@ function printPropBlock(node: PropBlockNode, level: number, out: string[]): void
 function printBodyNode(node: BodyNode, level: number, out: string[]): void {
   switch (node.kind) {
     case "Leaf": {
+      if (node.tag === "CODE" && (node.codeTitle !== undefined || node.highlight)) {
+        out.push(`${indent(level)}CODE`);
+        if (node.codeTitle !== undefined) out.push(`${indent(level + 1)}TITLE ${quoted(node.codeTitle)}`);
+        if (node.highlight) out.push(`${indent(level + 1)}HIGHLIGHT TRUE`);
+        out.push(`${indent(level + 1)}TEXT ${quoted(node.text)}`);
+        out.push(`${indent(level)}END CODE`);
+        return;
+      }
+      if (node.accents && node.accents.length > 0) {
+        out.push(`${indent(level)}${node.tag}`);
+        out.push(`${indent(level + 1)}TEXT ${quoted(node.text)}`);
+        for (const accent of node.accents) {
+          out.push(`${indent(level + 1)}ACCENT ${quoted(accent.text)} ${quoted(accent.color)}`);
+        }
+        out.push(`${indent(level)}END ${node.tag}`);
+        return;
+      }
       out.push(`${indent(level)}${node.tag} ${quoted(node.text)}`);
       return;
     }

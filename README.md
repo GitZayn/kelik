@@ -274,7 +274,7 @@ Real output (excerpt):
 - Title: "Zee Developers | Web Design"
 - Description: "Professional website development services"
 - Target: html (the default: native semantics, smallest output, recommended for SEO-critical pages)
-- Sizes: html 3,187 bytes, canvas 20,150 bytes (no BUDGET set).
+- Sizes: html 4,677 bytes, canvas 24,349 bytes (no BUDGET set).
 - Reading: 2 paragraphs, about 27 words — roughly 1 minute to read.
 
 ## Structure
@@ -446,7 +446,7 @@ citations. API: `voiceToKelik(transcript)` →
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 3.0.0, bundled examples. Every size
+Compiler `stats.bytes`, Kelik 3.1.0, bundled examples. Every size
 includes the embedded proof record (~1.1 KB) and, on canvas, the
 Reader view and mirror. Canvas runtime chunks are feature-gated:
 pages that use columns, carousels, sticky bands or hero images pay
@@ -454,13 +454,13 @@ for those engines; plain pages stay close to their pre-3.0 weight.
 
 | Example | HTML target | gzip | Canvas target | gzip |
 | --- | ---: | ---: | ---: | ---: |
-| `plain.kelik` | 1,484 B | 638 B | 18,647 B | 6,819 B |
-| `contact.kelik` | 2,838 B | 1,289 B | 19,328 B | 7,031 B |
-| `zee-developers.kelik` | 3,187 B | 1,421 B | 20,150 B | 7,293 B |
-| `budget.kelik` (budget 20,000) | 2,532 B | 1,098 B | 20,045 B | 7,298 B |
-| `tutorial.kelik` (TARGET canvas) | — | — | 32,250 B | 11,178 B |
-| `layout.kelik` (TARGET canvas) | 10,896 B | 3,664 B | 34,716 B | 11,890 B |
-| `edit-demo.kelik` (edit mode) | — | — | 40,886 B | 13,577 B |
+| `plain.kelik` | 1,484 B | 636 B | 17,070 B | 6,266 B |
+| `contact.kelik` | 2,854 B | 1,294 B | 17,751 B | 6,485 B |
+| `zee-developers.kelik` | 4,677 B | 2,044 B | 24,349 B | 8,594 B |
+| `budget.kelik` (budget 26,000) | 2,528 B | 1,100 B | 20,204 B | 7,434 B |
+| `tutorial.kelik` (TARGET canvas) | — | — | 39,867 B | 13,524 B |
+| `layout.kelik` (TARGET canvas) | 12,530 B | 4,180 B | 42,176 B | 14,055 B |
+| `edit-demo.kelik` (edit mode) | — | — | 45,625 B | 14,896 B |
 
 The edit-mode row includes the edit runtime (edit JS + toolbar +
 the embedded source and span map, which grow with the page),
@@ -469,7 +469,10 @@ plain page measured 1,409 B (html) / 16,655 B (canvas) and the
 tutorial 5,743 B / 27,576 B; the 3.0 growth is the layout engine
 (full-bleed bands, text styles, columns/carousel/sticky chunks —
 feature-gated, so a page pays only for the constructs it uses) and
-the HTML `.wrap` column.
+the HTML `.wrap` column. In 3.1 the plain canvas page got
+*smaller* (17,070 B) because more runtime chunks are gated
+(box layout, video, quote, chip flow); feature-rich pages pay for
+the mobile menu, call bar and code chrome they use.
 
 How to read this honestly:
 

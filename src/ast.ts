@@ -46,10 +46,30 @@ export interface StyleNode {
 
 export type LeafTag = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM" | "CODE" | "CELL";
 
+/** One coloured segment of a heading (spec 3.1 ACCENT). */
+export interface AccentSegment {
+  /** Exact substring of the heading text to colour. */
+  text: string;
+  /** Colour for that substring, e.g. "#1B5FD9". */
+  color: string;
+  span: SourceSpan;
+}
+
 export interface LeafNode {
   kind: "Leaf";
   tag: LeafTag;
   text: string;
+  /**
+   * Heading accent segments (spec 3.1): substrings of `text` drawn
+   * in another colour. Present only on H1/H2/H3 written in block
+   * form with ACCENT lines. The plain `text` (mirror, proof,
+   * accessibility) never includes the accent markup.
+   */
+  accents?: AccentSegment[];
+  /** CODE block-form window title (spec 3.1), e.g. "page.kelik". */
+  codeTitle?: string;
+  /** CODE block-form syntax highlighting opt-in (spec 3.1). */
+  highlight?: boolean;
   span: SourceSpan;
   /**
    * Span of the leaf's string literal (including quotes), for
@@ -71,7 +91,8 @@ export type ContainerTag =
   | "SIDEBAR"
   | "ROW"
   | "COLUMNS"
-  | "CAROUSEL";
+  | "CAROUSEL"
+  | "CALLBAR";
 
 export interface ContainerNode {
   kind: "Container";

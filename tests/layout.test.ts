@@ -283,7 +283,7 @@ describe("layout grammar and semantic checks", () => {
     expect(columns?.children.filter(isContainer).map((n) => n.tag)).toEqual(["DIV", "DIV"]);
 
     const printed = print(ast as NonNullable<typeof ast>);
-    expect(printed.startsWith("// kelik: 3.0\n")).toBe(true);
+    expect(printed.startsWith("// kelik: 3.1\n")).toBe(true);
     expect(printed).toContain("COLUMNS");
     expect(printed).toContain("CAROUSEL");
     expect(printed).toContain('BACKGROUNDIMAGE "layout-hero.jpg"');
@@ -394,7 +394,7 @@ describe("layout HTML target", () => {
     expect(css).toContain(".cols{display:grid}");
     expect(html).toContain("grid-template-columns:repeat(3,1fr)");
     expect(html).toContain("grid-template-columns:repeat(2,1fr)");
-    expect(css).toContain("@media(max-width:759px){.cols{grid-template-columns:1fr!important}}");
+    expect(css).toContain("@media(max-width:759px){.cols{grid-template-columns:1fr!important}.cols-2m{grid-template-columns:1fr 1fr!important}");
   });
 
   it("renders the hero background image, overlay and accessible description", () => {
