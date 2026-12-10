@@ -61,6 +61,8 @@ const CONTAINER_TAGS: ReadonlySet<string> = new Set([
   "TABLE",
   "SIDEBAR",
   "ROW",
+  "COLUMNS",
+  "CAROUSEL",
 ]);
 
 const PROP_BLOCK_KINDS: Readonly<Record<string, PropBlockKind>> = {
@@ -69,7 +71,22 @@ const PROP_BLOCK_KINDS: Readonly<Record<string, PropBlockKind>> = {
   BUTTON: "Button",
   INPUT: "Input",
   VIDEO: "Video",
+  SLIDE: "Slide",
 };
+
+/**
+ * STYLE property names a container may carry as leading instance
+ * style props (spec 3.0). Mirrors grammar.ts STYLE_PROPS; none of
+ * these words can start a body command, so a leading prop line is
+ * unambiguous.
+ */
+const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
+  "BACKGROUND", "COLOR", "FONT", "SIZE", "RADIUS", "PADDING", "MARGIN",
+  "WIDTH", "HEIGHT", "ALIGN", "WEIGHT", "BORDER", "DISPLAY", "GAP",
+  "LINEHEIGHT", "STICKY", "SHADOW", "LETTERSPACING", "TRANSFORM",
+  "BACKGROUNDIMAGE", "OVERLAY", "BGALT", "MARGINTOP", "MARGINBOTTOM",
+  "VISIBLE",
+]);
 
 /** Token values are strings per the lexer contract; Booleans may arrive as real booleans. */
 function tokenText(token: Token): string {
@@ -595,7 +612,7 @@ class Parser {
       } else {
         this.report(
           "KL2001",
-          `Expected a body command (H1, H2, H3, P, TEXT, ITEM, CODE, CELL, a container, IMAGE, LINK, BUTTON, INPUT, VIDEO, FORM, a plugin:NAME command or END), found ${describe(token)}`,
+          `Expected a body command (H1, H2, H3, P, TEXT, ITEM, CODE, CELL, a container, IMAGE, LINK, BUTTON, INPUT, VIDEO, FORM, SLIDE, a plugin:NAME command or END), found ${describe(token)}`,
           token.span,
         );
         this.skipToNextLine();
@@ -762,12 +779,27 @@ class Parser {
     const opener = this.advance();
     this.blockStack.push(`END ${tag}`);
     this.expectEndOfLine(tag, opener);
+    // Spec 3.0: a container may open with instance style prop lines
+    // (`BACKGROUND "#fff"`) before its first child. They style this
+    // one instance and are stored on the node's `props`.
+    const props: Prop[] = [];
+    for (;;) {
+      this.skipNewlines();
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === null || !CONTAINER_PROP_NAMES.has(word)) break;
+      const after = this.tokens[this.pos + 1];
+      if (after === undefined || (after.kind !== "String" && after.kind !== "Boolean")) break;
+      const prop = this.parsePropLine();
+      if (prop === null) break;
+      props.push(prop);
+    }
     const { children, last, closed } = this.parseChildren(tag, opener);
     if (!closed) {
       this.reportUnclosed(tag, `Unclosed ${tag} block: missing END`, opener.span);
     }
     this.blockStack.pop();
-    return { kind: "Container", tag, children, span: spanBetween(opener.span, last.span) };
+    return { kind: "Container", tag, props, children, span: spanBetween(opener.span, last.span) };
   }
 
   private parseForm(): FormNode {
@@ -903,7 +935,9 @@ export function parse(source: string, registry?: PluginRegistry): ParseResult {
         const note =
           declMajor === 1 && (curMajor ?? 0) > 1
             ? `; 1.x files still compile, but the default target is now "html" — add TARGET "canvas" to HEAD to keep canvas output (run kelik migrate for details)`
-            : "";
+            : declMajor === 2 && (curMajor ?? 0) > 2
+              ? `; 2.x files still compile, but spec 3.0 renders BACKGROUND bands full-bleed and defaults the content column to 860px — nest a band in a DIV for the old inset look, or set STYLE WIDTH to change the column (run kelik migrate for details)`
+              : "";
         all.push(
           warning(
             "KL3016",

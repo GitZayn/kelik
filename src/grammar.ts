@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "2.3";
+export const SPEC_VERSION = "3.0";
 
-/** Compiler version (semantic versioning; 2.3.0 implements spec 2.3). */
-export const COMPILER_VERSION = "2.3.0";
+/** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
+export const COMPILER_VERSION = "3.0.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -84,26 +84,45 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "RADIUS", type: "string", required: false, description: "Border radius, e.g. \"8px\"." },
   { name: "PADDING", type: "string", required: false, description: "Inner spacing, e.g. \"12px\"." },
   { name: "MARGIN", type: "string", required: false, description: "Outer spacing, e.g. \"8px\"." },
-  { name: "WIDTH", type: "string", required: false, description: "Width, e.g. \"100%\" or \"600px\"." },
+  { name: "WIDTH", type: "string", required: false, description: "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width." },
   { name: "HEIGHT", type: "string", required: false, description: "Height, e.g. \"auto\"." },
   { name: "ALIGN", type: "string", required: false, description: "Text alignment: \"left\", \"center\" or \"right\"." },
   { name: "WEIGHT", type: "string", required: false, description: "Font weight, e.g. \"bold\" or \"700\"." },
   { name: "BORDER", type: "string", required: false, description: "Border, e.g. \"1px solid #DDDDDD\"." },
   { name: "DISPLAY", type: "string", required: false, description: "Display mode, e.g. \"block\" or \"flex\"." },
-  { name: "GAP", type: "string", required: false, description: "Gap between flex/grid children, e.g. \"16px\"." },
+  { name: "GAP", type: "string", required: false, description: "Gap between flex/grid children, e.g. \"16px\". On COLUMNS it sets the column gap (default 24px); on CAROUSEL the slide gap (default 18px)." },
   { name: "LINEHEIGHT", type: "string", required: false, description: "Line height, e.g. \"1.5\"." },
+  { name: "STICKY", type: "string", required: false, description: "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Anywhere else it warns KL3025 and is ignored; other values are KL3010." },
+  { name: "SHADOW", type: "string", required: false, description: "Spec 3.0. Box shadow preset for bands and cards: \"none\" (default), \"card\" (strong, 0 12px 34px) or \"soft\" (0 6px 18px). Anything else is KL3010." },
+  { name: "LETTERSPACING", type: "string", required: false, description: "Spec 3.0. Letter spacing, e.g. \"2px\" or \"0.18em\" (KL3026 when malformed)." },
+  { name: "TRANSFORM", type: "string", required: false, description: "Spec 3.0. Text transform: \"uppercase\", \"lowercase\", \"capitalize\" or \"none\" (KL3010 otherwise). Visual only — the mirror keeps the authored text." },
+  { name: "BACKGROUNDIMAGE", type: "string", required: false, description: "Spec 3.0. Hero background image URL for a SECTION/HEADER/FOOTER/DIV (cover-cropped behind the band's content). Pair with OVERLAY and BGALT; a missing BGALT warns KL3027. The URL follows the §6.3 policy (KL3003)." },
+  { name: "OVERLAY", type: "string", required: false, description: "Spec 3.0. Colour wash over a BACKGROUNDIMAGE: \"dark\" (rgba(0,0,0,0.45)), \"light\" (rgba(255,255,255,0.55)) or a CSS colour such as \"rgba(1,10,30,0.6)\" (KL3010 otherwise)." },
+  { name: "BGALT", type: "string", required: false, description: "Spec 3.0. Accessible description of a BACKGROUNDIMAGE, carried into the mirror and the HTML alt text exactly like an IMAGE ALT. Required in practice: BACKGROUNDIMAGE without BGALT warns KL3027." },
+  { name: "MARGINTOP", type: "string", required: false, description: "Spec 3.0. Top margin, e.g. \"24px\"; negative values such as \"-70px\" overlap the previous element (KL3026 when malformed)." },
+  { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.0. Bottom margin, e.g. \"24px\" (KL3026 when malformed)." },
+  { name: "VISIBLE", type: "string", required: false, description: "Spec 3.0. On CAROUSEL: slides visible at once on wide screens, \"1\" to \"4\" (default \"1\"; narrow screens always show one). KL3010 outside that range." },
 ];
 
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
 export const BODY_COMMANDS: string[] = [
   "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
   "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
-  "SIDEBAR", "ROW",
-  "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM",
+  "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL",
+  "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM", "SLIDE",
 ];
 
 /** Values allowed for BUTTON VARIANT. */
-export const BUTTON_VARIANTS: string[] = ["primary", "dark"];
+export const BUTTON_VARIANTS: string[] = ["primary", "dark", "outline", "pill"];
+
+/** Values allowed for the SHADOW style preset (spec 3.0). */
+export const SHADOW_PRESETS: string[] = ["none", "card", "soft"];
+
+/** Values allowed for the TRANSFORM style property (spec 3.0). */
+export const TEXT_TRANSFORMS: string[] = ["uppercase", "lowercase", "capitalize", "none"];
+
+/** Values allowed for IMAGE POSITION (spec 3.0 cover-crop anchor). */
+export const IMAGE_POSITIONS: string[] = ["top", "center", "bottom"];
 
 function leaf(name: string, example: string, description: string): CommandSpec {
   return { name, kind: "leaf", props: [], example, description };
@@ -160,12 +179,28 @@ export const COMMANDS: CommandSpec[] = [
   leaf("ITEM", 'ITEM "First item"', "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."),
   leaf("CODE", 'CODE "PAGE \\"Hello\\"\\nBODY"', "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed."),
   leaf("CELL", 'CELL "Lightweight"', "Table cell. Only renders inside ROW (KL3020 elsewhere). Takes one quoted string."),
-  container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container."),
+  container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."),
   container("NAV", "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND", "Navigation container, typically holding LINK blocks."),
-  container("MAIN", "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND", "Main content container."),
-  container("SECTION", "SECTION\n    H2 \"Services\"\nEND", "Content section container."),
-  container("FOOTER", "FOOTER\n    P \"Copyright 2026\"\nEND", "Page footer container."),
-  container("DIV", "DIV\n    P \"Grouped content\"\nEND", "Generic grouping container."),
+  container("MAIN", "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND", "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."),
+  container("SECTION", "SECTION\n    H2 \"Services\"\nEND", "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."),
+  container("FOOTER", "FOOTER\n    P \"Copyright 2026\"\nEND", "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."),
+  container("DIV", "DIV\n    P \"Grouped content\"\nEND", "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."),
+  {
+    name: "COLUMNS",
+    kind: "container",
+    props: [],
+    children: ["DIV", "SECTION"],
+    example: "COLUMNS\n    DIV\n        H3 \"One\"\n        P \"First column.\"\n    END\n    DIV\n        H3 \"Two\"\n        P \"Second column.\"\n    END\nEND",
+    description: "Side-by-side columns (spec 3.0). Holds 2–4 column children, each a DIV or SECTION with its own content; fewer, more, or non-container children warn KL3025 and still render. Columns are equal width with a 24px gap (GAP style prop changes it), side by side at 760px viewport and wider, stacked below. Reading/focus order is column order. Equal widths only in 3.0.",
+  },
+  {
+    name: "CAROUSEL",
+    kind: "container",
+    props: [],
+    children: ["SLIDE"],
+    example: "CAROUSEL\n    SLIDE\n        SOURCE \"/photos/one.jpg\"\n        ALT \"First pass\"\n        CAPTION \"Jobin — Passed in Leighton Buzzard\"\n    END\n    SLIDE\n        SOURCE \"/photos/two.jpg\"\n        ALT \"Second pass\"\n    END\nEND",
+    description: "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). Non-SLIDE children warn KL3025.",
+  },
   container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
   {
     name: "TABLE",
@@ -197,11 +232,24 @@ export const COMMANDS: CommandSpec[] = [
     props: [
       { name: "SOURCE", type: "string", required: true, description: "Image URL or path (http:, https: or relative)." },
       { name: "ALT", type: "string", required: false, description: "Alternative text for accessibility (KL3014 when missing)." },
-      { name: "WIDTH", type: "string", required: false, description: "Display width, e.g. \"600px\"." },
-      { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"auto\"." },
+      { name: "WIDTH", type: "string", required: false, description: "Display width, e.g. \"600px\". The image never exceeds its column width; aspect ratio is preserved unless HEIGHT is set." },
+      { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"340px\". With HEIGHT the image fills the box with cover cropping (uniform card/slider images); without it the natural aspect ratio is kept (spec 3.0). \"auto\" keeps the aspect ratio." },
+      { name: "RADIUS", type: "string", required: false, description: "Corner radius, e.g. \"12px\" (spec 3.0; px/em/rem/% — KL3026 otherwise). A TEXT line after the IMAGE is the caption pattern." },
+      { name: "POSITION", type: "string", required: false, values: [...IMAGE_POSITIONS], description: "Cover-crop anchor when HEIGHT is set: \"top\", \"center\" (default) or \"bottom\" (KL3010 otherwise)." },
     ],
-    example: 'IMAGE\n    SOURCE "/images/hero.jpg"\n    ALT "Hero image"\nEND',
-    description: "Image block. SOURCE is required (KL3002).",
+    example: 'IMAGE\n    SOURCE "/images/hero.jpg"\n    ALT "Hero image"\n    RADIUS "12px"\nEND',
+    description: "Image block. SOURCE is required (KL3002). Caption pattern: follow the IMAGE with a TEXT line.",
+  },
+  {
+    name: "SLIDE",
+    kind: "propBlock",
+    props: [
+      { name: "SOURCE", type: "string", required: true, description: "Slide image URL or path (http:, https: or relative)." },
+      { name: "ALT", type: "string", required: false, description: "Alternative text for accessibility (KL3014 when missing)." },
+      { name: "CAPTION", type: "string", required: false, description: "Caption under the slide image. Text before \" — \" renders bold as the slide title." },
+    ],
+    example: 'SLIDE\n    SOURCE "/photos/pass.jpg"\n    ALT "A learner who just passed"\n    CAPTION "Jobin — Passed in Leighton Buzzard"\nEND',
+    description: "One carousel slide (spec 3.0). Only meaningful inside CAROUSEL (KL3025 elsewhere, where it renders as an image with its caption).",
   },
   {
     name: "LINK",
@@ -210,9 +258,14 @@ export const COMMANDS: CommandSpec[] = [
       { name: "TEXT", type: "string", required: false, description: "Visible link text." },
       { name: "URL", type: "string", required: true, description: "Link target: http:, https:, mailto:, tel: or a relative URL (KL3003 otherwise)." },
       { name: "ACTIVE", type: "boolean", required: false, description: "TRUE marks the current page's link; inside SIDEBAR it renders highlighted. In HTML output it adds class=\"active\" and aria-current=\"page\"." },
+      { name: "BACKGROUND", type: "string", required: false, description: "Spec 3.0. With BACKGROUND the link renders as a pill button (call/WhatsApp CTAs) instead of underlined text." },
+      { name: "COLOR", type: "string", required: false, description: "Spec 3.0. Text colour for a pill link (default: the LINK style colour, or white on a BACKGROUND)." },
+      { name: "RADIUS", type: "string", required: false, description: "Spec 3.0. Pill corner radius, e.g. \"999px\" (default pill radius)." },
+      { name: "BORDER", type: "string", required: false, description: "Spec 3.0. Pill border, e.g. \"1px solid rgba(255,255,255,0.2)\" (ghost buttons)." },
+      { name: "WIDTH", type: "string", required: false, description: "Spec 3.0. \"full\" stretches a pill link to its column width; a size such as \"220px\" fixes its width." },
     ],
     example: 'LINK\n    TEXT "About"\n    URL "/about"\nEND',
-    description: "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter).",
+    description: "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter). BACKGROUND turns it into a pill CTA link (spec 3.0).",
   },
   {
     name: "BUTTON",
@@ -220,10 +273,13 @@ export const COMMANDS: CommandSpec[] = [
     props: [
       { name: "TEXT", type: "string", required: false, description: "Button label. The inline form BUTTON \"Label\" sets this without a block." },
       { name: "ACTION", type: "string", required: false, values: [...ACTIONS], description: "OPEN_CONTACT scrolls to the contact form; SUBMIT_FORM submits the enclosing form (KL3004 otherwise)." },
-      { name: "VARIANT", type: "string", required: false, values: [...BUTTON_VARIANTS], description: "primary (default, the BUTTON style colours) or dark (dark #282A35 background, white text) (KL3010 otherwise)." },
+      { name: "VARIANT", type: "string", required: false, values: [...BUTTON_VARIANTS], description: "primary (default, the BUTTON style colours), dark (dark #282A35 background, white text), outline (transparent with a coloured border and text) or pill (fully rounded) (KL3010 otherwise)." },
+      { name: "BACKGROUND", type: "string", required: false, description: "Spec 3.0. This button's background colour, overriding the BUTTON style (e.g. a red call button beside a green WhatsApp button)." },
+      { name: "COLOR", type: "string", required: false, description: "Spec 3.0. This button's text colour, overriding the BUTTON style." },
+      { name: "WIDTH", type: "string", required: false, description: "Spec 3.0. \"full\" stretches the button to its column width; a size such as \"220px\" fixes its width (KL3010 otherwise)." },
     ],
     example: 'BUTTON\n    TEXT "Get Started"\n    ACTION "OPEN_CONTACT"\nEND',
-    description: "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style.",
+    description: "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style; \"outline\" and \"pill\" are the spec-3.0 variants.",
   },
   {
     name: "INPUT",
@@ -293,6 +349,9 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3022", meaning: "Budget exceeded: the emitted output is larger than the page BUDGET (or the kelik.json default budget). The message reports actual bytes, budget bytes, overage and the largest contributors." },
   { code: "KL3023", meaning: "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)." },
   { code: "KL3024", meaning: "Invalid HEAD TARGET: the value must be \"html\" or \"canvas\" (spec 2.0; the CLI --target flag overrides TARGET, and with neither the target is \"html\")." },
+  { code: "KL3025", meaning: "Layout structure (spec 3.0): COLUMNS with fewer than 2 or more than 4 column children or a non-DIV/SECTION child; CAROUSEL with a non-SLIDE child or no slides; SLIDE outside CAROUSEL; STICKY outside HEADER (warning; the content still renders in a fallback form)." },
+  { code: "KL3026", meaning: "Invalid size value (spec 3.0): IMAGE RADIUS/WIDTH/HEIGHT, page-level STYLE WIDTH (a px value between 480px and 1600px), LETTERSPACING or MARGINTOP/MARGINBOTTOM is malformed or out of range (error, with a fix)." },
+  { code: "KL3027", meaning: "BACKGROUNDIMAGE without BGALT (spec 3.0): a hero background image needs an accessible description (warning)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
 ];
@@ -354,6 +413,9 @@ export interface GrammarJson {
   actions: string[];
   inputTypes: string[];
   buttonVariants: string[];
+  shadowPresets: string[];
+  textTransforms: string[];
+  imagePositions: string[];
   targets: string[];
   /** Target used when neither --target nor HEAD TARGET is given. */
   defaultTarget: string;
@@ -415,6 +477,9 @@ export function buildGrammarJson(registry?: PluginRegistryLike): GrammarJson {
     actions: [...ACTIONS],
     inputTypes: [...INPUT_TYPES],
     buttonVariants: [...BUTTON_VARIANTS],
+    shadowPresets: [...SHADOW_PRESETS],
+    textTransforms: [...TEXT_TRANSFORMS],
+    imagePositions: [...IMAGE_POSITIONS],
     targets: [...TARGETS],
     defaultTarget: DEFAULT_TARGET,
     errorCodes: ERROR_CODES.map((e) => ({ ...e })),

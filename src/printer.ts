@@ -42,6 +42,7 @@ const PROP_BLOCK_NAMES: Record<PropBlockKind, string> = {
   Button: "BUTTON",
   Input: "INPUT",
   Video: "VIDEO",
+  Slide: "SLIDE",
 };
 
 /** Escape a string for inclusion in a quoted Kelik string. */
@@ -93,6 +94,7 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
     }
     case "Container": {
       out.push(`${indent(level)}${node.tag}`);
+      printProps(node.props ?? [], level + 1, out);
       for (const child of node.children) printBodyNode(child, level + 1, out);
       out.push(`${indent(level)}END ${node.tag}`);
       return;

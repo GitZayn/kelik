@@ -296,13 +296,17 @@ describe("simulated edit round-trip", () => {
 });
 
 describe("non-edit output is unchanged (golden)", () => {
-  // Golden hashes captured from the spec-2.0 compiler (2.0.0) for
-  // these exact fixtures. The comparison normalises only the proof
-  // record's volatile fields (bytes/gzip/build, zeroed by
-  // normaliseDocument), its version fields (kelik/spec — a version
-  // bump necessarily changes them), and the proof-internal `pad`
-  // convergence field. Everything else — scene, runtime, mirror,
-  // CSS, shell — must hash identically to 2.0 output.
+  // Golden hashes captured from the spec-3.0 compiler (3.0.0) for
+  // these exact fixtures. They were recaptured at 3.0 because 3.0
+  // is a visual breaking change (§12): the HTML target gained the
+  // .wrap content column and the canvas runtime gained the 3.0
+  // layout engine (full-bleed bands, text styles). The comparison
+  // normalises only the proof record's volatile fields
+  // (bytes/gzip/build, zeroed by normaliseDocument), its version
+  // fields (kelik/spec — a version bump necessarily changes them),
+  // and the proof-internal `pad` convergence field. Everything
+  // else — scene, runtime, mirror, CSS, shell — must hash
+  // identically to 3.0 output.
   const HTML_FIXTURE = `// kelik: 2.0
 PAGE "Golden"
 HEAD
@@ -381,25 +385,36 @@ END PAGE
 
   function normalisedHash(doc: string): string {
     const swapped = doc
-      .replaceAll('"kelik":"2.3.0"', '"kelik":"2.0.0"')
-      .replaceAll('"spec":"2.3"', '"spec":"2.0"');
+      .replaceAll('"kelik":"3.0.0"', '"kelik":"2.0.0"')
+      .replaceAll('"spec":"3.0"', '"spec":"2.0"');
     const proof = extractProof(swapped).fromComment;
     if (!proof) throw new Error("no proof");
     delete proof.pad;
     return sha256(normaliseDocument(swapped, proof));
   }
 
-  it("html output matches the 2.0 golden hash", () => {
+  it("html output matches the 3.0 golden hash", () => {
     const result = compile(HTML_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "5433503366d346167b7efe161c88126a8435143a4b5ca827404f1ee151e71d14",
+      "8119f0fc1f4db4ba3eb46e1de9634e2645a5a7ae09e6566dcbd781fa49ef2ed3",
     );
   });
 
-  it("canvas output matches the 2.0 golden hash", () => {
+  it("canvas output matches the 3.0 golden hash", () => {
+    // Recaptured during the WH parity pass: the canvas runtime now resets
+    // cx.letterSpacing before measuring/drawing links, pills, buttons and
+    // nav (a letterspaced heading/tagline previously leaked its spacing
+    // into nav text), nav links no longer draw an underline (matching the
+    // HTML target's `nav a { text-decoration: none }`), a leading header
+    // IMAGE (logo) no longer pushes the heading below it (the heading now
+    // sits beside the logo and the band height still covers the image),
+    // form inputs take the page background/foreground colours (dark pages
+    // no longer get white fields), clip their text to the field box, and
+    // widen to 560px, and carousel slides crop from the centre instead
+    // of the top.
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "874f988e0c7255672615079d5b2d3bf009737597e00db3938d4c7ab84eee4646",
+      "1d02c0b5ca82a2ffa86e82b9999f7e7e6b078015cf2b207bd2fcfed6bed4bf9c",
     );
   });
 });

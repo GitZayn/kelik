@@ -19,6 +19,8 @@ const STYLE_PROPS: Record<string, string> = {
   RADIUS: "border-radius",
   PADDING: "padding",
   MARGIN: "margin",
+  MARGINTOP: "margin-top",
+  MARGINBOTTOM: "margin-bottom",
   WIDTH: "width",
   HEIGHT: "height",
   ALIGN: "text-align",
@@ -27,6 +29,14 @@ const STYLE_PROPS: Record<string, string> = {
   DISPLAY: "display",
   GAP: "gap",
   LINEHEIGHT: "line-height",
+  LETTERSPACING: "letter-spacing",
+  TRANSFORM: "text-transform",
+};
+
+/** SHADOW preset -> box-shadow value (spec 3.0). */
+const SHADOW_CSS: Record<string, string> = {
+  card: "0 12px 34px rgba(0,0,0,0.35)",
+  soft: "0 6px 18px rgba(0,0,0,0.18)",
 };
 
 /** Kelik element keyword -> CSS selector. */
@@ -48,6 +58,8 @@ const SELECTORS: Record<string, string> = {
   TABLE: "table",
   SIDEBAR: "aside",
   ROW: "tr",
+  COLUMNS: ".cols",
+  CAROUSEL: ".car",
   CELL: "td",
   CODE: "pre",
   VIDEO: "video",
@@ -86,13 +98,29 @@ function addDecl(decls: Decls, prop: string, value: string): void {
   decls.set(prop, value);
 }
 
-function applyProps(decls: Decls, props: Prop[]): void {
+function applyProps(decls: Decls, props: Prop[], opts: { global?: boolean; selector?: string } = {}): void {
   for (const prop of props) {
-    const cssProp = STYLE_PROPS[prop.name.toUpperCase()];
-    if (!cssProp) continue;
+    const name = prop.name.toUpperCase();
     if (typeof prop.value !== "string") continue;
     const value = minifyValue(prop.value);
     if (!value || !isSafeValue(value)) continue;
+    // Page-level WIDTH is the content column, not a body width (3.0).
+    if (opts.global && name === "WIDTH") continue;
+    if (name === "SHADOW") {
+      const shadow = SHADOW_CSS[value.toLowerCase()];
+      if (shadow) addDecl(decls, "box-shadow", shadow);
+      continue;
+    }
+    if (name === "STICKY") {
+      if (opts.selector === "HEADER" && value.toLowerCase() === "true") {
+        addDecl(decls, "position", "sticky");
+        addDecl(decls, "top", "0");
+        addDecl(decls, "z-index", "50");
+      }
+      continue;
+    }
+    const cssProp = STYLE_PROPS[name];
+    if (!cssProp) continue;
     addDecl(decls, cssProp, value);
   }
 }
@@ -126,22 +154,60 @@ export function generateCss(ast: ProgramNode): string {
   // Which elements does this page actually use?
   const used = new Set<string>();
   let darkButton = false;
+  let outlineButton = false;
+  let pillButton = false;
+  let pillLink = false;
+  let headerBand = ruleValue("HEADER", "BACKGROUND") !== undefined;
+  let headerSticky = (ruleValue("HEADER", "STICKY") ?? "").trim().toLowerCase() === "true";
+  let bgImage = false;
+  let bandSection = false;
   walkBody(bodyChildren, (node) => {
-    if (node.kind === "Container") used.add(node.tag);
-    else if (node.kind === "Form") used.add("FORM");
+    if (node.kind === "Container") {
+      used.add(node.tag);
+      const props = node.props ?? [];
+      const has = (name: string): boolean =>
+        props.some((p) => p.name.toUpperCase() === name);
+      if (node.tag === "HEADER" && has("BACKGROUND")) headerBand = true;
+      if (
+        node.tag === "HEADER" &&
+        props.some(
+          (p) =>
+            p.name.toUpperCase() === "STICKY" &&
+            typeof p.value === "string" &&
+            p.value.trim().toLowerCase() === "true",
+        )
+      ) {
+        headerSticky = true;
+      }
+      if (has("BACKGROUNDIMAGE")) bgImage = true;
+      if (node.tag === "SECTION" && has("BACKGROUND")) bandSection = true;
+    } else if (node.kind === "Form") used.add("FORM");
     else if (node.kind === "Leaf") used.add(node.tag);
-    else used.add(node.kind.toUpperCase()); // Image/Link/Button/Input/Video
+    else used.add(node.kind.toUpperCase()); // Image/Link/Button/Input/Video/Slide
     if (node.kind === "Button") {
       const variant = node.props.find((p) => p.name.toUpperCase() === "VARIANT");
-      if (
-        variant &&
-        typeof variant.value === "string" &&
-        variant.value.trim().toLowerCase() === "dark"
-      ) {
-        darkButton = true;
+      if (variant && typeof variant.value === "string") {
+        const v = variant.value.trim().toLowerCase();
+        if (v === "dark") darkButton = true;
+        if (v === "outline") outlineButton = true;
+        if (v === "pill") pillButton = true;
       }
     }
+    if (node.kind === "Link") {
+      if (node.props.some((p) => p.name.toUpperCase() === "BACKGROUND")) pillLink = true;
+    }
   });
+  for (const rule of page?.style?.rules ?? []) {
+    if (rule.props.some((p) => p.name.toUpperCase() === "BACKGROUNDIMAGE")) bgImage = true;
+  }
+  if (ruleValue("SECTION", "BACKGROUND")) bandSection = true;
+
+  // Content column width (spec 3.0): page-level STYLE WIDTH, 860 default.
+  const globalWidth = page?.style?.props.find((p) => p.name.toUpperCase() === "WIDTH");
+  const cwParsed =
+    globalWidth && typeof globalWidth.value === "string" ? parseFloat(globalWidth.value) : NaN;
+  const contentWidth =
+    Number.isFinite(cwParsed) && cwParsed >= 480 && cwParsed <= 1600 ? Math.round(cwParsed) : 860;
 
   // Selector -> declarations, in emission order.
   const rules = new Map<string, Decls>();
@@ -164,11 +230,107 @@ export function generateCss(ast: ProgramNode): string {
   addDecl(bodyDecls, "font-family", FONT_STACK);
   addDecl(bodyDecls, "line-height", "1.6");
 
-  if (used.has("HEADER") || used.has("MAIN") || used.has("FOOTER")) {
-    const layout = rule("header,main,footer");
-    addDecl(layout, "max-width", "1100px");
-    addDecl(layout, "margin", "0 auto");
-    addDecl(layout, "padding", "20px");
+  // Content column (spec 3.0): bands span the viewport; their
+  // content (and loose page content) sits in a centred .wrap.
+  if (bodyChildren.length > 0) {
+    const wrap = rule(".wrap");
+    addDecl(wrap, "max-width", `${contentWidth}px`);
+    addDecl(wrap, "margin", "0 auto");
+    addDecl(wrap, "padding", "0 20px");
+  }
+  if (used.has("COLUMNS")) {
+    const cols = rule(".cols");
+    addDecl(cols, "display", "grid");
+    rawRules.push(`@media(max-width:759px){.cols{grid-template-columns:1fr!important}}`);
+  }
+  if (used.has("CAROUSEL")) {
+    const carTrack = rule(".car-track");
+    addDecl(carTrack, "display", "flex");
+    addDecl(carTrack, "gap", "18px");
+    addDecl(carTrack, "overflow-x", "auto");
+    addDecl(carTrack, "scroll-snap-type", "x mandatory");
+    addDecl(carTrack, "scrollbar-width", "none");
+    addDecl(carTrack, "padding-bottom", "14px");
+    const carFigure = rule(".car figure");
+    addDecl(carFigure, "flex", "0 0 calc((100% - (var(--pv,1) - 1)*18px)/var(--pv,1))");
+    addDecl(carFigure, "scroll-snap-align", "start");
+    addDecl(carFigure, "margin", "0");
+    addDecl(carFigure, "min-width", "0");
+    const carImg = rule(".car figure img");
+    addDecl(carImg, "border-radius", "14px");
+    const carCap = rule(".car figcaption");
+    addDecl(carCap, "padding", "12px 4px 0");
+    const carCtl = rule(".car-ctl");
+    addDecl(carCtl, "display", "flex");
+    addDecl(carCtl, "align-items", "center");
+    addDecl(carCtl, "gap", "14px");
+    addDecl(carCtl, "margin-top", "6px");
+    const carBtn = rule(".car-prev,.car-next");
+    addDecl(carBtn, "width", "48px");
+    addDecl(carBtn, "height", "48px");
+    addDecl(carBtn, "border-radius", "50%");
+    addDecl(carBtn, "border", "1px solid #999");
+    addDecl(carBtn, "background", "transparent");
+    addDecl(carBtn, "color", "inherit");
+    addDecl(carBtn, "font-size", "22px");
+    addDecl(carBtn, "cursor", "pointer");
+    const carDots = rule(".car-dots");
+    addDecl(carDots, "display", "flex");
+    addDecl(carDots, "gap", "8px");
+    addDecl(carDots, "flex", "1");
+    addDecl(carDots, "justify-content", "center");
+    const carDot = rule(".car-dot");
+    addDecl(carDot, "width", "12px");
+    addDecl(carDot, "height", "12px");
+    addDecl(carDot, "border-radius", "50%");
+    addDecl(carDot, "border", "0");
+    addDecl(carDot, "padding", "0");
+    addDecl(carDot, "background", "#999");
+    addDecl(carDot, "cursor", "pointer");
+    const carDotActive = rule(".car-dot.active");
+    addDecl(carDotActive, "background", btnBg);
+    rawRules.push(`@media(max-width:759px){.car figure{flex-basis:100%}}`);
+  }
+  if (pillLink) {
+    const pill = rule("a.pill");
+    addDecl(pill, "display", "inline-flex");
+    addDecl(pill, "align-items", "center");
+    addDecl(pill, "justify-content", "center");
+    addDecl(pill, "padding", "12px 22px");
+    addDecl(pill, "border-radius", "999px");
+    addDecl(pill, "text-decoration", "none");
+    addDecl(pill, "font-weight", "700");
+    addDecl(pill, "min-height", "48px");
+    addDecl(pill, "text-align", "center");
+  }
+  if (bgImage) {
+    const bgsec = rule(".k-bgsec");
+    addDecl(bgsec, "position", "relative");
+    addDecl(bgsec, "overflow", "hidden");
+    const kbg = rule(".k-bg");
+    addDecl(kbg, "position", "absolute");
+    addDecl(kbg, "inset", "0");
+    addDecl(kbg, "width", "100%");
+    addDecl(kbg, "height", "100%");
+    addDecl(kbg, "object-fit", "cover");
+    const kov = rule(".k-ov");
+    addDecl(kov, "position", "absolute");
+    addDecl(kov, "inset", "0");
+    const bgWrap = rule(".k-bgsec>.wrap");
+    addDecl(bgWrap, "position", "relative");
+  }
+  // Responsive heading scale (spec 3.0): large display headings
+  // shrink on narrow screens, matching the canvas target.
+  {
+    const scaled: string[] = [];
+    for (const [sel, tag] of [["h1", "H1"], ["h2", "H2"]] as const) {
+      const size = ruleValue(tag, "SIZE");
+      const px = size ? parseFloat(size) : NaN;
+      if (Number.isFinite(px) && px > 40) {
+        scaled.push(`${sel}{font-size:${Math.max(20, Math.round(px * 0.55))}px}`);
+      }
+    }
+    if (scaled.length > 0) rawRules.push(`@media(max-width:759px){${scaled.join("")}}`);
   }
   if (used.has("NAV") || used.has("LINK")) {
     const nav = rule("nav a");
@@ -185,6 +347,16 @@ export function generateCss(ast: ProgramNode): string {
       const dark = rule("button.dark");
       addDecl(dark, "background", "#282A35");
       addDecl(dark, "color", "#fff");
+    }
+    if (outlineButton) {
+      const outline = rule("button.outline");
+      addDecl(outline, "background", "transparent");
+      addDecl(outline, "border", `2px solid ${btnBg}`);
+      addDecl(outline, "color", btnBg);
+    }
+    if (pillButton) {
+      const pill = rule("button.pill");
+      addDecl(pill, "border-radius", "999px");
     }
   }
   if (used.has("SIDEBAR")) {
@@ -245,6 +417,16 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(section, "border-radius", ruleValue("SECTION", "RADIUS") ?? "6px");
     addDecl(section, "margin", "16px 0");
   }
+  if (bandSection) {
+    // Full-bleed band sections (spec 3.0): square corners, no
+    // outer margin; vertical padding comes from the section rule
+    // or the instance style.
+    const band = rule("section.band");
+    addDecl(band, "border-radius", "0");
+    addDecl(band, "margin", "0");
+    addDecl(band, "padding-left", "0");
+    addDecl(band, "padding-right", "0");
+  }
   if (used.has("IMAGE")) {
     const img = rule("img");
     addDecl(img, "max-width", "100%");
@@ -283,17 +465,20 @@ export function generateCss(ast: ProgramNode): string {
   // the selector), otherwise they open a new rule.
   const style = page?.style;
   if (style) {
-    applyProps(bodyDecls, style.props);
-    // A HEADER with a BACKGROUND is a full-width band: drop the
-    // centred-column constraint from the layout rule for <header>.
-    if (ruleValue("HEADER", "BACKGROUND")) {
-      const header = rule("header");
-      addDecl(header, "max-width", "none");
-      addDecl(header, "margin", "0");
-      addDecl(header, "display", "flex");
-      addDecl(header, "align-items", "center");
-      addDecl(header, "flex-wrap", "wrap");
-      addDecl(header, "gap", "8px 26px");
+    applyProps(bodyDecls, style.props, { global: true });
+  }
+  {
+    // A HEADER with a BACKGROUND is a full-bleed band (spec 3.0):
+    // the header spans the viewport and its .wrap lays the brand
+    // and nav out on one row.
+    if (headerBand) {
+      const headerWrap = rule("header .wrap");
+      addDecl(headerWrap, "display", "flex");
+      addDecl(headerWrap, "align-items", "center");
+      addDecl(headerWrap, "flex-wrap", "wrap");
+      addDecl(headerWrap, "gap", "8px 26px");
+      addDecl(headerWrap, "padding-top", "10px");
+      addDecl(headerWrap, "padding-bottom", "10px");
       const headerH1 = rule("header h1");
       addDecl(headerH1, "font-size", "28px");
       addDecl(headerH1, "margin", "0");
@@ -302,11 +487,21 @@ export function generateCss(ast: ProgramNode): string {
       const headerA = rule("header a");
       addDecl(headerA, "color", "inherit");
       addDecl(headerA, "text-decoration", "none");
+      const headerActive = rule("header nav a.active");
+      addDecl(headerActive, "background", "rgba(43,127,255,0.18)");
+      addDecl(headerActive, "border-radius", "10px");
+      addDecl(headerActive, "padding", "10px 12px");
     }
-    for (const styleRule of style.rules) {
+    if (headerSticky) {
+      const header = rule("header");
+      addDecl(header, "position", "sticky");
+      addDecl(header, "top", "0");
+      addDecl(header, "z-index", "50");
+    }
+    for (const styleRule of style?.rules ?? []) {
       const selector = selectorFor(styleRule.selector);
       if (!selector) continue;
-      applyProps(rule(selector), styleRule.props);
+      applyProps(rule(selector), styleRule.props, { selector: styleRule.selector.toUpperCase() });
     }
   }
 

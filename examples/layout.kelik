@@ -1,0 +1,207 @@
+// kelik: 3.0
+// Layout parity demo (spec 3.0): full-bleed bands, COLUMNS,
+// CAROUSEL, sticky header, hero background image, image radius
+// and cover heights, pill CTA links, and a 1100px content column.
+// Image paths are placeholders — drop real photos beside the
+// compiled page (layout-hero.jpg, layout-pass-1.jpg, …).
+PAGE "Layout Demo"
+HEAD
+    TITLE "Layout Demo — Kelik 3.0"
+    DESCRIPTION "Full-bleed bands, columns, a carousel and a sticky header, built with Kelik 3.0 layout constructs."
+    TARGET "canvas"
+END HEAD
+STYLE
+    BACKGROUND "#0b1e3a"
+    COLOR "#ffffff"
+    SIZE "17px"
+    WIDTH "1100px"
+    BUTTON
+        BACKGROUND "#0b57d0"
+        COLOR "#ffffff"
+        RADIUS "999px"
+    END
+    LINK
+        COLOR "#9fc2ff"
+    END
+    HEADER
+        BACKGROUND "#010a1e"
+        COLOR "#ffffff"
+        STICKY "true"
+    END
+    H1
+        SIZE "56px"
+        WEIGHT "900"
+        LINEHEIGHT "1.05"
+        TRANSFORM "uppercase"
+        MARGINTOP "0px"
+        MARGINBOTTOM "10px"
+    END
+    H2
+        SIZE "36px"
+        WEIGHT "900"
+        TRANSFORM "uppercase"
+    END
+    P
+        COLOR "#b9c8e8"
+    END
+END STYLE
+BODY
+    HEADER
+        H1 "Layout Demo"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "/"
+                ACTIVE TRUE
+            END
+            LINK
+                TEXT "Features"
+                URL "#features"
+            END
+            LINK
+                TEXT "Passes"
+                URL "#passes"
+            END
+        END
+        LINK
+            TEXT "Call us"
+            URL "tel:+440000000000"
+            BACKGROUND "#d90416"
+        END
+    END
+    SECTION
+        BACKGROUNDIMAGE "layout-hero.jpg"
+        OVERLAY "rgba(1,10,30,0.62)"
+        BGALT "A learner car on a test route at dusk"
+        PADDING "72px 0px"
+        TEXT "Full-bleed hero · Kelik 3.0"
+        H1 "Bands that bleed"
+        P "This hero is a SECTION with a background image and overlay. The band spans the whole viewport; the words stay inside the 1100px content column."
+        COLUMNS
+            GAP "12px"
+            DIV
+                LINK
+                    TEXT "Get started"
+                    URL "#features"
+                    BACKGROUND "#d90416"
+                    WIDTH "full"
+                END
+            END
+            DIV
+                LINK
+                    TEXT "See the passes"
+                    URL "#passes"
+                    BACKGROUND "#1faa55"
+                    WIDTH "full"
+                END
+            END
+        END
+    END
+    SECTION
+        PADDING "64px 0px"
+        H2 "Three columns"
+        P "COLUMNS lays DIV cards side by side on wide screens and stacks them on phones. Reading order stays column order."
+        COLUMNS
+            DIV
+                BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+                BORDER "1px solid rgba(255,255,255,0.14)"
+                RADIUS "18px"
+                PADDING "26px"
+                SHADOW "soft"
+                H3 "Full-bleed bands"
+                P "HEADER and SECTION backgrounds run edge to edge, like real sites. Nest a section in a DIV when you want the old inset box."
+            END
+            DIV
+                BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+                BORDER "1px solid rgba(255,255,255,0.14)"
+                RADIUS "18px"
+                PADDING "26px"
+                SHADOW "soft"
+                H3 "Cards and shadows"
+                P "Instance props style one DIV at a time: background, border, radius, padding and a shadow preset. No classes, no CSS files."
+            END
+            DIV
+                BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+                BORDER "1px solid rgba(255,255,255,0.14)"
+                RADIUS "18px"
+                PADDING "26px"
+                SHADOW "soft"
+                H3 "Rounded images"
+                P "IMAGE RADIUS rounds the corners and HEIGHT cover-crops to a uniform box, so card photos line up."
+            END
+        END
+    END
+    SECTION
+        BACKGROUND "#010a1e"
+        PADDING "64px 0px"
+        H2 "Recent passes"
+        P "A CAROUSEL of SLIDE blocks: arrows, dots, five-second auto-advance that pauses on hover or focus."
+        CAROUSEL
+            HEIGHT "320px"
+            VISIBLE "3"
+            BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+            BORDER "1px solid rgba(255,255,255,0.14)"
+            RADIUS "20px"
+            SHADOW "card"
+            SLIDE
+                SOURCE "layout-pass-1.jpg"
+                ALT "Jobin holding his pass certificate"
+                CAPTION "Jobin — Passed in Leighton Buzzard · Only 2 minors"
+            END
+            SLIDE
+                SOURCE "layout-pass-2.jpg"
+                ALT "Alfie celebrating a first-time pass"
+                CAPTION "Alfie — First-time pass in Luton"
+            END
+            SLIDE
+                SOURCE "layout-pass-3.jpg"
+                ALT "Fabrizio celebrating a perfect pass"
+                CAPTION "Fabrizio — Perfect pass · 0 minors"
+            END
+            SLIDE
+                SOURCE "layout-pass-4.jpg"
+                ALT "Libby celebrating her pass"
+                CAPTION "Libby — Passed with only 2 minors"
+            END
+        END
+        IMAGE
+            SOURCE "layout-hero.jpg"
+            ALT "The demo learner car"
+            HEIGHT "300px"
+            RADIUS "24px"
+            POSITION "top"
+        END
+        TEXT "Caption pattern: an IMAGE followed by a TEXT line."
+    END
+    FOOTER
+        BACKGROUND "#040c20"
+        PADDING "40px 0px"
+        COLUMNS
+            DIV
+                H3 "Layout Demo"
+                P "Built with Kelik 3.0 layout constructs: bands, columns, carousel, sticky header."
+            END
+            DIV
+                H3 "Explore"
+                LINK
+                    TEXT "Features"
+                    URL "#features"
+                END
+                LINK
+                    TEXT "Passes"
+                    URL "#passes"
+                END
+            END
+            DIV
+                H3 "Contact"
+                P "Call us to book a lesson."
+                BUTTON
+                    TEXT "Book now"
+                    VARIANT "pill"
+                    WIDTH "full"
+                END
+            END
+        END
+    END
+END BODY
+END PAGE

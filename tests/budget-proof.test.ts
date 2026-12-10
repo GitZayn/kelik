@@ -197,8 +197,8 @@ describe("proof record contents", () => {
       expect(fromComment).not.toBeNull();
       expect(fromMeta).toEqual(fromComment);
       const proof = fromComment!;
-      expect(proof.kelik).toBe("2.3.0");
-      expect(proof.spec).toBe("2.3");
+      expect(proof.kelik).toBe("3.0.0");
+      expect(proof.spec).toBe("3.0");
       expect(proof.target).toBe(target);
       expect(proof.bytes).toBe(Buffer.byteLength(doc, "utf8"));
       expect(proof.gzip).toBe(gzipSync(doc).length);
@@ -326,7 +326,7 @@ describe("verify", () => {
 
   it("fails after proof tampering in both copies (version field)", () => {
     const result = compile(PLAIN, { target: "html" });
-    const tampered = result.html!.replaceAll('"kelik":"2.3.0"', '"kelik":"1.2.0"');
+    const tampered = result.html!.replaceAll('"kelik":"3.0.0"', '"kelik":"1.2.0"');
     const report = verifyDocument(tampered);
     expect(report.ok).toBe(false);
     expect(report.claims.find((c) => c.name === "build-hash")?.ok).toBe(false);

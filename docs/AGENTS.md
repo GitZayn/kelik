@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 2.3`. Keywords are
+   them). Start the file with `// kelik: 3.0`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -127,7 +127,7 @@ result = compile(source);
 | `kelik bench [files...] --json` | Per-file compile stats as JSON (incl. budget compliance) |
 | `kelik verify <file.html> --json` | `{ ok, target, bytes, claims, proof }` — every proof claim recomputed from the file |
 | `kelik explain <file> --json` | `{ file, title, description, target, targetSource, sizes, budget, outline, blocks, stats, forms, links, images, style, checks, suggestions, diagnostics, lang }` — measured walkthrough (SPEC §13.2); suggestions carry fix snippets; works on broken files |
-| `kelik migrate <file>` | Reports the spec version the file targets; 1.x files are compatible under 2.0 and get the default-target note (add `TARGET "canvas"` to keep canvas output); unsupported majors exit 1 |
+| `kelik migrate <file>` | Reports the spec version the file targets; 1.x/2.x files are compatible under 3.0 and get the applicable notes (1.x: default-target change — add `TARGET "canvas"` to keep canvas output; 1.x/2.x: 3.0 full-bleed bands + 860px column — nest a band in a `DIV` or set `STYLE WIDTH`); unsupported majors exit 1 |
 | `kelik voice --transcript <file\|-> --json` | Spoken-style command transcript → Kelik source: `{ ok, partial, output, title, commands, source, diagnostics, skipped, check }` (SPEC §13.3, docs/VOICE.md). Deterministic parser, no LLM; `KV####` diagnostics point at transcript lines, `skipped[]` names each ununderstood line with a suggestion |
 
 A diagnostic in JSON:
@@ -164,7 +164,7 @@ table (with meanings) is `errorCodes` in `grammar.json` and SPEC §8.
 | --- | --- | --- |
 | KL1001–1003 | lexer | unterminated string, unexpected character, bad escape |
 | KL2001–2007 | parser | expected token, unclosed block, unexpected END, missing string, END name mismatch, content outside PAGE, duplicate PAGE |
-| KL3001–3024 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024) |
+| KL3001–3027 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024), misplaced layout structure (KL3025), invalid layout size (KL3026), hero background without BGALT (KL3027) |
 | KL4001–4002 | project | unreadable/invalid `kelik.json`, invalid project field |
 
 ## Applying fixes
@@ -194,6 +194,7 @@ Fixes the compiler currently generates:
 | KL3008 invalid INPUT TYPE | Replace with the closest valid type when within edit distance 3 |
 | KL3021 invalid BUDGET | Replace with `BUDGET "20KB"` |
 | KL3024 invalid TARGET | Replace with the closest of `"html"`/`"canvas"` (default `"html"`) |
+| KL3026 invalid layout size | Replace with a valid size (page `WIDTH` fixes to `"1100px"`; image `RADIUS`/`WIDTH`/`HEIGHT` to a px size; `POSITION`/`SHADOW`/`TRANSFORM`/`OVERLAY`/`VISIBLE` to the closest allowed value) |
 
 After applying a fix, always recompile: positions in later
 diagnostics refer to the pre-fix source.
@@ -210,7 +211,7 @@ shapes:
 
 - `BUTTON "Label"` vs the block form with a `TEXT "Label"` prop
   (canonical form folds TEXT into `text`);
-- the `// kelik: 1.1` header the printer always emits
+- the `// kelik: 3.0` header the printer always emits
   (`declaredVersion` normalizes to the spec version).
 
 So the safe editing pattern is: parse → mutate the AST → `print()` →
@@ -245,7 +246,8 @@ plugins from sources you trust.
 
 - **`html` (default since 2.0).** Lightweight semantic HTML/CSS:
   only-needed CSS rules, system fonts, lazy images, and JavaScript
-  only when a button carries an action. Full DOM, zero hidden-text
+  only when a button carries an action or the page has a carousel.
+  Full DOM, zero hidden-text
   risk — the recommended target for SEO-critical pages.
 - **`canvas` (opt-in: `HEAD TARGET "canvas"` or `--target canvas`).**
   A minimal HTML shell hosting a `<canvas>`; all layout and text are
@@ -262,8 +264,11 @@ plugins from sources you trust.
 Target selection order: `--target` flag / `kelik.json` `"target"` >
 `HEAD TARGET` > `html`. An invalid `TARGET` is KL3024 with a fix.
 1.x files without `TARGET` still compile — to html now; add
-`TARGET "canvas"` to keep their 1.x rendering (`kelik migrate`
-reports this).
+`TARGET "canvas"` to keep their 1.x target. 2.x files still
+compile, but background bands now bleed edge-to-edge and the
+content column defaults to 860px (3.0): nest a band in a `DIV` for
+the old inset look, or set `STYLE WIDTH` (`kelik migrate` reports
+this; compiling an older-major file warns KL3016).
 
 Compiling the same source with the same options produces
 byte-identical output — no timestamps, no randomness, no
@@ -300,12 +305,13 @@ a box's editor on load.
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"2.3"`) and `ast.declaredVersion` (what
+the compiler implements, `"3.0"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
-of the same major are compatible — minors are additive; a 1.x file
-under 2.0 gets the default-target note in its warning).
-`kelik migrate <file>` reports the declared version and, for 1.x
-files, the 2.0 default-target change.
+of the same major are compatible — minors are additive; a 2.x file
+under 3.0 gets the full-bleed/860px-column note in its warning, a
+1.x file also the default-target note).
+`kelik migrate <file>` reports the declared version and the
+applicable migration notes.
 
 ## Working on the compiler
 
@@ -327,11 +333,11 @@ files, the 2.0 default-target change.
 
 ## Language card
 
-Kelik 2.3 — line-oriented; one command per line; blocks close with
+Kelik 3.0 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 2.3`. Exactly one `PAGE` per file.
+with `// kelik: 3.0`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -340,24 +346,44 @@ TARGET `"html"`|`"canvas"` — default html, EDIT boolean) · `STYLE`
 rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
 raw lines, never executed).
 
-**Style props** (STYLE and rules, all optional strings): BACKGROUND,
-COLOR, FONT, SIZE, RADIUS, PADDING, MARGIN, WIDTH, HEIGHT, ALIGN,
-WEIGHT, BORDER, DISPLAY, GAP, LINEHEIGHT.
+**Style props** (STYLE, rules, and container instance props — all
+optional strings): BACKGROUND (colour or `linear-gradient(...)`),
+COLOR, FONT, SIZE, RADIUS, PADDING, MARGIN, MARGINTOP, MARGINBOTTOM,
+WIDTH, HEIGHT, ALIGN, WEIGHT, BORDER, DISPLAY, GAP, LINEHEIGHT,
+LETTERSPACING, TRANSFORM, SHADOW (`"none"`|`"card"`|`"soft"`),
+STICKY (HEADER only), BACKGROUNDIMAGE, OVERLAY, BGALT, VISIBLE
+(carousel). Page-level `WIDTH` sets the content column (px,
+480–1600, default 860; else KL3026). Containers accept leading
+instance props before their first child, overriding the element
+rule for that instance.
 
 **Leaves** (take one quoted string): `H1`, `H2`, `H3`, `P`, `TEXT`,
 `ITEM` (ITEM only renders inside LIST), `CODE` (monospace code box;
 `\n` separates lines), `CELL` (table cell, inside `ROW`).
 
 **Containers** (children until END): `HEADER`, `NAV`, `MAIN`,
-`SECTION`, `FOOTER`, `DIV`, `LIST`, `TABLE`, `SIDEBAR`, `ROW`. `FORM`
-is a container with an optional quoted title: `FORM "Contact"`.
+`SECTION`, `FOOTER`, `DIV`, `LIST`, `TABLE`, `SIDEBAR`, `ROW`,
+`COLUMNS`, `CAROUSEL`. `FORM` is a container with an optional
+quoted title: `FORM "Contact"`.
+
+**Layout (3.0):** a page-flow `HEADER`/`SECTION`/`FOOTER` with a
+`BACKGROUND`/`BACKGROUNDIMAGE` bleeds edge-to-edge, content in the
+`WIDTH` column (nest in a `DIV` for an inset box); `MAIN` is
+transparent for band flow. `COLUMNS` = 2–4 `DIV`/`SECTION` children,
+equal widths + `GAP` at ≥760px, stacked below (else KL3025).
+`CAROUSEL` = `SLIDE` blocks; arrows/dots + 5s auto-advance pausing
+on hover/focus; `HEIGHT` = uniform cover height, `VISIBLE "1"`–`"4"`
+slides per view. `HEADER` + `STICKY "true"` pins on scroll.
+`BACKGROUNDIMAGE` + `OVERLAY` + `BGALT` (missing BGALT = KL3027)
+makes a photo hero. Headings over 40px scale down below 760px.
 
 **Tutorial layout (1.1):** `SIDEBAR` (direct child of `BODY`, before
 `MAIN`) holds `H3` group headings + `LINK` chapter items and becomes
 a left column ≥760px wide, a link row below that. `TABLE` holds
 `ROW`s of `CELL`s; the first `ROW` is the header. A `HEADER` with a
-style `BACKGROUND` is a full-width band (logo + right-aligned nav);
-a `SECTION` with a `BACKGROUND` is a note/example box. Misplaced
+style `BACKGROUND` is a full-bleed band (logo + right-aligned nav);
+a `SECTION` with a `BACKGROUND` is a full-bleed band too (nest it
+in a `DIV` for a note/example box). Misplaced
 `CELL`/`ROW`/`SIDEBAR` content warns KL3020 and still renders.
 
 **Prop blocks** (`KEY "value"` lines until END; `KEY TRUE` for
@@ -365,11 +391,12 @@ booleans):
 
 | Command | Props (required in bold) |
 | --- | --- |
-| `IMAGE` | **SOURCE**, ALT, WIDTH, HEIGHT |
-| `LINK` | TEXT, **URL**, ACTIVE (boolean: current-page highlight) |
-| `BUTTON` | TEXT, ACTION, VARIANT (`"primary"`|`"dark"`) — or inline `BUTTON "Label"` |
+| `IMAGE` | **SOURCE**, **ALT**, WIDTH, HEIGHT (non-`auto` = cover), RADIUS, POSITION (`"top"`|`"center"`|`"bottom"`) — caption = IMAGE then TEXT |
+| `LINK` | TEXT, **URL**, ACTIVE (boolean), BACKGROUND/COLOR/RADIUS/BORDER/WIDTH (pill CTA; `WIDTH "full"` stretches) |
+| `BUTTON` | TEXT, ACTION, VARIANT (`"primary"`|`"dark"`|`"outline"`|`"pill"`), BACKGROUND, COLOR, WIDTH — or inline `BUTTON "Label"` |
 | `INPUT` | **TYPE**, **NAME**, PLACEHOLDER, REQUIRED (boolean) |
 | `VIDEO` | **SOURCE**, WIDTH, HEIGHT |
+| `SLIDE` | **SOURCE**, **ALT**, CAPTION (`"Name — rest"` splits title/rest) — inside CAROUSEL only |
 
 **Values:** ACTION ∈ {OPEN_CONTACT, SUBMIT_FORM} · INPUT TYPE ∈
 {TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE} · URLs: http:, https:,
@@ -400,7 +427,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 2.3
+// kelik: 3.0
 PAGE "Home"
 HEAD
     TITLE "Home"
@@ -420,6 +447,10 @@ plain-English walkthrough (summary, structure, outline, forms/links,
 contrast, checks, ≤5 suggestions with fix snippets; works on broken
 files). `--lang en|ur` on check/compile/explain localises diagnostics
 (en complete; ur stub, English fallback marked `fallback` in JSON).
+
+**Layout example (3.0):** `examples/layout.kelik` exercises bands,
+columns, carousel, sticky header, hero image and `WIDTH "1100px"`;
+screenshots in `docs/screenshots/layout-*.png`.
 
 **Voice (2.3):** `kelik voice --transcript <file|->` turns
 spoken-style commands into Kelik source deterministically (no AI);

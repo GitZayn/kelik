@@ -1,4 +1,4 @@
-// kelik: 2.0
+// kelik: 3.0
 // This page uses the default "html" target. Add TARGET "canvas" to
 // HEAD (or compile with --target canvas) to render the same page on
 // the canvas target instead — the 20KB budget then covers the canvas

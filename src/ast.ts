@@ -69,16 +69,24 @@ export type ContainerTag =
   | "LIST"
   | "TABLE"
   | "SIDEBAR"
-  | "ROW";
+  | "ROW"
+  | "COLUMNS"
+  | "CAROUSEL";
 
 export interface ContainerNode {
   kind: "Container";
   tag: ContainerTag;
+  /**
+   * Instance style props (spec 3.0): leading STYLE prop lines inside
+   * the container (`BACKGROUND "#fff"` before the first child) that
+   * style this one instance, overriding the element's STYLE rule.
+   */
+  props: Prop[];
   children: BodyNode[];
   span: SourceSpan;
 }
 
-export type PropBlockKind = "Image" | "Link" | "Button" | "Input" | "Video";
+export type PropBlockKind = "Image" | "Link" | "Button" | "Input" | "Video" | "Slide";
 
 export interface PropBlockNode {
   kind: PropBlockKind;

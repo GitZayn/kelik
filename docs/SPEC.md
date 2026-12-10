@@ -1,7 +1,17 @@
 # Kelik Language Specification
 
-**Version:** 2.3
-**Status:** Stable for the v2.3 compiler. 2.3 is an additive minor
+**Version:** 3.0
+**Status:** Stable for the v3.0 compiler. 3.0 is a breaking
+layout-parity release (§12): `HEADER`/`SECTION`/`FOOTER` bands with a
+`BACKGROUND` or `BACKGROUNDIMAGE` now bleed edge-to-edge with their
+content in a centred column (default 860px, set by page-level
+`STYLE WIDTH`), and the language gains `COLUMNS`, `CAROUSEL`/`SLIDE`,
+container instance style props, sticky headers, hero background
+images, richer component styling, image radius/cover sizing, and
+diagnostics KL3025–KL3027. 2.x programs still compile, but pages
+using background bands render differently; KL3016 and `kelik migrate`
+name the change and its remedies (nest a band in a `DIV` for the old
+inset look, or set `STYLE WIDTH`). 2.3 was an additive minor
 release (§12): voice authoring (§13.3) — `kelik voice` converts
 spoken-style command transcripts into Kelik source with a
 deterministic rule-based parser (no LLM), plus the `voiceToKelik()`
@@ -39,7 +49,7 @@ conventional semantic HTML/CSS (§7.2); an opt-in canvas target draws
 the entire page on an HTML `<canvas>` element with a semantic mirror
 and Reader view (§7.1). Target selection is specified in §7.3.
 
-This document is the normative specification of Kelik v2.3: its alphabet,
+This document is the normative specification of Kelik v3.0: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -195,15 +205,15 @@ is terminated exactly like every other line.
 
 ### 3.2 Keywords
 
-The reserved words of Kelik v2.2 are:
+The reserved words of Kelik v3.0 are:
 
 - Structure: `PAGE HEAD BODY STYLE SCRIPT END`
 - HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE TARGET EDIT`
 - Leaf commands: `H1 H2 H3 P TEXT ITEM CODE CELL`
-- Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW`
-- Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM`
-- Property names: `SOURCE ALT WIDTH HEIGHT URL ACTION TYPE NAME PLACEHOLDER REQUIRED ACTIVE VARIANT`
-- STYLE properties: `BACKGROUND COLOR FONT SIZE RADIUS PADDING MARGIN ALIGN WEIGHT BORDER DISPLAY GAP LINEHEIGHT`
+- Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW COLUMNS CAROUSEL`
+- Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM SLIDE`
+- Property names: `SOURCE ALT WIDTH HEIGHT URL ACTION TYPE NAME PLACEHOLDER REQUIRED ACTIVE VARIANT CAPTION POSITION`
+- STYLE properties: `BACKGROUND COLOR FONT SIZE RADIUS PADDING MARGIN ALIGN WEIGHT BORDER DISPLAY GAP LINEHEIGHT STICKY SHADOW LETTERSPACING TRANSFORM BACKGROUNDIMAGE OVERLAY BGALT MARGINTOP MARGINBOTTOM VISIBLE`
 - Booleans: `TRUE FALSE` (lexed as `Boolean` tokens)
 
 Keywords are reserved and cannot be used as identifiers. The same keyword
@@ -301,16 +311,21 @@ leaf           = leaf-tag, string, newline ;
 leaf-tag       = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM" | "CODE"
                | "CELL" ;
 
-container      = container-tag, newline, { body-item }, end-line ;
+container      = container-tag, newline,
+                 { instance-prop | body-item }, end-line ;
 container-tag  = "HEADER" | "NAV" | "MAIN" | "SECTION" | "FOOTER"
-               | "DIV" | "LIST" | "TABLE" | "SIDEBAR" | "ROW" ;
+               | "DIV" | "LIST" | "TABLE" | "SIDEBAR" | "ROW"
+               | "COLUMNS" | "CAROUSEL" ;
+instance-prop  = style-prop-name, prop-value, newline ;
+style-prop-name = keyword | identifier ;
 
 prop-block     = image-block | link-block | button-block
-               | input-block | video-block ;
+               | input-block | video-block | slide-block ;
 image-block    = "IMAGE", newline, { prop-line | newline }, end-line ;
 link-block     = "LINK",  newline, { prop-line | newline }, end-line ;
 input-block    = "INPUT", newline, { prop-line | newline }, end-line ;
 video-block    = "VIDEO", newline, { prop-line | newline }, end-line ;
+slide-block    = "SLIDE", newline, { prop-line | newline }, end-line ;
 button-block   = "BUTTON", string, newline                          (* inline form *)
                | "BUTTON", newline, { prop-line | newline }, end-line ;
 
@@ -371,9 +386,12 @@ constraints complete the syntax. Violations are parser (KL2xxx) or semantic
    `declaredVersion` (§5). Minor versions are additive (§12), so a file
    declaring an older minor of the same major compiles without comment;
    KL3016 warns only when the declared major differs from the compiler's,
-   or the declared minor is newer than the compiler implements. A 1.x
-   file under a 2.x compiler still compiles (§12); its KL3016 warning
-   names the 2.0 default-target change and the `TARGET "canvas"` remedy.
+   or the declared minor is newer than the compiler implements. A 2.x
+   file under a 3.x compiler still compiles (§12); its KL3016 warning
+   names the 3.0 full-bleed/860px-column change and the remedies
+   (nest a band in a `DIV`, or set `STYLE WIDTH`). A 1.x file
+   additionally names the 2.0 default-target change and the
+   `TARGET "canvas"` remedy.
 9. **Tutorial-layout placement (v1.1).** The EBNF lets `SIDEBAR`, `ROW`,
    and `CELL` appear anywhere a container or leaf may appear; semantic
    analysis checks their placement and warns (KL3020) when it is wrong:
@@ -392,6 +410,15 @@ constraints complete the syntax. Violations are parser (KL2xxx) or semantic
    command exists, and whether its properties are valid, is semantic
    analysis (KL3015/KL3002/KL3006/KL3010). `END plugin:NAME` and
    `END NAME` both close a plugin block.
+10. **Layout placement and instance props (v3.0).** A container may
+   begin with leading *instance style props* (`BACKGROUND`, `PADDING`,
+   `RADIUS`, …) before its first child; they style that one container
+   instance and override its element rule (§6.4). Instance props are
+   recognised only in that leading position. `COLUMNS` is a row of
+   2–4 `DIV`/`SECTION` column children; `CAROUSEL` contains `SLIDE`
+   blocks; `SLIDE` belongs inside `CAROUSEL`; `STICKY` is valid only
+   for `HEADER`. Violations warn KL3025 and render with a documented
+   fallback (§7.1.4, §7.2), so a KL3025 page is never blank.
 
 ---
 
@@ -403,15 +430,15 @@ source.
 
 | Node          | Produced by | Contents |
 | ------------- | ----------- | -------- |
-| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"2.2"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"3.0"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
 | `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
 | `HeadNode`    | `HEAD`      | `props: Prop[]`. |
 | `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
 | `StyleRuleNode` | element block inside `STYLE` | `selector` (element name) and `props`. |
 | `BodyNode_`   | `BODY`      | `children: BodyNode[]`. |
 | `LeafNode`    | `H1`…`ITEM` | `tag` and `text`. |
-| `ContainerNode` | `HEADER`…`TABLE` | `tag` and nested `children`. |
-| `PropBlockNode` | `IMAGE`/`LINK`/`BUTTON`/`INPUT`/`VIDEO` | `kind`, `props`, and `text` (non-null only for the inline `BUTTON "…"` form). |
+| `ContainerNode` | `HEADER`…`CAROUSEL` | `tag`, leading instance style `props` (v3.0, possibly empty), and nested `children`. |
+| `PropBlockNode` | `IMAGE`/`LINK`/`BUTTON`/`INPUT`/`VIDEO`/`SLIDE` | `kind` (`Image`, `Link`, `Button`, `Input`, `Video`, `Slide`), `props`, and `text` (non-null only for the inline `BUTTON "…"` form). |
 | `FormNode`    | `FORM`      | Optional `title` and `children`. |
 | `PluginNode`  | `plugin:NAME` | Namespaced `name` (e.g. `"plugin:TESTIMONIAL"`), `text` (non-null only for the inline form), `props`, and `children`. Parsed generically; validated and rendered through the plugin registry. |
 | `ScriptNode`  | `SCRIPT`    | Raw `lines` (reserved; not executed in v1.0). |
@@ -450,6 +477,32 @@ throws and reports every problem it finds in one pass.
   (§4.1 item 9).
 - `CODE` (v1.1) is a leaf whose string is source code; `\n` separates
   lines. Code is data, never executed (§11).
+- `COLUMNS` (v3.0) is a layout container whose children are 2–4
+  columns, each a `DIV` or `SECTION` with its own content. Columns
+  are equal width in v3.0; `GAP` (style rule or instance prop) sets
+  the gutter. Reading order, mirror order, focus order and edit
+  spans all follow column order: column 1 fully, then column 2, and
+  so on. Wrong child counts or non-container children warn KL3025;
+  non-container children render as stacked content in their column
+  position.
+- `CAROUSEL` (v3.0) is a container of `SLIDE` prop blocks. A slide
+  has `SOURCE` (required), `ALT` (required, may be `""`), and an
+  optional `CAPTION`. In a caption, text before `" — "` is the slide
+  title and the rest is supporting text. `HEIGHT` on the carousel
+  (rule or instance prop) gives every slide image the same
+  cover-cropped height; `VISIBLE "1"`–`"4"` sets how many slides
+  show at once on wide screens (one on narrow screens). Non-`SLIDE`
+  children, an empty carousel, and a stray `SLIDE` warn KL3025; a
+  stray slide renders as an image with its caption.
+- Containers may carry leading instance style props (§4.1 item 10):
+  `SECTION` with `BACKGROUND`/`PADDING` lines before its first child
+  styles that section only. Instance props override the element's
+  `STYLE` rule for that instance; the same validation applies
+  (KL3006/KL3007/KL3010/KL3019/KL3025–KL3027 as relevant).
+- `MAIN` is transparent for band flow (v3.0): a `HEADER`, `SECTION`
+  or `FOOTER` with a background inside `MAIN` still bleeds when it is
+  in page flow. The same band nested in a `DIV`, a `COLUMNS` column,
+  or the sidebar main column renders as an inset box instead (§6.4).
 
 ### 6.2 Properties
 
@@ -479,12 +532,23 @@ required) is an error (KL3010). A missing required property is an error
 | -------- | -------- | ------- |
 | `SOURCE` | yes      | Image URL (§6.3). |
 | `ALT`    | yes      | Alternative text. May be `""` for purely decorative images. |
-| `WIDTH`  | no       | Display width, e.g. `"600px"`. |
-| `HEIGHT` | no       | Display height, e.g. `"400px"`. |
+| `WIDTH`  | no       | Display width, e.g. `"600px"`. A bare number (`"800"`) is accepted as px for legacy pages. |
+| `HEIGHT` | no       | Display height. With a non-`auto` `HEIGHT`, the image fills the reserved box with cover cropping; absent or `"auto"` preserves aspect ratio. |
+| `RADIUS` | no       | Corner radius (v3.0), e.g. `"12px"` (px/em/rem/%). Invalid values are KL3026. |
+| `POSITION` | no     | Cover-crop anchor (v3.0): `"top"`, `"center"` (default) or `"bottom"`. Anything else is KL3010. |
 
 `ALT` is required because alternative text is how screen readers and search
 engines understand an image; an author who wants a decorative image writes
 `ALT ""` explicitly.
+
+An image's aspect ratio is preserved within its column by default:
+the drawn width is the smaller of `WIDTH` (or natural width) and the
+column width, and height scales with it. A non-`auto` `HEIGHT`
+switches to cover semantics — the image fills the `WIDTH`×`HEIGHT`
+box (full column width when `WIDTH` is absent) and is cropped,
+anchored by `POSITION`. Invalid `WIDTH`/`HEIGHT`/`RADIUS` values
+are KL3026 errors with fixes. The caption pattern is an `IMAGE`
+followed by a `TEXT` leaf; no separate caption command exists.
 
 **LINK**:
 
@@ -493,6 +557,11 @@ engines understand an image; an author who wants a decorative image writes
 | `URL`    | yes      | Destination (§6.3). |
 | `TEXT`   | no       | Link text. Defaults to the URL. |
 | `ACTIVE` | no       | Boolean (v1.1). Marks the current page's link — highlighted in a `SIDEBAR`, bold elsewhere. Defaults to `FALSE`. |
+| `BACKGROUND` | no   | Pill-link fill (v3.0). With `BACKGROUND`, the link renders as a call-to-action pill instead of underlined text. |
+| `COLOR`  | no       | Link text colour; on a pill link, the pill label colour. |
+| `RADIUS` | no       | Pill corner radius (v3.0); default is fully rounded. Invalid values are KL3026. |
+| `BORDER` | no       | Pill border, e.g. `"1px solid rgba(255,255,255,0.2)"`. |
+| `WIDTH`  | no       | `"full"` stretches the pill to its column; a size caps its width. |
 
 **BUTTON** (block form):
 
@@ -500,10 +569,17 @@ engines understand an image; an author who wants a decorative image writes
 | -------- | -------- | ------- |
 | `TEXT`   | no       | Button label. Defaults to `"Button"`. |
 | `ACTION` | no       | Behaviour when clicked (§6.4). |
-| `VARIANT` | no      | Visual variant (v1.1): `"primary"` (default; `BUTTON` style colours) or `"dark"` (dark `#282A35` background, white text). Case-insensitive; anything else is KL3010. |
+| `VARIANT` | no      | Visual variant: `"primary"` (default; `BUTTON` style colours), `"dark"` (dark `#282A35` background, white text, v1.1), `"outline"` (transparent fill, coloured border and label, v3.0) or `"pill"` (fully rounded, v3.0). Case-insensitive; anything else is KL3010. |
+| `BACKGROUND` | no   | Button fill (v3.0); on `VARIANT "outline"` it sets the border and label colour. |
+| `COLOR`  | no       | Button label colour (v3.0). |
+| `WIDTH`  | no       | `"full"` stretches the button to its column; a size caps its width (v3.0). |
 
 The inline form `BUTTON "Learn More"` is shorthand for a block with
 `TEXT "Learn More"` and no action.
+A `LINK` with `BACKGROUND` is the pill call-to-action form: use it
+for `tel:`/`https:` actions a `BUTTON` cannot navigate to. Buttons
+and pill links honour `WIDTH "full"` inside columns, which is how
+side-by-side hero calls to action are built.
 
 **INPUT**:
 
@@ -525,6 +601,14 @@ The inline form `BUTTON "Learn More"` is shorthand for a block with
 **FORM** has no properties; its optional string is the form title. A form
 may contain any body items, but only `INPUT` and `BUTTON` have form
 behaviour.
+
+**SLIDE** (v3.0, inside `CAROUSEL`):
+
+| Property | Required | Meaning |
+| -------- | -------- | ------- |
+| `SOURCE` | yes      | Slide image URL (§6.3). |
+| `ALT`    | yes      | Alternative text (may be `""`); missing `ALT` warns KL3014. |
+| `CAPTION` | no      | Caption text. Text before `" — "` renders as the slide title. |
 
 **STYLE** properties are listed in §6.4.
 
@@ -559,7 +643,7 @@ edit compile fails KL3022 naming it.
 
 ### 6.3 URL policy
 
-URLs appear in `LINK URL`, `IMAGE SOURCE`, and `VIDEO SOURCE`. A URL is
+URLs appear in `LINK URL`, `IMAGE SOURCE`, `VIDEO SOURCE`, `SLIDE SOURCE`, and `BACKGROUNDIMAGE`. A URL is
 valid if, after stripping leading/trailing whitespace and ASCII control
 characters (which browsers ignore, and which must not be usable to smuggle
 a scheme past the check), it is one of:
@@ -588,7 +672,7 @@ per-element rules. All values are strings.
 | `RADIUS`     | Corner radius     |
 | `PADDING`    | Inner spacing     |
 | `MARGIN`     | Outer spacing     |
-| `WIDTH`      | Width             |
+| `WIDTH`      | Width. Page-level (global) `WIDTH` is the content-column width (v3.0): a px value from 480 to 1600, default 860; outside that range is KL3026. |
 | `HEIGHT`     | Height            |
 | `ALIGN`      | Text alignment    |
 | `WEIGHT`     | Font weight       |
@@ -596,20 +680,57 @@ per-element rules. All values are strings.
 | `DISPLAY`    | Display mode      |
 | `GAP`        | Spacing between children |
 | `LINEHEIGHT` | Line height       |
+| `MARGINTOP` / `MARGINBOTTOM` | Vertical margins (v3.0; may be negative, e.g. an overlapping hero card). Invalid values are KL3026. |
+| `LETTERSPACING` | Letter spacing (v3.0). Invalid values are KL3026. |
+| `TRANSFORM` | Text transform (v3.0): `"uppercase"`, `"lowercase"`, `"capitalize"` or `"none"`. |
+| `SHADOW` | Shadow preset (v3.0): `"none"`, `"card"` or `"soft"`. Anything else is KL3010. |
+| `STICKY` | `"true"` pins a `HEADER` band while scrolling (v3.0); on any other element it warns KL3025. |
+| `BACKGROUNDIMAGE` | Hero background image URL (v3.0), drawn cover behind the element's children. |
+| `OVERLAY` | Overlay over `BACKGROUNDIMAGE` (v3.0): a CSS colour (alpha allowed) or the presets `"dark"` / `"light"`. |
+| `BGALT` | Accessible description of `BACKGROUNDIMAGE` (v3.0). A background image without `BGALT` warns KL3027. |
+| `VISIBLE` | Carousel slides shown at once on wide screens (v3.0): `"1"`–`"4"`. |
 
 A style rule's selector is an element name: `H1 H2 H3 P TEXT ITEM CODE
-CELL HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW IMAGE LINK
-BUTTON INPUT VIDEO FORM BODY`. Any other selector is KL3001. Global properties apply to the page
+CELL HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW COLUMNS
+CAROUSEL IMAGE LINK BUTTON INPUT VIDEO FORM BODY`. Any other selector is KL3001. Global properties apply to the page
 (the `body` element on the HTML target; the page background and default
 text style on the canvas target). Element rules override global properties
 for that element. If the same element has two rules, both apply in source
-order, later properties winning.
+order, later properties winning. A container's leading instance props
+(§4.1 item 10) override its element rule for that one instance, which
+is how distinct hero, card and call-to-action sections are styled
+without classes.
+
+**Content column and full-bleed bands (v3.0).** Page-level `WIDTH`
+sets the content column: `WIDTH "1100px"` centres content in an
+1100px column on both targets (canvas column, HTML `.wrap`, and the
+sidebar layout's main column; the sidebar itself stays anchored to
+the left edge). The default is 860px. A `HEADER`, `SECTION` or
+`FOOTER` in page flow (a `BODY` child, or inside a transparent
+`MAIN`) whose effective style has `BACKGROUND` or
+`BACKGROUNDIMAGE` is a *full-bleed band*: its background spans the
+full viewport width while its children stay in the content column.
+The same element nested inside a `DIV`, a `COLUMNS` column or the
+sidebar main column renders as an inset box — nesting in a `DIV` is
+the documented way to recover the pre-3.0 inset look. `BACKGROUND`
+may be a colour or a `linear-gradient(...)` with colour stops;
+`PADDING` accepts one to four lengths; `BORDER` is
+`"<width> solid <colour>"`; `SHADOW` takes the presets above.
+Heading `SIZE`/`WEIGHT`/`LETTERSPACING`/`TRANSFORM`/`LINEHEIGHT`/
+`MARGINTOP`/`MARGINBOTTOM` and `P`/`TEXT` `SIZE` are honoured on
+both targets; headings wider than 40px scale down below 760px
+viewport width so large display type survives phones.
 
 Style values are validated (KL3019): a value must not contain `<`, `>`,
 `{`, `}`, or `;`. These characters would let a value break out of its CSS
 declaration (or, on the canvas target, indicate a value the drawing engine
 cannot interpret). Legitimate values — colours, lengths, font names,
-`rgb(…)` — never need them.
+`rgb(…)` — never need them. Layout sizes are
+additionally validated: malformed `WIDTH`/`HEIGHT`/`RADIUS`/
+`LETTERSPACING`/`MARGINTOP`/`MARGINBOTTOM` values and out-of-range
+page `WIDTH` are KL3026 errors with fixes; invalid `SHADOW`,
+`TRANSFORM`, `STICKY`, `OVERLAY` and `VISIBLE` values are KL3010;
+a `BACKGROUNDIMAGE` without `BGALT` warns KL3027.
 
 ### 6.5 Actions
 
@@ -735,6 +856,15 @@ from the same AST walk so they cannot drift apart. A mirror that diverged
 from the visible page would be cloaking and is prohibited by this
 specification.
 
+Layout constructs keep the same rule (v3.0): `COLUMNS` mirror in
+column order, `CAROUSEL` mirrors as a list of slide figures (image
+`alt` plus caption, in slide order), a hero `BACKGROUNDIMAGE`
+mirrors as an image carrying its `BGALT` text, and sticky/full-bleed
+presentation adds no text. Carousel arrows and dots are controls,
+not content: their accessible names live on the canvas focus model
+and the HTML buttons' `aria-label`s, while the proof's text tokens
+count slide alts and captions only.
+
 #### 7.1.3 What the mirror does for SEO — honestly
 
 Google indexes text it can read in the document: the mirror's headings,
@@ -778,9 +908,10 @@ output small and behaviour uniform.
 - Content flows **vertically**: block elements stack top to bottom in
   document order; containers nest, adding their padding around their
   children.
-- The content column is at most 1100px wide and centred in the viewport
-  (the same measure as the HTML target's layout rule); narrower viewports
-  use the full width.
+- The content column is the page-level `STYLE WIDTH` (default 860px,
+  480–1600px) centred in the viewport, matching the HTML target's
+  `.wrap` measure; narrower viewports use the full width minus a
+  24px gutter on each side.
 - Text is wrapped by measuring candidate lines with `measureText` and
   breaking on word boundaries. A single word longer than the line is
   broken mid-word as a last resort. Explicit `\n` in a string forces a
@@ -793,11 +924,15 @@ output small and behaviour uniform.
 - `LIST` items are drawn with a bullet marker and a hanging indent.
   `NAV` children are laid out in a horizontal row with gaps (matching the
   HTML target's nav presentation); all other containers stack vertically.
-- `IMAGE` reserves a box (its `WIDTH`/`HEIGHT` if given, else the image's
-  natural size, clamped to the column width) and draws the image into it
-  once loaded. Until then the box is drawn empty (page background with a
-  border if the element has one). Layout does not shift when the image
-  arrives if dimensions were reserved.
+- `IMAGE` reserves a box and draws the image into it once loaded.
+  Without a non-`auto` `HEIGHT`, aspect ratio is preserved: width is
+  the smaller of `WIDTH` (or natural width) and the column width, and
+  height scales with it. With `HEIGHT`, the box is `WIDTH` (or the
+  full column width) by `HEIGHT` and the image is cover-cropped,
+  anchored by `POSITION` (`top`/`center`/`bottom`). `RADIUS` clips
+  the drawn image to rounded corners. Until the image loads, the box
+  is drawn as a placeholder with its alt text; layout does not shift
+  when the image arrives.
 - `VIDEO` is drawn as a placeholder box with a play affordance and its
   alternative text (or source filename). Activating it opens the video URL
   in a new tab. In-page video playback would require a `<video>` element
@@ -814,23 +949,72 @@ output small and behaviour uniform.
   the sidebar occupies a left column (`SIDEBAR` style `WIDTH`, default
   250px, clamped 160–420px) whose background (`SIDEBAR` style
   `BACKGROUND`, default `#E7E9EB`) extends the full content height; the
-  remaining content flows in a column right of the sidebar (max 920px).
+  remaining content flows in a column right of the sidebar (max the
+  page `STYLE WIDTH`, default 860px).
   `H3` children are group headings; `LINK` children are full-width rows —
   the `ACTIVE` link is filled with the button background colour and white
   text. Below 760px the sidebar collapses to a wrapping horizontal link
   row on a rounded background band above the main content. Only the first
   top-level `SIDEBAR` takes the column; later ones render as link rows.
-- **Header band (v1.1).** When `HEADER` has a style `BACKGROUND`, the
-  header is a full-width band: its children draw in the `HEADER` style
-  `COLOR` (default white), headings render at `H3` size (logo scale), and
-  a `NAV` following a heading sits right-aligned on the heading's row
-  when the measured widths fit, otherwise it stacks below. Without a
-  `BACKGROUND`, `HEADER` behaves as a plain container (v1.0 behaviour).
-- **Section bands (v1.1).** When `SECTION` has a style `BACKGROUND`, the
-  section draws a background band (padding, `SECTION` style `RADIUS`,
-  optional `COLOR` for its text) behind its content — note and example
-  boxes are `SECTION`s with a `BACKGROUND`. Without one, sections keep
-  the v1.0 divider behaviour.
+- **Full-bleed bands (v3.0).** A `HEADER`, `SECTION` or `FOOTER` in
+  page flow (a `BODY` child, or inside a transparent `MAIN`) whose
+  effective style has `BACKGROUND` or `BACKGROUNDIMAGE` paints its
+  background across the full viewport width (`x = 0`, `w = viewport`)
+  while its children lay out in the content column. In the sidebar
+  layout, pre-sidebar flow content bleeds the same way. The same
+  element nested in a `DIV`, a `COLUMNS` column or the sidebar main
+  column is an inset box instead — nesting in a `DIV` recovers the
+  pre-3.0 inset look. A banded `HEADER` keeps the v1.1 header-row
+  behaviour: children draw in the `HEADER` style `COLOR` (default
+  white), headings render at `H3` size (logo scale), a leading
+  `IMAGE` sits as a logo, a `NAV` following the heading sits
+  right-aligned on the heading's row when measured widths fit
+  (reserving room for trailing pill links), and pill `LINK`s pin to
+  the row's right edge; otherwise content stacks. With
+  `STICKY "true"` the header band and its hit regions stay pinned to
+  the top of the viewport while the page scrolls beneath. Without a
+  background, `HEADER` behaves as a plain container.
+- **Component boxes (v3.0).** `SECTION`/`DIV` (and other containers)
+  honour instance props and element rules for `BACKGROUND` (colour
+  or `linear-gradient(...)`), `COLOR`, `PADDING` (1–4 lengths),
+  `MARGIN`/`MARGINTOP`/`MARGINBOTTOM`, `RADIUS`, `BORDER`, `SHADOW`
+  presets, `WIDTH`, `HEIGHT`, `ALIGN`, `SIZE`, `LETTERSPACING` and
+  `TRANSFORM` (inherited by descendant text). A styled box paints
+  its background/border/shadow behind its children; an unstyled
+  `SECTION`/`FOOTER` keeps the v1.0 divider. Text contexts (colour,
+  alignment, size, spacing, transform) are saved and restored around
+  each box, so a dark card inside a light band cannot leak its
+  colours into following content.
+- **Columns (v3.0).** `COLUMNS` lays its 2–4 `DIV`/`SECTION`
+  children side by side in equal widths with a `GAP` gutter (default
+  24px) at viewport widths of 760px and above; each column lays out
+  independently and the row height is the tallest column. Below
+  760px the columns stack in order. Focus order, mirror order and
+  edit spans follow column order. Equal widths are the v3.0
+  contract; unequal column ratios are not expressible.
+- **Carousel (v3.0).** `CAROUSEL` draws `VISIBLE` slides at once on
+  wide screens (one below 760px): each slide is a card (the
+  carousel's instance/rule box styling) with a cover-cropped image
+  of uniform `HEIGHT` and its caption beneath (title bold, rest
+  muted). Previous/next arrows and per-slide dots are hit regions;
+  activating them changes the first visible slide, arrow keys do
+  the same when a carousel control is focused, and the carousel
+  auto-advances every five seconds, pausing while hovered or while
+  one of its controls holds keyboard focus.
+- **Hero backgrounds (v3.0).** `BACKGROUNDIMAGE` fills the band or
+  box with a cover-cropped image, `OVERLAY` paints a translucent
+  colour (or the `dark`/`light` presets) over it, and children draw
+  on top. The image's `BGALT` text is its mirror alternative.
+- **Pill links and button variants (v3.0).** A `LINK` with
+  `BACKGROUND` draws as a rounded pill (label centred, optional
+  `BORDER`/`RADIUS`, `WIDTH "full"` stretches to the column).
+  `BUTTON` variants `outline` (transparent fill, coloured border
+  and label) and `pill` (fully rounded) join `primary`/`dark`;
+  `BACKGROUND`/`COLOR`/`WIDTH` props style individual buttons.
+- **Responsive headings (v3.0).** A heading whose `SIZE` exceeds
+  40px scales to 55% (minimum 20px) below 760px viewport width, so
+  display type sized for desktop remains readable on phones; the
+  HTML target emits the matching media query.
 - **Code boxes (v1.1).** `CODE` draws monospace text (the `CODE` style
   `FONT`/`SIZE`/`BACKGROUND`/`COLOR` when given) in a box with a light
   border and a 5px left accent bar in the link colour. Lines never wrap;
@@ -862,8 +1046,14 @@ CSS colour values passed to `fillStyle`/`strokeStyle`.
 | `BORDER`     | Stroke of the element box. v1.0 parses the width and colour from values like `"1px solid #ccc"`; the style keyword is ignored (all borders are solid). |
 | `PADDING`    | Space between an element's box edge and its content. |
 | `MARGIN`     | Space around an element's box. |
-| `WIDTH` / `HEIGHT` | Box dimensions (for `IMAGE`/`VIDEO`, the reserved box). |
-| `GAP`        | Extra vertical space between stacked children (horizontal in `NAV`). |
+| `WIDTH` / `HEIGHT` | Box dimensions (for `IMAGE`/`VIDEO`, the reserved box). Page-level `WIDTH` is the content column (§6.4). |
+| `GAP`        | `COLUMNS` gutter and carousel slide gap; extra vertical space between stacked children (horizontal in `NAV`). |
+| `MARGINTOP` / `MARGINBOTTOM` | Vertical margins; negative values pull a box over preceding content (the HTML target positions such a box so its background paints above the overlapped content, matching canvas paint order). |
+| `LETTERSPACING` / `TRANSFORM` | Canvas `letterSpacing` and case transform applied before measuring/drawing text. |
+| `SHADOW` | Preset shadow (`card`/`soft`) drawn with the box fill. |
+| `STICKY` | Header band and its hit regions are drawn pinned (`drawSet` sticky pass) and hit-tested in screen coordinates. |
+| `BACKGROUNDIMAGE` / `OVERLAY` / `BGALT` | Cover background image + overlay fill; `BGALT` is the mirror alternative text. |
+| `VISIBLE` | Carousel slides drawn at once on wide screens. |
 | `DISPLAY`    | `"none"` hides the element; any other value means block layout in v1.0. |
 
 Global properties set the page background and the default text style;
@@ -1117,8 +1307,11 @@ unchanged from spec 2.0 apart from proof version fields.
 ### 7.2 HTML target (default)
 
 The HTML target emits semantic HTML with a single inline `<style>` block
-and, only when the page contains a `FORM` or any `ACTION`, a small inline
-`<script>` runtime. The mapping is:
+and, only when the page contains a `FORM`, any `ACTION`, or a
+`CAROUSEL`, a small inline `<script>` runtime. Loose top-level content
+is grouped into `.wrap` divs (the content column); `MAIN` is
+transparent, so its band children keep page-flow treatment. The
+mapping is:
 
 | Kelik | HTML output |
 | ------ | ----------- |
@@ -1136,12 +1329,14 @@ and, only when the page contains a `FORM` or any `ACTION`, a small inline
 | `HEADER`/`NAV`/`MAIN`/`SECTION`/`FOOTER`/`DIV`/`TABLE` | Same-named elements |
 | `SIDEBAR` (v1.1) | `<aside>`; base CSS floats it left at the `SIDEBAR` style `WIDTH` (default 250px) with its `BACKGROUND`, `MAIN` is offset beside it, and a 760px media query stacks it full-width. The `ACTIVE` link carries `class="active"` (button-background fill) and `aria-current="page"`. |
 | `TABLE`/`ROW`/`CELL` (v1.1) | `<table>`/`<tr>`/`<th>` (first row) or `<td>`; base CSS gives the header row the button background, zebra rows, and cell padding. A `TABLE` without `ROW`s renders its children stacked, as in v1.0. |
-| `HEADER` with `BACKGROUND` (v1.1) | Full-width flex band: `H1` at logo size, `NAV` pushed right, links inherit the header colour. |
-| `SECTION` with `BACKGROUND` (v1.1) | Padded, rounded band via the section's own `background` (note/example boxes). |
+| `HEADER`/`SECTION`/`FOOTER` with `BACKGROUND` or `BACKGROUNDIMAGE` in page flow (v3.0) | Full-width band element (`class="band"`, square corners) wrapping a `<div class="wrap">` content column (`max-width` = page `WIDTH`, default 860px). A banded header's `.wrap` is a flex row: `H1` at logo size, `NAV` pushed right, active link highlighted, links inherit the header colour. `STICKY "true"` adds `position:sticky`. The same element nested in a `DIV`/column renders as an inset styled box. |
+| `COLUMNS` (v3.0) | `<div class="cols">` with inline `grid-template-columns: repeat(n, 1fr)` and `gap`; a 760px media query stacks to one column. Non-`DIV`/`SECTION` children are wrapped in a `<div>`. |
+| `CAROUSEL`/`SLIDE` (v3.0) | `<div class="car" data-car>` with a scroll-snap `.car-track` of `<figure>` slides (cover image at uniform `HEIGHT`, `<figcaption>` with the title in `<strong>`), prev/next buttons and dot buttons; the runtime adds paging, dot sync, five-second auto-advance (paused on hover/focus) and arrow keys. `--pv` carries `VISIBLE`; below 760px slides take the full width. |
+| `BACKGROUNDIMAGE`/`OVERLAY` (v3.0) | `<img class="k-bg">` (absolute, cover, `alt` = `BGALT`) plus an optional `<span class="k-ov">` overlay inside a `position:relative` band/box; children render in the `.wrap` above it. |
 | `LIST` | `<ul>` |
-| `IMAGE` | `<img src alt loading="lazy" decoding="async">` plus `width`/`height` attributes when given (a trailing `px` is stripped) |
-| `LINK` | `<a href>` with `TEXT` (or the URL) as its content; `ACTIVE TRUE` adds `class="active"` and `aria-current="page"` (v1.1) |
-| `BUTTON` | `<button type="button">`, or `type="submit"` for `SUBMIT_FORM` inside a form; `ACTION` becomes a `data-kelik-action` attribute handled by the runtime; `VARIANT "dark"` adds `class="dark"` (`#282A35` background, v1.1) |
+| `IMAGE` | `<img src alt loading="lazy" decoding="async">` plus `width`/`height` attributes when given (a trailing `px` is stripped). Base CSS keeps aspect (`max-width:100%; height:auto`); `RADIUS` adds `border-radius`, and a non-`auto` `HEIGHT` adds cover sizing (`height` + `object-fit:cover` + `object-position` from `POSITION`). |
+| `LINK` | `<a href>` with `TEXT` (or the URL) as its content; `ACTIVE TRUE` adds `class="active"` and `aria-current="page"` (v1.1). With `BACKGROUND` (v3.0) it renders as a pill call to action (`class="pill"` plus inline background/colour/radius/border/width). |
+| `BUTTON` | `<button type="button">`, or `type="submit"` for `SUBMIT_FORM` inside a form; `ACTION` becomes a `data-kelik-action` attribute handled by the runtime; `VARIANT "dark"` adds `class="dark"` (`#282A35` background, v1.1); `VARIANT "outline"`/`"pill"` and `BACKGROUND`/`COLOR`/`WIDTH` style the button (v3.0). |
 | `INPUT` | `<label for>` + `<input>`; the `id` is `f-` plus a slug of `NAME`; `REQUIRED TRUE` adds `required`; `PLACEHOLDER` adds `placeholder` |
 | `VIDEO` | `<video controls src>` plus `width`/`height` when given |
 | `FORM` | `<form class="kelik-form">`; the title, if any, becomes an `<h2>` |
@@ -1152,12 +1347,27 @@ STYLE properties map to CSS: `BACKGROUND`→`background`, `COLOR`→`color`,
 `PADDING`→`padding`, `MARGIN`→`margin`, `WIDTH`→`width`,
 `HEIGHT`→`height`, `ALIGN`→`text-align`, `WEIGHT`→`font-weight`,
 `BORDER`→`border`, `DISPLAY`→`display`, `GAP`→`gap`,
-`LINEHEIGHT`→`line-height`.
+`LINEHEIGHT`→`line-height`, `MARGINTOP`→`margin-top`,
+`MARGINBOTTOM`→`margin-bottom`, `LETTERSPACING`→`letter-spacing`,
+`TRANSFORM`→`text-transform`; `SHADOW` presets map to `box-shadow`
+values and `STICKY` on `HEADER` maps to `position:sticky`. Global
+`WIDTH` is consumed as the `.wrap` max-width rather than a `body`
+width. Container instance props become inline styles on that element
+(structural props such as `BACKGROUNDIMAGE`/`VISIBLE` are handled by
+the mapping above, not copied into CSS). Headings with `SIZE` over
+40px gain a sub-760px media query scaling them to 55%, matching the
+canvas target.
 
 The runtime (emitted only when needed) implements the actions of §6.5 with
 event delegation: clicks on `[data-kelik-action]` elements, and form
 submission with `preventDefault`, a thank-you message inserted via
-`textContent`, and a form reset. It contains no `eval` and never inserts
+`textContent`, and a form reset. The carousel runtime (v3.0, emitted
+only for pages with a `CAROUSEL`) pages the scroll-snap track from
+the arrow/dot buttons, syncs the active dot on scroll, auto-advances
+every five seconds pausing on pointer hover or focus, and handles
+`ArrowLeft`/`ArrowRight` when the carousel holds focus. Decorative
+arrow glyphs are wrapped in `aria-hidden` spans so proof text tokens
+count content only. The runtime contains no `eval` and never inserts
 author text via `innerHTML` (§11).
 
 The semantic mirror of §7.1.2 is the same content mapping without the
@@ -1363,11 +1573,11 @@ reused or renumbered within a major version (§12).
 | KL3007 | warning  | semantic | Duplicate property; the first occurrence wins. |
 | KL3008 | error    | semantic | Invalid input type: `INPUT TYPE` not one of `TEXT EMAIL PASSWORD NUMBER TEL DATE`. |
 | KL3009 | warning  | semantic | Missing `TITLE` in `HEAD` (or no `HEAD` block). |
-| KL3010 | error / warning | semantic | Invalid property value kind (boolean where a string is required, or vice versa), `BUTTON VARIANT` outside `primary|dark`, or plugin value outside its allowlist — error; `ITEM` outside `LIST` — warning. |
+| KL3010 | error / warning | semantic | Invalid property value kind (boolean where a string is required, or vice versa), `BUTTON VARIANT` outside `primary|dark|outline|pill`, `IMAGE POSITION`/`SHADOW`/`TRANSFORM`/`STICKY`/`OVERLAY`/`VISIBLE` outside their allowlists, or plugin value outside its allowlist — error; `ITEM` outside `LIST` — warning. |
 | KL3011 | warning  | semantic | `INPUT` outside `FORM`: inputs only submit inside a form. |
 | KL3012 | error / warning | semantic | Missing `BODY` block (error); empty `BODY` rendering no content (warning). |
 | KL3013 | error    | semantic | Duplicate generated element ID: two `INPUT` `NAME`s produce the same ID. |
-| KL3014 | warning  | semantic | `IMAGE` missing `ALT` text (accessibility). |
+| KL3014 | warning  | semantic | `IMAGE` or `SLIDE` missing `ALT` text (accessibility). |
 | KL3015 | error    | semantic | Unknown plugin command: no registered plugin provides this `plugin:NAME`. |
 | KL3016 | warning  | parser   | Spec version mismatch: the file declares a `// kelik: X.Y` major different from the compiler's, or a newer minor than the compiler implements (§4.1 item 7). |
 | KL3017 | error    | semantic | Invalid plugin: malformed plugin/command shape, duplicate registration, or a plugin `check()` threw. |
@@ -1377,6 +1587,9 @@ reused or renumbered within a major version (§12).
 | KL3022 | error    | semantic | Budget exceeded (v1.2): emitted output larger than the effective `BUDGET`. Reports actual bytes, budget bytes, overage and largest contributors (§6.7). |
 | KL3023 | warning  | semantic | Near budget (v1.2): emitted output within 10% of the `BUDGET` limit (§6.7). |
 | KL3024 | error    | semantic | Invalid `TARGET` (v2.0): `HEAD TARGET` is not `"html"` or `"canvas"` (§6.2, §7.3). Carries a fix. |
+| KL3025 | warning  | semantic | Misplaced layout structure (v3.0): `COLUMNS` with fewer than 2 or more than 4 children or a non-`DIV`/`SECTION` child, `CAROUSEL` with no `SLIDE` or a non-`SLIDE` child, `SLIDE` outside `CAROUSEL`, or `STICKY` on a non-`HEADER` element (§4.1 item 10). Rendering falls back gracefully. |
+| KL3026 | error    | semantic | Invalid layout size (v3.0): malformed `IMAGE`/`SLIDE` sizes, `RADIUS`, `LETTERSPACING`, `MARGINTOP`/`MARGINBOTTOM`, or page-level `WIDTH` outside 480–1600px (§6.2, §6.4). Carries a fix. |
+| KL3027 | warning  | semantic | Hero background without a description (v3.0): `BACKGROUNDIMAGE` with no `BGALT` on the element or its rule (§6.4). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
@@ -1523,6 +1736,43 @@ breaking change (§12).
     formatting, and anything the scene does not model. Text-only
     v1 keeps the invariant trivially: one literal in, one literal
     out, everything else byte-identical.
+30. **Background bands bleed; the column is explicit (v3.0).**
+    A page-flow `HEADER`/`SECTION`/`FOOTER` with a background spans
+    the viewport, and the content column defaults to 860px
+    (`STYLE WIDTH` overrides). *Rationale:* real sites are built
+    from full-bleed bands with a centred measure; the pre-3.0 inset
+    rounded band made faithful rebuilds impossible. Because this
+    changes a rendering default, it is a major-version break (§12);
+    nesting a band in a `DIV` is the documented inset escape.
+31. **Instance props, not classes (v3.0).** A container's leading
+    style lines style that one instance. *Rationale:* element rules
+    alone cannot express a hero, a card and a call-to-action band on
+    one page; classes would add a naming/selector system Kelik
+    deliberately lacks. Leading position keeps the grammar
+    unambiguous — no style-prop word can start a body command.
+32. **Columns are equal-width (v3.0).** `COLUMNS` divides its width
+    evenly among 2–4 columns. *Rationale:* equal columns cover the
+    card/feature/price grids real pages use, keep both targets'
+    geometry identical, and avoid a track-sizing language; unequal
+    ratios can be added later without breaking equal pages.
+33. **Slides are prop blocks (v3.0).** `CAROUSEL` contains `SLIDE`
+    blocks (`SOURCE`/`ALT`/`CAPTION`) rather than `IMAGE` children
+    with following `TEXT`. *Rationale:* a slide is one unit with
+    required alt text and one caption; pairing an image with a
+    following text node would make slide boundaries — and the
+    mirror order — guesswork. The caption's `" — "` split gives a
+    title without a second prop.
+34. **Background images must describe themselves (v3.0).**
+    `BACKGROUNDIMAGE` without `BGALT` warns KL3027. *Rationale:* a
+    hero image carries meaning a screen reader cannot see; the
+    mirror needs its text alternative to stay honest (§7.1.2), the
+    same reasoning that makes `IMAGE ALT` required (decision 14).
+35. **Gradients are the one CSS function backgrounds accept
+    (v3.0).** `BACKGROUND` may be `linear-gradient(...)` with colour
+    stops. *Rationale:* gradient heroes and cards are ubiquitous in
+    real designs; the canvas engine parses the same restricted
+    grammar it validates, so both targets render the same stops
+    without opening arbitrary CSS functions.
 
 ---
 
@@ -1624,10 +1874,24 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **2.3**). The
-  compiler is versioned with semantic versioning; compiler 2.3.0
-  implements language 2.3.
-- **Language 2.3 is an additive minor release.** It adds voice
+- The language is versioned `MAJOR.MINOR` (this document: **3.0**). The
+  compiler is versioned with semantic versioning; compiler 3.0.0
+  implements language 3.0.
+- **Language 2.3 is an additive minor release.** It adds voice- **Language 3.0 is a breaking release.** The breaking change is a
+  rendering default: page-flow `HEADER`/`SECTION`/`FOOTER` elements
+  with a background now bleed edge-to-edge (pre-3.0 bands were inset
+  boxes), and the HTML content column defaults to 860px (pre-3.0
+  HTML used 1100px; canvas already used 860px). Everything else in
+  3.0 is additive: `COLUMNS`, `CAROUSEL`/`SLIDE`, container instance
+  props, page-level `WIDTH`, sticky headers, hero backgrounds,
+  component styling props, image radius/cover sizing, button
+  variants `outline`/`pill`, pill links, and diagnostics
+  KL3025–KL3027. No 2.x program becomes an error; a banded 2.x page
+  renders wider, and nesting the band in a `DIV` (or setting
+  `STYLE WIDTH "1100px"` for the old HTML measure) restores the old
+  look. Compiling a 2.x file warns KL3016 naming this change, and
+  `kelik migrate` reports it per file.
+
   authoring (§13.3: the `kelik voice` command, its spoken-command
   grammar, the `voiceToKelik()` API, the `KV####` voice-diagnostic
   codes, and the Kelik Studio microphone contract in
@@ -1665,14 +1929,17 @@ text into a program. These rules are normative for code generation.
   (the `BUDGET`/`BADGE` head properties, proof records, `kelik
   verify`, three diagnostic codes); 1.1 was additive over 1.0
   (tutorial-layout commands, two properties, one diagnostic code).
-- **1.x files still compile under 2.0.** No 1.x program becomes an
-  error. A 1.x file without `TARGET` changes *output* (html instead
-  of canvas); adding `TARGET "canvas"` to its `HEAD` restores the
-  1.x rendering exactly. Compiling a file that declares a 1.x
-  version warns KL3016 naming this change, and `kelik migrate`
-  reports it per file (compatible, with the default-target note when
-  the file has no `TARGET`). Files declaring a major the compiler
-  does not implement (e.g. 0.x or 3.x) are not migrated automatically.
+- **1.x and 2.x files still compile under 3.0.** No older program
+  becomes an error. A 1.x file without `TARGET` changes *output*
+  (html instead of canvas, the 2.0 change); adding
+  `TARGET "canvas"` to its `HEAD` restores the 1.x target, and the
+  3.0 band/column remedies above restore the pre-3.0 geometry.
+  Compiling a file that declares an older major warns KL3016 naming
+  the applicable changes, and `kelik migrate` reports them per file
+  (compatible, with the default-target note for 1.x files without
+  `TARGET` and the layout note for 1.x/2.x files). Files declaring a
+  major the compiler does not implement (e.g. 0.x or 4.x) are not
+  migrated automatically.
 - **Minor language versions are additive:** new commands, properties,
   actions, and diagnostic codes may be added; existing programs keep their
   meaning. New diagnostic codes take the next free number in their range.

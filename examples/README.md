@@ -93,8 +93,27 @@ What it demonstrates:
 - The embedded proof record: `kelik verify budget.html` recomputes
   every claim (sizes, build hash, mirror equivalence, contrast,
   budget, badge) from the file itself.
-- The footer badge — "Built with Kelik · 15.0 KB · verified" — whose
+- The footer badge — "Built with Kelik · {size} · verified" — whose
   size text is itself a verified claim.
+
+## `layout.kelik` — layout parity (3.0)
+
+The 3.0 layout showcase: a sticky header, a full-bleed photo hero
+(`BACKGROUNDIMAGE` + `OVERLAY` + `BGALT`), a 1100px content column
+(`STYLE WIDTH`), three-column cards (`COLUMNS` + instance props),
+a `CAROUSEL` of `SLIDE`s, and a rounded cover image with a TEXT
+caption. Image paths are placeholders — drop real photos beside
+the compiled page.
+
+```sh
+node dist/cli.js compile examples/layout.kelik            # canvas (TARGET)
+node dist/cli.js compile examples/layout.kelik --target html
+node dist/cli.js verify layout.html
+```
+
+Screenshots: `docs/screenshots/layout-desktop.png`,
+`layout-mobile.png`, `layout-tutorial.png`. Covered by
+`tests/layout.test.ts`.
 
 ## `edit-demo.kelik` — Click-to-Edit (2.1)
 
@@ -133,7 +152,8 @@ measured.
 ## Running the examples through the tests
 
 `tests/codegen.test.ts` compiles the first three examples,
-`tests/tutorial-layout.test.ts` covers `tutorial.kelik`, and
+`tests/tutorial-layout.test.ts` covers `tutorial.kelik`,
+`tests/layout.test.ts` covers `layout.kelik`, and
 `tests/edit-mode.test.ts` covers the Click-to-Edit round-trip; all
 assert on the output (titles, headings, list items, form behaviour,
 byte budgets, CSS trimming, image lazy-loading, edit spans), so the

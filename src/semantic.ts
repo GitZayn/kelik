@@ -18,9 +18,12 @@ import {
   BUTTON_VARIANTS,
   COMMANDS,
   HEAD_PROPS as HEAD_PROP_SPECS,
+  IMAGE_POSITIONS,
   INPUT_TYPES,
+  SHADOW_PRESETS,
   STYLE_PROPS as STYLE_PROP_SPECS,
   TARGETS,
+  TEXT_TRANSFORMS,
   commandByName,
   propNamesOf,
   requiredPropNamesOf,
@@ -61,6 +64,7 @@ const PROP_BLOCK_COMMAND_NAMES: Readonly<Record<PropBlockKind, string>> = {
   Button: "BUTTON",
   Input: "INPUT",
   Video: "VIDEO",
+  Slide: "SLIDE",
 };
 
 function propBlockSpec(kind: PropBlockKind) {
@@ -75,6 +79,7 @@ const PROP_BLOCK_PROPS: Readonly<Record<PropBlockKind, ReadonlySet<string>>> = {
   Button: new Set(propNamesOf(propBlockSpec("Button"))),
   Input: new Set(propNamesOf(propBlockSpec("Input"))),
   Video: new Set(propNamesOf(propBlockSpec("Video"))),
+  Slide: new Set(propNamesOf(propBlockSpec("Slide"))),
 };
 
 const REQUIRED_PROPS: Readonly<Record<PropBlockKind, readonly string[]>> = {
@@ -83,7 +88,37 @@ const REQUIRED_PROPS: Readonly<Record<PropBlockKind, readonly string[]>> = {
   Button: requiredPropNamesOf(propBlockSpec("Button")),
   Input: requiredPropNamesOf(propBlockSpec("Input")),
   Video: requiredPropNamesOf(propBlockSpec("Video")),
+  Slide: requiredPropNamesOf(propBlockSpec("Slide")),
 };
+
+/* Spec 3.0 size validation (KL3026). */
+const SIZE_RE = /^-?\d+(?:\.\d+)?(px|em|rem|%)$/;
+const SIZE_NONNEG_RE = /^\d+(?:\.\d+)?(px|em|rem|%)$/;
+/** IMAGE sizes also accept a bare number (legacy px spelling, e.g. WIDTH "800"). */
+const IMAGE_SIZE_RE = /^\d+(?:\.\d+)?(px|em|rem|%)?$/;
+
+function isSize(value: string, opts: { negative?: boolean; auto?: boolean } = {}): boolean {
+  const v = value.trim().toLowerCase();
+  if (opts.auto && v === "auto") return true;
+  return (opts.negative ? SIZE_RE : SIZE_NONNEG_RE).test(v);
+}
+
+function isImageSize(value: string, auto = false): boolean {
+  const v = value.trim().toLowerCase();
+  if (auto && v === "auto") return true;
+  return IMAGE_SIZE_RE.test(v);
+}
+
+/** Page-level STYLE WIDTH: a px content-column width, 480–1600 (spec 3.0). */
+export function parseContentWidth(value: string): number | null {
+  const match = /^(\d+(?:\.\d+)?)px$/i.exec(value.trim());
+  if (match === null) return null;
+  const n = Number(match[1]);
+  return n >= 480 && n <= 1600 ? n : null;
+}
+
+/** Default content-column width when STYLE WIDTH is absent (spec 3.0). */
+export const DEFAULT_CONTENT_WIDTH = 860;
 
 const KNOWN_PROP_BLOCK_KINDS: ReadonlySet<string> = new Set(Object.keys(PROP_BLOCK_COMMAND_NAMES));
 
@@ -157,6 +192,7 @@ interface WalkContext {
   inRow: boolean;
   inTable: boolean;
   inSidebar: boolean;
+  inCarousel: boolean;
   topLevel: boolean;
 }
 
@@ -164,6 +200,13 @@ class Analyzer {
   readonly diagnostics: Diagnostic[] = [];
   private readonly registry?: PluginRegistry;
   private pageHasForm = false;
+  private page: PageNode | null = null;
+
+  /** A STYLE rule property for an element tag, when the page has one. */
+  private styleRuleProp(tag: string, name: string): Prop | undefined {
+    const rule = this.page?.style?.rules.find((r) => r.selector.toUpperCase() === tag);
+    return rule ? getProp(rule.props, name) : undefined;
+  }
 
   constructor(registry?: PluginRegistry) {
     this.registry = registry;
@@ -183,6 +226,7 @@ class Analyzer {
   }
 
   analyzePage(page: PageNode): void {
+    this.page = page;
     this.checkHead(page);
     this.checkStyle(page);
     this.checkBody(page);
@@ -318,6 +362,28 @@ class Analyzer {
     this.checkDuplicateProps(style.props, "STYLE");
     this.checkValueKinds(style.props, STYLE_PROP_SPECS, "STYLE");
     this.checkStyleValues(style.props);
+    this.checkLayoutStyleProps(style.props, "STYLE", null);
+    // Page-level WIDTH sets the content column (spec 3.0 §6.4).
+    const width = getProp(style.props, "WIDTH");
+    if (width !== undefined && typeof width.value === "string" && parseContentWidth(width.value) === null) {
+      this.reportError(
+        "KL3026",
+        `Invalid STYLE WIDTH "${width.value}": the page-level WIDTH sets the content column and must be a px value between 480px and 1600px (default 860px)`,
+        width.span,
+        {
+          description: 'Change WIDTH to "1100px"',
+          edits: [
+            {
+              line: width.span.line,
+              column: width.span.column,
+              endLine: width.span.endLine,
+              endColumn: width.span.endColumn,
+              newText: 'WIDTH "1100px"',
+            },
+          ],
+        },
+      );
+    }
     for (const rule of style.rules) {
       const selector = rule.selector.toUpperCase();
       if (!STYLE_SELECTORS.has(selector)) {
@@ -331,7 +397,106 @@ class Analyzer {
       this.checkDuplicateProps(rule.props, `STYLE ${selector}`);
       this.checkValueKinds(rule.props, STYLE_PROP_SPECS, `STYLE ${selector}`);
       this.checkStyleValues(rule.props);
+      this.checkLayoutStyleProps(rule.props, `STYLE ${selector}`, selector);
     }
+  }
+
+  /**
+   * Spec 3.0 layout style values: SHADOW/TRANSFORM/STICKY/OVERLAY/
+   * VISIBLE enumerations (KL3010), LETTERSPACING and margins
+   * (KL3026), BACKGROUNDIMAGE URL policy (KL3003), and STICKY
+   * placement (KL3025 when the owner is not HEADER).
+   * `owner` is the rule selector or container tag, null for globals.
+   */
+  private checkLayoutStyleProps(props: Prop[], context: string, owner: string | null): void {
+    const enumCheck = (name: string, allowed: readonly string[]): void => {
+      const prop = getProp(props, name);
+      if (prop === undefined || typeof prop.value !== "string") return;
+      const value = prop.value.trim().toLowerCase();
+      if (!allowed.includes(value)) {
+        const closest = closestMatch(value, [...allowed]);
+        this.reportError(
+          "KL3010",
+          `Invalid ${name} "${prop.value}" in ${context}: expected one of ${allowed.join(", ")}`,
+          prop.span,
+          closest === null
+            ? undefined
+            : {
+                description: `Change ${name} to "${closest}"`,
+                edits: [
+                  {
+                    line: prop.span.line,
+                    column: prop.span.column,
+                    endLine: prop.span.endLine,
+                    endColumn: prop.span.endColumn,
+                    newText: `${name} "${closest}"`,
+                  },
+                ],
+              },
+        );
+      }
+    };
+    enumCheck("SHADOW", SHADOW_PRESETS);
+    enumCheck("TRANSFORM", TEXT_TRANSFORMS);
+    enumCheck("STICKY", ["true", "false"]);
+    const sticky = getProp(props, "STICKY");
+    if (sticky !== undefined && owner !== null && owner !== "HEADER") {
+      this.reportWarning(
+        "KL3025",
+        `STICKY in ${context}: only HEADER can stick to the top of the viewport; the property is ignored here`,
+        sticky.span,
+      );
+    }
+    const overlay = getProp(props, "OVERLAY");
+    if (overlay !== undefined && typeof overlay.value === "string") {
+      const v = overlay.value.trim();
+      const ok =
+        /^(dark|light)$/i.test(v) ||
+        /^#[0-9a-fA-F]{3,8}$/.test(v) ||
+        /^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/i.test(v) ||
+        /^[a-zA-Z]+$/.test(v);
+      if (!ok) {
+        this.reportError(
+          "KL3010",
+          `Invalid OVERLAY "${overlay.value}" in ${context}: expected "dark", "light" or a CSS colour such as "rgba(1,10,30,0.6)"`,
+          overlay.span,
+        );
+      }
+    }
+    const visible = getProp(props, "VISIBLE");
+    if (visible !== undefined && typeof visible.value === "string") {
+      const n = Number(visible.value.trim());
+      if (!Number.isInteger(n) || n < 1 || n > 4) {
+        this.reportError(
+          "KL3010",
+          `Invalid VISIBLE "${visible.value}" in ${context}: expected "1", "2", "3" or "4" (slides shown at once on wide screens)`,
+          visible.span,
+        );
+      }
+    }
+    for (const name of ["LETTERSPACING", "MARGINTOP", "MARGINBOTTOM"] as const) {
+      const prop = getProp(props, name);
+      if (prop !== undefined && typeof prop.value === "string" && !isSize(prop.value, { negative: name !== "LETTERSPACING" })) {
+        this.reportError(
+          "KL3026",
+          `Invalid ${name} "${prop.value}" in ${context}: expected a size such as "2px" or "0.18em"`,
+          prop.span,
+          {
+            description: `Change ${name} to "0px"`,
+            edits: [
+              {
+                line: prop.span.line,
+                column: prop.span.column,
+                endLine: prop.span.endLine,
+                endColumn: prop.span.endColumn,
+                newText: `${name} "0px"`,
+              },
+            ],
+          },
+        );
+      }
+    }
+    this.checkUrlProp(getProp(props, "BACKGROUNDIMAGE"), context);
   }
 
   /** KL3019: style values must not break out of their declaration. */
@@ -387,7 +552,7 @@ class Analyzer {
     });
     this.walkNodes(
       body.children,
-      { inList: false, inForm: false, inRow: false, inTable: false, inSidebar: false, topLevel: true },
+      { inList: false, inForm: false, inRow: false, inTable: false, inSidebar: false, inCarousel: false, topLevel: true },
       inputIds,
     );
   }
@@ -421,6 +586,67 @@ class Analyzer {
         case "Container": {
           if (!KNOWN_CONTAINER_TAGS.has(node.tag)) {
             this.reportError("KL3001", `Unknown command "${node.tag}"`, node.span);
+          }
+          // Spec 3.0 instance style props on the container itself.
+          const instanceProps = node.props ?? [];
+          if (instanceProps.length > 0) {
+            this.checkUnknownProps(instanceProps, STYLE_PROPS, node.tag);
+            this.checkDuplicateProps(instanceProps, node.tag);
+            this.checkValueKinds(instanceProps, STYLE_PROP_SPECS, node.tag);
+            this.checkStyleValues(instanceProps);
+            this.checkLayoutStyleProps(instanceProps, node.tag, node.tag);
+          }
+          if (node.tag === "COLUMNS") {
+            if (node.children.length < 2 || node.children.length > 4) {
+              this.reportWarning(
+                "KL3025",
+                `COLUMNS has ${node.children.length} column ${node.children.length === 1 ? "child" : "children"}: a columns row holds 2 to 4 columns (each a DIV or SECTION)`,
+                node.span,
+              );
+            }
+            for (const child of node.children) {
+              if (!(child.kind === "Container" && (child.tag === "DIV" || child.tag === "SECTION"))) {
+                this.reportWarning(
+                  "KL3025",
+                  "COLUMNS child is not a DIV or SECTION: wrap each column's content in a DIV or SECTION",
+                  child.span,
+                );
+              }
+            }
+          }
+          if (node.tag === "CAROUSEL") {
+            const slides = node.children.filter((c) => c.kind === "Slide");
+            if (slides.length === 0) {
+              this.reportWarning(
+                "KL3025",
+                "CAROUSEL has no SLIDE children: add SLIDE blocks with SOURCE and ALT",
+                node.span,
+              );
+            }
+            for (const child of node.children) {
+              if (child.kind !== "Slide") {
+                this.reportWarning(
+                  "KL3025",
+                  "CAROUSEL child is not a SLIDE: a carousel holds SLIDE blocks only",
+                  child.span,
+                );
+              }
+            }
+          }
+          // Hero background needs an accessible description (KL3027).
+          const bgImage =
+            getProp(instanceProps, "BACKGROUNDIMAGE") ??
+            this.styleRuleProp(node.tag, "BACKGROUNDIMAGE");
+          if (bgImage !== undefined) {
+            const bgAlt =
+              getProp(instanceProps, "BGALT") ?? this.styleRuleProp(node.tag, "BGALT");
+            if (bgAlt === undefined) {
+              this.reportWarning(
+                "KL3027",
+                `${node.tag} has a BACKGROUNDIMAGE but no BGALT: add BGALT "…" describing the background image for screen readers and search engines`,
+                node.span,
+              );
+            }
           }
           if (node.tag === "ROW" && !context.inTable) {
             this.reportWarning("KL3020", "ROW outside TABLE: rows only render inside a TABLE", node.span);
@@ -471,6 +697,7 @@ class Analyzer {
               inRow: node.tag === "ROW" ? true : context.inRow && node.tag !== "TABLE",
               inTable: node.tag === "TABLE" ? true : context.inTable,
               inSidebar: node.tag === "SIDEBAR" ? true : context.inSidebar,
+              inCarousel: node.tag === "CAROUSEL" ? true : context.inCarousel,
               topLevel: false,
             },
             inputIds,
@@ -489,7 +716,8 @@ class Analyzer {
         case "Link":
         case "Button":
         case "Input":
-        case "Video": {
+        case "Video":
+        case "Slide": {
           this.checkPropBlock(node, context, inputIds);
           break;
         }
@@ -700,6 +928,110 @@ class Analyzer {
           "KL3014",
           "IMAGE missing ALT text: add ALT for accessibility",
           node.span,
+        );
+      }
+      // Spec 3.0 size validation for WIDTH / HEIGHT / RADIUS.
+      const sizeCheck = (name: string, auto: boolean, example: string): void => {
+        const prop = getProp(node.props, name);
+        if (prop !== undefined && typeof prop.value === "string" && !isImageSize(prop.value, auto)) {
+          this.reportError(
+            "KL3026",
+            `Invalid ${name} "${prop.value}" in IMAGE: expected a size such as "${example}" (px, em, rem or %)`,
+            prop.span,
+            {
+              description: `Change ${name} to "${example}"`,
+              edits: [
+                {
+                  line: prop.span.line,
+                  column: prop.span.column,
+                  endLine: prop.span.endLine,
+                  endColumn: prop.span.endColumn,
+                  newText: `${name} "${example}"`,
+                },
+              ],
+            },
+          );
+        }
+      };
+      sizeCheck("WIDTH", false, "600px");
+      sizeCheck("HEIGHT", true, "340px");
+      sizeCheck("RADIUS", false, "12px");
+      const position = getProp(node.props, "POSITION");
+      if (position !== undefined && typeof position.value === "string") {
+        const value = position.value.trim().toLowerCase();
+        if (!IMAGE_POSITIONS.includes(value)) {
+          const closest = closestMatch(value, [...IMAGE_POSITIONS]);
+          this.reportError(
+            "KL3010",
+            `Invalid POSITION "${position.value}" in IMAGE: expected one of ${IMAGE_POSITIONS.join(", ")}`,
+            position.span,
+            closest === null
+              ? undefined
+              : {
+                  description: `Change POSITION to "${closest}"`,
+                  edits: [
+                    {
+                      line: position.span.line,
+                      column: position.span.column,
+                      endLine: position.span.endLine,
+                      endColumn: position.span.endColumn,
+                      newText: `POSITION "${closest}"`,
+                    },
+                  ],
+                },
+          );
+        }
+      }
+    }
+
+    if (kind === "Slide") {
+      if (!context.inCarousel) {
+        this.reportWarning(
+          "KL3025",
+          "SLIDE outside CAROUSEL: slides only rotate inside a CAROUSEL (this one renders as an image with its caption)",
+          node.span,
+        );
+      }
+      if (getProp(node.props, "ALT") === undefined) {
+        this.reportWarning(
+          "KL3014",
+          "SLIDE missing ALT text: add ALT for accessibility",
+          node.span,
+        );
+      }
+    }
+
+    // Spec 3.0 WIDTH "full" | size on BUTTON and LINK.
+    if (kind === "Button" || kind === "Link") {
+      const width = getProp(node.props, "WIDTH");
+      if (width !== undefined && typeof width.value === "string") {
+        const value = width.value.trim().toLowerCase();
+        if (value !== "full" && !isSize(value)) {
+          this.reportError(
+            "KL3010",
+            `Invalid WIDTH "${width.value}" in ${label}: expected "full" or a size such as "220px"`,
+            width.span,
+            {
+              description: 'Change WIDTH to "full"',
+              edits: [
+                {
+                  line: width.span.line,
+                  column: width.span.column,
+                  endLine: width.span.endLine,
+                  endColumn: width.span.endColumn,
+                  newText: 'WIDTH "full"',
+                },
+              ],
+            },
+          );
+        }
+      }
+      const radius = getProp(node.props, "RADIUS");
+      if (radius !== undefined && typeof radius.value === "string" && !isSize(radius.value)) {
+        this.reportError(
+          "KL3026",
+          `Invalid RADIUS "${radius.value}" in ${label}: expected a size such as "999px"`,
+          radius.span,
         );
       }
     }

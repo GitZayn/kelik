@@ -699,11 +699,13 @@ async function commandMigrate(args: string[]): Promise<number> {
     return 0;
   }
   if ((declMajor ?? 0) >= 1 && (declMajor ?? 0) < (curMajor ?? 0)) {
-    // Spec 2.0's breaking change is the default output target only
-    // (§12): 1.x programs still compile, so migration is a report,
-    // not a rewrite.
+    // The breaking changes are rendering defaults only (§12): the
+    // 2.0 default output target and the 3.0 full-bleed bands with
+    // an 860px content column. Older programs still compile, so
+    // migration is a report, not a rewrite.
+    const layoutNote = `\nLayout changed in spec 3.0: BACKGROUND bands (HEADER/SECTION/FOOTER) now span the full viewport width with content in an 860px column. It still compiles unchanged; nest a band in a DIV for the old inset look, or set STYLE WIDTH (480–1600px) to change the column.\n`;
     process.stdout.write(
-      `Spec version: ${declared} (compiler implements ${SPEC_VERSION}); compatible — 1.x files still compile under 2.0.${defaultChangeNote}`,
+      `Spec version: ${declared} (compiler implements ${SPEC_VERSION}); compatible — ${declMajor}.x files still compile under ${SPEC_VERSION}.${declMajor === 1 ? defaultChangeNote : ""}${layoutNote}`,
     );
     return 0;
   }

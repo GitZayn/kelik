@@ -32,12 +32,12 @@ Why that matters, in order:
    compiler enforces at build time.
 5. **Lightweight.** Output is a single file with only-needed CSS, system
    fonts, and zero JavaScript unless a button carries an action. A plain
-   page is **1,409 bytes** including its proof record (measured below).
+   page is **1,484 bytes** including its proof record (measured below).
    Lightweight is a real benefit, but it is the supporting claim — the
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 2.3); the compiler is version 2.3.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 3.0); the compiler is version 3.0.0.
 
 ## Quick start
 
@@ -68,11 +68,14 @@ Target selection order: `--target` flag (or `kelik.json` `"target"`)
 → the page's `HEAD TARGET` → **`html`**. An invalid `TARGET` value is
 error KL3024 with a fix.
 
-**Migrating from 1.x:** spec 2.0's breaking change is only the default
-target. 1.x files still compile; a file without `TARGET` now produces
-HTML where 1.x produced canvas. Add `TARGET "canvas"` to keep the
-canvas output. `kelik migrate <file>` reports this per file, and
-compiling a 1.x file warns KL3016 with the same note.
+**Migrating from 1.x/2.x:** spec 2.0's breaking change was the
+default target; spec 3.0's is layout geometry — background bands
+now bleed edge-to-edge and the content column defaults to 860px.
+Older files still compile. Add `TARGET "canvas"` to keep 1.x canvas
+output; nest a band in a `DIV` for the old inset look, or set
+`STYLE WIDTH "1100px"` for the old HTML measure. `kelik migrate
+<file>` reports this per file, and compiling an older-major file
+warns KL3016 with the same notes.
 
 ## Two output targets
 
@@ -111,6 +114,104 @@ is selectable only in Reader view. Choose it when you want identical,
 compiler-controlled rendering everywhere; choose HTML for native
 behaviour and the smallest, safest-for-SEO output.
 
+## Layout (v3.0)
+
+Spec 3.0 makes real-world page geometry expressible on both targets:
+
+- **Full-bleed bands.** A page-flow `HEADER`, `SECTION` or `FOOTER`
+  with a `BACKGROUND` (colour or `linear-gradient(...)`) or
+  `BACKGROUNDIMAGE` spans the full viewport width; its content stays
+  in the centred column. Nest the band in a `DIV` when you want an
+  inset box instead.
+- **Content width.** Page-level `WIDTH "1100px"` in `STYLE` sets the
+  column (480–1600px; default 860px) for the canvas column, the HTML
+  `.wrap`, and the sidebar layout's main column.
+- **Columns.** `COLUMNS` lays 2–4 `DIV`/`SECTION` children side by
+  side (equal widths, `GAP` gutter) at ≥760px and stacks them below.
+  Reading order, focus order and the mirror follow column order.
+- **Instance props.** Leading style lines inside a container style
+  that one instance (`BACKGROUND`, `PADDING`, `RADIUS`, `BORDER`,
+  `SHADOW "card"|"soft"`, margins, …), overriding its element rule —
+  how hero, card and call-to-action sections differ on one page.
+- **Carousel.** `CAROUSEL` of `SLIDE` blocks (`SOURCE`/`ALT`/
+  `CAPTION`) with arrows, dots, five-second auto-advance pausing on
+  hover/focus, uniform cover `HEIGHT`, and `VISIBLE "3"` slides per
+  view on wide screens.
+- **Heroes and media.** `BACKGROUNDIMAGE` + `OVERLAY` + `BGALT` for
+  photo heroes; `IMAGE RADIUS` for rounded corners; `IMAGE HEIGHT`
+  for cover-cropped uniform photos (`POSITION "top"` anchors the
+  crop); an `IMAGE` followed by `TEXT` is the caption pattern.
+- **Calls to action.** `LINK` with `BACKGROUND` renders as a pill
+  (for `tel:`/`https:` actions); `BUTTON VARIANT "outline"|"pill"`
+  and `WIDTH "full"` cover the rest. `HEADER` with `STICKY "true"`
+  pins while scrolling.
+
+```kelik
+STYLE
+    WIDTH "1100px"
+END STYLE
+BODY
+    SECTION
+        BACKGROUND "linear-gradient(160deg,#022976,#01173f 55%,#010a1e)"
+        PADDING "56px 0px"
+        H1 "Learn. Drive. Succeed."
+        COLUMNS
+            DIV
+                LINK
+                    TEXT "Call now"
+                    URL "tel:+447729820644"
+                    BACKGROUND "#d90416"
+                    WIDTH "full"
+                END
+            END
+            DIV
+                LINK
+                    TEXT "WhatsApp us"
+                    URL "https://wa.me/447729820644"
+                    BACKGROUND "#1faa55"
+                    WIDTH "full"
+                END
+            END
+        END
+    END
+    COLUMNS
+        DIV
+            BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+            RADIUS "18px"
+            PADDING "26px"
+            SHADOW "soft"
+            H3 "Patient tuition"
+            P "Calm, structured lessons."
+        END
+        DIV
+            BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+            RADIUS "18px"
+            PADDING "26px"
+            SHADOW "soft"
+            H3 "Test routes"
+            P "Local routes, practised properly."
+        END
+        DIV
+            BACKGROUND "linear-gradient(170deg,#102f63,#0d2b5c)"
+            RADIUS "18px"
+            PADDING "26px"
+            SHADOW "soft"
+            H3 "Mock tests"
+            P "A full mock before the real thing."
+        END
+    END
+END BODY
+```
+
+The full worked example is
+[`examples/layout.kelik`](examples/layout.kelik) (sticky header,
+photo hero, three-column cards, carousel, rounded cover image);
+screenshots are in `docs/screenshots/layout-desktop.png`,
+`layout-mobile.png` and `layout-tutorial.png`. Layout mistakes are
+diagnostics, not silent breakage: KL3025 (columns/carousel/sticky
+placement), KL3026 (invalid sizes, with fixes), KL3027 (hero image
+without `BGALT`).
+
 ## Click-to-Edit (v2.1)
 
 Compile a page editable, click any text in the browser, type, and
@@ -144,7 +245,7 @@ and a dirty indicator tracks unsaved changes.
   after in-browser edits, recompile the saved source. Budgets count
   the edit runtime (reported as the `edit-runtime` part).
 - Normal compiles are unaffected: no edit runtime is emitted, and
-  output matches spec 2.0 apart from proof version fields.
+  output matches the current spec apart from proof version fields.
 
 ![Click-to-Edit: the edit-demo page with its toolbar and an open heading editor](docs/screenshots/edit-mode.png)
 
@@ -173,7 +274,7 @@ Real output (excerpt):
 - Title: "Zee Developers | Web Design"
 - Description: "Professional website development services"
 - Target: html (the default: native semantics, smallest output, recommended for SEO-critical pages)
-- Sizes: html 3,103 bytes, canvas 18,178 bytes (no BUDGET set).
+- Sizes: html 3,187 bytes, canvas 20,150 bytes (no BUDGET set).
 - Reading: 2 paragraphs, about 27 words — roughly 1 minute to read.
 
 ## Structure
@@ -281,7 +382,7 @@ END PAGE
 
 (The full pair is committed: [`examples/voice-demo.txt`](examples/voice-demo.txt)
 → [`examples/voice-demo.kelik`](examples/voice-demo.kelik), 16 commands,
-checks clean, compiles to 3,748 bytes inside its 20KB budget.)
+checks clean, compiles inside its 20KB budget.)
 Ununderstood lines never abort the run: they are reported with a
 reason and the closest understood command, the rest still generates
 a page, and the exit code distinguishes clean (0) from partial (1).
@@ -345,25 +446,30 @@ citations. API: `voiceToKelik(transcript)` →
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 2.3.0, bundled examples. Every size
+Compiler `stats.bytes`, Kelik 3.0.0, bundled examples. Every size
 includes the embedded proof record (~1.1 KB) and, on canvas, the
-Reader view (2,332 B) and mirror. Non-edit sizes are unchanged
-from 2.1 apart from proof version fields (a few bytes of proof
-convergence padding at most).
+Reader view and mirror. Canvas runtime chunks are feature-gated:
+pages that use columns, carousels, sticky bands or hero images pay
+for those engines; plain pages stay close to their pre-3.0 weight.
 
 | Example | HTML target | gzip | Canvas target | gzip |
 | --- | ---: | ---: | ---: | ---: |
-| `plain.kelik` | 1,409 B | 589 B | 16,655 B | 6,000 B |
-| `contact.kelik` | 2,763 B | 1,250 B | 17,336 B | 6,220 B |
-| `zee-developers.kelik` | 3,103 B | 1,406 B | 18,178 B | 6,483 B |
-| `budget.kelik` (budget 20,000) | 2,389 B | 1,046 B | 18,051 B | 6,474 B |
-| `tutorial.kelik` (TARGET canvas) | — | — | 27,576 B | 9,299 B |
-| `edit-demo.kelik` (edit mode) | — | — | 35,568 B | 11,564 B |
+| `plain.kelik` | 1,484 B | 638 B | 18,647 B | 6,819 B |
+| `contact.kelik` | 2,838 B | 1,289 B | 19,328 B | 7,031 B |
+| `zee-developers.kelik` | 3,187 B | 1,421 B | 20,150 B | 7,293 B |
+| `budget.kelik` (budget 20,000) | 2,532 B | 1,098 B | 20,045 B | 7,298 B |
+| `tutorial.kelik` (TARGET canvas) | — | — | 32,250 B | 11,178 B |
+| `layout.kelik` (TARGET canvas) | 10,896 B | 3,664 B | 34,716 B | 11,890 B |
+| `edit-demo.kelik` (edit mode) | — | — | 40,886 B | 13,577 B |
 
-The edit-mode row includes the edit runtime: 13,980 B on
-`edit-demo` (edit JS + toolbar + the embedded source and span map,
-which grow with the page; 9,236 B on the plain page), reported per
-compile as the `edit-runtime` part.
+The edit-mode row includes the edit runtime (edit JS + toolbar +
+the embedded source and span map, which grow with the page),
+reported per compile as the `edit-runtime` part. Before 3.0 the
+plain page measured 1,409 B (html) / 16,655 B (canvas) and the
+tutorial 5,743 B / 27,576 B; the 3.0 growth is the layout engine
+(full-bleed bands, text styles, columns/carousel/sticky chunks —
+feature-gated, so a page pays only for the constructs it uses) and
+the HTML `.wrap` column.
 
 How to read this honestly:
 
@@ -373,14 +479,13 @@ How to read this honestly:
   output, lazy images. The test suite enforces budgets including the
   proof record (plain page < 1,500 B; the Zee Developers page
   < 3,400 B), and authors can enforce their own with `BUDGET`.
-- The **canvas target** pays a fixed cost: runtime 11,682 B on the
-  plain page (layout, drawing, hit-testing, keyboard, forms) +
-  Reader view 2,332 B + scene/theme/mirror/proof. Content growth on
-  top is small (plain → full marketing page ≈ +1.5 KB). Before 2.0
-  the plain canvas page was 13,599 B; the +3,076 B is the Reader
-  view, landmark mirror with real form controls, and reading-order
-  focus handling — measured, and reported per compile in `parts`
-  (`runtime`, `reader`, `mirror`, `proof`, …).
+- The **canvas target** pays a fixed cost: the layout/drawing/
+  hit-testing/keyboard/forms runtime + Reader view +
+  scene/theme/mirror/proof. Content growth on top is small (plain →
+  full marketing page ≈ +1.5 KB), and 3.0's optional layout chunks
+  (columns, carousel, sticky, hero backgrounds, pill links) are
+  emitted only when the scene uses them — measured per compile in
+  `parts` (`runtime`, `reader`, `mirror`, `proof`, …).
 - Both targets are single self-contained files (images the page
   references are the only extra requests). `stats` reports `bytes`,
   `gzipBytes` and `requests` so page weight is never a guess.
@@ -394,7 +499,7 @@ compiler caught during authoring — is in
 ## Language tour
 
 ```kelik
-// kelik: 2.0
+// kelik: 3.0
 PAGE "Hello"
 
 HEAD
@@ -449,10 +554,15 @@ END PAGE
   `ITEM`, `CODE` (monospace box), `CELL` (table cell).
 - **Containers:** `HEADER`, `NAV`, `MAIN`, `SECTION`, `FOOTER`, `DIV`,
   `LIST`, `TABLE` (with `ROW`/`CELL`), `SIDEBAR` (tutorial chapter
-  nav), `FORM` (optional title string).
-- **Property blocks:** `IMAGE`, `LINK`, `BUTTON`, `INPUT`, `VIDEO`
-  take `KEY "value"` / `KEY TRUE` lines; `BUTTON "text"` is inline
-  shorthand.
+  nav), `COLUMNS` (2–4 `DIV`/`SECTION` columns), `CAROUSEL` (of
+  `SLIDE`s), `FORM` (optional title string). Containers may start
+  with instance style props (`BACKGROUND`, `PADDING`, …) that style
+  that one instance.
+- **Property blocks:** `IMAGE` (`RADIUS`, cover `HEIGHT`/`POSITION`),
+  `LINK` (pill form with `BACKGROUND`), `BUTTON` (`VARIANT`
+  `primary|dark|outline|pill`, `WIDTH "full"`), `INPUT`, `VIDEO`,
+  `SLIDE` take `KEY "value"` / `KEY TRUE` lines; `BUTTON "text"` is
+  inline shorthand.
 - **Actions** are closed (`OPEN_CONTACT`, `SUBMIT_FORM`); anything
   else is KL3004. No arbitrary JavaScript exists in Kelik source.
 - **Strings** support `\"`, `\\`, `\n`; `//` starts a comment;
@@ -586,9 +696,10 @@ the analyzer imports it and `grammar.json` serializes it.
 | 17 | Click-to-Edit (2.1): editable canvas pages, source-span round-trip, Save .kelik | Done |
 | 18 | EXPLAIN mode + i18n mechanism (2.2): plain-English walkthroughs with measured checks/suggestions, `--lang en|ur` | Done |
 | 19 | Voice authoring (2.3): deterministic transcript parser, `kelik voice`, Studio microphone contract, Zarvik aliases | Done |
-| 20 | Playground (Kelik Studio) | Not started — voice contract defined in docs/VOICE.md |
-| 21 | Testing | 360 tests, all passing |
-| 22 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 20 | Layout parity (3.0): full-bleed bands, COLUMNS, CAROUSEL, sticky/hero/component styling, WH Driving School acceptance rebuild | Done |
+| 21 | Playground (Kelik Studio) | Not started — voice contract defined in docs/VOICE.md |
+| 22 | Testing | 387 tests, all passing |
+| 23 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -598,7 +709,7 @@ Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 ```sh
 npm install
 npm run build        # tsc -> dist/
-npm test             # vitest run (360 tests)
+npm test             # vitest run (387 tests)
 npm run typecheck    # tsc --noEmit
 npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```
@@ -606,6 +717,8 @@ npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 Suites by phase: lexer, parser, semantic, codegen, canvas,
 target-a11y (target selection, focus order, Reader view), cli,
 budget-proof, edit-mode (Click-to-Edit spans, round-trips, goldens),
+layout (3.0 bands/columns/carousel/sticky/hero geometry via a vm
+runtime harness, KL3025–KL3027, proof + determinism),
 explain (walkthrough, suggestions, JSON schema), i18n (catalogs,
 fallback marking, --lang), voice (transcript fixtures, partial
 success, Zarvik aliases, CLI/stdin/JSON),

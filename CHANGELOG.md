@@ -7,6 +7,113 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.0.0] - 2026-12-10
+
+Layout parity release (language spec 3.0, **breaking** per §12):
+Kelik pages can now match real-world designs — full-bleed bands, a
+configurable content column, multi-column card grids, carousels,
+sticky headers, photo heroes and per-component styling — on both
+targets. The breaking change is a rendering default (bands bleed;
+the HTML column defaults to 860px); no 2.x program becomes an
+error, and KL3016/`kelik migrate` name the remedies.
+
+### Added
+
+- **Full-bleed bands.** A page-flow `HEADER`/`SECTION`/`FOOTER`
+  with `BACKGROUND` or `BACKGROUNDIMAGE` spans the full viewport
+  width with content in the centred column (canvas band rect
+  `x=0, w=viewport`; HTML band element + inner `.wrap`). `MAIN` is
+  transparent for band flow; bands nested in a `DIV`, a `COLUMNS`
+  column or the sidebar main column render as inset boxes — the
+  documented way to keep the pre-3.0 look.
+- **`COLUMNS`.** 2–4 `DIV`/`SECTION` children in equal widths with
+  a `GAP` gutter (default 24px) at ≥760px, stacked below; row
+  height is the tallest column. Mirror, focus and edit order follow
+  column order. Wrong counts/children warn KL3025 and still render.
+- **`CAROUSEL` + `SLIDE`.** Slides (`SOURCE`/`ALT`/`CAPTION`, with
+  `"Name — rest"` caption titles), prev/next arrows, dots,
+  five-second auto-advance pausing on hover/focus, keyboard arrows
+  when focused, uniform cover `HEIGHT`, `VISIBLE "1"`–`"4"` slides
+  per view. HTML uses a scroll-snap track + a small runtime counted
+  in parts/budget; the mirror lists slide alts/captions in order.
+- **Container instance props.** Leading style lines inside a
+  container style that one instance, overriding its element rule —
+  distinct hero/card/CTA sections without classes.
+- **Content width.** Page-level `STYLE WIDTH` (px, 480–1600,
+  default 860) drives the canvas column, HTML `.wrap` and the
+  sidebar main column. Out-of-range values are KL3026 with a fix.
+- **Component styling.** `PADDING` (1–4 lengths), `MARGIN`/
+  `MARGINTOP`/`MARGINBOTTOM`, `RADIUS`, `BORDER`, `SHADOW` presets
+  (`"none"`/`"card"`/`"soft"`), `ALIGN`/`SIZE`/`LETTERSPACING`/
+  `TRANSFORM` text contexts, heading margins, responsive heading
+  scaling below 760px, `linear-gradient(...)` backgrounds, and
+  `HEADER STICKY "true"` (canvas pins band + hit regions; HTML
+  `position:sticky`).
+- **Hero pattern.** `BACKGROUNDIMAGE` + `OVERLAY` (colour with
+  alpha, or `"dark"`/`"light"`) + `BGALT`; children render over the
+  cover image. Missing `BGALT` warns KL3027.
+- **Image sizing.** `IMAGE RADIUS` (rounded corners both targets),
+  `HEIGHT` cover semantics with `POSITION "top"|"center"|"bottom"`,
+  aspect-preserving default within the column; invalid sizes are
+  KL3026. The caption pattern (IMAGE then TEXT) is documented.
+- **Buttons and pill links.** `BUTTON VARIANT "outline"|"pill"`,
+  `BACKGROUND`/`COLOR`/`WIDTH` props (`WIDTH "full"` stretches);
+  `LINK` with `BACKGROUND` renders as a pill call to action for
+  `tel:`/`https:` actions.
+- **Diagnostics KL3025–KL3027** (layout placement, invalid sizes
+  with fixes, hero without `BGALT`), plus `kelik migrate` layout
+  notes and KL3016 2.x→3.0 guidance. Proof verification counts
+  carousel slides and hero backgrounds as images, and proof text
+  tokens ignore `aria-hidden` control glyphs.
+- **`examples/layout.kelik`** — sticky header, photo hero,
+  three-column cards, carousel, rounded cover image, `WIDTH
+  "1100px"`; screenshots in `docs/screenshots/layout-*.png`.
+
+### Changed
+
+- **Visual breaking change:** background bands bleed (see above);
+  the HTML content column defaults to 860px (was 1100px). Golden
+  hashes were recaptured at 3.0 for this documented reason.
+  Example `// kelik:` headers moved to 3.0 so the examples compile
+  warning-free (content unchanged).
+- Canvas runtime chunks (columns, carousel, sticky, hero
+  backgrounds, pill links, gradients, box styling) are
+  feature-gated: plain canvas is 18,913 B (was 16,655 B), plain
+  HTML 1,484 B (was 1,409 B); tutorial canvas 32,711 B (was
+  27,576 B), tutorial HTML 6,086 B (was 5,743 B).
+- `grammar.json` + TextMate grammar regenerated (spec 3.0, 32
+  commands, 46 properties).
+
+### Fixed
+
+- WH acceptance-parity fixes found by rebuilding a real site:
+  canvas letter-spacing no longer leaks between text runs (nav
+  measurement was corrupted by a letterspaced tagline); canvas nav
+  links are no longer underlined; a leading header logo no longer
+  pushes the brand heading below it; carousel slides centre-crop
+  like the HTML target; canvas form fields follow the page theme,
+  clip their text and widen to 560px; HTML cover images and
+  first-view carousel slides load eagerly with synchronous decode
+  (lazy heuristics left hero photos unpainted) and render as
+  blocks; a negative `MARGINTOP` overlap is positioned in HTML so
+  its background paints above the overlapped photo.
+
+### Notes
+
+- 387 tests passing (was 360): `tests/layout.test.ts` (26 tests —
+  grammar/semantic KL3025–KL3027, HTML grid/band/carousel/sticky/
+  cover assertions, canvas scene + vm runtime geometry at 1300px
+  and 420px, focus/edit order, proof verification and determinism).
+  Version-assertion tests updated 2.3 → 3.0; the 2.x KL3016
+  full-bleed warning is covered.
+- Known limits: columns are equal-width only; no hamburger/mobile
+  call-bar construct (nav wraps); headings are single-colour (no
+  inline accent spans); canvas text uses system font metrics
+  (Arial Narrow falls back to Arial/system-ui); backdrop blur and
+  text-stroke outlines are not expressible. The WH Driving School
+  acceptance rebuild (`~/workspace/wh-driving-kelik`) records the
+  remaining visual differences honestly.
+
 ## [2.3.0] - 2026-12-10
 
 Voice authoring release (language spec 2.3, **additive** per §12):

@@ -537,6 +537,57 @@ budget contract + proof badge, spec 1.2). Additive minor per SPEC
   features 3–4); structural editing (add/remove blocks) is
   future work if wanted.
 - **Verified at integration:** ☐ — coordinator to confirm
+- **Verified at integration:** ☐ — coordinator to confirm
+
+## Milestone 5 — Layout parity (3.0.0, 2026-12-10)
+
+Zain's verdict on the first WH Driving School Kelik rebuild — "not
+pixel perfect" — made layout parity the milestone, with the WH
+rebuild as the acceptance test ("same wh wala design pixel
+perfect"). Major per SPEC §12: spec 3.0 / compiler 3.0.0 (rendering
+defaults changed).
+
+- **Status:** Done
+- **Implemented:**
+  - Full-bleed bands: page-flow HEADER/SECTION/FOOTER with
+    BACKGROUND/BACKGROUNDIMAGE span the viewport, content in the
+    STYLE WIDTH column (default 860px, 480–1600px); MAIN
+    transparent; nested bands inset (DIV = old look). Both targets.
+  - COLUMNS (2–4 DIV/SECTION, equal widths, GAP, stack <760px),
+    CAROUSEL/SLIDE (arrows/dots/5s auto-advance pausing on
+    hover/focus, HEIGHT cover, VISIBLE 1–4), container instance
+    style props, HEADER STICKY, BACKGROUNDIMAGE+OVERLAY+BGALT
+    heroes, SECTION/DIV padding/margins/radius/border/SHADOW
+    presets, heading letter-spacing/transform/margins + responsive
+    scaling, IMAGE RADIUS/POSITION + HEIGHT cover, BUTTON
+    outline/pill + WIDTH "full", LINK pill CTAs, linear-gradient
+    backgrounds.
+  - Diagnostics KL3025 (layout placement), KL3026 (invalid sizes,
+    fixes), KL3027 (hero without BGALT); KL3016/migrate 2.x→3.0
+    guidance; proof counts slides/hero images and ignores
+    aria-hidden control glyphs. Canvas runtime chunks are
+    feature-gated (plain canvas 18,647 B vs 16,655 B pre-3.0).
+  - WH Driving School acceptance rebuild in
+    ~/workspace/wh-driving-kelik (canvas + html, comparison
+    screenshots at 1300px/390px) — see its compare/ folder and the
+    milestone report for the honest remaining differences.
+- **Files:** src/grammar.ts, src/ast.ts, src/tokens.ts,
+  src/parser.ts, src/printer.ts, src/semantic.ts,
+  src/codegen/{canvas,html,css,js}.ts, src/explain.ts,
+  src/proof.ts, src/verify.ts, src/cli.ts, src/index.ts,
+  examples/layout.kelik (new), tests/layout.test.ts (new), SPEC
+  §3.2/§4/§5/§6/§7/§8/§9/§12, README layout section, AGENTS.md,
+  llms.txt, CHANGELOG [3.0.0], regenerated grammar.json + TextMate.
+- **Tests:** tests/layout.test.ts (26). Suite: 387/387 (was 360).
+  Goldens recaptured at 3.0 (documented visual breaking change).
+- **Known limits:** equal-width columns only; no hamburger or
+  fixed mobile call-bar construct; single-colour headings (no
+  inline accent spans); system-font metrics (Arial Narrow →
+  Arial/system-ui); no backdrop blur or text-stroke outlines;
+  canvas inputs still lack mobile virtual keyboards.
+- **Remaining:** parent visual comparison + WH redeploy; Kelik
+  Studio (Playground) still not started.
+- **Verified at integration:** ☐ — coordinator to confirm
 
 ## Milestone 3 — EXPLAIN mode + i18n mechanism (2.2.0, 2026-12-10)
 

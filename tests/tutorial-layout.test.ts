@@ -91,7 +91,7 @@ function diagnosticsOf(source: string) {
 describe("grammar: v1.1 tutorial-layout additions", () => {
   it("registers SIDEBAR, CODE, ROW, CELL and the new props", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("2.3");
+    expect(grammar.specVersion).toBe("3.0");
     const names = grammar.commands.map((c) => c.name);
     for (const name of ["SIDEBAR", "CODE", "ROW", "CELL"]) {
       expect(names).toContain(name);
@@ -100,8 +100,8 @@ describe("grammar: v1.1 tutorial-layout additions", () => {
     expect(link?.props.map((p) => p.name)).toContain("ACTIVE");
     const button = grammar.commands.find((c) => c.name === "BUTTON");
     const variant = button?.props.find((p) => p.name === "VARIANT");
-    expect(variant?.values).toEqual(["primary", "dark"]);
-    expect(grammar.buttonVariants).toEqual(["primary", "dark"]);
+    expect(variant?.values).toEqual(["primary", "dark", "outline", "pill"]);
+    expect(grammar.buttonVariants).toEqual(["primary", "dark", "outline", "pill"]);
     expect(grammar.errorCodes.map((e) => e.code)).toContain("KL3020");
   });
 });

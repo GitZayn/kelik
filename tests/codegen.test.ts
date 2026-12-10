@@ -203,7 +203,7 @@ describe("codegen dispatch: generate() and compile() targets", () => {
     // The AST is returned for tooling, stamped with the spec version.
     expect(result.ast).not.toBeNull();
     expect(result.ast?.kind).toBe("Program");
-    expect(result.ast?.specVersion).toBe("2.3");
+    expect(result.ast?.specVersion).toBe("3.0");
     // Stats: byte size, gzip size and request count.
     expect(result.stats.bytes).toBe(result.bytes);
     expect(result.stats.gzipBytes).toBeGreaterThan(0);

@@ -404,6 +404,8 @@ function summariseBlock(node: BodyNode): ExplainBlock {
         LIST: "A list",
         TABLE: "A data table",
         ROW: "A table row",
+        COLUMNS: "A row of side-by-side columns",
+        CAROUSEL: "An image carousel with arrows, dots and auto-advance",
       };
       return { kind: node.tag, summary: `${names[node.tag] ?? "A block"}${detail}.` };
     }
@@ -440,6 +442,14 @@ function summariseBlock(node: BodyNode): ExplainBlock {
     case "Video": {
       const source = propString(node.props, "SOURCE") ?? "";
       return { kind: "VIDEO", summary: `A video from ${source === "" ? "(no source)" : source}.` };
+    }
+    case "Slide": {
+      const alt = propString(node.props, "ALT");
+      const caption = propString(node.props, "CAPTION");
+      return {
+        kind: "SLIDE",
+        summary: `A carousel slide${caption ? ` captioned "${excerpt(caption)}"` : ""}${alt === null ? " with no alt text" : `, described as "${excerpt(alt)}"`}.`,
+      };
     }
     case "Plugin":
       return { kind: node.name, summary: `A ${node.name} plugin block.` };
@@ -542,6 +552,9 @@ const GUIDANCE: Record<string, string> = {
   KL3017: "Fix the plugin definition (shape, duplicate command, or a throwing check()).",
   KL3019: "Remove < > { } ; url( or expression( from the style value.",
   KL3020: "Move the command to its proper place: CELL in ROW, ROW in TABLE, SIDEBAR as a direct child of BODY holding H3 and LINK.",
+  KL3025: "Fix the layout structure: COLUMNS holds 2–4 DIV/SECTION columns, CAROUSEL holds SLIDE blocks, SLIDE belongs in a CAROUSEL, and only HEADER can be STICKY.",
+  KL3026: "Use a valid size: IMAGE RADIUS/WIDTH/HEIGHT and LETTERSPACING take px/em/rem/%; the page-level STYLE WIDTH is a px value between 480px and 1600px.",
+  KL3027: "Add BGALT \"…\" next to BACKGROUNDIMAGE so the hero background has an accessible description.",
   KL3021: "Write the budget as a size such as \"20KB\" (decimal units; KiB/MiB are binary).",
   KL3022: "Shrink the largest contributors named in the message, or raise the BUDGET.",
   KL3023: "The page is close to its budget: trim content or raise the BUDGET before it fails.",

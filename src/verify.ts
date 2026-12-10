@@ -142,7 +142,12 @@ function countSceneImages(scene: readonly SceneNode[]): number {
   let count = 0;
   const walk = (node: SceneNode): void => {
     if (node.t === "img") count += 1;
-    if (node.t === "box" || node.t === "form") node.c.forEach(walk);
+    if (node.t === "car") count += node.slides.length;
+    if (node.t === "box") {
+      if (node.st?.img) count += 1;
+      node.c.forEach(walk);
+    }
+    if (node.t === "form") node.c.forEach(walk);
     if (node.t === "plugin") {
       node.ops.forEach(walk);
       node.c.forEach(walk);

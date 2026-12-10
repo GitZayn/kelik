@@ -444,16 +444,37 @@ export function decodeEntities(text: string): string {
 export function extractTokens(fragment: string): string[] {
   const tokens: string[] = [];
   const pattern = /<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>|[^<]+/gi;
+  const hiddenStack: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(fragment)) !== null) {
     const piece = match[0];
     if (piece.startsWith("<")) {
+      const tagMatch = /^<\s*(\/)?\s*([a-zA-Z][\w:-]*)/.exec(piece);
+      const tag = tagMatch?.[2]?.toLowerCase() ?? "";
+      const closing = tagMatch?.[1] === "/";
+      const selfClosing =
+        /\/\s*>$/.test(piece) ||
+        ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"].includes(tag);
+      if (hiddenStack.length > 0) {
+        if (closing) {
+          const index = hiddenStack.lastIndexOf(tag);
+          if (index >= 0) hiddenStack.length = index;
+        } else if (!selfClosing && tag !== "") {
+          hiddenStack.push(tag);
+        }
+        continue;
+      }
+      if (!closing && !selfClosing && /\baria-hidden\s*=\s*(?:"true"|'true'|true\b)/i.test(piece)) {
+        hiddenStack.push(tag);
+        continue;
+      }
       if (/^<img[\s>]/i.test(piece)) {
         const alt = /\balt="([^"]*)"/i.exec(piece);
         if (alt !== null) tokens.push(decodeEntities(alt[1] as string));
       }
       continue;
     }
+    if (hiddenStack.length > 0) continue;
     tokens.push(decodeEntities(piece));
   }
   return tokens;
