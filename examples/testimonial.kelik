@@ -1,0 +1,30 @@
+PAGE "Testimonials"
+
+HEAD
+    TITLE "What Our Customers Say"
+    DESCRIPTION "Reviews from happy customers"
+    LANGUAGE "English"
+END HEAD
+
+BODY
+    H1 "What Our Customers Say"
+
+    SECTION
+        H2 "Recent Reviews"
+
+        plugin:TESTIMONIAL
+            QUOTE "Passed first time — brilliant instructor, calm and patient on every lesson."
+            AUTHOR "Aisha Khan"
+            ROLE "Passed in Yardley, 2026"
+        END
+
+        plugin:TESTIMONIAL
+            QUOTE "Booked Monday, driving by Friday. The intensive course did exactly what it promised."
+            AUTHOR "Tom Bradley"
+        END
+    END
+
+    BUTTON "Book Your First Lesson"
+END BODY
+
+END PAGE

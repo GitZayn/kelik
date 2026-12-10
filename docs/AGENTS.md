@@ -1,0 +1,300 @@
+# Kelik for AI agents
+
+Kelik is a small, line-oriented language for building lightweight
+websites.
+
+> Naming note: Kelik takes its name from "keli" — to create, to
+> build — in Zarvik, Zain's spoken-language project. Zarvik remains
+> the spoken language; Kelik is the programming language. Files
+> written before the rename may carry a legacy `// zarvik: 1.0`
+> header; the parser accepts it as an alias of `// kelik: 1.0`. It is designed to be written and maintained by AI agents as
+well as people: the language definition is machine-readable
+(`grammar.json`), every diagnostic is structured JSON with a stable
+code, most mechanical mistakes carry a machine-applicable fix, the
+AST round-trips through a source printer, and compilation is
+deterministic (same input → byte-identical output).
+
+This guide covers the agent workflow end to end. The normative
+language definition is [SPEC.md](SPEC.md); if this guide and the spec
+disagree, the spec wins.
+
+## The agent loop
+
+1. **Read the language definition.** Run `kelik grammar` (or read
+   `grammar.json` in the repo root; regenerate it with
+   `kelik grammar > grammar.json`). It lists every command with its
+   kind, props (name, type, required, allowed values), allowed
+   children, a minimal example, plus the style/head prop tables,
+   actions, input types, targets, and the full error-code table.
+   When a project loads plugins, `kelik grammar` merges their
+   commands in too (namespaced `plugin:NAME`, with a `plugin` field).
+   For a one-screen summary, load just the
+   [language card](#language-card) at the end of this file.
+2. **Write source.** One command per line, blocks closed with `END`
+   (named closers like `END BODY` are preferred — the printer emits
+   them). Start the file with `// kelik: 1.0`. Keywords are
+   case-insensitive on input; write them UPPERCASE.
+3. **Check with JSON diagnostics.**
+   `kelik check page.kelik --json` prints a JSON array (empty when
+   clean) and exits 1 when any diagnostic is an error.
+4. **Apply fixes, then recheck.** Diagnostics with a `fix` field can
+   be repaired mechanically (see [Applying fixes](#applying-fixes)).
+   Apply one fix, recompile, repeat until no errors remain. Fixes
+   are conservative: an ambiguous mistake (e.g. an ACTION far from
+   both valid values) gets no fix — decide it yourself.
+5. **Compile.** `kelik compile page.kelik --json` writes the output
+   document and prints `{ ok, target, bytes, gzipBytes, requests,
+   diagnostics }`. Default target is `canvas` (see below);
+   `--target html` selects the HTML/CSS target.
+6. **Bench page weight.** `kelik bench --json` compiles the example
+   pages (or files you pass) and reports bytes/gzip/requests per
+   file. Kelik output is meant to be light — if a page grows,
+   check what grew.
+
+Programmatically, the same loop is one import:
+
+```ts
+import { compile, buildGrammarJson, applyFix, print, parse } from "kelik";
+
+const grammar = buildGrammarJson();          // the language definition
+let result = compile(source);                // { output, diagnostics, ast, stats, ... }
+for (const d of result.diagnostics) {
+  if (d.fix) source = applyFix(source, d);   // repair, then recompile
+}
+result = compile(source);
+```
+
+`compile()` never throws and touches no filesystem: problems are
+`Diagnostic` values, `output` is null when any error occurred.
+
+## JSON modes
+
+| Command | Output |
+| --- | --- |
+| `kelik check <file> --json` | JSON array of diagnostics (`[]` when clean) |
+| `kelik compile <file> --json` | `{ ok, target, bytes, gzipBytes, requests, diagnostics }`; the document is still written to the `-o` path |
+| `kelik ast <file>` | The AST as JSON (`kind: "Program"`, `specVersion`, `declaredVersion`, spans on every node) |
+| `kelik grammar` | `grammar.json`: the machine-readable language definition |
+| `kelik bench [files...] --json` | Per-file compile stats as JSON |
+| `kelik migrate <file>` | Reports the spec version the file targets (1.0 accepts; anything else exits 1) |
+
+A diagnostic in JSON:
+
+```json
+{
+  "severity": "error",
+  "code": "KL3002",
+  "message": "Missing required property SOURCE in IMAGE",
+  "line": 6, "column": 5, "endLine": 8, "endColumn": 8,
+  "fix": {
+    "description": "Add SOURCE \"image.jpg\" to IMAGE",
+    "edits": [
+      { "line": 7, "column": 1, "endLine": 7, "endColumn": 1,
+        "newText": "    SOURCE \"image.jpg\"\n" }
+    ]
+  }
+}
+```
+
+Positions are 1-based; `endColumn` is exclusive (just past the last
+character). Codes are stable within a major version — key your
+repair logic on `code`, never on the message text.
+
+## Error codes
+
+Errors block code generation; warnings do not. The authoritative
+table (with meanings) is `errorCodes` in `grammar.json` and SPEC §8.
+
+| Range | Phase | Examples |
+| --- | --- | --- |
+| KL1001–1003 | lexer | unterminated string, unexpected character, bad escape |
+| KL2001–2007 | parser | expected token, unclosed block, unexpected END, missing string, END name mismatch, content outside PAGE, duplicate PAGE |
+| KL3001–3017 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin |
+| KL4001–4002 | project | unreadable/invalid `kelik.json`, invalid project field |
+
+## Applying fixes
+
+A `fix` is `{ description, edits }`. Each edit replaces the source
+range `[line:column, endLine:endColumn)` with `newText` (equal start
+and end = pure insertion). Apply edits in **reverse document order**
+so positions never shift under you; ignore edits that fall outside
+the source. The library does this for you:
+
+```ts
+import { applyFix, applyEdits } from "kelik";
+source = applyFix(source, diagnostic);   // no-op when the diagnostic has no fix
+source = applyEdits(source, edits);      // raw edit list
+```
+
+Fixes the compiler currently generates:
+
+| Code | Fix |
+| --- | --- |
+| KL2002 unclosed block | Append the missing END lines at end of file (the whole open stack, so one application closes every unclosed block) |
+| KL2004 missing leaf string | Insert ` ""` after the command |
+| KL2005 END name mismatch | Replace the END name with the expected one |
+| KL3002 missing required prop | Insert the prop as the block's first line with a placeholder (`SOURCE "image.jpg"`, `URL "/"`, `NAME "Field"`, `TYPE "TEXT"`) — replace the placeholder with a real value |
+| KL3003 `javascript:` URL | Replace the URL with `"#"` |
+| KL3004 invalid ACTION | Replace with the closest valid action when within edit distance 3 |
+| KL3008 invalid INPUT TYPE | Replace with the closest valid type when within edit distance 3 |
+
+After applying a fix, always recompile: positions in later
+diagnostics refer to the pre-fix source.
+
+## AST manipulation and the printer
+
+`parse(source)` returns the AST; every node carries a `span`.
+`print(ast)` renders canonical source (version header, 2-space
+indent, named ENDs, escaped strings). The round-trip is stable:
+`parse(print(ast))` equals `ast` after both pass through
+`canonicalize()` (exported from `src/printer.ts`), which strips
+spans and normalizes the two spellings that parse to different
+shapes:
+
+- `BUTTON "Label"` vs the block form with a `TEXT "Label"` prop
+  (canonical form folds TEXT into `text`);
+- the `// kelik: 1.0` header the printer always emits
+  (`declaredVersion` normalizes to the spec version).
+
+So the safe editing pattern is: parse → mutate the AST → `print()` →
+recompile and check diagnostics. Mutations that produce invalid
+pages (a missing required prop, an unsafe URL) are caught by the
+semantic phase on recompile, exactly as if you had typed them.
+
+## Plugins
+
+Plugins register extra `plugin:NAME` commands without forking the
+compiler. A plugin is a JS/TS module exporting
+`{ name, version, commands: [...] }`; each command declares `kind`
+(`leaf`, `block`, or `container`), `props` (same PropSpec shape as
+core commands), and `renderHtml` / `renderCanvas` renderers, plus an
+optional `check()`. Declare plugin files in `kelik.json`
+(`"plugins": ["./plugins/testimonial.js"]`) and the CLI loads them;
+programmatically, pass them as `compile(source, { plugins })`.
+
+Plugin commands appear in `grammar.json` with their namespaced name
+and a `plugin` field, so discover them the same way as core
+commands. Using an unregistered `plugin:NAME` is KL3015; a
+malformed plugin definition is KL3017. Plugin props cannot be named
+after body commands (`TEXT`, `BUTTON`, ...): inside a plugin block,
+a line starting with a body command parses as a child node.
+
+Trust model: plugins are local code with compiler-level trust.
+`renderHtml` output is inserted into the page as-is, so plugin
+authors must escape user text with the provided helpers. Only load
+plugins from sources you trust.
+
+## Targets and determinism
+
+- **`canvas` (default).** A minimal HTML shell hosting a `<canvas>`;
+  all layout and text are drawn by generated JavaScript — no
+  HTML/CSS content elements. A visually-hidden semantic mirror
+  (title/meta/JSON-LD plus text identical to the canvas content)
+  keeps the page indexable and accessible, with a `<noscript>`
+  fallback. The mirror always matches the visible content exactly.
+- **`html`.** Lightweight semantic HTML/CSS: only-needed CSS rules,
+  system fonts, lazy images, and JavaScript only when a button
+  carries an action.
+
+Compiling the same source with the same options produces
+byte-identical output — no timestamps, no randomness, no
+environment-dependent ordering. Compiled output is therefore
+diffable and cacheable, and `stats` (`bytes`, `gzipBytes`,
+`requests`) is a reliable page-weight signal for `kelik bench`.
+
+## Versioning
+
+Files may declare their target spec with a `// kelik: X.Y` comment
+in the first five lines (the legacy `// zarvik: X.Y` spelling is
+accepted as an alias). The parser stamps `ast.specVersion` (what
+the compiler implements, `"1.0"`) and `ast.declaredVersion` (what
+the file declared, or null). A mismatch warns KL3016.
+`kelik migrate <file>` reports the declared version; in 1.0 it is
+a no-op check that defines the upgrade path.
+
+## Working on the compiler
+
+- `src/grammar.ts` is the single source of truth for the language
+  tables; the semantic analyzer imports from it and
+  `buildGrammarJson()` serializes it. Change the language there,
+  then regenerate `grammar.json` (`npm run build && node
+  dist/cli.js grammar > grammar.json`) and update SPEC.md.
+- `npm run typecheck` and `npm test` (Vitest) gate every change.
+  `tests/agent.test.ts` covers this agent layer: grammar/analyzer
+  consistency, fix application, printer round-trips on all
+  examples, and version plumbing.
+- Diagnostics never throw; every phase reports `Diagnostic` values
+  and builds a best-effort AST.
+
+---
+
+<!-- LANGUAGE CARD START — load just this section for the whole language on one screen -->
+
+## Language card
+
+Kelik 1.0 — line-oriented; one command per line; blocks close with
+`END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
+`\n` escapes); `//` starts a comment; keywords case-insensitive
+(write UPPERCASE); numbers must be quoted (`"16px"`). Start files
+with `// kelik: 1.0`. Exactly one `PAGE` per file.
+
+**Structure** (inside PAGE, each at most once, any order):
+`HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR) · `STYLE`
+(global style props + element rules: element keyword line opens a
+rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
+raw lines, never executed).
+
+**Style props** (STYLE and rules, all optional strings): BACKGROUND,
+COLOR, FONT, SIZE, RADIUS, PADDING, MARGIN, WIDTH, HEIGHT, ALIGN,
+WEIGHT, BORDER, DISPLAY, GAP, LINEHEIGHT.
+
+**Leaves** (take one quoted string): `H1`, `H2`, `H3`, `P`, `TEXT`,
+`ITEM` (ITEM only renders inside LIST).
+
+**Containers** (children until END): `HEADER`, `NAV`, `MAIN`,
+`SECTION`, `FOOTER`, `DIV`, `LIST`, `TABLE`. `FORM` is a container
+with an optional quoted title: `FORM "Contact"`.
+
+**Prop blocks** (`KEY "value"` lines until END; `KEY TRUE` for
+booleans):
+
+| Command | Props (required in bold) |
+| --- | --- |
+| `IMAGE` | **SOURCE**, ALT, WIDTH, HEIGHT |
+| `LINK` | TEXT, **URL** |
+| `BUTTON` | TEXT, ACTION — or inline `BUTTON "Label"` |
+| `INPUT` | **TYPE**, **NAME**, PLACEHOLDER, REQUIRED (boolean) |
+| `VIDEO` | **SOURCE**, WIDTH, HEIGHT |
+
+**Values:** ACTION ∈ {OPEN_CONTACT, SUBMIT_FORM} · INPUT TYPE ∈
+{TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE} · URLs: http:, https:,
+mailto:, tel: or relative only (`javascript:` is rejected) · INPUT
+belongs inside FORM; INPUT NAMEs must be unique per page.
+
+**Plugins:** `plugin:NAME` commands (inline `plugin:NAME "text"`
+or block form until END), discovered via `grammar.json`.
+
+**Minimal example:**
+
+```kelik
+// kelik: 1.0
+PAGE "Home"
+HEAD
+    TITLE "Home"
+END HEAD
+BODY
+    H1 "Hello"
+    P "Welcome to my site."
+    BUTTON "Contact us"
+END BODY
+END PAGE
+```
+
+**Agent commands:** `kelik grammar` (language definition) ·
+`kelik check <file> --json` (diagnostics) · `kelik compile <file>
+--json` (build + stats) · `kelik ast <file>` · `kelik bench
+--json`. Diagnostics carry stable `KL####` codes; apply a
+diagnostic's `fix.edits` in reverse order, then recompile.
+Targets: `canvas` (default) and `html`. Full spec: docs/SPEC.md.
+
+<!-- LANGUAGE CARD END -->

@@ -1,0 +1,9 @@
+PAGE "Plain"
+HEAD
+    TITLE "Plain Page"
+END HEAD
+BODY
+    H1 "Hello"
+    P "No actions here."
+END BODY
+END PAGE

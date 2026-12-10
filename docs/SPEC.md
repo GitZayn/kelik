@@ -1,0 +1,1178 @@
+# Kelik Language Specification
+
+**Version:** 1.0
+**Status:** Stable for the v1.0 compiler
+**File extension:** `.kelik`
+
+Kelik is a programming language for building lightweight websites. A Kelik
+program describes one web page — its metadata, its styling, and its content —
+in a line-oriented block language, and the Kelik compiler turns it into a
+single self-contained web page. The primary output target draws the entire
+page on an HTML `<canvas>` element (see §7.1); an alternative target emits
+conventional HTML/CSS (§7.2).
+
+This document is the normative specification of Kelik v1.0: its alphabet,
+lexical structure, grammar, meaning, output targets, diagnostics, project
+format, and security rules. The compiler implements it as
+Lexer → Parser → AST → Semantic Analysis → Code Generation.
+
+---
+
+## 1. Overview
+
+A Kelik source file contains exactly one `PAGE`. A page contains up to four
+blocks:
+
+| Block    | Purpose                                                        |
+| -------- | -------------------------------------------------------------- |
+| `HEAD`   | Page metadata: title, description, language, author.          |
+| `STYLE`  | Page-wide style properties and per-element style rules.        |
+| `BODY`   | The visible content: headings, text, images, links, forms…     |
+| `SCRIPT` | Reserved for future use; parsed but never executed in v1.0.     |
+
+Example:
+
+```kelik
+PAGE "Zee Developers"
+
+HEAD
+    TITLE "Zee Developers | Web Design"
+    DESCRIPTION "Professional website development services"
+    LANGUAGE "English"
+END HEAD
+
+STYLE
+    BACKGROUND "#F5F8FC"
+    COLOR "#172B4D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#1677FF"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1 "Zee Developers"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "/"
+            END
+        END
+    END
+
+    MAIN
+        SECTION
+            H1 "We Build Modern Websites"
+            P "Professional websites for businesses."
+            BUTTON "Get Started"
+        END
+    END
+
+    FOOTER
+        P "Copyright 2026 Zee Developers"
+    END
+END BODY
+
+END PAGE
+```
+
+Design goals, in priority order:
+
+1. **Readable by non-programmers.** One command per line, plain English
+   keywords, no punctuation soup.
+2. **Lightweight output.** The compiled page is a single file with no
+   frameworks and no external requests (except images the author referenced).
+   See §7.3.
+3. **Safe by construction.** Author text can never inject markup or script
+   into the output (§11).
+4. **Helpful errors.** Every problem is a diagnostic with a stable code, a
+   source span, and a message that says what to fix (§8).
+
+---
+
+## 2. Alphabet and case rules
+
+### 2.1 The 26-letter alphabet
+
+Kelik words are built from the 26 Latin letters:
+
+```
+A B C D E F G H I J K L M N O P Q R S T U V W X Y Z
+```
+
+Digits `0`–`9` may appear inside a word after its first letter (so `H1`,
+`H2`, `H3` are single words). A word must start with a letter; a word that
+starts with a digit is a lexical error (KL1002). Formally:
+
+```
+word = letter, { letter | digit } ;
+```
+
+No other characters may appear in a word. In particular, `_`, `-`, and `.`
+are not word characters in v1.0. Non-ASCII letters (e.g. `é`) are not part
+of the alphabet and are an error outside strings; inside strings, any
+Unicode text is allowed (§3.3).
+
+### 2.2 Case rules
+
+- Keywords and booleans are **case-insensitive on input**: `page`, `Page`,
+  and `PAGE` are the same command.
+- The **canonical form is UPPERCASE**. The lexer normalizes keyword and
+  boolean tokens to uppercase, formatters and documentation use uppercase,
+  and authors are encouraged to write uppercase.
+- **String contents are case-sensitive** and preserved exactly.
+- Unknown words (identifiers) preserve their original case in the token
+  stream; command matching compares case-insensitively, so a mistyped
+  command can be reported with its original spelling (KL3001).
+
+---
+
+## 3. Lexical structure
+
+The lexer (`src/lexer.ts`) converts source text into a token stream. It
+never throws: lexical problems become diagnostics (§8) and scanning
+continues.
+
+### 3.1 Tokens
+
+| Token kind   | Form                                                                 |
+| ------------ | -------------------------------------------------------------------- |
+| `Keyword`    | A word whose uppercase form is in the keyword table (§3.2). Value is the uppercase keyword. |
+| `Boolean`    | `TRUE` or `FALSE` (any case). Value is `"TRUE"` or `"FALSE"`.        |
+| `String`     | A double-quoted string (§3.3). Value is the unescaped content.       |
+| `Identifier` | Any other word. Value is the original source text.                   |
+| `Newline`    | One per line end. Value is `"\n"`.                                   |
+| `EOF`        | End of input. Value is `""`. Always the final token.                 |
+
+Every token carries a source span (1-based line and column; the end column
+is just past the last character).
+
+Kelik is **line-oriented**: line ends are significant tokens, not
+whitespace. One `Newline` token is emitted per line end, so a blank line
+produces a lone `Newline`. If the source does not end with a newline, the
+lexer emits a synthetic zero-width `Newline` before `EOF`, so the final line
+is terminated exactly like every other line.
+
+### 3.2 Keywords
+
+The reserved words of Kelik v1.0 are:
+
+- Structure: `PAGE HEAD BODY STYLE SCRIPT END`
+- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR`
+- Leaf commands: `H1 H2 H3 P TEXT ITEM`
+- Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE`
+- Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM`
+- Property names: `SOURCE ALT WIDTH HEIGHT URL ACTION TYPE NAME PLACEHOLDER REQUIRED`
+- STYLE properties: `BACKGROUND COLOR FONT SIZE RADIUS PADDING MARGIN ALIGN WEIGHT BORDER DISPLAY GAP LINEHEIGHT`
+- Booleans: `TRUE FALSE` (lexed as `Boolean` tokens)
+
+Keywords are reserved and cannot be used as identifiers. The same keyword
+may play different roles in different contexts — `TEXT` is a leaf command in
+a body and a property name inside `LINK`/`BUTTON`; `WIDTH` is an `IMAGE`
+property and a `STYLE` property. The parser and semantic analysis decide
+the role from context; the lexer only classifies the word.
+
+### 3.3 Strings
+
+A string is delimited by double quotes and cannot span lines:
+
+```kelik
+H1 "We Build Modern Websites"
+```
+
+Three escape sequences are supported:
+
+| Escape | Meaning        |
+| ------ | -------------- |
+| `\"`   | Double quote   |
+| `\\`   | Backslash      |
+| `\n`   | Line feed (U+000A) |
+
+Any other escape sequence (e.g. `\t`) is a warning (KL1003) and the escaped
+character is treated literally. A string that reaches the end of its line
+without a closing quote is an error (KL1001); the lexer still emits a
+`String` token with the content gathered so far so parsing can continue.
+
+All sizes, colours, URLs, and other values are strings in v1.0 — there are
+no numeric literals. Write `SIZE "16px"`, not `SIZE 16px` (the latter is
+KL1002).
+
+### 3.4 Comments
+
+`//` starts a line comment that runs to the end of the line. Comments may
+occupy a whole line or follow code on the same line, and are stripped by the
+lexer (the line's `Newline` token is still emitted):
+
+```kelik
+// Services section
+H2 "Our Services"   // shown under the hero
+```
+
+`//` inside a string is literal text, not a comment. There are no block
+comments in v1.0.
+
+### 3.5 Whitespace and line ends
+
+- Spaces and tabs separate tokens and are otherwise insignificant.
+  Indentation is a readability convention only; it has no meaning.
+- A tab counts as one column for span purposes.
+- `\n`, `\r\n`, and a lone `\r` are all accepted as line ends.
+- A leading UTF-8 byte-order mark (BOM) is skipped.
+- Any other character outside a string — `@`, `#`, `;`, `=`, a lone `/`, a
+  digit-led run such as `16px`, control characters — is an error (KL1002)
+  and is skipped so scanning can continue.
+
+---
+
+## 4. Grammar
+
+The grammar below is EBNF. Quoted text is a keyword; lowercase names are
+token kinds (`string`, `boolean`, `identifier`, `newline`, `eof`) or
+non-terminals. `{ x }` means zero or more, `[ x ]` means optional, `|` is
+alternation. Because the language is line-oriented, every statement is
+terminated by `newline`; blank lines and comment-only lines reduce to bare
+`newline` tokens and may appear anywhere a `newline` is listed in a
+repetition.
+
+```ebnf
+program        = { newline }, page, { newline }, eof ;
+
+page           = "PAGE", [ string ], newline,
+                 { page-item },
+                 "END", "PAGE", newline ;
+page-item      = head-block | style-block | body-block | script-block
+               | newline ;
+
+head-block     = "HEAD", newline, { prop-line | newline },
+                 "END", "HEAD", newline ;
+
+style-block    = "STYLE", newline, { style-item },
+                 "END", "STYLE", newline ;
+style-item     = prop-line | style-rule | newline ;
+style-rule     = element-name, newline, { prop-line | newline },
+                 end-line ;
+
+body-block     = "BODY", newline, { body-item },
+                 "END", "BODY", newline ;
+body-item      = leaf | container | prop-block | form-block
+               | plugin-block | newline ;
+
+leaf           = leaf-tag, string, newline ;
+leaf-tag       = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM" ;
+
+container      = container-tag, newline, { body-item }, end-line ;
+container-tag  = "HEADER" | "NAV" | "MAIN" | "SECTION" | "FOOTER"
+               | "DIV" | "LIST" | "TABLE" ;
+
+prop-block     = image-block | link-block | button-block
+               | input-block | video-block ;
+image-block    = "IMAGE", newline, { prop-line | newline }, end-line ;
+link-block     = "LINK",  newline, { prop-line | newline }, end-line ;
+input-block    = "INPUT", newline, { prop-line | newline }, end-line ;
+video-block    = "VIDEO", newline, { prop-line | newline }, end-line ;
+button-block   = "BUTTON", string, newline                          (* inline form *)
+               | "BUTTON", newline, { prop-line | newline }, end-line ;
+
+form-block     = "FORM", [ string ], newline, { body-item }, end-line ;
+
+plugin-block   = plugin-name, string, newline              (* inline form *)
+               | plugin-name, newline,
+                 { prop-line | body-item }, end-line ;    (* block form *)
+plugin-name    = "plugin:", identifier ;   (* one token, case-insensitive *)
+
+script-block   = "SCRIPT", newline, { script-line },
+                 "END", "SCRIPT", newline ;
+script-line    = { token }, newline ;
+
+prop-line      = prop-name, prop-value, newline ;
+prop-name      = keyword | identifier ;
+prop-value     = string | boolean ;
+
+end-line       = "END", [ block-name ], newline ;
+block-name     = keyword ;
+element-name   = keyword ;
+token          = keyword | string | boolean | identifier ;
+```
+
+### 4.1 Context-sensitive constraints
+
+The EBNF above is intentionally permissive in a few places; the following
+constraints complete the syntax. Violations are parser (KL2xxx) or semantic
+(KL3xxx) diagnostics as noted.
+
+1. **Named closers.** `PAGE`, `HEAD`, `STYLE`, `BODY`, and `SCRIPT` must be
+   closed by their named form (`END PAGE`, `END HEAD`, …). Other blocks
+   accept bare `END` or `END` followed by the block's own name
+   (`END SECTION`). A name that does not match the innermost open block is
+   an error (KL2005). `END` with no open block is KL2003; end of input
+   inside an open block is KL2002.
+2. **One page per file.** A file contains exactly one `PAGE`. Content
+   outside the page is an error (KL2001).
+3. **Block cardinality.** A page contains at most one each of `HEAD`,
+   `STYLE`, `BODY`, and `SCRIPT`, in any order. A duplicate is KL3005.
+   All four are optional; a page with no `BODY` compiles to an empty page.
+4. **Property names.** `prop-name` accepts any keyword or identifier so the
+   parser stays simple; semantic analysis checks each name against the
+   properties valid in that block (§6). An unknown property is a warning
+   (KL3006), not a syntax error.
+5. **Style selectors.** `element-name` in a style rule must be a known
+   element name (§6.4); anything else is KL3001.
+6. **SCRIPT content.** `script-line` accepts any tokens that lex cleanly.
+   `SCRIPT` is reserved syntax in v1.0: its lines are stored in the AST and
+   never executed or emitted (§6.5, §11). Arbitrary JavaScript punctuation
+   inside `SCRIPT` will therefore produce lexer errors in v1.0; a raw-text
+   script mode is future work.
+7. **Version declaration.** A file may declare the spec version it targets
+   with a `// kelik: X.Y` comment within its first five lines (the legacy
+   `// kelik: X.Y` spelling, from before the language was renamed Kelik,
+   is accepted as an alias). The declaration is a comment, so it does not
+   appear in the token stream; the parser records it as the program's
+   `declaredVersion` (§5). A declared version different from the version
+   the compiler implements is a warning (KL3016), not an error.
+8. **Plugin commands.** A `plugin:NAME` command (§13, plugins) parses
+   generically — the parser needs no plugin knowledge to build the tree.
+   In block form, a line starting with a known body command or another
+   `plugin:` command is a child node; any other `KEY value` line is a
+   property line. A consequence: plugin properties cannot be named after
+   body commands (`TEXT`, `BUTTON`, …). A registered `leaf` plugin
+   command written bare (no string) expects no `END`. Whether the
+   command exists, and whether its properties are valid, is semantic
+   analysis (KL3015/KL3002/KL3006/KL3010). `END plugin:NAME` and
+   `END NAME` both close a plugin block.
+
+---
+
+## 5. AST overview
+
+The parser produces a typed abstract syntax tree (`src/ast.ts`). Every node
+carries a `SourceSpan` so later phases can point back at the original
+source.
+
+| Node          | Produced by | Contents |
+| ------------- | ----------- | -------- |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"1.0"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
+| `HeadNode`    | `HEAD`      | `props: Prop[]`. |
+| `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
+| `StyleRuleNode` | element block inside `STYLE` | `selector` (element name) and `props`. |
+| `BodyNode_`   | `BODY`      | `children: BodyNode[]`. |
+| `LeafNode`    | `H1`…`ITEM` | `tag` and `text`. |
+| `ContainerNode` | `HEADER`…`TABLE` | `tag` and nested `children`. |
+| `PropBlockNode` | `IMAGE`/`LINK`/`BUTTON`/`INPUT`/`VIDEO` | `kind`, `props`, and `text` (non-null only for the inline `BUTTON "…"` form). |
+| `FormNode`    | `FORM`      | Optional `title` and `children`. |
+| `PluginNode`  | `plugin:NAME` | Namespaced `name` (e.g. `"plugin:TESTIMONIAL"`), `text` (non-null only for the inline form), `props`, and `children`. Parsed generically; validated and rendered through the plugin registry. |
+| `ScriptNode`  | `SCRIPT`    | Raw `lines` (reserved; not executed in v1.0). |
+| `Prop`        | property line | `name`, `value` (`string \| boolean`), `span`. |
+
+`BodyNode` is the union `LeafNode | ContainerNode | PropBlockNode |
+FormNode | PluginNode`. Property lookup (`getProp`) returns the **first** occurrence of a
+name; later duplicates are ignored and warned about (KL3007).
+
+Both code-generation targets (§7) consume the same AST after semantic
+analysis, so a program means the same thing on either target.
+
+---
+
+## 6. Semantic rules
+
+Semantic analysis checks the AST for meaning-level errors that the grammar
+cannot express. All rules below produce diagnostics from §8; analysis never
+throws and reports every problem it finds in one pass.
+
+### 6.1 Commands in context
+
+- A word in command position that is not a known command for that context —
+  an unknown identifier (`HEDER`), or a keyword that cannot appear there
+  (`TITLE` inside `BODY`) — is an error (KL3001). The message names the
+  offending word and, where a close match exists, suggests it.
+- `ITEM` is intended for `LIST` but is permitted anywhere a leaf is allowed
+  in v1.0; no diagnostic is issued.
+- `TABLE` is a plain container in v1.0. Dedicated row/cell commands are
+  future work.
+
+### 6.2 Properties
+
+Each block accepts a fixed set of properties. A property outside that set is
+a warning (KL3006) and is ignored. A repeated property is a warning
+(KL3007); the first occurrence wins. A property given the wrong value kind
+(a boolean where a string is required, or a string where a boolean is
+required) is an error (KL3010). A missing required property is an error
+(KL3002).
+
+**HEAD** — all optional strings:
+
+| Property      | Meaning                                              |
+| ------------- | ---------------------------------------------------- |
+| `TITLE`       | Page title. Defaults to the `PAGE` name, else `"Kelik Website"`. |
+| `DESCRIPTION` | Meta description / page summary.                     |
+| `LANGUAGE`    | Page language, as a name (`"English"`) or code (`"en"`). Defaults to English. |
+| `AUTHOR`      | Page author.                                         |
+
+**IMAGE**:
+
+| Property | Required | Meaning |
+| -------- | -------- | ------- |
+| `SOURCE` | yes      | Image URL (§6.3). |
+| `ALT`    | yes      | Alternative text. May be `""` for purely decorative images. |
+| `WIDTH`  | no       | Display width, e.g. `"600px"`. |
+| `HEIGHT` | no       | Display height, e.g. `"400px"`. |
+
+`ALT` is required because alternative text is how screen readers and search
+engines understand an image; an author who wants a decorative image writes
+`ALT ""` explicitly.
+
+**LINK**:
+
+| Property | Required | Meaning |
+| -------- | -------- | ------- |
+| `URL`    | yes      | Destination (§6.3). |
+| `TEXT`   | no       | Link text. Defaults to the URL. |
+
+**BUTTON** (block form):
+
+| Property | Required | Meaning |
+| -------- | -------- | ------- |
+| `TEXT`   | no       | Button label. Defaults to `"Button"`. |
+| `ACTION` | no       | Behaviour when clicked (§6.4). |
+
+The inline form `BUTTON "Learn More"` is shorthand for a block with
+`TEXT "Learn More"` and no action.
+
+**INPUT**:
+
+| Property      | Required | Meaning |
+| ------------- | -------- | ------- |
+| `NAME`        | yes      | Field name; also used as the visible label. |
+| `TYPE`        | no       | One of `TEXT`, `EMAIL`, `PASSWORD`, `NUMBER`, `TEL`, `DATE` (case-insensitive). Defaults to `TEXT`. Anything else is KL3008. |
+| `PLACEHOLDER` | no       | Hint text shown while the field is empty. |
+| `REQUIRED`    | no       | Boolean. Defaults to `FALSE`. |
+
+**VIDEO**:
+
+| Property | Required | Meaning |
+| -------- | -------- | ------- |
+| `SOURCE` | yes      | Video URL (§6.3). |
+| `WIDTH`  | no       | Display width. |
+| `HEIGHT` | no       | Display height. |
+
+**FORM** has no properties; its optional string is the form title. A form
+may contain any body items, but only `INPUT` and `BUTTON` have form
+behaviour.
+
+**STYLE** properties are listed in §6.4.
+
+### 6.3 URL policy
+
+URLs appear in `LINK URL`, `IMAGE SOURCE`, and `VIDEO SOURCE`. A URL is
+valid if, after stripping leading/trailing whitespace and ASCII control
+characters (which browsers ignore, and which must not be usable to smuggle
+a scheme past the check), it is one of:
+
+- a relative reference: `/path`, `./path`, `../path`, `path`, `#fragment`,
+  `?query`;
+- an absolute URL with scheme `http:`, `https:`, `mailto:`, or `tel:`
+  (scheme comparison is case-insensitive).
+
+Everything else — `javascript:`, `data:`, `vbscript:`, `file:`, any other
+scheme, or an empty URL — is an error (KL3003). `data:` URLs are rejected
+in v1.0 even for images: they bloat the single-file output and are a common
+script-injection vector. See §11.
+
+### 6.4 STYLE properties and selectors
+
+`STYLE` accepts these properties, globally (applied to the page) and inside
+per-element rules. All values are strings.
+
+| Property     | Applies to        |
+| ------------ | ----------------- |
+| `BACKGROUND` | Background colour |
+| `COLOR`      | Text colour       |
+| `FONT`       | Font family       |
+| `SIZE`       | Font size         |
+| `RADIUS`     | Corner radius     |
+| `PADDING`    | Inner spacing     |
+| `MARGIN`     | Outer spacing     |
+| `WIDTH`      | Width             |
+| `HEIGHT`     | Height            |
+| `ALIGN`      | Text alignment    |
+| `WEIGHT`     | Font weight       |
+| `BORDER`     | Border            |
+| `DISPLAY`    | Display mode      |
+| `GAP`        | Spacing between children |
+| `LINEHEIGHT` | Line height       |
+
+A style rule's selector is an element name: `H1 H2 H3 P TEXT ITEM HEADER
+NAV MAIN SECTION FOOTER DIV LIST TABLE IMAGE LINK BUTTON INPUT VIDEO FORM
+BODY`. Any other selector is KL3001. Global properties apply to the page
+(the `body` element on the HTML target; the page background and default
+text style on the canvas target). Element rules override global properties
+for that element. If the same element has two rules, both apply in source
+order, later properties winning.
+
+Style values are validated (KL3019): a value must not contain `<`, `>`,
+`{`, `}`, or `;`. These characters would let a value break out of its CSS
+declaration (or, on the canvas target, indicate a value the drawing engine
+cannot interpret). Legitimate values — colours, lengths, font names,
+`rgb(…)` — never need them.
+
+### 6.5 Actions
+
+`ACTION` is valid only on `BUTTON`. Two actions exist in v1.0:
+
+| Action         | Behaviour |
+| -------------- | --------- |
+| `OPEN_CONTACT` | Scroll to the page's first `FORM` and focus its first input. Without a `FORM` on the page it falls back to an email link (warning KL3004). |
+| `SUBMIT_FORM`  | Submit the enclosing form: validate required fields, then show a thank-you message and reset the form. Valid only on a `BUTTON` inside a `FORM`; elsewhere it is KL3004. |
+
+Any other action value is KL3004. Action names are case-insensitive and
+normalized to uppercase.
+
+### 6.6 SCRIPT
+
+`SCRIPT` is reserved. In v1.0 its lines are stored in the AST and have no
+effect: they are not executed, not emitted, and not checked beyond lexing.
+This is deliberate — Kelik v1.0 has no author-scripting surface, which
+keeps the security model (§11) small. A future version may give `SCRIPT`
+meaning; programs must not rely on it doing anything today.
+
+---
+
+## 7. Code generation targets
+
+The compiler has two output targets. Both consume the same AST after
+semantic analysis, both emit **one self-contained HTML file**, and both obey
+the lightweight-output rules of §7.4. They differ in how the page is
+rendered:
+
+- **`canvas` (primary, default).** The file is a minimal shell plus
+  generated JavaScript that draws the entire page — layout, text, colours,
+  and interaction — on a `<canvas>` element, accompanied by a
+  visually-hidden semantic mirror of the page content for search engines
+  and assistive technology (§7.1).
+- **`html` (alternative, `--target html`).** The file is conventional
+  semantic HTML with inline CSS and, only when needed, a small JavaScript
+  runtime (§7.2).
+
+### 7.1 Canvas target (primary)
+
+#### 7.1.1 Architecture decision record
+
+**Decision.** The primary code-generation target renders the page on a
+`<canvas>` element. The emitted document contains no HTML/CSS content
+elements for layout or styling: every heading, paragraph, image, link,
+button, and form field is drawn by generated JavaScript. The document is a
+**hybrid**: alongside the canvas it carries a visually-hidden semantic
+mirror of the same content (§7.1.2), so the page remains indexable by
+search engines and readable by assistive technology.
+
+**Rationale.** The language author's direction is that compiled output
+contain no HTML/CSS content elements — the page is a drawn surface, not a
+document tree. Drawing gives the compiler complete, identical control over
+layout and appearance in every browser, independent of HTML/CSS rendering
+differences.
+
+**Trade-offs (accepted, with mitigations).**
+
+| Trade-off | Mitigation |
+| --------- | ---------- |
+| Canvas-drawn text is not indexable by search engines by itself. | The semantic mirror layer (§7.1.2) carries the identical text in real HTML, plus title/meta/JSON-LD. Google indexes the mirror; see §7.1.3 for an honest account of what that does and does not achieve. |
+| Screen readers cannot read canvas-drawn text. | The mirror is a genuine text alternative: the canvas is labelled and described by it (§7.1.5), and the mirror is reachable by assistive technology. |
+| Text cannot be selected, copied, or found with find-in-page. | Accepted. The mirror text is present in the document but visually hidden, so it is not selectable in the rendered page either. Authors who need selectable text should use the `html` target. |
+| Generated JavaScript is larger than the HTML target's output: layout, text wrapping, hit-testing, and input handling are a fixed engine cost. | The engine is emitted once and driven by a compact data description of the page (§7.1.4), and everything is minified (§7.4). The compiler reports the measured byte cost of each target, including the mirror, at build time. |
+| Mobile virtual keyboards and IME input have no native field to attach to. | v1.0 uses keyboard events on the focusable canvas (§7.1.6); desktop keyboards work fully. Mobile text entry is a known v1.0 limitation, documented in §7.1.6. |
+| Form fields lack native browser behaviours (autofill, native validation UI). | The engine implements required-field validation and field types itself (§7.1.6). Authors needing native form behaviour should use the `html` target. |
+
+#### 7.1.2 The hybrid document: visual layer + semantic mirror
+
+A canvas-target document has two layers describing **the same page**:
+
+1. **Visual layer.** One `<canvas>` element and the generated script that
+   draws on it. This is everything a sighted visitor sees and interacts
+   with.
+2. **Semantic mirror layer.** A visually-hidden `<div>` containing the
+   page's content as ordinary semantic HTML: headings as `<h1>`–`<h3>`,
+   paragraphs as `<p>`, list items as `<li>`, links as `<a href>`, images
+   as `<img alt>`, form fields as labelled `<input>`s — the same mapping
+   as the HTML target (§7.2), minus all styling. The mirror is hidden with
+   the standard visually-hidden clip technique (`position:absolute;
+   width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0);
+   clip-path:inset(50%); white-space:nowrap`), **never** `display:none` or
+   `visibility:hidden`, which would remove it from the accessibility tree
+   and from search indexing.
+
+The document head additionally carries the `<title>`, meta description and
+author from `HEAD`, and a JSON-LD `WebPage` block whose `name`,
+`description`, and `author` come from `HEAD` (falling back to the `PAGE`
+name for `name`).
+
+**Anti-cloaking rule (normative).** The mirror MUST contain exactly the
+content visible on the canvas: the same strings, in the same order, with
+the same link destinations and image alternative text. The mirror must not
+contain any text that is not visible on the canvas — no extra keywords, no
+bot-only content, no hidden links. The mirror is a text alternative in the
+standard accessibility sense (the same pattern as `alt` text and
+visually-hidden screen-reader text), and the compiler generates both layers
+from the same AST walk so they cannot drift apart. A mirror that diverged
+from the visible page would be cloaking and is prohibited by this
+specification.
+
+#### 7.1.3 What the mirror does for SEO — honestly
+
+Google indexes text it can read in the document: the mirror's headings,
+paragraphs, link texts and destinations, and image `alt` attributes, along
+with the `<title>`, meta description, and JSON-LD structured data. The
+canvas-drawn visuals themselves contribute nothing to indexing — pixels are
+not text.
+
+The mirror therefore makes the page **indexable**: its content can be
+discovered, understood, and ranked. It does not **guarantee ranking**.
+Ranking depends on content quality, relevance, backlinks, site authority,
+and the other usual factors, exactly as for any page. What the mirror
+removes is the structural barrier that would otherwise make a canvas page
+invisible to search. The mirror adds bytes to the output; the compiler
+reports the measured cost (mirror bytes and total bytes) at build time so
+authors can see the trade.
+
+#### 7.1.4 Rendering semantics
+
+Code generation emits a compact **scene description** (a data tree derived
+from the AST: element kinds, text, resolved style properties, geometry
+hints) plus a fixed rendering engine. The engine lays the scene out and
+draws it; per-page code is data, not bespoke drawing code, which keeps
+output small and behaviour uniform.
+
+**Layout model.**
+
+- Content flows **vertically**: block elements stack top to bottom in
+  document order; containers nest, adding their padding around their
+  children.
+- The content column is at most 1100px wide and centred in the viewport
+  (the same measure as the HTML target's layout rule); narrower viewports
+  use the full width.
+- Text is wrapped by measuring candidate lines with `measureText` and
+  breaking on word boundaries. A single word longer than the line is
+  broken mid-word as a last resort. Explicit `\n` in a string forces a
+  line break.
+- **Type scale.** The base font size is the global `SIZE` (default `16px`).
+  `H1` is 2× base, bold; `H2` is 1.5× base, bold; `H3` is 1.17× base,
+  bold; `P`, `TEXT`, and `ITEM` are 1× base. Element style rules (`SIZE`,
+  `WEIGHT`, `FONT`, `COLOR`, …) override these defaults.
+- Line height is `LINEHEIGHT` if given, else 1.6× the font size.
+- `LIST` items are drawn with a bullet marker and a hanging indent.
+  `NAV` children are laid out in a horizontal row with gaps (matching the
+  HTML target's nav presentation); all other containers stack vertically.
+- `IMAGE` reserves a box (its `WIDTH`/`HEIGHT` if given, else the image's
+  natural size, clamped to the column width) and draws the image into it
+  once loaded. Until then the box is drawn empty (page background with a
+  border if the element has one). Layout does not shift when the image
+  arrives if dimensions were reserved.
+- `VIDEO` is drawn as a placeholder box with a play affordance and its
+  alternative text (or source filename). Activating it opens the video URL
+  in a new tab. In-page video playback would require a `<video>` element
+  and is out of scope for the v1.0 canvas target.
+- `FORM` draws its title (as an `H2`) if present, then its children.
+  `INPUT` draws its label above a bordered field box showing the
+  placeholder (muted) or the current value, with a text caret when
+  focused. `PASSWORD` fields mask their value with `•` characters.
+- `DISPLAY "none"` removes an element from layout entirely. Other
+  `DISPLAY` values are treated as block in v1.0 (see §7.1.7).
+
+**Style mapping to drawing state.** `STYLE` properties map to canvas
+drawing state as follows. Lengths are CSS lengths (`"16px"`, `"1.5em"`,
+`"50%"`); the engine resolves `px` directly, `em` against the current font
+size, and `%` against the containing width where meaningful. Colours are
+CSS colour values passed to `fillStyle`/`strokeStyle`.
+
+| Property     | Canvas drawing state |
+| ------------ | -------------------- |
+| `BACKGROUND` | Fill colour of the page (global) or element box. |
+| `COLOR`      | `fillStyle` for text. |
+| `FONT`       | Font family in the `ctx.font` string. System font stack by default (§7.4). |
+| `SIZE`       | Font size in the `ctx.font` string. |
+| `WEIGHT`     | Font weight in the `ctx.font` string. |
+| `ALIGN`      | `textAlign` (`left`/`center`/`right`; `justify` is treated as `left` in v1.0). |
+| `LINEHEIGHT` | Line height for wrapped text. |
+| `RADIUS`     | Corner radius for element boxes (`roundRect`). |
+| `BORDER`     | Stroke of the element box. v1.0 parses the width and colour from values like `"1px solid #ccc"`; the style keyword is ignored (all borders are solid). |
+| `PADDING`    | Space between an element's box edge and its content. |
+| `MARGIN`     | Space around an element's box. |
+| `WIDTH` / `HEIGHT` | Box dimensions (for `IMAGE`/`VIDEO`, the reserved box). |
+| `GAP`        | Extra vertical space between stacked children (horizontal in `NAV`). |
+| `DISPLAY`    | `"none"` hides the element; any other value means block layout in v1.0. |
+
+Global properties set the page background and the default text style;
+element rules override them for that element, mirroring CSS inheritance
+for the properties above.
+
+**Viewport, scrolling, and resolution.**
+
+- The canvas fills the viewport. The engine computes the full content
+  height; if it exceeds the viewport, the page scrolls virtually: wheel,
+  touch-drag, and keyboard scrolling (arrows, PageUp/PageDown, Space when
+  no field is focused) adjust a scroll offset, and only the visible region
+  is drawn. A scrollbar is drawn at the right edge when content overflows.
+- **Device pixel ratio:** the canvas backing store is sized
+  `cssSize × devicePixelRatio` and the context is scaled by the ratio, so
+  drawing is sharp on high-DPI displays. Layout is recomputed on resize
+  (debounced) and on DPR change.
+- Images are loaded lazily: loading starts when an image's box approaches
+  the visible region, not at page load (§7.4).
+
+#### 7.1.5 Accessibility
+
+- The canvas carries `role="img"` and an `aria-label` summarizing the page
+  (page title plus a short description of the page's main content and
+  actions), and `aria-describedby` pointing at the mirror container, so
+  assistive technology presents the mirror as the canvas's description.
+- The mirror itself is ordinary semantic HTML in reading order, so screen
+  reader users get the full content: headings, text, links with their
+  destinations, image alternatives, and form labels.
+- Interactive regions are keyboard-operable (§7.1.6): Tab and Shift+Tab
+  move through links, buttons, and fields in document order with a drawn
+  focus ring; Enter or Space activates the focused link or button; typing
+  edits the focused field.
+- A `<noscript>` fallback un-hides the mirror (a shell style rule inside
+  `<noscript>` resets the visually-hidden clipping), so the page's content
+  is fully readable with JavaScript disabled.
+
+Known limits, stated plainly: the mirror's form fields are text
+alternatives, not operable controls, for assistive-technology users — form
+submission through the canvas requires the keyboard model of §7.1.6.
+Authors whose pages must be fully operable by assistive technology should
+use the `html` target.
+
+#### 7.1.6 Interaction model
+
+- **Hit-testing.** Layout registers a hit region for every link, button,
+  input, and video placeholder. Pointer events are mapped through the
+  scroll offset and DPR transform into page coordinates and tested against
+  regions in reverse paint order (topmost first).
+- **Hover.** Moving the pointer over a link or button sets the `pointer`
+  cursor and draws the element's hover state (link underline emphasized;
+  button slightly darkened); over an input, the `text` cursor.
+- **Activation.** Clicking a link navigates to its (validated, §6.3) URL
+  in the same tab. Clicking a button runs its action (§6.5):
+  `OPEN_CONTACT` scrolls the form into view and focuses its first field;
+  `SUBMIT_FORM` validates required fields (empty required fields are
+  outlined and the first is focused), then draws a thank-you message in
+  place of the form's button area and resets the fields.
+- **Keyboard.** The canvas is focusable (`tabindex="0"`). Tab/Shift+Tab
+  cycle interactive regions in document order, scrolling the focused
+  region into view and drawing a focus ring. Enter/Space activates a
+  focused link or button. When an input is focused: printable characters
+  insert at the caret; Backspace/Delete edit; Left/Right/Home/End move
+  the caret; Enter submits the enclosing form (equivalent to
+  `SUBMIT_FORM`); the caret blinks via `requestAnimationFrame`. When no
+  input is focused, arrow keys and PageUp/PageDown scroll.
+- **Mobile keyboards (v1.0 limitation).** The shell contains no `<input>`
+  element for the operating system to attach a virtual keyboard or IME to
+  (§7.1.8), so text entry on touch devices is not available in v1.0;
+  drawn fields can be focused and submitted, but not typed into, on such
+  devices. This is a deliberate consequence of the shell contract. A
+  future revision may amend the contract to permit a single hidden
+  keyboard-capture input; until then, pages whose primary purpose is form
+  entry on mobile should use the `html` target.
+- **Touch.** Taps activate regions like clicks; vertical drags scroll.
+
+#### 7.1.7 v1.0 rendering limitations
+
+The canvas engine implements the layout model of §7.1.4 and no more.
+Specifically, v1.0 does not implement: flex/grid layout (`DISPLAY` values
+other than `none` are block), justified text, text selection, in-page
+video playback, or CSS animations/transitions. These are limitations of
+the target, not of the language: the same program compiled with
+`--target html` gets the browser's full CSS behaviour for the properties
+it uses.
+
+#### 7.1.8 Shell contract
+
+A canvas-target document may contain **exactly** the following, and
+nothing else:
+
+1. `<!DOCTYPE html>` and `<html lang="…">` (language from `HEAD LANGUAGE`).
+2. In `<head>`: charset and viewport `<meta>` elements; `<title>`; meta
+   description and author when present in `HEAD`; one JSON-LD
+   `<script type="application/ld+json">` `WebPage` block (§7.1.2); one
+   shell `<style>` element.
+3. The shell `<style>` may contain only: a margin/padding reset for
+   `html,body`; `canvas{display:block}`; the page `background` colour
+   from the global `BACKGROUND` property (so the page does not flash
+   white before the script runs); and the visually-hidden utility class
+   used by the mirror. It must not contain any rule that styles page
+   content — there is no styled content; content is drawn.
+4. In `<body>`: one `<canvas id="kelik" tabindex="0" role="img"
+   aria-label="…" aria-describedby="kelik-mirror">` element, whose
+   fallback content is a short text summary for browsers without canvas
+   support; one `<div id="kelik-mirror">` with the visually-hidden class
+   containing the semantic mirror (§7.1.2); one `<noscript>` element
+   containing a `<style>` that un-hides the mirror; and one `<script>`
+   element with the generated engine and scene description.
+
+No other elements, attributes, or styles are permitted in the shell. In
+particular there are no content-styling CSS rules, no external resources,
+and no hidden keyboard-capture input in v1.0 (§7.1.6).
+
+### 7.2 HTML target (`--target html`)
+
+The HTML target emits semantic HTML with a single inline `<style>` block
+and, only when the page contains a `FORM` or any `ACTION`, a small inline
+`<script>` runtime. The mapping is:
+
+| Kelik | HTML output |
+| ------ | ----------- |
+| `PAGE` | `<!DOCTYPE html><html lang="…">…</html>` |
+| `HEAD TITLE` | `<title>` |
+| `HEAD DESCRIPTION` | `<meta name="description">` |
+| `HEAD AUTHOR` | `<meta name="author">` |
+| `HEAD LANGUAGE` | `<html lang="…">` (known language names map to ISO codes — `English`→`en`, `German`→`de`, etc.; a two-letter code passes through; default `en`) |
+| `STYLE` global props | `body { … }` rule |
+| `STYLE` element rule | Rule with the element's selector (`BUTTON`→`button`, `LINK`→`a`, `IMAGE`→`img`, `LIST`→`ul`, `ITEM`→`li`, `TEXT`→`span`, `VIDEO`→`video`, `INPUT`→`input`, `FORM`→`form`, others lowercased tag names) |
+| `H1`/`H2`/`H3`/`P` | `<h1>`/`<h2>`/`<h3>`/`<p>` |
+| `TEXT` | `<span>` |
+| `ITEM` | `<li>` |
+| `HEADER`/`NAV`/`MAIN`/`SECTION`/`FOOTER`/`DIV`/`TABLE` | Same-named elements |
+| `LIST` | `<ul>` |
+| `IMAGE` | `<img src alt loading="lazy" decoding="async">` plus `width`/`height` attributes when given (a trailing `px` is stripped) |
+| `LINK` | `<a href>` with `TEXT` (or the URL) as its content |
+| `BUTTON` | `<button type="button">`, or `type="submit"` for `SUBMIT_FORM` inside a form; `ACTION` becomes a `data-kelik-action` attribute handled by the runtime |
+| `INPUT` | `<label for>` + `<input>`; the `id` is `f-` plus a slug of `NAME`; `REQUIRED TRUE` adds `required`; `PLACEHOLDER` adds `placeholder` |
+| `VIDEO` | `<video controls src>` plus `width`/`height` when given |
+| `FORM` | `<form class="kelik-form">`; the title, if any, becomes an `<h2>` |
+| `SCRIPT` | Nothing (reserved, §6.6) |
+
+STYLE properties map to CSS: `BACKGROUND`→`background`, `COLOR`→`color`,
+`FONT`→`font-family`, `SIZE`→`font-size`, `RADIUS`→`border-radius`,
+`PADDING`→`padding`, `MARGIN`→`margin`, `WIDTH`→`width`,
+`HEIGHT`→`height`, `ALIGN`→`text-align`, `WEIGHT`→`font-weight`,
+`BORDER`→`border`, `DISPLAY`→`display`, `GAP`→`gap`,
+`LINEHEIGHT`→`line-height`.
+
+The runtime (emitted only when needed) implements the actions of §6.5 with
+event delegation: clicks on `[data-kelik-action]` elements, and form
+submission with `preventDefault`, a thank-you message inserted via
+`textContent`, and a form reset. It contains no `eval` and never inserts
+author text via `innerHTML` (§11).
+
+The semantic mirror of §7.1.2 is the same content mapping without the
+`<style>` block or runtime; the two targets share this mapping code path
+so mirror and HTML-target content agree by construction.
+
+### 7.3 Choosing a target
+
+| Need | Target |
+| ---- | ------ |
+| Default; identical appearance everywhere; drawn surface | `canvas` |
+| Selectable/copyable text, find-in-page | `html` |
+| Fully operable forms for assistive technology; native autofill | `html` |
+| Text entry on mobile devices (v1.0) | `html` |
+| Smallest possible output for a simple page | `html` (no engine cost) |
+| In-page video playback | `html` |
+
+Both targets are indexable: the canvas target via its mirror (§7.1.3), the
+HTML target natively.
+
+### 7.4 Lightweight output rules
+
+These rules are normative for both targets; they are the reason Kelik
+pages load fast.
+
+1. **Single file.** One HTML file per page. CSS and JavaScript are inline;
+   the only external requests a page may make are for images and videos
+   the author referenced.
+2. **Minified.** Generated HTML, CSS, and JavaScript are minified.
+   Minification must not alter text content: whitespace between tags may
+   be removed, but author text is preserved exactly.
+3. **System fonts.** The default font stack is the operating system's
+   (`system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif`).
+   No web fonts are downloaded unless the author names a `FONT` — and even
+   then the name is only referenced, never fetched by generated code.
+4. **Only what's used.** The HTML target emits base CSS rules only for
+   element kinds the page actually uses, and emits its runtime only when
+   the page has a form or an action. The canvas target emits its engine
+   once, driven by scene data (§7.1.4); a page with no interactive
+   elements still needs the engine to draw, but the scene data is minimal.
+5. **Lazy images.** HTML target: `loading="lazy" decoding="async"`.
+   Canvas target: image loading begins when the image approaches the
+   viewport (§7.1.4).
+6. **Measured weight.** The compiler reports each output's byte size (and,
+   for the canvas target, the mirror's share of it) so page weight is
+   visible, not guessed. As reference points from the prototype
+   translator: a plain HTML-target page was 356 bytes with zero JavaScript;
+   a full business page was 1,927 bytes (~1,090 gzipped). Canvas-target
+   pages carry the engine's fixed cost on top of comparable scene data;
+   the build report states the measured numbers per page rather than
+   promising a figure here.
+
+---
+
+## 8. Error codes
+
+Every diagnostic has a stable code. Codes are grouped by compiler phase:
+**KL1xxx** lexer, **KL2xxx** parser, **KL3xxx** semantic analysis,
+**KL4xxx** project/CLI. Errors prevent code generation; warnings do not. Codes are never
+reused or renumbered within a major version (§12).
+
+| Code   | Severity | Phase    | Meaning |
+| ------ | -------- | -------- | ------- |
+| KL1001 | error    | lexer    | Unterminated string: missing closing quote before end of line. |
+| KL1002 | error    | lexer    | Unexpected character (including digit-led runs such as `16px`, which must be quoted strings). |
+| KL1003 | warning  | lexer    | Invalid escape sequence in a string; the character is treated literally. |
+| KL2001 | error    | parser   | Expected token: a required token or end of line was not found. |
+| KL2005 | error    | parser   | `END` name mismatch: `END <NAME>` does not match the innermost open block. |
+| KL2006 | error    | parser   | Content outside `PAGE`: a file must contain exactly one `PAGE` block. |
+| KL2007 | error    | parser   | Duplicate `PAGE` block. |
+| KL2002 | error    | parser   | Unclosed block: end of input reached inside an open block. The span points at the block's opening line. |
+| KL2003 | error    | parser   | Unexpected `END`: an `END` with no matching open block. |
+| KL2004 | error    | parser   | Missing string: a command that requires a string argument (e.g. `H1`, `PAGE` name where given) reached end of line without one. |
+| KL3001 | error    | semantic | Unknown command: a word in command position (or a style selector) that is not valid there. |
+| KL3002 | error    | semantic | Missing required property (e.g. `IMAGE` without `SOURCE`). |
+| KL3003 | error    | semantic | Invalid URL: scheme not in the allowlist, or empty URL (§6.3). |
+| KL3004 | error    | semantic | Invalid action: unknown `ACTION` value, `SUBMIT_FORM` outside a form, or `OPEN_CONTACT` with no form on the page. |
+| KL3005 | error    | semantic | Duplicate block: a second `HEAD`, `STYLE`, `BODY`, or `SCRIPT` in one page. |
+| KL3006 | warning  | semantic | Unknown property for the enclosing block; the property is ignored. |
+| KL3007 | warning  | semantic | Duplicate property; the first occurrence wins. |
+| KL3008 | error    | semantic | Invalid input type: `INPUT TYPE` not one of `TEXT EMAIL PASSWORD NUMBER TEL DATE`. |
+| KL3009 | warning  | semantic | Missing `TITLE` in `HEAD` (or no `HEAD` block). |
+| KL3010 | error / warning | semantic | Invalid property value kind (boolean where a string is required, or vice versa) or plugin value outside its allowlist — error; `ITEM` outside `LIST` — warning. |
+| KL3011 | warning  | semantic | `INPUT` outside `FORM`: inputs only submit inside a form. |
+| KL3012 | error / warning | semantic | Missing `BODY` block (error); empty `BODY` rendering no content (warning). |
+| KL3013 | error    | semantic | Duplicate generated element ID: two `INPUT` `NAME`s produce the same ID. |
+| KL3014 | warning  | semantic | `IMAGE` missing `ALT` text (accessibility). |
+| KL3015 | error    | semantic | Unknown plugin command: no registered plugin provides this `plugin:NAME`. |
+| KL3016 | warning  | parser   | Spec version mismatch: the file declares a different `// kelik: X.Y` version than the compiler implements. |
+| KL3017 | error    | semantic | Invalid plugin: malformed plugin/command shape, duplicate registration, or a plugin `check()` threw. |
+| KL3019 | error    | semantic | Invalid style value: contains `<`, `>`, `{`, `}`, `;`, `url(` or `expression(` (§6.4). |
+| KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
+| KL4002 | error    | project  | Invalid field value in `kelik.json`. |
+
+Diagnostics render in the classic compiler format with the offending source
+line and a caret span:
+
+```
+index.kelik:14:5: error KL3002: IMAGE is missing required property SOURCE
+    IMAGE
+    ^^^^^
+```
+
+---
+
+## 9. Syntax decisions log
+
+Each decision below is part of the v1.0 language. Changing one is a
+breaking change (§12).
+
+1. **Line-oriented syntax.** One command per line; line ends are tokens.
+   *Rationale:* the language's readers are non-programmers; "one line, one
+   thing" needs no explanation, and error spans point at whole lines.
+2. **`//` line comments.** *Rationale:* the prototype translator had no
+   comments, which made annotated examples impossible. `//` is familiar
+   from many languages and cannot be confused with Kelik content, since
+   URLs appear only inside strings.
+3. **Keywords case-insensitive, canonical UPPERCASE.** *Rationale:*
+   beginners should not be punished for `Page` vs `PAGE`; a single
+   canonical form keeps examples and formatted output uniform.
+4. **No numeric literals.** Sizes and counts are strings (`"16px"`).
+   *Rationale:* CSS values carry units; a bare number would need a unit
+   system. Strings pass CSS values through unchanged on both targets.
+5. **Double-quoted strings only, three escapes** (`\"`, `\\`, `\n`).
+   *Rationale:* one quoting rule, minimal escape surface. Other escapes
+   warn (KL1003) instead of failing, so `\t` in pasted text degrades
+   gracefully.
+6. **Strings cannot span lines.** *Rationale:* keeps the line-oriented
+   model intact; `\n` covers intentional line breaks in text.
+7. **Named closers for top-level blocks** (`END HEAD`, `END BODY`, …);
+   bare `END` allowed for inner blocks, named form must match.
+   *Rationale:* long pages stay navigable — the reader can see which block
+   a closer ends — while short inner blocks stay terse.
+8. **`BUTTON` has an inline form** (`BUTTON "Learn More"`).
+   *Rationale:* the common case (a labelled button with no action) should
+   be one line, like the leaf commands.
+9. **`TEXT` is overloaded** as a leaf command and a property name.
+   *Rationale:* `TEXT "…"` reads naturally in both roles; context
+   disambiguates without new vocabulary.
+10. **Style rules use the element keyword as selector** (`BUTTON … END`
+    inside `STYLE`). *Rationale:* no selector syntax to learn; the author
+    styles "the button" by naming it.
+11. **`SCRIPT` is reserved and inert in v1.0.** *Rationale:* the block
+    exists in the language's surface from the start so a future scripting
+    feature needs no new syntax, while v1.0 keeps a zero author-code
+    security surface (§11).
+12. **Unknown words lex as identifiers, not lexer errors.**
+    *Rationale:* a mistyped command (`HEDER`) deserves a semantic error
+    with a suggestion (KL3001), not a raw "unexpected character".
+13. **The lexer guarantees a terminated final line** (synthetic `Newline`
+    before `EOF`). *Rationale:* the parser treats every line uniformly;
+    a missing trailing newline in a file is never an error.
+14. **`ALT` is required on `IMAGE`** (may be `""`). *Rationale:*
+    alternative text is how the mirror, screen readers, and search
+    engines understand images; requiring the author to write it — even
+    empty — makes the choice conscious.
+15. **`data:` URLs are rejected.** *Rationale:* they bloat single-file
+    output and are a script-injection vector; external or relative image
+    URLs cover the legitimate cases.
+16. **One `PAGE` per file; multi-page sites are projects** (§10).
+    *Rationale:* one file = one page keeps the mental model and the
+    output mapping trivial.
+17. **Indentation is insignificant.** *Rationale:* whitespace-sensitive
+    syntax punishes exactly the beginners Kelik is for. Indentation is
+    encouraged for readability and enforced by formatters, not the parser.
+18. **Duplicate properties: first wins, with a warning.**
+    *Rationale:* matches the AST's lookup rule and CSS's forgiving
+    spirit; the warning tells the author one of the two is dead.
+19. **Canvas is the primary target, with a semantic mirror.** (§7.1.1.)
+    *Rationale:* the language author's direction that output contain no
+    HTML/CSS content elements; the mirror keeps the result indexable and
+    accessible without compromising that direction.
+20. **No raw-HTML escape hatch.** There is no way to embed arbitrary HTML
+    or CSS in a Kelik program. *Rationale:* an escape hatch would void
+    the safety guarantees of §11 and the mirror's anti-cloaking rule.
+
+---
+
+## 10. Files and projects
+
+### 10.1 Source files
+
+Kelik source files use the extension **`.kelik`** and are UTF-8 text.
+One file is one page (§9.16). Compiling `about.kelik` produces
+`about.html`.
+
+### 10.2 Project file: `kelik.json`
+
+A multi-page site is a project: a directory containing a `kelik.json`
+file and the page sources it lists.
+
+```json
+{
+  "name": "zee-developers",
+  "version": "1.0",
+  "target": "canvas",
+  "pages": ["index.kelik", "about.kelik", "contact.kelik"],
+  "output": "dist",
+  "options": {
+    "minify": true
+  }
+}
+```
+
+| Field     | Type     | Required | Meaning |
+| --------- | -------- | -------- | ------- |
+| `name`    | string   | yes      | Project name. |
+| `version` | string   | yes      | Kelik language version the project targets (`"1.0"`). |
+| `target`  | string   | no       | `"canvas"` (default) or `"html"`. The CLI `--target` flag overrides it. |
+| `pages`   | string[] | yes      | Page source files, relative to the project root. Each compiles to a same-named `.html` file (`index.kelik` → `index.html`). |
+| `output`  | string   | no       | Output directory, relative to the project root. Default `"dist"`. |
+| `options.minify` | boolean | no | Minify generated output (§7.4). Default `true`. |
+
+Links between pages use ordinary relative URLs (`URL "/about.html"` or
+`URL "about.html"`), validated by the URL policy (§6.3). The compiler does
+not rewrite URLs between targets: a project's pages share one target, so
+links are consistent.
+
+---
+
+## 11. Security rules
+
+Kelik output must be safe to serve even when the author pastes untrusted
+text into a program. These rules are normative for code generation.
+
+1. **No author code execution.** Kelik v1.0 has no scripting surface:
+   `SCRIPT` is inert (§6.6), and generated JavaScript contains no `eval`,
+   no `Function` constructor, and no code derived from author strings.
+   Author text enters generated code only as string data.
+2. **Escaping, always.** On the HTML target and in the canvas target's
+   mirror, author text is HTML-escaped (`&`, `<`, `>` in text; plus `"`
+   in attribute values). In generated JavaScript, author strings are
+   emitted as properly escaped string literals. Runtime DOM updates use
+   `textContent`, never `innerHTML` with author data.
+3. **URL validation.** Every URL passes the allowlist of §6.3 before
+   emission, on both targets and in the mirror. Control characters are
+   stripped before the scheme check so `java\tscript:`-style smuggling
+   cannot pass.
+4. **Style-value validation.** Style values containing `<`, `>`, `{`,
+   `}`, or `;` are rejected (KL3019), so a value cannot break out of its
+   CSS declaration or the `<style>` element.
+5. **JSON-LD safety.** The JSON-LD block is generated from `HEAD` values
+   with JSON string escaping, and any `</` sequence in a value is escaped
+   so it cannot terminate the `<script>` element early.
+6. **Mirror integrity.** The mirror is generated from the same AST walk
+   as the canvas scene (§7.1.2); the anti-cloaking rule is enforced by
+   construction, not by author discipline.
+7. **Preview sandboxing.** Tooling that previews compiled output (e.g.
+   Kelik Studio) must render it in a sandboxed frame: an `<iframe>` with
+   `sandbox="allow-scripts"` and **without** `allow-same-origin`, so
+   previewed code runs with an opaque origin and cannot reach the host
+   application's storage, cookies, or DOM. Generated pages themselves
+   need no special serving headers, but hosts may add a
+   `Content-Security-Policy` of `default-src 'none'; script-src
+   'unsafe-inline'; style-src 'unsafe-inline'; img-src http: https: data:`
+   — generated pages make no other requests (§7.4).
+
+---
+
+## 12. Versioning
+
+- The language is versioned `MAJOR.MINOR` (this document: **1.0**). The
+  compiler is versioned with semantic versioning; compiler 1.x implements
+  language 1.0.
+- **Minor language versions are additive:** new commands, properties,
+  actions, and diagnostic codes may be added; existing programs keep their
+  meaning. New diagnostic codes take the next free number in their range.
+- **Major language versions may break:** removing or changing a command,
+  property, or any decision in §9 requires a major version bump.
+- Diagnostic codes are never reused or renumbered within a major version,
+  so tooling and documentation can rely on them.
+- A project's `kelik.json` declares the language version it targets
+  (§10.2). A compiler refuses a project whose major version it does not
+  implement, and warns when the project's minor version is newer than its
+  own.
+- Deprecated features (none in v1.0) are announced in a minor version,
+  keep working with a warning for at least one minor cycle, and are
+  removed only in a major version.
+
+---
+
+## 13. Agent-facing artifacts
+
+Kelik is designed to be written and maintained by AI agents as well as
+people. The following artifacts are part of the language's definition;
+this section states their contract. (The artifacts themselves live
+alongside this specification in the compiler repository.)
+
+- **`grammar.json`** — a machine-readable definition of the language:
+  the keyword table (§3.2), the EBNF productions (§4), per-block property
+  tables with required flags and value kinds (§6.2, §6.4), the URL and
+  action policies (§6.3, §6.5), and the diagnostic code table (§8). It is
+  generated from the same source of truth the semantic analyzer uses, so
+  the machine-readable and human-readable definitions cannot drift apart.
+  Where `grammar.json` and this document disagree, this document wins and
+  the discrepancy is a bug.
+- **Structured diagnostics.** Every diagnostic is available as JSON:
+  `{ "severity", "code", "message", "span": { "line", "column", "endLine",
+  "endColumn" }, "suggestion"? }`. Codes are the stable ZV codes of §8.
+  Where a mechanical fix exists (a mistyped command, a missing required
+  property), `suggestion` carries the fix in machine-applicable form.
+- **AST as JSON + source printer.** The AST (§5) serializes to JSON
+  losslessly, and the source printer renders an AST back to canonical
+  Kelik source (uppercase keywords, one command per line, standard
+  indentation). Round-tripping source → AST → source → AST is stable:
+  the second AST equals the first.
+- **Deterministic output.** Compiling the same source with the same
+  compiler version and options produces byte-identical output. Code
+  generation uses no timestamps, random values, or environment-dependent
+  ordering. This makes compiled output diffable and cacheable.
+- **Programmatic API.** The compiler exposes a `compile(source, options)`
+  function returning `{ output, diagnostics, ast }` without touching the
+  filesystem, so agents and editors can compile in-process.
+- **Agent documentation.** `docs/AGENTS.md` (how to work on the compiler),
+  `llms.txt` (index of documentation for language models), and a one-screen
+  language card (the whole language on one page: commands, properties,
+  actions, error codes) accompany this specification.
+- **Migration.** A `kelik migrate` command upgrades a project between
+  language versions. In v1.0 it is a stub that verifies the declared
+  version (§10.2) and reports that no migration is needed; it exists so
+  the upgrade path is defined before the first breaking change.

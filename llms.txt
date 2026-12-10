@@ -1,0 +1,72 @@
+# Kelik
+
+> Kelik is a small, line-oriented programming language for building
+> lightweight websites, designed to be written by AI agents as well as
+> people. Kelik takes its name from "keli" — to create, to build — in
+> Zarvik, Zain's spoken-language project. Zarvik remains the spoken
+> language; Kelik is the programming language. Its compiler (TypeScript, Lexer → Parser → AST → Semantic →
+> CodeGen) emits one self-contained document per page: a canvas-drawn
+> page with a semantic text mirror for SEO/accessibility (default
+> target), or lightweight HTML/CSS. Compilation is deterministic:
+> same input, byte-identical output.
+
+## Start here (agents)
+
+- [grammar.json](grammar.json): machine-readable language definition —
+  every command with kind, props (required flags, allowed values),
+  children and examples; style/head prop tables; actions; input
+  types; targets; the KL error-code table. Generated from the same
+  tables the semantic analyzer uses. Regenerate: `kelik grammar`.
+- [docs/AGENTS.md](docs/AGENTS.md): the agent workflow — read grammar,
+  write source, check `--json`, apply diagnostic fixes, compile,
+  bench — plus a one-screen language card (delimited
+  `LANGUAGE CARD START` / `LANGUAGE CARD END`) with the whole
+  language on one page.
+- [docs/SPEC.md](docs/SPEC.md): the normative language specification
+  (lexical structure, grammar, AST, semantic rules, targets, error
+  codes, agent-facing artifacts contract in §13).
+
+## CLI
+
+- `kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]`
+- `kelik check <input.kelik> [--json]` — JSON diagnostics array
+- `kelik build [dir]` — build a project from `kelik.json`
+- `kelik ast <input.kelik>` — AST as JSON (kind Program, specVersion, spans)
+- `kelik grammar` — print grammar.json
+- `kelik migrate <input.kelik>` — report the spec version a file targets
+- `kelik bench [files...] [--json]` — compile stats (bytes, gzip, requests)
+- `kelik --version` / `kelik --help`
+
+Exit codes: 0 success (warnings allowed), 1 compile/read errors,
+2 usage errors.
+
+## Programmatic API
+
+```ts
+import { compile, parse, print, buildGrammarJson, applyFix } from "kelik";
+
+const grammar = buildGrammarJson();        // language definition (specVersion "1.0")
+const result = compile(source, { target: "canvas" });
+// result: { output, html, diagnostics, ast, target, stats, bytes }
+// diagnostics: { severity, code, message, span, fix? } — apply fix.edits, recompile
+```
+
+## Examples
+
+- [examples/plain.kelik](examples/plain.kelik): minimal page
+- [examples/contact.kelik](examples/contact.kelik): FORM with INPUTs
+- [examples/zee-developers.kelik](examples/zee-developers.kelik): full site page
+
+## Key facts
+
+- Language: one command per line; `PAGE`/`HEAD`/`STYLE`/`BODY`/`SCRIPT`
+  structure; leaves H1–H3/P/TEXT/ITEM; containers HEADER/NAV/MAIN/
+  SECTION/FOOTER/DIV/LIST/TABLE; prop blocks IMAGE/LINK/BUTTON/INPUT/
+  VIDEO; FORM; plugin commands as `plugin:NAME`.
+- Files declare their spec with a `// kelik: 1.0` header comment.
+- Diagnostics use stable KL codes (KL1xxx lexer, KL2xxx parser,
+  KL3xxx semantic, KL4xxx project) and often carry a
+  machine-applicable `fix` (description + text edits).
+- The AST round-trips: `parse(print(ast))` equals `ast` after
+  `canonicalize()` (spans stripped, TEXT-prop folding).
+- Version: Kelik 1.0.0, spec 1.0. See [CHANGELOG.md](CHANGELOG.md).

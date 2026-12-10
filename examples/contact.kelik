@@ -1,0 +1,37 @@
+PAGE "Contact"
+
+HEAD
+    TITLE "Contact Us"
+    DESCRIPTION "Get in touch"
+    LANGUAGE "English"
+END HEAD
+
+BODY
+    H1 "Contact Us"
+
+    FORM "Contact Form"
+
+        INPUT
+            TYPE "TEXT"
+            NAME "Full Name"
+            PLACEHOLDER "Enter your name"
+            REQUIRED TRUE
+        END
+
+        INPUT
+            TYPE "EMAIL"
+            NAME "Email"
+            PLACEHOLDER "Enter your email"
+            REQUIRED TRUE
+        END
+
+        BUTTON
+            TEXT "Submit"
+            ACTION "SUBMIT_FORM"
+        END
+
+    END
+
+END BODY
+
+END PAGE

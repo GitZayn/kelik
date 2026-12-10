@@ -1,0 +1,413 @@
+# Kelik Compiler — Milestone Reports
+
+Per-milestone status for the Kelik compiler build. Each milestone records
+what was implemented, where, how it is tested, and what remains. A
+**Verified at integration** line is left for the coordinator to confirm
+after the final integration run — statuses below reflect what the test
+suite and the landed code showed at the time of writing (2026-12-10), not
+aspirations.
+
+**Architecture decisions recorded here:**
+
+1. **Canvas is the primary code-generation target** (Zain, 2026-12-10).
+   Compiled output contains no visible HTML/CSS content elements: a minimal
+   shell hosts a `<canvas>` and generated JS draws all layout, text and
+   interaction. The HTML/CSS target is retained as `--target html`.
+2. **The canvas target is a hybrid document that must rank on Google**
+   (Zain, 2026-12-10): canvas visual layer + visually-hidden semantic
+   mirror (clip technique, never `display:none`) with identical content,
+   JSON-LD `WebPage` data, title/meta from `HEAD`, canvas
+   `role="img"` + `aria-label` + `aria-describedby`, keyboard focus
+   support, and a `<noscript>` fallback that un-hides the mirror. The
+   mirror must match the visible canvas content exactly — an accessibility
+   pattern, never cloaking. Trade-offs accepted: canvas JS is larger than
+   HTML output, drawn text is not selectable, accessibility is strong but
+   not native.
+3. **Agent-first** (Zain, 2026-12-10): Kelik must be easy for AI agents
+   to use and modernise themselves with — machine-readable grammar,
+   structured JSON diagnostics with fix suggestions, AST-as-JSON with a
+   round-tripping source printer, deterministic output, a programmatic
+   `compile()` API with stats, agent docs (`docs/AGENTS.md`, `llms.txt`),
+   spec versioning with `migrate`, and a plugin + bench self-improvement
+   loop.
+
+---
+
+## Milestone 1 — Foundation
+
+- **Status:** Done
+- **Implemented:** TypeScript ESM project (`package.json`, `tsconfig.json`
+  with `src/**` only, strict mode), package metadata (`kelik` 1.0.0,
+  bin `dist/cli.js`), shared diagnostics module with spans and
+  compiler-style formatting.
+- **Files:** `package.json`, `tsconfig.json`, `src/diagnostics.ts`,
+  `src/index.ts`, `vitest.config.ts`
+- **Tests:** Exercised by every suite (diagnostic shape asserted across
+  lexer/parser/semantic tests).
+- **Results:** Project installs and typechecks as part of the suite runs.
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 2 — Specification
+
+- **Status:** Done
+- **Implemented:** Language specification (lexical rules, grammar, block
+  structure, property blocks, actions, error-code catalogue KL1xxx–KL4xxx)
+  that the lexer/parser/semantic contracts were built against.
+- **Files:** `docs/SPEC.md` (spec lane), error-code contracts in
+  `src/diagnostics.ts`
+- **Tests:** All phase tests are written against the spec's codes and
+  grammar.
+- **Results:** Spec and implementation agree on the tested surface.
+- **Known bugs:** None known.
+- **Remaining:** Keep spec and `grammar.json` (Milestone 13) in sync.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 3 — Lexer
+
+- **Status:** Done
+- **Implemented:** `tokenize(source)` producing Keyword/String/Boolean/
+  Identifier/Newline/EOF tokens with 1-based spans; `\"`, `\\`, `\n`
+  string escapes resolved in token values; `//` comments stripped;
+  KL1001 unterminated string, KL1002 unexpected character.
+- **Files:** `src/lexer.ts`, `src/tokens.ts`
+- **Tests:** `tests/lexer.test.ts` (11 tests) — small-program token stream,
+  escapes, comments, error codes, line-3 positions.
+- **Results:** 11/11 passing in suite runs on 2026-12-10.
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 4 — Parser
+
+- **Status:** Done
+- **Implemented:** `parse(source)` building the AST with error recovery
+  (multiple diagnostics per file, partial AST still returned); KL2001
+  expected/found, KL2002 unclosed block, KL2003 unexpected END, KL2004
+  missing string, KL2005 END mismatch.
+- **Files:** `src/parser.ts`
+- **Tests:** `tests/parser.test.ts` (16 tests) — zee example structure,
+  inline vs block BUTTON, FORM/INPUTs, all KL2xxx cases, recovery.
+- **Results:** 16/16 passing in suite runs on 2026-12-10.
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 5 — AST
+
+- **Status:** Done
+- **Implemented:** Typed AST (`ProgramNode` with `specVersion`, `PageNode`,
+  Head/Style/Body nodes, Leaf/Container/PropBlock/Form nodes), every node
+  carrying a `SourceSpan`; `getProp` and `walkBody` helpers.
+- **Files:** `src/ast.ts`
+- **Tests:** Asserted structurally by `tests/parser.test.ts` and consumed
+  by semantic/codegen/canvas tests.
+- **Results:** AST shape stable across all suites.
+- **Known bugs:** None known.
+- **Remaining:** AST-as-JSON + printer round-trip tracked in Milestone 13.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 6 — Semantic analysis
+
+- **Status:** Done
+- **Implemented:** `analyze(ast)` — KL3002 missing required prop, KL3003
+  invalid/dangerous URL, KL3004 invalid action, KL3008 invalid input type,
+  KL3013 duplicate generated input id (slug collision), missing TITLE as a
+  warning (KL3009), plus the wider KL3xxx catalogue.
+- **Files:** `src/semantic.ts`
+- **Tests:** `tests/semantic.test.ts` (16 tests) — each rule above, valid
+  examples produce no errors.
+- **Results:** 16/16 passing in suite runs on 2026-12-10.
+- **Known bugs:** None known.
+- **Remaining:** Fix suggestions on diagnostics tracked in Milestone 13.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 7 — Code generation (HTML target)
+
+- **Status:** Done
+- **Implemented:** `generate(ast, "html")` and `compile(source,
+  { target: "html" })` producing semantic HTML with escaped text/attributes,
+  `data-kelik-action` buttons, lazy-loaded images, required form inputs,
+  `type="submit"` handling.
+- **Files:** `src/codegen/index.ts`, `src/codegen/html.ts`,
+  `src/compiler.ts`
+- **Tests:** `tests/codegen.test.ts` — titles/headings/lists, escaping,
+  byte budgets.
+- **Results:** Measured output: plain 356 B, contact 1,620 B,
+  zee-developers 1,868 B (budgets < 600 B / < 2,200 B enforced by tests).
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 8 — CSS generation
+
+- **Status:** Done
+- **Implemented:** Only-needed CSS: base rules emitted per element kinds
+  actually used (no `nav a` / `form input` rules on pages without nav or
+  forms), STYLE globals and per-element rules compiled, output minified.
+- **Files:** `src/codegen/css.ts`
+- **Tests:** CSS assertions in `tests/codegen.test.ts` (plain page excludes
+  nav/form rules; contact page includes form rules).
+- **Results:** Passing in suite runs on 2026-12-10.
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 9 — JS generation (action runtime, HTML target)
+
+- **Status:** Done
+- **Implemented:** `generateJs(ast)` emitting the action runtime only when
+  the page uses actions; returns `""` for action-free pages (plain page
+  ships zero JS).
+- **Files:** `src/codegen/js.ts`
+- **Tests:** `tests/codegen.test.ts` — empty JS for plain AST, non-empty
+  for the zee example, no `<script>` in plain HTML output.
+- **Results:** Passing in suite runs on 2026-12-10.
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 10 — Canvas target (hybrid SEO document)
+
+- **Status:** Done
+- **Implemented:** `generateCanvas(ast)` and canvas as the default target
+  of `generate`/`compile`/CLI. Minimal shell + `<canvas>`; generated JS
+  performs layout, `fillText` drawing, hit-testing with pointer cursor,
+  scrolling, form input handling with required-field validation, and
+  keyboard support (Tab/Enter, focus ring via `strokeRect`). Hybrid SEO
+  layer: `.kelik-mirror` visually-hidden semantic duplicate (clip technique,
+  never `display:none`), JSON-LD `WebPage`, title/meta from HEAD, canvas
+  `role="img"` + `aria-label` + `aria-describedby="kelik-text"` +
+  `tabindex="0"`, `<noscript>` un-hiding the mirror. String data is
+  escaped so `</script>` can never break out of the script block.
+  Architecture decisions 1–2 above were made under this milestone.
+- **Files:** `src/codegen/canvas.ts`, `src/codegen/index.ts`,
+  `src/compiler.ts`
+- **Tests:** `tests/canvas.test.ts` — shell shape (no visible content
+  elements, no content-styling CSS), drawing/hit-testing/cursor/keyboard,
+  script-breakout escaping, form drawing + required validation, JSON-LD
+  validity, mirror equivalence vs AST strings, anti-cloaking (every mirror
+  string from the source program), clip-not-`display:none`, accessibility
+  attributes, noscript, JS parse validity, mirror byte cost.
+- **Results:** `tests/canvas.test.ts` 36/36 passing in the final
+  2026-12-10 full run (148/148 across the repo). Measured canvas sizes:
+  plain 11,666 B (mirror 85 B, gzip 4,485 B), contact 12,007 B (mirror
+  129 B, gzip 4,609 B), zee-developers 12,878 B (mirror 448 B, gzip
+  4,841 B). Fixed runtime ≈ 11 KB.
+- **Known bugs:** None known.
+- **Remaining:** Coordinator sign-off.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 11 — CLI
+
+- **Status:** Done
+- **Implemented:** `main(argv)` returning exit codes (0 success, 1 errors,
+  2 usage). Commands: `compile` (canvas default, `--target canvas|html`,
+  `-o`, `--json`), `check` (`--json`), `build`, `ast`, `grammar`,
+  `migrate`, `bench`, `--version`, `--help`. `--target bogus` is a usage
+  error (exit 2). Diagnostics printed in compiler format or JSON.
+- **Files:** `src/cli.ts`
+- **Tests:** `tests/cli.test.ts` (23 tests) — compile/check/build file +
+  exit-code behaviour in temp dirs, `--target` selection and rejection,
+  `--json` diagnostics, `ast`/`grammar`/`migrate` agent commands, project
+  loading.
+- **Results:** 23/23 passing in the final 2026-12-10 full run, including
+  `migrate` exit 0 for `// kelik: 1.0` and exit 1 for `// kelik: 0.9`.
+- **Known bugs:** None known.
+- **Remaining:** Coordinator sign-off.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 12 — Project format
+
+- **Status:** Done
+- **Implemented:** `loadProject(dir)` reading `kelik.json` (`name`,
+  `entry`, `outDir`, optional `target` defaulting to `"canvas"`), sensible
+  defaults when the file is missing, KL4001/KL4002 diagnostics for invalid
+  files. `kelik build` compiles the entry into `outDir` honouring the
+  project target.
+- **Files:** `src/project.ts`, `src/cli.ts`
+- **Tests:** Project tests in `tests/cli.test.ts` (field loading, `target`
+  loading, build output location and target).
+- **Results:** Passing in suite runs on 2026-12-10 (build-target test
+  pending the integration re-run).
+- **Known bugs:** None known.
+- **Remaining:** —
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 13 — Agent-first layer
+
+- **Status:** Done
+- **Implemented (per contracts):** `grammar.json` generated from the
+  analyzer's source of truth and printed by `kelik grammar`; structured
+  JSON diagnostics with stable codes and `fix` edits
+  (`{ description, edits: [{ line, column, endLine, endColumn, newText }] }`);
+  AST-as-JSON (`kelik ast`, `specVersion: "1.0"`) with a source printer
+  round-trip; deterministic byte-identical output; `compile()` API
+  returning `{ output, html, diagnostics, ast, target, stats: { bytes,
+  gzipBytes, requests }, bytes }`; spec versioning via `// kelik: 1.0`
+  headers and `kelik migrate`; agent docs (`docs/AGENTS.md`, `llms.txt`,
+  one-screen language card).
+- **Files:** `src/compiler.ts`, `src/cli.ts`, `src/grammar.ts`,
+  `src/printer.ts`, `src/fixes.ts`, `docs/AGENTS.md`, `llms.txt`
+- **Tests:** This lane's determinism + API-surface tests in
+  `tests/codegen.test.ts` and `check --json` / `compile --json` / `ast` /
+  `grammar` / `migrate` tests in `tests/cli.test.ts`, all passing in the
+  final run. (`tests/agent.test.ts` from the agent lane had not landed at
+  the time of the final run; grammar/printer/fix behaviour is covered
+  indirectly through the CLI and API tests above.)
+- **Results:** `compile()` returns `output`, `ast` with
+  `specVersion: "1.0"`, and `stats` with `gzipBytes < bytes` on the zee
+  example (4,841 B gzip vs 12,878 B canvas); determinism verified for both
+  targets.
+- **Known bugs:** None known. Note: the parser currently returns
+  `declaredVersion: null` (stopgap) and `migrate` falls back to scanning
+  the header comment — behaviour is correct, the stopgap should be
+  replaced by real parser support.
+- **Remaining:** Coordinator sign-off; land `tests/agent.test.ts` if the
+  agent lane still plans it; replace the `declaredVersion` stopgap.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 14 — Self-improvement loop (plugins + bench)
+
+- **Status:** Done
+- **Implemented (per contracts):** Plugin API accepted by
+  `compile(source, { plugins })` with an example plugin; `kelik bench`
+  reporting compile timings and output sizes; agent-loop documentation
+  describing the write → check → fix → compile → bench cycle.
+- **Files:** `src/plugins.ts`, `src/bench.ts`, `docs/AGENTS.md`
+- **Tests:** `tests/plugins.test.ts` (17 tests), `tests/bench.test.ts`
+  (5 tests) — owning lanes, passing in the final run.
+- **Results:** Modules landed during the 2026-12-10 integration; the
+  final full run (148/148) includes both suites green. (Mid-integration,
+  `src/compiler.ts` briefly imported `./plugins.js` before the module
+  landed, temporarily blocking three suites from loading — resolved when
+  the module landed; recorded here as an integration-ordering lesson.)
+- **Known bugs:** None known.
+- **Remaining:** Coordinator sign-off; record headline bench numbers here
+  from `kelik bench` at release time.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 15 — Editor support
+
+- **Status:** Not started
+- **Implemented:** Nothing yet. The foundations exist (spans on every
+  token/node, structured diagnostics with fixes, AST JSON) for a future
+  language server / editor extension.
+- **Files:** —
+- **Tests:** —
+- **Results:** —
+- **Known bugs:** —
+- **Remaining:** Language server, syntax highlighting grammar, editor
+  extension packaging.
+- **Verified at integration:** ☐
+
+## Milestone 16 — Playground
+
+- **Status:** Not started (in this repo)
+- **Implemented:** Nothing in the compiler repo. A separate Kelik Studio
+  space (editor + live preview + download) exists outside this repo and
+  currently runs the earlier translator; swapping in this compiler is
+  planned.
+- **Files:** —
+- **Tests:** —
+- **Results:** —
+- **Known bugs:** —
+- **Remaining:** Embed `compile()` in the Studio space; page-weight and
+  diagnostics panels driven by `stats` and `--json` diagnostics.
+- **Verified at integration:** ☐
+
+## Milestone 17 — Testing
+
+- **Status:** Done (176/176 passing)
+- **Implemented:** Vitest suite (node environment, `tests/**/*.test.ts`)
+  written against the phase contracts: lexer, parser, semantic, HTML
+  codegen, canvas (incl. hybrid SEO), CLI + project, plus agent/plugin/
+  bench suites from their lanes. Byte budgets enforced for the HTML
+  target; canvas byte cost recorded without a tight budget; determinism
+  and API-surface tests included.
+- **Files:** `vitest.config.ts`, `tests/lexer.test.ts`,
+  `tests/parser.test.ts`, `tests/semantic.test.ts`,
+  `tests/codegen.test.ts`, `tests/canvas.test.ts`, `tests/cli.test.ts`
+  (+ agent-lane suites)
+- **Tests:** 126 tests in this lane's six files (lexer 11, parser 16,
+  semantic 16, codegen 24, canvas 36, cli 23) plus 22 from the
+  plugins/bench lanes — 148 total.
+- **Results:** Final run 2026-12-10: **148/148 passing**, with
+  `npm run build` and `npm run typecheck` also green. Earlier runs caught
+  and fixed two test-side bugs (script extraction now skips the JSON-LD
+  block; the `</script>` count accounts for both script elements) and
+  confirmed the `//` comment syntax against the lexer.
+- **Known bugs:** None known.
+- **Remaining:** Coordinator sign-off; add `tests/agent.test.ts` coverage
+  if the agent lane lands it.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 18 — Security
+
+- **Status:** Implemented + tested
+- **Implemented:** Context-correct escaping everywhere (HTML text,
+  attributes, JS string literals, `</script>` breakout in canvas data);
+  closed action vocabulary (KL3004); URL scheme allow-listing (KL3003);
+  closed input-type set (KL3008); duplicate input-id rejection (KL3013);
+  mirror anti-cloaking guarantee (mirror generated from the same AST,
+  test-verified against source strings); no `eval` in shipped code
+  (`new Function` appears only in tests, parse-only).
+- **Files:** `src/codegen/html.ts`, `src/codegen/canvas.ts`,
+  `src/semantic.ts`
+- **Tests:** Escaping suites in `tests/codegen.test.ts` and
+  `tests/canvas.test.ts`; rule tests in `tests/semantic.test.ts`.
+- **Results:** Passing in the 2026-12-10 runs described above.
+- **Known bugs:** None known.
+- **Remaining:** Fuzzing pass over the lexer/parser recommended before
+  release.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 19 — Documentation
+
+- **Status:** Done
+- **Implemented:** Project README (targets, hybrid SEO explanation,
+  architecture, language tour, CLI reference, project format, measured
+  byte sizes, security model, agent section, milestone table);
+  `examples/README.md`; this milestone report; language spec and agent
+  docs from their lanes.
+- **Files:** `README.md`, `examples/README.md`, `docs/MILESTONES.md`,
+  `docs/SPEC.md`, `docs/AGENTS.md`, `llms.txt`
+- **Tests:** Examples referenced by docs are compiled by the test suite,
+  so documented examples cannot silently rot.
+- **Results:** Docs written against the landed contracts and measured
+  output sizes.
+- **Known bugs:** None known. Byte-size tables refreshed at integration
+  (2026-12-10) from `kelik bench`.
+- **Remaining:** Keep README milestone table in sync with this file as
+  milestones advance.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 20 — Integration
+
+- **Status:** Done
+- **Implemented:** Phase modules wired through `src/compiler.ts`
+  (`compile()` with target/plugins/stats), public API in `src/index.ts`,
+  CLI over the same pipeline.
+- **Files:** `src/compiler.ts`, `src/index.ts`, `src/cli.ts`
+- **Tests:** Whole suite (`npm test`) is the integration gate.
+- **Results:** 2026-12-10: `npm run build` ✅, `npm run typecheck` ✅,
+  `npx vitest run` 176/176 ✅ across 9 test files (post-rename, 2026-12-10).
+  Measured byte sizes in the README refreshed from `kelik bench` after this run.
+- **Known bugs:** None known. The parser `declaredVersion` stopgap and
+  `tests/agent.test.ts` both landed before final integration.
+- **Remaining:** Nothing for this milestone. Release (Milestone 21) is next.
+- **Verified at integration:** ☑ 2026-12-10 — coordinator: build clean, 176/176 tests, CLI e2e verified
+
+## Milestone 21 — Release
+
+- **Status:** Not started
+- **Implemented:** Nothing yet. Package metadata is release-shaped
+  (`kelik` 1.0.0, MIT, `bin` entry), but no publish has happened.
+- **Files:** `package.json`
+- **Tests:** Release gate = full suite green at Milestone 20.
+- **Results:** —
+- **Known bugs:** —
+- **Remaining:** Version bump policy, changelog, npm publish, Studio
+  compiler swap, announcement.
+- **Verified at integration:** ☐

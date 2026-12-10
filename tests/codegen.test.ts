@@ -1,0 +1,232 @@
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { compile } from "../src/compiler.js";
+import { parse } from "../src/parser.js";
+import { generate } from "../src/codegen/index.js";
+import { escapeHtml, escapeAttr } from "../src/codegen/html.js";
+import { generateJs } from "../src/codegen/js.js";
+
+/**
+ * HTML-target code generation tests. Canvas is the default target
+ * (see tests/canvas.test.ts); everything here explicitly selects
+ * `--target html` semantics via { target: "html" }.
+ */
+
+function readExample(name: string): string {
+  return readFileSync(new URL(`../examples/${name}`, import.meta.url), "utf8");
+}
+
+function compileHtmlOk(source: string): { html: string; bytes: number } {
+  const result = compile(source, { target: "html" });
+  expect(result.target).toBe("html");
+  expect(
+    result.diagnostics.filter((d) => d.severity === "error"),
+  ).toEqual([]);
+  expect(result.html).not.toBeNull();
+  return { html: result.html!, bytes: result.bytes };
+}
+
+function styleContent(html: string): string {
+  const match = html.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+  return match?.[1] ?? "";
+}
+
+describe("html target: zee-developers example", () => {
+  const { html, bytes } = compileHtmlOk(readExample("zee-developers.kelik"));
+
+  it("renders the document title", () => {
+    expect(html).toContain("<title>Zee Developers | Web Design</title>");
+  });
+
+  it("renders the main heading", () => {
+    expect(html).toContain("<h1>We Build Modern Websites</h1>");
+  });
+
+  it("renders the call-to-action button with its action attribute", () => {
+    expect(html).toContain('data-kelik-action="OPEN_CONTACT"');
+    expect(html).toContain("Get Started");
+  });
+
+  it("renders the services as list items", () => {
+    expect(html).toContain("<li>Website Development</li>");
+    expect(html).toContain("<li>Website Design</li>");
+    expect(html).toContain("<li>SEO Services</li>");
+  });
+
+  it("renders nav links", () => {
+    expect(html).toContain('href="/"');
+    expect(html).toContain('href="/about"');
+    expect(html).toContain('href="/contact"');
+  });
+
+  it("lazy-loads images", () => {
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('src="/images/website.jpg"');
+    expect(html).toContain('alt="Website Development"');
+  });
+
+  it("stays under the 2200-byte lightweight budget (HTML target)", () => {
+    expect(bytes).toBeLessThan(2200);
+    expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
+  });
+});
+
+describe("html target: plain example (lightweight guarantees)", () => {
+  const { html, bytes } = compileHtmlOk(readExample("plain.kelik"));
+
+  it("contains no <script> tag when the page has no actions", () => {
+    expect(html).not.toContain("<script");
+  });
+
+  it("stays under the 600-byte budget (HTML target)", () => {
+    expect(bytes).toBeLessThan(600);
+    expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
+  });
+
+  it("emits only the CSS the page needs (no nav or form rules)", () => {
+    const css = styleContent(html);
+    expect(css).not.toContain("nav a");
+    expect(css).not.toContain("form input");
+  });
+
+  it("generateJs returns an empty string for a plain page AST", () => {
+    const { ast } = parse(readExample("plain.kelik"));
+    expect(ast).not.toBeNull();
+    expect(generateJs(ast!)).toBe("");
+  });
+});
+
+describe("html target: contact example", () => {
+  const { html } = compileHtmlOk(readExample("contact.kelik"));
+
+  it("renders a form with required inputs", () => {
+    expect(html).toContain("<form");
+    // Both inputs are REQUIRED TRUE in the source.
+    const requiredCount = (html.match(/<input[^>]*\brequired\b/g) ?? [])
+      .length;
+    expect(requiredCount).toBe(2);
+    expect(html).toContain('type="email"');
+    expect(html).toContain('placeholder="Enter your name"');
+  });
+
+  it("renders the submit button as type=submit", () => {
+    expect(html).toContain('type="submit"');
+    expect(html).toContain("Submit");
+  });
+
+  it("includes form CSS because the page uses a form", () => {
+    expect(styleContent(html)).toContain("form input");
+  });
+});
+
+describe("html target: escaping / XSS safety", () => {
+  it("escapes markup in paragraph text", () => {
+    const source = [
+      'PAGE "X"',
+      "HEAD",
+      '    TITLE "X"',
+      "END HEAD",
+      "BODY",
+      '    P "<script>alert(1)</script>"',
+      "END BODY",
+      "END PAGE",
+      "",
+    ].join("\n");
+    const { html } = compileHtmlOk(source);
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("<script>alert");
+  });
+
+  it("escapes ampersands in text", () => {
+    const source = [
+      'PAGE "X"',
+      "HEAD",
+      '    TITLE "Fish & Chips"',
+      "END HEAD",
+      "BODY",
+      '    H1 "Fish & Chips"',
+      "END BODY",
+      "END PAGE",
+      "",
+    ].join("\n");
+    const { html } = compileHtmlOk(source);
+    expect(html).toContain("Fish &amp; Chips");
+    expect(html).not.toContain("Fish & Chips");
+  });
+
+  it("escapeHtml escapes <, > and &", () => {
+    expect(escapeHtml("<b>&</b>")).toBe("&lt;b&gt;&amp;&lt;/b&gt;");
+  });
+
+  it("escapeAttr escapes quotes for attribute contexts", () => {
+    expect(escapeAttr('a"b')).toContain("&quot;");
+    expect(escapeAttr("<x>")).not.toContain("<");
+  });
+});
+
+describe("codegen dispatch: generate() and compile() targets", () => {
+  it("generate(ast, 'html') returns html plus its byte size", () => {
+    const { ast } = parse(readExample("plain.kelik"));
+    const { html, bytes } = generate(ast!, "html");
+    expect(html).toContain("<h1>Hello</h1>");
+    expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
+  });
+
+  it("generate(ast) defaults to the canvas target", () => {
+    const { ast } = parse(readExample("plain.kelik"));
+    expect(generate(ast!).html).toContain("<canvas");
+  });
+
+  it("generateJs emits runtime code when the page has actions", () => {
+    const { ast } = parse(readExample("zee-developers.kelik"));
+    expect(generateJs(ast!).length).toBeGreaterThan(0);
+  });
+
+  it("is deterministic: compiling twice yields byte-identical output", () => {
+    const source = readExample("zee-developers.kelik");
+    for (const target of ["canvas", "html"] as const) {
+      const a = compile(source, { target });
+      const b = compile(source, { target });
+      expect(a.html).not.toBeNull();
+      expect(a.html).toBe(b.html);
+      expect(a.bytes).toBe(b.bytes);
+    }
+  });
+
+  it("compile() exposes the agent-first API surface", () => {
+    const result = compile(readExample("zee-developers.kelik"));
+    // output mirrors html (the generated document, either target).
+    expect(result.output).toBe(result.html);
+    expect(result.output).not.toBeNull();
+    // The AST is returned for tooling, stamped with the spec version.
+    expect(result.ast).not.toBeNull();
+    expect(result.ast?.kind).toBe("Program");
+    expect(result.ast?.specVersion).toBe("1.0");
+    // Stats: byte size, gzip size and request count.
+    expect(result.stats.bytes).toBe(result.bytes);
+    expect(result.stats.gzipBytes).toBeGreaterThan(0);
+    expect(result.stats.gzipBytes).toBeLessThan(result.bytes);
+    expect(result.stats.requests).toBeGreaterThanOrEqual(1);
+  });
+
+  it("compile returns null html when semantic analysis fails (both targets)", () => {
+    const source = [
+      'PAGE "X"',
+      "HEAD",
+      '    TITLE "X"',
+      "END HEAD",
+      "BODY",
+      "    IMAGE",
+      '        ALT "No source"',
+      "    END",
+      "END BODY",
+      "END PAGE",
+      "",
+    ].join("\n");
+    for (const target of ["html", "canvas"] as const) {
+      const result = compile(source, { target });
+      expect(result.html).toBeNull();
+      expect(result.diagnostics.map((d) => d.code)).toContain("KL3002");
+    }
+  });
+});

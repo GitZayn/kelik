@@ -1,0 +1,82 @@
+PAGE "Zee Developers"
+
+HEAD
+    TITLE "Zee Developers | Web Design"
+    DESCRIPTION "Professional website development services"
+    LANGUAGE "English"
+END HEAD
+
+STYLE
+
+    BACKGROUND "#F5F8FC"
+    COLOR "#172B4D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#1677FF"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+
+END STYLE
+
+BODY
+
+    HEADER
+        H1 "Zee Developers"
+
+        NAV
+            LINK
+                TEXT "Home"
+                URL "/"
+            END
+
+            LINK
+                TEXT "About"
+                URL "/about"
+            END
+
+            LINK
+                TEXT "Contact"
+                URL "/contact"
+            END
+        END
+    END
+
+    MAIN
+
+        SECTION
+            H1 "We Build Modern Websites"
+
+            P "Professional websites for businesses."
+
+            IMAGE
+                SOURCE "/images/website.jpg"
+                ALT "Website Development"
+            END
+
+            BUTTON
+                TEXT "Get Started"
+                ACTION "OPEN_CONTACT"
+            END
+        END
+
+        SECTION
+            H2 "Our Services"
+
+            LIST
+                ITEM "Website Development"
+                ITEM "Website Design"
+                ITEM "SEO Services"
+            END
+        END
+
+    END
+
+    FOOTER
+        P "Copyright 2026 Zee Developers"
+    END
+
+END BODY
+
+END PAGE

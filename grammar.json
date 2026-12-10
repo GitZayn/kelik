@@ -1,0 +1,886 @@
+{
+  "specVersion": "1.0",
+  "language": "Kelik",
+  "commands": [
+    {
+      "name": "PAGE",
+      "kind": "page",
+      "props": [],
+      "children": [
+        "HEAD",
+        "STYLE",
+        "BODY",
+        "SCRIPT"
+      ],
+      "example": "PAGE \"Home\"\nBODY\n    H1 \"Hello\"\nEND BODY\nEND PAGE",
+      "description": "Root block. Exactly one per file. Takes an optional quoted page name; closed by END PAGE."
+    },
+    {
+      "name": "HEAD",
+      "kind": "block",
+      "props": [
+        {
+          "name": "TITLE",
+          "type": "string",
+          "required": false,
+          "description": "Page title (browser tab / search result title). Missing TITLE warns (KL3009)."
+        },
+        {
+          "name": "DESCRIPTION",
+          "type": "string",
+          "required": false,
+          "description": "Meta description for search engines."
+        },
+        {
+          "name": "LANGUAGE",
+          "type": "string",
+          "required": false,
+          "description": "Page language, e.g. \"English\"."
+        },
+        {
+          "name": "AUTHOR",
+          "type": "string",
+          "required": false,
+          "description": "Page author."
+        }
+      ],
+      "example": "HEAD\n    TITLE \"Home\"\nEND HEAD",
+      "description": "Page metadata. Property lines only; closed by END HEAD."
+    },
+    {
+      "name": "STYLE",
+      "kind": "block",
+      "props": [
+        {
+          "name": "BACKGROUND",
+          "type": "string",
+          "required": false,
+          "description": "Background color, e.g. \"#F5F8FC\"."
+        },
+        {
+          "name": "COLOR",
+          "type": "string",
+          "required": false,
+          "description": "Text color, e.g. \"#172B4D\"."
+        },
+        {
+          "name": "FONT",
+          "type": "string",
+          "required": false,
+          "description": "Font family, e.g. \"Arial\"."
+        },
+        {
+          "name": "SIZE",
+          "type": "string",
+          "required": false,
+          "description": "Font size, e.g. \"16px\"."
+        },
+        {
+          "name": "RADIUS",
+          "type": "string",
+          "required": false,
+          "description": "Border radius, e.g. \"8px\"."
+        },
+        {
+          "name": "PADDING",
+          "type": "string",
+          "required": false,
+          "description": "Inner spacing, e.g. \"12px\"."
+        },
+        {
+          "name": "MARGIN",
+          "type": "string",
+          "required": false,
+          "description": "Outer spacing, e.g. \"8px\"."
+        },
+        {
+          "name": "WIDTH",
+          "type": "string",
+          "required": false,
+          "description": "Width, e.g. \"100%\" or \"600px\"."
+        },
+        {
+          "name": "HEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Height, e.g. \"auto\"."
+        },
+        {
+          "name": "ALIGN",
+          "type": "string",
+          "required": false,
+          "description": "Text alignment: \"left\", \"center\" or \"right\"."
+        },
+        {
+          "name": "WEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Font weight, e.g. \"bold\" or \"700\"."
+        },
+        {
+          "name": "BORDER",
+          "type": "string",
+          "required": false,
+          "description": "Border, e.g. \"1px solid #DDDDDD\"."
+        },
+        {
+          "name": "DISPLAY",
+          "type": "string",
+          "required": false,
+          "description": "Display mode, e.g. \"block\" or \"flex\"."
+        },
+        {
+          "name": "GAP",
+          "type": "string",
+          "required": false,
+          "description": "Gap between flex/grid children, e.g. \"16px\"."
+        },
+        {
+          "name": "LINEHEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Line height, e.g. \"1.5\"."
+        }
+      ],
+      "example": "STYLE\n    BACKGROUND \"#F5F8FC\"\n    BUTTON\n        BACKGROUND \"#1677FF\"\n    END\nEND STYLE",
+      "description": "Global style properties plus per-element rules (an element keyword line opens a rule block closed by END). Closed by END STYLE."
+    },
+    {
+      "name": "BODY",
+      "kind": "block",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "BODY\n    H1 \"Hello\"\nEND BODY",
+      "description": "Page content. Required (KL3012 when missing); closed by END BODY."
+    },
+    {
+      "name": "SCRIPT",
+      "kind": "block",
+      "props": [],
+      "example": "SCRIPT\nEND SCRIPT",
+      "description": "Reserved raw lines, stored in the AST and never executed or emitted in v1.0. Closed by END SCRIPT."
+    },
+    {
+      "name": "H1",
+      "kind": "leaf",
+      "props": [],
+      "example": "H1 \"Main heading\"",
+      "description": "Top-level heading. Takes one quoted string on the same line."
+    },
+    {
+      "name": "H2",
+      "kind": "leaf",
+      "props": [],
+      "example": "H2 \"Section heading\"",
+      "description": "Second-level heading. Takes one quoted string."
+    },
+    {
+      "name": "H3",
+      "kind": "leaf",
+      "props": [],
+      "example": "H3 \"Sub heading\"",
+      "description": "Third-level heading. Takes one quoted string."
+    },
+    {
+      "name": "P",
+      "kind": "leaf",
+      "props": [],
+      "example": "P \"A paragraph of text.\"",
+      "description": "Paragraph. Takes one quoted string."
+    },
+    {
+      "name": "TEXT",
+      "kind": "leaf",
+      "props": [],
+      "example": "TEXT \"Inline text\"",
+      "description": "Plain text line. Takes one quoted string."
+    },
+    {
+      "name": "ITEM",
+      "kind": "leaf",
+      "props": [],
+      "example": "ITEM \"First item\"",
+      "description": "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."
+    },
+    {
+      "name": "HEADER",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "HEADER\n    H1 \"Site name\"\nEND",
+      "description": "Page header container."
+    },
+    {
+      "name": "NAV",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND",
+      "description": "Navigation container, typically holding LINK blocks."
+    },
+    {
+      "name": "MAIN",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND",
+      "description": "Main content container."
+    },
+    {
+      "name": "SECTION",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "SECTION\n    H2 \"Services\"\nEND",
+      "description": "Content section container."
+    },
+    {
+      "name": "FOOTER",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "FOOTER\n    P \"Copyright 2026\"\nEND",
+      "description": "Page footer container."
+    },
+    {
+      "name": "DIV",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "DIV\n    P \"Grouped content\"\nEND",
+      "description": "Generic grouping container."
+    },
+    {
+      "name": "LIST",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND",
+      "description": "List container; ITEM children render as list items."
+    },
+    {
+      "name": "TABLE",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "TABLE\n    TEXT \"Cell\"\nEND",
+      "description": "Table container."
+    },
+    {
+      "name": "IMAGE",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "SOURCE",
+          "type": "string",
+          "required": true,
+          "description": "Image URL or path (http:, https: or relative)."
+        },
+        {
+          "name": "ALT",
+          "type": "string",
+          "required": false,
+          "description": "Alternative text for accessibility (KL3014 when missing)."
+        },
+        {
+          "name": "WIDTH",
+          "type": "string",
+          "required": false,
+          "description": "Display width, e.g. \"600px\"."
+        },
+        {
+          "name": "HEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Display height, e.g. \"auto\"."
+        }
+      ],
+      "example": "IMAGE\n    SOURCE \"/images/hero.jpg\"\n    ALT \"Hero image\"\nEND",
+      "description": "Image block. SOURCE is required (KL3002)."
+    },
+    {
+      "name": "LINK",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "TEXT",
+          "type": "string",
+          "required": false,
+          "description": "Visible link text."
+        },
+        {
+          "name": "URL",
+          "type": "string",
+          "required": true,
+          "description": "Link target: http:, https:, mailto:, tel: or a relative URL (KL3003 otherwise)."
+        }
+      ],
+      "example": "LINK\n    TEXT \"About\"\n    URL \"/about\"\nEND",
+      "description": "Hyperlink block. URL is required (KL3002)."
+    },
+    {
+      "name": "BUTTON",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "TEXT",
+          "type": "string",
+          "required": false,
+          "description": "Button label. The inline form BUTTON \"Label\" sets this without a block."
+        },
+        {
+          "name": "ACTION",
+          "type": "string",
+          "required": false,
+          "values": [
+            "OPEN_CONTACT",
+            "SUBMIT_FORM"
+          ],
+          "description": "OPEN_CONTACT scrolls to the contact form; SUBMIT_FORM submits the enclosing form (KL3004 otherwise)."
+        }
+      ],
+      "example": "BUTTON\n    TEXT \"Get Started\"\n    ACTION \"OPEN_CONTACT\"\nEND",
+      "description": "Button block, or inline: BUTTON \"Label\" on one line."
+    },
+    {
+      "name": "INPUT",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "TYPE",
+          "type": "string",
+          "required": true,
+          "values": [
+            "TEXT",
+            "EMAIL",
+            "PASSWORD",
+            "NUMBER",
+            "TEL",
+            "DATE"
+          ],
+          "description": "Field type (KL3008 otherwise)."
+        },
+        {
+          "name": "NAME",
+          "type": "string",
+          "required": true,
+          "description": "Field name; also derives the element ID, so names must be unique per page (KL3013)."
+        },
+        {
+          "name": "PLACEHOLDER",
+          "type": "string",
+          "required": false,
+          "description": "Placeholder text shown in the empty field."
+        },
+        {
+          "name": "REQUIRED",
+          "type": "boolean",
+          "required": false,
+          "description": "TRUE makes the field required."
+        }
+      ],
+      "example": "INPUT\n    TYPE \"EMAIL\"\n    NAME \"Email\"\n    REQUIRED TRUE\nEND",
+      "description": "Form field. TYPE and NAME are required (KL3002). Only submits inside FORM (KL3011 elsewhere)."
+    },
+    {
+      "name": "VIDEO",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "SOURCE",
+          "type": "string",
+          "required": true,
+          "description": "Video URL or path (http:, https: or relative)."
+        },
+        {
+          "name": "WIDTH",
+          "type": "string",
+          "required": false,
+          "description": "Display width, e.g. \"640px\"."
+        },
+        {
+          "name": "HEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Display height, e.g. \"360px\"."
+        }
+      ],
+      "example": "VIDEO\n    SOURCE \"/videos/intro.mp4\"\nEND",
+      "description": "Video block. SOURCE is required (KL3002)."
+    },
+    {
+      "name": "FORM",
+      "kind": "form",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM"
+      ],
+      "example": "FORM \"Contact Form\"\n    INPUT\n        TYPE \"TEXT\"\n        NAME \"Full Name\"\n    END\nEND",
+      "description": "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it."
+    }
+  ],
+  "styleProps": [
+    {
+      "name": "BACKGROUND",
+      "type": "string",
+      "required": false,
+      "description": "Background color, e.g. \"#F5F8FC\"."
+    },
+    {
+      "name": "COLOR",
+      "type": "string",
+      "required": false,
+      "description": "Text color, e.g. \"#172B4D\"."
+    },
+    {
+      "name": "FONT",
+      "type": "string",
+      "required": false,
+      "description": "Font family, e.g. \"Arial\"."
+    },
+    {
+      "name": "SIZE",
+      "type": "string",
+      "required": false,
+      "description": "Font size, e.g. \"16px\"."
+    },
+    {
+      "name": "RADIUS",
+      "type": "string",
+      "required": false,
+      "description": "Border radius, e.g. \"8px\"."
+    },
+    {
+      "name": "PADDING",
+      "type": "string",
+      "required": false,
+      "description": "Inner spacing, e.g. \"12px\"."
+    },
+    {
+      "name": "MARGIN",
+      "type": "string",
+      "required": false,
+      "description": "Outer spacing, e.g. \"8px\"."
+    },
+    {
+      "name": "WIDTH",
+      "type": "string",
+      "required": false,
+      "description": "Width, e.g. \"100%\" or \"600px\"."
+    },
+    {
+      "name": "HEIGHT",
+      "type": "string",
+      "required": false,
+      "description": "Height, e.g. \"auto\"."
+    },
+    {
+      "name": "ALIGN",
+      "type": "string",
+      "required": false,
+      "description": "Text alignment: \"left\", \"center\" or \"right\"."
+    },
+    {
+      "name": "WEIGHT",
+      "type": "string",
+      "required": false,
+      "description": "Font weight, e.g. \"bold\" or \"700\"."
+    },
+    {
+      "name": "BORDER",
+      "type": "string",
+      "required": false,
+      "description": "Border, e.g. \"1px solid #DDDDDD\"."
+    },
+    {
+      "name": "DISPLAY",
+      "type": "string",
+      "required": false,
+      "description": "Display mode, e.g. \"block\" or \"flex\"."
+    },
+    {
+      "name": "GAP",
+      "type": "string",
+      "required": false,
+      "description": "Gap between flex/grid children, e.g. \"16px\"."
+    },
+    {
+      "name": "LINEHEIGHT",
+      "type": "string",
+      "required": false,
+      "description": "Line height, e.g. \"1.5\"."
+    }
+  ],
+  "headProps": [
+    {
+      "name": "TITLE",
+      "type": "string",
+      "required": false,
+      "description": "Page title (browser tab / search result title). Missing TITLE warns (KL3009)."
+    },
+    {
+      "name": "DESCRIPTION",
+      "type": "string",
+      "required": false,
+      "description": "Meta description for search engines."
+    },
+    {
+      "name": "LANGUAGE",
+      "type": "string",
+      "required": false,
+      "description": "Page language, e.g. \"English\"."
+    },
+    {
+      "name": "AUTHOR",
+      "type": "string",
+      "required": false,
+      "description": "Page author."
+    }
+  ],
+  "actions": [
+    "OPEN_CONTACT",
+    "SUBMIT_FORM"
+  ],
+  "inputTypes": [
+    "TEXT",
+    "EMAIL",
+    "PASSWORD",
+    "NUMBER",
+    "TEL",
+    "DATE"
+  ],
+  "targets": [
+    "canvas",
+    "html"
+  ],
+  "errorCodes": [
+    {
+      "code": "KL1001",
+      "meaning": "Unterminated string: missing closing quote before end of line."
+    },
+    {
+      "code": "KL1002",
+      "meaning": "Unexpected character (including digit-led runs such as 16px, which must be quoted strings)."
+    },
+    {
+      "code": "KL1003",
+      "meaning": "Invalid escape sequence in a string; the character is treated literally."
+    },
+    {
+      "code": "KL2001",
+      "meaning": "Expected token: a required token or end of line was not found."
+    },
+    {
+      "code": "KL2002",
+      "meaning": "Unclosed block: end of input reached inside an open block."
+    },
+    {
+      "code": "KL2003",
+      "meaning": "Unexpected END: an END with no matching open block."
+    },
+    {
+      "code": "KL2004",
+      "meaning": "Missing string: a leaf command (H1, P, ...) reached end of line without its quoted string."
+    },
+    {
+      "code": "KL2005",
+      "meaning": "END name mismatch: END <NAME> does not match the innermost open block."
+    },
+    {
+      "code": "KL2006",
+      "meaning": "Content outside PAGE: a file must contain exactly one PAGE block."
+    },
+    {
+      "code": "KL2007",
+      "meaning": "Duplicate PAGE block: a program may contain only one PAGE."
+    },
+    {
+      "code": "KL3001",
+      "meaning": "Unknown command or style selector in this position."
+    },
+    {
+      "code": "KL3002",
+      "meaning": "Missing required property (e.g. IMAGE without SOURCE)."
+    },
+    {
+      "code": "KL3003",
+      "meaning": "Invalid URL: scheme not in the allowlist (http:, https:, mailto:, tel:, relative), or empty URL."
+    },
+    {
+      "code": "KL3004",
+      "meaning": "Invalid ACTION: only OPEN_CONTACT and SUBMIT_FORM are allowed; SUBMIT_FORM must be inside a FORM (error); OPEN_CONTACT without a FORM falls back to an email link (warning)."
+    },
+    {
+      "code": "KL3005",
+      "meaning": "Duplicate block: a second HEAD, STYLE, BODY or SCRIPT in one page (the first wins)."
+    },
+    {
+      "code": "KL3006",
+      "meaning": "Unknown property for the enclosing block; the property is ignored (warning)."
+    },
+    {
+      "code": "KL3007",
+      "meaning": "Duplicate property; the first occurrence wins (warning)."
+    },
+    {
+      "code": "KL3008",
+      "meaning": "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE."
+    },
+    {
+      "code": "KL3009",
+      "meaning": "Missing TITLE in HEAD (warning)."
+    },
+    {
+      "code": "KL3010",
+      "meaning": "ITEM outside LIST (warning); also invalid plugin property value kind or value outside its allowlist (error)."
+    },
+    {
+      "code": "KL3011",
+      "meaning": "INPUT outside FORM: inputs only submit inside a FORM (warning)."
+    },
+    {
+      "code": "KL3012",
+      "meaning": "Missing BODY block (error), or empty BODY rendering no content (warning)."
+    },
+    {
+      "code": "KL3013",
+      "meaning": "Duplicate generated element ID: two INPUT NAMEs produce the same ID."
+    },
+    {
+      "code": "KL3014",
+      "meaning": "IMAGE missing ALT text for accessibility (warning)."
+    },
+    {
+      "code": "KL3015",
+      "meaning": "Unknown plugin command: no registered plugin provides this plugin:NAME command."
+    },
+    {
+      "code": "KL3016",
+      "meaning": "Spec version mismatch: the file declares a different // kelik: X.Y version than the compiler implements (warning)."
+    },
+    {
+      "code": "KL3017",
+      "meaning": "Invalid plugin: a plugin or command shape is malformed, a command is registered twice, or a plugin check() threw."
+    },
+    {
+      "code": "KL3019",
+      "meaning": "Invalid style value: contains < > { } ; url( or expression(."
+    },
+    {
+      "code": "KL4001",
+      "meaning": "Project file problem: kelik.json cannot be read or is not valid JSON."
+    },
+    {
+      "code": "KL4002",
+      "meaning": "Invalid project field value in kelik.json."
+    }
+  ]
+}

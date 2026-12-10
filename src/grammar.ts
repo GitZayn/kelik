@@ -1,0 +1,386 @@
+/**
+ * Kelik language tables — the SINGLE SOURCE OF TRUTH for the language.
+ *
+ * The semantic analyzer imports its property tables from here, and
+ * `buildGrammarJson()` serializes the same tables into `grammar.json`,
+ * the machine-readable language definition AI agents read before
+ * generating Kelik source (docs/SPEC.md §13). Because both consumers
+ * share these constants, the human spec, the analyzer, and the
+ * agent-facing grammar cannot drift apart.
+ *
+ * This module imports nothing at runtime, so it can be loaded on its
+ * own (e.g. to regenerate grammar.json) without the rest of the
+ * compiler. Plugin registries are accepted through a structural type
+ * (see PluginRegistryLike) rather than an import of plugins.ts, which
+ * keeps this module dependency-free; the real PluginRegistry from
+ * plugins.ts satisfies the structural type.
+ */
+
+/** Language spec version implemented by this compiler. */
+export const SPEC_VERSION = "1.0";
+
+export interface PropSpec {
+  name: string;
+  type: "string" | "boolean";
+  required: boolean;
+  /** Allowed values, when the property is an enumeration. */
+  values?: string[];
+  description?: string;
+}
+
+export interface CommandSpec {
+  name: string;
+  kind: "page" | "block" | "leaf" | "container" | "propBlock" | "form";
+  props: PropSpec[];
+  /** Commands allowed as children (for container-like commands). */
+  children?: string[];
+  /** Minimal valid usage example. */
+  example: string;
+  description?: string;
+  /** Present on plugin-provided commands: the plugin that registered it. */
+  plugin?: string;
+}
+
+/** Values allowed for BUTTON ACTION. */
+export const ACTIONS: string[] = ["OPEN_CONTACT", "SUBMIT_FORM"];
+
+/** Values allowed for INPUT TYPE. */
+export const INPUT_TYPES: string[] = [
+  "TEXT",
+  "EMAIL",
+  "PASSWORD",
+  "NUMBER",
+  "TEL",
+  "DATE",
+];
+
+/** Properties allowed inside HEAD. */
+export const HEAD_PROPS: PropSpec[] = [
+  { name: "TITLE", type: "string", required: false, description: "Page title (browser tab / search result title). Missing TITLE warns (KL3009)." },
+  { name: "DESCRIPTION", type: "string", required: false, description: "Meta description for search engines." },
+  { name: "LANGUAGE", type: "string", required: false, description: "Page language, e.g. \"English\"." },
+  { name: "AUTHOR", type: "string", required: false, description: "Page author." },
+];
+
+/** Properties allowed inside STYLE and STYLE element rules. All optional strings. */
+export const STYLE_PROPS: PropSpec[] = [
+  { name: "BACKGROUND", type: "string", required: false, description: "Background color, e.g. \"#F5F8FC\"." },
+  { name: "COLOR", type: "string", required: false, description: "Text color, e.g. \"#172B4D\"." },
+  { name: "FONT", type: "string", required: false, description: "Font family, e.g. \"Arial\"." },
+  { name: "SIZE", type: "string", required: false, description: "Font size, e.g. \"16px\"." },
+  { name: "RADIUS", type: "string", required: false, description: "Border radius, e.g. \"8px\"." },
+  { name: "PADDING", type: "string", required: false, description: "Inner spacing, e.g. \"12px\"." },
+  { name: "MARGIN", type: "string", required: false, description: "Outer spacing, e.g. \"8px\"." },
+  { name: "WIDTH", type: "string", required: false, description: "Width, e.g. \"100%\" or \"600px\"." },
+  { name: "HEIGHT", type: "string", required: false, description: "Height, e.g. \"auto\"." },
+  { name: "ALIGN", type: "string", required: false, description: "Text alignment: \"left\", \"center\" or \"right\"." },
+  { name: "WEIGHT", type: "string", required: false, description: "Font weight, e.g. \"bold\" or \"700\"." },
+  { name: "BORDER", type: "string", required: false, description: "Border, e.g. \"1px solid #DDDDDD\"." },
+  { name: "DISPLAY", type: "string", required: false, description: "Display mode, e.g. \"block\" or \"flex\"." },
+  { name: "GAP", type: "string", required: false, description: "Gap between flex/grid children, e.g. \"16px\"." },
+  { name: "LINEHEIGHT", type: "string", required: false, description: "Line height, e.g. \"1.5\"." },
+];
+
+/** Commands that may appear as body content (inside BODY, containers and FORM). */
+export const BODY_COMMANDS: string[] = [
+  "H1", "H2", "H3", "P", "TEXT", "ITEM",
+  "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
+  "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM",
+];
+
+function leaf(name: string, example: string, description: string): CommandSpec {
+  return { name, kind: "leaf", props: [], example, description };
+}
+
+function container(name: string, example: string, description: string): CommandSpec {
+  return { name, kind: "container", props: [], children: [...BODY_COMMANDS], example, description };
+}
+
+/** Every built-in command, in document order. */
+export const COMMANDS: CommandSpec[] = [
+  {
+    name: "PAGE",
+    kind: "page",
+    props: [],
+    children: ["HEAD", "STYLE", "BODY", "SCRIPT"],
+    example: 'PAGE "Home"\nBODY\n    H1 "Hello"\nEND BODY\nEND PAGE',
+    description: "Root block. Exactly one per file. Takes an optional quoted page name; closed by END PAGE.",
+  },
+  {
+    name: "HEAD",
+    kind: "block",
+    props: HEAD_PROPS,
+    example: 'HEAD\n    TITLE "Home"\nEND HEAD',
+    description: "Page metadata. Property lines only; closed by END HEAD.",
+  },
+  {
+    name: "STYLE",
+    kind: "block",
+    props: STYLE_PROPS,
+    example: 'STYLE\n    BACKGROUND "#F5F8FC"\n    BUTTON\n        BACKGROUND "#1677FF"\n    END\nEND STYLE',
+    description: "Global style properties plus per-element rules (an element keyword line opens a rule block closed by END). Closed by END STYLE.",
+  },
+  {
+    name: "BODY",
+    kind: "block",
+    props: [],
+    children: [...BODY_COMMANDS],
+    example: 'BODY\n    H1 "Hello"\nEND BODY',
+    description: "Page content. Required (KL3012 when missing); closed by END BODY.",
+  },
+  {
+    name: "SCRIPT",
+    kind: "block",
+    props: [],
+    example: "SCRIPT\nEND SCRIPT",
+    description: "Reserved raw lines, stored in the AST and never executed or emitted in v1.0. Closed by END SCRIPT.",
+  },
+  leaf("H1", 'H1 "Main heading"', "Top-level heading. Takes one quoted string on the same line."),
+  leaf("H2", 'H2 "Section heading"', "Second-level heading. Takes one quoted string."),
+  leaf("H3", 'H3 "Sub heading"', "Third-level heading. Takes one quoted string."),
+  leaf("P", 'P "A paragraph of text."', "Paragraph. Takes one quoted string."),
+  leaf("TEXT", 'TEXT "Inline text"', "Plain text line. Takes one quoted string."),
+  leaf("ITEM", 'ITEM "First item"', "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."),
+  container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container."),
+  container("NAV", "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND", "Navigation container, typically holding LINK blocks."),
+  container("MAIN", "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND", "Main content container."),
+  container("SECTION", "SECTION\n    H2 \"Services\"\nEND", "Content section container."),
+  container("FOOTER", "FOOTER\n    P \"Copyright 2026\"\nEND", "Page footer container."),
+  container("DIV", "DIV\n    P \"Grouped content\"\nEND", "Generic grouping container."),
+  container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
+  container("TABLE", "TABLE\n    TEXT \"Cell\"\nEND", "Table container."),
+  {
+    name: "IMAGE",
+    kind: "propBlock",
+    props: [
+      { name: "SOURCE", type: "string", required: true, description: "Image URL or path (http:, https: or relative)." },
+      { name: "ALT", type: "string", required: false, description: "Alternative text for accessibility (KL3014 when missing)." },
+      { name: "WIDTH", type: "string", required: false, description: "Display width, e.g. \"600px\"." },
+      { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"auto\"." },
+    ],
+    example: 'IMAGE\n    SOURCE "/images/hero.jpg"\n    ALT "Hero image"\nEND',
+    description: "Image block. SOURCE is required (KL3002).",
+  },
+  {
+    name: "LINK",
+    kind: "propBlock",
+    props: [
+      { name: "TEXT", type: "string", required: false, description: "Visible link text." },
+      { name: "URL", type: "string", required: true, description: "Link target: http:, https:, mailto:, tel: or a relative URL (KL3003 otherwise)." },
+    ],
+    example: 'LINK\n    TEXT "About"\n    URL "/about"\nEND',
+    description: "Hyperlink block. URL is required (KL3002).",
+  },
+  {
+    name: "BUTTON",
+    kind: "propBlock",
+    props: [
+      { name: "TEXT", type: "string", required: false, description: "Button label. The inline form BUTTON \"Label\" sets this without a block." },
+      { name: "ACTION", type: "string", required: false, values: [...ACTIONS], description: "OPEN_CONTACT scrolls to the contact form; SUBMIT_FORM submits the enclosing form (KL3004 otherwise)." },
+    ],
+    example: 'BUTTON\n    TEXT "Get Started"\n    ACTION "OPEN_CONTACT"\nEND',
+    description: "Button block, or inline: BUTTON \"Label\" on one line.",
+  },
+  {
+    name: "INPUT",
+    kind: "propBlock",
+    props: [
+      { name: "TYPE", type: "string", required: true, values: [...INPUT_TYPES], description: "Field type (KL3008 otherwise)." },
+      { name: "NAME", type: "string", required: true, description: "Field name; also derives the element ID, so names must be unique per page (KL3013)." },
+      { name: "PLACEHOLDER", type: "string", required: false, description: "Placeholder text shown in the empty field." },
+      { name: "REQUIRED", type: "boolean", required: false, description: "TRUE makes the field required." },
+    ],
+    example: 'INPUT\n    TYPE "EMAIL"\n    NAME "Email"\n    REQUIRED TRUE\nEND',
+    description: "Form field. TYPE and NAME are required (KL3002). Only submits inside FORM (KL3011 elsewhere).",
+  },
+  {
+    name: "VIDEO",
+    kind: "propBlock",
+    props: [
+      { name: "SOURCE", type: "string", required: true, description: "Video URL or path (http:, https: or relative)." },
+      { name: "WIDTH", type: "string", required: false, description: "Display width, e.g. \"640px\"." },
+      { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"360px\"." },
+    ],
+    example: 'VIDEO\n    SOURCE "/videos/intro.mp4"\nEND',
+    description: "Video block. SOURCE is required (KL3002).",
+  },
+  {
+    name: "FORM",
+    kind: "form",
+    props: [],
+    children: [...BODY_COMMANDS],
+    example: 'FORM "Contact Form"\n    INPUT\n        TYPE "TEXT"\n        NAME "Full Name"\n    END\nEND',
+    description: "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it.",
+  },
+];
+
+/** Diagnostic code table (docs/SPEC.md §8), mirrored into grammar.json. */
+export const ERROR_CODES: { code: string; meaning: string }[] = [
+  { code: "KL1001", meaning: "Unterminated string: missing closing quote before end of line." },
+  { code: "KL1002", meaning: "Unexpected character (including digit-led runs such as 16px, which must be quoted strings)." },
+  { code: "KL1003", meaning: "Invalid escape sequence in a string; the character is treated literally." },
+  { code: "KL2001", meaning: "Expected token: a required token or end of line was not found." },
+  { code: "KL2002", meaning: "Unclosed block: end of input reached inside an open block." },
+  { code: "KL2003", meaning: "Unexpected END: an END with no matching open block." },
+  { code: "KL2004", meaning: "Missing string: a leaf command (H1, P, ...) reached end of line without its quoted string." },
+  { code: "KL2005", meaning: "END name mismatch: END <NAME> does not match the innermost open block." },
+  { code: "KL2006", meaning: "Content outside PAGE: a file must contain exactly one PAGE block." },
+  { code: "KL2007", meaning: "Duplicate PAGE block: a program may contain only one PAGE." },
+  { code: "KL3001", meaning: "Unknown command or style selector in this position." },
+  { code: "KL3002", meaning: "Missing required property (e.g. IMAGE without SOURCE)." },
+  { code: "KL3003", meaning: "Invalid URL: scheme not in the allowlist (http:, https:, mailto:, tel:, relative), or empty URL." },
+  { code: "KL3004", meaning: "Invalid ACTION: only OPEN_CONTACT and SUBMIT_FORM are allowed; SUBMIT_FORM must be inside a FORM (error); OPEN_CONTACT without a FORM falls back to an email link (warning)." },
+  { code: "KL3005", meaning: "Duplicate block: a second HEAD, STYLE, BODY or SCRIPT in one page (the first wins)." },
+  { code: "KL3006", meaning: "Unknown property for the enclosing block; the property is ignored (warning)." },
+  { code: "KL3007", meaning: "Duplicate property; the first occurrence wins (warning)." },
+  { code: "KL3008", meaning: "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE." },
+  { code: "KL3009", meaning: "Missing TITLE in HEAD (warning)." },
+  { code: "KL3010", meaning: "ITEM outside LIST (warning); also invalid plugin property value kind or value outside its allowlist (error)." },
+  { code: "KL3011", meaning: "INPUT outside FORM: inputs only submit inside a FORM (warning)." },
+  { code: "KL3012", meaning: "Missing BODY block (error), or empty BODY rendering no content (warning)." },
+  { code: "KL3013", meaning: "Duplicate generated element ID: two INPUT NAMEs produce the same ID." },
+  { code: "KL3014", meaning: "IMAGE missing ALT text for accessibility (warning)." },
+  { code: "KL3015", meaning: "Unknown plugin command: no registered plugin provides this plugin:NAME command." },
+  { code: "KL3016", meaning: "Spec version mismatch: the file declares a different // kelik: X.Y version than the compiler implements (warning)." },
+  { code: "KL3017", meaning: "Invalid plugin: a plugin or command shape is malformed, a command is registered twice, or a plugin check() threw." },
+  { code: "KL3019", meaning: "Invalid style value: contains < > { } ; url( or expression(." },
+  { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
+  { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
+];
+
+/** Structural view of a plugin command (see plugins.ts PluginCommand). */
+export interface PluginCommandLike {
+  name: string;
+  kind?: string;
+  props?: PropSpec[];
+  children?: string[];
+  example?: string;
+  description?: string;
+  /** Name of the plugin that registered the command, when known. */
+  plugin?: string;
+}
+
+/**
+ * Structural view of the plugin registry. The real PluginRegistry
+ * (plugins.ts) satisfies this shape; grammar.ts stays import-free.
+ */
+export interface PluginRegistryLike {
+  list?: () => readonly PluginCommandLike[];
+  get?: (name: string) => PluginCommandLike | undefined;
+  /** Plugins passed to createRegistry; used to name each command's plugin. */
+  plugins?: readonly { name: string; commands: readonly { name: string }[] }[];
+}
+
+/** Look up a plugin command by full (`plugin:NAME`) or bare (`NAME`) name. */
+export function findPluginCommand(
+  registry: PluginRegistryLike | undefined,
+  name: string,
+): PluginCommandLike | undefined {
+  if (registry === undefined) return undefined;
+  const bare = name.replace(/^plugin:/i, "");
+  const viaGet =
+    registry.get?.(name) ?? registry.get?.(bare) ?? registry.get?.(`plugin:${bare}`);
+  if (viaGet !== undefined) return viaGet;
+  return registry
+    .list?.()
+    .find(
+      (cmd) =>
+        cmd.name === name ||
+        cmd.name === bare ||
+        cmd.name.replace(/^plugin:/i, "") === bare,
+    );
+}
+
+/** The canonical `plugin:NAME` form of a plugin command name. */
+export function pluginCommandName(name: string): string {
+  return /^plugin:/i.test(name) ? `plugin:${name.slice("plugin:".length)}` : `plugin:${name}`;
+}
+
+export interface GrammarJson {
+  specVersion: string;
+  language: string;
+  commands: CommandSpec[];
+  styleProps: PropSpec[];
+  headProps: PropSpec[];
+  actions: string[];
+  inputTypes: string[];
+  targets: string[];
+  errorCodes: { code: string; meaning: string }[];
+}
+
+/**
+ * Build the machine-readable language definition. When a plugin
+ * registry is given, plugin commands are merged in with namespaced
+ * `plugin:NAME` names and a `plugin` field naming their plugin.
+ */
+export function buildGrammarJson(registry?: PluginRegistryLike): GrammarJson {
+  const commands: CommandSpec[] = COMMANDS.map((cmd) => ({
+    ...cmd,
+    props: cmd.props.map((p) => ({ ...p })),
+    ...(cmd.children ? { children: [...cmd.children] } : {}),
+  }));
+
+  // Map bare command names to the plugin that registered them.
+  const pluginByCommand = new Map<string, string>();
+  for (const plugin of registry?.plugins ?? []) {
+    for (const cmd of plugin.commands) {
+      pluginByCommand.set(cmd.name.replace(/^plugin:/i, "").toUpperCase(), plugin.name);
+    }
+  }
+
+  for (const pluginCmd of registry?.list?.() ?? []) {
+    const name = pluginCommandName(pluginCmd.name);
+    // Plugin kinds map onto core kinds: a plugin "block" is a prop
+    // block (prop lines until END); "leaf" and "container" carry over.
+    const kind: CommandSpec["kind"] =
+      pluginCmd.kind === "leaf"
+        ? "leaf"
+        : pluginCmd.kind === "container"
+          ? "container"
+          : "propBlock";
+    const children =
+      pluginCmd.children ?? (kind === "container" ? [...BODY_COMMANDS] : undefined);
+    commands.push({
+      name,
+      kind,
+      props: (pluginCmd.props ?? []).map((p) => ({ ...p })),
+      ...(children ? { children: [...children] } : {}),
+      example: pluginCmd.example ?? `${name}\nEND`,
+      ...(pluginCmd.description ? { description: pluginCmd.description } : {}),
+      plugin:
+        pluginCmd.plugin ??
+        pluginByCommand.get(name.slice("plugin:".length).toUpperCase()) ??
+        "plugin",
+    });
+  }
+
+  return {
+    specVersion: SPEC_VERSION,
+    language: "Kelik",
+    commands,
+    styleProps: STYLE_PROPS.map((p) => ({ ...p })),
+    headProps: HEAD_PROPS.map((p) => ({ ...p })),
+    actions: [...ACTIONS],
+    inputTypes: [...INPUT_TYPES],
+    targets: ["canvas", "html"],
+    errorCodes: ERROR_CODES.map((e) => ({ ...e })),
+  };
+}
+
+/** The built-in grammar (no plugins), ready to serialize as grammar.json. */
+export const GRAMMAR: GrammarJson = buildGrammarJson();
+
+/** Look up a built-in command spec by name (uppercase). */
+export function commandByName(name: string): CommandSpec | undefined {
+  return COMMANDS.find((cmd) => cmd.name === name.toUpperCase());
+}
+
+/** Property names allowed on a command. */
+export function propNamesOf(command: CommandSpec): string[] {
+  return command.props.map((p) => p.name);
+}
+
+/** Required property names of a command. */
+export function requiredPropNamesOf(command: CommandSpec): string[] {
+  return command.props.filter((p) => p.required).map((p) => p.name);
+}

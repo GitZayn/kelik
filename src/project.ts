@@ -1,0 +1,154 @@
+/**
+ * Project file support: an optional `kelik.json` in the project
+ * directory. A missing file is fine — sensible defaults apply and
+ * no diagnostic is produced.
+ *
+ *   {
+ *     "name": "my-site",
+ *     "entry": "main.kelik",
+ *     "outDir": "dist"
+ *   }
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import type { Diagnostic } from "./diagnostics.js";
+import { error, spanAt } from "./diagnostics.js";
+
+export interface KelikProject {
+  name: string;
+  entry: string;
+  outDir: string;
+  /** Code generation target; "canvas" is the default. */
+  target: "canvas" | "html";
+  /** Plugin module paths, relative to the project directory. */
+  plugins: string[];
+}
+
+const PROJECT_FILE = "kelik.json";
+
+function defaultProject(dir: string): KelikProject {
+  const resolved = path.resolve(dir);
+  const name = path.basename(resolved) || "kelik-project";
+  const mainEntry = path.join(resolved, "main.kelik");
+  const indexEntry = path.join(resolved, "index.kelik");
+  const entry = existsSync(mainEntry)
+    ? "main.kelik"
+    : existsSync(indexEntry)
+      ? "index.kelik"
+      : "main.kelik";
+  return { name, entry, outDir: "dist", target: "canvas", plugins: [] };
+}
+
+function describeType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  return `a ${typeof value}`;
+}
+
+export function loadProject(dir: string): {
+  project: KelikProject;
+  diagnostics: Diagnostic[];
+} {
+  const defaults = defaultProject(dir);
+  const filePath = path.join(dir, PROJECT_FILE);
+
+  let raw: string;
+  try {
+    raw = readFileSync(filePath, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { project: defaults, diagnostics: [] };
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      project: defaults,
+      diagnostics: [
+        error("KL4001", `Cannot read ${PROJECT_FILE}: ${message}`, spanAt(1, 1)),
+      ],
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      project: defaults,
+      diagnostics: [
+        error("KL4001", `Invalid JSON in ${PROJECT_FILE}: ${message}`, spanAt(1, 1)),
+      ],
+    };
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      project: defaults,
+      diagnostics: [
+        error(
+          "KL4002",
+          `${PROJECT_FILE} must contain a JSON object, found ${describeType(parsed)}`,
+          spanAt(1, 1),
+        ),
+      ],
+    };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const project: KelikProject = { ...defaults };
+  const diagnostics: Diagnostic[] = [];
+
+  for (const field of ["name", "entry", "outDir"] as const) {
+    const value = record[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || value.trim() === "") {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"${field}" in ${PROJECT_FILE} must be a non-empty string, found ${describeType(value)}`,
+          spanAt(1, 1),
+        ),
+      );
+      continue;
+    }
+    project[field] = value.trim();
+  }
+
+  const target = record.target;
+  if (target !== undefined) {
+    if (target === "canvas" || target === "html") {
+      project.target = target;
+    } else {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"target" in ${PROJECT_FILE} must be "canvas" or "html", found ${describeType(target)}`,
+          spanAt(1, 1),
+        ),
+      );
+    }
+  }
+
+  const plugins = record.plugins;
+  if (plugins !== undefined) {
+    if (
+      Array.isArray(plugins) &&
+      plugins.every((p) => typeof p === "string" && p.trim() !== "")
+    ) {
+      project.plugins = plugins.map((p) => (p as string).trim());
+    } else {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"plugins" in ${PROJECT_FILE} must be an array of non-empty strings, found ${describeType(plugins)}`,
+          spanAt(1, 1),
+        ),
+      );
+    }
+  }
+
+  return { project, diagnostics };
+}
