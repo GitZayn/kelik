@@ -1,4 +1,4 @@
-// kelik: 3.0
+// kelik: 3.8
 PAGE "Kelik Tutorial"
 HEAD
     TITLE "Kelik Tutorial"
@@ -34,7 +34,7 @@ STYLE
 END STYLE
 BODY
     HEADER
-        H1 "KELIK"
+        TEXT "KELIK"
         NAV
             LINK
                 TEXT "Tutorials"

@@ -9,7 +9,12 @@
 
 import type { ProgramNode, Prop } from "../ast.js";
 import { walkBody } from "../ast.js";
-import { buildDataRuntime } from "../data/runtime.js";
+import { buildDataRuntime, dataConfigFromAst } from "../data/runtime.js";
+import { buildSupabaseRuntime } from "../data/supabase/runtime.js";
+import { buildSqlRuntime } from "../data/sql/runtime.js";
+import { FORM_RUNTIME_JS } from "../forms.js";
+import { interactionInventory } from "../interactions/model.js";
+import { buildInteractionsRuntime } from "../interactions/runtime.js";
 
 function hasAction(props: Prop[]): boolean {
   return props.some(
@@ -21,8 +26,7 @@ function hasAction(props: Prop[]): boolean {
 }
 
 const RUNTIME_JS =
-  "document.addEventListener('click',function(e){var t=e.target;var el=t&&t.closest?t.closest('[data-kelik-action]'):null;if(!el)return;if(el.getAttribute('data-kelik-action')==='OPEN_CONTACT'){var f=document.querySelector('.kelik-form');if(f){f.scrollIntoView({behavior:'smooth'});var i=f.querySelector('input');if(i)i.focus()}else{location.assign('mailto:info@zee-developers.co.uk')}}});" +
-  "document.querySelectorAll('.kelik-form').forEach(function(f){f.addEventListener('submit',function(e){e.preventDefault();var n=document.createElement('p');n.textContent='Thank you! Your message has been received.';f.appendChild(n);f.reset()})});";
+  "document.addEventListener('click',function(e){var t=e.target;var el=t&&t.closest?t.closest('[data-kelik-action]'):null;if(!el)return;if(el.getAttribute('data-kelik-action')==='OPEN_CONTACT'){var f=document.querySelector('.kelik-form');if(f){f.scrollIntoView({behavior:'smooth'});var i=f.querySelector('input:not([type=\"hidden\"]):not(.kelik-honey)');if(i)i.focus()}else{location.assign('mailto:info@zee-developers.co.uk')}}});";
 
 /**
  * Carousel runtime (spec 3.0): arrows scroll the snap track by one
@@ -33,10 +37,23 @@ const RUNTIME_JS =
 const CAROUSEL_JS =
   "document.querySelectorAll('[data-car]').forEach(function(car){var track=car.querySelector('.car-track');var slides=track.children;var dots=car.querySelectorAll('.car-dot');var paused=false;function page(){return track.clientWidth}function go(i){var s=slides[Math.max(0,Math.min(i,slides.length-1))];if(s)track.scrollTo({left:s.offsetLeft-track.offsetLeft,behavior:'smooth'})}function current(){var best=0,bd=1e9;for(var i=0;i<slides.length;i++){var d=Math.abs(slides[i].offsetLeft-track.offsetLeft-track.scrollLeft);if(d<bd){bd=d;best=i}}return best}function sync(){var c=current();dots.forEach(function(d,i){d.classList.toggle('active',i===c)})}car.querySelector('.car-prev').addEventListener('click',function(){track.scrollBy({left:-page(),behavior:'smooth'})});car.querySelector('.car-next').addEventListener('click',function(){track.scrollBy({left:page(),behavior:'smooth'})});dots.forEach(function(d){d.addEventListener('click',function(){go(parseInt(d.getAttribute('data-i'),10)||0)})});track.addEventListener('scroll',function(){sync()},{passive:true});car.addEventListener('pointerenter',function(){paused=true});car.addEventListener('pointerleave',function(){paused=false});car.addEventListener('focusin',function(){paused=true});car.addEventListener('focusout',function(){paused=false});car.addEventListener('keydown',function(e){if(e.key==='ArrowRight'){e.preventDefault();track.scrollBy({left:page(),behavior:'smooth'})}else if(e.key==='ArrowLeft'){e.preventDefault();track.scrollBy({left:-page(),behavior:'smooth'})}});setInterval(function(){if(paused||slides.length<2)return;var c=current();if(track.scrollLeft+track.clientWidth>=track.scrollWidth-4){go(0)}else{go(c+1)}},5000)});";
 
+/**
+ * PLAYGROUND runtime (spec 3.9): wires each [data-kelik-playground]
+ * to the real compiler bundle (window.Kelik.compile, loaded from the
+ * COMPILER URL). Edits recompile after a short debounce; the preview
+ * iframe shows the genuine compiled document, diagnostics render
+ * with their machine fixes, and the status line reports the real
+ * output size and proof state. No canned output anywhere.
+ */
+const PLAYGROUND_JS =
+  "document.querySelectorAll('[data-kelik-playground]').forEach(function(pg){var src=pg.querySelector('.k-pg-src');var out=pg.querySelector('.k-pg-out');var status=pg.querySelector('.k-pg-status');var diags=pg.querySelector('.k-pg-diags');var target=pg.querySelector('.k-pg-target');var presets=[];try{presets=JSON.parse(pg.querySelector('.k-pg-data').textContent)}catch(e){}var timer=null;function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}function run(){var K=window.Kelik;if(!K||!K.compile){status.textContent='Compiler bundle did not load — check the COMPILER URL.';return}var t0=performance.now();var r;try{r=K.compile(src.value,{target:target.value})}catch(e){status.textContent='Compiler error: '+e.message;return}var ms=Math.max(1,Math.round(performance.now()-t0));var errs=(r.diagnostics||[]).filter(function(d){return d.severity==='error'});var warns=(r.diagnostics||[]).filter(function(d){return d.severity==='warning'});if(r.html){out.srcdoc=r.html;var p=r.proof;status.textContent='Compiled in '+ms+'ms · '+r.bytes.toLocaleString('en-GB')+' bytes'+(p?' · proof '+(p.mirrorOk?'PASS':'check mirror')+' · gzip '+p.gzip.toLocaleString('en-GB')+' B (measured in-browser)':'')}else{status.textContent='Not compiled — '+errs.length+' error(s) to fix.'}var html='';(r.diagnostics||[]).forEach(function(d){html+='<div class=\"k-pg-diag '+(d.severity==='error'?'err':'warn')+'\"><b>'+esc(d.code)+'</b> '+esc(d.message)+(d.fix&&d.fix.description?' <span class=\"k-pg-fix\">Fix: '+esc(d.fix.description)+'</span>':'')+'</div>'});diags.innerHTML=html||'<div class=\"k-pg-diag ok\">No diagnostics — clean compile.</div>'}function queue(){clearTimeout(timer);timer=setTimeout(run,250)}src.addEventListener('input',queue);target.addEventListener('change',run);pg.querySelectorAll('[data-pg-preset]').forEach(function(b){b.addEventListener('click',function(){var i=parseInt(b.getAttribute('data-pg-preset'),10)||0;pg.querySelectorAll('[data-pg-preset]').forEach(function(x){x.setAttribute('aria-pressed','false')});b.setAttribute('aria-pressed','true');if(presets[i]){src.value=presets[i].code;run()}})});pg.querySelector('.k-pg-download').addEventListener('click',function(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([src.value],{type:'text/plain'}));a.download='page.kelik';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},2000)});if(window.Kelik&&window.Kelik.compile){run()}else{var tries=0;var iv=setInterval(function(){tries++;if(window.Kelik&&window.Kelik.compile){clearInterval(iv);run()}else if(tries>40){clearInterval(iv);run()}},150)}});";
+
 export function generateJs(ast: ProgramNode): string {
   const children = ast.page?.body?.children ?? [];
   let needsRuntime = false;
   let needsCarousel = false;
+  let needsForm = false;
+  let needsPlayground = false;
   walkBody(children, (node) => {
     if (node.kind === "Button" && hasAction(node.props)) {
       needsRuntime = true;
@@ -44,13 +61,32 @@ export function generateJs(ast: ProgramNode): string {
     if (node.kind === "Container" && node.tag === "CAROUSEL") {
       needsCarousel = true;
     }
+    if (node.kind === "Form") {
+      needsForm = true;
+    }
+    if (node.kind === "Playground") {
+      needsPlayground = true;
+    }
   });
-  // Kelik Data (spec 3.3): the data runtime is a fixed string; all
-  // per-page schema arrives via the embedded JSON config.
-  const needsData = (ast.page?.data.length ?? 0) > 0;
+  // Kelik Data (spec 3.3/3.7): runtimes are fixed strings; all
+  // per-page schema arrives via the embedded JSON config. Each
+  // backend's runtime ships only when the page uses that backend.
+  const dataConfig = ast.page ? dataConfigFromAst(ast.page) : null;
+  const needsGithubData = (dataConfig?.tables ?? []).some((t) => (t.backend ?? "github") === "github");
+  const needsSupabaseData =
+    (dataConfig?.tables ?? []).some((t) => t.backend === "supabase") ||
+    (dataConfig?.payments.length ?? 0) > 0;
+  const needsSqlData = (dataConfig?.tables ?? []).some((t) => t.backend === "mysql" || t.backend === "postgres");
+  // Safe Interactions (spec 3.6): feature-gated runtime parts.
+  const interactionsJs = buildInteractionsRuntime(interactionInventory(ast));
   return (
     (needsRuntime ? RUNTIME_JS : "") +
+    (needsForm ? FORM_RUNTIME_JS : "") +
     (needsCarousel ? CAROUSEL_JS : "") +
-    (needsData ? buildDataRuntime() : "")
+    (needsGithubData ? buildDataRuntime() : "") +
+    (needsSupabaseData ? buildSupabaseRuntime() : "") +
+    (needsSqlData ? buildSqlRuntime() : "") +
+    (needsPlayground ? PLAYGROUND_JS : "") +
+    interactionsJs
   );
 }

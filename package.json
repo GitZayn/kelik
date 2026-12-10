@@ -2,9 +2,10 @@
   "bin": {
     "kelik": "dist/cli.js"
   },
-  "description": "Kelik \u2014 an agent-safe programming language for building lightweight websites. Closed vocabulary, deterministic output, structured diagnostics with machine-applicable fixes, verifiable proof records. Compiler: Lexer \u2192 Parser \u2192 AST \u2192 Semantic Analysis \u2192 HTML/CSS or canvas.",
+  "description": "Kelik — an AI Website Generation Engine built on an agent-safe programming language. Brief → generate → repair → QA → deploy: deterministic output, structured diagnostics with machine-applicable fixes, verifiable proof records. Compiler: Lexer → Parser → AST → Semantic Analysis → HTML/CSS or canvas.",
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "playwright-core": "^1.65.2",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   },
@@ -27,6 +28,7 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
+    "test:browsers": "node tests/browsers/run.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
@@ -34,7 +36,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.3.0",
+  "version": "3.8.0",
   "homepage": "https://kelik-theta.vercel.app",
   "repository": {
     "type": "git",
@@ -51,5 +53,8 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
-  ]
+  ],
+  "optionalDependencies": {
+    "sharp": "^0.35.6"
+  }
 }

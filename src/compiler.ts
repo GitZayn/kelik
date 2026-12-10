@@ -39,8 +39,12 @@ import { getProp, type ProgramNode } from "./ast.js";
 import { pageEditEnabled, type EditSpan } from "./edit.js";
 import { formatBytes, pageBudgetBytes, type ProofRecord } from "./proof.js";
 import { localizeDiagnostics } from "./i18n/index.js";
+import { expandProgram, type ExpandOptions } from "./expand.js";
+import { manifestBytesFor, type AssetManifest } from "./assets/manifest.js";
+import { walkBody } from "./ast.js";
 
 export type { Target };
+export type { ExpandOptions, IncludeResolver, LayoutResolver, ProjectPage, ResolvedFile } from "./expand.js";
 
 export interface CompileOptions {
   target?: Target;
@@ -75,6 +79,34 @@ export interface CompileOptions {
    * source REPO prop for the KL3033 PRIVATE-in-public check.
    */
   dataRepos?: Record<string, "public" | "private">;
+  /**
+   * Kelik Data Supabase backend (spec 3.7): project connection
+   * from kelik.json ("supabase": { url, anonKey }). Fills any
+   * SUPABASE table that omits its URL or ANONKEY in source, so
+   * pages can write just `DATA "orders" SUPABASE`. Source values
+   * win over the project entry.
+   */
+  supabase?: { url: string; anonKey: string };
+  /**
+   * Kelik Data MySQL/PostgreSQL backends (spec 3.8): generated-API
+   * base URL from kelik.json ("sql": { apiUrl }). Fills any
+   * MYSQL/POSTGRES table that omits its URL in source. Source
+   * values win over the project entry.
+   */
+  sql?: { apiUrl: string };
+  /**
+   * Multi-page expansion (spec 3.5): INCLUDE/LAYOUT resolvers,
+   * design tokens, project page list, current page path and the
+   * Web3Forms key from kelik.json. Without resolvers, INCLUDE and
+   * LAYOUT report KL3038/KL3039.
+   */
+  expand?: ExpandOptions;
+  /**
+   * Asset manifest (spec 3.6) from `kelik assets`: responsive
+   * variants for referenced images. Typical-variant bytes are
+   * added to the budget evaluation and recorded in the proof.
+   */
+  assets?: AssetManifest;
 }
 
 export interface CompileStats {
@@ -90,6 +122,8 @@ export interface CompileStats {
   budgetOk: boolean | null;
   /** Byte cost of the embedded proof record (0 when no output). */
   proofBytes: number;
+  /** Typical-variant asset bytes (spec 3.6; 0 without a manifest). */
+  assetBytes: number;
 }
 
 export interface CompileResult {
@@ -148,7 +182,47 @@ const EMPTY_STATS: CompileStats = {
   budgetLimit: null,
   budgetOk: null,
   proofBytes: 0,
+  assetBytes: 0,
 };
+
+/**
+ * Spec 3.7: typical-variant bytes of the images this page
+ * references, plus a KL3062 warning for each local image the
+ * manifest does not know (the original is used as-is).
+ */
+function assetBytesFor(
+  ast: ProgramNode,
+  manifest: AssetManifest,
+  diagnostics: Diagnostic[],
+): number {
+  const srcs: string[] = [];
+  walkBody(ast.page?.body?.children ?? [], (node) => {
+    const check = (src: string | undefined, span: Diagnostic["span"]): void => {
+      if (!src) return;
+      const clean = src.trim();
+      srcs.push(clean);
+      const isLocal = !/^(https?:|data:|\/\/)/i.test(clean);
+      if (isLocal && manifest.assets[clean] === undefined) {
+        diagnostics.push(
+          warning(
+            "KL3062",
+            `Image "${clean}" has no entry in the asset manifest: run \`kelik assets\` to generate responsive variants (the original image is used meanwhile)`,
+            span,
+          ),
+        );
+      }
+    };
+    if (node.kind === "Image" || node.kind === "Slide") {
+      const prop = getProp(node.props, "SOURCE") ?? getProp(node.props, "SRC");
+      check(prop && typeof prop.value === "string" ? prop.value : undefined, prop?.span ?? node.span);
+    }
+    if (node.kind === "Container") {
+      const prop = getProp(node.props ?? [], "BACKGROUNDIMAGE");
+      check(prop && typeof prop.value === "string" ? prop.value : undefined, prop?.span ?? node.span);
+    }
+  });
+  return manifestBytesFor(manifest, [...new Set(srcs)]);
+}
 
 /** The HEAD TARGET a page declares ("html" | "canvas"), or null. */
 export function pageTarget(ast: ProgramNode | null): Target | null {
@@ -194,7 +268,33 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       : null;
   const all: Diagnostic[] = [...diagnostics];
 
+  // Spec 3.5 expansion: INCLUDE partials, LAYOUT merge, PAGES
+  // navigation, design tokens, form keys. Runs before semantic
+  // analysis so the analyzer sees the complete page.
   if (ast && ast.page) {
+    all.push(...expandProgram(ast, options.expand ?? {}, registry));
+  }
+
+  if (ast && ast.page) {
+    // Spec 3.7: a kelik.json "supabase" entry supplies the project
+    // connection for SUPABASE tables that omit it in source.
+    if (options.supabase) {
+      for (const table of ast.page.data) {
+        if (table.backend !== "supabase") continue;
+        if (!table.supabaseUrl) table.supabaseUrl = options.supabase.url;
+        if (!table.props.some((p) => p.name === "ANONKEY")) {
+          table.props.push({ name: "ANONKEY", value: options.supabase.anonKey, span: table.span });
+        }
+      }
+    }
+    // Spec 3.8: a kelik.json "sql" entry supplies the generated
+    // API base URL for MYSQL/POSTGRES tables that omit it.
+    if (options.sql) {
+      for (const table of ast.page.data) {
+        if (table.backend !== "mysql" && table.backend !== "postgres") continue;
+        if (!table.apiUrl) table.apiUrl = options.sql.apiUrl;
+      }
+    }
     all.push(...analyze(ast, registry, { dataRepos: options.dataRepos }));
   }
 
@@ -216,8 +316,11 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   }
 
   const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;
+  // Spec 3.6: asset bytes count toward the budget contract.
+  const assetBytes = options.assets ? assetBytesFor(ast, options.assets, all) : 0;
   const generated = generate(ast, target, registry, budgetLimit, {
     edit: edit ? { source, file: options.sourceName } : null,
+    assets: options.assets,
   });
   const { html, bytes, proof, parts, proofBytes, editSpans } = generated;
   const stats: CompileStats = {
@@ -225,19 +328,20 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     gzipBytes: gzipSync(html).length,
     requests: countRequests(html),
     budgetLimit,
-    budgetOk: budgetLimit === null ? null : bytes <= budgetLimit,
+    budgetOk: budgetLimit === null ? null : bytes + assetBytes <= budgetLimit,
     proofBytes,
+    assetBytes,
   };
 
   if (budgetLimit !== null) {
     const budgetProp = ast.page.head ? getProp(ast.page.head.props, "BUDGET") : undefined;
     const span = budgetProp?.span ?? ast.page.span;
-    if (bytes > budgetLimit) {
-      const overage = bytes - budgetLimit;
+    if (bytes + assetBytes > budgetLimit) {
+      const overage = bytes + assetBytes - budgetLimit;
       all.push(
         error(
           "KL3022",
-          `Budget exceeded: ${target} output is ${formatBytes(bytes)}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`,
+          `Budget exceeded: ${target} output is ${formatBytes(bytes)}${assetBytes > 0 ? ` plus ${formatBytes(assetBytes)} of assets` : ""}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`,
           span,
         ),
       );
@@ -256,11 +360,11 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         editSpans,
       };
     }
-    if (bytes >= budgetLimit * 0.9) {
+    if (bytes + assetBytes >= budgetLimit * 0.9) {
       all.push(
         warning(
           "KL3023",
-          `Near budget: ${target} output is ${formatBytes(bytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - bytes)} to spare)`,
+          `Near budget: ${target} output is ${formatBytes(bytes + assetBytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - bytes - assetBytes)} to spare)`,
           span,
         ),
       );

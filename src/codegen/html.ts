@@ -8,32 +8,73 @@
 
 import type {
   BodyNode,
+  CallNode,
   ContainerNode,
   DataViewNode,
   LeafNode,
   ContainerTag,
   LeafTag,
+  PayButtonNode,
   PluginNode,
   ProgramNode,
   Prop,
   PropBlockNode,
 } from "../ast.js";
-import { getProp } from "../ast.js";
+import { getProp, walkBody } from "../ast.js";
 import {
   DATA_STRINGS,
+  callLabel,
   dataFormButton,
   dataSchemaByName,
   dataViewEditable,
   dataViewLabels,
   dataViewTitle,
   effectiveSubmitMode,
+  extractActions,
+  extractApis,
   extractDataSchema,
+  extractFunctions,
+  extractPayments,
+  extractSchedules,
+  extractTriggers,
+  joinHeaderLabel,
   labelFor,
+  payLabel,
   proofDataClaim,
+  rowCallLabel,
   type DataTableSchema,
+  type PaymentSchema,
 } from "../data/schema.js";
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
+import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
+import { analyticsId, analyticsScript, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
+import {
+  autoWidgetId,
+  clickActionAttr,
+  countdownFallbackDate,
+  fieldSlug,
+  interactionInventory,
+  parseClickAction,
+  parseCountdownTarget,
+  parseHours,
+  parseShowIf,
+  proofInteractionsClaim,
+  type InteractionInventory,
+} from "../interactions/model.js";
+import {
+  fontFaceCss,
+  fontPreloads,
+  googleFontsUrl,
+  type FontDef,
+} from "../assets/fonts.js";
+import {
+  manifestBytesFor,
+  srcsetFor,
+  type AssetManifest,
+} from "../assets/manifest.js";
+import { sizesAttr } from "../assets/plan.js";
 import type { PluginRegistry } from "../plugins.js";
+import { generatedClasses, styleDecls, type GenClass } from "./css.js";
 import {
   BADGE_URL,
   assembleWithProof,
@@ -184,36 +225,78 @@ function isSafeCssValue(value: string): boolean {
 }
 
 /**
- * Inline style for a container's instance props (spec 3.0).
- * BACKGROUNDIMAGE/OVERLAY/BGALT/VISIBLE are structural (handled by
- * the renderer), STICKY becomes position:sticky on HEADER.
+ * Inline style for an element's instance props (spec 3.4 full
+ * coverage, shared mapping with css.ts). Structural props
+ * (RATIOS/VALIGN/JUSTIFY/WRAP/ANCHOR) become layout declarations;
+ * breakpoint overrides ride generated classes (see css.ts).
  */
-function instanceStyle(props: Prop[], tag: string): string {
-  const decls: string[] = [];
-  for (const prop of props) {
-    if (typeof prop.value !== "string") continue;
-    const name = prop.name.toUpperCase();
-    const value = prop.value.trim().replace(/\s+/g, " ");
-    if (!value || !isSafeCssValue(value)) continue;
-    if (name === "SHADOW") {
-      const shadow = SHADOW_CSS[value.toLowerCase()];
-      if (shadow) decls.push(`box-shadow:${shadow}`);
-      continue;
+function instanceDecls(props: Prop[], tag: string): string[] {
+  const decls: string[] = styleDecls(props, { selector: tag }).map(([p, v]) => `${p}:${v}`);
+  const get = (name: string): string | undefined => propString(props, name);
+  // A negative top margin is a deliberate overlap (e.g. a card pulled
+  // over a photo). Position the element so its background paints above
+  // the overlapped content instead of behind it.
+  const mt = get("MARGINTOP");
+  if (mt && mt.trim().startsWith("-")) decls.push("position:relative");
+  if (tag === "COLUMNS") {
+    const va = (get("VALIGN") ?? "").trim().toLowerCase();
+    if (va === "center") decls.push("align-items:center");
+    else if (va === "bottom") decls.push("align-items:end");
+    else if (va === "top") decls.push("align-items:start");
+    if ((get("JUSTIFY") ?? "").trim().toLowerCase() === "space-between") {
+      decls.push("justify-content:space-between");
     }
-    if (name === "STICKY") {
-      if (tag === "HEADER" && value.toLowerCase() === "true") {
-        decls.push("position:sticky", "top:0", "z-index:50");
-      }
-      continue;
-    }
-    const cssProp = INSTANCE_CSS[name];
-    if (cssProp) decls.push(`${cssProp}:${value}`);
-    // A negative top margin is a deliberate overlap (e.g. a card pulled
-    // over a photo). Position the element so its background paints above
-    // the overlapped content instead of behind it.
-    if (name === "MARGINTOP" && value.startsWith("-")) decls.push("position:relative");
+  } else {
+    const va = (get("VALIGN") ?? "").trim().toLowerCase();
+    if (va === "center") decls.push("align-self:center");
+    else if (va === "bottom") decls.push("align-self:end");
+    else if (va === "top") decls.push("align-self:start");
   }
+  if ((get("WRAP") ?? "").trim().toLowerCase() === "true") {
+    decls.push("display:flex", "flex-wrap:wrap");
+  }
+  const anchor = (get("ANCHOR") ?? "").trim().toLowerCase();
+  if (anchor === "bottom" || anchor === "top") {
+    const off = get("ANCHOROFFSET");
+    const inset = get("INSET");
+    const offV = off && isSafeCssValue(off) ? off.trim() : "16px";
+    const insetV = inset && isSafeCssValue(inset) ? inset.trim() : "16px";
+    decls.push("position:absolute", `${anchor}:${offV}`, `left:${insetV}`, `right:${insetV}`);
+  }
+  // Centred fixed/fit-width boxes centre via auto margins (canvas
+  // alignX); text-align alone would not move the box.
+  const width = (get("WIDTH") ?? "").trim().toLowerCase();
+  const align = (get("ALIGN") ?? "").trim().toLowerCase();
+  if (align === "center" && (width === "fit" || /^[0-9.]+px$/.test(width))) {
+    decls.push("margin-left:auto", "margin-right:auto");
+  }
+  if (align === "right" && (width === "fit" || /^[0-9.]+px$/.test(width))) {
+    decls.push("margin-left:auto");
+  }
+  const icg = get("ICONGAP");
+  if (icg && isSafeCssValue(icg)) decls.push(`gap:${icg.trim()}`);
+  return decls;
+}
+
+function instanceStyle(props: Prop[], tag: string): string {
+  const decls = instanceDecls(props, tag);
   return decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
+}
+
+/** User CLASS names (validated) for an element's props. */
+function userClassNames(props: Prop[]): string[] {
+  return (propString(props, "CLASS") ?? "")
+    .split(/\s+/)
+    .filter((name) => /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(name));
+}
+
+/** class attribute: structural classes + user classes + generated class. */
+function classAttr(node: BodyNode, props: Prop[], ctx: RenderContext, structural: string[] = []): string {
+  const names = [...structural, ...userClassNames(props)];
+  const gc = ctx.genClasses?.get(node);
+  if (gc) names.push(gc.name);
+  const unique = [...new Set(names)];
+  return unique.length > 0 ? ` class="${escapeAttr(unique.join(" "))}"` : "";
 }
 
 /** OVERLAY preset/colour -> CSS colour (spec 3.0). */
@@ -246,6 +329,82 @@ interface RenderContext {
   rules: Map<string, Prop[]>;
   /** Kelik Data tables by name (spec 3.3), for DATATABLE/DATAFORM. */
   data: Map<string, DataTableSchema>;
+  /** Stripe payment configs (spec 3.7), for PAYBUTTON fallback links. */
+  payments: PaymentSchema[];
+  /** FORM counter for unique form ids (spec 3.5). */
+  formCount?: number;
+  /** Safe Interactions inventory (spec 3.6): initial hidden state, feature gates. */
+  ix: InteractionInventory;
+  /** Widget counters for auto ids (spec 3.6). */
+  tabsCount?: number;
+  accCount?: number;
+  /** PLAYGROUND counter for auto ids (spec 3.9). */
+  pgCount?: number;
+  /** Image counter: the first image loads eagerly (spec 3.6). */
+  imgCount?: number;
+  /** Asset manifest (spec 3.6) for responsive variants, when compiled with one. */
+  assets?: AssetManifest;
+  /** Images emitted with srcset so far (proof claim). */
+  srcsetCount?: number;
+  /** Generated breakpoint/structural classes by node (spec 3.4). */
+  genClasses?: Map<BodyNode, GenClass>;
+  /** Form grid columns while rendering a FORM (spec 3.4). */
+  formCols?: number;
+  /** User classes carrying a BACKGROUND (pill detection, spec 3.4). */
+  classBgs?: Set<string>;
+  /** Whether the page has a MAIN landmark (skip-link target). */
+  hasMain: boolean;
+  /** Whether the skip-link target id has been emitted. */
+  mainDone?: boolean;
+}
+
+/**
+ * Interaction attributes for an element (spec 3.6): id, initial
+ * hidden state, scroll reveal, conditional visibility and ARIA
+ * label — all derived from the element's props and the page
+ * inventory (the same source semantic validation uses).
+ */
+function ixAttrs(props: Prop[], ctx: RenderContext, includeShowIf = true): string {
+  let out = "";
+  const id = propString(props, "ID");
+  if (id) {
+    out += ` id="${escapeAttr(id)}"`;
+    if (ctx.ix.initiallyHidden.has(id)) out += " hidden";
+  }
+  const reveal = propString(props, "REVEAL");
+  if (reveal) out += ` data-reveal="${escapeAttr(reveal.trim().toLowerCase())}"`;
+  const showif = includeShowIf ? propString(props, "SHOWIF") : undefined;
+  if (showif) {
+    const cond = parseShowIf(showif);
+    if (cond) {
+      const json = JSON.stringify({
+        field: fieldSlug(cond.field),
+        op: cond.op,
+        value: cond.value,
+      });
+      out += ` data-showif="${escapeAttr(json)}"`;
+    }
+  }
+  const aria = propString(props, "ARIA");
+  if (aria) out += ` aria-label="${escapeAttr(aria)}"`;
+  return out;
+}
+
+/** Font definitions declared on the page (spec 3.6), in source order. */
+export function fontDefsFromAst(ast: ProgramNode): FontDef[] {
+  return (ast.page?.fonts ?? []).map((font) => {
+    const str = (name: string): string | undefined => {
+      const prop = getProp(font.props, name);
+      return prop && typeof prop.value === "string" ? prop.value : undefined;
+    };
+    return {
+      family: font.family,
+      source: str("SOURCE") ?? "",
+      weight: str("WEIGHT"),
+      style: str("STYLE"),
+      display: str("DISPLAY"),
+    };
+  });
 }
 
 function ruleProp(ctx: RenderContext, tag: string, name: string): string | undefined {
@@ -286,6 +445,16 @@ function uniqueId(ctx: RenderContext, base: string): string {
   return id;
 }
 
+/** Responsive-variant attrs for an <img> (spec 3.6); "" when no manifest entry. */
+function srcsetAttrs(ctx: RenderContext, src: string, dims = true): string {
+  const entry = ctx.assets?.assets[src];
+  if (!entry || entry.variants.length === 0) return "";
+  ctx.srcsetCount = (ctx.srcsetCount ?? 0) + 1;
+  let out = ` srcset="${escapeAttr(srcsetFor(entry))}" sizes="${escapeAttr(sizesAttr())}"`;
+  if (dims) out += ` width="${entry.width}" height="${entry.height}"`;
+  return out;
+}
+
 function dimension(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const cleaned = value.trim().replace(/px$/i, "");
@@ -301,29 +470,42 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
       const heightRaw = propString(props, "HEIGHT");
       // Cover-height images are hero/card lead images: load eagerly so
       // they paint with the page instead of waiting on lazy heuristics.
-      const eager = heightRaw !== undefined && heightRaw.trim().toLowerCase() !== "auto";
+      // Spec 3.6: the first image on the page also loads eagerly;
+      // the rest lazy-load below the fold.
+      ctx.imgCount = (ctx.imgCount ?? 0) + 1;
+      const eager =
+        ctx.imgCount === 1 ||
+        (heightRaw !== undefined && heightRaw.trim().toLowerCase() !== "auto");
       let html = `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="${eager ? "eager" : "lazy"}" decoding="${eager ? "sync" : "async"}"`;
+      // Spec 3.6 asset pipeline: responsive variants + intrinsic
+      // size from the manifest (width/height prevent layout shift).
+      const entry = ctx.assets?.assets[src];
+      if (entry && entry.variants.length > 0) {
+        ctx.srcsetCount = (ctx.srcsetCount ?? 0) + 1;
+        html += ` srcset="${escapeAttr(srcsetFor(entry))}" sizes="${escapeAttr(sizesAttr())}"`;
+        if (!propString(props, "WIDTH")) html += ` width="${entry.width}"`;
+        if (!heightRaw) html += ` height="${entry.height}"`;
+      }
       const width = dimension(propString(props, "WIDTH"));
       if (width) html += ` width="${escapeAttr(width)}"`;
       const height = dimension(heightRaw);
       if (height) html += ` height="${escapeAttr(height)}"`;
-      // Spec 3.0: RADIUS rounds the corners; HEIGHT (not "auto")
-      // cover-crops to the box. Without HEIGHT the stylesheet's
-      // max-width:100%/height:auto preserves the aspect ratio.
-      const decls: string[] = [];
-      const radius = propString(props, "RADIUS");
-      if (radius && isSafeCssValue(radius)) decls.push(`border-radius:${radius.trim()}`);
-      if (heightRaw && heightRaw.trim().toLowerCase() !== "auto") {
-        // display:block keeps the image in block painting order, so a
-        // following negative-margin card paints over it instead of the
-        // image covering the card's background.
-        decls.push(`height:${heightRaw.trim()}`, "object-fit:cover", "display:block");
+      // Spec 3.4: instance decls (ASPECT/BORDER/SHADOW/POSITION %)
+      // plus the legacy cover-height behaviour (HEIGHT not "auto"
+      // cover-crops; display:block keeps painting order for
+      // negative-margin overlays).
+      const decls: string[] = instanceDecls(props, "IMAGE");
+      if (heightRaw && heightRaw.trim().toLowerCase() !== "auto" && !decls.some((d) => d.startsWith("aspect-ratio:"))) {
+        if (!decls.some((d) => d.startsWith("object-fit:"))) decls.push("object-fit:cover");
+        decls.push("display:block");
         const pos = (propString(props, "POSITION") ?? "center").trim().toLowerCase();
-        decls.push(`object-position:${pos === "top" ? "50% 0%" : pos === "bottom" ? "50% 100%" : "50% 50%"}`);
-        decls.push(width ? `width:${width}px` : "width:100%");
+        if (!decls.some((d) => d.startsWith("object-position:"))) {
+          decls.push(`object-position:${pos === "top" ? "50% 0%" : pos === "bottom" ? "50% 100%" : "50% 50%"}`);
+        }
+        if (!decls.some((d) => d.startsWith("width:"))) decls.push(width ? `width:${width}px` : "width:100%");
       }
       if (decls.length > 0) html += ` style="${escapeAttr(decls.join(";"))}"`;
-      return html + ">";
+      return html + classAttr(node, props, ctx) + ixAttrs(props, ctx) + ">";
     }
     case "Slide": {
       // A SLIDE outside CAROUSEL (KL3025) falls back to image + caption.
@@ -336,73 +518,152 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
           ? `<figcaption><strong>${escapeHtml(caption.slice(0, di))}</strong>${escapeHtml(caption.slice(di))}</figcaption>`
           : `<figcaption>${escapeHtml(caption)}</figcaption>`
         : "";
-      return `<figure><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="lazy" decoding="async">${figcaption}</figure>`;
+      return `<figure><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="lazy" decoding="async"${srcsetAttrs(ctx, src)}>${figcaption}</figure>`;
     }
     case "Link": {
       const url = safeUrl(propString(props, "URL") ?? "#");
       const text = propString(props, "TEXT") ?? node.text ?? propString(props, "URL") ?? "Link";
+      const disabled = (propString(props, "DISABLED") ?? "").trim().toLowerCase() === "true";
+      const href = disabled ? "" : ` href="${escapeAttr(url)}"`;
+      const ariaDis = disabled ? ` aria-disabled="true"` : "";
+      // Pill CTA link (spec 3.0): BACKGROUND on the element or via
+      // a user class (spec 3.4 btn classes) makes it a pill.
       const bg = propString(props, "BACKGROUND");
-      if (bg && isSafeCssValue(bg)) {
-        // Pill CTA link (spec 3.0).
-        const decls = [`background:${bg.trim()}`];
-        const color = propString(props, "COLOR");
-        decls.push(`color:${color && isSafeCssValue(color) ? color.trim() : "#ffffff"}`);
-        const radius = propString(props, "RADIUS");
-        if (radius && isSafeCssValue(radius)) decls.push(`border-radius:${radius.trim()}`);
-        const border = propString(props, "BORDER");
-        if (border && isSafeCssValue(border)) decls.push(`border:${border.trim()}`);
-        const width = (propString(props, "WIDTH") ?? "").trim().toLowerCase();
-        if (width === "full") decls.push("width:100%");
-        else if (width && isSafeCssValue(width)) decls.push(`width:${width}`);
+      const classBg = userClassNames(props).some((name) => ctx.classBgs?.has(name));
+      if ((bg && isSafeCssValue(bg)) || classBg) {
+        const decls = instanceDecls(props, "LINK");
+        if (!decls.some((d) => d.startsWith("color:")) && !classBg) decls.push("color:#ffffff");
+        if (disabled) decls.push("opacity:.5");
         const active = propTruthy(props, "ACTIVE") ? ` aria-current="page"` : "";
-        return `<a href="${escapeAttr(url)}" class="pill"${active} style="${escapeAttr(decls.join(";"))}">${escapeHtml(text)}</a>`;
+        const icon = propString(props, "ICON");
+        const iconSize = propString(props, "ICONSIZE");
+        const iconHtml =
+          icon && isSafeCssValue(icon)
+            ? `<img class="k-ic" src="${escapeAttr(safeUrl(icon.trim()))}" alt="" aria-hidden="true"${iconSize && isSafeCssValue(iconSize) ? ` style="width:${escapeAttr(iconSize.trim())};height:${escapeAttr(iconSize.trim())}"` : ""}>`
+            : "";
+        const style = decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
+        return `<a${href}${classAttr(node, props, ctx, ["pill"])}${active}${ariaDis}${style}${ixAttrs(props, ctx)}>${iconHtml}${escapeHtml(text)}</a>`;
       }
-      const active = propTruthy(props, "ACTIVE") ? ` class="active" aria-current="page"` : "";
-      const color = propString(props, "COLOR");
-      const style =
-        color && isSafeCssValue(color) ? ` style="color:${escapeAttr(color.trim())}"` : "";
-      return `<a href="${escapeAttr(url)}"${active}${style}>${escapeHtml(text)}</a>`;
+      const active = propTruthy(props, "ACTIVE") ? ` aria-current="page"` : "";
+      const structural = propTruthy(props, "ACTIVE") ? ["k-link", "active"] : ["k-link"];
+      const decls = instanceDecls(props, "LINK");
+      if (disabled) decls.push("opacity:.5");
+      const style = decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
+      return `<a${href}${classAttr(node, props, ctx, structural)}${active}${ariaDis}${style}${ixAttrs(props, ctx)}>${escapeHtml(text)}</a>`;
     }
     case "Button": {
       const action = (propString(props, "ACTION") ?? "").trim().toUpperCase();
       const type = inForm && action === "SUBMIT_FORM" ? "submit" : "button";
       const actionAttr = action ? ` data-kelik-action="${escapeAttr(action)}"` : "";
+      // Spec 3.6 safe interaction: ONCLICK compiles to a data
+      // attribute the fixed runtime interprets, with the ARIA
+      // wiring screen readers need (expanded state, controls,
+      // dialog popup).
+      let onclickAttr = "";
+      const onclickRaw = propString(props, "ONCLICK");
+      if (onclickRaw !== undefined) {
+        const parsed = parseClickAction(onclickRaw);
+        if (parsed) {
+          onclickAttr = ` data-kelik-onclick="${escapeAttr(clickActionAttr(parsed))}"`;
+          if (parsed.verb === "TOGGLE" || parsed.verb === "SHOW" || parsed.verb === "HIDE") {
+            const expanded = ctx.ix.initiallyHidden.has(parsed.arg) ? "false" : "true";
+            onclickAttr += ` aria-expanded="${expanded}" aria-controls="${escapeAttr(parsed.arg)}"`;
+          } else if (parsed.verb === "OPEN") {
+            onclickAttr += ` aria-haspopup="dialog" aria-controls="${escapeAttr(parsed.arg)}"`;
+          }
+        }
+      }
       const variant = (propString(props, "VARIANT") ?? "").trim().toLowerCase();
-      const variantClass =
-        variant === "dark" || variant === "outline" || variant === "pill"
-          ? ` class="${variant}"`
-          : "";
-      const decls: string[] = [];
+      const variantNames =
+        variant === "dark" || variant === "outline" || variant === "pill" ? [variant] : [];
+      const decls: string[] = instanceDecls(props, "BUTTON");
       const bg = propString(props, "BACKGROUND");
       const color = propString(props, "COLOR");
       if (variant === "outline") {
         if (bg && isSafeCssValue(bg)) decls.push(`border-color:${bg.trim()}`, `color:${bg.trim()}`);
         if (color && isSafeCssValue(color)) decls.push(`color:${color.trim()}`);
-      } else {
-        if (bg && isSafeCssValue(bg)) decls.push(`background:${bg.trim()}`);
-        if (color && isSafeCssValue(color)) decls.push(`color:${color.trim()}`);
       }
-      const width = (propString(props, "WIDTH") ?? "").trim().toLowerCase();
-      if (width === "full") decls.push("width:100%");
-      else if (width && isSafeCssValue(width)) decls.push(`width:${width}`);
       const style = decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
       const text = propString(props, "TEXT") ?? node.text ?? "Button";
-      return `<button type="${type}"${variantClass}${actionAttr}${style}>${escapeHtml(text)}</button>`;
+      const icon = propString(props, "ICON");
+      const iconSize = propString(props, "ICONSIZE");
+      const iconHtml =
+        icon && isSafeCssValue(icon)
+          ? `<img class="k-ic" src="${escapeAttr(safeUrl(icon.trim()))}" alt="" aria-hidden="true"${iconSize && isSafeCssValue(iconSize) ? ` style="width:${escapeAttr(iconSize.trim())};height:${escapeAttr(iconSize.trim())}"` : ""}>`
+          : "";
+      const disabled = (propString(props, "DISABLED") ?? "").trim().toLowerCase() === "true";
+      return `<button type="${type}"${classAttr(node, props, ctx, variantNames)}${actionAttr}${onclickAttr}${style}${disabled ? " disabled" : ""}${ixAttrs(props, ctx)}>${iconHtml}${escapeHtml(text)}</button>`;
     }
     case "Input": {
       const name = propString(props, "NAME") ?? "field";
       const id = uniqueId(ctx, `f-${slugify(name)}`);
-      const type = INPUT_TYPES[(propString(props, "TYPE") ?? "TEXT").trim().toUpperCase()] ?? "text";
+      const typeRaw = (propString(props, "TYPE") ?? "TEXT").trim().toUpperCase();
       const placeholder = propString(props, "PLACEHOLDER");
-      let html = `<label for="${escapeAttr(id)}">${escapeHtml(name)}</label>`;
-      html += `<input id="${escapeAttr(id)}" type="${type}" name="${escapeAttr(name)}"`;
-      if (placeholder) html += ` placeholder="${escapeAttr(placeholder)}"`;
-      if (propTruthy(props, "REQUIRED")) html += " required";
-      return html + ">";
+      const disabled = (propString(props, "DISABLED") ?? "").trim().toLowerCase() === "true";
+      const labelSize = propString(props, "LABELSIZE");
+      const labelStyle =
+        labelSize && isSafeCssValue(labelSize)
+          ? ` style="font-size:${escapeAttr(labelSize.trim())};font-weight:800"`
+          : "";
+      const controlDecls = instanceDecls(props, "INPUT").filter(
+        (d) => !d.startsWith("font-size:") || propString(props, "SIZE") !== undefined,
+      );
+      const controlStyle = controlDecls.length > 0 ? ` style="${escapeAttr(controlDecls.join(";"))}"` : "";
+      const controlClass = classAttr(node, props, ctx);
+      let html = `<label for="${escapeAttr(id)}"${labelStyle}>${escapeHtml(name)}</label>`;
+      if (typeRaw === "SELECT") {
+        const opts = (propString(props, "OPTIONS") ?? "")
+          .split("|")
+          .map((o) => o.trim())
+          .filter(Boolean);
+        html += `<select id="${escapeAttr(id)}" name="${escapeAttr(name)}" data-kelik-field="${escapeAttr(fieldSlug(name))}"${controlClass}${controlStyle}`;
+        if (propTruthy(props, "REQUIRED")) html += " required";
+        if (disabled) html += " disabled";
+        html += ixAttrs(props, ctx, false) + ">";
+        if (placeholder) html += `<option value="">${escapeHtml(placeholder)}</option>`;
+        for (const opt of opts) html += `<option>${escapeHtml(opt)}</option>`;
+        html += "</select>";
+      } else if (typeRaw === "TEXTAREA") {
+        html += `<textarea id="${escapeAttr(id)}" name="${escapeAttr(name)}" data-kelik-field="${escapeAttr(fieldSlug(name))}"${controlClass}${controlStyle}`;
+        if (placeholder) html += ` placeholder="${escapeAttr(placeholder)}"`;
+        if (propTruthy(props, "REQUIRED")) html += " required";
+        if (disabled) html += " disabled";
+        html += ixAttrs(props, ctx, false) + "></textarea>";
+      } else {
+        const type = INPUT_TYPES[typeRaw] ?? "text";
+        html += `<input id="${escapeAttr(id)}" type="${type}" name="${escapeAttr(name)}" data-kelik-field="${escapeAttr(fieldSlug(name))}"${controlClass}${controlStyle}`;
+        if (placeholder) html += ` placeholder="${escapeAttr(placeholder)}"`;
+        if (propTruthy(props, "REQUIRED")) html += " required";
+        if (disabled) html += " disabled";
+        html += ixAttrs(props, ctx, false) + ">";
+      }
+      // Spec 3.4: two-column forms wrap label+control in a field
+      // cell (FULL spans both columns), matching the canvas grid.
+      if (ctx.formCols === 2) {
+        const full = (propString(props, "FULL") ?? "").trim().toLowerCase() === "true";
+        html = `<div class="k-field${full ? " k-full" : ""}">${html}</div>`;
+      }
+      // Spec 3.6: SHOWIF wraps the field so label and control
+      // show/hide together; the runtime disables hidden fields.
+      const showif = propString(props, "SHOWIF");
+      if (showif) {
+        const cond = parseShowIf(showif);
+        if (cond) {
+          const json = JSON.stringify({
+            field: fieldSlug(cond.field),
+            op: cond.op,
+            value: cond.value,
+          });
+          const initiallyHidden =
+            cond.op === "NOTEMPTY" || cond.op === "EQUALS" ? " hidden" : "";
+          return `<div data-showif="${escapeAttr(json)}"${initiallyHidden}>${html}</div>`;
+        }
+      }
+      return html;
     }
     case "Video": {
       const src = safeUrl(propString(props, "SOURCE") ?? propString(props, "SRC") ?? "");
-      return `<video controls src="${escapeAttr(src)}"></video>`;
+      return `<video controls src="${escapeAttr(src)}"${ixAttrs(props, ctx)}></video>`;
     }
   }
 }
@@ -425,13 +686,93 @@ function renderDataView(node: DataViewNode, ctx: RenderContext): string {
   const title = dataViewTitle(node);
   const labels = dataViewLabels(node, table);
   const note = labels[1] as string;
+  const backendAttr =
+    table?.backend === "supabase"
+      ? ` data-kelik-backend="supabase"`
+      : table?.backend === "mysql" || table?.backend === "postgres"
+        ? ` data-kelik-backend="sql"`
+        : "";
+  if (node.kind === "DataStats") {
+    const truthy = (name: string): boolean => {
+      const p = node.props.find((prop) => prop.name === name);
+      return p !== undefined && (p.value === true || (typeof p.value === "string" && p.value.trim().toUpperCase() === "TRUE"));
+    };
+    const sumProp = node.props.find((p) => p.name === "SUM");
+    const sumFields =
+      sumProp && typeof sumProp.value === "string"
+        ? sumProp.value.split(",").map((s) => s.trim()).filter((s) => s !== "")
+        : [];
+    const keys: string[] = [
+      ...(truthy("COUNT") ? ["count"] : []),
+      ...sumFields.map((f) => `sum:${f}`),
+      ...(truthy("RECENT") ? ["recent"] : []),
+    ];
+    const statLabels = labels.slice(2, -1);
+    const cards = keys
+      .map(
+        (key, i) =>
+          `<div class="kd-stat"><span class="kd-stat-label">${escapeHtml(statLabels[i] ?? key)}</span><strong class="kd-stat-value" data-kelik-stat-value="${escapeAttr(key)}"></strong></div>`,
+      )
+      .join("");
+    const attrs =
+      backendAttr +
+      (sumFields.length > 0 ? ` data-kelik-sum="${escapeAttr(sumFields.join(","))}"` : "") +
+      (truthy("COUNT") ? ` data-kelik-count="true"` : "") +
+      (truthy("RECENT") ? ` data-kelik-recent="true"` : "");
+    return (
+      `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="stats"${attrs}>` +
+      `<h2>${escapeHtml(title)}</h2>` +
+      `<p class="kd-note">${escapeHtml(note)}</p>` +
+      `<div class="kd-stats">${cards}</div>` +
+      `<p class="kd-status" role="status">${escapeHtml(DATA_STRINGS.loadingStats)}</p>` +
+      `</section>`
+    );
+  }
   if (node.kind === "DataTable") {
     const editable = dataViewEditable(node) ? "true" : "false";
-    const head = (table?.fields ?? [])
-      .map((f) => `<th>${escapeHtml(labelFor(f.name))}</th>`)
-      .join("");
+    const liveProp = node.props.find((p) => p.name === "LIVE");
+    const live =
+      liveProp !== undefined &&
+      (liveProp.value === true ||
+        (typeof liveProp.value === "string" && liveProp.value.trim().toUpperCase() === "TRUE"));
+    const rowcall = node.props.find((p) => p.name === "ROWCALL");
+    const filter = node.props.find((p) => p.name === "FILTER");
+    // Spec 3.8 view query: JOIN / PAGE / SEARCH / SORT compile to
+    // data attributes the runtimes turn into server queries.
+    const join = node.props.find((p) => p.name === "JOIN");
+    const pageProp = node.props.find((p) => p.name === "PAGE");
+    const searchProp = node.props.find((p) => p.name === "SEARCH");
+    const sortProp = node.props.find((p) => p.name === "SORT");
+    const joinPairs =
+      join && typeof join.value === "string"
+        ? join.value.split(",").map((s) => s.trim()).filter((s) => s !== "")
+        : [];
+    const extraAttrs =
+      backendAttr +
+      (live ? ` data-kelik-live="true"` : "") +
+      (rowcall && typeof rowcall.value === "string"
+        ? ` data-kelik-rowcall="${escapeAttr(rowcall.value)}" data-kelik-rowcall-label="${escapeAttr(rowCallLabel(node))}"`
+        : "") +
+      (filter && typeof filter.value === "string"
+        ? ` data-kelik-filter="${escapeAttr(filter.value)}"`
+        : "") +
+      (joinPairs.length > 0 ? ` data-kelik-join="${escapeAttr(joinPairs.join(","))}"` : "") +
+      (pageProp && typeof pageProp.value === "string" && pageProp.value.trim() !== ""
+        ? ` data-kelik-page="${escapeAttr(pageProp.value.trim())}"`
+        : "") +
+      (searchProp && typeof searchProp.value === "string" && searchProp.value.trim() !== ""
+        ? ` data-kelik-search="${escapeAttr(searchProp.value)}"`
+        : "") +
+      (sortProp && typeof sortProp.value === "string" && sortProp.value.trim() !== ""
+        ? ` data-kelik-sort="${escapeAttr(sortProp.value)}"`
+        : "");
+    const head =
+      (table?.fields ?? [])
+        .map((f) => `<th>${escapeHtml(labelFor(f.name))}</th>`)
+        .join("") +
+      joinPairs.map((pair) => `<th>${escapeHtml(joinHeaderLabel(pair))}</th>`).join("");
     return (
-      `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="table" data-kelik-editable="${editable}">` +
+      `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="table" data-kelik-editable="${editable}"${extraAttrs}>` +
       `<h2>${escapeHtml(title)}</h2>` +
       `<p class="kd-note">${escapeHtml(note)}</p>` +
       `<div class="kd-mount"><table class="kd-table"><thead><tr>${head}</tr></thead><tbody></tbody></table></div>` +
@@ -441,29 +782,45 @@ function renderDataView(node: DataViewNode, ctx: RenderContext): string {
   }
   const submit = effectiveSubmitMode(node, table);
   const fields = (table?.fields ?? [])
+    .filter((f) => !f.owner)
     .map((f) => {
       const id = uniqueId(ctx, `kd-${slugify(node.table)}-${slugify(f.name)}`);
+      const required = f.required ? " required" : "";
+      const label = `<label for="${escapeAttr(id)}">${escapeHtml(labelFor(f.name))}</label>`;
+      if (f.relation !== undefined) {
+        // Relation picker: options load from the related table at runtime.
+        return `<div class="kd-field">${label}<select id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}" data-kelik-relation="${escapeAttr(f.relation)}"${required}><option value="">${escapeHtml(DATA_STRINGS.choose)}</option></select></div>`;
+      }
+      if (f.type === "CHOICE" && f.choices && f.choices.length > 0) {
+        const options = f.choices
+          .map((c) => `<option value="${escapeAttr(c)}">${escapeHtml(c)}</option>`)
+          .join("");
+        return `<div class="kd-field">${label}<select id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}"${required}>${options}</select></div>`;
+      }
+      if (f.type === "BOOL") {
+        return `<div class="kd-field">${label}<input id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}" type="checkbox"></div>`;
+      }
       const type =
         f.type === "EMAIL"
           ? "email"
           : f.type === "TEL"
             ? "tel"
-            : f.type === "NUMBER"
+            : f.type === "NUMBER" || f.type === "MONEY"
               ? "number"
               : f.type === "DATE"
                 ? "date"
                 : f.type === "PASSWORD"
                   ? "password"
                   : "text";
-      const required = f.required ? " required" : "";
+      const step = f.type === "MONEY" ? ` step="0.01"` : "";
       return (
-        `<div class="kd-field"><label for="${escapeAttr(id)}">${escapeHtml(labelFor(f.name))}</label>` +
-        `<input id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}" type="${type}"${required}></div>`
+        `<div class="kd-field">${label}` +
+        `<input id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}" type="${type}"${step}${required}></div>`
       );
     })
     .join("");
   return (
-    `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="form" data-kelik-submit="${submit}">` +
+    `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="form" data-kelik-submit="${submit}"${backendAttr}>` +
     `<h2>${escapeHtml(title)}</h2>` +
     `<p class="kd-note">${escapeHtml(note)}</p>` +
     `<form class="kd-form">${fields}<button type="submit" class="kd-btn kd-primary">${escapeHtml(dataFormButton(node))}</button></form>` +
@@ -472,12 +829,59 @@ function renderDataView(node: DataViewNode, ctx: RenderContext): string {
   );
 }
 
+/** CALL (spec 3.7): a button invoking an ACTION RPC via the Supabase runtime. */
+function renderCall(node: CallNode, ctx: RenderContext): string {
+  void ctx;
+  const params = node.props
+    .map((p) => ` data-param-${escapeAttr(p.name.toLowerCase())}="${escapeAttr(String(p.value))}"`)
+    .join("");
+  return (
+    `<p class="kelik-call"><button type="button" class="kd-btn kd-primary" data-kelik-call="${escapeAttr(node.action)}"${params}>${escapeHtml(callLabel(node))}</button>` +
+    `<span class="kd-status" role="status"></span></p>`
+  );
+}
+
+/**
+ * PAYBUTTON (spec 3.7): a Stripe Payment Link anchor. The static
+ * href is the PAYMENT default link (works without JS); the
+ * Supabase runtime refines it per AMOUNT/ORDER when records load.
+ */
+function renderPayButton(node: PayButtonNode, ctx: RenderContext): string {
+  const linkProp = node.props.find((p) => p.name === "LINK");
+  const amountProp = node.props.find((p) => p.name === "AMOUNT");
+  const orderProp = node.props.find((p) => p.name === "ORDER");
+  const payments = ctx.payments;
+  const fallback =
+    typeof linkProp?.value === "string" && linkProp.value !== ""
+      ? linkProp.value
+      : (payments[0]?.links.find((l) => l.amount === "")?.url ?? payments[0]?.links[0]?.url ?? "#");
+  const attrs =
+    (typeof linkProp?.value === "string" && linkProp.value !== ""
+      ? ` data-kelik-pay-link="${escapeAttr(linkProp.value)}"`
+      : "") +
+    (typeof amountProp?.value === "string"
+      ? ` data-kelik-pay-amount="${escapeAttr(amountProp.value)}"`
+      : "") +
+    (typeof orderProp?.value === "string"
+      ? ` data-kelik-pay-order="${escapeAttr(orderProp.value)}"`
+      : "");
+  return (
+    `<p class="kelik-pay"><a class="kd-btn kd-primary" data-kelik-pay href="${escapeAttr(fallback)}"${attrs}>${escapeHtml(payLabel(node))}</a>` +
+    `<span class="kd-status" role="status" data-kelik-pay-status></span></p>`
+  );
+}
+
 function renderFlow(children: BodyNode[], inForm: boolean, ctx: RenderContext): string {
   let out = "";
   let buffer: BodyNode[] = [];
   const flush = (): void => {
     if (buffer.length === 0) return;
-    out += `<div class="wrap">${buffer.map((c) => renderNode(c, inForm, ctx, false)).join("")}</div>`;
+    // Spec 3.6: without a MAIN landmark, the first content wrap
+    // is the skip-to-content target.
+    const skipId =
+      !ctx.hasMain && !ctx.mainDone ? ` id="k-main" tabindex="-1"` : "";
+    if (skipId) ctx.mainDone = true;
+    out += `<div class="wrap"${skipId}>${buffer.map((c) => renderNode(c, inForm, ctx, false)).join("")}</div>`;
     buffer = [];
   };
   for (const child of children) {
@@ -502,7 +906,7 @@ function renderFlow(children: BodyNode[], inForm: boolean, ctx: RenderContext): 
  * identical to the plain heading, so proof tokens are unchanged.
  */
 function accentHtml(node: LeafNode): string {
-  if (!node.accents || node.accents.length === 0) return escapeHtml(node.text);
+  if (!node.accents || node.accents.length === 0) return escapeHtml(node.text).replace(/\n/g, "<br>");
   let out = "";
   let cursor = 0;
   for (const accent of node.accents) {
@@ -511,13 +915,23 @@ function accentHtml(node: LeafNode): string {
     out += escapeHtml(node.text.slice(cursor, at));
     const color = accent.color.trim();
     const safe = /^#[0-9a-fA-F]{3,8}$/.test(color) || /^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/.test(color) || /^[a-zA-Z]+$/.test(color);
-    out += safe
-      ? `<span style="color:${escapeAttr(color)};font-size:inherit;font-weight:inherit;line-height:inherit">${escapeHtml(accent.text)}</span>`
-      : escapeHtml(accent.text);
+    // Spec 3.9: gradient ACCENT -> gradient text via background-clip.
+    const gradient =
+      /^linear-gradient\(/i.test(color) && /^[0-9a-zA-Z#.,%\s()/-]+$/.test(color) ? color : null;
+    const weight =
+      accent.weight && /^(bold|normal|[0-9]{3})$/.test(accent.weight.trim())
+        ? `font-weight:${accent.weight.trim()}`
+        : "font-weight:inherit";
+    const inner = gradient
+      ? `<span style="background:${escapeAttr(gradient)};-webkit-background-clip:text;background-clip:text;color:transparent;font-size:inherit;${weight};line-height:inherit">${escapeHtml(accent.text)}</span>`
+      : safe
+        ? `<span style="color:${escapeAttr(color)};font-size:inherit;${weight};line-height:inherit">${escapeHtml(accent.text)}</span>`
+        : escapeHtml(accent.text);
+    out += accent.link ? `<a href="${escapeAttr(safeUrl(accent.link))}">${inner}</a>` : inner;
     cursor = at + accent.text.length;
   }
   out += escapeHtml(node.text.slice(cursor));
-  return out;
+  return out.replace(/\n/g, "<br>");
 }
 
 const BURGER_SVG =
@@ -538,8 +952,9 @@ function renderHeaderChildren(node: ContainerNode, inForm: boolean, ctx: RenderC
     .map((c) => {
       if (c.kind === "Container" && c.tag === "NAV") {
         const navStyle = instanceStyle(c.props ?? [], c.tag);
+        const navAria = propString(c.props ?? [], "ARIA");
         const links = c.children.map((x) => renderNode(x, inForm, ctx, false)).join("");
-        return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label><nav class="k-mnav"${navStyle}>${links}</nav>`;
+        return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label><nav class="k-mnav"${navAria ? ` aria-label="${escapeAttr(navAria)}"` : ""}${navStyle}>${links}</nav>`;
       }
       return renderNode(c, inForm, ctx, false);
     })
@@ -585,11 +1000,18 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
         return `<pre><code>${body}</code></pre>`;
       }
       const tag = LEAF_TAGS[node.tag];
-      return `<${tag}>${accentHtml(node)}</${tag}>`;
+      // Spec 3.7 heading style overrides: CLASS + SIZE/WEIGHT/…
+      // render as class + inline style so an accessible heading
+      // level can keep its visual size.
+      const leafProps = node.props ?? [];
+      const leafStyle = instanceStyle(leafProps, node.tag);
+      const leafClass = classAttr(node, leafProps, ctx);
+      return `<${tag}${leafClass}${leafStyle}>${accentHtml(node)}</${tag}>`;
     }
     case "Container": {
       const props = node.props ?? [];
       const style = instanceStyle(props, node.tag);
+      const ix = ixAttrs(props, ctx);
       if (node.tag === "TABLE") {
         const rowNodes = node.children.filter(
           (c) => c.kind === "Container" && c.tag === "ROW",
@@ -611,13 +1033,18 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
               return `<tr>${cells}</tr>`;
             })
             .join("");
-          return `<table${style}>${rows}</table>`;
+          return `<table${style}${ix}>${rows}</table>`;
         }
       }
       if (node.tag === "COLUMNS") {
         const n = Math.max(1, node.children.length);
         const gap = propString(props, "GAP") ?? ruleProp(ctx, "COLUMNS", "GAP") ?? "24px";
-        const gridStyle = `grid-template-columns:repeat(${n},1fr);gap:${isSafeCssValue(gap) ? gap.trim() : "24px"}`;
+        // RATIOS ride the generated class (media queries must be
+        // able to override the tracks); equal columns stay inline.
+        const hasRatios = propString(props, "RATIOS") !== undefined;
+        const gridStyle = hasRatios
+          ? `gap:${isSafeCssValue(gap) ? gap.trim() : "24px"}`
+          : `grid-template-columns:repeat(${n},1fr);gap:${isSafeCssValue(gap) ? gap.trim() : "24px"}`;
         const extra = style ? style.slice(8, -1) : "";
         const combined = ` style="${escapeAttr(extra ? `${gridStyle};${extra}` : gridStyle)}"`;
         const inner = node.children
@@ -645,7 +1072,7 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
             : node.children.length === 4 && !node.children.some(childStyled)
               ? "cols cols-2m"
               : "cols";
-        return `<div class="${colsClass}"${combined}>${inner}</div>`;
+        return `<div${classAttr(node, props, ctx, colsClass.split(" "))}${combined}${ix}>${inner}</div>`;
       }
       if (node.tag === "CAROUSEL") {
         const slides = node.children.filter((c) => c.kind === "Slide") as PropBlockNode[];
@@ -654,18 +1081,36 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
         const height = isSafeCssValue(heightRaw) ? heightRaw.trim() : "380px";
         const pvRaw = propString(props, "VISIBLE") ?? ruleProp(ctx, "CAROUSEL", "VISIBLE") ?? "1";
         const pv = Math.min(4, Math.max(1, parseInt(pvRaw, 10) || 1));
+        const structured = slides.some((s) => propString(s.props, "NAME") !== undefined);
         const figures = slides
           .map((slide, slideIndex) => {
             const src = safeUrl(propString(slide.props, "SOURCE") ?? "");
             const alt = propString(slide.props, "ALT") ?? "";
             const caption = propString(slide.props, "CAPTION") ?? "";
             const di = caption.indexOf(" — ");
-            const captionHtml = caption
+            let captionHtml = caption
               ? di >= 0
                 ? `<figcaption><strong>${escapeHtml(caption.slice(0, di))}</strong>${escapeHtml(caption.slice(di))}</figcaption>`
                 : `<figcaption>${escapeHtml(caption)}</figcaption>`
               : "";
-            return `<figure><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="${slideIndex < pv ? "eager" : "lazy"}" decoding="${slideIndex < pv ? "sync" : "async"}" style="height:${escapeAttr(height)};object-fit:cover;width:100%">${captionHtml}</figure>`;
+            if (structured) {
+              const nm = propString(slide.props, "NAME") ?? "";
+              const rs = propString(slide.props, "RESULT") ?? "";
+              const dt = propString(slide.props, "DATE") ?? "";
+              const tg = propString(slide.props, "TAG") ?? "";
+              captionHtml =
+                `<figcaption style="padding:16px 18px 18px">` +
+                (nm ? `<p class="car-name">${escapeHtml(nm)}</p>` : "") +
+                (rs ? `<p class="car-result">${escapeHtml(rs)}</p>` : "") +
+                (dt || tg
+                  ? `<p class="car-meta"><span>${escapeHtml(dt)}</span>${tg ? `<span class="car-tag">${escapeHtml(tg)}</span>` : ""}</p>`
+                  : "") +
+                `</figcaption>`;
+            }
+            const imgStyle = structured
+              ? ""
+              : ` style="height:${escapeAttr(height)};object-fit:cover;width:100%"`;
+            return `<figure><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="${slideIndex < pv ? "eager" : "lazy"}" decoding="${slideIndex < pv ? "sync" : "async"}"${srcsetAttrs(ctx, src)}${imgStyle}>${captionHtml}</figure>`;
           })
           .join("");
         const dots = slides
@@ -676,20 +1121,23 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
           .join("");
         const extra = style ? style.slice(8, -1) : "";
         const combined = ` style="--pv:${pv}${extra ? `;${extra}` : ""}"`;
-        return `<div class="car" data-car${combined}><div class="car-track">${figures}</div><div class="car-ctl"><button type="button" class="car-prev" aria-label="Previous slides"><span aria-hidden="true">‹</span></button><div class="car-dots">${dots}</div><button type="button" class="car-next" aria-label="Next slides"><span aria-hidden="true">›</span></button></div></div>`;
+        return `<div${classAttr(node, props, ctx, ["car"])} data-car${combined}${ix}><div class="car-track">${figures}</div><div class="car-ctl"><button type="button" class="car-prev" aria-label="Previous slides"><span aria-hidden="true">‹</span></button><div class="car-dots">${dots}</div><button type="button" class="car-next" aria-label="Next slides"><span aria-hidden="true">›</span></button></div></div>`;
       }
       if (node.tag === "MAIN") {
-        return `<main${style}>${renderFlow(node.children, inForm, ctx)}</main>`;
+        // Spec 3.6: MAIN is the skip-to-content target.
+        const mainId = propString(props, "ID") ? "" : ` id="k-main" tabindex="-1"`;
+        ctx.mainDone = true;
+        return `<main${style}${ix}${mainId}>${renderFlow(node.children, inForm, ctx)}</main>`;
       }
       if (node.tag === "CALLBAR") {
         const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
-        return `<nav class="callbar" aria-label="Quick contact"${style}>${inner}</nav>`;
+        return `<nav class="callbar" aria-label="Quick contact"${style}${ix}>${inner}</nav>`;
       }
       if (node.tag === "SIDEBAR") {
         ctx.toggle = (ctx.toggle ?? 0) + 1;
         const id = `k-sb-${ctx.toggle}`;
         const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
-        return `<aside${style}><input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-sb-b" aria-label="Chapters"><span aria-hidden="true">Chapters ▾</span></label><div class="sb-links">${inner}</div></aside>`;
+        return `<aside${style}${ix}><input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-sb-b" aria-label="Chapters"><span aria-hidden="true">Chapters ▾</span></label><div class="sb-links">${inner}</div></aside>`;
       }
       const tag = CONTAINER_TAGS[node.tag];
       const bg = bgImageProps(ctx, node.tag, props);
@@ -701,28 +1149,65 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       if (flow && isBandTag) {
         // Full-bleed band (spec 3.0): the element spans the
         // viewport; its content sits in the .wrap column.
-        const classes = [hasBg ? "band" : "", bg ? "k-bgsec" : ""].filter(Boolean).join(" ");
-        const classAttr = classes ? ` class="${classes}"` : "";
+        const structural = [hasBg ? "band" : "", bg ? "k-bgsec" : ""].filter(Boolean);
         const bgLayer = bg
-          ? `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}">${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`
+          ? `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`
           : "";
         const inner = renderHeaderChildren(node, inForm, ctx);
-        return `<${tag}${classAttr}${style}>${bgLayer}<div class="wrap">${inner}</div></${tag}>`;
+        return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}>${bgLayer}<div class="wrap">${inner}</div></${tag}>`;
       }
       const inner =
         node.tag === "HEADER"
           ? renderHeaderChildren(node, inForm, ctx)
           : node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
       if (bg) {
-        const bgLayer = `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}">${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`;
-        return `<${tag} class="k-bgsec"${style}>${bgLayer}<div style="position:relative">${inner}</div></${tag}>`;
+        const bgLayer = `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`;
+        return `<${tag}${classAttr(node, props, ctx, ["k-bgsec"])}${style}${ix}>${bgLayer}<div style="position:relative">${inner}</div></${tag}>`;
       }
-      return `<${tag}${style}>${inner}</${tag}>`;
+      // Anchored children (hero card) need a positioned parent.
+      const hasAnchor = node.children.some(
+        (c) => "props" in c && propString((c as { props?: Prop[] }).props ?? [], "ANCHOR") !== undefined,
+      );
+      const finalStyle = hasAnchor
+        ? style
+          ? ` style="${escapeAttr(`${style.slice(8, -1)};position:relative`)}"`
+          : ` style="position:relative"`
+        : style;
+      return `<${tag}${classAttr(node, props, ctx)}${finalStyle}${ix}>${inner}</${tag}>`;
     }
     case "Form": {
       const title = node.title ? `<h2>${escapeHtml(node.title)}</h2>` : "";
+      const prevFormCols = ctx.formCols;
+      ctx.formCols = (propString(node.props ?? [], "COLUMNS") ?? "").trim() === "2" ? 2 : 1;
       const inner = node.children.map((c) => renderNode(c, true, ctx, false)).join("");
-      return `<form class="kelik-form" id="contact">${title}${inner}</form>`;
+      ctx.formCols = prevFormCols;
+      ctx.formCount = (ctx.formCount ?? 0) + 1;
+      const formId = ctx.formCount === 1 ? "contact" : `contact-${ctx.formCount}`;
+      // Spec 3.5 delivery: real POST endpoint, honeypot, status
+      // region. Native method/action keep no-JS submission working
+      // (Web3Forms accepts form-encoded posts); the runtime
+      // intercepts and POSTs JSON when JavaScript is available.
+      const config = formConfig(node);
+      const genName = ctx.genClasses?.get(node)?.name;
+      let attrs = ` class="kelik-form${genName ? ` ${genName}` : ""}" id="${formId}" data-kelik-form`;
+      if (config.endpoint) {
+        attrs += ` method="post" action="${escapeAttr(config.endpoint)}" data-endpoint="${escapeAttr(config.endpoint)}"`;
+      }
+      attrs += ` data-configured="${config.configured ? "1" : "0"}"`;
+      if (config.key) attrs += ` data-key="${escapeAttr(config.key)}"`;
+      if (config.subject) attrs += ` data-subject="${escapeAttr(config.subject)}"`;
+      attrs += ` data-success="${escapeAttr(config.success)}" data-error="${escapeAttr(config.error)}"`;
+      const honeypot =
+        `<input type="checkbox" name="${HONEYPOT_FIELD}" class="kelik-honey" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none">`;
+      const hidden =
+        config.web3forms && config.key
+          ? `<input type="hidden" name="access_key" value="${escapeAttr(config.key)}">` +
+            (config.subject
+              ? `<input type="hidden" name="subject" value="${escapeAttr(config.subject)}">`
+              : "")
+          : "";
+      const status = `<p class="kelik-form-status" role="status" aria-live="polite"></p>`;
+      return `<form${attrs}>${title}${inner}${honeypot}${hidden}${status}</form>`;
     }
     case "Plugin": {
       const command = pluginCommand(ctx.registry, node);
@@ -736,10 +1221,195 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
     }
     case "DataTable":
     case "DataForm":
+    case "DataStats":
       return renderDataView(node, ctx);
+    case "Call":
+      return renderCall(node, ctx);
+    case "PayButton":
+      return renderPayButton(node, ctx);
+    case "Tabs":
+      return renderTabs(node, inForm, ctx);
+    case "Playground":
+      return renderPlayground(node, ctx);
+    case "Accordion":
+      return renderAccordion(node, inForm, ctx);
+    case "Modal":
+      return renderModal(node, inForm, ctx);
+    case "Countdown":
+      return renderCountdown(node, ctx);
+    case "OpenHours":
+      return renderOpenHours(node, ctx);
+    case "Include":
+    case "Slot":
+    case "Pages":
+      // Expansion removes these before codegen (KL3038/KL3039 upstream).
+      return "";
     default:
-      return renderPropBlock(node, inForm, ctx);
+      // Interaction constructs (audit milestone) render nothing
+      // until that milestone wires their HTML; prop blocks render here.
+      if (
+        node.kind === "Image" ||
+        node.kind === "Link" ||
+        node.kind === "Button" ||
+        node.kind === "Input" ||
+        node.kind === "Video" ||
+        node.kind === "Slide"
+      ) {
+        return renderPropBlock(node, inForm, ctx);
+      }
+      return "";
   }
+}
+
+/**
+ * TABS (spec 3.6): WAI-ARIA tabs pattern. The tablist comes first
+ * (every label), then the panels — the same order astVisibleTokens
+ * emits, so the proof's mirror equivalence holds.
+ */
+function renderTabs(node: Extract<BodyNode, { kind: "Tabs" }>, inForm: boolean, ctx: RenderContext): string {
+  ctx.tabsCount = (ctx.tabsCount ?? 0) + 1;
+  const id = propString(node.props, "ID") ?? autoWidgetId("tabs", ctx.tabsCount);
+  const activeRaw = parseInt(propString(node.props, "ACTIVE") ?? "1", 10);
+  const active = Number.isInteger(activeRaw)
+    ? Math.min(node.tabs.length, Math.max(1, activeRaw)) - 1
+    : 0;
+  const style = instanceStyle(node.props, "TABS");
+  const tabButtons = node.tabs
+    .map((tab, i) => {
+      const on = i === active;
+      return `<button type="button" role="tab" id="${escapeAttr(id)}-tab-${i}" aria-selected="${on ? "true" : "false"}" aria-controls="${escapeAttr(id)}-panel-${i}" tabindex="${on ? "0" : "-1"}">${escapeHtml(tab.label)}</button>`;
+    })
+    .join("");
+  const panels = node.tabs
+    .map((tab, i) => {
+      const inner = tab.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+      return `<div role="tabpanel" id="${escapeAttr(id)}-panel-${i}" aria-labelledby="${escapeAttr(id)}-tab-${i}" tabindex="0"${i === active ? "" : " hidden"}>${inner}</div>`;
+    })
+    .join("");
+  return `<div data-kelik-tabs id="${escapeAttr(id)}"${style}${ixAttrs(node.props.filter((p) => p.name.toUpperCase() !== "ID"), ctx)}><div class="k-tablist" role="tablist">${tabButtons}</div>${panels}</div>`;
+}
+
+/**
+ * PLAYGROUND (spec 3.9): preset buttons, a Kelik source editor and a
+ * live preview iframe, wired by PLAYGROUND_JS to the real compiler
+ * bundle named by COMPILER. Visible-text order (preset labels,
+ * editor label, first preset source, preview label, target options,
+ * status, download) matches astVisibleTokens so mirror equivalence
+ * holds. Presets travel as JSON in a script tag (excluded from text
+ * tokens); without JavaScript the first preset stays readable in
+ * the editor.
+ */
+function renderPlayground(node: Extract<BodyNode, { kind: "Playground" }>, ctx: RenderContext): string {
+  ctx.pgCount = (ctx.pgCount ?? 0) + 1;
+  const id = propString(node.props, "ID") ?? autoWidgetId("pg", ctx.pgCount);
+  const compiler = safeUrl(propString(node.props, "COMPILER") ?? "kelik-compiler.js");
+  const heightRaw = propString(node.props, "HEIGHT") ?? "420px";
+  const height = /^[0-9]+px$/.test(heightRaw.trim()) ? heightRaw.trim() : "420px";
+  // HEIGHT sizes the preview iframe, not the widget box.
+  const style = instanceStyle(
+    node.props.filter((p) => !["HEIGHT", "COMPILER"].includes(p.name.toUpperCase())),
+    "PLAYGROUND",
+  );
+  const presetsJson = JSON.stringify(node.presets.map((p) => ({ label: p.label, code: p.code }))).replace(/</g, "\\u003c");
+  const buttons = node.presets
+    .map(
+      (p, i) =>
+        `<button type="button" class="k-pg-preset" data-pg-preset="${i}" aria-pressed="${i === 0 ? "true" : "false"}">${escapeHtml(p.label)}</button>`,
+    )
+    .join("");
+  const first = node.presets[0]?.code ?? "";
+  return (
+    `<div data-kelik-playground id="${escapeAttr(id)}"${style}${ixAttrs(node.props.filter((p) => p.name.toUpperCase() !== "ID"), ctx)}>` +
+    `<div class="k-pg-presets" role="group" aria-label="Playground presets">${buttons}</div>` +
+    `<div class="k-pg-grid">` +
+    `<div class="k-pg-pane"><label for="${escapeAttr(id)}-src">Kelik source</label>` +
+    `<textarea id="${escapeAttr(id)}-src" class="k-pg-src" spellcheck="false" rows="16">${escapeHtml(first)}</textarea></div>` +
+    `<div class="k-pg-pane"><span class="k-pg-label" id="${escapeAttr(id)}-out-label">Compiled output</span>` +
+    `<iframe class="k-pg-out" title="Compiled output" aria-labelledby="${escapeAttr(id)}-out-label" style="height:${height}" sandbox="allow-scripts"></iframe></div>` +
+    `</div>` +
+    `<div class="k-pg-bar"><label>Target <select class="k-pg-target"><option value="html">HTML target</option><option value="canvas">Canvas target</option></select></label>` +
+    `<span class="k-pg-status" role="status" aria-live="polite">Loading the Kelik compiler…</span>` +
+    `<button type="button" class="k-pg-download">Download .kelik</button></div>` +
+    `<div class="k-pg-diags" aria-live="polite"></div>` +
+    `<script type="application/json" class="k-pg-data">${presetsJson}</script>` +
+    `<script src="${escapeAttr(compiler)}" defer></script>` +
+    `</div>`
+  );
+}
+
+/**
+ * ACCORDION (spec 3.6): each item is a header button
+ * (aria-expanded/aria-controls) followed by its panel region —
+ * the same order astVisibleTokens emits.
+ */
+function renderAccordion(
+  node: Extract<BodyNode, { kind: "Accordion" }>,
+  inForm: boolean,
+  ctx: RenderContext,
+): string {
+  ctx.accCount = (ctx.accCount ?? 0) + 1;
+  const id = propString(node.props, "ID") ?? autoWidgetId("accordion", ctx.accCount);
+  const multi = propTruthy(node.props, "MULTI");
+  const openRaw = parseInt(propString(node.props, "OPEN") ?? "0", 10);
+  const openIndex = Number.isInteger(openRaw) && openRaw >= 1 ? openRaw - 1 : -1;
+  const style = instanceStyle(node.props, "ACCORDION");
+  const items = node.items
+    .map((item, i) => {
+      const open = i === openIndex;
+      const inner = item.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+      return (
+        `<div class="k-acc-item">` +
+        `<button type="button" data-kelik-acc-head id="${escapeAttr(id)}-head-${i}" aria-expanded="${open ? "true" : "false"}" aria-controls="${escapeAttr(id)}-panel-${i}">${escapeHtml(item.title)}</button>` +
+        `<div class="k-acc-panel" id="${escapeAttr(id)}-panel-${i}" role="region" aria-labelledby="${escapeAttr(id)}-head-${i}"${open ? "" : " hidden"}>${inner}</div>` +
+        `</div>`
+      );
+    })
+    .join("");
+  return `<div data-kelik-acc data-multi="${multi ? "1" : "0"}" id="${escapeAttr(id)}"${style}${ixAttrs(node.props.filter((p) => p.name.toUpperCase() !== "ID"), ctx)}>${items}</div>`;
+}
+
+/**
+ * MODAL (spec 3.6): native <dialog>. Visible text order: TITLE
+ * heading, content, close button — matching astVisibleTokens.
+ */
+function renderModal(node: Extract<BodyNode, { kind: "Modal" }>, inForm: boolean, ctx: RenderContext): string {
+  const title = propString(node.props, "TITLE") ?? node.id;
+  const closeText = propString(node.props, "CLOSE") ?? "Close";
+  const style = instanceStyle(node.props, "MODAL");
+  const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+  return (
+    `<dialog data-kelik-modal id="${escapeAttr(node.id)}" aria-label="${escapeAttr(title)}"${style}>` +
+    `<h2>${escapeHtml(title)}</h2>${inner}` +
+    `<button type="button" class="k-modal-close" data-kelik-onclick="CLOSE:${escapeAttr(node.id)}">${escapeHtml(closeText)}</button>` +
+    `</dialog>`
+  );
+}
+
+/**
+ * COUNTDOWN (spec 3.6): static fallback is "LABEL <date>" (the
+ * mirror token); the runtime swaps in the live timer.
+ */
+function renderCountdown(node: Extract<BodyNode, { kind: "Countdown" }>, ctx: RenderContext): string {
+  const label = propString(node.props, "LABEL") ?? "";
+  const done = propString(node.props, "DONE") ?? "Countdown finished";
+  const ms = parseCountdownTarget(node.target);
+  const fallback = ms === null ? node.target : countdownFallbackDate(ms);
+  const text = label ? `${label} ${fallback}` : fallback;
+  const style = instanceStyle(node.props, "COUNTDOWN");
+  return `<p data-countdown="${escapeAttr(node.target)}" data-label="${escapeAttr(label)}" data-done="${escapeAttr(done)}" role="timer"${style}${ixAttrs(node.props, ctx)}>${escapeHtml(text)}</p>`;
+}
+
+/**
+ * OPENHOURS (spec 3.6): static fallback is "Opening hours:
+ * <HOURS>" (the mirror token); the runtime swaps in the live
+ * open/closed badge text.
+ */
+function renderOpenHours(node: Extract<BodyNode, { kind: "OpenHours" }>, ctx: RenderContext): string {
+  const hours = propString(node.props, "HOURS") ?? "";
+  const open = propString(node.props, "OPEN") ?? "Open now";
+  const closed = propString(node.props, "CLOSED") ?? "Closed";
+  const style = instanceStyle(node.props, "OPENHOURS");
+  return `<p><span class="k-hours-badge" data-hours="${escapeAttr(hours)}" data-open="${escapeAttr(open)}" data-closed="${escapeAttr(closed)}"${style}${ixAttrs(node.props, ctx)}>Opening hours: ${escapeHtml(hours)}</span></p>`;
 }
 
 /**
@@ -774,6 +1444,26 @@ export function astVisibleTokens(
           tokens.push(
             propString(props, "BGALT") ?? propString(rules.get(node.tag) ?? [], "BGALT") ?? "",
           );
+        }
+        if (node.tag === "CAROUSEL") {
+          // Structured captions (spec 3.4): when any slide carries
+          // NAME, every slide renders NAME/RESULT/DATE/TAG parts
+          // (each its own token) and CAPTION is ignored.
+          const slides = node.children.filter((c) => c.kind === "Slide");
+          const structured = slides.some(
+            (s) => propString((s as PropBlockNode).props, "NAME") !== undefined,
+          );
+          if (structured) {
+            for (const s of slides) {
+              const sp = (s as PropBlockNode).props;
+              tokens.push(propString(sp, "ALT") ?? "");
+              for (const part of ["NAME", "RESULT", "DATE", "TAG"]) {
+                const v = propString(sp, part);
+                if (v) tokens.push(v);
+              }
+            }
+            return;
+          }
         }
         if (node.tag === "TABLE") {
           const rows = node.children.filter(
@@ -823,19 +1513,85 @@ export function astVisibleTokens(
       case "Button":
         tokens.push(propString(node.props, "TEXT") ?? node.text ?? "Button");
         return;
-      case "Input":
+      case "Input": {
         tokens.push(propString(node.props, "NAME") ?? "field");
+        // A SELECT's prompt + options are body text (mirrors the
+        // canvas scene-token rule).
+        if ((propString(node.props, "TYPE") ?? "").trim().toUpperCase() === "SELECT") {
+          const ph = propString(node.props, "PLACEHOLDER");
+          if (ph) tokens.push(ph);
+          for (const opt of (propString(node.props, "OPTIONS") ?? "")
+            .split("|")
+            .map((o) => o.trim())
+            .filter(Boolean)) {
+            tokens.push(opt);
+          }
+        }
         return;
+      }
       case "Video":
         return;
       case "DataTable":
-      case "DataForm": {
+      case "DataForm":
+      case "DataStats": {
         const tables = dataSchemaByName(ast.page ? extractDataSchema(ast.page) : []);
         tokens.push(...dataViewLabels(node, tables.get(node.table)));
         return;
       }
+      case "Call":
+        tokens.push(callLabel(node));
+        return;
+      case "PayButton":
+        tokens.push(payLabel(node));
+        return;
+      case "Tabs": {
+        for (const tab of node.tabs) tokens.push(tab.label);
+        for (const tab of node.tabs) {
+          for (const child of tab.children) walk(child);
+        }
+        return;
+      }
+      case "Playground": {
+        // Spec 3.9: matches renderPlayground's visible order.
+        for (const preset of node.presets) tokens.push(preset.label);
+        tokens.push("Kelik source");
+        tokens.push(node.presets[0]?.code ?? "");
+        tokens.push("Compiled output");
+        tokens.push("Target");
+        tokens.push("HTML target");
+        tokens.push("Canvas target");
+        tokens.push("Loading the Kelik compiler…");
+        tokens.push("Download .kelik");
+        return;
+      }
+      case "Accordion": {
+        for (const item of node.items) {
+          tokens.push(item.title);
+          for (const child of item.children) walk(child);
+        }
+        return;
+      }
+      case "Modal": {
+        tokens.push(propString(node.props, "TITLE") ?? node.id);
+        for (const child of node.children) walk(child);
+        tokens.push(propString(node.props, "CLOSE") ?? "Close");
+        return;
+      }
+      case "Countdown": {
+        const label = propString(node.props, "LABEL") ?? "";
+        const ms = parseCountdownTarget(node.target);
+        const fallback = ms === null ? node.target : countdownFallbackDate(ms);
+        tokens.push(label ? `${label} ${fallback}` : fallback);
+        return;
+      }
+      case "OpenHours": {
+        tokens.push(`Opening hours: ${propString(node.props, "HOURS") ?? ""}`);
+        return;
+      }
     }
   };
+  // Spec 3.6: the skip-to-content link is the first body element.
+  tokens.push("Skip to content");
   for (const child of ast.page?.body?.children ?? []) walk(child);
   if (badgeText) tokens.push(badgeText);
   return tokens;
@@ -844,6 +1600,8 @@ export function astVisibleTokens(
 export interface HtmlBuildOptions {
   badgeText?: string | null;
   proofJson?: string;
+  /** Asset manifest (spec 3.6) for responsive image variants. */
+  assets?: AssetManifest;
 }
 
 /** Assemble the HTML-target document (proof payloads inserted verbatim). */
@@ -867,10 +1625,29 @@ export function assembleHtml(
   html += `<title>${escapeHtml(title)}</title>`;
   if (description) html += `<meta name="description" content="${escapeAttr(description)}">`;
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
+  // Canonical + social tags (spec 3.9).
+  html += canonicalTags(ast, title, description);
   // Proof record (spec 1.2): mirrored in a meta tag and a comment.
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
-  if (css) html += `<style>${css}</style>`;
+  // Integrations (spec 3.5): GA4 + LocalBusiness JSON-LD.
+  const gaId = analyticsId(ast);
+  if (gaId) html += analyticsScript(gaId);
+  const business = businessJsonLd(ast);
+  if (business) html += `<script type="application/ld+json">${business.json}</script>`;
+  // Fonts (spec 3.6): self-hosted @font-face + preloads, or the
+  // opt-in Google Fonts stylesheet (with preconnect).
+  const fontDefs = fontDefsFromAst(ast);
+  const googleUrl = googleFontsUrl(fontDefs);
+  if (googleUrl) {
+    html += `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${escapeAttr(googleUrl)}">`;
+  }
+  for (const preload of fontPreloads(fontDefs)) {
+    html += `<link rel="preload" href="${escapeAttr(safeUrl(preload))}" as="font" type="font/woff2" crossorigin>`;
+  }
+  const fontCss = fontFaceCss(fontDefs);
+  const fullCss = fontCss ? fontCss + css : css;
+  if (fullCss) html += `<style>${fullCss}</style>`;
   html += "</head><body>";
 
   const rules = new Map<string, Prop[]>();
@@ -882,9 +1659,41 @@ export function assembleHtml(
     registry,
     rules,
     data: dataSchemaByName(page ? extractDataSchema(page) : []),
+    payments: page ? extractPayments(page) : [],
+    ix: interactionInventory(ast),
+    assets: options.assets,
+    genClasses: generatedClasses(ast),
+    classBgs: (() => {
+      const set = new Set<string>();
+      const defs = ast.page?.styles?.classes ?? [];
+      const byName = new Map(defs.map((d) => [d.name, d]));
+      const hasBg = (name: string, seen: Set<string>): boolean => {
+        if (seen.has(name)) return false;
+        const def = byName.get(name);
+        if (!def) return false;
+        if (def.props.some((p) => p.name.toUpperCase() === "BACKGROUND")) return true;
+        return def.extends ? hasBg(def.extends, new Set([...seen, name])) : false;
+      };
+      for (const def of defs) if (hasBg(def.name, new Set())) set.add(def.name);
+      return set;
+    })(),
+    hasMain: false,
   };
   const children = page?.body?.children ?? [];
-  let body = renderFlow(children, false, ctx);
+  walkBody(children, (node) => {
+    if (node.kind === "Container" && node.tag === "MAIN") ctx.hasMain = true;
+  });
+  // Spec 3.6: skip-to-content link — first focusable element,
+  // visible on focus. Target: the MAIN landmark (or first wrap).
+  let mainAuthorId: string | undefined;
+  walkBody(children, (node) => {
+    if (node.kind === "Container" && node.tag === "MAIN" && mainAuthorId === undefined) {
+      mainAuthorId = propString(node.props ?? [], "ID");
+    }
+  });
+  const skipTarget = mainAuthorId ?? "k-main";
+  let body = `<a class="k-skip" href="#${escapeAttr(skipTarget)}">Skip to content</a>`;
+  body += renderFlow(children, false, ctx);
   if (options.badgeText) {
     body += `<footer class="kelik-badge"><a href="${BADGE_URL}">${escapeHtml(options.badgeText)}</a></footer>`;
   }
@@ -902,6 +1711,35 @@ export function assembleHtml(
   return { doc: html, body };
 }
 
+/** Asset proof claim (spec 3.6): responsive images + typical-variant bytes. */
+export function proofAssetsClaim(
+  ast: ProgramNode,
+  manifest: AssetManifest,
+): { images: number; bytes: number } {
+  const srcs: string[] = [];
+  const rules = new Map<string, Prop[]>();
+  for (const rule of ast.page?.style?.rules ?? []) {
+    rules.set(rule.selector.toUpperCase(), rule.props);
+  }
+  walkBody(ast.page?.body?.children ?? [], (node) => {
+    if (node.kind === "Image" || node.kind === "Slide") {
+      const src = propString(node.props, "SOURCE") ?? propString(node.props, "SRC");
+      if (src) srcs.push(safeUrl(src));
+    }
+    if (node.kind === "Container") {
+      const bg =
+        propString(node.props ?? [], "BACKGROUNDIMAGE") ??
+        propString(rules.get(node.tag) ?? [], "BACKGROUNDIMAGE");
+      if (bg) srcs.push(safeUrl(bg));
+    }
+  });
+  const unique = [...new Set(srcs)];
+  // `images` counts responsive-image occurrences (verify re-derives
+  // it from srcset / scene-variant counts); bytes stay per-unique-src.
+  const images = srcs.filter((s) => (manifest.assets[s]?.variants.length ?? 0) > 0).length;
+  return { images, bytes: manifestBytesFor(manifest, unique) };
+}
+
 /** Full HTML-target generation: document + proof record + byte parts. */
 export function generateHtmlFull(
   ast: ProgramNode,
@@ -909,13 +1747,14 @@ export function generateHtmlFull(
   js: string,
   registry?: PluginRegistry,
   budgetBytes?: number | null,
+  assets?: AssetManifest,
 ): AssembledDocument {
   return assembleWithProof({
     target: "html",
     budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
     badge: pageBadge(ast),
     build: (badgeText, proofJson) => {
-      const { doc, body } = assembleHtml(ast, css, js, registry, { badgeText, proofJson });
+      const { doc, body } = assembleHtml(ast, css, js, registry, { badgeText, proofJson, assets });
       return {
         doc,
         visibleTokens: astVisibleTokens(ast, registry, badgeText),
@@ -924,9 +1763,20 @@ export function generateHtmlFull(
         a11yFragment: body,
         resourceUrls: extractResourceUrls(body),
         data:
-          ast.page && ast.page.data.length > 0
-            ? proofDataClaim(extractDataSchema(ast.page))
+          ast.page && (ast.page.data.length > 0 || ast.page.payments.length > 0)
+            ? proofDataClaim(extractDataSchema(ast.page), {
+                actions: extractActions(ast.page),
+                payments: extractPayments(ast.page),
+                functions: extractFunctions(ast.page),
+                triggers: extractTriggers(ast.page),
+                schedules: extractSchedules(ast.page),
+                apis: extractApis(ast.page),
+              })
             : undefined,
+        forms: proofFormsClaim(ast),
+        integrations: proofIntegrationsClaim(ast),
+        interactions: proofInteractionsClaim(interactionInventory(ast)),
+        assets: assets ? proofAssetsClaim(ast, assets) : undefined,
         parts: {
           css: css ? byteLen(`<style>${css}</style>`) : 0,
           js: js ? byteLen(`<script>${js}</script>`) : 0,

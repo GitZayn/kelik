@@ -21,6 +21,7 @@ import type { ProgramNode } from "../ast.js";
 import type { EditSpan } from "../edit.js";
 import type { PluginRegistry } from "../plugins.js";
 import type { ProofRecord } from "../proof.js";
+import type { AssetManifest } from "../assets/manifest.js";
 import { generateCanvasFull } from "./canvas.js";
 import { generateCss } from "./css.js";
 import { generateHtmlFull } from "./html.js";
@@ -50,6 +51,13 @@ export interface GenerateOptions {
    * downloaded source (default "page.kelik").
    */
   edit?: { source: string; file?: string } | null;
+  /**
+   * Asset manifest (spec 3.6): responsive image variants from
+   * `kelik assets`. Images with manifest entries emit srcset /
+   * sizes / intrinsic dimensions; typical-variant bytes count
+   * toward the budget.
+   */
+  assets?: AssetManifest;
 }
 
 export function generate(
@@ -66,6 +74,7 @@ export function generate(
       generateJs(ast),
       registry,
       budgetBytes,
+      options.assets,
     );
     return {
       html: assembled.doc,
@@ -76,7 +85,7 @@ export function generate(
       editSpans: [],
     };
   }
-  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit);
+  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets);
   return {
     html: assembled.doc,
     bytes: assembled.proof.bytes,

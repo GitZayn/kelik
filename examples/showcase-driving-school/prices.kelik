@@ -1,4 +1,4 @@
-// kelik: 3.0
+// kelik: 3.7
 PAGE "PassFirst Prices"
 
 HEAD
@@ -61,7 +61,7 @@ BODY
     END
 
     MAIN
-        H1 "Lesson prices"
+        H2 "Lesson prices"
         P "Straightforward pricing, paid lesson by lesson or in blocks. Every price includes pick-up and drop-off, fuel, and use of the car for your test when you book a package."
 
         TABLE

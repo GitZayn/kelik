@@ -1,0 +1,12 @@
+// kelik: 3.7
+PAGE "Thanks"
+HEAD
+    TITLE "Thanks | Multi-Page Example"
+    DESCRIPTION "Thank-you page. Built like every other page, but kept out of the navigation with nav: false."
+END HEAD
+LAYOUT "main"
+BODY
+    H2 "Thank you"
+    P "This page is in the build list but not in the PAGES navigation (nav: false in kelik.json)."
+END BODY
+END PAGE

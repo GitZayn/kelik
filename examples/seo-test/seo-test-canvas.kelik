@@ -1,4 +1,4 @@
-// kelik: 3.0
+// kelik: 3.8
 // SEO comparison page — canvas target. Content is IDENTICAL to
 // seo-test-html.kelik; only the TARGET line differs. See README.md
 // in this folder for the Search Console comparison protocol.
@@ -27,7 +27,7 @@ BODY
     END
 
     MAIN
-        H1 "Measuring search indexing honestly"
+        H2 "Measuring search indexing honestly"
         P "This page exists to compare two ways of publishing the same content. One version is semantic HTML. The other is drawn on a canvas with a semantic mirror. Everything else — headings, paragraphs, lists and links — is identical."
 
         H2 "Kelik mirror indexability measurement"

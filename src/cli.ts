@@ -20,28 +20,87 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { compile, type CompileResult } from "./compiler.js";
+import { emptyManifest, parseManifest, typicalBytesFor, type AssetManifest } from "./assets/manifest.js";
+import { processAssets, writeManifest } from "./assets/pipeline.js";
+import { a11yReport } from "./a11y.js";
+import { getProp, walkBody } from "./ast.js";
 import { formatDiagnostics, hasErrors, type Diagnostic } from "./diagnostics.js";
-import { loadProject, projectDataRepos, writeProjectData, type ProjectData } from "./project.js";
-import { GitHubClient, GitHubError, splitRepo } from "./data/github.js";
 import {
+  loadProject,
+  projectDataRepos,
+  writeProjectData,
+  writeProjectSql,
+  writeProjectSupabase,
+  type KelikProject,
+  type ProjectData,
+} from "./project.js";
+import { generateMigration, stripeWebhookSnippet } from "./data/supabase/sql.js";
+import { apiDoc, edgeFunctionScaffold } from "./data/supabase/functions.js";
+import { generateSqlSchema, type SqlDialect } from "./data/sql/sqlgen.js";
+import { generateSqlApiFiles, type SqlApiTarget } from "./data/sql/api-template.js";
+import { generateAdminSource } from "./builder/admin.js";
+import type { ActionNode, BodyNode } from "./ast.js";
+import { expandProgram, type ExpandOptions, type ResolvedFile } from "./expand.js";
+import { GitHubClient, GitHubError, splitRepo, writeTableFile } from "./data/github.js";
+import {
+  countSealedPending,
   countUnsealed,
   emptyTableFile,
   extractDataSchema,
+  extractApis,
+  extractFunctions,
+  extractSchedules,
+  extractTriggers,
+  isAesGcmValue,
+  isValidSealKey,
   parseTableFile,
+  parseTableFileDetailed,
   schemaFileJson,
+  schemaSealKey,
+  schemaVerifier,
   tableFileJson,
   tableSchemaHash,
   tableSchemaObject,
+  visibleRecords,
+  type ApiSchema,
   type DataTableSchema,
+  type FunctionSchema,
+  type ScheduleSchema,
+  type TriggerSchema,
 } from "./data/schema.js";
+import {
+  checkVerifier,
+  decryptFieldAny,
+  deriveDataKeys,
+  deriveSealPublicKey,
+  generateSealKeypair,
+  makeVerifier,
+  passwordPolicyError,
+  rotateRecordKeys,
+  unsealRecord,
+  type SealKeyPair,
+} from "./data/crypto.js";
+import { getSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
+import {
+  buildToolManifest,
+  deployProject,
+  generateSite,
+  qaProject,
+  readProjectFiles,
+  repairProject,
+  validateBrief,
+  writeProjectFiles,
+  type DeployTarget,
+} from "./engine/index.js";
 import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
-import { parse } from "./parser.js";
+import { parse, parseLayoutFile, parseStylesFile } from "./parser.js";
 import { verifyDocument } from "./verify.js";
 import { explain, renderExplainText } from "./explain.js";
 import { voiceToKelik, voiceHelpText } from "./voice.js";
@@ -50,14 +109,17 @@ import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 const VERSION = `kelik ${COMPILER_VERSION}`;
 
 const USAGE = `Usage:
-  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--json]
+  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--assets kelik-assets.json] [--json]
                                                    Compile one file (default target: html)
   kelik check <input.kelik> [--target html|canvas] [--edit] [--lang en|ur] [--json]
                                                    Check a file without writing output
   kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]
                                                    Plain-English walkthrough of a page
   kelik verify <file.html> [--json]              Verify an emitted file against its proof record
-  kelik build [dir]                               Build a project (kelik.json, default: current directory)
+  kelik a11y <input.kelik> [--json] [--strict]   Accessibility report: alt text, heading order, contrast, tap targets, landmarks, names (spec 3.7)
+  kelik assets [dir|files...] [--out dir] [--manifest kelik-assets.json] [--widths 480,960,1440] [--quality 80] [--json]
+                                                   Generate responsive image variants (webp + jpg) and the asset manifest (spec 3.7)
+  kelik build [dir] [--target html|canvas] [--out dir]  Build a project (kelik.json pages, layouts, tokens)
   kelik ast <input.kelik>                        Print the AST as JSON
   kelik grammar                                   Print grammar.json (machine-readable language definition)
   kelik migrate <input.kelik>                    Report the spec version a file targets
@@ -66,8 +128,31 @@ const USAGE = `Usage:
                                                    Turn spoken-style commands into Kelik source (kelik voice --help)
   kelik db create [name] [--file page.kelik] [--json]
                                                    Create the private GitHub database repo for the page's DATA tables
+  kelik db create --backend supabase [--url <project-url>] [--anon-key <key>] [--out dir] [--json]
+                                                   Generate the Supabase migration (tables, RLS, realtime, RPCs) + setup guide
+  kelik db create --backend mysql|postgres [--api-url <url>] [--target worker|vercel] [--out dir] [--json]
+                                                   Generate the SQL schema + deployable API for your own MySQL/PostgreSQL (spec 3.8)
+  kelik db user add <email> [--role owner] [--json]
+                                                   Write a kelik_users insert (PBKDF2 hash) for the generated SQL API
+  kelik admin --from page.kelik [--out admin.kelik] [--compile] [--json]
+                                                   Generate an admin dashboard (Kelik source) from the page's DATA tables (spec 3.8)
   kelik db migrate [--file page.kelik] [--json]    Apply DATA schema changes to the database repo (records preserved)
   kelik db status [--file page.kelik] [--json]     Show database repo, table record counts and schema drift
+  kelik db sealkey [--export | --import <base64> | --regen] [--force] [--json]
+                                                   Show, back up, restore or rotate the owner seal key
+  kelik db unseal [--json]                         Unseal sealed PR submissions and re-encrypt them with the password
+  kelik db compact [--days N] [--force] [--json]   Remove deleted-record tombstones older than N days (default 30)
+  kelik db rotate-password [--json]                Change the data password (re-encrypts every PRIVATE value)
+  kelik brief validate <brief.json> [--json]      Validate an engine business brief (spec 3.6)
+  kelik generate --brief <brief.json> --out <dir> [--force] [--json]
+                                                   Generate a complete Kelik project from a brief
+  kelik repair [dir] [--max-iterations N] [--dry-run] [--json]
+                                                   Apply compiler machine fixes until the project compiles clean
+  kelik qa [dir] [--out <qa-dir>] [--no-browser] [--json]
+                                                   Deterministic QA: compile, proof, SEO, contrast, visual checks + screenshots
+  kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
+                                                   Build and deploy (Vercel CLI when available; GitHub Pages workflow otherwise)
+  kelik tools                                     Print the MCP-style agent tool manifest (JSON)
   kelik --version                                 Print the version
   kelik --help                                    Print this help
 
@@ -107,9 +192,31 @@ feeds transcripts to this same parser — see docs/VOICE.md.
 Kelik Data (spec 3.3): DATA tables live in a GitHub repository.
 kelik db create makes the private repository, writes schema.json and
 empty table files, and records the connection in kelik.json (no
-secrets). The GitHub token comes from KELIK_GITHUB_TOKEN, or an
-interactive prompt; it is never written to disk. KELIK_GITHUB_API
-overrides the API base URL (used by tests).`;
+secrets). It also creates the owner seal keypair: the public key is
+published as sealKey in schema.json so PR submissions seal PRIVATE
+fields to it; the private key is stored only in .kelik-secrets.json
+in the project directory (gitignored, never committed). Back it up
+with kelik db sealkey --export; kelik db unseal converts sealed
+submissions to password encryption. The GitHub token comes from
+KELIK_GITHUB_TOKEN, or an interactive prompt; it is never written to
+disk. KELIK_GITHUB_API overrides the API base URL (used by tests).
+KELIK_DATA_PASSWORD and KELIK_SEAL_KEY supply the unseal password /
+seal private key non-interactively.
+
+AI Website Generation Engine (spec 3.6): brief → generate → repair
+→ qa → deploy. kelik brief validate checks a business brief JSON
+(structured KB diagnostics). kelik generate turns it into a
+complete multi-page Kelik project (layout, tokens, classes,
+working form, LocalBusiness schema, sitemap/robots, TODO report
+for missing facts — prices are never invented). kelik repair
+applies the compiler's machine fixes until the project compiles
+clean. kelik qa runs deterministic static + headless-browser
+checks with screenshots at 1300px and 390px. kelik deploy builds
+and publishes (Vercel CLI when installed — Kelik never handles
+tokens — or a GitHub Pages workflow). kelik tools prints the
+MCP-style manifest an AI agent uses to drive the loop. The
+compiler stays deterministic: same brief → byte-identical site.
+See docs/ENGINE.md.`;
 
 type Target = "canvas" | "html";
 
@@ -183,6 +290,9 @@ interface PluginLoad {
   budget: number | null;
   /** Kelik Data repository visibility from kelik.json (spec 3.3). */
   dataRepos: Record<string, "public" | "private">;
+  /** The loaded project + its directory (spec 3.5 expansion), when found. */
+  project: KelikProject | null;
+  dir: string | null;
   error: string | null;
 }
 
@@ -218,6 +328,8 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
         plugins: [],
         budget: null,
         dataRepos: {},
+        project: null,
+        dir: null,
         error: formatDiagnostics(diagnostics, "", path.join(dir, "kelik.json")),
       };
     }
@@ -228,12 +340,12 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
         plugins.push(...(await importPluginFile(absolute)));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return { plugins: [], budget: null, dataRepos: {}, error: `cannot load plugin ${pluginPath}: ${message}` };
+        return { plugins: [], budget: null, dataRepos: {}, project: null, dir: null, error: `cannot load plugin ${pluginPath}: ${message}` };
       }
     }
-    return { plugins, budget: project.budget, dataRepos: projectDataRepos(project), error: null };
+    return { plugins, budget: project.budget, dataRepos: projectDataRepos(project), project, dir, error: null };
   }
-  return { plugins: [], budget: null, dataRepos: {}, error: null };
+  return { plugins: [], budget: null, dataRepos: {}, project: null, dir: null, error: null };
 }
 
 async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<PluginLoad> {
@@ -244,10 +356,10 @@ async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<P
       plugins.push(...(await importPluginFile(absolute)));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { plugins: [], budget: null, dataRepos: {}, error: `cannot load plugin ${pluginPath}: ${message}` };
+      return { plugins: [], budget: null, dataRepos: {}, project: null, dir: null, error: `cannot load plugin ${pluginPath}: ${message}` };
     }
   }
-  return { plugins, budget: null, dataRepos: {}, error: null };
+  return { plugins, budget: null, dataRepos: {}, project: null, dir: null, error: null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -274,6 +386,59 @@ function readInput(input: string): ReadResult {
   }
 }
 
+/**
+ * Filesystem resolvers for spec-3.5 expansion: INCLUDE paths
+ * resolve relative to the including file; LAYOUT names resolve
+ * through kelik.json "layouts" with a layouts/<name>.kelik
+ * fallback. Display names are project-relative paths.
+ */
+function expandOptionsFor(
+  project: KelikProject | null,
+  dir: string | null,
+  sourceFile: string,
+  pagePath?: string,
+): ExpandOptions {
+  const projectDir = dir ?? path.dirname(path.resolve(sourceFile));
+  const readResolved = (absolute: string): ResolvedFile | null => {
+    try {
+      const source = readFileSync(absolute, "utf8");
+      const relative = path.relative(projectDir, absolute);
+      return { source, file: relative.startsWith("..") ? absolute : relative };
+    } catch {
+      return null;
+    }
+  };
+  return {
+    resolveInclude: (includePath, fromFile) => {
+      const base = fromFile
+        ? path.dirname(path.resolve(projectDir, fromFile))
+        : path.dirname(path.resolve(sourceFile));
+      return readResolved(path.resolve(base, includePath));
+    },
+    resolveLayout: (name) => {
+      const rel = project?.layouts[name] ?? path.join("layouts", `${name}.kelik`);
+      return readResolved(path.resolve(projectDir, rel));
+    },
+    tokens: project?.tokens ?? {},
+    projectStyles: (() => {
+      if (!project?.styles) return null;
+      const resolved = readResolved(path.resolve(projectDir, project.styles));
+      if (!resolved) return null;
+      const parsed = parseStylesFile(resolved.source);
+      if (parsed.styles) {
+        for (const def of parsed.styles.classes) {
+          if (def.span.file === undefined) def.span.file = resolved.file;
+          if (def.nameSpan.file === undefined) def.nameSpan.file = resolved.file;
+        }
+      }
+      return parsed.styles;
+    })(),
+    pages: (project?.pages ?? []).filter((p) => p.nav !== false),
+    pagePath: pagePath ?? path.basename(sourceFile).replace(/\.kelik$/i, ".html"),
+    web3formsKey: project?.forms?.web3formsKey,
+  };
+}
+
 function runCompile(
   source: string,
   target: Target | undefined,
@@ -283,14 +448,49 @@ function runCompile(
   sourceName?: string,
   lang?: string,
   dataRepos?: Record<string, "public" | "private">,
+  expand?: ExpandOptions,
+  assets?: AssetManifest,
+  supabase?: { url: string; anonKey: string },
+  sql?: { apiUrl: string },
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget, edit, sourceName, lang, dataRepos });
+    return compile(source, { target, plugins, defaultBudget, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
     return null;
   }
+}
+
+/**
+ * Load an asset manifest (spec 3.6): an explicit --assets path
+ * wins; otherwise kelik-assets.json beside the project/input.
+ * Returns undefined when no manifest exists (assets are opt-in).
+ */
+function loadAssetManifest(
+  explicitPath: string | undefined,
+  searchDir: string | null,
+): { manifest?: AssetManifest; error?: string } {
+  const candidates = explicitPath
+    ? [explicitPath]
+    : searchDir
+      ? [path.join(searchDir, "kelik-assets.json")]
+      : [];
+  for (const candidate of candidates) {
+    let raw: string;
+    try {
+      raw = readFileSync(candidate, "utf8");
+    } catch {
+      if (explicitPath) return { error: `cannot read asset manifest ${candidate}` };
+      continue;
+    }
+    const manifest = parseManifest(raw);
+    if (manifest === null) {
+      return { error: `asset manifest ${candidate} is malformed (run kelik assets to regenerate it)` };
+    }
+    return { manifest };
+  }
+  return {};
 }
 
 function printDiagnosticsHuman(
@@ -341,6 +541,7 @@ async function commandCompile(args: string[]): Promise<number> {
   let json = false;
   let edit: boolean | undefined;
   let lang: string | undefined;
+  let assetsPath: string | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
@@ -369,6 +570,14 @@ async function commandCompile(args: string[]): Promise<number> {
       const parsed = parseTarget(value);
       if (parsed === null) return usageError(`invalid target: ${value} (expected canvas or html)`);
       target = parsed;
+    } else if (arg === "--assets") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--assets needs a manifest path");
+      assetsPath = value;
+      i += 1;
+    } else if (arg.startsWith("--assets=")) {
+      assetsPath = arg.slice("--assets=".length);
+      if (!assetsPath) return usageError("--assets needs a manifest path");
     } else if (arg === "-o" || arg === "--output") {
       const value = args[i + 1];
       if (value === undefined) return usageError(`${arg} needs a value`);
@@ -397,6 +606,12 @@ async function commandCompile(args: string[]): Promise<number> {
     return 1;
   }
 
+  const assetsLoaded = loadAssetManifest(assetsPath, loaded.dir ?? path.dirname(path.resolve(input)));
+  if (assetsLoaded.error) {
+    process.stderr.write(`Error: ${assetsLoaded.error}\n`);
+    return 1;
+  }
+
   const result = runCompile(
     source,
     target,
@@ -406,6 +621,9 @@ async function commandCompile(args: string[]): Promise<number> {
     path.basename(input),
     lang,
     loaded.dataRepos,
+    expandOptionsFor(loaded.project, loaded.dir, input),
+    assetsLoaded.manifest,
+    loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
   );
   if (result === null) return 1;
 
@@ -522,6 +740,9 @@ async function commandCheck(args: string[]): Promise<number> {
     path.basename(input),
     lang,
     loaded.dataRepos,
+    expandOptionsFor(loaded.project, loaded.dir, input),
+    undefined,
+    loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
   );
   if (result === null) return 1;
 
@@ -544,10 +765,36 @@ async function commandCheck(args: string[]): Promise<number> {
 /* ------------------------------------------------------------------ */
 
 async function commandBuild(args: string[]): Promise<number> {
-  if (args.length > 1 || (args[0]?.startsWith("-") ?? false)) {
-    return usageError("build takes at most one directory");
+  let dir = ".";
+  let targetOverride: Target | undefined;
+  let outOverride: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === "--target") {
+      const parsed = parseTarget(args[i + 1] ?? "");
+      if (parsed === null) return usageError("--target needs a value (canvas or html)");
+      targetOverride = parsed;
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      const parsed = parseTarget(arg.slice("--target=".length));
+      if (parsed === null) return usageError(`invalid target: ${arg.slice("--target=".length)} (expected canvas or html)`);
+      targetOverride = parsed;
+    } else if (arg === "--out") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--out needs a directory value");
+      outOverride = value;
+      i += 1;
+    } else if (arg.startsWith("--out=")) {
+      outOverride = arg.slice("--out=".length);
+      if (!outOverride) return usageError("--out needs a directory value");
+    } else if (arg.startsWith("-")) {
+      return usageError(`unknown build option: ${arg} (expected --target or --out)`);
+    } else if (dir === ".") {
+      dir = arg;
+    } else {
+      return usageError("build takes at most one directory");
+    }
   }
-  const dir = args[0] ?? ".";
 
   const { project, diagnostics } = loadProject(dir);
   if (diagnostics.length > 0) {
@@ -563,42 +810,63 @@ async function commandBuild(args: string[]): Promise<number> {
     if (hasErrors(diagnostics)) return 1;
   }
 
-  const entryPath = path.join(dir, project.entry);
-  const { source, exitCode } = readInput(entryPath);
-  if (source === null) return exitCode;
-
   const loaded = await loadProjectPlugins(dir, project.plugins);
   if (loaded.error) {
     process.stderr.write(`Error: ${loaded.error}\n`);
     return 1;
   }
 
-  const result = runCompile(
-    source,
-    project.target ?? undefined,
-    loaded.plugins,
-    project.budget,
-    undefined,
-    path.basename(project.entry),
-    undefined,
-    projectDataRepos(project),
-  );
-  if (result === null) return 1;
+  // Multi-page projects (spec 3.5): kelik.json "pages" builds every
+  // page with its public path (for nav ACTIVE marking + PAGES).
+  const buildList =
+    project.pages.length > 0
+      ? project.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: htmlName(page.path) }))
+      : [{ file: project.entry, pagePath: undefined as string | undefined, outName: htmlName(project.entry) }];
 
-  printDiagnosticsHuman(result.diagnostics, source, entryPath);
-  if (result.editNote) process.stdout.write(`Note: ${result.editNote}\n`);
-  if (hasErrors(result.diagnostics) || result.html === null) return 1;
+  let failures = 0;
+  const buildAssets = loadAssetManifest(undefined, dir);
+  if (buildAssets.error) {
+    process.stderr.write(`Error: ${buildAssets.error}\n`);
+    return 1;
+  }
+  for (const item of buildList) {
+    const entryPath = path.join(dir, item.file);
+    const { source, exitCode } = readInput(entryPath);
+    if (source === null) return exitCode;
 
-  const destination = path.join(
-    dir,
-    project.outDir,
-    result.edit ? editHtmlName(project.entry) : htmlName(project.entry),
-  );
-  if (!writeOutput(destination, result.html)) return 1;
-  process.stdout.write(
-    `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""})\n`,
-  );
-  return 0;
+    const result = runCompile(
+      source,
+      targetOverride ?? project.target ?? undefined,
+      loaded.plugins,
+      project.budget,
+      undefined,
+      path.basename(item.file),
+      undefined,
+      projectDataRepos(project),
+      expandOptionsFor(project, dir, entryPath, item.pagePath),
+      buildAssets.manifest,
+      project.supabase ?? undefined, project.sql ?? undefined,
+    );
+    if (result === null) return 1;
+
+    printDiagnosticsHuman(result.diagnostics, source, entryPath);
+    if (result.editNote) process.stdout.write(`Note: ${result.editNote}\n`);
+    if (hasErrors(result.diagnostics) || result.html === null) {
+      failures += 1;
+      continue;
+    }
+
+    const destination = path.join(
+      dir,
+      outOverride ?? project.outDir,
+      result.edit ? editHtmlName(item.file) : item.outName,
+    );
+    if (!writeOutput(destination, result.html)) return 1;
+    process.stdout.write(
+      `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""})\n`,
+    );
+  }
+  return failures > 0 ? 1 : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -620,7 +888,7 @@ async function commandAst(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, undefined, loaded.plugins);
+  const result = runCompile(source, undefined, loaded.plugins, loaded.budget, undefined, path.basename(input), undefined, loaded.dataRepos, expandOptionsFor(loaded.project, loaded.dir, input), undefined, loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined);
   if (result === null) return 1;
 
   if (result.ast === null) {
@@ -1117,10 +1385,45 @@ interface DbContext {
   projectData: ProjectData | null;
   json: boolean;
   apiBase?: string;
+  /** Backend selection (spec 3.7 supabase; spec 3.8 mysql/postgres). */
+  backend?: "github" | "supabase" | "mysql" | "postgres";
+  /** SQL backends: generated-API base URL (--api-url, else source/kelik.json). */
+  apiUrl?: string;
+  /** SQL backends: API deploy target (--target worker|vercel, default vercel). */
+  apiTarget?: SqlApiTarget;
+  /** db user add: role for the new API user (--role, default staff). */
+  role?: string;
+  /** Supabase: migration output directory (--out, default supabase/migrations). */
+  out?: string;
+  /** Supabase: project URL (--url, else source/kelik.json). */
+  supabaseUrl?: string;
+  /** Supabase: anon key (--anon-key, else source/kelik.json). */
+  anonKey?: string;
+  /** ACTION declarations from the page (spec 3.7). */
+  actions: ActionNode[];
+  /** Full-stack declarations from the page (spec 3.8). */
+  functions: FunctionSchema[];
+  triggers: TriggerSchema[];
+  schedules: ScheduleSchema[];
+  apis: ApiSchema[];
+  /** Supabase connection recorded in kelik.json, if any. */
+  projectSupabase: { url: string; anonKey: string } | null;
+  /** Generated-API connection recorded in kelik.json, if any. */
+  projectSql: { apiUrl: string } | null;
+  /** sealkey: print the private key for owner backup. */
+  exportSeal?: boolean;
+  /** sealkey: base64 private key to store. */
+  importSeal?: string;
+  /** sealkey: generate a fresh keypair and publish it. */
+  regenSeal?: boolean;
+  /** sealkey: proceed despite sealed-pending values / key mismatch. */
+  force?: boolean;
+  /** compact: remove tombstones older than this many days. */
+  days?: number;
 }
 
-/** Masked TTY prompt for the GitHub token (never echoed, never stored). */
-async function promptToken(): Promise<string | null> {
+/** Masked TTY prompt for a secret (never echoed, never stored). */
+async function promptSecret(label: string): Promise<string | null> {
   if (!process.stdin.isTTY || !process.stderr.isTTY) return null;
   const { createInterface } = await import("node:readline");
   const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
@@ -1132,7 +1435,7 @@ async function promptToken(): Promise<string | null> {
   };
   try {
     const answer = await new Promise<string>((resolve) => {
-      rl.question("GitHub token (fine-grained, Contents + Pull requests read/write): ", (value) => {
+      rl.question(label, (value) => {
         resolve(value);
       });
       muted = true;
@@ -1142,6 +1445,11 @@ async function promptToken(): Promise<string | null> {
   } finally {
     rl.close();
   }
+}
+
+/** Masked TTY prompt for the GitHub token (never echoed, never stored). */
+async function promptToken(): Promise<string | null> {
+  return promptSecret("GitHub token (fine-grained, Contents + Pull requests read/write): ");
 }
 
 async function dbClient(apiBase?: string): Promise<GitHubClient | null> {
@@ -1160,16 +1468,76 @@ function loadDbContext(args: string[]): { ctx: DbContext; rest: string[] } | { e
   let file: string | undefined;
   let json = false;
   let apiBase: string | undefined;
+  let exportSeal = false;
+  let importSeal: string | undefined;
+  let regenSeal = false;
+  let force = false;
+  let days: number | undefined;
+  let backend: "github" | "supabase" | "mysql" | "postgres" | undefined;
+  let apiUrl: string | undefined;
+  let apiTarget: SqlApiTarget | undefined;
+  let role: string | undefined;
+  let out: string | undefined;
+  let supabaseUrl: string | undefined;
+  let anonKey: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--json") json = true;
-    else if (arg === "--file") {
+    else if (arg === "--export") exportSeal = true;
+    else if (arg === "--regen") regenSeal = true;
+    else if (arg === "--force") force = true;
+    else if (arg === "--days" || arg.startsWith("--days=")) {
+      const raw = arg === "--days" ? args[i + 1] : arg.slice("--days=".length);
+      if (raw === undefined || !/^\d+$/.test(raw)) return { error: usageError("--days needs a whole number of days") };
+      days = Number(raw);
+      if (arg === "--days") i += 1;
+    }
+    else if (arg === "--import") {
+      importSeal = args[i + 1];
+      if (importSeal === undefined) return { error: usageError("--import needs a base64 seal private key") };
+      i += 1;
+    } else if (arg.startsWith("--import=")) {
+      importSeal = arg.slice("--import=".length);
+      if (!importSeal) return { error: usageError("--import needs a base64 seal private key") };
+    } else if (arg === "--file") {
       file = args[i + 1];
       if (file === undefined) return { error: usageError("--file needs a path") };
       i += 1;
     } else if (arg === "--api-base") {
       apiBase = args[i + 1];
       if (apiBase === undefined) return { error: usageError("--api-base needs a URL") };
+      i += 1;
+    } else if (arg === "--backend" || arg.startsWith("--backend=")) {
+      const raw = arg === "--backend" ? args[i + 1] : arg.slice("--backend=".length);
+      if (raw !== "github" && raw !== "supabase" && raw !== "mysql" && raw !== "postgres") {
+        return { error: usageError("--backend must be github, supabase, mysql or postgres") };
+      }
+      backend = raw;
+      if (arg === "--backend") i += 1;
+    } else if (arg === "--api-url" || arg.startsWith("--api-url=")) {
+      apiUrl = arg === "--api-url" ? args[i + 1] : arg.slice("--api-url=".length);
+      if (apiUrl === undefined || apiUrl === "") return { error: usageError("--api-url needs the generated API base URL") };
+      if (arg === "--api-url") i += 1;
+    } else if (arg === "--target" || arg.startsWith("--target=")) {
+      const raw = arg === "--target" ? args[i + 1] : arg.slice("--target=".length);
+      if (raw !== "worker" && raw !== "vercel") return { error: usageError("--target must be worker or vercel") };
+      apiTarget = raw;
+      if (arg === "--target") i += 1;
+    } else if (arg === "--role" || arg.startsWith("--role=")) {
+      role = arg === "--role" ? args[i + 1] : arg.slice("--role=".length);
+      if (role === undefined || role === "") return { error: usageError("--role needs a role name") };
+      if (arg === "--role") i += 1;
+    } else if (arg === "--out") {
+      out = args[i + 1];
+      if (out === undefined) return { error: usageError("--out needs a directory") };
+      i += 1;
+    } else if (arg === "--url") {
+      supabaseUrl = args[i + 1];
+      if (supabaseUrl === undefined) return { error: usageError("--url needs a Supabase project URL") };
+      i += 1;
+    } else if (arg === "--anon-key") {
+      anonKey = args[i + 1];
+      if (anonKey === undefined) return { error: usageError("--anon-key needs the Supabase anon (public) key") };
       i += 1;
     } else if (arg.startsWith("-")) {
       return { error: usageError(`unknown flag: ${arg}`) };
@@ -1198,7 +1566,36 @@ function loadDbContext(args: string[]): { ctx: DbContext; rest: string[] } | { e
     );
     return { error: 1 };
   }
-  return { ctx: { dir, file: entry, tables, projectData: project.data, json, apiBase }, rest };
+  return {
+    ctx: {
+      dir,
+      file: entry,
+      tables,
+      projectData: project.data,
+      json,
+      apiBase,
+      backend,
+      apiUrl,
+      apiTarget,
+      role,
+      out,
+      supabaseUrl,
+      anonKey,
+      actions: ast.page.actions,
+      functions: extractFunctions(ast.page),
+      triggers: extractTriggers(ast.page),
+      schedules: extractSchedules(ast.page),
+      apis: extractApis(ast.page),
+      projectSupabase: project.supabase,
+      projectSql: project.sql,
+      exportSeal,
+      importSeal,
+      regenSeal,
+      force,
+      days,
+    },
+    rest,
+  };
 }
 
 /** The one repository all tables target (declared GITHUB or kelik.json). */
@@ -1228,7 +1625,528 @@ function dbTablesJson(ctx: DbContext, visibility: "public" | "private"): Project
   return tables;
 }
 
+/**
+ * Ensure the repository's schema.json publishes a seal key and the
+ * matching private key is in the local secrets store. Cases:
+ *   - schema has a sealKey + matching local pair → reuse both.
+ *   - schema has a sealKey, no local pair → keep the published
+ *     key, warn (unseal needs `kelik db sealkey --import`).
+ *   - schema has a sealKey, local pair differs → keep the
+ *     published key, warn (never silently overwrite it).
+ *   - no sealKey → reuse the local pair or generate one, store
+ *     it locally (0600, gitignored) and publish the public key.
+ * Returns the published public key and human-readable notes.
+ */
+async function ensureSchemaSealKey(
+  ctx: DbContext,
+  client: GitHubClient,
+  owner: string,
+  name: string,
+  repoFull: string,
+): Promise<{ sealKey: string | null; localPair: SealKeyPair | null; notes: string[] }> {
+  const notes: string[] = [];
+  const schema = await client.getFile(owner, name, "schema.json");
+  const published = schema === null ? null : schemaSealKey(schema.text);
+  const local = getSealKeyPair(ctx.dir, repoFull);
+  if (published !== null) {
+    if (local !== null && local.publicKey === published) {
+      return { sealKey: published, localPair: local, notes };
+    }
+    if (local === null) {
+      notes.push(
+        "schema.json already publishes a seal key, but no matching private key is stored locally — sealed submissions cannot be opened until you run kelik db sealkey --import <backup> (or --regen, which orphans pending sealed values).",
+      );
+    } else {
+      notes.push(
+        "the locally stored seal key does not match the seal key published in schema.json — the published key was kept. Import the matching private key, or run kelik db sealkey --regen to rotate deliberately.",
+      );
+    }
+    return { sealKey: published, localPair: null, notes };
+  }
+  const pair = local ?? (await generateSealKeypair());
+  if (local === null) storeSealKeyPair(ctx.dir, repoFull, pair);
+  if (schema === null) {
+    await client.putFile(owner, name, "schema.json", schemaFileJson(ctx.tables, pair.publicKey), "Kelik Data schema");
+  } else {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(schema.text) as Record<string, unknown>;
+    } catch {
+      throw new Error("schema.json in the repository is not valid JSON; fix it before adding a seal key.");
+    }
+    parsed.sealKey = pair.publicKey;
+    await client.putFile(
+      owner,
+      name,
+      "schema.json",
+      `${JSON.stringify(parsed, null, 2)}\n`,
+      "Kelik Data: publish seal key",
+      { sha: schema.sha },
+    );
+  }
+  notes.push(
+    "seal key published in schema.json; the private key is stored only in .kelik-secrets.json (gitignored) — back it up with kelik db sealkey --export.",
+  );
+  return { sealKey: pair.publicKey, localPair: pair, notes };
+}
+
+/** Sealed-pending + plaintext-PRIVATE counts across all tables. */
+async function dbSealCounts(
+  ctx: DbContext,
+  client: GitHubClient,
+  owner: string,
+  name: string,
+): Promise<{ sealedPending: number; unsealedPrivate: number }> {
+  let sealedPending = 0;
+  let unsealedPrivate = 0;
+  for (const table of ctx.tables) {
+    const file = await client.getFile(owner, name, `data/${table.name}.json`);
+    const records = file === null ? [] : parseTableFile(file.text, table.name).records;
+    sealedPending += countSealedPending(table, records);
+    unsealedPrivate += countUnsealed(table, records);
+  }
+  return { sealedPending, unsealedPrivate };
+}
+
+/**
+ * Supabase backend (spec 3.7): `kelik db create --backend
+ * supabase` generates the Postgres migration (tables, RLS,
+ * realtime, RPCs), the Stripe webhook Edge Function snippet and
+ * a setup guide, and records the connection in kelik.json. The
+ * Supabase project itself is created by the owner (free tier) —
+ * Kelik never holds a service-role key.
+ */
+function supabaseTablesOf(ctx: DbContext): DataTableSchema[] {
+  return ctx.tables.filter((t) => t.backend === "supabase");
+}
+
+function isSupabaseDb(ctx: DbContext): boolean {
+  return ctx.backend === "supabase" || (ctx.backend === undefined && supabaseTablesOf(ctx).length > 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* MySQL/PostgreSQL backends (spec 3.8): generated schema + API.     */
+/* ------------------------------------------------------------------ */
+
+function sqlTablesOf(ctx: DbContext): DataTableSchema[] {
+  return ctx.tables.filter((t) => t.backend === "mysql" || t.backend === "postgres");
+}
+
+function sqlDialectOf(ctx: DbContext): SqlDialect | null {
+  if (ctx.backend === "mysql" || ctx.backend === "postgres") return ctx.backend;
+  const table = sqlTablesOf(ctx)[0];
+  return table?.backend === "mysql" || table?.backend === "postgres" ? table.backend : null;
+}
+
+function isSqlDb(ctx: DbContext): boolean {
+  if (ctx.backend === "mysql" || ctx.backend === "postgres") return true;
+  return ctx.backend === undefined && sqlTablesOf(ctx).length > 0 && supabaseTablesOf(ctx).length === 0;
+}
+
+function sqlApiUrlOf(ctx: DbContext, tables: DataTableSchema[]): string {
+  return (ctx.apiUrl ?? tables.find((t) => t.sql?.apiUrl)?.sql?.apiUrl ?? ctx.projectSql?.apiUrl ?? "").replace(/\/+$/, "");
+}
+
+function validApiUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:") return true;
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function commandDbCreateSql(ctx: DbContext, migrate = false): number {
+  const dialect = sqlDialectOf(ctx);
+  if (dialect === null) {
+    process.stderr.write("Error: no MySQL/PostgreSQL backend selected. Pass --backend mysql or --backend postgres.\n");
+    return 1;
+  }
+  const tables = ctx.tables.filter((t) => t.backend === dialect);
+  if (tables.length === 0) {
+    process.stderr.write(
+      `Error: no ${dialect.toUpperCase()} tables declared. Write DATA "orders" ${dialect.toUpperCase()} "https://api.example.com" first.\n`,
+    );
+    return 1;
+  }
+  const apiUrl = sqlApiUrlOf(ctx, tables);
+  if (apiUrl !== "" && !validApiUrl(apiUrl)) {
+    process.stderr.write(
+      `Error: --api-url must be an https URL (loopback http is allowed for development): ${apiUrl}\n`,
+    );
+    return 1;
+  }
+  const target: SqlApiTarget = ctx.apiTarget ?? "vercel";
+  const outRoot = path.join(ctx.dir, ctx.out ?? "kelik-sql");
+  mkdirSync(outRoot, { recursive: true });
+  const schemaPath = path.join(outRoot, "schema.sql");
+  writeFileSync(schemaPath, generateSqlSchema(tables, dialect), "utf8");
+  const written: string[] = [];
+  for (const [rel, content] of Object.entries(generateSqlApiFiles(tables, dialect, target))) {
+    const dest = path.join(outRoot, rel);
+    mkdirSync(path.dirname(dest), { recursive: true });
+    writeFileSync(dest, content, "utf8");
+    written.push(rel);
+  }
+  const deploySteps =
+    target === "vercel"
+      ? [
+          "3. Deploy the API (Vercel):",
+          "   - `cd kelik-sql && npm install`",
+          "   - Set environment variables: `DATABASE_URL` (your database connection string) and `KELIK_API_SECRET` (32+ random characters).",
+          "   - `vercel deploy --prod` (or import the folder in the Vercel dashboard).",
+          "   - Your API base URL is `https://<your-project>.vercel.app/api/kelik`.",
+        ]
+      : [
+          "3. Deploy the API (Cloudflare Worker):",
+          "   - `wrangler hyperdrive create kelik-db --connection-string=\"<your connection string>\"`, then paste the returned id into `wrangler.toml`.",
+          "   - `wrangler secret put KELIK_API_SECRET` (32+ random characters).",
+          "   - `cd kelik-sql && npm install && wrangler deploy`.",
+          "   - Your API base URL is `https://<your-worker>.workers.dev`.",
+        ];
+  const guidePath = path.join(outRoot, "SETUP.md");
+  writeFileSync(
+    guidePath,
+    [
+      `# Kelik Data on ${dialect === "mysql" ? "MySQL" : "PostgreSQL"} — setup`,
+      "",
+      "The browser never talks to your database directly. It calls the generated",
+      "API over HTTPS; the API is the only client that holds database credentials.",
+      "",
+      "1. Run `schema.sql` once against your database (it uses CREATE TABLE IF NOT",
+      "   EXISTS, so re-running is safe; new tables and indexes apply, column",
+      "   changes to existing tables need a reviewed ALTER TABLE).",
+      "2. Create your owner user:",
+      "   - `KELIK_USER_PASSWORD='<choose a strong password>' kelik db user add owner@example.com --role owner`",
+      "   - Run the generated `users.sql` against your database.",
+      ...deploySteps,
+      "4. Record the API URL and recompile:",
+      apiUrl !== ""
+        ? `   - Done: kelik.json now records sql.apiUrl = ${apiUrl}. Run \`kelik compile\` / \`kelik build\`.`
+        : "   - `kelik db create --backend " + dialect + " --api-url <your API base URL>` (records it in kelik.json), then `kelik compile`.",
+      "5. Check the API: `kelik db status --backend " + dialect + "` (hits `<api>/health`).",
+      "",
+      "Security: DATABASE_URL and KELIK_API_SECRET live only in the API's",
+      "environment — never in Kelik source, kelik.json or the page. The API",
+      "binds every value as a SQL parameter, enforces the PERMIT matrix,",
+      "strips PRIVATE fields from public reads, and forces queue submissions",
+      "to status=pending. ENCRYPTED fields stay ciphertext end to end.",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  if (apiUrl !== "") writeProjectSql(ctx.dir, { apiUrl });
+  if (ctx.json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: true,
+          backend: dialect,
+          target,
+          apiUrl: apiUrl === "" ? null : apiUrl,
+          schema: path.relative(ctx.dir, schemaPath),
+          files: written,
+          guide: path.relative(ctx.dir, guidePath),
+          tables: tables.map((t) => t.name),
+          migrated: migrate,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return 0;
+  }
+  process.stdout.write(
+    `${migrate ? "SQL schema + API regenerated" : "SQL schema + API generated"} for ${dialect}:\n` +
+      `  Schema: ${path.relative(ctx.dir, schemaPath)}\n` +
+      written.map((f) => `  API: ${path.relative(ctx.dir, path.join(outRoot, f))}\n`).join("") +
+      `  Setup guide: ${path.relative(ctx.dir, guidePath)}\n` +
+      (apiUrl !== ""
+        ? `API URL recorded in kelik.json (public configuration only).\n\nNext: run schema.sql, create your owner user, deploy the API — full steps in the setup guide.\n`
+        : `Next: run schema.sql, create your owner user, deploy the API, then re-run with --api-url <your API base URL>. Full steps in the setup guide.\n`),
+  );
+  return 0;
+}
+
+async function commandDbStatusSql(ctx: DbContext): Promise<number> {
+  const dialect = sqlDialectOf(ctx) ?? "postgres";
+  const tables = ctx.tables.filter((t) => t.backend === dialect);
+  const apiUrl = sqlApiUrlOf(ctx, tables.length > 0 ? tables : sqlTablesOf(ctx));
+  if (apiUrl === "") {
+    process.stderr.write(`Error: no generated-API URL known. Run kelik db create --backend ${dialect} --api-url <url> first.\n`);
+    return 1;
+  }
+  try {
+    const res = await fetch(`${apiUrl}/health`);
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; backend?: string; tables?: string[] } | null;
+    if (!res.ok || body?.ok !== true) {
+      process.stderr.write(`Error: API health check failed (HTTP ${res.status}) at ${apiUrl}/health. Is the API deployed and the database reachable?\n`);
+      return 1;
+    }
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, backend: body.backend ?? dialect, apiUrl, tables: body.tables ?? [] }, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(
+      `Generated API: ${apiUrl}\n  Backend: ${body.backend ?? dialect}\n  Tables: ${(body.tables ?? []).join(", ") || "(none reported)"}\n  Health: OK (database reachable)\n`,
+    );
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Error: could not reach ${apiUrl}/health — ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+async function commandDbUserAdd(ctx: DbContext, emailRaw: string): Promise<number> {
+  const dialect = sqlDialectOf(ctx);
+  if (dialect === null) {
+    process.stderr.write("Error: db user add needs a MySQL/PostgreSQL backend (--backend mysql|postgres).\n");
+    return 1;
+  }
+  const email = emailRaw.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    process.stderr.write(`Error: "${emailRaw}" is not an email address.\n`);
+    return 1;
+  }
+  const role = (ctx.role ?? "staff").trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(role)) {
+    process.stderr.write(`Error: role "${role}" must be a short lowercase word (owner, staff, kitchen, …).\n`);
+    return 1;
+  }
+  const password = process.env.KELIK_USER_PASSWORD ?? (await promptSecret(`Password for ${email}: `));
+  if (!password) {
+    process.stderr.write("Error: set KELIK_USER_PASSWORD or run in a terminal to be prompted. The password is hashed locally and never stored.\n");
+    return 1;
+  }
+  if (password.length < 8) {
+    process.stderr.write("Error: password must be at least 8 characters.\n");
+    return 1;
+  }
+  const salt = randomBytes(16);
+  const hash = pbkdf2Sync(password, salt, 600000, 32, "sha256");
+  const stored = `pbkdf2$600000$${salt.toString("base64")}$${hash.toString("base64")}`;
+  const q = dialect === "mysql" ? "`" : '"';
+  const esc = (value: string): string => value.replace(/'/g, "''");
+  const insert =
+    `INSERT INTO ${q}kelik_users${q} (${q}id${q}, ${q}email${q}, ${q}password_hash${q}, ${q}role${q}) ` +
+    `VALUES ('${esc(randomUUID())}', '${esc(email)}', '${esc(stored)}', '${esc(role)}');`;
+  const outRoot = path.join(ctx.dir, ctx.out ?? "kelik-sql");
+  mkdirSync(outRoot, { recursive: true });
+  const usersPath = path.join(outRoot, "users.sql");
+  const header = "-- Kelik Data (spec 3.8): API users. Run against your database once per user.\n-- Passwords are salted PBKDF2 hashes; the plaintext never leaves your machine.\n";
+  const existing = existsSync(usersPath) ? readFileSync(usersPath, "utf8") : header;
+  writeFileSync(usersPath, `${existing.replace(/\n*$/, "\n")}${insert}\n`, "utf8");
+  if (ctx.json) {
+    process.stdout.write(`${JSON.stringify({ ok: true, backend: dialect, email, role, file: path.relative(ctx.dir, usersPath) }, null, 2)}\n`);
+    return 0;
+  }
+  process.stdout.write(
+    `User insert written: ${path.relative(ctx.dir, usersPath)} (${email}, role ${role}).\nNext: run that SQL against your database, then sign in on the page.\n`,
+  );
+  return 0;
+}
+
+function commandDbCreateSupabase(ctx: DbContext): number {
+  const tables = supabaseTablesOf(ctx);
+  if (tables.length === 0) {
+    process.stderr.write(
+      'Error: no SUPABASE tables declared. Write DATA "orders" SUPABASE "https://your-ref.supabase.co" first (or drop --backend supabase for the GitHub backend).\n',
+    );
+    return 1;
+  }
+  const url =
+    ctx.supabaseUrl ??
+    tables.find((t) => t.supabase?.url)?.supabase?.url ??
+    ctx.projectSupabase?.url ??
+    "";
+  const anonKey =
+    ctx.anonKey ??
+    tables.find((t) => t.supabase?.anonKey)?.supabase?.anonKey ??
+    ctx.projectSupabase?.anonKey ??
+    "";
+  if (url === "" || anonKey === "") {
+    process.stderr.write(
+      "Error: Supabase connection incomplete. Pass --url https://your-ref.supabase.co --anon-key <anon key>, declare SUPABASE/ANONKEY in the DATA block, or add a \"supabase\" entry to kelik.json. Find both in Supabase → Settings → API (anon/public key — never the service_role secret).\n",
+    );
+    return 1;
+  }
+  if (/\bsb_secret_/.test(anonKey)) {
+    process.stderr.write(
+      "Error: that is a Supabase secret key. Kelik only ever uses the anon (public) key — row-level security is the boundary. Rotate the secret key in the Supabase dashboard: it must be treated as exposed.\n",
+    );
+    return 1;
+  }
+  const resolvedTables = tables.map((t) => ({
+    ...t,
+    supabase: { url: url.replace(/\/+$/, ""), anonKey },
+  }));
+  const migration = generateMigration(resolvedTables, ctx.actions, {
+    functions: ctx.functions,
+    triggers: ctx.triggers,
+    schedules: ctx.schedules,
+    apis: ctx.apis,
+  });
+  const outDir = path.join(ctx.dir, ctx.out ?? path.join("supabase", "migrations"));
+  mkdirSync(outDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  const migrationPath = path.join(outDir, `${stamp}_kelik_data.sql`);
+  writeFileSync(migrationPath, migration, "utf8");
+
+  // Spec 3.8: FUNCTION scaffolds (supabase/functions/kelik-<name>/)
+  // and the API.md document for API declarations.
+  const functionPaths: string[] = [];
+  for (const fn of ctx.functions) {
+    const dir = path.join(ctx.dir, "supabase", "functions", `kelik-${fn.name}`);
+    mkdirSync(dir, { recursive: true });
+    const fnFile = path.join(dir, "index.ts");
+    writeFileSync(
+      fnFile,
+      edgeFunctionScaffold(fn, resolvedTables.find((t) => t.name === fn.table)),
+      "utf8",
+    );
+    functionPaths.push(path.relative(ctx.dir, fnFile));
+  }
+  let apiDocPath: string | null = null;
+  if (ctx.apis.length > 0) {
+    apiDocPath = path.join(ctx.dir, "supabase", "API.md");
+    writeFileSync(apiDocPath, apiDoc(resolvedTables, ctx.apis, url), "utf8");
+  }
+
+  const queueTable = resolvedTables.find((t) => t.submit === "queue") ?? resolvedTables[0];
+  const fnDir = path.join(ctx.dir, "supabase", "functions", "kelik-stripe-webhook");
+  mkdirSync(fnDir, { recursive: true });
+  const fnPath = path.join(fnDir, "index.ts");
+  writeFileSync(fnPath, stripeWebhookSnippet(queueTable?.name ?? "orders"), "utf8");
+
+  const guidePath = path.join(ctx.dir, "supabase", "KELIK-SETUP.md");
+  writeFileSync(
+    guidePath,
+    [
+      "# Kelik Data on Supabase — 3-minute setup",
+      "",
+      `Project: ${url}`,
+      "",
+      "1. Open your Supabase project → SQL Editor, paste the migration below (or run `supabase db push` with the Supabase CLI), and click Run:",
+      `   - ${path.relative(ctx.dir, migrationPath)}`,
+      "2. Authentication → Providers: enable Email. Create your owner user (Authentication → Users → Add user), then in Table Editor → profiles set that user's role to `owner`. Add staff/kitchen users the same way.",
+      "3. (Payments) Stripe dashboard → Payment Links: create a link per price; put the URLs in your PAYMENT block. For server-verified payment confirmation deploy the webhook:",
+      "   - `supabase functions deploy kelik-stripe-webhook --no-verify-jwt`",
+      "   - `supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...`",
+      "   - Stripe → Developers → Webhooks: add the function URL, subscribe to `checkout.session.completed`.",
+      ...(ctx.functions.length > 0
+        ? [
+            "4. (Functions) Your FUNCTION declarations generated Edge Function scaffolds — complete the TODO handler in each, then deploy:",
+            ...ctx.functions.map((fn) => `   - ${path.join("supabase", "functions", `kelik-${fn.name}`, "index.ts")} → \`supabase functions deploy kelik-${fn.name}\``),
+            ...(ctx.triggers.length > 0
+              ? ["   Triggers: the migration's trigger SQL calls these functions when rows change. Enable the pg_net extension (Database → Extensions), then paste the service-role key over `<SERVICE_ROLE_KEY>` in the trigger SQL before running it — the key goes into your SQL editor only, never into Kelik source."]
+              : []),
+            ...(ctx.schedules.length > 0
+              ? ["   Schedules: the migration registers pg_cron jobs that call the functions on their cron expressions. Enable the pg_cron + pg_net extensions, and paste the service-role key over `<SERVICE_ROLE_KEY>` in the schedule SQL the same way."]
+              : []),
+          ]
+        : []),
+      ...(apiDocPath !== null
+        ? [`${ctx.functions.length > 0 ? "5" : "4"}. (API) Your API declarations are documented in ${path.relative(ctx.dir, apiDocPath)} — endpoints, curl examples and rate-limit guidance.`]
+        : []),
+      `${ctx.functions.length > 0 || apiDocPath !== null ? "6" : "4"}. Compile and deploy your Kelik page. Sign in on the page with the owner email/password.`,
+      "",
+      "Costs: the Supabase free tier covers a small business (500 MB database, realtime, auth). Free projects pause after 7 days without activity — a trading business will not pause; `kelik db status --backend supabase` pings the project. Growth path is Supabase Pro ($25/mo) on the owner's own account. Stripe charges per successful payment only.",
+      "",
+      "Security: the anon key in kelik.json/your page is public by design — the generated row-level-security policies decide what it may do. Never put the service_role secret key in Kelik source, kelik.json or the page (the compiler rejects it, KL3030).",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  writeProjectSupabase(ctx.dir, { url, anonKey });
+
+  if (ctx.json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: true,
+          backend: "supabase",
+          url,
+          migration: path.relative(ctx.dir, migrationPath),
+          webhook: path.relative(ctx.dir, fnPath),
+          guide: path.relative(ctx.dir, guidePath),
+          tables: resolvedTables.map((t) => t.name),
+          actions: ctx.actions.map((a) => a.name),
+          functions: functionPaths,
+          triggers: ctx.triggers.map((t) => `${t.event} ${t.table} ${t.call}`),
+          schedules: ctx.schedules.map((s) => s.name),
+          apis: ctx.apis.map((a) => `${a.table}:${a.access}`),
+          ...(apiDocPath !== null ? { apiDoc: path.relative(ctx.dir, apiDocPath) } : {}),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return 0;
+  }
+  process.stdout.write(
+    `Supabase migration written: ${path.relative(ctx.dir, migrationPath)}\n` +
+      `Stripe webhook snippet: ${path.relative(ctx.dir, fnPath)}\n` +
+      (functionPaths.length > 0 ? `Edge Function scaffolds: ${functionPaths.join(", ")}\n` : "") +
+      (apiDocPath !== null ? `API documentation: ${path.relative(ctx.dir, apiDocPath)}\n` : "") +
+      `Setup guide: ${path.relative(ctx.dir, guidePath)}\n` +
+      `Connection recorded in kelik.json (anon key only — safe to commit).\n\n` +
+      `Next: Supabase → SQL Editor → paste the migration → Run. Then create your owner user and set its profiles.role to "owner". Full steps in the setup guide.\n`,
+  );
+  return 0;
+}
+
+async function commandDbStatusSupabase(ctx: DbContext): Promise<number> {
+  const tables = supabaseTablesOf(ctx);
+  const url =
+    ctx.supabaseUrl ?? tables.find((t) => t.supabase?.url)?.supabase?.url ?? ctx.projectSupabase?.url ?? "";
+  const anonKey =
+    ctx.anonKey ?? tables.find((t) => t.supabase?.anonKey)?.supabase?.anonKey ?? ctx.projectSupabase?.anonKey ?? "";
+  if (url === "" || anonKey === "") {
+    process.stderr.write("Error: no Supabase connection known. Run kelik db create --backend supabase first.\n");
+    return 1;
+  }
+  const base = url.replace(/\/+$/, "");
+  const counts: { name: string; records: number | null; error?: string }[] = [];
+  for (const table of tables) {
+    try {
+      const res = await fetch(`${base}/rest/v1/${table.name.replace(/-/g, "_")}?select=id`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, Prefer: "count=exact", Range: "0-0" },
+      });
+      if (!res.ok) {
+        counts.push({ name: table.name, records: null, error: `HTTP ${res.status} (migration applied?)` });
+        continue;
+      }
+      const range = res.headers.get("content-range") ?? "";
+      const total = range.includes("/") ? Number(range.split("/")[1]) : null;
+      counts.push({ name: table.name, records: Number.isFinite(total) ? total : null });
+    } catch (err) {
+      counts.push({ name: table.name, records: null, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  if (ctx.json) {
+    process.stdout.write(`${JSON.stringify({ ok: true, backend: "supabase", url: base, tables: counts }, null, 2)}\n`);
+    return 0;
+  }
+  process.stdout.write(`Supabase project: ${base}\n`);
+  for (const c of counts) {
+    process.stdout.write(
+      c.records === null
+        ? `  ${c.name}: unreachable${c.error ? ` — ${c.error}` : ""}\n`
+        : `  ${c.name}: ${c.records} record(s) visible to the anon key\n`,
+    );
+  }
+  process.stdout.write("Note: counts use the anon key, so RLS-private tables report 0 until staff sign in on the page.\n");
+  return 0;
+}
+
 async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Promise<number> {
+  if (isSqlDb(ctx)) return commandDbCreateSql(ctx);
+  if (isSupabaseDb(ctx)) return commandDbCreateSupabase(ctx);
   const client = await dbClient(ctx.apiBase);
   if (client === null) return 1;
   try {
@@ -1273,10 +2191,10 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
       }
     }
 
-    const schema = await client.getFile(owner, name, "schema.json");
-    if (schema === null) {
-      await client.putFile(owner, name, "schema.json", schemaFileJson(ctx.tables), "Kelik Data schema");
-    }
+    // Publish the owner seal key (generating + storing the
+    // keypair locally on first run) so PR submissions can seal
+    // PRIVATE fields from the very first submission.
+    const seal = await ensureSchemaSealKey(ctx, client, owner, name, repoFull);
     const createdFiles: string[] = [];
     for (const table of ctx.tables) {
       const existing = await client.getFile(owner, name, `data/${table.name}.json`);
@@ -1303,6 +2221,9 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
       tables: ctx.tables.map((t) => t.name),
       createdFiles,
       branchProtection: protection,
+      sealKey: seal.sealKey,
+      sealPrivateKeyStored: seal.localPair !== null ? ".kelik-secrets.json (gitignored, never committed)" : null,
+      sealNotes: seal.notes,
       kelikJson: "connection written to kelik.json (no secrets)",
       sourceNote:
         declared.length === 1
@@ -1317,6 +2238,10 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
       );
       process.stdout.write(`Tables: ${result.tables.join(", ")}\n`);
       process.stdout.write(`Branch protection: ${protection.detail}\n`);
+      if (seal.sealKey !== null) {
+        process.stdout.write(`Seal key: ${seal.sealKey} (published in schema.json)\n`);
+      }
+      for (const note of seal.notes) process.stdout.write(`Note: ${note}\n`);
       process.stdout.write("Connection written to kelik.json (repository + table settings only, no secrets).\n");
       if (result.sourceNote) process.stdout.write(`Next: ${result.sourceNote}.\n`);
     }
@@ -1334,6 +2259,8 @@ interface RepoSchemaTable {
 }
 
 async function commandDbMigrate(ctx: DbContext): Promise<number> {
+  if (isSqlDb(ctx)) return commandDbCreateSql(ctx, true);
+  if (isSupabaseDb(ctx)) return commandDbCreateSupabase(ctx);
   const repoFull = dbRepoFor(ctx);
   if (repoFull === null) return 1;
   const client = await dbClient(ctx.apiBase);
@@ -1399,10 +2326,26 @@ async function commandDbMigrate(ctx: DbContext): Promise<number> {
       }
     }
 
+    // The published seal key survives migrations; a schema that
+    // gains PRIVATE fields without one gets a fresh keypair
+    // (private half stored locally, never committed).
+    let sealKey = existing === null ? null : schemaSealKey(existing.text);
+    if (sealKey === null && ctx.tables.some((t) => t.fields.some((f) => f.private))) {
+      const pair = getSealKeyPair(ctx.dir, repoFull) ?? (await generateSealKeypair());
+      storeSealKeyPair(ctx.dir, repoFull, pair);
+      sealKey = pair.publicKey;
+      changes.push("seal key created and published (private key in .kelik-secrets.json — back it up with kelik db sealkey --export)");
+    }
+
     const sortedNames = Object.keys(newTables).sort();
     const ordered: Record<string, unknown> = {};
     for (const tableName of sortedNames) ordered[tableName] = newTables[tableName];
-    const newSchemaJson = `${JSON.stringify({ kelikData: 1, tables: ordered }, null, 2)}\n`;
+    const schemaObj: Record<string, unknown> = { kelikData: 1, tables: ordered };
+    if (sealKey !== null) schemaObj.sealKey = sealKey;
+    // The password verifier survives migrations too.
+    const verifier = existing === null ? null : schemaVerifier(existing.text);
+    if (verifier !== null) schemaObj.verifier = verifier;
+    const newSchemaJson = `${JSON.stringify(schemaObj, null, 2)}\n`;
     const schemaChanged = existing === null || existing.text !== newSchemaJson;
 
     const createdFiles: string[] = [];
@@ -1437,6 +2380,7 @@ async function commandDbMigrate(ctx: DbContext): Promise<number> {
       changes,
       createdFiles,
       schemaCommitted: schemaChanged,
+      sealKey,
       upToDate: !schemaChanged && createdFiles.length === 0,
     };
     if (ctx.json) {
@@ -1457,6 +2401,8 @@ async function commandDbMigrate(ctx: DbContext): Promise<number> {
 }
 
 async function commandDbStatus(ctx: DbContext): Promise<number> {
+  if (isSqlDb(ctx)) return commandDbStatusSql(ctx);
+  if (isSupabaseDb(ctx)) return commandDbStatusSupabase(ctx);
   const repoFull = dbRepoFor(ctx);
   if (repoFull === null) return 1;
   // Status works without a token on public repositories.
@@ -1478,7 +2424,18 @@ async function commandDbStatus(ctx: DbContext): Promise<number> {
     const tables = [];
     for (const table of ctx.tables) {
       const file = await client.getFile(owner, name, `data/${table.name}.json`);
-      const records = file === null ? [] : parseTableFile(file.text, table.name).records;
+      let records: ReturnType<typeof parseTableFile>["records"] = [];
+      let dropped = 0;
+      let parseError: string | null = null;
+      if (file !== null) {
+        try {
+          const parsed = parseTableFileDetailed(file.text, table.name, table);
+          records = parsed.file.records;
+          dropped = parsed.dropped;
+        } catch (err) {
+          parseError = err instanceof Error ? err.message : String(err);
+        }
+      }
       const repoTable = repoTables[table.name];
       const inSync =
         repoTable !== undefined &&
@@ -1492,8 +2449,12 @@ async function commandDbStatus(ctx: DbContext): Promise<number> {
         }) === tableSchemaHash(table);
       tables.push({
         name: table.name,
-        records: records.length,
+        records: visibleRecords(records).length,
+        tombstones: records.filter((r) => r.deleted === true).length,
+        droppedInvalid: dropped,
+        parseError,
         unsealedPrivate: countUnsealed(table, records),
+        sealedPending: countSealedPending(table, records),
         schemaInSync: inSync,
         filePresent: file !== null,
       });
@@ -1504,11 +2465,18 @@ async function commandDbStatus(ctx: DbContext): Promise<number> {
     if (refreshed) {
       writeProjectData(ctx.dir, { repo: repoFull, tables: dbTablesJson(ctx, visibility) });
     }
+    const sealKey = schemaFile === null ? null : schemaSealKey(schemaFile.text);
+    const verifierPresent = schemaFile !== null && schemaVerifier(schemaFile.text) !== null;
+    const localPair = getSealKeyPair(ctx.dir, repoFull);
     const result = {
       repo: repoFull,
       url: `https://github.com/${repoFull}`,
       visibility,
       defaultBranch: repoInfo.defaultBranch,
+      sealKey,
+      sealKeyPresent: sealKey !== null,
+      sealPrivateKeyLocal: localPair !== null && localPair.publicKey === sealKey,
+      passwordVerifierPresent: verifierPresent,
       tables,
       kelikJsonRefreshed: refreshed,
     };
@@ -1516,9 +2484,19 @@ async function commandDbStatus(ctx: DbContext): Promise<number> {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     } else {
       process.stdout.write(`Repository ${repoFull} (${visibility}, default branch ${repoInfo.defaultBranch})\n`);
+      process.stdout.write(
+        sealKey !== null
+          ? `Seal key: published (…${sealKey.slice(-6)}); private key ${result.sealPrivateKeyLocal ? "stored locally in .kelik-secrets.json" : "NOT stored locally — sealed submissions cannot be opened (kelik db sealkey --import)"}\n`
+          : "Seal key: MISSING — PR submissions with PRIVATE fields will be refused (run kelik db create or kelik db sealkey --regen)\n",
+      );
+      process.stdout.write(
+        verifierPresent
+          ? "Password verifier: present (sign-in proves the password before writing)\n"
+          : "Password verifier: missing — created on the next owner sign-in or kelik db unseal\n",
+      );
       for (const table of tables) {
         process.stdout.write(
-          `  ${table.name}: ${table.records} record(s)${table.unsealedPrivate > 0 ? `, ${table.unsealedPrivate} with unsealed PRIVATE fields (owner sign-in seals them)` : ""}${table.schemaInSync ? ", schema in sync" : ", SCHEMA DRIFT — run kelik db migrate"}${table.filePresent ? "" : ", data file missing — run kelik db migrate"}\n`,
+          `  ${table.name}: ${table.records} record(s)${table.tombstones > 0 ? `, ${table.tombstones} deleted (tombstone${table.tombstones === 1 ? "" : "s"} — kelik db compact removes old ones)` : ""}${table.droppedInvalid > 0 ? `, ${table.droppedInvalid} invalid record(s) ignored` : ""}${table.parseError ? `, DATA FILE DAMAGED (${table.parseError})` : ""}${table.sealedPending > 0 ? `, ${table.sealedPending} sealed submission(s) awaiting unseal (owner sign-in with seal key, or kelik db unseal)` : ""}${table.unsealedPrivate > 0 ? `, ${table.unsealedPrivate} with plaintext PRIVATE fields (legacy — owner sign-in or kelik db unseal encrypts them)` : ""}${table.schemaInSync ? ", schema in sync" : ", SCHEMA DRIFT — run kelik db migrate"}${table.filePresent ? "" : ", data file missing — run kelik db migrate"}\n`,
         );
       }
       if (refreshed) process.stdout.write("kelik.json visibility refreshed.\n");
@@ -1536,10 +2514,524 @@ async function commandDbStatus(ctx: DbContext): Promise<number> {
   }
 }
 
+async function commandDbSealkey(ctx: DbContext): Promise<number> {
+  const repoFull = dbRepoFor(ctx);
+  if (repoFull === null) return 1;
+  const { owner, name } = splitRepo(repoFull);
+  const modes = [ctx.exportSeal, ctx.importSeal !== undefined, ctx.regenSeal].filter(Boolean).length;
+  if (modes > 1) return usageError("db sealkey takes one of --export, --import or --regen");
+  try {
+    if (ctx.exportSeal) {
+      const pair = getSealKeyPair(ctx.dir, repoFull);
+      if (pair === null) {
+        process.stderr.write(
+          `Error: no seal private key stored for ${repoFull} in .kelik-secrets.json. Run kelik db create (or kelik db sealkey --regen) first.\n`,
+        );
+        return 1;
+      }
+      if (ctx.json) {
+        process.stdout.write(
+          `${JSON.stringify({ repo: repoFull, publicKey: pair.publicKey, privateKey: pair.privateKey }, null, 2)}\n`,
+        );
+      } else {
+        process.stderr.write(
+          "WARNING: the seal private key below opens every sealed submission. Store it in a password manager — never commit it, never share it.\n",
+        );
+        process.stdout.write(`${pair.privateKey}\n`);
+      }
+      return 0;
+    }
+
+    if (ctx.importSeal !== undefined) {
+      const candidate = ctx.importSeal.trim();
+      if (!isValidSealKey(candidate)) {
+        process.stderr.write("Error: --import value must be base64 encoding 32 bytes (see kelik db sealkey --export).\n");
+        return 1;
+      }
+      const publicKey = await deriveSealPublicKey(candidate);
+      // Verify against the published key when the repository is
+      // reachable; a mismatch fails closed unless --force.
+      const client = await dbClient(ctx.apiBase);
+      if (client === null) return 1;
+      const schema = await client.getFile(owner, name, "schema.json");
+      const published = schema === null ? null : schemaSealKey(schema.text);
+      if (published !== null && published !== publicKey && !ctx.force) {
+        process.stderr.write(
+          `Error: this private key does not match the seal key published for ${repoFull}; it would not open sealed submissions. Nothing was stored. Use --force only if you are deliberately replacing a lost key (then run kelik db sealkey --regen to publish the new public key).\n`,
+        );
+        return 1;
+      }
+      storeSealKeyPair(ctx.dir, repoFull, { publicKey, privateKey: candidate });
+      const result = { repo: repoFull, publicKey, stored: ".kelik-secrets.json", matchesPublished: published === publicKey };
+      if (ctx.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stdout.write(`Seal private key stored in .kelik-secrets.json for ${repoFull}.\n`);
+        process.stdout.write(`Public key: ${publicKey}${published === publicKey ? " (matches schema.json)" : ""}\n`);
+        if (published !== null && published !== publicKey) {
+          process.stdout.write("Warning: stored with --force despite mismatch — publish this key with kelik db sealkey --regen before new submissions rely on it.\n");
+        }
+      }
+      return 0;
+    }
+
+    if (ctx.regenSeal) {
+      const client = await dbClient(ctx.apiBase);
+      if (client === null) return 1;
+      const counts = await dbSealCounts(ctx, client, owner, name);
+      if (counts.sealedPending > 0 && !ctx.force) {
+        process.stderr.write(
+          `Error: ${counts.sealedPending} sealed submission(s) are still sealed to the current key. Run kelik db unseal first, or pass --force to rotate anyway (those values become unrecoverable without a backup of the old key).\n`,
+        );
+        return 1;
+      }
+      const pair = await generateSealKeypair();
+      const schema = await client.getFile(owner, name, "schema.json");
+      if (schema === null) {
+        await client.putFile(owner, name, "schema.json", schemaFileJson(ctx.tables, pair.publicKey), "Kelik Data schema");
+      } else {
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(schema.text) as Record<string, unknown>;
+        } catch {
+          process.stderr.write("Error: schema.json in the repository is not valid JSON; fix it before rotating the seal key.\n");
+          return 1;
+        }
+        parsed.sealKey = pair.publicKey;
+        await client.putFile(owner, name, "schema.json", `${JSON.stringify(parsed, null, 2)}\n`, "Kelik Data: rotate seal key", {
+          sha: schema.sha,
+        });
+      }
+      storeSealKeyPair(ctx.dir, repoFull, pair);
+      const result = { repo: repoFull, publicKey: pair.publicKey, stored: ".kelik-secrets.json", sealedPendingBefore: counts.sealedPending };
+      if (ctx.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stdout.write(`New seal key published for ${repoFull}: ${pair.publicKey}\n`);
+        process.stdout.write("Private key stored in .kelik-secrets.json — back it up with kelik db sealkey --export.\n");
+        if (counts.sealedPending > 0) {
+          process.stdout.write(`Warning: ${counts.sealedPending} submission(s) sealed to the old key are now unrecoverable unless you kept its backup.\n`);
+        }
+      }
+      return 0;
+    }
+
+    // Default: report the published key + local state.
+    const local = getSealKeyPair(ctx.dir, repoFull);
+    let published: string | null = null;
+    const token = process.env.KELIK_GITHUB_TOKEN ?? (await promptToken());
+    if (token) {
+      const client = new GitHubClient({ token, apiBase: ctx.apiBase ?? process.env.KELIK_GITHUB_API });
+      const schema = await client.getFile(owner, name, "schema.json");
+      published = schema === null ? null : schemaSealKey(schema.text);
+    }
+    const result = {
+      repo: repoFull,
+      sealKey: published,
+      sealKeyPresent: published !== null,
+      localPublicKey: local?.publicKey ?? null,
+      privateKeyLocal: local !== null && (published === null || local.publicKey === published),
+    };
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(`Repository ${repoFull}\n`);
+      process.stdout.write(
+        published !== null
+          ? `Published seal key: ${published}\n`
+          : token
+            ? "Published seal key: none (run kelik db create or kelik db sealkey --regen)\n"
+            : "Published seal key: unknown (no token to read schema.json)\n",
+      );
+      process.stdout.write(
+        local !== null
+          ? `Local private key: stored in .kelik-secrets.json (public key ${local.publicKey})\n`
+          : "Local private key: NOT stored — sealed submissions cannot be opened (kelik db sealkey --import <backup>)\n",
+      );
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+async function commandDbUnseal(ctx: DbContext): Promise<number> {
+  const repoFull = dbRepoFor(ctx);
+  if (repoFull === null) return 1;
+  const client = await dbClient(ctx.apiBase);
+  if (client === null) return 1;
+  try {
+    const { owner, name } = splitRepo(repoFull);
+    const privateKey = process.env.KELIK_SEAL_KEY?.trim() || getSealKeyPair(ctx.dir, repoFull)?.privateKey;
+    if (!privateKey || !isValidSealKey(privateKey)) {
+      process.stderr.write(
+        `Error: no seal private key for ${repoFull}. Set KELIK_SEAL_KEY or store one with kelik db sealkey --import <backup>. Nothing was changed.\n`,
+      );
+      return 1;
+    }
+    // Fail closed on a key that does not match the published one.
+    const schema = await client.getFile(owner, name, "schema.json");
+    const published = schema === null ? null : schemaSealKey(schema.text);
+    const derivedPublic = await deriveSealPublicKey(privateKey);
+    if (published !== null && published !== derivedPublic) {
+      process.stderr.write(
+        `Error: the seal private key does not match the seal key published for ${repoFull}. Nothing was changed.\n`,
+      );
+      return 1;
+    }
+    const password = process.env.KELIK_DATA_PASSWORD ?? (await promptSecret("Data password (sign-in password): "));
+    if (!password) {
+      process.stderr.write(
+        "Error: the data password is required to re-encrypt unsealed values. Set KELIK_DATA_PASSWORD or run in a terminal to be prompted. Nothing was changed.\n",
+      );
+      return 1;
+    }
+    const dataKeys = await deriveDataKeys(password, repoFull);
+
+    // Verify the password before re-encrypting anything: the
+    // schema.json verifier when present, else a decrypt-probe of an
+    // existing password-encrypted value. Re-encrypting under a
+    // wrong password would lock the owner out, so refuse instead.
+    let passwordVerified = false;
+    let passwordCheckFailed = false;
+    const verifier = schema === null ? null : schemaVerifier(schema.text);
+    if (verifier !== null) {
+      passwordVerified = await checkVerifier(dataKeys, verifier);
+      passwordCheckFailed = !passwordVerified;
+    }
+    const loaded: { table: DataTableSchema; records: ReturnType<typeof parseTableFile>["records"] }[] = [];
+    for (const table of ctx.tables) {
+      const file = await client.getFile(owner, name, `data/${table.name}.json`);
+      const records = file === null ? [] : parseTableFile(file.text, table.name, table).records;
+      loaded.push({ table, records });
+      if (!passwordVerified && !passwordCheckFailed) {
+        for (const record of records) {
+          if (record.deleted) continue;
+          const fieldName = table.fields
+            .filter((f) => f.private)
+            .map((f) => f.name)
+            .find((n) => isAesGcmValue(record.fields[n]));
+          if (fieldName !== undefined) {
+            try {
+              await decryptFieldAny(
+                dataKeys,
+                { repo: repoFull, table: table.name, recordId: record.id, field: fieldName },
+                record.fields[fieldName] as Parameters<typeof decryptFieldAny>[2],
+              );
+              passwordVerified = true;
+            } catch {
+              passwordCheckFailed = true;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (passwordCheckFailed) {
+      process.stderr.write(
+        "Error: that password does not open the existing encrypted PRIVATE values, so unsealing would re-encrypt under the wrong key. Nothing was changed.\n",
+      );
+      return 1;
+    }
+    const weakPassword = passwordPolicyError(password) !== null;
+
+    const tableResults: { name: string; unsealed: number; encryptedPlaintext: number; committed: boolean; error?: string }[] = [];
+    let anyError = false;
+    for (const { table, records } of loaded) {
+      let unsealed = 0;
+      let encryptedPlaintext = 0;
+      const converted = [];
+      let tableError: string | undefined;
+      for (const record of records) {
+        try {
+          const result = await unsealRecord(table, record, privateKey, dataKeys);
+          unsealed += result.unsealed;
+          encryptedPlaintext += result.encryptedPlaintext;
+          converted.push(
+            result.unsealed + result.encryptedPlaintext > 0
+              ? { ...result.record, updated: new Date().toISOString(), rev: (result.record.rev ?? 0) + 1 }
+              : result.record,
+          );
+        } catch (err) {
+          // Fail closed per table: a value that will not open
+          // (wrong key / tampered) blocks the whole table write.
+          tableError = err instanceof Error ? err.message : String(err);
+          break;
+        }
+      }
+      if (tableError !== undefined) {
+        anyError = true;
+        tableResults.push({ name: table.name, unsealed: 0, encryptedPlaintext: 0, committed: false, error: tableError });
+        continue;
+      }
+      let committed = false;
+      if (unsealed + encryptedPlaintext > 0) {
+        await writeTableFile(client, table, converted, `Unseal private fields in ${table.name}`);
+        committed = true;
+      }
+      tableResults.push({ name: table.name, unsealed, encryptedPlaintext, committed });
+    }
+
+    const totalUnsealed = tableResults.reduce((sum, t) => sum + t.unsealed, 0);
+    const totalPlaintext = tableResults.reduce((sum, t) => sum + t.encryptedPlaintext, 0);
+    // The password is verified (or nothing existed to verify
+    // against and the owner just used it): publish a verifier so
+    // future sign-ins can prove the password before writing.
+    let verifierWritten = false;
+    if (!anyError && verifier === null && schema !== null) {
+      try {
+        const parsed = JSON.parse(schema.text) as Record<string, unknown>;
+        parsed.verifier = await makeVerifier(dataKeys);
+        await client.putFile(owner, name, "schema.json", `${JSON.stringify(parsed, null, 2)}\n`, "Add Kelik Data password verifier", {
+          sha: schema.sha,
+        });
+        verifierWritten = true;
+      } catch {
+        /* best-effort: the runtime also creates it on sign-in */
+      }
+    }
+    const result = {
+      repo: repoFull,
+      passwordVerified,
+      weakPassword,
+      verifierWritten,
+      tables: tableResults,
+      totalUnsealed,
+      totalEncryptedPlaintext: totalPlaintext,
+      ok: !anyError,
+    };
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      for (const table of tableResults) {
+        if (table.error) {
+          process.stdout.write(`  ${table.name}: FAILED (${table.error}) — left untouched\n`);
+        } else if (table.committed) {
+          process.stdout.write(
+            `  ${table.name}: ${table.unsealed} sealed value(s) unsealed${table.encryptedPlaintext > 0 ? `, ${table.encryptedPlaintext} plaintext value(s) encrypted` : ""} and committed\n`,
+          );
+        } else {
+          process.stdout.write(`  ${table.name}: nothing to unseal\n`);
+        }
+      }
+      if (!passwordVerified && totalUnsealed + totalPlaintext > 0) {
+        process.stdout.write("Note: no existing encrypted values were available to verify the password against — make sure it matches the sign-in password.\n");
+      }
+      if (weakPassword) {
+        process.stdout.write("Warning: this password is weak by current policy (10+ characters, not a common password). Rotate it with kelik db rotate-password.\n");
+      }
+      process.stdout.write(
+        anyError
+          ? "Unseal finished with failures; failed tables were left untouched.\n"
+          : totalUnsealed + totalPlaintext === 0
+            ? "No sealed submissions waiting.\n"
+            : `Unsealed ${totalUnsealed} value(s); PRIVATE fields are now readable with the sign-in password.\n`,
+      );
+    }
+    return anyError ? 1 : 0;
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+/**
+ * Remove old tombstones. A tombstone younger than the cutoff is
+ * kept: a device that has been offline longer than the cutoff
+ * could still resurrect the record, which is why the default is
+ * 30 days and --days 0 needs --force.
+ */
+async function commandDbCompact(ctx: DbContext): Promise<number> {
+  const repoFull = dbRepoFor(ctx);
+  if (repoFull === null) return 1;
+  const days = ctx.days ?? 30;
+  if (days === 0 && !ctx.force) {
+    process.stderr.write(
+      "Error: --days 0 removes every tombstone, including fresh deletes an offline device could still resurrect. Pass --force if that is deliberate.\n",
+    );
+    return 1;
+  }
+  const client = await dbClient(ctx.apiBase);
+  if (client === null) return 1;
+  try {
+    const { owner, name } = splitRepo(repoFull);
+    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const tableResults: { name: string; removed: number; kept: number; committed: boolean }[] = [];
+    for (const table of ctx.tables) {
+      const file = await client.getFile(owner, name, `data/${table.name}.json`);
+      const records = file === null ? [] : parseTableFile(file.text, table.name, table).records;
+      const kept = records.filter((r) => !(r.deleted === true && r.updated < cutoff));
+      const removed = records.length - kept.length;
+      let committed = false;
+      if (removed > 0) {
+        await client.putFile(owner, name, `data/${table.name}.json`, tableFileJson({ kelikData: 1, table: table.name, records: kept }), `Compact ${table.name}: remove ${removed} old tombstone(s)`, {
+          sha: file?.sha,
+        });
+        committed = true;
+      }
+      tableResults.push({ name: table.name, removed, kept: kept.filter((r) => r.deleted === true).length, committed });
+    }
+    const totalRemoved = tableResults.reduce((sum, t) => sum + t.removed, 0);
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify({ repo: repoFull, days, totalRemoved, tables: tableResults }, null, 2)}\n`);
+    } else {
+      for (const t of tableResults) {
+        process.stdout.write(
+          `  ${t.name}: ${t.removed} tombstone(s) removed${t.kept > 0 ? `, ${t.kept} recent tombstone(s) kept` : ""}${t.committed ? " and committed" : ""}\n`,
+        );
+      }
+      process.stdout.write(totalRemoved === 0 ? "Nothing to compact.\n" : `Compacted ${totalRemoved} tombstone(s).\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+/**
+ * Rotate the data password: verify the old password (verifier or
+ * decrypt-probe), enforce policy on the new one, re-encrypt every
+ * password-encrypted PRIVATE value to format v2 under the new
+ * password, and republish the verifier. Sealed values stay sealed
+ * (they open with the seal key). Any failure leaves the table
+ * untouched; rotation is per-table atomic via the SHA-checked
+ * write.
+ */
+async function commandDbRotatePassword(ctx: DbContext): Promise<number> {
+  const repoFull = dbRepoFor(ctx);
+  if (repoFull === null) return 1;
+  const client = await dbClient(ctx.apiBase);
+  if (client === null) return 1;
+  try {
+    const { owner, name } = splitRepo(repoFull);
+    const oldPassword = process.env.KELIK_DATA_PASSWORD ?? (await promptSecret("Current data password: "));
+    if (!oldPassword) {
+      process.stderr.write("Error: the current data password is required. Set KELIK_DATA_PASSWORD or run in a terminal. Nothing was changed.\n");
+      return 1;
+    }
+    const newPassword = process.env.KELIK_DATA_NEW_PASSWORD ?? (await promptSecret("New data password: "));
+    if (!newPassword) {
+      process.stderr.write("Error: a new data password is required. Set KELIK_DATA_NEW_PASSWORD or run in a terminal. Nothing was changed.\n");
+      return 1;
+    }
+    const policyError = passwordPolicyError(newPassword);
+    if (policyError) {
+      process.stderr.write(`Error: ${policyError} Nothing was changed.\n`);
+      return 1;
+    }
+    if (newPassword === oldPassword) {
+      process.stderr.write("Error: the new password is the same as the current one. Nothing was changed.\n");
+      return 1;
+    }
+    const oldKeys = await deriveDataKeys(oldPassword, repoFull);
+    const newKeys = await deriveDataKeys(newPassword, repoFull);
+    const schema = await client.getFile(owner, name, "schema.json");
+    const verifier = schema === null ? null : schemaVerifier(schema.text);
+    const loaded: { table: DataTableSchema; records: ReturnType<typeof parseTableFile>["records"] }[] = [];
+    let verified = false;
+    if (verifier !== null) {
+      verified = await checkVerifier(oldKeys, verifier);
+      if (!verified) {
+        process.stderr.write("Error: the current password does not open this database. Nothing was changed.\n");
+        return 1;
+      }
+    }
+    for (const table of ctx.tables) {
+      const file = await client.getFile(owner, name, `data/${table.name}.json`);
+      const records = file === null ? [] : parseTableFile(file.text, table.name, table).records;
+      loaded.push({ table, records });
+      if (!verified) {
+        for (const record of records) {
+          if (record.deleted) continue;
+          const fieldName = table.fields
+            .filter((f) => f.private)
+            .map((f) => f.name)
+            .find((n) => isAesGcmValue(record.fields[n]));
+          if (fieldName !== undefined) {
+            try {
+              await decryptFieldAny(
+                oldKeys,
+                { repo: repoFull, table: table.name, recordId: record.id, field: fieldName },
+                record.fields[fieldName] as Parameters<typeof decryptFieldAny>[2],
+              );
+              verified = true;
+            } catch {
+              process.stderr.write("Error: the current password does not open the existing encrypted PRIVATE values. Nothing was changed.\n");
+              return 1;
+            }
+            break;
+          }
+        }
+      }
+    }
+    const tableResults: { name: string; rotated: number; committed: boolean; error?: string }[] = [];
+    let anyError = false;
+    for (const { table, records } of loaded) {
+      const converted = [];
+      let rotated = 0;
+      let tableError: string | undefined;
+      for (const record of records) {
+        try {
+          const result = await rotateRecordKeys(table, record, oldKeys, newKeys);
+          rotated += result.rotated;
+          converted.push(
+            result.rotated > 0
+              ? { ...result.record, updated: new Date().toISOString(), rev: (result.record.rev ?? 0) + 1 }
+              : result.record,
+          );
+        } catch (err) {
+          tableError = err instanceof Error ? err.message : String(err);
+          break;
+        }
+      }
+      if (tableError !== undefined) {
+        anyError = true;
+        tableResults.push({ name: table.name, rotated: 0, committed: false, error: tableError });
+        continue;
+      }
+      let committed = false;
+      if (rotated > 0) {
+        await writeTableFile(client, table, converted, `Rotate data password in ${table.name}`);
+        committed = true;
+      }
+      tableResults.push({ name: table.name, rotated, committed });
+    }
+    if (anyError) {
+      process.stderr.write("Error: rotation failed for at least one table; those tables still use the old password. Fix the error and run rotate-password again (already-rotated tables will fail verification until the old password is used consistently — rotate them back or finish with the new password per table).\n");
+      if (ctx.json) process.stdout.write(`${JSON.stringify({ repo: repoFull, tables: tableResults, ok: false }, null, 2)}\n`);
+      return 1;
+    }
+    if (schema !== null) {
+      const parsed = JSON.parse(schema.text) as Record<string, unknown>;
+      parsed.verifier = await makeVerifier(newKeys);
+      await client.putFile(owner, name, "schema.json", `${JSON.stringify(parsed, null, 2)}\n`, "Rotate Kelik Data password verifier", {
+        sha: schema.sha,
+      });
+    }
+    const totalRotated = tableResults.reduce((sum, t) => sum + t.rotated, 0);
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify({ repo: repoFull, passwordVerified: verified, totalRotated, tables: tableResults, ok: true }, null, 2)}\n`);
+    } else {
+      for (const t of tableResults) {
+        process.stdout.write(`  ${t.name}: ${t.rotated} value(s) re-encrypted${t.committed ? " and committed" : ""}\n`);
+      }
+      process.stdout.write(
+        `Password rotated: ${totalRotated} PRIVATE value(s) now open with the new password. Sign in with it on every device (saved sign-ins re-encrypt on next sign-in with the token).\n`,
+      );
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
 async function commandDb(args: string[]): Promise<number> {
   const [sub, ...rest] = args;
-  if (sub !== "create" && sub !== "migrate" && sub !== "status") {
-    return usageError("db needs a subcommand: create, migrate or status");
+  if (sub !== "create" && sub !== "migrate" && sub !== "status" && sub !== "user" && sub !== "sealkey" && sub !== "unseal" && sub !== "compact" && sub !== "rotate-password") {
+    return usageError("db needs a subcommand: create, migrate, status, user, sealkey, unseal, compact or rotate-password");
   }
   const loaded = loadDbContext(rest);
   if ("error" in loaded) return loaded.error;
@@ -1548,8 +3040,701 @@ async function commandDb(args: string[]): Promise<number> {
     if (positional.length > 1) return usageError("db create takes at most one name");
     return commandDbCreate(ctx, positional[0]);
   }
+  if (sub === "user") {
+    if (positional.length !== 2 || positional[0] !== "add") {
+      return usageError("db user needs: kelik db user add <email> [--role owner]");
+    }
+    return commandDbUserAdd(ctx, positional[1] as string);
+  }
   if (positional.length > 0) return usageError(`db ${sub} takes no positional arguments`);
-  return sub === "migrate" ? commandDbMigrate(ctx) : commandDbStatus(ctx);
+  if (sub === "migrate") return commandDbMigrate(ctx);
+  if (sub === "status") return commandDbStatus(ctx);
+  if (sub === "sealkey") return commandDbSealkey(ctx);
+  if (sub === "compact") return commandDbCompact(ctx);
+  if (sub === "rotate-password") return commandDbRotatePassword(ctx);
+  return commandDbUnseal(ctx);
+}
+
+/* ------------------------------------------------------------------ */
+/* admin (Website Builder, spec 3.8): dashboard from DATA schemas    */
+/* ------------------------------------------------------------------ */
+
+async function commandAdmin(args: string[]): Promise<number> {
+  let input: string | null = null;
+  let out = "admin.kelik";
+  let compileAdmin = false;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--compile") compileAdmin = true;
+    else if (arg === "--from" || arg.startsWith("--from=")) {
+      input = arg === "--from" ? (args[i + 1] ?? null) : arg.slice("--from=".length);
+      if (input === null || input === "") return usageError("--from needs a page .kelik file");
+      if (arg === "--from") i += 1;
+    } else if (arg === "--out" || arg.startsWith("--out=")) {
+      out = arg === "--out" ? (args[i + 1] ?? "") : arg.slice("--out=".length);
+      if (out === "") return usageError("--out needs an output .kelik file");
+      if (arg === "--out") i += 1;
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (input === null) input = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (input === null) return usageError("admin needs --from <page.kelik>");
+  const { source, exitCode } = readInput(input);
+  if (source === null) return exitCode;
+  const { ast, diagnostics } = parse(source);
+  if (ast?.page === null || ast?.page === undefined || hasErrors(diagnostics)) {
+    printDiagnosticsHuman(diagnostics, source, input);
+    return 1;
+  }
+  if (ast.page.data.length === 0) {
+    process.stderr.write(`Error: ${input} declares no DATA tables. Add a DATA block first — the admin is generated from DATA schemas.\n`);
+    return 1;
+  }
+  const adminSource = generateAdminSource(ast);
+  const outDir = path.dirname(path.resolve(out));
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(out, adminSource, "utf8");
+  let htmlPath: string | null = null;
+  if (compileAdmin) {
+    const loaded = await loadPluginsFor(input);
+    if (loaded.error) {
+      process.stderr.write(`Error: ${loaded.error}\n`);
+      return 1;
+    }
+    const result = runCompile(
+      adminSource,
+      "html",
+      loaded.plugins,
+      loaded.budget,
+      undefined,
+      path.basename(out),
+      undefined,
+      loaded.dataRepos,
+      expandOptionsFor(loaded.project, loaded.dir, out),
+      undefined,
+      loaded.project?.supabase ?? undefined,
+      loaded.project?.sql ?? undefined,
+    );
+    if (result === null) return 1;
+    if (hasErrors(result.diagnostics) || result.html === null) {
+      printDiagnosticsHuman(result.diagnostics, adminSource, out);
+      process.stderr.write(`Admin source written to ${out}, but it does not compile yet — see the diagnostics above.\n`);
+      return 1;
+    }
+    htmlPath = out.replace(/\.kelik$/i, ".html");
+    if (htmlPath === out) htmlPath = `${out}.html`;
+    writeFileSync(htmlPath, result.html, "utf8");
+  }
+  const tables = ast.page.data.map((t) => t.name);
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ ok: true, from: input, out, html: htmlPath, tables }, null, 2)}\n`);
+    return 0;
+  }
+  process.stdout.write(
+    `Admin generated: ${out} (${tables.length} table(s): ${tables.join(", ")})\n` +
+      (htmlPath !== null
+        ? `Compiled: ${htmlPath} — sign in on the page to manage records.\n`
+        : `Next: kelik compile ${out} (or re-run with --compile).\n`),
+  );
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Engine (spec 3.6): brief / generate / repair / qa / deploy / tools  */
+/* ------------------------------------------------------------------ */
+
+function readJsonInput(input: string): { value: unknown; exitCode: number } {
+  const { source, exitCode } = readInput(input);
+  if (source === null) return { value: null, exitCode };
+  try {
+    return { value: JSON.parse(source.replace(/^\uFEFF/, "")) as unknown, exitCode: 0 };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: invalid JSON in ${input}: ${message}\n`);
+    return { value: null, exitCode: 1 };
+  }
+}
+
+async function commandBrief(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub !== "validate") return usageError("brief needs a subcommand: validate");
+  let input: string | null = null;
+  let json = false;
+  for (const arg of rest) {
+    if (arg === "--json") json = true;
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (input === null) input = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (input === null) return usageError("brief validate needs a brief JSON file");
+  const { value, exitCode } = readJsonInput(input);
+  if (value === null) return exitCode;
+  const result = validateBrief(value);
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify({ ok: result.ok, file: input, diagnostics: result.diagnostics, brief: result.brief }, null, 2)}\n`,
+    );
+    return result.ok ? 0 : 1;
+  }
+  for (const d of result.diagnostics) {
+    process.stderr.write(`${d.severity} ${d.code} ${d.path || "(root)"}: ${d.message}${d.fix ? ` Fix: ${d.fix}` : ""}\n`);
+  }
+  if (!result.ok) return 1;
+  const warnings = result.diagnostics.filter((d) => d.severity === "warning").length;
+  process.stdout.write(
+    `Brief OK: "${result.brief?.name}" (${result.brief?.type})${warnings > 0 ? ` — ${warnings} warning(s), see above` : ""}\n`,
+  );
+  return 0;
+}
+
+async function commandGenerate(args: string[]): Promise<number> {
+  let briefFile: string | null = null;
+  let outDir: string | null = null;
+  let force = false;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--force") force = true;
+    else if (arg === "--brief") {
+      briefFile = args[i + 1] ?? null;
+      if (briefFile === null) return usageError("--brief needs a file");
+      i += 1;
+    } else if (arg.startsWith("--brief=")) briefFile = arg.slice("--brief=".length);
+    else if (arg === "--out" || arg === "-o") {
+      outDir = args[i + 1] ?? null;
+      if (outDir === null) return usageError("--out needs a directory");
+      i += 1;
+    } else if (arg.startsWith("--out=")) outDir = arg.slice("--out=".length);
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (briefFile === null) briefFile = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (briefFile === null) return usageError("generate needs --brief <brief.json>");
+  if (outDir === null) return usageError("generate needs --out <dir>");
+
+  const { value, exitCode } = readJsonInput(briefFile);
+  if (value === null) return exitCode;
+
+  const result = generateSite(value);
+  if (!result.ok) {
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: false, diagnostics: result.diagnostics }, null, 2)}\n`);
+    } else {
+      for (const d of result.diagnostics) {
+        process.stderr.write(`${d.severity} ${d.code} ${d.path || "(root)"}: ${d.message}${d.fix ? ` Fix: ${d.fix}` : ""}\n`);
+      }
+      process.stderr.write("Error: brief is invalid — fix the errors above (kelik brief validate).\n");
+    }
+    return 1;
+  }
+
+  const existing = existsSync(outDir) ? readdirSync(outDir) : [];
+  if (existing.length > 0 && !force) {
+    process.stderr.write(
+      `Error: ${outDir} is not empty (${existing.length} entr${existing.length === 1 ? "y" : "ies"}). Pass --force to overwrite generated files.\n`,
+    );
+    return 1;
+  }
+  const written = writeProjectFiles(outDir, result.files);
+
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: true,
+          outDir,
+          pack: result.pack,
+          pages: result.pages.map((p) => p.path),
+          files: written,
+          todos: result.todos,
+          diagnostics: result.diagnostics,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return 0;
+  }
+  process.stdout.write(
+    `Generated ${result.pages.length}-page ${result.pack} site in ${outDir} (${written.length} files).\n`,
+  );
+  for (const todo of result.todos) {
+    process.stdout.write(`  TODO (${todo.severity}): ${todo.message}\n`);
+  }
+  process.stdout.write(`Next: kelik repair ${outDir} && kelik qa ${outDir} — then review TODO.md with the owner.\n`);
+  return 0;
+}
+
+async function commandRepair(args: string[]): Promise<number> {
+  let dir = ".";
+  let dirSet = false;
+  let json = false;
+  let dryRun = false;
+  let maxIterations: number | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--dry-run") dryRun = true;
+    else if (arg === "--max-iterations") {
+      const value = Number(args[i + 1]);
+      if (!Number.isInteger(value) || value < 1) return usageError("--max-iterations needs a positive integer");
+      maxIterations = value;
+      i += 1;
+    } else if (arg.startsWith("--max-iterations=")) {
+      const value = Number(arg.slice("--max-iterations=".length));
+      if (!Number.isInteger(value) || value < 1) return usageError("--max-iterations needs a positive integer");
+      maxIterations = value;
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (!dirSet) {
+      dir = arg;
+      dirSet = true;
+    } else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (!existsSync(dir)) {
+    process.stderr.write(`Error: directory not found: ${dir}\n`);
+    return 1;
+  }
+  const report = repairProject(dir, { maxIterations, dryRun });
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: report.ok,
+          dir,
+          dryRun,
+          fixesApplied: report.fixesApplied,
+          changedFiles: report.changedFiles,
+          iterations: report.iterations,
+          remaining: report.remaining.map(({ file, diagnostic }) => ({
+            file,
+            ...diagnosticJson(diagnostic),
+          })),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return report.ok ? 0 : 1;
+  }
+  for (const iteration of report.iterations) {
+    for (const fix of iteration.applied) {
+      process.stdout.write(`  fixed ${fix.code} in ${fix.file}: ${fix.description}\n`);
+    }
+  }
+  for (const { file, diagnostic } of report.remaining) {
+    process.stderr.write(`${file}:${diagnostic.span.line}:${diagnostic.span.column}: ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}\n`);
+  }
+  process.stdout.write(
+    report.ok
+      ? `Repair complete: project compiles clean (${report.fixesApplied} fix(es)${dryRun ? ", dry run — nothing written" : ""}).\n`
+      : `Repair stopped: ${report.fixesApplied} fix(es) applied, ${report.remaining.filter((r) => r.diagnostic.severity === "error").length} error(s) remain without machine fixes.\n`,
+  );
+  return report.ok ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* a11y (spec 3.6)                                                     */
+/* ------------------------------------------------------------------ */
+
+async function commandA11y(args: string[]): Promise<number> {
+  let input: string | null = null;
+  let json = false;
+  let strict = false;
+  for (const arg of args) {
+    if (arg === "--json") json = true;
+    else if (arg === "--strict") strict = true;
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (input === null) input = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (input === null) return usageError("a11y needs an input file");
+
+  const { source, exitCode } = readInput(input);
+  if (source === null) return exitCode;
+
+  const loaded = await loadPluginsFor(input);
+  if (loaded.error) {
+    process.stderr.write(`Error: ${loaded.error}\n`);
+    return 1;
+  }
+
+  const { ast, diagnostics: parseDiagnostics } = parse(source);
+  if (ast === null || ast.page === null || hasErrors(parseDiagnostics)) {
+    printDiagnosticsHuman(parseDiagnostics, source, input);
+    return 1;
+  }
+  expandProgram(ast, expandOptionsFor(loaded.project, loaded.dir, input));
+
+  const report = a11yReport(ast);
+  const failed = report.summary.errors > 0 || (strict && report.summary.warnings > 0);
+
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: !failed,
+          file: input,
+          checks: report.summary.checks,
+          errors: report.summary.errors,
+          warnings: report.summary.warnings,
+          issues: report.issues.map(diagnosticJson),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return failed ? 1 : 0;
+  }
+
+  if (report.issues.length === 0) {
+    process.stdout.write(
+      `Accessibility: no issues found in ${input} (checks: ${report.summary.checks.join(", ")})\n`,
+    );
+    return 0;
+  }
+  printDiagnosticsHuman(report.issues, source, input);
+  process.stdout.write(
+    `Accessibility: ${report.summary.errors} error(s), ${report.summary.warnings} warning(s) in ${input}` +
+      `${strict ? " (--strict: warnings fail)" : ""}\n`,
+  );
+  return failed ? 1 : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* assets (spec 3.6)                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Collect local image sources referenced by a Kelik source file. */
+function collectImageSrcs(source: string): string[] {
+  const { ast } = parse(source);
+  const srcs = new Set<string>();
+  const add = (value: unknown): void => {
+    if (typeof value === "string" && value.trim() !== "") srcs.add(value.trim());
+  };
+  const scanBody = (children: BodyNode[] | undefined): void => {
+    if (!children) return;
+    walkBody(children, (node) => {
+      if (node.kind === "Image" || node.kind === "Slide") {
+        const prop = getProp(node.props, "SOURCE") ?? getProp(node.props, "SRC");
+        add(prop?.value);
+      }
+      if (node.kind === "Container") {
+        add(getProp(node.props ?? [], "BACKGROUNDIMAGE")?.value);
+      }
+    });
+  };
+  const page = ast?.page;
+  scanBody(page?.body?.children);
+  if (page?.head) {
+    add(getProp(page.head.props, "OGIMAGE")?.value);
+  }
+  // STYLE rules can carry a BACKGROUNDIMAGE for a selector too.
+  for (const rule of page?.style?.rules ?? []) {
+    add(getProp(rule.props, "BACKGROUNDIMAGE")?.value);
+  }
+  // Layout files parse separately; their header/footer images
+  // (logos, icons) belong in the manifest too.
+  if (!page) {
+    const { layout } = parseLayoutFile(source);
+    scanBody(layout?.body?.children);
+    for (const rule of layout?.style?.rules ?? []) {
+      add(getProp(rule.props, "BACKGROUNDIMAGE")?.value);
+    }
+  }
+  return [...srcs].sort();
+}
+
+async function commandAssets(args: string[]): Promise<number> {
+  const targets: string[] = [];
+  let outDir: string | undefined;
+  let manifestPath: string | undefined;
+  let widths: number[] | undefined;
+  let quality: number | undefined;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--out" || arg.startsWith("--out=")) {
+      const value = arg === "--out" ? args[i + 1] : arg.slice("--out=".length);
+      if (!value) return usageError("--out needs a directory value");
+      outDir = value;
+      if (arg === "--out") i += 1;
+    } else if (arg === "--manifest" || arg.startsWith("--manifest=")) {
+      const value = arg === "--manifest" ? args[i + 1] : arg.slice("--manifest=".length);
+      if (!value) return usageError("--manifest needs a path value");
+      manifestPath = value;
+      if (arg === "--manifest") i += 1;
+    } else if (arg === "--widths" || arg.startsWith("--widths=")) {
+      const value = arg === "--widths" ? args[i + 1] : arg.slice("--widths=".length);
+      if (!value) return usageError("--widths needs a comma list like 480,960,1440");
+      widths = value.split(",").map((w) => Number.parseInt(w.trim(), 10));
+      if (widths.some((w) => !Number.isFinite(w) || w <= 0)) {
+        return usageError(`invalid --widths: ${value}`);
+      }
+      if (arg === "--widths") i += 1;
+    } else if (arg === "--quality" || arg.startsWith("--quality=")) {
+      const value = arg === "--quality" ? args[i + 1] : arg.slice("--quality=".length);
+      if (!value) return usageError("--quality needs a value 1-100");
+      quality = Number.parseInt(value, 10);
+      if (!Number.isFinite(quality) || quality < 1 || quality > 100) {
+        return usageError(`invalid --quality: ${value}`);
+      }
+      if (arg === "--quality") i += 1;
+    } else if (arg.startsWith("-")) {
+      return usageError(`unknown flag: ${arg}`);
+    } else {
+      targets.push(arg);
+    }
+  }
+
+  // Resolve the working directory + the .kelik files to scan.
+  let baseDir = process.cwd();
+  const kelikFiles: string[] = [];
+  if (targets.length === 0) {
+    targets.push(".");
+  }
+  for (const target of targets) {
+    let isDir = false;
+    try {
+      isDir = readdirSync(target) !== undefined;
+    } catch {
+      isDir = false;
+    }
+    if (isDir) {
+      baseDir = path.resolve(target);
+      const { project, diagnostics } = loadProject(target);
+      if (!hasErrors(diagnostics) && project.pages.length > 0) {
+        for (const page of project.pages) kelikFiles.push(path.join(baseDir, page.file));
+        // Layouts reference images too (e.g. the header logo);
+        // scan them so the manifest covers every rendered image.
+        for (const layoutFile of Object.values(project.layouts ?? {})) {
+          kelikFiles.push(path.join(baseDir, layoutFile));
+        }
+      } else if (!hasErrors(diagnostics)) {
+        kelikFiles.push(path.join(baseDir, project.entry));
+      } else {
+        for (const name of readdirSync(target)) {
+          if (name.endsWith(".kelik")) kelikFiles.push(path.join(baseDir, name));
+        }
+      }
+    } else {
+      kelikFiles.push(path.resolve(target));
+      baseDir = path.dirname(path.resolve(target));
+    }
+  }
+
+  // Resolve each written src to a real file. Authors write srcs
+  // relative to the page, but project layouts often keep assets at
+  // the project root or in the build output dir (e.g. pages in
+  // src/, photos in dist/assets/) — try page dir, project root,
+  // then the project outDir. The manifest key stays the written
+  // src so codegen matches it exactly.
+  const { project: assetsProject } = loadProject(baseDir);
+  const projectOutDir = assetsProject.outDir ?? "dist";
+  const byRoot = new Map<string, Set<string>>();
+  const seenWritten = new Set<string>();
+  for (const file of kelikFiles) {
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      process.stderr.write(`Error: cannot read ${file}\n`);
+      return 1;
+    }
+    for (const src of collectImageSrcs(source)) {
+      if (seenWritten.has(src)) continue;
+      seenWritten.add(src);
+      const candidates = [
+        path.resolve(path.dirname(file), src),
+        path.resolve(baseDir, src),
+        path.resolve(baseDir, projectOutDir, src),
+        path.resolve(baseDir, "dist", src),
+      ];
+      let root = path.dirname(file);
+      for (const candidate of candidates) {
+        try {
+          readFileSync(candidate);
+          root = candidate.slice(0, candidate.length - src.length - 1) || path.parse(candidate).root;
+          break;
+        } catch {
+          // try the next candidate root
+        }
+      }
+      if (!byRoot.has(root)) byRoot.set(root, new Set());
+      (byRoot.get(root) as Set<string>).add(src);
+    }
+  }
+
+  const manifestFile = manifestPath ? path.resolve(manifestPath) : path.join(baseDir, "kelik-assets.json");
+
+  let result: Awaited<ReturnType<typeof processAssets>>;
+  try {
+    const merged: AssetManifest = emptyManifest();
+    const processed: string[] = [];
+    const skipped: { src: string; reason: string }[] = [];
+    let savedBytes = 0;
+    for (const [root, srcs] of byRoot) {
+      const out = outDir ? path.resolve(outDir) : root;
+      const group = await processAssets([...srcs].sort(), { baseDir: root, outDir: out, widths, quality });
+      for (const [key, entry] of Object.entries(group.manifest.assets)) merged.assets[key] = entry;
+      processed.push(...group.processed);
+      skipped.push(...group.skipped);
+      savedBytes += group.savedBytes;
+    }
+    result = { manifest: merged, processed: processed.sort(), skipped, savedBytes };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: ${message}\n`);
+    return 1;
+  }
+  await writeManifest(result.manifest, manifestFile);
+
+  const originalBytes = result.processed.reduce(
+    (sum, src) => sum + (result.manifest.assets[src]?.bytes ?? 0),
+    0,
+  );
+  const typicalBytes = result.processed.reduce(
+    (sum, src) => sum + (result.manifest.assets[src] ? typicalBytesFor(result.manifest.assets[src]) : 0),
+    0,
+  );
+
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: true,
+          manifest: manifestFile,
+          processed: result.processed,
+          skipped: result.skipped,
+          originalBytes,
+          typicalBytes,
+          savedBytes: result.savedBytes,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return 0;
+  }
+
+  process.stdout.write(`Assets: ${result.processed.length} image(s) processed, ${result.skipped.length} skipped\n`);
+  for (const src of result.processed) {
+    const entry = result.manifest.assets[src];
+    if (!entry) continue;
+    process.stdout.write(
+      `  ${src}: ${entry.bytes} bytes -> ${entry.variants.length} variant(s), typical ${typicalBytesFor(entry)} bytes\n`,
+    );
+  }
+  for (const skip of result.skipped) {
+    process.stdout.write(`  skipped ${skip.src} (${skip.reason})\n`);
+  }
+  if (originalBytes > 0) {
+    const pct = Math.round((1 - typicalBytes / originalBytes) * 100);
+    process.stdout.write(
+      `Typical-variant total: ${typicalBytes} bytes vs ${originalBytes} original (${pct}% smaller)\n`,
+    );
+  }
+  process.stdout.write(`Manifest written: ${manifestFile}\n`);
+  return 0;
+}
+
+async function commandQa(args: string[]): Promise<number> {
+  let dir = ".";
+  let dirSet = false;
+  let json = false;
+  let browser = true;
+  let outDir: string | null = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--no-browser") browser = false;
+    else if (arg === "--out" || arg === "-o") {
+      outDir = args[i + 1] ?? null;
+      if (outDir === null) return usageError("--out needs a directory");
+      i += 1;
+    } else if (arg.startsWith("--out=")) outDir = arg.slice("--out=".length);
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (!dirSet) {
+      dir = arg;
+      dirSet = true;
+    } else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (!existsSync(dir)) {
+    process.stderr.write(`Error: directory not found: ${dir}\n`);
+    return 1;
+  }
+  const reportDir = outDir ?? path.join(dir, "qa");
+  const report = await qaProject(dir, { outDir: reportDir, browser });
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ dir, reportDir, ...report }, null, 2)}\n`);
+    return report.ok ? 0 : 1;
+  }
+  for (const check of report.checks) {
+    const mark = check.status === "pass" ? "PASS" : check.status === "fail" ? "FAIL" : check.status === "warn" ? "WARN" : "SKIP";
+    const where = [check.page, check.viewport].filter(Boolean).join(" · ");
+    process.stdout.write(`${mark} ${check.label}${where ? ` (${where})` : ""}: ${check.detail}\n`);
+  }
+  process.stdout.write(
+    `QA ${report.ok ? "PASS" : "FAIL"}: ${report.summary.pass} passed, ${report.summary.fail} failed, ${report.summary.warn} warnings, ${report.summary.skip} skipped. Report: ${path.join(reportDir, "qa-report.html")}\n`,
+  );
+  return report.ok ? 0 : 1;
+}
+
+async function commandDeploy(args: string[]): Promise<number> {
+  let dir = ".";
+  let dirSet = false;
+  let json = false;
+  let dryRun = false;
+  let target: DeployTarget | null = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--dry-run") dryRun = true;
+    else if (arg === "--target") {
+      const value = args[i + 1];
+      if (value !== "vercel" && value !== "github-pages") return usageError("--target must be vercel or github-pages");
+      target = value;
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      const value = arg.slice("--target=".length);
+      if (value !== "vercel" && value !== "github-pages") return usageError("--target must be vercel or github-pages");
+      target = value;
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (!dirSet) {
+      dir = arg;
+      dirSet = true;
+    } else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (target === null) return usageError("deploy needs --target vercel|github-pages");
+  if (!existsSync(dir)) {
+    process.stderr.write(`Error: directory not found: ${dir}\n`);
+    return 1;
+  }
+  const result = deployProject(dir, readProjectFiles(dir), target, { dryRun });
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ dir, ...result }, null, 2)}\n`);
+    return result.ok ? 0 : 1;
+  }
+  result.steps.forEach((step, i) => process.stdout.write(`${i + 1}. ${step}\n`));
+  if (result.output) process.stdout.write(`${result.output}\n`);
+  process.stdout.write(
+    result.ok
+      ? `Deploy ${dryRun ? "plan ready (dry run — nothing written or executed)" : "complete"} for ${target}.\n`
+      : `Deploy failed for ${target} — see the steps above.\n`,
+  );
+  return result.ok ? 0 : 1;
+}
+
+async function commandTools(args: string[]): Promise<number> {
+  if (args.length > 0 && !(args.length === 1 && args[0] === "--json")) {
+    return usageError("tools takes no arguments (or --json)");
+  }
+  process.stdout.write(`${JSON.stringify(buildToolManifest(), null, 2)}\n`);
+  return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1591,6 +3776,24 @@ export async function main(argv: string[]): Promise<number> {
       return commandVoice(args);
     case "db":
       return commandDb(args);
+    case "admin":
+      return commandAdmin(args);
+    case "brief":
+      return commandBrief(args);
+    case "generate":
+      return commandGenerate(args);
+    case "repair":
+      return commandRepair(args);
+    case "qa":
+      return commandQa(args);
+    case "deploy":
+      return commandDeploy(args);
+    case "tools":
+      return commandTools(args);
+    case "a11y":
+      return commandA11y(args);
+    case "assets":
+      return commandAssets(args);
     default:
       return usageError(`unknown command: ${command}`);
   }

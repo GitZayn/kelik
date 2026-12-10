@@ -1,4 +1,4 @@
-// kelik: 3.0
+// kelik: 3.7
 PAGE "PassFirst Recent Passes"
 
 HEAD
@@ -61,7 +61,7 @@ BODY
     END
 
     MAIN
-        H1 "Recent passes"
+        H2 "Recent passes"
         P "A few of the learners who passed with PassFirst this year. Most passed first time, with five or fewer minor faults."
 
         SECTION

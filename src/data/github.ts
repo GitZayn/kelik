@@ -18,10 +18,13 @@
 
 import {
   mergeRecords,
+  mergeRecordsDetailed,
   parseTableFile,
+  plaintextPrivateFields,
   tableFileJson,
   type DataRecord,
   type DataTableSchema,
+  type MergeConflict,
   type TableFile,
 } from "./schema.js";
 
@@ -36,6 +39,8 @@ export interface RepoInfo {
   fullName: string;
   private: boolean;
   defaultBranch: string;
+  /** Token permissions on this repo (null when GitHub omits them). */
+  permissions: { push: boolean; pull: boolean } | null;
 }
 
 export interface FileContent {
@@ -45,9 +50,15 @@ export interface FileContent {
 
 export class GitHubError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** True when GitHub rate-limited the request (403/429 + rate headers). */
+  readonly rateLimited: boolean;
+  /** Seconds to wait before retrying, when GitHub says. */
+  readonly retryAfterSec: number | null;
+  constructor(status: number, message: string, opts: { rateLimited?: boolean; retryAfterSec?: number | null } = {}) {
     super(message);
     this.status = status;
+    this.rateLimited = opts.rateLimited === true;
+    this.retryAfterSec = opts.retryAfterSec ?? null;
   }
 }
 
@@ -95,9 +106,51 @@ export class GitHubClient {
       } catch {
         /* non-JSON error body */
       }
-      throw new GitHubError(res.status, `GitHub API ${method} ${path} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+      // Rate limits arrive as 403/429 with x-ratelimit-* headers or
+      // a Retry-After. Distinguish them so callers can say "wait"
+      // instead of "sign in" and back off honestly.
+      const remaining = res.headers.get("x-ratelimit-remaining");
+      const retryAfter = res.headers.get("retry-after");
+      const reset = res.headers.get("x-ratelimit-reset");
+      const rateLimited =
+        res.status === 429 || (res.status === 403 && (remaining === "0" || retryAfter !== null));
+      let retryAfterSec: number | null = null;
+      if (retryAfter !== null && /^\d+$/.test(retryAfter)) retryAfterSec = Number(retryAfter);
+      else if (rateLimited && reset !== null && /^\d+$/.test(reset)) {
+        retryAfterSec = Math.max(0, Number(reset) - Math.floor(Date.now() / 1000));
+      }
+      throw new GitHubError(
+        res.status,
+        rateLimited
+          ? `GitHub rate limit reached${retryAfterSec !== null ? ` — retry in about ${retryAfterSec}s` : ""}`
+          : `GitHub API ${method} ${path} failed (${res.status})${detail ? `: ${detail}` : ""}`,
+        { rateLimited, retryAfterSec },
+      );
     }
     return (await res.json()) as T;
+  }
+
+  /**
+   * GET with bounded rate-limit backoff: waits out a short
+   * Retry-After (≤10s) once, then surfaces the rate-limit error.
+   * Writes never auto-retry (a blind retry could double-apply).
+   */
+  private async getWithBackoff<T>(path: string): Promise<T> {
+    try {
+      return await this.request<T>("GET", path);
+    } catch (err) {
+      if (
+        err instanceof GitHubError &&
+        err.rateLimited &&
+        err.retryAfterSec !== null &&
+        err.retryAfterSec <= 10
+      ) {
+        const retryMs = (err.retryAfterSec ?? 0) * 1000 + 100;
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+        return this.request<T>("GET", path);
+      }
+      throw err;
+    }
   }
 
   async getAuthenticatedUser(): Promise<{ login: string }> {
@@ -105,11 +158,20 @@ export class GitHubClient {
   }
 
   async getRepo(owner: string, repo: string): Promise<RepoInfo> {
-    const data = await this.request<{ full_name: string; private: boolean; default_branch: string }>(
-      "GET",
-      `/repos/${owner}/${repo}`,
-    );
-    return { fullName: data.full_name, private: data.private, defaultBranch: data.default_branch };
+    const data = await this.getWithBackoff<{
+      full_name: string;
+      private: boolean;
+      default_branch: string;
+      permissions?: { push?: boolean; pull?: boolean };
+    }>(`/repos/${owner}/${repo}`);
+    return {
+      fullName: data.full_name,
+      private: data.private,
+      defaultBranch: data.default_branch,
+      permissions: data.permissions
+        ? { push: data.permissions.push === true, pull: data.permissions.pull === true }
+        : null,
+    };
   }
 
   async createRepo(name: string, opts: { private: boolean; description?: string }): Promise<RepoInfo> {
@@ -123,17 +185,33 @@ export class GitHubClient {
         description: opts.description ?? "Kelik Data database (GitHub-as-Database)",
       },
     );
-    return { fullName: data.full_name, private: data.private, defaultBranch: data.default_branch };
+    return {
+      fullName: data.full_name,
+      private: data.private,
+      defaultBranch: data.default_branch,
+      permissions: { push: true, pull: true },
+    };
   }
 
   /** Read a file; null when it does not exist yet. */
   async getFile(owner: string, repo: string, path: string, ref?: string): Promise<FileContent | null> {
     try {
-      const data = await this.request<{ content: string; sha: string }>(
-        "GET",
+      const data = await this.getWithBackoff<{ content?: string; sha: string; encoding?: string; size?: number }>(
         `/repos/${owner}/${repo}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`,
       );
-      return { text: decodeBase64Utf8(data.content), sha: data.sha };
+      // For files over ~1MB the Contents API omits the body
+      // (encoding "none"). Treating that as an empty file would let
+      // the next write silently destroy the table — fail closed.
+      if (data.encoding !== undefined && data.encoding !== "base64") {
+        throw new GitHubError(
+          413,
+          `${path} is too large for the GitHub Contents API (encoding "${data.encoding}"); refusing to treat it as empty`,
+        );
+      }
+      if ((data.content === undefined || data.content === "") && (data.size ?? 0) > 0) {
+        throw new GitHubError(413, `${path} returned no content but reports ${data.size} bytes; refusing to treat it as empty`);
+      }
+      return { text: decodeBase64Utf8(data.content ?? ""), sha: data.sha };
     } catch (err) {
       if (err instanceof GitHubError && err.status === 404) return null;
       throw err;
@@ -181,12 +259,35 @@ export class GitHubClient {
     repo: string,
     opts: { title: string; body: string; head: string; base: string },
   ): Promise<{ number: number; htmlUrl: string }> {
-    const data = await this.request<{ number: number; html_url: string }>(
-      "POST",
-      `/repos/${owner}/${repo}/pulls`,
-      { title: opts.title, body: opts.body, head: opts.head, base: opts.base },
+    try {
+      const data = await this.request<{ number: number; html_url: string }>(
+        "POST",
+        `/repos/${owner}/${repo}/pulls`,
+        { title: opts.title, body: opts.body, head: opts.head, base: opts.base },
+      );
+      return { number: data.number, htmlUrl: data.html_url };
+    } catch (err) {
+      // 422 with an open PR for this head branch (a retry after a
+      // lost response): return the existing PR instead of failing.
+      if (err instanceof GitHubError && err.status === 422) {
+        const existing = await this.findOpenPullRequest(owner, repo, opts.head);
+        if (existing !== null) return existing;
+      }
+      throw err;
+    }
+  }
+
+  /** The open Pull Request for a head branch, or null. */
+  async findOpenPullRequest(
+    owner: string,
+    repo: string,
+    head: string,
+  ): Promise<{ number: number; htmlUrl: string } | null> {
+    const data = await this.getWithBackoff<{ number: number; html_url: string }[]>(
+      `/repos/${owner}/${repo}/pulls?head=${encodeURIComponent(`${owner}:${head}`)}&state=open`,
     );
-    return { number: data.number, htmlUrl: data.html_url };
+    const first = Array.isArray(data) ? data[0] : undefined;
+    return first ? { number: first.number, htmlUrl: first.html_url } : null;
   }
 
   /**
@@ -221,33 +322,60 @@ export function splitRepo(repo: string): { owner: string; name: string } {
 }
 
 /**
+ * Re-check the repository's real visibility immediately before a
+ * write (audit 3.3): a repository flipped public after sign-in must
+ * not receive PRIVATE data, sealed branches included. Tables
+ * without PRIVATE fields skip the check.
+ */
+export async function assertWriteAllowed(client: GitHubClient, table: DataTableSchema): Promise<void> {
+  if (!table.fields.some((f) => f.private)) return;
+  const { owner, name } = splitRepo(table.repo);
+  const repo = await client.getRepo(owner, name);
+  if (!repo.private) {
+    throw new Error(
+      `Repository ${table.repo} is public but table "${table.name}" declares PRIVATE fields. Refusing to write — make the repository private on GitHub.`,
+    );
+  }
+}
+
+export interface WriteTableResult {
+  file: TableFile;
+  /** Same-rev edits that lost the deterministic merge. */
+  conflicts: MergeConflict[];
+}
+
+/**
  * Write a table file with SHA-conflict retry: read current, merge
  * the caller's records over it, PUT with the read SHA; on 409 (or a
  * 422 sha mismatch) refetch, merge again, retry — at most 3 tries.
- * Returns the merged file that was written.
+ * Merging is by (rev, updated, content hash), so a retry after a
+ * lost response is idempotent. Returns the merged file and any
+ * same-rev conflicts the merge resolved.
  */
-export async function writeTableFile(
+export async function writeTableFileDetailed(
   client: GitHubClient,
   table: DataTableSchema,
   records: DataRecord[],
   message: string,
-): Promise<TableFile> {
+): Promise<WriteTableResult> {
+  await assertWriteAllowed(client, table);
   const { owner, name } = splitRepo(table.repo);
   const path = `data/${table.name}.json`;
   let pending = records;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const current = await client.getFile(owner, name, path);
-    const base = current === null ? [] : parseTableFile(current.text, table.name).records;
+    const base = current === null ? [] : parseTableFile(current.text, table.name, table).records;
+    const { records: mergedRecords, conflicts } = mergeRecordsDetailed(base, pending);
     const merged: TableFile = {
       kelikData: 1,
       table: table.name,
-      records: mergeRecords(base, pending),
+      records: mergedRecords,
     };
     try {
       await client.putFile(owner, name, path, tableFileJson(merged), message, {
         sha: current?.sha,
       });
-      return merged;
+      return { file: merged, conflicts };
     } catch (err) {
       const conflict = err instanceof GitHubError && (err.status === 409 || err.status === 422);
       if (!conflict || attempt === 2) throw err;
@@ -257,19 +385,45 @@ export async function writeTableFile(
   throw new Error("writeTableFile: retry loop exhausted");
 }
 
+/** writeTableFileDetailed, returning only the merged file. */
+export async function writeTableFile(
+  client: GitHubClient,
+  table: DataTableSchema,
+  records: DataRecord[],
+  message: string,
+): Promise<TableFile> {
+  return (await writeTableFileDetailed(client, table, records, message)).file;
+}
+
 /**
  * PR-mode submission: branch from the default branch, write the
  * table file with the new record appended, open a Pull Request.
  * The branch name is deterministic per record id so retries are
  * idempotent-ish (a second attempt reuses the branch).
+ *
+ * Defence in depth: a record carrying plaintext PRIVATE values is
+ * refused outright — PR submissions must arrive sealed to the
+ * owner's seal key (see sealRecordValues in crypto.ts), so no
+ * code path can put plaintext private data on a branch.
  */
 export async function createSubmissionPr(
   client: GitHubClient,
   table: DataTableSchema,
   record: DataRecord,
 ): Promise<{ number: number; htmlUrl: string; branch: string }> {
+  const plaintext = plaintextPrivateFields(table, record);
+  if (plaintext.length > 0) {
+    throw new Error(
+      `Refusing to open a submission Pull Request: PRIVATE field(s) ${plaintext.join(", ")} hold plaintext. Seal PRIVATE values to the owner seal key first (sealRecordValues).`,
+    );
+  }
   const { owner, name } = splitRepo(table.repo);
   const repo = await client.getRepo(owner, name);
+  if (!repo.private && table.fields.some((f) => f.private)) {
+    throw new Error(
+      `Repository ${table.repo} is public but table "${table.name}" declares PRIVATE fields. Refusing to open a submission branch — make the repository private on GitHub.`,
+    );
+  }
   const base = repo.defaultBranch;
   const branch = `kelik-submit/${table.name}-${record.id}`;
   const baseSha = await client.getBranchSha(owner, name, base);
@@ -281,7 +435,7 @@ export async function createSubmissionPr(
   }
   const path = `data/${table.name}.json`;
   const current = await client.getFile(owner, name, path, branch);
-  const baseRecords = current === null ? [] : parseTableFile(current.text, table.name).records;
+  const baseRecords = current === null ? [] : parseTableFile(current.text, table.name, table).records;
   const merged: TableFile = {
     kelikData: 1,
     table: table.name,
@@ -293,7 +447,7 @@ export async function createSubmissionPr(
   });
   const pr = await client.createPullRequest(owner, name, {
     title: `New ${table.name} submission`,
-    body: `A visitor submitted a new "${table.name}" record through the Kelik form.\n\nMerge this Pull Request to accept it; close it to reject. PRIVATE fields arrive unsealed on this private branch and are encrypted automatically the next time the owner signs in to the app.`,
+    body: `A visitor submitted a new "${table.name}" record through the Kelik form.\n\nMerge this Pull Request to accept it; close it to reject. PRIVATE fields are sealed to the owner's seal key (X25519) — this branch carries only ciphertext. They become readable when the owner signs in with the seal key or runs kelik db unseal.`,
     head: branch,
     base,
   });

@@ -1,4 +1,4 @@
-// kelik: 3.0
+// kelik: 3.8
 PAGE "PassFirst Contact"
 
 HEAD
@@ -6,9 +6,19 @@ HEAD
     DESCRIPTION "Book driving lessons in Leeds with PassFirst. Send the enquiry form or call 07123 456789."
     LANGUAGE "English"
     AUTHOR "PassFirst Driving School"
-    BUDGET "12KB"
+    BUDGET "13KB"
     BADGE TRUE
+    ANALYTICS "G-EXAMPLE123"
 END HEAD
+
+BUSINESS
+    TYPE "DrivingSchool"
+    NAME "PassFirst Driving School"
+    PHONE "07123 456789"
+    AREA "Leeds, Headingley, Harehills, Roundhay, Chapel Allerton, Morley, Pudsey, Horsforth"
+    HOURS "Mo-Sa 08:00-20:00"
+    PRICE "££"
+END BUSINESS
 
 STYLE
     BACKGROUND "#F7FAFC"
@@ -61,10 +71,16 @@ BODY
     END
 
     MAIN
-        H1 "Book your first lesson"
+        H2 "Book your first lesson"
         P "Tell us a little about yourself and we will reply within one working day with times that suit you. Prefer to talk? Call 07123 456789, Monday to Saturday, 8am to 8pm."
 
+        // Real delivery via Web3Forms: replace the KEY with your own
+        // access key from web3forms.com (the key is public by design —
+        // it only routes mail to the inbox you registered).
         FORM "Lesson enquiry"
+            ACTION "web3forms"
+            KEY "00000000-0000-0000-0000-000000000000"
+            SUBJECT "New lesson enquiry — PassFirst website"
             INPUT
                 TYPE "TEXT"
                 NAME "Full Name"

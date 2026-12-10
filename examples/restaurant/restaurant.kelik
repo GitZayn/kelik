@@ -1,0 +1,189 @@
+// kelik: 3.8
+// Kelik Restaurant — the Supabase backend demo (spec 3.7, full-stack 3.8).
+//
+// One page, five jobs:
+//   - customers see the public menu and place an order (queue)
+//   - the owner approves or rejects new orders (with the
+//     customer's name and phone joined in from the customers table)
+//   - the kitchen display updates live when orders are approved
+//   - staff sell menu items; stock decrements atomically (RPC)
+//   - customers pay through Stripe Payment Links, and signed-in
+//     customers see only their own orders (owner-row RLS)
+//   - a generated Edge Function confirms new orders, a pg_cron
+//     job runs the daily report, and the menu is a public API
+//
+// Setup: create a free Supabase project, run
+//   kelik db create --backend supabase --url <project-url> --anon-key <anon-key>
+// paste the generated migration into the Supabase SQL editor, then
+// compile this page. The demo URL/key below are placeholders —
+// replace them with your project's (the anon key is public-safe;
+// row-level security is the boundary).
+PAGE "Kelik Restaurant"
+
+HEAD
+    TITLE "Kelik Restaurant — order online"
+    DESCRIPTION "Fresh food, live kitchen queue and secure Stripe checkout."
+    LANGUAGE "English"
+END HEAD
+
+STYLE
+    BACKGROUND "#FFF8F0"
+    COLOR "#2B1A12"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#C2410C"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+END STYLE
+
+ACCOUNT
+    LOGIN "supabase"
+END ACCOUNT
+
+DATA "menu" SUPABASE "https://your-ref.supabase.co"
+    ANONKEY "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIn0.demo-anon-key"
+    PUBLIC TRUE
+    FIELD "name" TEXT REQUIRED
+    FIELD "price" MONEY REQUIRED
+    FIELD "stock" NUMBER REQUIRED
+    FIELD "category" CHOICE "Starters,Mains,Desserts,Drinks"
+END DATA
+
+DATA "customers" SUPABASE "https://your-ref.supabase.co"
+    ANONKEY "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIn0.demo-anon-key"
+    ROLES "owner,staff,kitchen,customer"
+    FIELD "name" TEXT REQUIRED
+    FIELD "phone" TEL
+END DATA
+
+DATA "orders" SUPABASE "https://your-ref.supabase.co"
+    ANONKEY "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIn0.demo-anon-key"
+    // Demo seal key: customer names/phones seal to this public key
+    // in the customer's browser. Generate your own pair with
+    // `kelik db sealkey` and paste the public half here; the owner
+    // imports the private half once in the browser
+    // (KelikSupabase.importSealKey). The matching demo private key
+    // is printed in examples/restaurant/README.md — demo only.
+    SEALKEY "8QUYgECXu8OFOSyLW+YzLzWPkrhw3cN8J7exuEFRKi0="
+    SUBMIT "queue"
+    ROLES "owner,staff,kitchen,customer"
+    // Signed-in customers see and manage only their own orders;
+    // staff see everything. Anonymous queue submissions still work
+    // (guest rows have no owner and stay staff-only).
+    PERMIT "READ owner-row,owner,staff,kitchen"
+    PERMIT "WRITE owner-row,owner,staff"
+    FIELD "customer_id" RELATION "customers"
+    FIELD "owner_id" OWNER
+    FIELD "name" TEXT PRIVATE ENCRYPTED REQUIRED
+    FIELD "phone" TEL PRIVATE ENCRYPTED
+    FIELD "item" TEXT REQUIRED
+    FIELD "quantity" NUMBER REQUIRED
+    FIELD "total" MONEY REQUIRED
+END DATA
+
+ACTION "sell-item"
+    TABLE "menu"
+    DECREMENT "stock"
+    INSERT "orders"
+END ACTION
+
+PAYMENT "stripe"
+    // Replace with real Payment Links from the Stripe dashboard
+    // (test-mode links work for trying the demo end to end).
+    LINK "https://buy.stripe.com/test_kelik_restaurant_default"
+    LINK "12.50" "https://buy.stripe.com/test_kelik_restaurant_1250"
+    LINK "25.00" "https://buy.stripe.com/test_kelik_restaurant_2500"
+    SUCCESS "paid"
+END PAYMENT
+
+// Backend business logic (spec 3.8): Kelik generates the Edge
+// Function scaffolds (typed row access, auth check, validation);
+// the handler body is yours to complete (send the email, etc.).
+FUNCTION "order-confirmation"
+    TABLE "orders"
+    AUTH "required"
+END FUNCTION
+
+ON INSERT "orders" CALL "order-confirmation"
+
+FUNCTION "daily-report"
+    TABLE "orders"
+    AUTH "required"
+END FUNCTION
+
+SCHEDULE "daily-report"
+    CRON "0 8 * * *"
+END SCHEDULE
+
+// The menu as a public read-only API; orders stay behind sign-in.
+API "menu" PUBLIC
+API "orders" AUTHENTICATED
+
+BODY
+    MAIN
+    H1 "Kelik Restaurant"
+    P "Order from the menu below. Your order goes to the kitchen as soon as we confirm it — watch the live kitchen board."
+
+    H2 "Menu"
+    DATATABLE "menu"
+        TITLE "Today's menu"
+        ROWCALL "sell-item"
+        ROWCALLLABEL "Sell one"
+    END DATATABLE
+
+    DATAFORM "orders"
+        TITLE "Place an order"
+        SUBMIT "queue"
+        BUTTON "Send order"
+    END DATAFORM
+
+    PAYBUTTON "Pay for my order"
+        AMOUNT "total"
+        ORDER "orders"
+    END PAYBUTTON
+
+    H2 "My orders"
+    P "Signed-in customers see only their own orders here — row-level security scopes this table to the signed-in user. Staff see every order."
+    DATATABLE "orders"
+        TITLE "My orders"
+        JOIN "customers.name"
+        SORT "created desc"
+    END DATATABLE
+
+    H2 "Owner: new orders"
+    P "Signed-in staff only. Approve an order and it appears on the kitchen board instantly. Customer name and phone join in from the customers table; search and pagination run on the server."
+    DATATABLE "orders"
+        TITLE "Waiting for approval"
+        FILTER "status=pending"
+        JOIN "customers.name,customers.phone"
+        SEARCH "item"
+        SORT "created desc"
+        PAGE "10"
+        EDITABLE TRUE
+    END DATATABLE
+
+    H2 "Kitchen board"
+    DATATABLE "orders"
+        TITLE "Approved — cooking now"
+        FILTER "status=approved"
+        JOIN "customers.name"
+        LIVE TRUE
+    END DATATABLE
+
+    H2 "Customers"
+    P "Staff manage the customer list that orders link to."
+    DATATABLE "customers"
+        TITLE "Customers"
+        SEARCH "name,phone"
+        SORT "name asc"
+        PAGE "20"
+        EDITABLE TRUE
+    END DATATABLE
+
+    H2 "How it works"
+    P "Orders wait in a moderation queue until staff approve them. Each order links to a customer record with a real foreign key, and the boards join the customer's name and phone in from that table. Signed-in customers see only their own orders — the database enforces it with row-level security, not the page. Selling a menu item decrements stock and creates the order in one atomic database operation, so two tills can never sell the last portion twice. A database trigger calls the order-confirmation function on every new order, a scheduled job runs the daily report at 08:00, and the menu is published as a public read-only API. Payment runs through Stripe; card details never touch this page."
+    END MAIN
+END BODY
+END PAGE

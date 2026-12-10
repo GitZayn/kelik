@@ -23,7 +23,7 @@ END STYLE
 BODY
 
     HEADER
-        H1 "Zee Developers"
+        TEXT "Zee Developers"
 
         NAV
             LINK
