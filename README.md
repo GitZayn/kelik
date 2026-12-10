@@ -34,6 +34,14 @@ node dist/cli.js check examples/contact.kelik
 node dist/cli.js build            # reads kelik.json in the current directory
 ```
 
+Give a page a weight budget and a proof badge (v1.2), then verify the
+result — see [`examples/budget.kelik`](examples/budget.kelik):
+
+```sh
+node dist/cli.js compile examples/budget.kelik   # fails if output exceeds BUDGET "20KB"
+node dist/cli.js verify budget.html              # recomputes every proof claim from the file
+```
+
 ## Two output targets
 
 ### Canvas target (default) — a hybrid document
@@ -178,6 +186,11 @@ The essentials:
   [`examples/tutorial.kelik`](examples/tutorial.kelik).
 - **Property blocks** — `IMAGE`, `LINK`, `BUTTON`, `INPUT`, `VIDEO` — take
   `KEY "value"` / `KEY TRUE` lines. `BUTTON "text"` is the inline shorthand.
+- **Budget contract (v1.2).** `HEAD BUDGET "20KB"` caps the emitted size
+  per target — compilation fails (KL3022) over budget, warns (KL3023)
+  within 10%. `BADGE TRUE` adds a small "Built with Kelik · {size} ·
+  verified" footer badge. Every output embeds a verifiable proof record
+  (below).
 - **Strings** support `\"`, `\\` and `\n` escapes. `//` starts a comment.
 - **Actions** are a closed, safe vocabulary (`OPEN_CONTACT`,
   `SUBMIT_FORM`, …) — anything else is KL3004. There is no arbitrary
@@ -190,7 +203,8 @@ See [`examples/`](examples/README.md) for four complete programs and
 
 ```
 kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]
-kelik check   <input.kelik> [--json]
+kelik check   <input.kelik> [--target canvas|html] [--json]
+kelik verify  <file.html> [--json]
 kelik build   [dir]
 kelik ast     <input.kelik>
 kelik grammar
@@ -207,15 +221,23 @@ Exit codes: `0` success (warnings allowed), `1` compile/read errors,
   for HTML/CSS output. `--json` prints a machine-readable result (output
   path, diagnostics, stats) instead of the human summary.
 - `check` — lex, parse and semantically check without writing output.
-  `--json` prints diagnostics as a JSON array with stable codes, severities,
-  positions and fixes — the form AI agents and editors should consume.
+  It codegens internally, so budget diagnostics (KL3022 over budget,
+  KL3023 within 10%) are measured against the real output for
+  `--target` (default canvas). `--json` prints diagnostics as a JSON
+  array with stable codes, severities, positions and fixes — the form
+  AI agents and editors should consume.
+- `verify` — recompute an emitted file's proof record from the file
+  itself (sizes, build hash, mirror equivalence, contrast, budget,
+  badge) and print PASS/FAIL per claim. Exit 0 pass / 1 fail;
+  `--json` for structured claims.
 - `build` — build a project from `kelik.json` (see below).
 - `ast` — print the parsed AST as JSON (including `specVersion`).
 - `grammar` — print the machine-readable language definition
   (`grammar.json` content): every command, property, action and error code.
 - `migrate` — check a file's `// kelik: <version>` header against the
   supported spec version and report what a migration would do.
-- `bench` — compile benchmarks and output-size report.
+- `bench` — compile benchmarks and output-size report, including a
+  Budget compliance column (limit, OK/OVER, % used).
 
 ## Project format
 
@@ -236,22 +258,81 @@ An optional `kelik.json` in the project directory:
 | `entry`  | Entry `.kelik` file                     | `main.kelik` or `index.kelik` |
 | `outDir` | Output directory for `kelik build`      | `dist`             |
 | `target` | `"canvas"` or `"html"`                   | `"canvas"`         |
+| `budget` | Default page-weight budget, e.g. `"20KB"` (a page `BUDGET` overrides it) | none |
 
 A missing `kelik.json` is fine — defaults apply. Invalid JSON or field
 types are reported as KL4001/KL4002 diagnostics.
 
+## Page-weight budgets (v1.2)
+
+A page can promise a maximum weight, and the compiler enforces it:
+
+```kelik
+HEAD
+    TITLE "Budget Demo"
+    BUDGET "20KB"
+    BADGE TRUE
+END HEAD
+```
+
+- `BUDGET` takes a size string — `"20KB"`, `"1500B"`, `"1.5MB"` —
+  in **decimal units** (1KB = 1000 bytes; `KiB`/`MiB` are binary).
+  A malformed budget is KL3021 with a fix.
+- The budget is checked **per target** against the whole emitted
+  document, proof record and badge included. Over budget, compilation
+  fails with KL3022 naming the actual size, the budget, the overage
+  and the largest contributors (runtime, scene, mirror, CSS, body,
+  proof, shell). Within 10% of the limit, KL3023 warns.
+  `kelik check --target html` measures the HTML output instead.
+- `"budget": "20KB"` in `kelik.json` sets a project default; a page
+  `BUDGET` overrides it. `kelik bench` shows compliance per file.
+
+## Proof records and `kelik verify` (v1.2)
+
+Every compiled page embeds a **proof record** — the same compact JSON
+in an HTML comment and in `<meta name="kelik-proof">` — claiming the
+output's byte and gzip sizes, a deterministic build hash, SHA-256
+hashes of the visible text and the mirror text (equal on every valid
+page: the anti-cloaking rule, machine-checked), the external-request
+count (distinct http(s) image/video URLs; 0 unless the author
+referenced one), accessibility checks (image ALT coverage, heading
+order, WCAG contrast ratios for the theme's colour pairs — black on
+white = 21), budget compliance, and badge presence. The record is
+deterministic (no timestamps) and costs ~1.1 KB, reported as
+`stats.proofBytes`.
+
+```sh
+kelik verify budget.html          # PASS/FAIL per claim, exit 0/1
+kelik verify budget.html --json   # structured claims for agents
+```
+
+`verify` trusts nothing: it recomputes every claim from the file
+itself. Flipping any content byte breaks the build hash; tampering
+with any proof field breaks its claim or the hash (the hash zeroes
+only the size/gzip/hash fields themselves). With `BADGE TRUE`, the
+page also carries a small footer badge — "Built with Kelik · 15.0 KB
+· verified" — linking to the Kelik commands page; the badge's size
+text is itself a verified claim. Without `BADGE`, the badge costs
+zero bytes.
+
 ## Lightweight output guarantees
 
-Measured on the bundled examples (compiler `stats.bytes`, 2026-12-10):
+Measured on the bundled examples (compiler `stats.bytes`, v1.2.0,
+2026-12-10; every size includes the embedded proof record):
 
 | Example             | HTML target | Canvas target (hybrid) |
 |---------------------|------------:|-----------------------:|
-| `plain.kelik`      |     356 B   |               11,666 B |
-| `contact.kelik`    |   1,620 B   |               12,007 B |
-| `zee-developers.kelik` | 1,868 B |               12,878 B |
+| `plain.kelik`      |   1,409 B   |               13,599 B |
+| `contact.kelik`    |   2,763 B   |               14,006 B |
+| `zee-developers.kelik` | 3,103 B |               15,043 B |
+| `budget.kelik`     |   2,389 B   |               14,957 B (budget 20,000: OK) |
 
-Gzipped (what a typical server actually sends): plain 285 B / 4,485 B,
-contact 930 B / 4,609 B, zee-developers 1,053 B / 4,841 B (HTML / canvas).
+Gzipped (what a typical server actually sends): plain 590 B / 5,151 B,
+zee-developers 1,406 B / 5,569 B (HTML / canvas). Before v1.2 the same
+pages were 356 B / 12,506 B (plain) and 1,868 B / 13,808 B
+(zee-developers): the proof record costs 1,053 B on the plain page
+(1,235 B on zee-developers, which has more contrast pairs) — measured
+per compile as `stats.proofBytes`, and counted inside any `BUDGET`.
 
 How to read this honestly:
 
@@ -259,8 +340,9 @@ How to read this honestly:
   uses: CSS rules only for elements present (a plain page ships no `nav a`
   or `form input` rules), **zero JavaScript** when the page has no actions,
   system fonts, minified output, lazy-loaded images. The test suite
-  enforces budgets: plain page < 600 B, the full Zee Developers page
-  < 2,200 B.
+  enforces budgets including the proof record: plain page < 1,500 B,
+  the full Zee Developers page < 3,400 B. Authors can enforce their
+  own per-page budgets with `BUDGET` (above).
 - **Canvas target** pays a fixed runtime cost (~11 KB: layout, drawing,
   hit-testing, keyboard, form handling) plus the content data and the SEO
   mirror (85 B on the plain page, 448 B on the Zee Developers page —
@@ -310,17 +392,20 @@ easily as by people:
 - **`kelik ast`** emits the AST as JSON with `specVersion`, and the AST
   round-trips through the source printer, so agents can transform programs
   structurally and print them back.
-- **Programmatic API:** `compile(source, { target, plugins })` returns
-  `{ output, html, diagnostics, ast, target, stats, bytes }` — everything
-  an agent needs without shelling out. Output is **deterministic**
-  (byte-identical across runs), so diffs and caches are trustworthy.
+- **Programmatic API:** `compile(source, { target, plugins, defaultBudget })`
+  returns `{ output, html, diagnostics, ast, target, stats, bytes, proof,
+  parts }` — everything an agent needs without shelling out, including
+  the embedded proof record and per-part byte costs. `verifyDocument(html)`
+  recomputes a proof from a file. Output is **deterministic**
+  (byte-identical across runs, proof included), so diffs and caches
+  are trustworthy.
 - **Plugins** let agents (and humans) extend the compiler — new checks,
   transforms and generators — through a documented plugin API with an
   example plugin; `kelik bench` measures compile speed and output size so
   improvements are proven, not claimed.
 - **Agent docs:** `docs/AGENTS.md` and `llms.txt` give agents a one-screen
   language card and the full workflow (write → `check --json` → apply
-  fixes → compile → verify stats). Spec versioning (`// kelik: 1.1`
+  fixes → compile → `verify`). Spec versioning (`// kelik: 1.2`
   headers + `kelik migrate`) keeps agent-written code valid across
   releases.
 
@@ -344,7 +429,7 @@ easily as by people:
 | 14 | Self-improvement loop (plugins, bench) | Implemented (plugin API, bench) |
 | 15 | Editor support | Not started |
 | 16 | Playground | Not started |
-| 17 | Testing | 148 tests, all passing |
+| 17 | Testing | 228 tests, all passing |
 | 18 | Security | Implemented + tested |
 | 19 | Documentation | Done (this README + spec + milestones) |
 | 20 | Integration | Done — build, typecheck and full suite green |
@@ -374,6 +459,9 @@ The test suite is organised by compiler phase:
   anti-cloaking, clip hiding, noscript), byte cost.
 - `tests/cli.test.ts` — compile/check/build exit codes and files,
   `--target`, `--json`, `ast`, `grammar`, `migrate`, project loading.
+- `tests/budget-proof.test.ts` — budget parsing/enforcement (KL3021–
+  3023), proof contents, contrast math, verify pass/tamper-fail,
+  badge rendering, CLI verify/check/bench budget behaviour.
 - Agent/plugin/bench suites live alongside these (`tests/agent.test.ts`,
   `tests/plugins.test.ts`, `tests/bench.test.ts`).
 

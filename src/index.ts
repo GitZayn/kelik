@@ -15,7 +15,18 @@ export { tokenize, type LexResult } from "./lexer.js";
 export { analyze } from "./semantic.js";
 export { generate, type CodegenResult } from "./codegen/index.js";
 export { print } from "./printer.js";
-export { buildGrammarJson, GRAMMAR, SPEC_VERSION, type GrammarJson } from "./grammar.js";
+export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, type GrammarJson } from "./grammar.js";
+export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
+export {
+  parseBudget,
+  formatSize,
+  badgeTextFor,
+  contrastRatio,
+  extractProof,
+  BADGE_URL,
+  type ProofRecord,
+  type ContrastPair,
+} from "./proof.js";
 export { applyEdits } from "./fixes.js";
 export {
   createRegistry,
@@ -49,4 +60,4 @@ export type {
 } from "./ast.js";
 export type { Token, TokenKind } from "./tokens.js";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";

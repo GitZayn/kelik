@@ -61,6 +61,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "DESCRIPTION",
   "LANGUAGE",
   "AUTHOR",
+  "BUDGET",
+  "BADGE",
   // Leaf text commands
   "H1",
   "H2",

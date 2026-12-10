@@ -17,7 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "1.1";
+export const SPEC_VERSION = "1.2";
+
+/** Compiler version (semantic versioning; 1.2.0 implements spec 1.2). */
+export const COMPILER_VERSION = "1.2.0";
 
 export interface PropSpec {
   name: string;
@@ -60,6 +63,8 @@ export const HEAD_PROPS: PropSpec[] = [
   { name: "DESCRIPTION", type: "string", required: false, description: "Meta description for search engines." },
   { name: "LANGUAGE", type: "string", required: false, description: "Page language, e.g. \"English\"." },
   { name: "AUTHOR", type: "string", required: false, description: "Page author." },
+  { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it." },
+  { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
 ];
 
 /** Properties allowed inside STYLE and STYLE element rules. All optional strings. */
@@ -276,6 +281,9 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3017", meaning: "Invalid plugin: a plugin or command shape is malformed, a command is registered twice, or a plugin check() threw." },
   { code: "KL3019", meaning: "Invalid style value: contains < > { } ; url( or expression(." },
   { code: "KL3020", meaning: "Misplaced structural command: CELL outside ROW, ROW outside TABLE, a non-ROW child of TABLE, a non-H3/LINK child of SIDEBAR, or SIDEBAR not a direct child of BODY (warning; the content still renders in a fallback form)." },
+  { code: "KL3021", meaning: "Invalid BUDGET format: expected a size such as \"20KB\", \"1500B\" or \"1.5MB\" (decimal units; KiB/MiB binary)." },
+  { code: "KL3022", meaning: "Budget exceeded: the emitted output is larger than the page BUDGET (or the kelik.json default budget). The message reports actual bytes, budget bytes, overage and the largest contributors." },
+  { code: "KL3023", meaning: "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
 ];

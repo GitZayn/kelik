@@ -1,0 +1,40 @@
+// kelik: 1.2
+PAGE "Budget Demo"
+
+HEAD
+    TITLE "Budget Demo"
+    DESCRIPTION "A page with a weight budget and a proof badge"
+    LANGUAGE "English"
+    BUDGET "20KB"
+    BADGE TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#F5F8FC"
+    COLOR "#172B4D"
+    FONT "Arial"
+
+    BUTTON
+        BACKGROUND "#0B57D0"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    H1 "Light by contract"
+    P "This page promises to stay under 20KB. The compiler enforces the promise, and the proof record embedded in the output lets anyone verify it."
+
+    SECTION
+        H2 "How it works"
+        LIST
+            ITEM "BUDGET caps the emitted size, per target"
+            ITEM "Every compile embeds a verifiable proof record"
+            ITEM "kelik verify recomputes every claim from the file"
+        END
+    END
+
+    BUTTON "Get Started"
+END BODY
+
+END PAGE

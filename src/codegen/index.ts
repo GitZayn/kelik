@@ -8,13 +8,20 @@
  *    elements are used for layout or styling.
  *  - "html": lightweight semantic HTML/CSS, only-needed rules,
  *    zero JavaScript unless a button carries an action.
+ *
+ * Both targets embed the spec-1.2 proof record (src/proof.ts) and
+ * report named byte contributors (`parts`) so budget failures can
+ * name the largest costs. `budgetBytes` is the effective budget
+ * (page BUDGET, or the project default); undefined reads the
+ * page's own BUDGET, null means no budget.
  */
 
 import type { ProgramNode } from "../ast.js";
 import type { PluginRegistry } from "../plugins.js";
-import { generateCanvas } from "./canvas.js";
+import type { ProofRecord } from "../proof.js";
+import { generateCanvasFull } from "./canvas.js";
 import { generateCss } from "./css.js";
-import { generateHtml } from "./html.js";
+import { generateHtmlFull } from "./html.js";
 import { generateJs } from "./js.js";
 
 export type Target = "canvas" | "html";
@@ -23,23 +30,29 @@ export interface CodegenResult {
   html: string;
   /** UTF-8 byte length of `html` (the page weight users download). */
   bytes: number;
+  /** The proof record embedded in `html`. */
+  proof: ProofRecord;
+  /** Named byte contributors (runtime/scene/mirror/css/body/proof/shell). */
+  parts: Record<string, number>;
+  /** Byte cost of the embedded proof block (comment + meta). */
+  proofBytes: number;
 }
 
 export function generate(
   ast: ProgramNode,
   target: Target = "canvas",
   registry?: PluginRegistry,
+  budgetBytes?: number | null,
 ): CodegenResult {
-  let html: string;
-  if (target === "html") {
-    const css = generateCss(ast);
-    const js = generateJs(ast);
-    html = generateHtml(ast, css, js, registry);
-  } else {
-    html = generateCanvas(ast, registry);
-  }
-  // TextEncoder keeps codegen environment-agnostic (Node + browser)
-  // while still counting true UTF-8 bytes, not UTF-16 code units.
-  const bytes = new TextEncoder().encode(html).length;
-  return { html, bytes };
+  const assembled =
+    target === "html"
+      ? generateHtmlFull(ast, generateCss(ast), generateJs(ast), registry, budgetBytes)
+      : generateCanvasFull(ast, registry, budgetBytes);
+  return {
+    html: assembled.doc,
+    bytes: assembled.proof.bytes,
+    proof: assembled.proof,
+    parts: assembled.parts,
+    proofBytes: assembled.proofBytes,
+  };
 }

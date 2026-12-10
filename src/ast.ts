@@ -125,7 +125,7 @@ export interface PageNode {
 
 export interface ProgramNode {
   kind: "Program";
-  /** Language spec version this AST conforms to, e.g. "1.1". */
+  /** Language spec version this AST conforms to, e.g. "1.2". */
   specVersion: string;
   /** Version declared by a `// kelik: X.Y` header comment, if present. */
   declaredVersion: string | null;

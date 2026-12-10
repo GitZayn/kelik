@@ -38,11 +38,21 @@ export interface BenchResult {
   warnings: number;
   /** The target that was benchmarked. */
   target: string;
+  /** Effective budget in bytes (page BUDGET or project default), if any. */
+  budget: number | null;
+  /** Whether the output is within budget (null when no budget applies). */
+  budgetOk: boolean | null;
+  /** Bytes over the budget (0 when within; null when no budget applies). */
+  budgetOverBy: number | null;
+  /** Budget usage as a percentage, one decimal (null when no budget). */
+  budgetUsedPct: number | null;
 }
 
 export interface BenchOptions {
   target?: "canvas" | "html";
   plugins?: KelikPlugin[];
+  /** Project default budget in bytes; a page BUDGET overrides it. */
+  defaultBudget?: number | null;
 }
 
 /**
@@ -54,8 +64,13 @@ export function runBench(entries: BenchEntry[], options: BenchOptions = {}): Ben
   const target = options.target ?? "canvas";
   return entries.map((entry) => {
     const started = performance.now();
-    const result = compile(entry.source, { target, plugins: options.plugins });
+    const result = compile(entry.source, {
+      target,
+      plugins: options.plugins,
+      defaultBudget: options.defaultBudget,
+    });
     const compileMs = performance.now() - started;
+    const budget = result.stats.budgetLimit;
     return {
       name: entry.name,
       bytes: result.stats.bytes,
@@ -65,6 +80,11 @@ export function runBench(entries: BenchEntry[], options: BenchOptions = {}): Ben
       errors: result.diagnostics.filter((d) => d.severity === "error").length,
       warnings: result.diagnostics.filter((d) => d.severity === "warning").length,
       target: result.target,
+      budget,
+      budgetOk: result.stats.budgetOk,
+      budgetOverBy: budget === null ? null : Math.max(0, result.stats.bytes - budget),
+      budgetUsedPct:
+        budget === null ? null : Math.round((result.stats.bytes / budget) * 1000) / 10,
     };
   });
 }

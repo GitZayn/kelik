@@ -91,7 +91,7 @@ function diagnosticsOf(source: string) {
 describe("grammar: v1.1 tutorial-layout additions", () => {
   it("registers SIDEBAR, CODE, ROW, CELL and the new props", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("1.1");
+    expect(grammar.specVersion).toBe("1.2");
     const names = grammar.commands.map((c) => c.name);
     for (const name of ["SIDEBAR", "CODE", "ROW", "CELL"]) {
       expect(names).toContain(name);

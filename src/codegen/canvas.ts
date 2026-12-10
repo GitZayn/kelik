@@ -34,6 +34,20 @@ import type {
 } from "../ast.js";
 import { escapeAttr, escapeHtml, pluginCommand, pluginHelpers } from "./html.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
+import {
+  BADGE_URL,
+  assembleWithProof,
+  byteLen,
+  contrastPairsCanvas,
+  extractResourceUrls,
+  extractTokens,
+  pageBadge,
+  pageBudgetBytes,
+  proofCommentTag,
+  proofMetaTag,
+  type AssembledDocument,
+  type ContrastFlags,
+} from "../proof.js";
 
 /* ------------------------------------------------------------------ */
 /* Small helpers (mirroring html.ts semantics)                         */
@@ -119,7 +133,7 @@ function embedJson(value: unknown): string {
 /* Scene tree: the single source both the canvas and mirror render    */
 /* ------------------------------------------------------------------ */
 
-type SceneNode =
+export type SceneNode =
   | { t: "h"; l: number; x: string }
   | { t: "p"; x: string }
   | { t: "li"; x: string }
@@ -277,7 +291,7 @@ function sceneNode(node: BodyNode, inForm: boolean, registry?: PluginRegistry): 
 /* Theme from STYLE                                                    */
 /* ------------------------------------------------------------------ */
 
-interface Theme {
+export interface Theme {
   bg: string;
   fg: string;
   font: string;
@@ -651,7 +665,153 @@ const SHELL_CSS =
 const NOSCRIPT_CSS =
   "html,body{overflow:auto}.kelik-mirror{position:static;width:auto;height:auto;overflow:visible;clip:auto;clip-path:none;white-space:normal}";
 
-export function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): string {
+/** Build the scene tree, appending the proof badge as a footer link. */
+export function buildScene(
+  ast: ProgramNode,
+  registry?: PluginRegistry,
+  badgeText?: string | null,
+): SceneNode[] {
+  const scene = (ast.page?.body?.children ?? []).map((c) => sceneNode(c, false, registry));
+  if (badgeText) {
+    scene.push({
+      t: "box",
+      k: "footer",
+      c: [{ t: "a", href: BADGE_URL, x: badgeText }],
+    });
+  }
+  return scene;
+}
+
+/** Visible-text tokens of a scene, in drawing order (proof hashing). */
+export function sceneVisibleTokens(scene: readonly SceneNode[]): string[] {
+  const tokens: string[] = [];
+  const walk = (node: SceneNode): void => {
+    switch (node.t) {
+      case "h":
+      case "p":
+      case "li":
+      case "code":
+      case "a":
+      case "btn":
+        tokens.push(node.x);
+        return;
+      case "table":
+        for (const row of node.rows) tokens.push(...row);
+        return;
+      case "img":
+        tokens.push(node.alt);
+        return;
+      case "in":
+        tokens.push(node.name);
+        return;
+      case "vid":
+        tokens.push("Video");
+        return;
+      case "quote":
+        tokens.push(node.x);
+        if (node.attr) tokens.push(node.attr);
+        return;
+      case "form":
+        if (node.title) tokens.push(node.title);
+        for (const child of node.c) walk(child);
+        return;
+      case "box":
+        for (const child of node.c) walk(child);
+        return;
+      case "plugin":
+        for (const op of node.ops) walk(op);
+        for (const child of node.c) walk(child);
+        return;
+      case "spacer":
+        return;
+    }
+  };
+  for (const node of scene) walk(node);
+  return tokens;
+}
+
+/** Which contrast pairs a scene needs (proof a11y checks). */
+export function sceneContrastFlags(scene: readonly SceneNode[], theme: Theme): ContrastFlags {
+  const flags: ContrastFlags = {
+    heading: false,
+    link: false,
+    button: false,
+    darkButton: false,
+    code: false,
+    headerBand: theme.hdrBg !== "",
+    sidebar: false,
+  };
+  const walk = (node: SceneNode): void => {
+    switch (node.t) {
+      case "h":
+        flags.heading = true;
+        return;
+      case "a":
+        flags.link = true;
+        return;
+      case "btn":
+        flags.button = true;
+        if (node.dark) flags.darkButton = true;
+        return;
+      case "code":
+        flags.code = true;
+        return;
+      case "form":
+        flags.heading = true;
+        for (const child of node.c) walk(child);
+        return;
+      case "box":
+        if (node.k === "sidebar") flags.sidebar = true;
+        for (const child of node.c) walk(child);
+        return;
+      case "plugin":
+        for (const op of node.ops) walk(op);
+        for (const child of node.c) walk(child);
+        return;
+      default:
+        return;
+    }
+  };
+  for (const node of scene) walk(node);
+  return flags;
+}
+
+/** Resource URLs referenced by a scene (image/video sources). */
+export function sceneResourceUrls(scene: readonly SceneNode[]): string[] {
+  const urls: string[] = [];
+  const walk = (node: SceneNode): void => {
+    switch (node.t) {
+      case "img":
+      case "vid":
+        urls.push(node.src);
+        return;
+      case "box":
+      case "form":
+        for (const child of node.c) walk(child);
+        return;
+      case "plugin":
+        for (const op of node.ops) walk(op);
+        for (const child of node.c) walk(child);
+        return;
+      default:
+        return;
+    }
+  };
+  for (const node of scene) walk(node);
+  return urls;
+}
+
+export interface CanvasBuildOptions {
+  badgeText?: string | null;
+  proofJson?: string;
+}
+
+/** Assemble the canvas-target document (proof payloads inserted verbatim). */
+export function assembleCanvas(
+  ast: ProgramNode,
+  registry?: PluginRegistry,
+  options: CanvasBuildOptions = {},
+): { doc: string; scene: SceneNode[]; theme: Theme; mirror: string; parts: Record<string, number> } {
   const page = ast.page;
   const headProps = page?.head?.props ?? [];
 
@@ -660,7 +820,7 @@ export function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): str
   const author = propString(headProps, "AUTHOR");
   const lang = langCode(propString(headProps, "LANGUAGE"));
 
-  const scene = (page?.body?.children ?? []).map((c) => sceneNode(c, false, registry));
+  const scene = buildScene(ast, registry, options.badgeText);
   const theme = buildTheme(ast);
 
   // JSON-LD structured data (fields omitted when absent).
@@ -687,13 +847,60 @@ export function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): str
   html += `<title>${escapeHtml(title)}</title>`;
   if (description) html += `<meta name="description" content="${escapeAttr(description)}">`;
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
+  // Proof record (spec 1.2): mirrored in a meta tag and a comment.
+  html += proofMetaTag(options.proofJson ?? "");
+  html += proofCommentTag(options.proofJson ?? "");
   html += `<script type="application/ld+json">${jsonLd}</script>`;
   html += `<style>${SHELL_CSS}</style>`;
   html += `<noscript><style>${NOSCRIPT_CSS}</style></noscript>`;
   html += "</head><body>";
   html += `<canvas id="z" role="img" aria-label="${escapeAttr(summary)}" aria-describedby="kelik-text" tabindex="0"></canvas>`;
-  html += `<div class="kelik-mirror" id="kelik-text">${mirror}</div>`;
-  html += `<script>var S=${embedJson(scene)};var T=${embedJson(theme)};${buildRuntime(runtimeFeatures(scene, theme))}</script>`;
+  const mirrorDiv = `<div class="kelik-mirror" id="kelik-text">${mirror}</div>`;
+  html += mirrorDiv;
+  const sceneJson = embedJson(scene);
+  const themeJson = embedJson(theme);
+  const runtime = buildRuntime(runtimeFeatures(scene, theme));
+  html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}</script>`;
   html += "</body></html>";
-  return html;
+  return {
+    doc: html,
+    scene,
+    theme,
+    mirror,
+    parts: {
+      runtime: byteLen(runtime),
+      scene: byteLen(sceneJson),
+      theme: byteLen(themeJson),
+      mirror: byteLen(mirrorDiv),
+    },
+  };
+}
+
+/** Full canvas-target generation: document + proof record + byte parts. */
+export function generateCanvasFull(
+  ast: ProgramNode,
+  registry?: PluginRegistry,
+  budgetBytes?: number | null,
+): AssembledDocument {
+  return assembleWithProof({
+    target: "canvas",
+    budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
+    badge: pageBadge(ast),
+    build: (badgeText, proofJson) => {
+      const built = assembleCanvas(ast, registry, { badgeText, proofJson });
+      return {
+        doc: built.doc,
+        visibleTokens: sceneVisibleTokens(built.scene),
+        mirrorTokens: extractTokens(built.mirror),
+        contrast: contrastPairsCanvas(built.theme, sceneContrastFlags(built.scene, built.theme)),
+        a11yFragment: built.mirror,
+        resourceUrls: [...sceneResourceUrls(built.scene), ...extractResourceUrls(built.mirror)],
+        parts: built.parts,
+      };
+    },
+  });
+}
+
+export function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): string {
+  return generateCanvasFull(ast, registry).doc;
 }

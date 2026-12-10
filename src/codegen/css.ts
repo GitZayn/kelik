@@ -262,6 +262,22 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(input, "border-radius", "6px");
   }
 
+  // Proof badge (HEAD BADGE TRUE): one small footer rule, emitted
+  // only when the badge is rendered — zero cost otherwise.
+  const badgeProp = page?.head?.props.find((p) => p.name.toUpperCase() === "BADGE");
+  const badgeOn =
+    badgeProp !== undefined &&
+    (badgeProp.value === true ||
+      (typeof badgeProp.value === "string" && badgeProp.value.trim().toUpperCase() === "TRUE"));
+  if (badgeOn) {
+    const badge = rule(".kelik-badge");
+    addDecl(badge, "text-align", "center");
+    addDecl(badge, "padding", "18px");
+    addDecl(badge, "font-size", "13px");
+    const badgeLink = rule(".kelik-badge a");
+    addDecl(badgeLink, "color", "inherit");
+  }
+
   // User styles: global props land on body, rules merge into the
   // matching base rule when one exists (fewer bytes than repeating
   // the selector), otherwise they open a new rule.

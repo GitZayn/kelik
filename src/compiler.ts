@@ -14,17 +14,24 @@
  *    accessible, with a <noscript> fallback.
  *  - "html": the HTML/CSS target (lightweight, SEO-friendly).
  *
+ * Budget contract (spec 1.2): a HEAD BUDGET (or a project default
+ * budget) caps the emitted size per target. Over-budget output is
+ * KL3022 (error, output null, but stats still report the measured
+ * size); output within 10% of the limit warns KL3023.
+ *
  * Compilation is deterministic: same input + same options → byte-identical
- * output. No timestamps or randomness are embedded.
+ * output. No timestamps or randomness are embedded (the proof record
+ * included — see src/proof.ts).
  */
 
 import { gzipSync } from "node:zlib";
-import { hasErrors, type Diagnostic } from "./diagnostics.js";
+import { error, hasErrors, warning, type Diagnostic } from "./diagnostics.js";
 import { parse } from "./parser.js";
 import { analyze } from "./semantic.js";
 import { generate, type Target } from "./codegen/index.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
-import type { ProgramNode } from "./ast.js";
+import { getProp, type ProgramNode } from "./ast.js";
+import { formatBytes, pageBudgetBytes, type ProofRecord } from "./proof.js";
 
 export type { Target };
 
@@ -32,6 +39,11 @@ export interface CompileOptions {
   target?: Target;
   /** Plugins registering additional `plugin:NAME` commands. */
   plugins?: KelikPlugin[];
+  /**
+   * Project default budget in bytes (kelik.json "budget"). A page
+   * HEAD BUDGET overrides it. Null/undefined means no default.
+   */
+  defaultBudget?: number | null;
 }
 
 export interface CompileStats {
@@ -41,6 +53,12 @@ export interface CompileStats {
   gzipBytes: number;
   /** External requests the page makes: 1 document + referenced images. */
   requests: number;
+  /** Effective budget in bytes (page BUDGET or project default), if any. */
+  budgetLimit: number | null;
+  /** Whether the output is within budget (null when no budget applies). */
+  budgetOk: boolean | null;
+  /** Byte cost of the embedded proof record (0 when no output). */
+  proofBytes: number;
 }
 
 export interface CompileResult {
@@ -55,8 +73,12 @@ export interface CompileResult {
   /** The target that produced (or would have produced) the output. */
   target: Target;
   stats: CompileStats;
-  /** UTF-8 byte size of the output (0 when output is null). */
+  /** UTF-8 byte size of the output (measured even on budget failure; 0 when no output was generated). */
   bytes: number;
+  /** The proof record embedded in the output (also set on budget failure). */
+  proof: ProofRecord | null;
+  /** Named byte contributors of the output (runtime/scene/mirror/css/body/proof/shell). */
+  parts: Record<string, number>;
 }
 
 function countRequests(output: string): number {
@@ -67,6 +89,25 @@ function countRequests(output: string): number {
   for (const m of output.matchAll(/"src"\s*:\s*"([^"]+)"/g)) urls.add(m[1] as string);
   return 1 + urls.size;
 }
+
+/** "runtime 10,234 bytes, mirror 448 bytes, proof 912 bytes" (largest first). */
+export function largestContributors(parts: Record<string, number>, count = 3): string {
+  return Object.entries(parts)
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, count)
+    .map(([name, n]) => `${name} ${formatBytes(n)}`)
+    .join(", ");
+}
+
+const EMPTY_STATS: CompileStats = {
+  bytes: 0,
+  gzipBytes: 0,
+  requests: 0,
+  budgetLimit: null,
+  budgetOk: null,
+  proofBytes: 0,
+};
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   const target: Target = options.target ?? "canvas";
@@ -85,16 +126,59 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       diagnostics: all,
       ast,
       target,
-      stats: { bytes: 0, gzipBytes: 0, requests: 0 },
+      stats: { ...EMPTY_STATS },
       bytes: 0,
+      proof: null,
+      parts: {},
     };
   }
 
-  const { html, bytes } = generate(ast, target, registry);
+  const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;
+  const generated = generate(ast, target, registry, budgetLimit);
+  const { html, bytes, proof, parts, proofBytes } = generated;
   const stats: CompileStats = {
     bytes,
     gzipBytes: gzipSync(html).length,
     requests: countRequests(html),
+    budgetLimit,
+    budgetOk: budgetLimit === null ? null : bytes <= budgetLimit,
+    proofBytes,
   };
-  return { output: html, html, diagnostics: all, ast, target, stats, bytes };
+
+  if (budgetLimit !== null) {
+    const budgetProp = ast.page.head ? getProp(ast.page.head.props, "BUDGET") : undefined;
+    const span = budgetProp?.span ?? ast.page.span;
+    if (bytes > budgetLimit) {
+      const overage = bytes - budgetLimit;
+      all.push(
+        error(
+          "KL3022",
+          `Budget exceeded: ${target} output is ${formatBytes(bytes)}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`,
+          span,
+        ),
+      );
+      return {
+        output: null,
+        html: null,
+        diagnostics: all,
+        ast,
+        target,
+        stats,
+        bytes,
+        proof,
+        parts,
+      };
+    }
+    if (bytes >= budgetLimit * 0.9) {
+      all.push(
+        warning(
+          "KL3023",
+          `Near budget: ${target} output is ${formatBytes(bytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - bytes)} to spare)`,
+          span,
+        ),
+      );
+    }
+  }
+
+  return { output: html, html, diagnostics: all, ast, target, stats, bytes, proof, parts };
 }

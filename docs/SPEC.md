@@ -1,8 +1,10 @@
 # Kelik Language Specification
 
-**Version:** 1.1
-**Status:** Stable for the v1.1 compiler (additive over 1.0: tutorial-layout
-commands `SIDEBAR`, `CODE`, `ROW`, `CELL`; `LINK ACTIVE`; `BUTTON VARIANT`)
+**Version:** 1.2
+**Status:** Stable for the v1.2 compiler (additive over 1.1: the budget
+contract `BUDGET`, the proof badge `BADGE`, embedded proof records and
+`kelik verify`; 1.1 was additive over 1.0 with the tutorial-layout
+commands `SIDEBAR`, `CODE`, `ROW`, `CELL`, `LINK ACTIVE`, `BUTTON VARIANT`)
 **File extension:** `.kelik`
 
 Kelik is a programming language for building lightweight websites. A Kelik
@@ -12,7 +14,7 @@ single self-contained web page. The primary output target draws the entire
 page on an HTML `<canvas>` element (see §7.1); an alternative target emits
 conventional HTML/CSS (§7.2).
 
-This document is the normative specification of Kelik v1.1: its alphabet,
+This document is the normative specification of Kelik v1.2: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -26,10 +28,10 @@ blocks:
 
 | Block    | Purpose                                                        |
 | -------- | -------------------------------------------------------------- |
-| `HEAD`   | Page metadata: title, description, language, author.          |
+| `HEAD`   | Page metadata: title, description, language, author, budget, badge. |
 | `STYLE`  | Page-wide style properties and per-element style rules.        |
 | `BODY`   | The visible content: headings, text, images, links, forms…     |
-| `SCRIPT` | Reserved for future use; parsed but never executed in v1.1.     |
+| `SCRIPT` | Reserved for future use; parsed but never executed in v1.2.     |
 
 Example:
 
@@ -160,10 +162,10 @@ is terminated exactly like every other line.
 
 ### 3.2 Keywords
 
-The reserved words of Kelik v1.1 are:
+The reserved words of Kelik v1.2 are:
 
 - Structure: `PAGE HEAD BODY STYLE SCRIPT END`
-- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR`
+- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE`
 - Leaf commands: `H1 H2 H3 P TEXT ITEM CODE CELL`
 - Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW`
 - Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM`
@@ -366,7 +368,7 @@ source.
 
 | Node          | Produced by | Contents |
 | ------------- | ----------- | -------- |
-| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"1.1"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"1.2"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
 | `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
 | `HeadNode`    | `HEAD`      | `props: Prop[]`. |
 | `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
@@ -431,6 +433,8 @@ required) is an error (KL3010). A missing required property is an error
 | `DESCRIPTION` | Meta description / page summary.                     |
 | `LANGUAGE`    | Page language, as a name (`"English"`) or code (`"en"`). Defaults to English. |
 | `AUTHOR`      | Page author.                                         |
+| `BUDGET`      | Page-weight budget contract (v1.2): a size string such as `"20KB"` (§6.7). |
+| `BADGE`       | Boolean (v1.2). `TRUE` renders the proof badge (§7.5). Defaults to `FALSE`. |
 
 **IMAGE**:
 
@@ -486,6 +490,31 @@ may contain any body items, but only `INPUT` and `BUTTON` have form
 behaviour.
 
 **STYLE** properties are listed in §6.4.
+
+### 6.7 Budget contract (v1.2)
+
+`HEAD BUDGET` is a page-weight contract: a size string such as `"20KB"`,
+`"1500B"` or `"1.5MB"`. Units are **decimal** — `1KB = 1000 bytes`,
+`1MB = 1000KB` — matching how page weight is usually quoted; the binary
+units `KiB` (1024) and `MiB` are also accepted, and a bare number means
+bytes. Amounts may be decimal (`"2.5KB"`); zero, negative and otherwise
+malformed values are an error (KL3021, with a fix).
+
+The budget is enforced **per target**: compilation fails with KL3022
+when the emitted output for the chosen target exceeds the budget. The
+diagnostic reports the actual byte size, the budget, the overage, and
+the largest byte contributors (runtime, scene, mirror, CSS, body,
+proof, shell — measured from the code-generation parts). Output within
+10% of the limit (at least 90% used, but not over) warns KL3023 and
+still compiles; `kelik check` therefore warns near the limit and fails
+over it, measuring against its `--target` (default `canvas`).
+
+A project may set a default budget with `"budget": "20KB"` in
+`kelik.json` (§10.2); a page `BUDGET` overrides it. The proof record
+(§7.5) carries the effective budget and whether it was met, and
+`kelik bench` reports compliance per file. The budget counts the whole
+emitted document, proof record and badge included — the contract is
+about the bytes a visitor downloads, with no exceptions.
 
 ### 6.3 URL policy
 
@@ -851,7 +880,9 @@ nothing else:
 
 1. `<!DOCTYPE html>` and `<html lang="…">` (language from `HEAD LANGUAGE`).
 2. In `<head>`: charset and viewport `<meta>` elements; `<title>`; meta
-   description and author when present in `HEAD`; one JSON-LD
+   description and author when present in `HEAD`; the proof record
+   (§7.5) as one `<meta name="kelik-proof">` and one
+   `<!--kelik-proof:...-->` comment; one JSON-LD
    `<script type="application/ld+json">` `WebPage` block (§7.1.2); one
    shell `<style>` element.
 3. The shell `<style>` may contain only: a margin/padding reset for
@@ -870,7 +901,7 @@ nothing else:
 
 No other elements, attributes, or styles are permitted in the shell. In
 particular there are no content-styling CSS rules, no external resources,
-and no hidden keyboard-capture input in v1.1 (§7.1.6).
+and no hidden keyboard-capture input in v1.2 (§7.1.6).
 
 ### 7.2 HTML target (`--target html`)
 
@@ -968,6 +999,86 @@ pages load fast.
    the build report states the measured numbers per page rather than
    promising a figure here.
 
+### 7.5 Proof record and badge (v1.2)
+
+Every emitted document, on both targets, embeds a **proof record**: a
+compact JSON object mirrored in an HTML comment
+(`<!--kelik-proof:{...}-->`) and in `<meta name="kelik-proof">`. The
+proof is always embedded — it is part of the document's measured
+weight, and the compiler reports its byte cost (`stats.proofBytes`,
+~1.1 KB on a plain page: two copies of a ~500-byte record). The proof
+is deterministic: no timestamps, no randomness; the same source always
+produces byte-identical proof bytes.
+
+The record claims:
+
+| Field | Claim |
+| ----- | ----- |
+| `v`, `kelik`, `spec`, `target` | Proof format version (1), compiler version, spec version, output target. |
+| `bytes`, `gzip` | UTF-8 byte size and gzip size (node zlib) of the whole document. |
+| `build` | Deterministic build hash (below). |
+| `visible`, `mirror`, `mirrorOk` | SHA-256 of the normalised visible text and of the normalised mirror text, and whether they are equal. |
+| `requests` | External requests on load: distinct absolute `http(s)` URLs in resource-loading positions (`img`/`video` src). Anchor hrefs are navigation, not requests; relative resources are same-origin. Zero unless the author referenced an external image or video. |
+| `budget` | `[limitBytes, withinBudget]`, or `null` when no budget applies. |
+| `badge` | Whether the proof badge is rendered. |
+| `a11y.alt` | `[images, imagesWithAlt, ok]` — every emitted `<img>` carries an `alt` attribute (missing source `ALT` warns KL3014 at compile time). |
+| `a11y.headings` | `[levels, ok]` — heading levels in document order; sane means the first heading is `H1` and levels never skip. |
+| `a11y.contrast` | WCAG contrast pairs `[pair, fg, bg, ratio, ok]` for the theme's text/background combinations (text, heading, link, button, button-dark, code, header, sidebar — those the page uses). Ratios use the WCAG 2.x relative-luminance formula, rounded to two decimals (black on white = 21); `ok` is ratio ≥ 4.5, `null` when a colour is not a plain colour (e.g. a gradient). |
+
+**Normalised text.** Visible text is collected in document order
+(headings, paragraphs, list items, code, table cells, link and button
+labels, form titles and field labels, image alt text, badge text);
+mirror text is extracted from the mirror (canvas target) or the body
+(HTML target) the same way. Normalisation removes decorative curly
+quotes, strips a leading em/en-dash attribution marker, collapses
+whitespace, drops empty tokens and joins with newlines. Both sides use
+the identical normalisation, so it reconciles purely decorative
+framing without hiding content differences. On the canvas target the
+two hashes are computed from genuinely different layers (the scene
+the canvas draws vs the mirror HTML), which makes the equality claim
+a machine-checked form of the anti-cloaking rule (§7.1.2).
+
+**Build hash (normative).** Replace the proof JSON payload in both
+the comment and the meta with the canonical proof JSON (object keys
+sorted, no insignificant whitespace) in which `bytes` and `gzip` are
+0 and `build` is 64 zero characters; SHA-256 the UTF-8 bytes of the
+result. Because only the three volatile fields are zeroed, the hash
+covers every other byte of the document and every other proof field:
+flipping any content byte, or tampering with any proof field, breaks
+the build-hash claim. (The size and gzip claims are themselves
+recomputed directly, so tampering with them fails those claims
+instead.) A `pad` field of `"0"`s may appear when the size/gzip
+fixed-point needed it; it is covered by the hash like any field.
+
+**Badge.** `HEAD BADGE TRUE` renders a small footer badge —
+`Built with Kelik · {size} · verified`, where `{size}` is the
+document's true size (`356 B`, `1.9 KB`, …) — linking to
+`https://kelik-theta.vercel.app/commands.html`. On the canvas target
+the badge is a drawn footer link and appears in the mirror like any
+other content; on the HTML target it is a `<footer class="kelik-badge">`
+with one small CSS rule. When `BADGE` is absent or `FALSE` the badge
+costs zero bytes: output is byte-identical to a badge-less page apart
+from the proof record itself (whose `badge` field reads `false`).
+
+### 7.6 Verification (v1.2)
+
+`kelik verify <file.html>` re-reads an emitted file, extracts the
+proof, and **recomputes every claim from the file itself**: sizes,
+build hash, visible/mirror hashes (from the embedded scene and
+mirror on the canvas target; from the body on the HTML target),
+request count, ALT coverage, heading order, contrast pairs (from the
+embedded theme or stylesheet), budget compliance, and badge presence
+with its exact size text. It prints PASS/FAIL per claim and overall,
+exits 0 on pass and 1 on fail, and supports `--json`.
+
+Verification passes when the proof is present and self-consistent,
+every claim recomputes exactly, the mirror is equivalent to the
+visible content, and the budget (when one applies) is met.
+Accessibility findings inside the proof (a contrast pair below 4.5, a
+skipped heading level) are reported claims: they pass verification
+when they recompute accurately, and the report shows them — verify
+proves the record is truthful; it does not gate on WCAG perfection.
+
 ---
 
 ## 8. Error codes
@@ -1008,6 +1119,9 @@ reused or renumbered within a major version (§12).
 | KL3017 | error    | semantic | Invalid plugin: malformed plugin/command shape, duplicate registration, or a plugin `check()` threw. |
 | KL3019 | error    | semantic | Invalid style value: contains `<`, `>`, `{`, `}`, `;`, `url(` or `expression(` (§6.4). |
 | KL3020 | warning  | semantic | Misplaced structural command (v1.1): `CELL` outside `ROW`, `ROW` outside `TABLE`, a non-`ROW` child of `TABLE`, a non-`H3`/`LINK` child of `SIDEBAR`, or `SIDEBAR` not a direct child of `BODY` (§4.1 item 9). Rendering falls back gracefully. |
+| KL3021 | error    | semantic | Invalid `BUDGET` format (v1.2): expected a size such as `"20KB"` (§6.7). Carries a fix. |
+| KL3022 | error    | semantic | Budget exceeded (v1.2): emitted output larger than the effective `BUDGET`. Reports actual bytes, budget bytes, overage and largest contributors (§6.7). |
+| KL3023 | warning  | semantic | Near budget (v1.2): emitted output within 10% of the `BUDGET` limit (§6.7). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
@@ -1105,6 +1219,14 @@ breaking change (§12).
     (v1.1).** The dark variant is always `#282A35` with white text.
     *Rationale:* "dark" must mean the same thing on every page and both
     targets; authors wanting another colour restyle `BUTTON` itself.
+24. **Budget units are decimal (v1.2).** `1KB = 1000 bytes`.
+    *Rationale:* page weight is quoted decimally by browsers, hosts and
+    performance tools; binary units remain available as `KiB`/`MiB` for
+    authors who mean them.
+25. **The proof record is always embedded (v1.2).** There is no opt-out.
+    *Rationale:* a proof that can be switched off proves nothing about
+    the pages that matter; the record's ~1.1 KB cost is measured and
+    reported instead of hidden, and the budget contract counts it.
 
 ---
 
@@ -1142,6 +1264,7 @@ file and the page sources it lists.
 | `pages`   | string[] | yes      | Page source files, relative to the project root. Each compiles to a same-named `.html` file (`index.kelik` → `index.html`). |
 | `output`  | string   | no       | Output directory, relative to the project root. Default `"dist"`. |
 | `options.minify` | boolean | no | Minify generated output (§7.4). Default `true`. |
+| `budget`  | string   | no       | Default page-weight budget for every page, e.g. `"20KB"` (§6.7). A page `BUDGET` overrides it. |
 
 Links between pages use ordinary relative URLs (`URL "/about.html"` or
 `URL "about.html"`), validated by the URL policy (§6.3). The compiler does
@@ -1191,11 +1314,14 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **1.1**). The
-  compiler is versioned with semantic versioning; compiler 1.1.0
-  implements language 1.1. Language 1.1 is additive over 1.0 (tutorial-
-  layout commands, two properties, one diagnostic code); 1.0 programs
-  compile unchanged, and `kelik migrate` reports them compatible.
+- The language is versioned `MAJOR.MINOR` (this document: **1.2**). The
+  compiler is versioned with semantic versioning; compiler 1.2.0
+  implements language 1.2. Language 1.2 is additive over 1.1 (the
+  `BUDGET`/`BADGE` head properties, proof records, `kelik verify`,
+  three diagnostic codes); language 1.1 was additive over 1.0
+  (tutorial-layout commands, two properties, one diagnostic code).
+  Older programs compile unchanged — output gains the proof record —
+  and `kelik migrate` reports them compatible.
 - **Minor language versions are additive:** new commands, properties,
   actions, and diagnostic codes may be added; existing programs keep their
   meaning. New diagnostic codes take the next free number in their range.
@@ -1242,6 +1368,11 @@ alongside this specification in the compiler repository.)
   compiler version and options produces byte-identical output. Code
   generation uses no timestamps, random values, or environment-dependent
   ordering. This makes compiled output diffable and cacheable.
+- **Proof records and verification (v1.2).** Every emitted document
+  embeds the proof record of §7.5, and `kelik verify` recomputes it
+  from the file (§7.6). Agents can therefore check a compiled page —
+  its weight, its budget compliance, its mirror equivalence — without
+  trusting the build that produced it.
 - **Programmatic API.** The compiler exposes a `compile(source, options)`
   function returning `{ output, diagnostics, ast }` without touching the
   filesystem, so agents and editors can compile in-process.

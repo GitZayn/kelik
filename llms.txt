@@ -29,12 +29,13 @@
 ## CLI
 
 - `kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]`
-- `kelik check <input.kelik> [--json]` — JSON diagnostics array
+- `kelik check <input.kelik> [--target canvas|html] [--json]` — JSON diagnostics array (budget KL3022/KL3023 measured per target)
+- `kelik verify <file.html> [--json]` — recompute the embedded proof record from the file (PASS/FAIL per claim, exit 0/1)
 - `kelik build [dir]` — build a project from `kelik.json`
 - `kelik ast <input.kelik>` — AST as JSON (kind Program, specVersion, spans)
 - `kelik grammar` — print grammar.json
 - `kelik migrate <input.kelik>` — report the spec version a file targets
-- `kelik bench [files...] [--json]` — compile stats (bytes, gzip, requests)
+- `kelik bench [files...] [--json]` — compile stats (bytes, gzip, requests, budget compliance)
 - `kelik --version` / `kelik --help`
 
 Exit codes: 0 success (warnings allowed), 1 compile/read errors,
@@ -45,9 +46,10 @@ Exit codes: 0 success (warnings allowed), 1 compile/read errors,
 ```ts
 import { compile, parse, print, buildGrammarJson, applyFix } from "kelik";
 
-const grammar = buildGrammarJson();        // language definition (specVersion "1.1")
+const grammar = buildGrammarJson();        // language definition (specVersion "1.2")
 const result = compile(source, { target: "canvas" });
-// result: { output, html, diagnostics, ast, target, stats, bytes }
+// result: { output, html, diagnostics, ast, target, stats, bytes, proof, parts }
+// verifyDocument(result.html) recomputes the proof claims from the file
 // diagnostics: { severity, code, message, span, fix? } — apply fix.edits, recompile
 ```
 
@@ -56,6 +58,7 @@ const result = compile(source, { target: "canvas" });
 - [examples/plain.kelik](examples/plain.kelik): minimal page
 - [examples/contact.kelik](examples/contact.kelik): FORM with INPUTs
 - [examples/zee-developers.kelik](examples/zee-developers.kelik): full site page
+- [examples/budget.kelik](examples/budget.kelik): BUDGET contract + proof badge (v1.2)
 
 ## Key facts
 
@@ -63,10 +66,11 @@ const result = compile(source, { target: "canvas" });
   structure; leaves H1–H3/P/TEXT/ITEM; containers HEADER/NAV/MAIN/
   SECTION/FOOTER/DIV/LIST/TABLE; prop blocks IMAGE/LINK/BUTTON/INPUT/
   VIDEO; FORM; plugin commands as `plugin:NAME`.
-- Files declare their spec with a `// kelik: 1.1` header comment.
+- Files declare their spec with a `// kelik: 1.2` header comment.
+- Page-weight budgets (v1.2): `HEAD BUDGET "20KB"` (decimal units) fails compilation over budget (KL3022, largest contributors named) and warns within 10% (KL3023); `kelik.json` `"budget"` sets a project default. Every output embeds a deterministic proof record (sizes, build hash, visible/mirror hashes, request count, ALT/heading/WCAG-contrast checks, budget, badge) verifiable with `kelik verify`; `HEAD BADGE TRUE` renders the visible proof badge.
 - Diagnostics use stable KL codes (KL1xxx lexer, KL2xxx parser,
   KL3xxx semantic, KL4xxx project) and often carry a
   machine-applicable `fix` (description + text edits).
 - The AST round-trips: `parse(print(ast))` equals `ast` after
   `canonicalize()` (spans stripped, TEXT-prop folding).
-- Version: Kelik 1.1.0, spec 1.1. See [CHANGELOG.md](CHANGELOG.md).
+- Version: Kelik 1.2.0, spec 1.2. See [CHANGELOG.md](CHANGELOG.md).

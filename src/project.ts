@@ -15,6 +15,7 @@ import path from "node:path";
 
 import type { Diagnostic } from "./diagnostics.js";
 import { error, spanAt } from "./diagnostics.js";
+import { parseBudget } from "./proof.js";
 
 export interface KelikProject {
   name: string;
@@ -24,6 +25,8 @@ export interface KelikProject {
   target: "canvas" | "html";
   /** Plugin module paths, relative to the project directory. */
   plugins: string[];
+  /** Default page-weight budget in bytes ("budget": "20KB"), if set. */
+  budget: number | null;
 }
 
 const PROJECT_FILE = "kelik.json";
@@ -38,7 +41,7 @@ function defaultProject(dir: string): KelikProject {
     : existsSync(indexEntry)
       ? "index.kelik"
       : "main.kelik";
-  return { name, entry, outDir: "dist", target: "canvas", plugins: [] };
+  return { name, entry, outDir: "dist", target: "canvas", plugins: [], budget: null };
 }
 
 function describeType(value: unknown): string {
@@ -147,6 +150,27 @@ export function loadProject(dir: string): {
           spanAt(1, 1),
         ),
       );
+    }
+  }
+
+  const budget = record.budget;
+  if (budget !== undefined) {
+    const parsed =
+      typeof budget === "string"
+        ? parseBudget(budget)
+        : typeof budget === "number" && budget > 0
+          ? Math.round(budget)
+          : null;
+    if (parsed === null) {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"budget" in ${PROJECT_FILE} must be a size such as "20KB" (or a byte count), found ${describeType(budget)}`,
+          spanAt(1, 1),
+        ),
+      );
+    } else {
+      project.budget = parsed;
     }
   }
 

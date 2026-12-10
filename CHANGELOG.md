@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [1.2.0] - 2026-12-10
+
+Budget-contract release (language spec 1.2, additive over 1.1):
+pages can promise a maximum weight, every output carries a
+machine-verifiable proof record, and `kelik verify` checks it.
+1.1 programs compile unchanged; their output gains the proof
+record (~1.1 KB, measured and reported).
+
+### Added
+
+- **`HEAD BUDGET`** (string, e.g. `"20KB"`): a page-weight
+  contract enforced per target. Decimal units (1KB = 1000 bytes;
+  `KiB`/`MiB` binary, bare numbers are bytes). Over budget fails
+  compilation with **KL3022** (actual bytes, budget, overage and
+  the largest contributors — runtime/scene/mirror/CSS/body/proof/
+  shell); within 10% warns **KL3023**. Malformed budgets are
+  **KL3021** with a fix. `"budget"` in `kelik.json` sets a project
+  default that a page `BUDGET` overrides; `kelik check --target`
+  measures either target; `kelik bench` gains a Budget column.
+- **Proof records.** Every emitted document embeds the same compact
+  JSON in an HTML comment and `<meta name="kelik-proof">`: byte and
+  gzip sizes, a deterministic build hash (SHA-256 of the document
+  with the proof's volatile fields zeroed — tampering with any
+  content byte or proof field breaks it), SHA-256 hashes of the
+  normalised visible text and mirror text (equal = anti-cloaking,
+  machine-checked), external-request count (distinct http(s)
+  image/video URLs), accessibility checks (image ALT coverage,
+  heading order, WCAG contrast ratios for the theme's colour
+  pairs), budget compliance and badge presence. No timestamps:
+  same input, byte-identical proof. `stats.proofBytes` reports the
+  cost (1,053 B on the plain page).
+- **`kelik verify <file.html> [--json]`**: recomputes every proof
+  claim from the file itself — PASS/FAIL per claim, exit 0/1.
+  Flipping a content byte fails the build hash; tampering with the
+  proof fails its claims. `verifyDocument()` is exported for
+  programmatic use.
+- **`HEAD BADGE`** (boolean): `TRUE` renders a footer badge
+  "Built with Kelik · {size} · verified" linking to the Kelik
+  commands page, on both targets (drawn footer link + mirror entry
+  on canvas). The badge's size text is a verified claim. Absent or
+  `FALSE`, it costs zero bytes.
+- `examples/budget.kelik`: budget + badge demo (14,957 B canvas,
+  within its 20KB budget; 2,389 B html).
+- Compile JSON/stats now include `budget`, `proofBytes`, the full
+  `proof` record and per-part byte costs (`parts`).
+
+### Changed
+
+- Language spec version is now 1.2 (`grammar.json` regenerated;
+  the printer emits `// kelik: 1.2`). Output sizes grow by the
+  proof record: plain page 356 → 1,409 B (html), 12,506 →
+  13,599 B (canvas); zee-developers 1,868 → 3,103 B (html),
+  13,808 → 15,043 B (canvas). Test-suite byte budgets updated to
+  include the proof cost.
+- `kelik check` accepts `--target` (it codegens internally to
+  measure budgets).
+
 ## [1.1.0] - 2026-12-10
 
 Tutorial-layout release (language spec 1.1, additive over 1.0):

@@ -65,8 +65,8 @@ describe("html target: zee-developers example", () => {
     expect(html).toContain('alt="Website Development"');
   });
 
-  it("stays under the 2200-byte lightweight budget (HTML target)", () => {
-    expect(bytes).toBeLessThan(2200);
+  it("stays under the 3400-byte lightweight budget incl. proof record (HTML target)", () => {
+    expect(bytes).toBeLessThan(3400);
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 });
@@ -78,8 +78,8 @@ describe("html target: plain example (lightweight guarantees)", () => {
     expect(html).not.toContain("<script");
   });
 
-  it("stays under the 600-byte budget (HTML target)", () => {
-    expect(bytes).toBeLessThan(600);
+  it("stays under the 1500-byte budget incl. proof record (HTML target)", () => {
+    expect(bytes).toBeLessThan(1500);
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 
@@ -201,7 +201,7 @@ describe("codegen dispatch: generate() and compile() targets", () => {
     // The AST is returned for tooling, stamped with the spec version.
     expect(result.ast).not.toBeNull();
     expect(result.ast?.kind).toBe("Program");
-    expect(result.ast?.specVersion).toBe("1.1");
+    expect(result.ast?.specVersion).toBe("1.2");
     // Stats: byte size, gzip size and request count.
     expect(result.stats.bytes).toBe(result.bytes);
     expect(result.stats.gzipBytes).toBeGreaterThan(0);

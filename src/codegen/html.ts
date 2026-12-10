@@ -17,6 +17,19 @@ import type {
 } from "../ast.js";
 import { getProp } from "../ast.js";
 import type { PluginRegistry } from "../plugins.js";
+import {
+  BADGE_URL,
+  assembleWithProof,
+  byteLen,
+  contrastPairsHtml,
+  extractResourceUrls,
+  extractTokens,
+  pageBadge,
+  pageBudgetBytes,
+  proofCommentTag,
+  proofMetaTag,
+  type AssembledDocument,
+} from "../proof.js";
 
 /** Helpers handed to plugin renderers. */
 export interface PluginHelpers {
@@ -264,12 +277,86 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext): string
   }
 }
 
-export function generateHtml(
+/**
+ * Visible-text tokens of the page from the AST side, mirroring
+ * renderNode's semantics exactly (same fallbacks, same table
+ * handling), for the proof record's mirror-equivalence hash.
+ */
+export function astVisibleTokens(
+  ast: ProgramNode,
+  registry?: PluginRegistry,
+  badgeText?: string | null,
+): string[] {
+  const tokens: string[] = [];
+  const walk = (node: BodyNode): void => {
+    switch (node.kind) {
+      case "Leaf":
+        tokens.push(node.text);
+        return;
+      case "Container": {
+        if (node.tag === "TABLE") {
+          const rows = node.children.filter(
+            (c) => c.kind === "Container" && c.tag === "ROW",
+          );
+          if (rows.length > 0) {
+            for (const row of rows) {
+              if (row.kind !== "Container") continue;
+              for (const cell of row.children) {
+                if (cell.kind === "Leaf") tokens.push(cell.text);
+              }
+            }
+            return;
+          }
+        }
+        for (const child of node.children) walk(child);
+        return;
+      }
+      case "Form":
+        if (node.title) tokens.push(node.title);
+        for (const child of node.children) walk(child);
+        return;
+      case "Plugin": {
+        const command = pluginCommand(registry, node);
+        if (command) tokens.push(...extractTokens(command.renderHtml(node, pluginHelpers)));
+        for (const child of node.children) walk(child);
+        return;
+      }
+      case "Image":
+        tokens.push(propString(node.props, "ALT") ?? "");
+        return;
+      case "Link":
+        tokens.push(
+          propString(node.props, "TEXT") ?? node.text ?? propString(node.props, "URL") ?? "Link",
+        );
+        return;
+      case "Button":
+        tokens.push(propString(node.props, "TEXT") ?? node.text ?? "Button");
+        return;
+      case "Input":
+        tokens.push(propString(node.props, "NAME") ?? "field");
+        return;
+      case "Video":
+        return;
+    }
+  };
+  for (const child of ast.page?.body?.children ?? []) walk(child);
+  if (badgeText) tokens.push(badgeText);
+  return tokens;
+}
+
+export interface HtmlBuildOptions {
+  badgeText?: string | null;
+  proofJson?: string;
+}
+
+/** Assemble the HTML-target document (proof payloads inserted verbatim). */
+export function assembleHtml(
   ast: ProgramNode,
   css: string,
   js: string,
   registry?: PluginRegistry,
-): string {
+  options: HtmlBuildOptions = {},
+): { doc: string; body: string } {
   const page = ast.page;
   const headProps = page?.head?.props ?? [];
 
@@ -283,16 +370,63 @@ export function generateHtml(
   html += `<title>${escapeHtml(title)}</title>`;
   if (description) html += `<meta name="description" content="${escapeAttr(description)}">`;
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
+  // Proof record (spec 1.2): mirrored in a meta tag and a comment.
+  html += proofMetaTag(options.proofJson ?? "");
+  html += proofCommentTag(options.proofJson ?? "");
   if (css) html += `<style>${css}</style>`;
   html += "</head><body>";
 
   const ctx: RenderContext = { usedIds: new Set(), registry };
   const children = page?.body?.children ?? [];
-  html += children.map((c) => renderNode(c, false, ctx)).join("");
+  let body = children.map((c) => renderNode(c, false, ctx)).join("");
+  if (options.badgeText) {
+    body += `<footer class="kelik-badge"><a href="${BADGE_URL}">${escapeHtml(options.badgeText)}</a></footer>`;
+  }
+  html += body;
 
   // The runtime is a fixed compiler-owned string (see js.ts); it
   // never contains user text, so it is emitted verbatim.
   if (js) html += `<script>${js}</script>`;
   html += "</body></html>";
-  return html;
+  return { doc: html, body };
+}
+
+/** Full HTML-target generation: document + proof record + byte parts. */
+export function generateHtmlFull(
+  ast: ProgramNode,
+  css: string,
+  js: string,
+  registry?: PluginRegistry,
+  budgetBytes?: number | null,
+): AssembledDocument {
+  return assembleWithProof({
+    target: "html",
+    budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
+    badge: pageBadge(ast),
+    build: (badgeText, proofJson) => {
+      const { doc, body } = assembleHtml(ast, css, js, registry, { badgeText, proofJson });
+      return {
+        doc,
+        visibleTokens: astVisibleTokens(ast, registry, badgeText),
+        mirrorTokens: extractTokens(body),
+        contrast: contrastPairsHtml(css, body),
+        a11yFragment: body,
+        resourceUrls: extractResourceUrls(body),
+        parts: {
+          css: css ? byteLen(`<style>${css}</style>`) : 0,
+          js: js ? byteLen(`<script>${js}</script>`) : 0,
+          body: byteLen(body),
+        },
+      };
+    },
+  });
+}
+
+export function generateHtml(
+  ast: ProgramNode,
+  css: string,
+  js: string,
+  registry?: PluginRegistry,
+): string {
+  return generateHtmlFull(ast, css, js, registry).doc;
 }

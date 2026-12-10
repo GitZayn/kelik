@@ -27,16 +27,19 @@ import { compile, type CompileResult } from "./compiler.js";
 import { formatDiagnostics, hasErrors, type Diagnostic } from "./diagnostics.js";
 import { loadProject } from "./project.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
-import { buildGrammarJson, SPEC_VERSION } from "./grammar.js";
+import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
 import { parse } from "./parser.js";
+import { verifyDocument } from "./verify.js";
 
-const VERSION = "kelik 1.1.0";
+const VERSION = `kelik ${COMPILER_VERSION}`;
 
 const USAGE = `Usage:
   kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]
                                                    Compile one file (default target: canvas)
-  kelik check <input.kelik> [--json]             Check a file without writing output
+  kelik check <input.kelik> [--target canvas|html] [--json]
+                                                   Check a file without writing output
+  kelik verify <file.html> [--json]              Verify an emitted file against its proof record
   kelik build [dir]                               Build a project (kelik.json, default: current directory)
   kelik ast <input.kelik>                        Print the AST as JSON
   kelik grammar                                   Print grammar.json (machine-readable language definition)
@@ -95,6 +98,8 @@ function diagnosticsJson(diagnostics: Diagnostic[]): string {
 
 interface PluginLoad {
   plugins: KelikPlugin[];
+  /** Project default budget in bytes from kelik.json, if set. */
+  budget: number | null;
   error: string | null;
 }
 
@@ -128,6 +133,7 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
     if (hasErrors(diagnostics)) {
       return {
         plugins: [],
+        budget: null,
         error: formatDiagnostics(diagnostics, "", path.join(dir, "kelik.json")),
       };
     }
@@ -138,12 +144,12 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
         plugins.push(...(await importPluginFile(absolute)));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return { plugins: [], error: `cannot load plugin ${pluginPath}: ${message}` };
+        return { plugins: [], budget: null, error: `cannot load plugin ${pluginPath}: ${message}` };
       }
     }
-    return { plugins, error: null };
+    return { plugins, budget: project.budget, error: null };
   }
-  return { plugins: [], error: null };
+  return { plugins: [], budget: null, error: null };
 }
 
 async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<PluginLoad> {
@@ -154,10 +160,10 @@ async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<P
       plugins.push(...(await importPluginFile(absolute)));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { plugins: [], error: `cannot load plugin ${pluginPath}: ${message}` };
+      return { plugins: [], budget: null, error: `cannot load plugin ${pluginPath}: ${message}` };
     }
   }
-  return { plugins, error: null };
+  return { plugins, budget: null, error: null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -188,9 +194,10 @@ function runCompile(
   source: string,
   target: Target,
   plugins: KelikPlugin[],
+  defaultBudget?: number | null,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins });
+    return compile(source, { target, plugins, defaultBudget });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -282,7 +289,7 @@ async function commandCompile(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, target, loaded.plugins);
+  const result = runCompile(source, target, loaded.plugins, loaded.budget);
   if (result === null) return 1;
 
   const ok = !hasErrors(result.diagnostics) && result.html !== null;
@@ -301,6 +308,17 @@ async function commandCompile(args: string[]): Promise<number> {
           bytes: result.stats.bytes,
           gzipBytes: result.stats.gzipBytes,
           requests: result.stats.requests,
+          budget: {
+            limit: result.stats.budgetLimit,
+            ok: result.stats.budgetOk,
+            overBy:
+              result.stats.budgetLimit === null
+                ? null
+                : Math.max(0, result.stats.bytes - result.stats.budgetLimit),
+          },
+          proofBytes: result.stats.proofBytes,
+          proof: result.proof,
+          parts: result.parts,
           diagnostics: result.diagnostics.map(diagnosticJson),
         },
         null,
@@ -312,8 +330,12 @@ async function commandCompile(args: string[]): Promise<number> {
 
   printDiagnosticsHuman(result.diagnostics, source, input);
   if (!ok) return 1;
+  const budgetNote =
+    result.stats.budgetLimit === null
+      ? ""
+      : `, budget ${result.stats.budgetLimit} bytes: OK (${result.bytes} used)`;
   process.stdout.write(
-    `Compiled ${input} -> ${destination} (${result.bytes} bytes, ${target} target)\n`,
+    `Compiled ${input} -> ${destination} (${result.bytes} bytes, ${target} target${budgetNote})\n`,
   );
   return 0;
 }
@@ -325,9 +347,22 @@ async function commandCompile(args: string[]): Promise<number> {
 async function commandCheck(args: string[]): Promise<number> {
   let input: string | null = null;
   let json = false;
-  for (const arg of args) {
+  let target: Target = "canvas";
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
     if (arg === "--json") json = true;
-    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (arg === "--target") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--target needs a value (canvas or html)");
+      const parsed = parseTarget(value);
+      if (parsed === null) return usageError(`invalid target: ${value} (expected canvas or html)`);
+      target = parsed;
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      const parsed = parseTarget(arg.slice("--target=".length));
+      if (parsed === null) return usageError(`invalid target: ${arg.slice("--target=".length)} (expected canvas or html)`);
+      target = parsed;
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
     else if (input === null) input = arg;
     else return usageError(`unexpected argument: ${arg}`);
   }
@@ -342,7 +377,9 @@ async function commandCheck(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, "canvas", loaded.plugins);
+  // Check codegens internally so budget claims (KL3022/KL3023) are
+  // measured against the real output for the chosen target.
+  const result = runCompile(source, target, loaded.plugins, loaded.budget);
   if (result === null) return 1;
 
   if (json) {
@@ -392,7 +429,7 @@ async function commandBuild(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, project.target, loaded.plugins);
+  const result = runCompile(source, project.target, loaded.plugins, project.budget);
   if (result === null) return 1;
 
   printDiagnosticsHuman(result.diagnostics, source, entryPath);
@@ -572,19 +609,29 @@ async function commandBench(args: string[]): Promise<number> {
     return 1;
   }
 
-  const results: BenchResult[] = runBench(entries, { plugins: loaded.plugins });
+  const results: BenchResult[] = runBench(entries, {
+    plugins: loaded.plugins,
+    defaultBudget: loaded.budget,
+  });
 
   if (json) {
     process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
     return 0;
   }
 
-  const header = ["File", "Bytes", "Gzip", "Requests", "Compile ms", "Errors", "Warnings"];
+  const budgetCell = (r: BenchResult): string => {
+    if (r.budget === null) return "-";
+    return r.budgetOk
+      ? `${r.budget} OK (${r.budgetUsedPct}%)`
+      : `${r.budget} OVER +${r.budgetOverBy}`;
+  };
+  const header = ["File", "Bytes", "Gzip", "Requests", "Budget", "Compile ms", "Errors", "Warnings"];
   const rows: string[][] = results.map((r: BenchResult) => [
     r.name,
     String(r.bytes),
     String(r.gzipBytes),
     String(r.requests),
+    budgetCell(r),
     r.compileMs.toFixed(2),
     String(r.errors),
     String(r.warnings),
@@ -597,6 +644,61 @@ async function commandBench(args: string[]): Promise<number> {
   process.stdout.write(`${formatRow(header)}\n`);
   for (const row of rows) process.stdout.write(`${formatRow(row)}\n`);
   return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* verify                                                              */
+/* ------------------------------------------------------------------ */
+
+async function commandVerify(args: string[]): Promise<number> {
+  let input: string | null = null;
+  let json = false;
+  for (const arg of args) {
+    if (arg === "--json") json = true;
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (input === null) input = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (input === null) return usageError("verify needs an HTML file");
+
+  const { source, exitCode } = readInput(input);
+  if (source === null) return exitCode;
+
+  const report = verifyDocument(source);
+
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: report.ok,
+          file: input,
+          target: report.target,
+          bytes: report.bytes,
+          claims: report.claims.map((claim) => ({
+            name: claim.name,
+            ok: claim.ok,
+            detail: claim.detail,
+            ...(claim.expected !== undefined ? { expected: claim.expected } : {}),
+            ...(claim.actual !== undefined ? { actual: claim.actual } : {}),
+          })),
+          proof: report.proof,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return report.ok ? 0 : 1;
+  }
+
+  for (const claim of report.claims) {
+    process.stdout.write(`${claim.ok ? "PASS" : "FAIL"} ${claim.name}: ${claim.detail}\n`);
+  }
+  process.stdout.write(
+    report.ok
+      ? `Verified ${input}: all proof claims hold (${report.bytes} bytes, ${report.target} target)\n`
+      : `Verification FAILED for ${input}: ${report.claims.filter((c) => !c.ok).length} claim(s) failed\n`,
+  );
+  return report.ok ? 0 : 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -620,6 +722,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandCompile(args);
     case "check":
       return commandCheck(args);
+    case "verify":
+      return commandVerify(args);
     case "build":
       return commandBuild(args);
     case "ast":

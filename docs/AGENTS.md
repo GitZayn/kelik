@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 1.1`. Keywords are
+   them). Start the file with `// kelik: 1.2`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -44,12 +44,22 @@ disagree, the spec wins.
    both valid values) gets no fix — decide it yourself.
 5. **Compile.** `kelik compile page.kelik --json` writes the output
    document and prints `{ ok, target, bytes, gzipBytes, requests,
-   diagnostics }`. Default target is `canvas` (see below);
-   `--target html` selects the HTML/CSS target.
-6. **Bench page weight.** `kelik bench --json` compiles the example
-   pages (or files you pass) and reports bytes/gzip/requests per
-   file. Kelik output is meant to be light — if a page grows,
-   check what grew.
+   budget, proofBytes, proof, parts, diagnostics }`. Default target
+   is `canvas` (see below); `--target html` selects the HTML/CSS
+   target. A page may cap its own weight with `HEAD BUDGET "20KB"`
+   (decimal units): over budget is KL3022 (the message names the
+   largest byte contributors — shrink those), within 10% warns
+   KL3023. `kelik check --target html` measures the html output.
+6. **Verify the proof.** Every output embeds a proof record (sizes,
+   build hash, mirror-equivalence hashes, contrast pairs, budget,
+   badge). `kelik verify page.html --json` recomputes every claim
+   from the file itself — run it after compiling, and treat any
+   FAIL as a build problem, not a warning. `HEAD BADGE TRUE` adds
+   a visible "Built with Kelik · {size} · verified" footer badge.
+7. **Bench page weight.** `kelik bench --json` compiles the example
+   pages (or files you pass) and reports bytes/gzip/requests plus
+   budget compliance per file. Kelik output is meant to be light —
+   if a page grows, check what grew (`parts` in compile JSON).
 
 Programmatically, the same loop is one import:
 
@@ -57,7 +67,7 @@ Programmatically, the same loop is one import:
 import { compile, buildGrammarJson, applyFix, print, parse } from "kelik";
 
 const grammar = buildGrammarJson();          // the language definition
-let result = compile(source);                // { output, diagnostics, ast, stats, ... }
+let result = compile(source);                // { output, diagnostics, ast, stats, proof, parts, ... }
 for (const d of result.diagnostics) {
   if (d.fix) source = applyFix(source, d);   // repair, then recompile
 }
@@ -75,7 +85,8 @@ result = compile(source);
 | `kelik compile <file> --json` | `{ ok, target, bytes, gzipBytes, requests, diagnostics }`; the document is still written to the `-o` path |
 | `kelik ast <file>` | The AST as JSON (`kind: "Program"`, `specVersion`, `declaredVersion`, spans on every node) |
 | `kelik grammar` | `grammar.json`: the machine-readable language definition |
-| `kelik bench [files...] --json` | Per-file compile stats as JSON |
+| `kelik bench [files...] --json` | Per-file compile stats as JSON (incl. budget compliance) |
+| `kelik verify <file.html> --json` | `{ ok, target, bytes, claims, proof }` — every proof claim recomputed from the file |
 | `kelik migrate <file>` | Reports the spec version the file targets (same-major minors are compatible; other majors exit 1) |
 
 A diagnostic in JSON:
@@ -109,7 +120,7 @@ table (with meanings) is `errorCodes` in `grammar.json` and SPEC §8.
 | --- | --- | --- |
 | KL1001–1003 | lexer | unterminated string, unexpected character, bad escape |
 | KL2001–2007 | parser | expected token, unclosed block, unexpected END, missing string, END name mismatch, content outside PAGE, duplicate PAGE |
-| KL3001–3017 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin |
+| KL3001–3023 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023) |
 | KL4001–4002 | project | unreadable/invalid `kelik.json`, invalid project field |
 
 ## Applying fixes
@@ -198,18 +209,32 @@ plugins from sources you trust.
 
 Compiling the same source with the same options produces
 byte-identical output — no timestamps, no randomness, no
-environment-dependent ordering. Compiled output is therefore
-diffable and cacheable, and `stats` (`bytes`, `gzipBytes`,
-`requests`) is a reliable page-weight signal for `kelik bench`.
+environment-dependent ordering (the embedded proof record included).
+Compiled output is therefore diffable and cacheable, and `stats`
+(`bytes`, `gzipBytes`, `requests`, `budgetLimit`, `budgetOk`,
+`proofBytes`) is a reliable page-weight signal for `kelik bench`.
+
+**Budgets and proofs (1.2).** `HEAD BUDGET "20KB"` (decimal units;
+`KiB`/`MiB` binary) makes page weight a contract: KL3022 fails the
+compile over budget with the largest contributors named, KL3023
+warns within 10%. A `kelik.json` `"budget"` sets the project
+default. Every output embeds a proof record (comment + meta):
+sizes, a deterministic build hash, visible/mirror text hashes
+(equal = no cloaking), external-request count, ALT/heading/WCAG
+contrast checks, budget and badge claims. `kelik verify` (or
+`verifyDocument()` in the API) recomputes all of it from the file —
+flipping any byte fails. `HEAD BADGE TRUE` renders the visible
+badge; absent, it costs zero bytes.
 
 ## Versioning
 
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"1.1"`) and `ast.declaredVersion` (what
-the file declared, or null). A mismatch warns KL3016.
-`kelik migrate <file>` reports the declared version; in 1.1 it is
+the compiler implements, `"1.2"`) and `ast.declaredVersion` (what
+the file declared, or null). A mismatch warns KL3016 (older minors
+of the same major are compatible — minors are additive).
+`kelik migrate <file>` reports the declared version; in 1.2 it is
 a no-op check that defines the upgrade path.
 
 ## Working on the compiler
@@ -232,14 +257,14 @@ a no-op check that defines the upgrade path.
 
 ## Language card
 
-Kelik 1.1 — line-oriented; one command per line; blocks close with
+Kelik 1.2 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 1.1`. Exactly one `PAGE` per file.
+with `// kelik: 1.2`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
-`HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR) · `STYLE`
+`HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE) · `STYLE`
 (global style props + element rules: element keyword line opens a
 rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
 raw lines, never executed).
@@ -280,16 +305,27 @@ booleans):
 mailto:, tel: or relative only (`javascript:` is rejected) · INPUT
 belongs inside FORM; INPUT NAMEs must be unique per page.
 
+**Budget & proof (1.2):** `BUDGET "20KB"` in HEAD caps emitted size
+per target (decimal units, KiB/MiB binary; over = KL3022 error with
+largest contributors, within 10% = KL3023 warning; `kelik.json`
+`"budget"` = project default). `BADGE TRUE` renders a footer badge
+"Built with Kelik · {size} · verified". Every output embeds a
+deterministic proof record (sizes, build hash, mirror-equivalence
+hashes, request count, ALT/heading/contrast checks) — verify any
+file with `kelik verify <file.html>`.
+
 **Plugins:** `plugin:NAME` commands (inline `plugin:NAME "text"`
 or block form until END), discovered via `grammar.json`.
 
 **Minimal example:**
 
 ```kelik
-// kelik: 1.1
+// kelik: 1.2
 PAGE "Home"
 HEAD
     TITLE "Home"
+    BUDGET "20KB"
+    BADGE TRUE
 END HEAD
 BODY
     H1 "Hello"
@@ -300,10 +336,12 @@ END PAGE
 ```
 
 **Agent commands:** `kelik grammar` (language definition) ·
-`kelik check <file> --json` (diagnostics) · `kelik compile <file>
---json` (build + stats) · `kelik ast <file>` · `kelik bench
---json`. Diagnostics carry stable `KL####` codes; apply a
-diagnostic's `fix.edits` in reverse order, then recompile.
+`kelik check <file> --json` (diagnostics; `--target html` measures
+the html output for budgets) · `kelik compile <file> --json`
+(build + stats + proof + parts) · `kelik verify <file.html>
+--json` (recompute proof claims) · `kelik ast <file>` ·
+`kelik bench --json`. Diagnostics carry stable `KL####` codes;
+apply a diagnostic's `fix.edits` in reverse order, then recompile.
 Targets: `canvas` (default) and `html`. Full spec: docs/SPEC.md.
 
 <!-- LANGUAGE CARD END -->

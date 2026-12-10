@@ -1,6 +1,6 @@
 # Kelik Examples
 
-Four small programs that show what Kelik looks like and what the compiler
+Five small programs that show what Kelik looks like and what the compiler
 produces. Compile any of them with:
 
 ```sh
@@ -33,7 +33,7 @@ What it demonstrates:
 - The lightweight guarantee: because the page uses no actions, forms or
   navigation, the compiled output contains **no JavaScript at all** and only
   the CSS rules the page actually needs. The test suite budgets this example
-  at **under 600 bytes** of HTML.
+  at **under 1,500 bytes** of HTML (including the v1.2 proof record).
 
 ## `contact.kelik` — forms and inputs
 
@@ -64,7 +64,7 @@ What it demonstrates:
   with `loading="lazy"`), and a `BUTTON` with `ACTION "OPEN_CONTACT"` (compiled
   to a `data-kelik-action` attribute plus the small action runtime).
 - The lightweight guarantee at real-world scale: the test suite budgets this
-  example at **under 2,200 bytes** of HTML.
+  example at **under 3,400 bytes** of HTML (including the proof record).
 
 ## `tutorial.kelik` — a W3Schools-style tutorial page (v1.1)
 
@@ -80,6 +80,21 @@ What it demonstrates:
   ≥760px, link row below) and its `<aside>` equivalent on the HTML target.
 - `CODE` boxes with escaped, line-broken source text on both targets.
 - Header-row tables with zebra striping, and section background bands.
+
+## `budget.kelik` — the budget contract and proof badge (v1.2)
+
+A page that promises to stay under 20KB (`BUDGET "20KB"`) and shows its
+proof badge (`BADGE TRUE`).
+
+What it demonstrates:
+
+- The budget contract: compilation fails (KL3022) if either target's
+  output exceeds the budget, and warns (KL3023) within 10%.
+- The embedded proof record: `kelik verify budget.html` recomputes
+  every claim (sizes, build hash, mirror equivalence, contrast,
+  budget, badge) from the file itself.
+- The footer badge — "Built with Kelik · 15.0 KB · verified" — whose
+  size text is itself a verified claim.
 
 ## Running the examples through the tests
 

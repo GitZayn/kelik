@@ -1,7 +1,7 @@
 /**
  * Kelik source printer: AST → canonical Kelik source.
  *
- * Canonical form: a `// kelik: 1.1` header line, uppercase keywords,
+ * Canonical form: a `// kelik: 1.2` header line, uppercase keywords,
  * one command per line, 2-space indentation per nesting level, named
  * END lines (`END HEAD`, `END SECTION`, ...), and escaped strings.
  *
@@ -20,8 +20,8 @@
  *     the same idea, except it prints as a leading TEXT leaf child
  *     (plugin props cannot be named TEXT) and an empty plugin text
  *     folds to null.
- *  2. Declared version. The printer always emits the `// kelik: 1.1`
- *     header, so a reparse reports `declaredVersion: "1.1"` even when
+ *  2. Declared version. The printer always emits the `// kelik: 1.2`
+ *     header, so a reparse reports `declaredVersion: "1.2"` even when
  *     the original source declared nothing. `canonicalize()` sets
  *     `declaredVersion` to the spec version on both sides.
  */

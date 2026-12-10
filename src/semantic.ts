@@ -38,6 +38,7 @@ import type {
 } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
 import type { PluginRegistry } from "./plugins.js";
+import { parseBudget } from "./proof.js";
 
 /**
  * Language tables come from grammar.ts — the single source of truth
@@ -259,6 +260,26 @@ class Analyzer {
     this.checkUnknownProps(head.props, HEAD_PROPS, "HEAD");
     this.checkDuplicateProps(head.props, "HEAD");
     this.checkValueKinds(head.props, HEAD_PROP_SPECS, "HEAD");
+    const budget = getProp(head.props, "BUDGET");
+    if (budget !== undefined && typeof budget.value === "string" && parseBudget(budget.value) === null) {
+      this.reportError(
+        "KL3021",
+        `Invalid BUDGET "${budget.value}": expected a size such as "20KB", "1500B" or "1.5MB" (decimal units: 1KB = 1000 bytes; KiB/MiB are binary)`,
+        budget.span,
+        {
+          description: 'Change BUDGET to "20KB"',
+          edits: [
+            {
+              line: budget.span.line,
+              column: budget.span.column,
+              endLine: budget.span.endLine,
+              endColumn: budget.span.endColumn,
+              newText: 'BUDGET "20KB"',
+            },
+          ],
+        },
+      );
+    }
     if (getProp(head.props, "TITLE") === undefined) {
       this.reportWarning("KL3009", "Missing TITLE in HEAD", head.span);
     }
