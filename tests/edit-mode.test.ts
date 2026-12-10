@@ -436,9 +436,12 @@ END PAGE
     // Recaptured in the 3.9 device-matrix pass: fixed-header brand
     // fitting (brand/tagline measured at rendered size, shrunk to
     // one line, SZ override cleared for the brand render).
+    // Recaptured for CODE style overrides: canvas code layout
+    // reads per-node sz/szS (class/instance SIZE) instead of only
+    // the theme code size, changing the runtime bytes.
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "016fa69d9f4fbc88844caea4dadeb3f267f5b3d0035e0b1a94ff53db9b879f07",
+      "412d0506fde54fcf555dfe81868f4052e5f14aa7d68b9cdf4e27bab3e3030246",
     );
   });
 });
