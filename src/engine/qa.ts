@@ -358,7 +358,9 @@ async function browserChecks(
               const isControl = /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(tagName);
               const isPill = tagName === "A" && (style.display !== "inline" || style.backgroundColor !== "rgba(0, 0, 0, 0)");
               if (!isControl && !isPill) continue;
-              if (rect.height < tapMin || rect.width < tapMin) {
+              // Compare rounded CSS pixels: sub-pixel layout can put an
+              // exactly-44px target at 43.98, which is a 44px target.
+              if (Math.round(rect.height) < tapMin || Math.round(rect.width) < tapMin) {
                 smallTargets.push({
                   label: String(el.textContent ?? tagName).trim().slice(0, 40) || tagName,
                   width: Math.round(rect.width),

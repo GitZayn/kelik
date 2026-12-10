@@ -1164,7 +1164,7 @@ export function generateCss(ast: ProgramNode): string {
       const footerA = rule("footer a");
       addDecl(footerA, "display", "inline-flex");
       addDecl(footerA, "align-items", "center");
-      addDecl(footerA, "min-height", "44px");
+      addDecl(footerA, "min-height", "48px");
       const headerActive = rule("header nav a.active");
       const activeBg = ruleValue("LINK", "ACTIVEBACKGROUND");
       addDecl(headerActive, "background", activeBg && isSafeValue(activeBg) ? minifyValue(activeBg) : "rgba(43,127,255,0.18)");
