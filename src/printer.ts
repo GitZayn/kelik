@@ -59,6 +59,9 @@ function indent(level: number): string {
 }
 
 function printProp(prop: Prop, level: number): string {
+  if (prop.token !== undefined) {
+    return `${indent(level)}${prop.name} TOKEN ${quoted(prop.token)}`;
+  }
   const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
   return `${indent(level)}${prop.name} ${value}`;
 }
@@ -97,12 +100,13 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
         out.push(`${indent(level)}END CODE`);
         return;
       }
-      if (node.accents && node.accents.length > 0) {
+      if ((node.accents && node.accents.length > 0) || (node.props && node.props.length > 0)) {
         out.push(`${indent(level)}${node.tag}`);
         out.push(`${indent(level + 1)}TEXT ${quoted(node.text)}`);
-        for (const accent of node.accents) {
+        for (const accent of node.accents ?? []) {
           out.push(`${indent(level + 1)}ACCENT ${quoted(accent.text)} ${quoted(accent.color)}`);
         }
+        printProps(node.props ?? [], level + 1, out);
         out.push(`${indent(level)}END ${node.tag}`);
         return;
       }
@@ -122,8 +126,21 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
           ? `${indent(level)}FORM`
           : `${indent(level)}FORM ${quoted(node.title)}`,
       );
+      printProps(node.props ?? [], level + 1, out);
       for (const child of node.children) printBodyNode(child, level + 1, out);
       out.push(`${indent(level)}END FORM`);
+      return;
+    }
+    case "Include": {
+      out.push(`${indent(level)}INCLUDE ${quoted(node.path)}`);
+      return;
+    }
+    case "Slot": {
+      out.push(`${indent(level)}SLOT ${quoted(node.name)}`);
+      return;
+    }
+    case "Pages": {
+      out.push(`${indent(level)}PAGES`);
       return;
     }
     case "Plugin": {
@@ -149,8 +166,9 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
       return;
     }
     case "DataTable":
-    case "DataForm": {
-      const name = node.kind === "DataTable" ? "DATATABLE" : "DATAFORM";
+    case "DataForm":
+    case "DataStats": {
+      const name = node.kind === "DataTable" ? "DATATABLE" : node.kind === "DataStats" ? "DATASTATS" : "DATAFORM";
       if (node.props.length === 0) {
         out.push(`${indent(level)}${name} ${quoted(node.table)}`);
         return;
@@ -160,14 +178,122 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
       out.push(`${indent(level)}END ${name}`);
       return;
     }
+    case "Use": {
+      out.push(`${indent(level)}USE ${quoted(node.component)}`);
+      if (node.values.length > 0 || node.children.length > 0) {
+        for (const value of node.values) {
+          const rendered =
+            typeof value.value === "boolean" ? (value.value ? "TRUE" : "FALSE") : quoted(value.value);
+          out.push(`${indent(level + 1)}${value.name} ${rendered}`);
+        }
+        for (const child of node.children) printBodyNode(child, level + 1, out);
+        out.push(`${indent(level)}END USE`);
+      }
+      return;
+    }
+    case "Call": {
+      const head = `${indent(level)}CALL ${quoted(node.action)}${node.label !== null ? ` ${quoted(node.label)}` : ""}`;
+      if (node.props.length === 0) {
+        out.push(head);
+        return;
+      }
+      out.push(head);
+      printProps(node.props, level + 1, out);
+      out.push(`${indent(level)}END CALL`);
+      return;
+    }
+    case "PayButton": {
+      const head = `${indent(level)}PAYBUTTON${node.label !== null ? ` ${quoted(node.label)}` : ""}`;
+      if (node.props.length === 0) {
+        out.push(head);
+        return;
+      }
+      out.push(head);
+      printProps(node.props, level + 1, out);
+      out.push(`${indent(level)}END PAYBUTTON`);
+      return;
+    }
+    case "Tabs": {
+      out.push(`${indent(level)}TABS`);
+      printProps(node.props, level + 1, out);
+      for (const tab of node.tabs) {
+        out.push(`${indent(level + 1)}TAB ${quoted(tab.label)}`);
+        for (const child of tab.children) printBodyNode(child, level + 2, out);
+        out.push(`${indent(level + 1)}END TAB`);
+      }
+      out.push(`${indent(level)}END TABS`);
+      return;
+    }
+    case "Playground": {
+      out.push(`${indent(level)}PLAYGROUND`);
+      printProps(node.props, level + 1, out);
+      for (const preset of node.presets) {
+        out.push(`${indent(level + 1)}PRESET ${quoted(preset.label)}`);
+        out.push(`${indent(level + 2)}CODE ${quoted(preset.code)}`);
+        out.push(`${indent(level + 1)}END PRESET`);
+      }
+      out.push(`${indent(level)}END PLAYGROUND`);
+      return;
+    }
+    case "Accordion": {
+      out.push(`${indent(level)}ACCORDION`);
+      printProps(node.props, level + 1, out);
+      for (const item of node.items) {
+        out.push(`${indent(level + 1)}ITEM ${quoted(item.title)}`);
+        for (const child of item.children) printBodyNode(child, level + 2, out);
+        out.push(`${indent(level + 1)}END ITEM`);
+      }
+      out.push(`${indent(level)}END ACCORDION`);
+      return;
+    }
+    case "Modal": {
+      out.push(`${indent(level)}MODAL ${quoted(node.id)}`);
+      printProps(node.props, level + 1, out);
+      for (const child of node.children) printBodyNode(child, level + 1, out);
+      out.push(`${indent(level)}END MODAL`);
+      return;
+    }
+    case "Countdown": {
+      out.push(`${indent(level)}COUNTDOWN ${quoted(node.target)}`);
+      if (node.props.length > 0) {
+        printProps(node.props, level + 1, out);
+        out.push(`${indent(level)}END COUNTDOWN`);
+      }
+      return;
+    }
+    case "OpenHours": {
+      out.push(`${indent(level)}OPENHOURS`);
+      printProps(node.props, level + 1, out);
+      out.push(`${indent(level)}END OPENHOURS`);
+      return;
+    }
     default: {
-      printPropBlock(node, level, out);
+      if (
+        node.kind === "Image" ||
+        node.kind === "Link" ||
+        node.kind === "Button" ||
+        node.kind === "Input" ||
+        node.kind === "Video" ||
+        node.kind === "Slide"
+      ) {
+        printPropBlock(node, level, out);
+      }
     }
   }
 }
 
 function printPage(page: PageNode, out: string[]): void {
   out.push(page.name === null ? "PAGE" : `PAGE ${quoted(page.name)}`);
+
+  if (page.layout !== null) {
+    out.push(`${indent(1)}LAYOUT ${quoted(page.layout.name)}`);
+  }
+
+  if (page.business !== null) {
+    out.push(`${indent(1)}BUSINESS`);
+    printProps(page.business.props, 2, out);
+    out.push(`${indent(1)}END BUSINESS`);
+  }
 
   if (page.head !== null) {
     out.push(`${indent(1)}HEAD`);
@@ -186,6 +312,30 @@ function printPage(page: PageNode, out: string[]): void {
     out.push(`${indent(1)}END STYLE`);
   }
 
+  if (page.styles !== null) {
+    out.push(`${indent(1)}STYLES`);
+    for (const def of page.styles.classes) {
+      const ext = def.extends !== undefined ? ` EXTENDS ${quoted(def.extends)}` : "";
+      out.push(`${indent(2)}CLASS ${quoted(def.name)}${ext}`);
+      printProps(def.props, 3, out);
+      for (const variantName of ["hover", "active", "focus", "mobile", "tablet"] as const) {
+        const variant = def.variants[variantName];
+        if (!variant) continue;
+        out.push(`${indent(3)}${variantName.toUpperCase()}`);
+        printProps(variant.props, 4, out);
+        out.push(`${indent(3)}END ${variantName.toUpperCase()}`);
+      }
+      out.push(`${indent(2)}END CLASS`);
+    }
+    out.push(`${indent(1)}END STYLES`);
+  }
+
+  for (const font of page.fonts) {
+    out.push(`${indent(1)}FONT ${quoted(font.family)}`);
+    printProps(font.props, 2, out);
+    out.push(`${indent(1)}END FONT`);
+  }
+
   if (page.account !== null) {
     out.push(`${indent(1)}ACCOUNT`);
     printProps(page.account.props, 2, out);
@@ -193,16 +343,85 @@ function printPage(page: PageNode, out: string[]): void {
   }
 
   for (const table of page.data) {
-    const repoPart = table.repo === null ? "" : ` GITHUB ${quoted(table.repo)}`;
-    out.push(`${indent(1)}DATA ${quoted(table.name)}${repoPart}`);
+    const backendPart =
+      table.backend === "supabase"
+        ? ` SUPABASE${table.supabaseUrl ? ` ${quoted(table.supabaseUrl)}` : ""}`
+        : table.backend === "mysql" || table.backend === "postgres"
+          ? ` ${table.backend.toUpperCase()}${table.apiUrl ? ` ${quoted(table.apiUrl)}` : ""}`
+          : table.repo === null
+            ? ""
+            : ` GITHUB ${quoted(table.repo)}`;
+    out.push(`${indent(1)}DATA ${quoted(table.name)}${backendPart}`);
     for (const field of table.fields) {
-      const flags = `${field.private ? " PRIVATE" : ""}${field.required ? " REQUIRED" : ""}`;
-      out.push(`${indent(2)}FIELD ${quoted(field.name)} ${field.type}${flags}`);
+      const argPart =
+        field.choices && field.choices.length > 0
+          ? ` ${quoted(field.choices.join(","))}`
+          : field.relation !== undefined
+            ? ` ${quoted(field.relation)}`
+            : "";
+      const flags =
+        `${field.private ? " PRIVATE" : ""}${field.encrypted ? " ENCRYPTED" : ""}${field.perUser ? " PERUSER" : ""}${field.required ? " REQUIRED" : ""}` +
+        (field.onDelete ? ` ONDELETE ${field.onDelete}` : "");
+      out.push(`${indent(2)}FIELD ${quoted(field.name)} ${field.type}${argPart}${flags}`);
     }
-    // The repository prints inline on the DATA line; a GITHUB prop
-    // line would only duplicate it.
-    printProps(table.props.filter((p) => p.name !== "GITHUB"), 2, out);
+    // The repository/project/API prints inline on the DATA line; a
+    // GITHUB/SUPABASE/MYSQL/POSTGRES prop line would only duplicate it.
+    printProps(
+      table.props.filter((p) => !["GITHUB", "SUPABASE", "MYSQL", "POSTGRES"].includes(p.name)),
+      2,
+      out,
+    );
     out.push(`${indent(1)}END DATA`);
+  }
+
+  for (const action of page.actions) {
+    out.push(`${indent(1)}ACTION ${quoted(action.name)}`);
+    printProps(action.props, 2, out);
+    out.push(`${indent(1)}END ACTION`);
+  }
+
+  for (const payment of page.payments) {
+    out.push(`${indent(1)}PAYMENT ${quoted(payment.provider)}`);
+    for (const link of payment.links) {
+      out.push(
+        link.amount === ""
+          ? `${indent(2)}LINK ${quoted(link.url)}`
+          : `${indent(2)}LINK ${quoted(link.amount)} ${quoted(link.url)}`,
+      );
+    }
+    printProps(payment.props, 2, out);
+    out.push(`${indent(1)}END PAYMENT`);
+  }
+
+  for (const component of page.components) {
+    out.push(`${indent(1)}COMPONENT ${quoted(component.name)}`);
+    for (const prop of component.props) {
+      const defaultPart = prop.defaultValue !== null ? ` ${quoted(prop.defaultValue)}` : "";
+      const requiredPart = prop.required ? " REQUIRED" : "";
+      out.push(`${indent(2)}PROP ${quoted(prop.name)} ${prop.type}${defaultPart}${requiredPart}`);
+    }
+    for (const child of component.body) printBodyNode(child, 2, out);
+    out.push(`${indent(1)}END COMPONENT`);
+  }
+
+  for (const fn of page.functions) {
+    out.push(`${indent(1)}FUNCTION ${quoted(fn.name)}`);
+    printProps(fn.props, 2, out);
+    out.push(`${indent(1)}END FUNCTION`);
+  }
+
+  for (const trigger of page.triggers) {
+    out.push(`${indent(1)}ON ${trigger.event} ${quoted(trigger.table)} CALL ${quoted(trigger.call)}`);
+  }
+
+  for (const schedule of page.schedules) {
+    out.push(`${indent(1)}SCHEDULE ${quoted(schedule.name)}`);
+    printProps(schedule.props, 2, out);
+    out.push(`${indent(1)}END SCHEDULE`);
+  }
+
+  for (const api of page.apis) {
+    out.push(`${indent(1)}API ${quoted(api.table)} ${api.access === "public" ? "PUBLIC" : "AUTHENTICATED"}`);
   }
 
   if (page.body !== null) {
@@ -239,7 +458,7 @@ function stripSpans(value: unknown): unknown {
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan") continue;
+      if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan" || key === "supabaseSpan" || key === "apiSpan" || key === "labelSpan" || key === "titleSpan" || key === "idSpan" || key === "targetSpan" || key === "pathSpan" || key === "familySpan") continue;
       out[key] = stripSpans(entry);
     }
     return out;
@@ -280,7 +499,7 @@ function canonicalizeBody(nodes: BodyNode[]): void {
       }
       if (node.text === "") node.text = null;
     }
-    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin") {
+    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Use" || node.kind === "Modal") {
       canonicalizeBody(node.children);
     }
   }
@@ -297,6 +516,7 @@ export function canonicalize(ast: ProgramNode): unknown {
   const clone = JSON.parse(JSON.stringify(ast)) as ProgramNode;
   clone.declaredVersion = clone.specVersion;
   if (clone.page?.body) canonicalizeBody(clone.page.body.children);
+  for (const component of clone.page?.components ?? []) canonicalizeBody(component.body);
   // DATA (spec 3.3): the repository prints inline on the DATA line,
   // so fold a GITHUB prop into `repo` and drop the prop.
   for (const table of clone.page?.data ?? []) {
@@ -306,6 +526,22 @@ export function canonicalize(ast: ProgramNode): unknown {
     }
     table.props = table.props.filter((p) => p.name !== "GITHUB");
     delete table.repoSpan;
+    // DATA (spec 3.7): the Supabase URL prints inline too.
+    const supabase = table.props.find((p) => p.name === "SUPABASE");
+    if (table.supabaseUrl === null && supabase && typeof supabase.value === "string") {
+      table.supabaseUrl = supabase.value;
+    }
+    table.props = table.props.filter((p) => p.name !== "SUPABASE");
+    delete table.supabaseSpan;
+    // DATA (spec 3.8): the generated-API URL prints inline too.
+    for (const backendWord of ["MYSQL", "POSTGRES"]) {
+      const sqlProp = table.props.find((p) => p.name === backendWord);
+      if (table.apiUrl === null && sqlProp && typeof sqlProp.value === "string") {
+        table.apiUrl = sqlProp.value;
+      }
+      table.props = table.props.filter((p) => p.name !== backendWord);
+    }
+    delete table.apiSpan;
   }
   return stripSpans(clone);
 }

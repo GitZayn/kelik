@@ -17,6 +17,8 @@ export const ur: Record<string, string> = {
   "explain.forms": "فارم",
   "explain.links": "لنکس",
   "explain.style": "اسٹائل",
+  "explain.interactions": "تعاملات",
+  "explain.accessibility": "رسائی کی رپورٹ",
   "explain.checks": "رسائی اور SEO جانچ",
   "explain.suggestions": "تجاویز",
   "explain.diagnostics": "تشخیص",

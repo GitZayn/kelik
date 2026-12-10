@@ -13,6 +13,12 @@ export interface SourceSpan {
   endLine: number;
   /** 1-based column just past the last character. */
   endColumn: number;
+  /**
+   * Source file this span points into (spec 3.5): set on nodes that
+   * came from an INCLUDE partial or a LAYOUT file, so diagnostics
+   * name the right file. Absent for the main source file.
+   */
+  file?: string;
 }
 
 export type DiagnosticSeverity = "error" | "warning";
@@ -84,10 +90,13 @@ export function formatDiagnostics(
   const lines = source.split(/\r?\n/);
   const out: string[] = [];
   for (const d of diagnostics) {
+    const diagFile = d.span.file ?? fileName;
     out.push(
-      `${fileName}:${d.span.line}:${d.span.column}: ${d.severity} ${d.code}: ${d.message}`,
+      `${diagFile}:${d.span.line}:${d.span.column}: ${d.severity} ${d.code}: ${d.message}`,
     );
-    const text = lines[d.span.line - 1];
+    // Spans from INCLUDE partials / LAYOUT files point into another
+    // source text; the excerpt below would show the wrong line.
+    const text = diagFile === fileName ? lines[d.span.line - 1] : undefined;
     if (text !== undefined) {
       out.push(`    ${text}`);
       const caretLen = Math.max(1, Math.min(d.span.endColumn - d.span.column, text.length - d.span.column + 1));

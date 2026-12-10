@@ -39,11 +39,48 @@ export interface KelikProject {
    * prop for the KL3033 check.
    */
   data: ProjectData | null;
+  /**
+   * Layout files by name (spec 3.5), e.g. { "main": "layouts/main.kelik" }.
+   * A LAYOUT "main" without an entry falls back to layouts/main.kelik.
+   */
+  layouts: Record<string, string>;
+  /** Design tokens (spec 3.5): name → value, referenced as TOKEN "name". */
+  tokens: Record<string, string>;
+  /** Project class library file (spec 3.4), e.g. "styles.kelik"; null when absent. */
+  styles: string | null;
+  /** Project page list (spec 3.5) for multi-page builds + PAGES nav. */
+  pages: ProjectPageEntry[];
+  /** Form delivery config (spec 3.5). The Web3Forms key is public by design. */
+  forms: { web3formsKey?: string } | null;
+  /**
+   * Supabase connection (spec 3.7): project URL + anon (public)
+   * key. The anon key is safe to commit — row-level security is
+   * the boundary; the service_role secret key must never appear
+   * here or in source (KL3030).
+   */
+  supabase: { url: string; anonKey: string } | null;
+  /**
+   * Generated-API connection for MySQL/PostgreSQL backends
+   * (spec 3.8): the public base URL of the deployed Kelik API.
+   * Database credentials live only in the API's environment and
+   * must never appear here or in source.
+   */
+  sql: { apiUrl: string } | null;
+}
+
+export interface ProjectPageEntry {
+  file: string;
+  path: string;
+  label: string;
+  /** Include in PAGES navigation (default true). Utility pages such
+   * as a form "thanks" page set nav: false — still built, never
+   * listed in the nav. */
+  nav?: boolean;
 }
 
 export interface ProjectDataTable {
   visibility?: "public" | "private";
-  submit?: "direct" | "pr";
+  submit?: "direct" | "pr" | "queue";
 }
 
 export interface ProjectData {
@@ -63,7 +100,22 @@ function defaultProject(dir: string): KelikProject {
     : existsSync(indexEntry)
       ? "index.kelik"
       : "main.kelik";
-  return { name, entry, outDir: "dist", target: null, plugins: [], budget: null, data: null };
+  return {
+    name,
+    entry,
+    outDir: "dist",
+    target: null,
+    plugins: [],
+    budget: null,
+    data: null,
+    layouts: {},
+    tokens: {},
+    styles: null,
+    pages: [],
+    forms: null,
+    supabase: null,
+    sql: null,
+  };
 }
 
 function describeType(value: unknown): string {
@@ -201,7 +253,167 @@ export function loadProject(dir: string): {
     project.data = parseProjectData(data, diagnostics);
   }
 
+  const layouts = record.layouts;
+  if (layouts !== undefined) {
+    if (
+      layouts !== null &&
+      typeof layouts === "object" &&
+      !Array.isArray(layouts) &&
+      Object.values(layouts as Record<string, unknown>).every(
+        (v) => typeof v === "string" && v.trim() !== "",
+      )
+    ) {
+      project.layouts = Object.fromEntries(
+        Object.entries(layouts as Record<string, string>).map(([k, v]) => [k, v.trim()]),
+      );
+    } else {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"layouts" in ${PROJECT_FILE} must be an object mapping layout names to file paths`,
+          spanAt(1, 1),
+        ),
+      );
+    }
+  }
+
+  const tokens = record.tokens;
+  if (tokens !== undefined) {
+    if (
+      tokens !== null &&
+      typeof tokens === "object" &&
+      !Array.isArray(tokens) &&
+      Object.values(tokens as Record<string, unknown>).every((v) => typeof v === "string")
+    ) {
+      project.tokens = { ...(tokens as Record<string, string>) };
+    } else {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"tokens" in ${PROJECT_FILE} must be an object mapping token names to string values`,
+          spanAt(1, 1),
+        ),
+      );
+    }
+  }
+
+  const styles = record.styles;
+  if (styles !== undefined) {
+    if (typeof styles === "string" && styles.trim() !== "") {
+      project.styles = styles.trim();
+    } else {
+      diagnostics.push(
+        error("KL4002", `"styles" in ${PROJECT_FILE} must be a path to a styles file such as "styles.kelik"`, spanAt(1, 1)),
+      );
+    }
+  }
+
+  const pages = record.pages;
+  if (pages !== undefined) {
+    const parsedPages = parseProjectPages(pages, diagnostics);
+    if (parsedPages !== null) project.pages = parsedPages;
+  }
+
+  const forms = record.forms;
+  if (forms !== undefined) {
+    if (forms !== null && typeof forms === "object" && !Array.isArray(forms)) {
+      const formsRecord = forms as Record<string, unknown>;
+      const key = formsRecord.web3formsKey;
+      if (key === undefined || (typeof key === "string" && key.trim() !== "")) {
+        project.forms = key === undefined ? {} : { web3formsKey: (key as string).trim() };
+      } else {
+        diagnostics.push(
+          error("KL4002", `"forms.web3formsKey" in ${PROJECT_FILE} must be a non-empty string`, spanAt(1, 1)),
+        );
+      }
+    } else {
+      diagnostics.push(
+        error("KL4002", `"forms" in ${PROJECT_FILE} must be an object`, spanAt(1, 1)),
+      );
+    }
+  }
+
+  const supabase = record.supabase;
+  if (supabase !== undefined) {
+    if (supabase !== null && typeof supabase === "object" && !Array.isArray(supabase)) {
+      const sb = supabase as Record<string, unknown>;
+      const url = sb.url;
+      const anonKey = sb.anonKey;
+      if (
+        typeof url === "string" && url.trim() !== "" &&
+        typeof anonKey === "string" && anonKey.trim() !== ""
+      ) {
+        project.supabase = { url: url.trim().replace(/\/+$/, ""), anonKey: anonKey.trim() };
+      } else {
+        diagnostics.push(
+          error("KL4002", `"supabase" in ${PROJECT_FILE} needs non-empty "url" and "anonKey" strings (the anon/public key — never the service_role secret)`, spanAt(1, 1)),
+        );
+      }
+    } else {
+      diagnostics.push(
+        error("KL4002", `"supabase" in ${PROJECT_FILE} must be an object { url, anonKey }`, spanAt(1, 1)),
+      );
+    }
+  }
+
+  const sql = record.sql;
+  if (sql !== undefined) {
+    if (sql !== null && typeof sql === "object" && !Array.isArray(sql)) {
+      const sq = sql as Record<string, unknown>;
+      const apiUrl = sq.apiUrl;
+      if (typeof apiUrl === "string" && apiUrl.trim() !== "") {
+        project.sql = { apiUrl: apiUrl.trim().replace(/\/+$/, "") };
+      } else {
+        diagnostics.push(
+          error("KL4002", `"sql" in ${PROJECT_FILE} needs a non-empty "apiUrl" string (the generated API's public base URL — never a database connection string)`, spanAt(1, 1)),
+        );
+      }
+    } else {
+      diagnostics.push(
+        error("KL4002", `"sql" in ${PROJECT_FILE} must be an object { apiUrl }`, spanAt(1, 1)),
+      );
+    }
+  }
+
   return { project, diagnostics };
+}
+
+function parseProjectPages(pages: unknown, diagnostics: Diagnostic[]): ProjectPageEntry[] | null {
+  const fail = (message: string): null => {
+    diagnostics.push(error("KL4002", message, spanAt(1, 1)));
+    return null;
+  };
+  if (!Array.isArray(pages)) {
+    return fail(`"pages" in ${PROJECT_FILE} must be an array of {file, path, label} objects`);
+  }
+  const out: ProjectPageEntry[] = [];
+  for (const [index, entry] of pages.entries()) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      return fail(`"pages[${index}]" in ${PROJECT_FILE} must be an object with file, path and label`);
+    }
+    const record = entry as Record<string, unknown>;
+    const file = record.file;
+    const pathValue = record.path;
+    const label = record.label;
+    if (
+      typeof file !== "string" || file.trim() === "" ||
+      typeof pathValue !== "string" || pathValue.trim() === "" ||
+      typeof label !== "string" || label.trim() === ""
+    ) {
+      return fail(`"pages[${index}]" in ${PROJECT_FILE} needs non-empty string "file", "path" and "label"`);
+    }
+    const nav = record.nav;
+    if (nav !== undefined && typeof nav !== "boolean") {
+      return fail(`"pages[${index}].nav" in ${PROJECT_FILE} must be true or false`);
+    }
+    out.push({
+      file: file.trim(),
+      path: pathValue.trim(),
+      label: label.trim(),
+      ...(nav === undefined ? {} : { nav }),
+    });
+  }
+  return out;
 }
 
 function parseProjectData(data: unknown, diagnostics: Diagnostic[]): ProjectData | null {
@@ -235,10 +447,10 @@ function parseProjectData(data: unknown, diagnostics: Diagnostic[]): ProjectData
         }
       }
       if (table.submit !== undefined) {
-        if (table.submit === "direct" || table.submit === "pr") {
+        if (table.submit === "direct" || table.submit === "pr" || table.submit === "queue") {
           out.submit = table.submit;
         } else {
-          return fail(`"data.tables.${name}.submit" in ${PROJECT_FILE} must be "direct" or "pr"`);
+          return fail(`"data.tables.${name}.submit" in ${PROJECT_FILE} must be "direct", "pr" or "queue"`);
         }
       }
       tables[name] = out;
@@ -279,5 +491,49 @@ export function writeProjectData(dir: string, data: ProjectData): void {
   if (typeof record.name !== "string") record.name = path.basename(path.resolve(dir)) || "kelik-project";
   if (typeof record.entry !== "string") record.entry = defaultProject(dir).entry;
   record.data = data;
+  writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+}
+
+/**
+ * Merge a Supabase connection into kelik.json (spec 3.7). The anon
+ * key is public by design (RLS is the boundary); the service_role
+ * secret key must never be written here.
+ */
+export function writeProjectSupabase(dir: string, supabase: { url: string; anonKey: string }): void {
+  const filePath = path.join(dir, PROJECT_FILE);
+  let record: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) as unknown;
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      record = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* absent or unreadable: start from an empty object */
+  }
+  if (typeof record.name !== "string") record.name = path.basename(path.resolve(dir)) || "kelik-project";
+  if (typeof record.entry !== "string") record.entry = defaultProject(dir).entry;
+  record.supabase = { url: supabase.url.replace(/\/+$/, ""), anonKey: supabase.anonKey };
+  writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+}
+
+/**
+ * Merge a generated-API connection into kelik.json (spec 3.8).
+ * Only the public API base URL is stored; database credentials
+ * live solely in the API's environment.
+ */
+export function writeProjectSql(dir: string, sql: { apiUrl: string }): void {
+  const filePath = path.join(dir, PROJECT_FILE);
+  let record: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) as unknown;
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      record = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* absent or unreadable: start from an empty object */
+  }
+  if (typeof record.name !== "string") record.name = path.basename(path.resolve(dir)) || "kelik-project";
+  if (typeof record.entry !== "string") record.entry = defaultProject(dir).entry;
+  record.sql = { apiUrl: sql.apiUrl.replace(/\/+$/, "") };
   writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
 }

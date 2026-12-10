@@ -66,6 +66,22 @@ export interface VerifyReport {
   claims: VerifyClaim[];
 }
 
+/** True when the document embeds a Supabase service-role JWT (spec 3.7). */
+function hasServiceRoleJwt(doc: string): boolean {
+  const matches = doc.match(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g) ?? [];
+  for (const jwt of matches) {
+    try {
+      const payload = jwt.split(".")[1] as string;
+      const json = Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+      const parsed = JSON.parse(json) as { role?: unknown };
+      if (parsed.role === "service_role") return true;
+    } catch {
+      /* undecodable: not evidence of a service key */
+    }
+  }
+  return false;
+}
+
 /** Scan a JSON value starting at or after `start` (balanced, string-aware). */
 function scanJson(text: string, start: number): unknown {
   let i = start;
@@ -110,10 +126,9 @@ function extractSceneAndTheme(doc: string): { scene: SceneNode[] | null; theme: 
 
 /** Extract the mirror div's inner HTML (div-balanced). */
 function extractMirror(doc: string): string | null {
-  const marker = '<div class="kelik-mirror" id="kelik-text">';
-  const start = doc.indexOf(marker);
-  if (start === -1) return null;
-  const contentStart = start + marker.length;
+  const marker = /<div class="kelik-mirror" id="kelik-text"[^>]*>/.exec(doc);
+  if (marker === null) return null;
+  const contentStart = marker.index + marker[0].length;
   const pattern = /<\/?div\b[^>]*>/gi;
   pattern.lastIndex = contentStart;
   let depth = 1;
@@ -166,12 +181,25 @@ function sceneHeadingLevels(scene: readonly SceneNode[]): number[] {
       if (node.title) levels.push(2);
       node.c.forEach(walk);
     }
-    // Kelik Data panels carry an <h2> title in the mirror (spec 3.3).
-    if (node.t === "data") levels.push(2);
+    // Kelik Data panels carry an <h2> title in the mirror (spec
+    // 3.3); call/pay panels (spec 3.7) are plain buttons/links.
+    if (node.t === "data" && (node.view === "table" || node.view === "form")) levels.push(2);
     if (node.t === "box") node.c.forEach(walk);
     if (node.t === "plugin") {
       node.ops.forEach(walk);
       node.c.forEach(walk);
+    }
+    // Spec 3.6 widgets: modal titles are <h2> in the mirror;
+    // headings inside tab/accordion/modal panels count in order.
+    if (node.t === "modal") {
+      levels.push(2);
+      node.c.forEach(walk);
+    }
+    if (node.t === "tabs") {
+      for (const tab of node.tabs) tab.c.forEach(walk);
+    }
+    if (node.t === "acc") {
+      for (const item of node.items) item.c.forEach(walk);
     }
   };
   scene.forEach(walk);
@@ -200,6 +228,79 @@ function semverCompare(a: string, b: string): number {
     if (diff !== 0) return diff;
   }
   return 0;
+}
+
+/**
+ * Re-derive the Safe Interactions claim (spec 3.6) from a
+ * document's markers, mirroring interactions/model.ts inventory
+ * semantics: count = ONCLICK controllers + widgets (tabs,
+ * accordion, modal, countdown, openhours) + reveal elements.
+ * The generated modal close button is not an author controller
+ * and is excluded.
+ */
+export function deriveInteractions(
+  doc: string,
+  target: "canvas" | "html",
+): { kinds: string[]; count: number } {
+  const kinds = new Set<string>();
+  let count = 0;
+  // HTML markers live in body markup; the runtime JS/CSS mention
+  // the same attribute names in selectors (e.g. [data-reveal=slide]),
+  // so strip script/style before counting.
+  const scope =
+    target === "html"
+      ? doc.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "")
+      : doc;
+  const countOf = (re: RegExp): number => (scope.match(re) ?? []).length;
+  if (target === "html") {
+    const onclicks = [...scope.matchAll(/<button[^>]*data-kelik-onclick="([A-Z]+)(?::[^"]*)?"[^>]*>/g)]
+      .filter((m) => !(m[0] as string).includes("k-modal-close"));
+    count += onclicks.length;
+    for (const m of onclicks) {
+      const verb = m[1] as string;
+      if (verb === "TOGGLE" || verb === "SHOW" || verb === "HIDE") kinds.add("toggle");
+      if (verb === "COPY") kinds.add("copy");
+      if (verb === "SHARE") kinds.add("share");
+    }
+    const tabs = countOf(/data-kelik-tabs[\s>]/g);
+    const acc = countOf(/data-kelik-acc[\s>]/g);
+    const modal = countOf(/<dialog data-kelik-modal/g);
+    const countdown = countOf(/data-countdown=/g);
+    const hours = countOf(/data-hours=/g);
+    const reveal = countOf(/data-reveal=/g);
+    if (tabs > 0) kinds.add("tabs");
+    if (acc > 0) kinds.add("accordion");
+    if (modal > 0) kinds.add("modal");
+    if (countdown > 0) kinds.add("countdown");
+    if (hours > 0) kinds.add("openhours");
+    if (reveal > 0) kinds.add("reveal");
+    if (countOf(/data-showif=/g) > 0) kinds.add("showif");
+    count += tabs + acc + modal + countdown + hours + reveal;
+  } else {
+    const ixs = [...doc.matchAll(/"ix":"([A-Z]+)(?::[^"]*)?"/g)];
+    count += ixs.length;
+    for (const m of ixs) {
+      const verb = m[1] as string;
+      if (verb === "TOGGLE" || verb === "SHOW" || verb === "HIDE") kinds.add("toggle");
+      if (verb === "COPY") kinds.add("copy");
+      if (verb === "SHARE") kinds.add("share");
+    }
+    const tabs = countOf(/"t":"tabs"/g);
+    const acc = countOf(/"t":"acc"/g);
+    const modal = countOf(/"t":"modal"/g);
+    const countdown = countOf(/"t":"dyn","k":"count"/g);
+    const hours = countOf(/"t":"dyn","k":"hours"/g);
+    const reveal = countOf(/"rev":"/g);
+    if (tabs > 0) kinds.add("tabs");
+    if (acc > 0) kinds.add("accordion");
+    if (modal > 0) kinds.add("modal");
+    if (countdown > 0) kinds.add("countdown");
+    if (hours > 0) kinds.add("openhours");
+    if (reveal > 0) kinds.add("reveal");
+    if (countOf(/"sif":\[/g) > 0) kinds.add("showif");
+    count += tabs + acc + modal + countdown + hours + reveal;
+  }
+  return { kinds: [...kinds].sort(), count };
 }
 
 /** Verify an emitted Kelik document against its embedded proof. */
@@ -401,16 +502,77 @@ export function verifyDocument(doc: string): VerifyReport {
     claims.push({ name: "budget", ok: true, detail: "no budget applies to this page" });
   } else {
     const [limit, claimedOk] = proof.budget;
-    const within = bytes <= limit;
+    // Spec 3.6: typical-variant asset bytes count toward the budget.
+    const assetBytes = proof.assets?.bytes ?? 0;
+    const within = bytes + assetBytes <= limit;
     claims.push({
       name: "budget",
       ok: claimedOk === within && within,
       detail: within
-        ? `${bytes} bytes within the ${limit}-byte budget`
-        : `${bytes} bytes EXCEEDS the ${limit}-byte budget`,
+        ? `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} within the ${limit}-byte budget`
+        : `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} EXCEEDS the ${limit}-byte budget`,
       expected: [limit, within],
       actual: proof.budget,
     });
+  }
+
+  // Safe Interactions claims (spec 3.6): re-derive the kinds and
+  // count from the document's interaction markers. HTML markers
+  // are data attributes; canvas markers live in the scene JSON
+  // (node types + action payloads).
+  {
+    const derived = deriveInteractions(doc, target);
+    const claimed = proof.interactions;
+    const problems: string[] = [];
+    if (derived.kinds.length > 0 && claimed === undefined) {
+      problems.push("document uses interactions but the proof claims none");
+    }
+    if (claimed !== undefined) {
+      if (JSON.stringify(claimed.kinds) !== JSON.stringify(derived.kinds)) {
+        problems.push(`kinds differ: proof [${claimed.kinds.join(", ")}], document [${derived.kinds.join(", ")}]`);
+      }
+      if (claimed.count !== derived.count) {
+        problems.push(`count differs: proof ${claimed.count}, document ${derived.count}`);
+      }
+    }
+    if (derived.kinds.length > 0 || claimed !== undefined) {
+      claims.push({
+        name: "interactions",
+        ok: problems.length === 0,
+        detail:
+          problems.length === 0
+            ? `${derived.count} interactive element(s): ${derived.kinds.join(", ")}`
+            : problems.join("; "),
+        expected: derived,
+        actual: claimed ?? null,
+      });
+    }
+  }
+
+  // Asset claims (spec 3.6): the responsive-image count is
+  // re-derived from srcset attributes (HTML) or scene variant
+  // lists (canvas); byte totals come from the manifest at build
+  // time and are covered by the build hash.
+  {
+    const derivedImages =
+      target === "html"
+        ? (doc.match(/<img[^>]+srcset=/g) ?? []).length
+        : (doc.match(/"vars":\[/g) ?? []).length;
+    const claimed = proof.assets;
+    if (derivedImages > 0 || claimed !== undefined) {
+      const ok = claimed !== undefined && claimed.images === derivedImages;
+      claims.push({
+        name: "assets",
+        ok,
+        detail: ok
+          ? `${derivedImages} responsive image(s), ${claimed.bytes} typical-variant bytes`
+          : claimed === undefined
+            ? "document carries responsive images but the proof claims no assets"
+            : `responsive image count differs: proof ${claimed.images}, document ${derivedImages}`,
+        expected: derivedImages,
+        actual: claimed?.images ?? null,
+      });
+    }
   }
 
   claims.push({
@@ -464,6 +626,54 @@ export function verifyDocument(doc: string): VerifyReport {
         schemaProblems.push(`config table "${table.name}" is not claimed in the proof`);
       }
     }
+    // Spec 3.8: relation targets must be tables in the same
+    // config, and the full-stack declarations claimed in the
+    // proof must match the embedded config exactly.
+    const configNames = new Set(configTables.map((t) => t.name));
+    for (const table of configTables) {
+      for (const field of table.fields) {
+        if (field.relation !== undefined && !configNames.has(field.relation)) {
+          schemaProblems.push(
+            `field "${field.name}" of table "${table.name}" relates to "${field.relation}", which is not a table in this page`,
+          );
+        }
+      }
+    }
+    const fullConfig = config as {
+      functions?: { name: string }[];
+      triggers?: { event: string; table: string; call: string }[];
+      schedules?: { name: string; cron: string }[];
+      apis?: { table: string; access: string }[];
+    } | null;
+    const sameList = (a: string[], b: string[]): boolean =>
+      JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    if (!sameList(proof.data?.functions ?? [], (fullConfig?.functions ?? []).map((f) => f.name))) {
+      schemaProblems.push("FUNCTION declarations in the proof do not match the embedded config");
+    }
+    if (
+      !sameList(
+        proof.data?.triggers ?? [],
+        (fullConfig?.triggers ?? []).map((t) => `${t.event} ${t.table} ${t.call}`),
+      )
+    ) {
+      schemaProblems.push("ON trigger declarations in the proof do not match the embedded config");
+    }
+    if (
+      !sameList(
+        proof.data?.schedules ?? [],
+        (fullConfig?.schedules ?? []).map((s) => `${s.name} ${s.cron}`),
+      )
+    ) {
+      schemaProblems.push("SCHEDULE declarations in the proof do not match the embedded config");
+    }
+    if (
+      !sameList(
+        proof.data?.apis ?? [],
+        (fullConfig?.apis ?? []).map((a) => `${a.table}:${a.access}`),
+      )
+    ) {
+      schemaProblems.push("API declarations in the proof do not match the embedded config");
+    }
     claims.push({
       name: "data-schema",
       ok: schemaProblems.length === 0,
@@ -475,24 +685,133 @@ export function verifyDocument(doc: string): VerifyReport {
       actual: configTables.map((t) => `${t.name}:${tableSchemaHash(t).slice(0, 12)}`),
     });
 
-    const markers = ["AES-GCM", "PBKDF2", "210000", "kelik-data:"];
+    const markers = ["AES-GCM", "PBKDF2", "600000", "kelik-field-v2", "kelik-data:"];
     const missingMarkers = markers.filter((m) => !doc.includes(m));
     const tokenFound = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}/.test(doc);
+    const innerHtmlSink = /innerHTML\s*=/.test(doc.slice(doc.indexOf("kelik-data-config")));
     const privateInPublic = configTables.filter(
       (t) => t.visibility === "public" && t.fields.some((f) => f.private),
     );
+    // Spec 3.7: Supabase PUBLIC tables must not carry PRIVATE
+    // fields, and no service-role secret may be embedded.
+    const supabasePrivatePublic = configTables.filter(
+      (t) => t.backend === "supabase" && t.public && t.fields.some((f) => f.private),
+    );
+    const secretFound = /\bsb_secret_[A-Za-z0-9_-]{10,}\b/.test(doc) || hasServiceRoleJwt(doc);
     const encryptionProblems: string[] = [];
     if (missingMarkers.length > 0) encryptionProblems.push(`runtime encryption markers missing: ${missingMarkers.join(", ")}`);
     if (tokenFound) encryptionProblems.push("a token-like secret is embedded in the document");
+    if (secretFound) encryptionProblems.push("a Supabase service-role secret is embedded in the document");
+    if (innerHtmlSink) encryptionProblems.push("the data runtime assigns innerHTML (record text must render via textContent)");
     if (privateInPublic.length > 0)
       encryptionProblems.push(`PRIVATE fields target a public repository: ${privateInPublic.map((t) => t.name).join(", ")}`);
+    if (supabasePrivatePublic.length > 0)
+      encryptionProblems.push(`PRIVATE fields on PUBLIC Supabase tables: ${supabasePrivatePublic.map((t) => t.name).join(", ")}`);
     claims.push({
       name: "data-encryption",
       ok: encryptionProblems.length === 0,
       detail:
         encryptionProblems.length === 0
-          ? "AES-GCM + PBKDF2 (210000 iterations) runtime present; no embedded token; no PRIVATE fields target a public repository"
+          ? "AES-GCM + PBKDF2 (600000 iterations, format v2 with AAD) runtime present; no embedded token or service-role secret; no innerHTML record rendering; no PRIVATE fields target a public repository or PUBLIC table"
           : encryptionProblems.join("; "),
+    });
+
+    // Payments claim (spec 3.7): every claimed Stripe Payment
+    // Link must appear in the document (config or button href).
+    const claimedLinks = proof.data?.payments?.links ?? [];
+    if (claimedLinks.length > 0) {
+      const missing = claimedLinks.filter((link) => !doc.includes(link));
+      claims.push({
+        name: "data-payments",
+        ok: missing.length === 0,
+        detail:
+          missing.length === 0
+            ? `${claimedLinks.length} Stripe Payment Link(s) claimed and present; card data stays on Stripe`
+            : `claimed Payment Link(s) missing from the document: ${missing.join(", ")}`,
+        expected: claimedLinks,
+        actual: claimedLinks.filter((link) => doc.includes(link)),
+      });
+    }
+  }
+
+  // Form delivery claims (spec 3.5): the document must carry the
+  // claimed endpoint hosts, the honeypot field and a POST runtime
+  // that reports success only on a confirmed response.
+  const formEndpoints = [...doc.matchAll(/data-endpoint="([^"]+)"/g)].map((m) => m[1] as string);
+  if (proof.forms !== undefined || formEndpoints.length > 0) {
+    const problems: string[] = [];
+    if (proof.forms === undefined) problems.push("document carries form endpoints but the proof claims no forms");
+    const docHosts = new Set<string>();
+    for (const endpoint of formEndpoints) {
+      try {
+        docHosts.add(new URL(endpoint).host);
+      } catch {
+        problems.push(`form endpoint "${endpoint}" is not a valid URL`);
+      }
+    }
+    for (const host of proof.forms?.hosts ?? []) {
+      if (!docHosts.has(host)) problems.push(`proof claims form host "${host}" but no form posts there`);
+    }
+    for (const host of docHosts) {
+      if (!(proof.forms?.hosts ?? []).includes(host)) problems.push(`form posts to "${host}" but the proof does not claim it`);
+    }
+    const honeypot = proof.forms?.honeypot ?? "botcheck";
+    if (!doc.includes(`name="${honeypot}"`) && !doc.includes("botcheck")) {
+      problems.push(`honeypot field "${honeypot}" is missing from the document`);
+    }
+    if (!doc.includes("fetch(")) problems.push("no fetch-based form runtime found (forms cannot deliver)");
+    if (doc.includes("Your message has been received.") && !doc.includes("data-success") && !doc.includes("f.ok")) {
+      problems.push("a static success message is present without a confirmed-delivery runtime");
+    }
+    claims.push({
+      name: "form-endpoint",
+      ok: problems.length === 0,
+      detail:
+        problems.length === 0
+          ? `${proof.forms?.count ?? 0} form(s): endpoints match the proof, honeypot present, success requires a confirmed response`
+          : problems.join("; "),
+      expected: proof.forms?.hosts ?? [],
+      actual: [...docHosts].sort(),
+    });
+  }
+
+  // Integration claims (spec 3.5): GA4 snippet and LocalBusiness
+  // JSON-LD must match the proof.
+  if (proof.integrations !== undefined) {
+    const problems: string[] = [];
+    if (proof.integrations.analytics !== undefined) {
+      const id = proof.integrations.analytics;
+      if (!doc.includes(`gtag/js?id=${id}`) || !doc.includes(`gtag('config','${id}')`)) {
+        problems.push(`GA4 snippet for ${id} is missing or altered`);
+      }
+    }
+    if (proof.integrations.business !== undefined) {
+      const claimed = proof.integrations.business;
+      const ldBlocks = [...doc.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(
+        (m) => m[1] as string,
+      );
+      let found: { type: string; name: string } | null = null;
+      for (const block of ldBlocks) {
+        try {
+          const parsed = JSON.parse(block.replace(/\\u003c/g, "<")) as Record<string, unknown>;
+          if (parsed["@type"] === claimed.type && parsed["name"] === claimed.name) {
+            found = { type: claimed.type, name: claimed.name };
+          }
+        } catch {
+          problems.push("a JSON-LD block is not valid JSON");
+        }
+      }
+      if (found === null) {
+        problems.push(`LocalBusiness JSON-LD (${claimed.type} "${claimed.name}") is missing or altered`);
+      }
+    }
+    claims.push({
+      name: "integrations",
+      ok: problems.length === 0,
+      detail:
+        problems.length === 0
+          ? "GA4 snippet and LocalBusiness JSON-LD match the proof"
+          : problems.join("; "),
     });
   }
 

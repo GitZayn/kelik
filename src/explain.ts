@@ -31,6 +31,7 @@ import { compile, pageTarget, resolveTarget, largestContributors, type Target } 
 import type { Diagnostic } from "./diagnostics.js";
 import { pageEditEnabled } from "./edit.js";
 import { ERROR_CODES } from "./grammar.js";
+import { formConfig } from "./forms.js";
 import { DEFAULT_LANG, tr } from "./i18n/index.js";
 import type { KelikPlugin } from "./plugins.js";
 import {
@@ -41,6 +42,8 @@ import {
   pageBudgetBytes,
   type ContrastPair,
 } from "./proof.js";
+import { interactionInventory } from "./interactions/model.js";
+import { a11yReport } from "./a11y.js";
 
 /* ------------------------------------------------------------------ */
 /* Report schema (spec 2.2 §13.2 — stable, additive)                   */
@@ -95,6 +98,13 @@ export interface ExplainCheck {
   id: string;
   pass: boolean;
   detail: string;
+}
+
+export interface ExplainA11yIssue {
+  severity: string;
+  code: string;
+  message: string;
+  line: number;
 }
 
 export interface ExplainSuggestion {
@@ -166,6 +176,10 @@ export interface ExplainReport {
     rules: { selector: string; props: Record<string, string> }[];
     contrast: ExplainContrast[];
   };
+  /** Safe interactions (spec 3.7): kinds used, element count, declared ids. */
+  interactions: { kinds: string[]; count: number; ids: string[] };
+  /** Accessibility report (spec 3.7): compile-time a11y findings. */
+  accessibility: { errors: number; warnings: number; issues: ExplainA11yIssue[] };
   checks: ExplainCheck[];
   suggestions: ExplainSuggestion[];
   diagnostics: ExplainDiagnostic[];
@@ -433,9 +447,15 @@ function summariseBlock(node: BodyNode): ExplainBlock {
       const title = form.title === null ? "An untitled form" : `A form titled "${excerpt(form.title)}"`;
       const submit =
         form.submitLabel === null ? "no submit button" : `a "${excerpt(form.submitLabel)}" submit button`;
+      const config = formConfig(node);
+      const delivery = config.configured
+        ? ` Submissions are delivered to ${config.web3forms ? "your inbox via Web3Forms" : config.endpoint}.`
+        : config.endpoint !== null
+          ? " It has an endpoint but is not fully configured, so it will not send yet."
+          : " It has no ACTION, so it does not deliver enquiries anywhere yet.";
       return {
         kind: "FORM",
-        summary: `${title} with ${form.fields.length} ${plural(form.fields.length, "field", "fields")} and ${submit}.`,
+        summary: `${title} with ${form.fields.length} ${plural(form.fields.length, "field", "fields")} and ${submit}.${delivery}`,
       };
     }
     case "Image": {
@@ -474,18 +494,46 @@ function summariseBlock(node: BodyNode): ExplainBlock {
       return { kind: node.name, summary: `A ${node.name} plugin block.` };
     case "DataTable": {
       const editable = propBool(node.props, "EDITABLE");
+      const live = propBool(node.props, "LIVE");
+      const rowcall = propString(node.props, "ROWCALL");
       return {
         kind: "DATATABLE",
-        summary: `A live table of "${node.table}" records from GitHub${editable ? " with add, edit and delete controls for signed-in users" : " (read-only)"}.`,
+        summary: `A ${live ? "live-updating " : ""}table of "${node.table}" records${editable ? " with add, edit and delete controls for signed-in users" : " (read-only)"}${rowcall ? `, with a per-row "${rowcall}" action button` : ""}.`,
       };
     }
     case "DataForm": {
       const submit = (propString(node.props, "SUBMIT") ?? "").toLowerCase();
       return {
         kind: "DATAFORM",
-        summary: `A form that adds "${node.table}" records${submit === "pr" ? " by opening a Pull Request for the owner to approve" : " directly to GitHub"}.`,
+        summary: `A form that adds "${node.table}" records${
+          submit === "pr"
+            ? " by opening a Pull Request for the owner to approve"
+            : submit === "queue"
+              ? " into a moderation queue the owner approves"
+              : " directly"
+        }.`,
       };
     }
+    case "Call":
+      return {
+        kind: "CALL",
+        summary: `A button that runs the "${node.action}" action (one atomic database operation).`,
+      };
+    case "PayButton":
+      return {
+        kind: "PAYBUTTON",
+        summary: "A pay button that opens Stripe checkout for this order. Card details are handled by Stripe, never by this page.",
+      };
+    case "Include":
+      return { kind: "INCLUDE", summary: `Content included from the partial "${node.path}".` };
+    case "Slot":
+      return { kind: "SLOT", summary: `The "${node.name}" slot where page content goes in a layout.` };
+    case "Pages":
+      return { kind: "PAGES", summary: "Navigation generated from the project page list." };
+    default:
+      // Interaction constructs (audit milestone) get a generic
+      // summary until that milestone adds their own cases.
+      return { kind: node.kind.toUpperCase(), summary: `A ${node.kind} block.` };
   }
 }
 
@@ -592,6 +640,16 @@ const GUIDANCE: Record<string, string> = {
   KL3022: "Shrink the largest contributors named in the message, or raise the BUDGET.",
   KL3023: "The page is close to its budget: trim content or raise the BUDGET before it fails.",
   KL3024: "Set TARGET to \"html\" or \"canvas\".",
+  KL3047: "Point the interaction at an element that exists: give the target ID \"...\" (or fix the spelling — the fix suggests the closest id), and remember OPEN/CLOSE only work on a MODAL.",
+  KL3048: "Fix the interaction syntax: verbs are TOGGLE, SHOW, HIDE, OPEN, CLOSE, COPY, SHARE; TABS holds TAB blocks, ACCORDION holds ITEM blocks; COUNTDOWN takes an ISO date; SHOWIF belongs inside a FORM.",
+  KL3049: "Wire the element up: open the MODAL from a BUTTON with ONCLICK \"OPEN <id>\", or remove the unused ID/MODAL.",
+  KL3050: "Reorder the headings so levels descend one at a time (H1, then H2, then H3) — the fix renames the offending heading.",
+  KL3051: "Darken the text colour (or lighten the background) until the pair reaches 4.5:1 — the message names a passing colour.",
+  KL3052: "Make the tap target at least 44px tall (more PADDING or a larger HEIGHT/SIZE) so it is easy to tap on a phone.",
+  KL3053: "Add a MAIN landmark around the page content, and give repeated NAV/HEADER/FOOTER landmarks an ARIA \"...\" label so screen readers can tell them apart.",
+  KL3054: "Give the control a real accessible name: visible TEXT, or ARIA \"...\" describing what it does (not \"click here\").",
+  KL3055: "Fix the FONT block: SOURCE is a local woff2/woff/ttf/otf file or \"google:Family:400,700\"; WEIGHT is 100-900 or \"variable\".",
+  KL3062: "Run kelik assets so the image gets responsive variants in kelik-assets.json; until then the original file is served as-is.",
   KL4001: "Make kelik.json valid JSON.",
   KL4002: "Correct the kelik.json field value named in the message.",
 };
@@ -747,6 +805,21 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     f.fields.filter((field) => field.type === "EMAIL" && !field.required).map((field) => ({ form: f, field })),
   );
 
+  // Spec 3.7: safe-interaction inventory + accessibility report.
+  const inventory = ast !== null ? interactionInventory(ast) : null;
+  const a11y = ast !== null ? a11yReport(ast) : null;
+  const interactionErrors = resolved.diagnostics.filter(
+    (d) => d.severity === "error" && (d.code === "KL3047" || d.code === "KL3048"),
+  );
+  const a11yIssues: ExplainA11yIssue[] = (a11y?.issues ?? []).map((issue) => ({
+    severity: issue.severity,
+    code: issue.code,
+    message: issue.message,
+    line: issue.span.line,
+  }));
+  const a11yErrors = a11yIssues.filter((i) => i.severity === "error").length;
+  const a11yWarnings = a11yIssues.length - a11yErrors;
+
   const checks: ExplainCheck[] = [
     {
       id: "title-present",
@@ -840,6 +913,24 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
         target === "canvas"
           ? "Canvas target: the page is indexable via its semantic mirror, whose text is identical to the canvas content and proof-verifiable; ranking equivalence with the html target is under measurement, not claimed."
           : "Html target: native semantic HTML, no mirror needed and no hidden-text risk.",
+    },
+    {
+      id: "interactions",
+      pass: interactionErrors.length === 0,
+      detail:
+        inventory === null || inventory.count === 0
+          ? "No safe interactions on this page (no tabs, accordion, modal, countdown, open-hours, toggle, copy, share or conditional fields)."
+          : interactionErrors.length === 0
+            ? `${inventory.count} interactive ${plural(inventory.count, "element", "elements")} (${inventory.kinds.join(", ")}) — all targets resolve; no arbitrary JavaScript runs.`
+            : `${interactionErrors.length} interaction ${plural(interactionErrors.length, "error", "errors")} (KL3047/KL3048) — see Diagnostics.`,
+    },
+    {
+      id: "accessibility",
+      pass: a11yErrors === 0,
+      detail:
+        a11yIssues.length === 0
+          ? "No accessibility issues: alt text, heading order, contrast, tap targets, landmarks and accessible names all pass (run kelik a11y for the full report)."
+          : `${a11yErrors} ${plural(a11yErrors, "error", "errors")} and ${a11yWarnings} ${plural(a11yWarnings, "warning", "warnings")} — first: ${a11yIssues[0]?.code} ${a11yIssues[0]?.message} (line ${a11yIssues[0]?.line}). Run kelik a11y for fixes.`,
     },
     ...((page?.data ?? []).length === 0
       ? []
@@ -1053,6 +1144,12 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     },
     images: collected.images,
     style,
+    interactions: {
+      kinds: inventory?.kinds ?? [],
+      count: inventory?.count ?? 0,
+      ids: (inventory?.ids ?? []).map((d) => d.id),
+    },
+    accessibility: { errors: a11yErrors, warnings: a11yWarnings, issues: a11yIssues },
     checks,
     suggestions,
     diagnostics: resolved.diagnostics.map(toExplainDiagnostic),
@@ -1204,6 +1301,33 @@ export function renderExplainText(report: ExplainReport): string {
     lines.push(
       `- Contrast (${pair.pair}): ${pair.fg} on ${pair.bg} = ${pair.ratio === null ? "unknown" : `${pair.ratio}:1`} ${pair.ok === null ? "(not measurable)" : pair.ok ? "(passes 4.5:1)" : "(FAILS 4.5:1)"}.`,
     );
+  }
+
+  heading("explain.interactions");
+  if (report.interactions.count === 0) {
+    lines.push("- None: this page ships no interaction runtime.");
+  } else {
+    lines.push(
+      `- ${report.interactions.count} interactive ${plural(report.interactions.count, "element", "elements")}: ${report.interactions.kinds.join(", ")}.`,
+    );
+    if (report.interactions.ids.length > 0) {
+      lines.push(`- Element ids: ${report.interactions.ids.join(", ")}.`);
+    }
+    lines.push(
+      "- Safety: interactions are declarative (TOGGLE/SHOW/HIDE/OPEN/CLOSE/COPY/SHARE, tabs, accordion, modal, countdown, open-hours, conditional fields) compiled to a fixed runtime — no author JavaScript ever runs, and all content stays in the HTML source / canvas mirror.",
+    );
+  }
+
+  heading("explain.accessibility");
+  if (report.accessibility.issues.length === 0) {
+    lines.push("- No issues: alt text, heading order, contrast, tap targets, landmarks and accessible names pass.");
+  } else {
+    lines.push(
+      `- ${report.accessibility.errors} ${plural(report.accessibility.errors, "error", "errors")}, ${report.accessibility.warnings} ${plural(report.accessibility.warnings, "warning", "warnings")} (run kelik a11y for the full report with fixes):`,
+    );
+    for (const issue of report.accessibility.issues) {
+      lines.push(`  - ${issue.severity} ${issue.code} (line ${issue.line}): ${issue.message}`);
+    }
   }
 
   heading("explain.checks");

@@ -22,24 +22,52 @@ import type { Diagnostic, FixSuggestion, SourceSpan } from "./diagnostics.js";
 import { SPEC_VERSION } from "./grammar.js";
 import type {
   AccountNode,
+  AccordionItemNode,
+  AccordionNode,
+  ActionNode,
   BodyNode,
+  CallNode,
+  ClassDefNode,
+  CountdownNode,
+  FontNode,
+  ModalNode,
+  OpenHoursNode,
+  PayButtonNode,
+  PaymentNode,
+  StylesNode,
+  TabNode,
+  TabsNode,
+  PlaygroundNode,
+  PresetNode,
   BodyNode_,
+  BusinessNode,
   ContainerNode,
   ContainerTag,
   DataFieldNode,
   DataNode,
   DataViewNode,
+  ApiNode,
+  ComponentNode,
+  ComponentPropNode,
+  UseNode,
+  FunctionNode,
+  ScheduleNode,
+  TriggerNode,
   FormNode,
   HeadNode,
+  IncludeNode,
+  LayoutNode,
   LeafNode,
   LeafTag,
   PageNode,
+  PagesNode,
   PluginNode,
   ProgramNode,
   Prop,
   PropBlockKind,
   PropBlockNode,
   ScriptNode,
+  SlotNode,
   StyleNode,
   StyleRuleNode,
 } from "./ast.js";
@@ -79,6 +107,16 @@ const PROP_BLOCK_KINDS: Readonly<Record<string, PropBlockKind>> = {
   SLIDE: "Slide",
 };
 
+/** Words that start a body command (used to spot CALL prop blocks). */
+const BODY_COMMANDS: ReadonlySet<string> = new Set([
+  ...LEAF_TAGS,
+  ...CONTAINER_TAGS,
+  ...Object.keys(PROP_BLOCK_KINDS),
+  "FORM", "DATATABLE", "DATAFORM", "INCLUDE", "SLOT", "PAGES", "TABS",
+  "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "PAYBUTTON",
+  "PLAYGROUND", "PRESET",
+]);
+
 /**
  * STYLE property names a container may carry as leading instance
  * style props (spec 3.0). Mirrors grammar.ts STYLE_PROPS; none of
@@ -91,6 +129,28 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "LINEHEIGHT", "STICKY", "SHADOW", "LETTERSPACING", "TRANSFORM",
   "BACKGROUNDIMAGE", "OVERLAY", "BGALT", "MARGINTOP", "MARGINBOTTOM",
   "VISIBLE",
+  // Spec 3.4 pixel-parity props. None of these words starts a body
+  // command except COLUMNS, whose container form is never followed
+  // by a string, so the prop prelude stays unambiguous.
+  "RATIOS", "VALIGN", "JUSTIFY", "ANCHOR", "ANCHOROFFSET", "INSET",
+  "MARGINLEFT", "MARGINRIGHT", "FONTSTYLE", "NOWRAP", "ELLIPSIS",
+  "OVERFLOW", "MINHEIGHT", "DISABLED", "HIDE", "PADDINGSMALL",
+  "SIZESMALL", "WIDTHSMALL", "HEIGHTSMALL", "BGSIZE", "BGPOSITION", "FOCUSCOLOR",
+  "ASPECT", "ASPECTMID", "ASPECTSMALL", "POSITION", "SLIDEWIDTH",
+  "WRAP", "DOTCOLOR", "DOTACTIVECOLOR", "BTNBACKGROUND", "BTNBORDER",
+  "RESULTCOLOR", "METACOLOR", "TAGBACKGROUND", "TAGBORDER", "TAGCOLOR",
+  "TRACKPAD", "MARKER", "STROKE", "GLOW", "BORDERLEFT", "BORDERRIGHT",
+  "BORDERTOP", "BORDERBOTTOM", "BLUR", "COLUMNS", "CLASS",
+  // Spec 3.6 interaction props: element identity, scroll reveal,
+  // conditional visibility and initial open/hidden state.
+  "ID", "REVEAL", "SHOWIF", "OPEN", "HIDDEN",
+  // Spec 3.7: accessible label for landmarks (KL3053).
+  "ARIA",
+]);
+
+/** FORM delivery prop names (spec 3.5), allowed as leading FORM prop lines. */
+const FORM_PROP_NAMES: ReadonlySet<string> = new Set([
+  "ACTION", "KEY", "SUBJECT", "SUCCESS", "ERROR",
 ]);
 
 /** Token values are strings per the lexer contract; Booleans may arrive as real booleans. */
@@ -340,6 +400,207 @@ class Parser {
     };
   }
 
+  /**
+   * Parse a LAYOUT file (spec 3.5):
+   *
+   *   LAYOUT "main"
+   *   HEAD ... END HEAD     (theme defaults; page HEAD wins)
+   *   STYLE ... END STYLE   (theme; page rules win)
+   *   BODY
+   *       HEADER ... END
+   *       SLOT "content"
+   *       FOOTER ... END
+   *   END BODY
+   *   END LAYOUT
+   */
+  parseLayoutProgram(): LayoutNode | null {
+    let layout: LayoutNode | null = null;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "LAYOUT")) {
+        if (layout !== null) {
+          this.report("KL3039", "Duplicate LAYOUT block in a layout file: keeping the first", token.span);
+          this.parseLayoutBlock();
+        } else {
+          layout = this.parseLayoutBlock();
+        }
+      } else if (this.isWord(token, "END")) {
+        this.report("KL2003", "Unexpected END outside any block", token.span);
+        this.skipToNextLine();
+      } else {
+        this.report(
+          "KL3039",
+          `Content outside LAYOUT: a layout file must contain one LAYOUT block, found ${describe(token)}`,
+          token.span,
+        );
+        this.skipToNextLine();
+      }
+    }
+    if (layout === null && this.diagnostics.length === 0) {
+      this.report("KL3039", "Expected LAYOUT, found end of input", this.peek().span);
+    }
+    return layout;
+  }
+
+  /** Parse a project styles file (spec 3.4): bare STYLES, or PAGE/LAYOUT wrapping one. */
+  parseStylesProgram(): StylesNode | null {
+    let styles: StylesNode | null = null;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "STYLES")) {
+        if (styles !== null) {
+          this.report("KL3005", "Duplicate STYLES block in a styles file: keeping the first", token.span);
+          this.parseStyles();
+        } else {
+          styles = this.parseStyles();
+        }
+      } else if (this.isWord(token, "PAGE")) {
+        const page = this.parsePage();
+        if (styles === null) styles = page.styles;
+      } else if (this.isWord(token, "LAYOUT")) {
+        const layout = this.parseLayoutBlock();
+        if (styles === null) styles = layout.styles;
+      } else if (this.isWord(token, "END")) {
+        this.report("KL2003", "Unexpected END outside any block", token.span);
+        this.skipToNextLine();
+      } else {
+        this.report(
+          "KL2001",
+          `Expected STYLES in a styles file, found ${describe(token)}`,
+          token.span,
+        );
+        this.skipToNextLine();
+      }
+    }
+    if (styles === null && this.diagnostics.length === 0) {
+      this.report("KL3043", "Expected STYLES, found end of input", this.peek().span);
+    }
+    return styles;
+  }
+
+  private parseLayoutBlock(): LayoutNode {
+    const opener = this.advance(); // LAYOUT
+    this.blockStack.push("END LAYOUT");
+    let last: Token = opener;
+    let name: string | null = null;
+    const next = this.peek();
+    if (next.kind === "String") {
+      last = this.advance();
+      name = tokenText(last);
+      last = this.expectEndOfLine("LAYOUT", last);
+    } else {
+      this.report("KL2001", `Expected a string after LAYOUT, found ${describe(next)}`, next.span);
+      this.skipToNextLine();
+    }
+    const layout: LayoutNode = {
+      kind: "Layout",
+      name,
+      head: null,
+      style: null,
+      body: null,
+      styles: null,
+      fonts: [],
+      span: opener.span,
+    };
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) {
+        this.reportUnclosed("LAYOUT", "Unclosed LAYOUT block: missing END LAYOUT", opener.span);
+        break;
+      }
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === "END") {
+        last = this.consumeEnd("LAYOUT");
+        break;
+      }
+      if (word === "HEAD") {
+        const head = this.parseHead();
+        last = { ...token, span: head.span };
+        if (layout.head !== null) {
+          this.report("KL3005", "Duplicate HEAD block in layout: keeping the first HEAD", head.span);
+        } else {
+          layout.head = head;
+        }
+      } else if (word === "STYLE") {
+        const style = this.parseStyle();
+        last = { ...token, span: style.span };
+        if (layout.style !== null) {
+          this.report("KL3005", "Duplicate STYLE block in layout: keeping the first STYLE", style.span);
+        } else {
+          layout.style = style;
+        }
+      } else if (word === "FONT") {
+        const font = this.parseFont();
+        last = { ...token, span: font.span };
+        layout.fonts.push(font);
+      } else if (word === "STYLES") {
+        const styles = this.parseStyles();
+        last = { ...token, span: styles.span };
+        if (layout.styles !== null) {
+          this.report("KL3005", "Duplicate STYLES block in layout: keeping the first STYLES", styles.span);
+        } else {
+          layout.styles = styles;
+        }
+      } else if (word === "BODY") {
+        const body = this.parseBody();
+        last = { ...token, span: body.span };
+        if (layout.body !== null) {
+          this.report("KL3005", "Duplicate BODY block in layout: keeping the first BODY", body.span);
+        } else {
+          layout.body = body;
+        }
+      } else if (word === "LAYOUT") {
+        this.report("KL3039", "Layouts cannot nest: a LAYOUT file cannot declare another LAYOUT", token.span);
+        this.skipToNextLine();
+      } else {
+        this.report(
+          "KL2001",
+          `Expected HEAD, STYLE, BODY or END LAYOUT in a layout file, found ${describe(token)}`,
+          token.span,
+        );
+        this.skipToNextLine();
+      }
+    }
+    this.blockStack.pop();
+    layout.span = spanBetween(opener.span, last.span);
+    return layout;
+  }
+
+  /**
+   * Parse an INCLUDE partial (spec 3.5): a bare list of body
+   * commands with no PAGE wrapper, ending at EOF.
+   */
+  parseFragmentChildren(): BodyNode[] {
+    const children: BodyNode[] = [];
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) return children;
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === "END") {
+        this.report("KL2003", "Unexpected END in a partial file: partials hold body commands only, with no wrapping block", token.span);
+        this.skipToNextLine();
+        continue;
+      }
+      const child = word === null ? null : this.parseBodyChild(word);
+      if (child !== null) {
+        children.push(child);
+      } else {
+        this.report(
+          "KL2001",
+          `Expected a body command in a partial file, found ${describe(token)}`,
+          token.span,
+        );
+        this.skipToNextLine();
+      }
+    }
+  }
+
   private parsePage(): PageNode {
     const opener = this.advance(); // PAGE
     this.blockStack.push("END PAGE");
@@ -368,6 +629,17 @@ class Parser {
       script: null,
       account: null,
       data: [],
+      layout: null,
+      business: null,
+      styles: null,
+      fonts: [],
+      actions: [],
+      payments: [],
+      functions: [],
+      triggers: [],
+      schedules: [],
+      apis: [],
+      components: [],
       span: opener.span,
     };
 
@@ -428,10 +700,70 @@ class Parser {
         const data = this.parseData();
         last = { ...token, span: data.span };
         page.data.push(data);
+      } else if (word === "ACTION") {
+        const action = this.parseAction();
+        last = { ...token, span: action.span };
+        page.actions.push(action);
+      } else if (word === "PAYMENT") {
+        const payment = this.parsePayment();
+        last = { ...token, span: payment.span };
+        page.payments.push(payment);
+      } else if (word === "FUNCTION") {
+        const fn = this.parseFunction();
+        last = { ...token, span: fn.span };
+        page.functions.push(fn);
+      } else if (word === "SCHEDULE") {
+        const schedule = this.parseSchedule();
+        last = { ...token, span: schedule.span };
+        page.schedules.push(schedule);
+      } else if (word === "ON") {
+        const trigger = this.parseTrigger();
+        if (trigger !== null) {
+          last = { ...token, span: trigger.span };
+          page.triggers.push(trigger);
+        }
+      } else if (word === "API") {
+        const api = this.parseApi();
+        if (api !== null) {
+          last = { ...token, span: api.span };
+          page.apis.push(api);
+        }
+      } else if (word === "COMPONENT") {
+        const component = this.parseComponent();
+        last = { ...token, span: component.span };
+        page.components.push(component);
+      } else if (word === "LAYOUT") {
+        const layout = this.parseLayoutDecl();
+        last = { ...token, span: layout.span };
+        if (page.layout !== null) {
+          this.report("KL3039", "Duplicate LAYOUT declaration: keeping the first LAYOUT", layout.span);
+        } else {
+          page.layout = layout;
+        }
+      } else if (word === "BUSINESS") {
+        const business = this.parseBusiness();
+        last = { ...token, span: business.span };
+        if (page.business !== null) {
+          this.report("KL3042", "Duplicate BUSINESS block: keeping the first BUSINESS", business.span);
+        } else {
+          page.business = business;
+        }
+      } else if (word === "FONT") {
+        const font = this.parseFont();
+        last = { ...token, span: font.span };
+        page.fonts.push(font);
+      } else if (word === "STYLES") {
+        const styles = this.parseStyles();
+        last = { ...token, span: styles.span };
+        if (page.styles !== null) {
+          this.report("KL3005", "Duplicate STYLES block: keeping the first STYLES", styles.span);
+        } else {
+          page.styles = styles;
+        }
       } else {
         this.report(
           "KL2001",
-          `Expected HEAD, STYLE, BODY, SCRIPT, ACCOUNT, DATA or END PAGE, found ${describe(token)}`,
+          `Expected HEAD, STYLE, BODY, SCRIPT, ACCOUNT, DATA, ACTION, PAYMENT, FUNCTION, SCHEDULE, ON, API, COMPONENT, LAYOUT, BUSINESS, FONT or END PAGE, found ${describe(token)}`,
           token.span,
         );
         this.skipToNextLine();
@@ -466,6 +798,64 @@ class Parser {
       return null;
     }
     this.advance();
+
+    // Spec 3.6: `ON CLICK TOGGLE "details"` — the spelled-out form
+    // of ONCLICK "TOGGLE details". Produces the same ONCLICK prop.
+    if (name === "ON" && this.isWord(this.peek(), "CLICK")) {
+      this.advance(); // CLICK
+      const verbToken = this.peek();
+      const verb = this.wordOf(verbToken);
+      if (verb === null) {
+        this.report(
+          "KL3048",
+          `Expected an interaction verb after ON CLICK (TOGGLE, SHOW, HIDE, OPEN, CLOSE, COPY, SHARE), found ${describe(verbToken)}`,
+          verbToken.span,
+        );
+        this.skipToNextLine();
+        return null;
+      }
+      this.advance();
+      let arg = "";
+      let last: Token = verbToken;
+      if (this.peek().kind === "String") {
+        const argToken = this.advance();
+        arg = tokenText(argToken);
+        last = argToken;
+      }
+      this.expectEndOfLine("ONCLICK", last);
+      return {
+        name: "ONCLICK",
+        value: arg === "" ? verb : `${verb} ${arg}`,
+        span: spanBetween(nameToken.span, last.span),
+        valueSpan: last.span,
+      };
+    }
+
+    // Spec 3.5: `NAME TOKEN "brand"` — a design-token reference.
+    // The value is resolved from the project tokens by the
+    // compiler before semantic analysis.
+    if (this.isWord(this.peek(), "TOKEN")) {
+      this.advance();
+      const tokenNameToken = this.peek();
+      if (tokenNameToken.kind !== "String") {
+        this.report(
+          "KL2001",
+          `Expected a quoted token name after TOKEN, found ${describe(tokenNameToken)}`,
+          tokenNameToken.span,
+        );
+        this.skipToNextLine();
+        return null;
+      }
+      this.advance();
+      this.expectEndOfLine(name, tokenNameToken);
+      return {
+        name,
+        value: "",
+        token: tokenText(tokenNameToken),
+        span: spanBetween(nameToken.span, tokenNameToken.span),
+        valueSpan: tokenNameToken.span,
+      };
+    }
 
     const valueToken = this.peek();
     let value: string | boolean;
@@ -528,6 +918,34 @@ class Parser {
     return { kind: "Head", props, span: spanBetween(opener.span, last.span) };
   }
 
+  /** Parse a `LAYOUT "name"` declaration line (spec 3.5). */
+  private parseLayoutDecl(): { name: string; span: SourceSpan } {
+    const opener = this.advance(); // LAYOUT
+    let name = "";
+    let last: Token = opener;
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted layout name after LAYOUT, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (name !== "") last = this.expectEndOfLine("LAYOUT", last);
+    return { name, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse a BUSINESS block (spec 3.5): prop lines until END. */
+  private parseBusiness(): BusinessNode {
+    const opener = this.advance(); // BUSINESS
+    this.blockStack.push("END BUSINESS");
+    this.expectEndOfLine("BUSINESS", opener);
+    const { props, last } = this.parsePropBlockBody("BUSINESS", opener);
+    this.blockStack.pop();
+    return { kind: "Business", props, span: spanBetween(opener.span, last.span) };
+  }
+
   /** Parse an ACCOUNT block (spec 3.3): prop lines (LOGIN) until END. */
   private parseAccount(): AccountNode {
     const opener = this.advance(); // ACCOUNT
@@ -539,8 +957,12 @@ class Parser {
   }
 
   /**
-   * Parse one FIELD line (spec 3.3): FIELD "name" TYPE [PRIVATE]
-   * [REQUIRED]. Returns null (after reporting) when unusable.
+   * Parse one FIELD line (spec 3.3; RELATION/OWNER/PERUSER/ONDELETE
+   * spec 3.8):
+   *   FIELD "name" TYPE [PRIVATE] [ENCRYPTED] [PERUSER] [REQUIRED]
+   *   FIELD "customer_id" RELATION "customers" [ONDELETE CASCADE]
+   *   FIELD "owner_id" OWNER
+   * Returns null (after reporting) when unusable.
    */
   private parseFieldLine(): DataFieldNode | null {
     const opener = this.advance(); // FIELD
@@ -561,7 +983,27 @@ class Parser {
     this.advance();
     let isPrivate = false;
     let required = false;
+    let encrypted = false;
+    let perUser = false;
+    let choices: string[] | undefined;
+    let relation: string | undefined;
+    let onDelete: DataFieldNode["onDelete"];
     let last: Token = typeToken;
+    // CHOICE carries its options inline: FIELD "size" CHOICE "S,M,L"
+    if (typeWord === "CHOICE" && this.peek().kind === "String") {
+      const optToken = this.advance();
+      choices = tokenText(optToken)
+        .split(",")
+        .map((c) => c.trim())
+        .filter((c) => c !== "");
+      last = optToken;
+    }
+    // RELATION carries its target table inline (spec 3.8).
+    if (typeWord === "RELATION" && this.peek().kind === "String") {
+      const relToken = this.advance();
+      relation = tokenText(relToken);
+      last = relToken;
+    }
     for (;;) {
       const word = this.wordOf(this.peek());
       if (word === "PRIVATE") {
@@ -570,6 +1012,31 @@ class Parser {
       } else if (word === "REQUIRED") {
         required = true;
         last = this.advance();
+      } else if (word === "ENCRYPTED") {
+        encrypted = true;
+        isPrivate = true;
+        last = this.advance();
+      } else if (word === "PERUSER") {
+        perUser = true;
+        last = this.advance();
+      } else if (word === "ONDELETE") {
+        this.advance();
+        const valueToken = this.peek();
+        const valueWord = this.wordOf(valueToken);
+        if (valueWord !== null) {
+          // Any word is stored; the semantic pass validates the
+          // mode (KL3063) so the diagnostic can offer a fix.
+          onDelete = valueWord;
+          last = this.advance();
+        } else {
+          this.report(
+            "KL2001",
+            `Expected RESTRICT, CASCADE or SETNULL after ONDELETE, found ${describe(valueToken)}`,
+            valueToken.span,
+          );
+          last = valueToken;
+          break;
+        }
       } else {
         break;
       }
@@ -580,6 +1047,12 @@ class Parser {
       type: typeWord,
       private: isPrivate,
       required,
+      ...(encrypted ? { encrypted: true } : {}),
+      ...(choices !== undefined ? { choices } : {}),
+      ...(relation !== undefined ? { relation } : {}),
+      ...(onDelete !== undefined ? { onDelete } : {}),
+      ...(typeWord === "OWNER" ? { owner: true } : {}),
+      ...(perUser ? { perUser: true } : {}),
       span: spanBetween(opener.span, last.span),
       nameSpan: nameToken.span,
     };
@@ -605,6 +1078,11 @@ class Parser {
     let name = "";
     let repo: string | null = null;
     let repoSpan: SourceSpan | undefined;
+    let backend: "github" | "supabase" | "mysql" | "postgres" = "github";
+    let supabaseUrl: string | null = null;
+    let supabaseSpan: SourceSpan | undefined;
+    let apiUrl: string | null = null;
+    let apiSpan: SourceSpan | undefined;
 
     const nameToken = this.peek();
     if (nameToken.kind === "String") {
@@ -626,6 +1104,33 @@ class Parser {
       } else {
         this.report("KL2001", `Expected a quoted "owner/repo" after GITHUB, found ${describe(repoToken)}`, repoToken.span);
         this.skipToNextLine();
+      }
+    } else if (this.isWord(this.peek(), "SUPABASE")) {
+      // Spec 3.7: DATA "orders" SUPABASE "https://ref.supabase.co"
+      // The URL may be omitted when kelik.json carries the project.
+      backend = "supabase";
+      last = this.advance();
+      const urlToken = this.peek();
+      if (urlToken.kind === "String") {
+        this.advance();
+        supabaseUrl = tokenText(urlToken);
+        supabaseSpan = urlToken.span;
+        last = urlToken;
+      }
+    } else if (this.isWord(this.peek(), "MYSQL") || this.isWord(this.peek(), "POSTGRES")) {
+      // Spec 3.8: DATA "orders" MYSQL "https://api.example.com" —
+      // the URL is the generated API's base (kelik.json "sql" may
+      // supply it instead). The database itself is never addressed
+      // from the browser.
+      const word = this.wordOf(this.peek()) as string;
+      backend = word === "MYSQL" ? "mysql" : "postgres";
+      last = this.advance();
+      const urlToken = this.peek();
+      if (urlToken.kind === "String") {
+        this.advance();
+        apiUrl = tokenText(urlToken);
+        apiSpan = urlToken.span;
+        last = urlToken;
       }
     }
     if (name !== "") last = this.expectEndOfLine("DATA", last);
@@ -663,6 +1168,32 @@ class Parser {
         }
         continue;
       }
+      if (word === "SUPABASE") {
+        const prop = this.parsePropLine();
+        if (prop !== null) {
+          backend = "supabase";
+          if (typeof prop.value === "string" && supabaseUrl === null) {
+            supabaseUrl = prop.value;
+            supabaseSpan = prop.valueSpan;
+          }
+          props.push(prop);
+          last = { ...token, span: prop.span };
+        }
+        continue;
+      }
+      if (word === "MYSQL" || word === "POSTGRES") {
+        const prop = this.parsePropLine();
+        if (prop !== null) {
+          backend = word === "MYSQL" ? "mysql" : "postgres";
+          if (typeof prop.value === "string" && apiUrl === null) {
+            apiUrl = prop.value;
+            apiSpan = prop.valueSpan;
+          }
+          props.push(prop);
+          last = { ...token, span: prop.span };
+        }
+        continue;
+      }
       const prop = this.parsePropLine();
       if (prop !== null) {
         props.push(prop);
@@ -676,12 +1207,525 @@ class Parser {
     return {
       kind: "Data",
       name,
+      backend,
       repo,
       ...(repoSpan ? { repoSpan } : {}),
+      supabaseUrl,
+      ...(supabaseSpan ? { supabaseSpan } : {}),
+      apiUrl,
+      ...(apiSpan ? { apiSpan } : {}),
       props,
       fields,
       span: spanBetween(opener.span, last.span),
     };
+  }
+
+  /**
+   * Parse a COMPONENT block (spec 3.8): a reusable template.
+   *
+   *   COMPONENT "PriceCard"
+   *       PROP "title" TEXT REQUIRED
+   *       PROP "price" TEXT "Ask for a quote"
+   *       DIV
+   *           H3 "{{title}}"
+   *           SLOT "content"
+   *       END DIV
+   *   END COMPONENT
+   *
+   * PROP lines declare parameters; the remaining lines are ordinary
+   * body commands forming the template (at most one SLOT).
+   */
+  private parseComponent(): ComponentNode {
+    const opener = this.advance(); // COMPONENT
+    this.blockStack.push("END COMPONENT");
+    let last: Token = opener;
+    let name = "";
+    let nameSpan: SourceSpan | undefined;
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      nameSpan = nameToken.span;
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted component name after COMPONENT, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (name !== "") last = this.expectEndOfLine("COMPONENT", last);
+
+    const props: ComponentPropNode[] = [];
+    const body: BodyNode[] = [];
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === "END") {
+        last = this.consumeEnd("COMPONENT");
+        closed = true;
+        break;
+      }
+      if (word === "PROP") {
+        const prop = this.parseComponentProp();
+        if (prop !== null) {
+          props.push(prop);
+          last = { ...token, span: prop.span };
+        }
+        continue;
+      }
+      const child = word === null ? null : this.parseBodyChild(word);
+      if (child !== null) {
+        body.push(child);
+        last = { ...token, span: child.span };
+      } else {
+        this.report(
+          "KL2001",
+          `Expected a PROP line, a body command or END COMPONENT inside COMPONENT, found ${describe(token)}`,
+          token.span,
+        );
+        this.skipToNextLine();
+      }
+    }
+    if (!closed) {
+      this.reportUnclosed("COMPONENT", "Unclosed COMPONENT block: missing END COMPONENT", opener.span);
+    }
+    this.blockStack.pop();
+    return {
+      kind: "Component",
+      name,
+      props,
+      body,
+      span: spanBetween(opener.span, last.span),
+      ...(nameSpan ? { nameSpan } : {}),
+    };
+  }
+
+  /** Parse one PROP line of a COMPONENT: PROP "name" TYPE ["default"] [REQUIRED]. */
+  private parseComponentProp(): ComponentPropNode | null {
+    const opener = this.advance(); // PROP
+    let last: Token = opener;
+    const nameToken = this.peek();
+    if (nameToken.kind !== "String") {
+      this.report("KL2001", `Expected a quoted prop name after PROP, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const name = tokenText(nameToken);
+    last = nameToken;
+    let type = "TEXT";
+    const typeToken = this.peek();
+    const typeWord = this.wordOf(typeToken);
+    if (typeWord !== null && typeToken.kind !== "String") {
+      this.advance();
+      type = typeWord;
+      last = typeToken;
+    }
+    let defaultValue: string | null = null;
+    let required = false;
+    for (;;) {
+      const token = this.peek();
+      if (token.kind === "String") {
+        this.advance();
+        defaultValue = tokenText(token);
+        last = token;
+        continue;
+      }
+      if (this.isWord(token, "REQUIRED")) {
+        this.advance();
+        required = true;
+        last = token;
+        continue;
+      }
+      break;
+    }
+    last = this.expectEndOfLine("PROP", last);
+    return {
+      name,
+      type,
+      defaultValue,
+      required,
+      span: spanBetween(opener.span, last.span),
+      nameSpan: nameToken.span,
+    };
+  }
+
+  /**
+   * Parse a USE block (spec 3.8): instantiate a COMPONENT.
+   *
+   *   USE "PriceCard"
+   *       title "Manual lessons"
+   *       P "Slot content."
+   *   END USE
+   *
+   * Prop value lines are lowercase `name "value"` pairs; body
+   * commands after them become the SLOT children. A bare
+   * `USE "Name"` line with no block is also accepted when the next
+   * line opens no prop/child (mirrors the DATATABLE rule: block
+   * form only when the following line is a lowercase prop name or
+   * a body command that cannot belong to the parent — to stay
+   * unambiguous, the block form is used whenever the next
+   * non-blank line is a lowercase prop line; children require the
+   * block form with END USE).
+   */
+  private parseUse(): UseNode {
+    const opener = this.advance(); // USE
+    let last: Token = opener;
+    let component = "";
+    let nameSpan: SourceSpan | undefined;
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      component = tokenText(nameToken);
+      nameSpan = nameToken.span;
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted component name after USE, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (component !== "") last = this.expectEndOfLine("USE", last);
+
+    const values: Prop[] = [];
+    const children: BodyNode[] = [];
+    // Block form when the next line starts a prop line or a body
+    // child that ends with END USE. A following body command at
+    // parent level would be ambiguous, so — like DATATABLE — the
+    // block form opens only on a prop line (a lowercase identifier,
+    // or a keyword that starts no body command, followed by a
+    // value). Children therefore require at least one prop line
+    // first, or a prop-less block opened by `USE "Name"` followed
+    // by a prop line; documented in SPEC §13.9.
+    const isPropLine = this.isUsePropStart(this.peekAfterNewlines());
+    if (isPropLine) {
+      this.blockStack.push("END USE");
+      for (;;) {
+        this.skipNewlines();
+        if (this.atEof) {
+          this.reportUnclosed("USE", "Unclosed USE block: missing END USE", opener.span);
+          break;
+        }
+        const token = this.peek();
+        const word = this.wordOf(token);
+        if (word === "END") {
+          last = this.consumeEnd("USE");
+          break;
+        }
+        if (this.isUsePropStart(token)) {
+          const prop = this.parseUsePropLine();
+          if (prop !== null) {
+            values.push(prop);
+            last = { ...token, span: prop.span };
+          }
+          continue;
+        }
+        const child = word === null ? null : this.parseBodyChild(word);
+        if (child !== null) {
+          children.push(child);
+          last = { ...token, span: child.span };
+        } else {
+          this.report(
+            "KL2001",
+            `Expected a prop line (name "value"), a body command or END USE inside USE, found ${describe(token)}`,
+            token.span,
+          );
+          this.skipToNextLine();
+        }
+      }
+      this.blockStack.pop();
+    }
+    return {
+      kind: "Use",
+      component,
+      values,
+      children,
+      span: spanBetween(opener.span, last.span),
+      ...(nameSpan ? { nameSpan } : {}),
+    };
+  }
+
+  /** Parse one lowercase prop line inside USE: title "Manual lessons". */
+  private parseUsePropLine(): Prop | null {
+    const nameToken = this.advance();
+    const name = tokenText(nameToken).toLowerCase();
+    const valueToken = this.peek();
+    let value: string | boolean;
+    if (valueToken.kind === "String") {
+      value = tokenText(valueToken);
+    } else if (valueToken.kind === "Boolean") {
+      value = tokenBoolean(valueToken);
+    } else {
+      this.report(
+        "KL2001",
+        `Expected a quoted value after ${name} in USE, found ${describe(valueToken)}`,
+        valueToken.span,
+      );
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    this.expectEndOfLine(name, valueToken);
+    return {
+      name,
+      value,
+      span: spanBetween(nameToken.span, valueToken.span),
+      valueSpan: valueToken.span,
+    };
+  }
+
+  /**
+   * True when `token` starts a USE prop line: an identifier, or a
+   * keyword that begins no body command (TITLE, TEXT is a leaf —
+   * excluded) followed on the same line by a string/boolean value.
+   * Body commands win, so slot children parse as children.
+   */
+  private isUsePropStart(token: Token | null): boolean {
+    if (token === null) return false;
+    if (token.kind === "Identifier") return true;
+    if (token.kind !== "Keyword") return false;
+    const word = this.wordOf(token);
+    if (word === null || word === "END") return false;
+    if (LEAF_TAGS.has(word) || CONTAINER_TAGS.has(word) || word in PROP_BLOCK_KINDS) return false;
+    const specials = new Set([
+      "FORM", "DATATABLE", "DATAFORM", "DATASTATS", "INCLUDE", "SLOT", "PAGES",
+      "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL",
+      "PAYBUTTON", "USE", "FIELD",
+    ]);
+    if (specials.has(word)) return false;
+    // A prop line is `name value` on one line: the following token
+    // (no newline between) must be a string or boolean.
+    const idx = this.tokens.indexOf(token);
+    const next = idx >= 0 ? this.tokens[idx + 1] : undefined;
+    return next !== undefined && (next.kind === "String" || next.kind === "Boolean");
+  }
+
+  /** The next non-newline token without consuming anything, or null at EOF. */
+  private peekAfterNewlines(): Token | null {
+    let i = this.pos;
+    while (i < this.tokens.length && this.tokens[i]?.kind === "Newline") i++;
+    return this.tokens[i] ?? null;
+  }
+
+  /**
+   * Parse an ACTION block (spec 3.7): a transactional operation
+   * compiled to a Supabase Postgres RPC.
+   *
+   *   ACTION "sell-item"
+   *       TABLE "menu"
+   *       DECREMENT "stock"
+   *       BY "qty"
+   *       INSERT "orders"
+   *   END
+   */
+  private parseAction(): ActionNode {
+    const opener = this.advance(); // ACTION
+    this.blockStack.push("END ACTION");
+    let last: Token = opener;
+    let name = "";
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted action name after ACTION, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (name !== "") last = this.expectEndOfLine("ACTION", last);
+    const { props, last: bodyLast } = this.parsePropBlockBody("ACTION", opener);
+    last = bodyLast;
+    this.blockStack.pop();
+    return { kind: "Action", name, props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse a FUNCTION block (spec 3.8): name + prop lines (TABLE/AUTH). */
+  private parseFunction(): FunctionNode {
+    const opener = this.advance(); // FUNCTION
+    this.blockStack.push("END FUNCTION");
+    let last: Token = opener;
+    let name = "";
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted function name after FUNCTION, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (name !== "") last = this.expectEndOfLine("FUNCTION", last);
+    const { props, last: bodyLast } = this.parsePropBlockBody("FUNCTION", opener);
+    last = bodyLast;
+    this.blockStack.pop();
+    return { kind: "Function", name, props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse a SCHEDULE block (spec 3.8): name + prop lines (CRON/CALL). */
+  private parseSchedule(): ScheduleNode {
+    const opener = this.advance(); // SCHEDULE
+    this.blockStack.push("END SCHEDULE");
+    let last: Token = opener;
+    let name = "";
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted schedule name after SCHEDULE, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (name !== "") last = this.expectEndOfLine("SCHEDULE", last);
+    const { props, last: bodyLast } = this.parsePropBlockBody("SCHEDULE", opener);
+    last = bodyLast;
+    this.blockStack.pop();
+    return { kind: "Schedule", name, props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /**
+   * Parse a trigger line (spec 3.8):
+   *   ON INSERT "orders" CALL "send-confirmation"
+   * Events: INSERT, UPDATE, DELETE.
+   */
+  private parseTrigger(): TriggerNode | null {
+    const opener = this.advance(); // ON
+    const eventToken = this.peek();
+    const eventWord = this.wordOf(eventToken);
+    if (eventWord !== "INSERT" && eventWord !== "UPDATE" && eventWord !== "DELETE") {
+      this.report("KL2001", `Expected INSERT, UPDATE or DELETE after ON, found ${describe(eventToken)}`, eventToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const tableToken = this.peek();
+    if (tableToken.kind !== "String") {
+      this.report("KL2001", `Expected a quoted table name after ON ${eventWord}, found ${describe(tableToken)}`, tableToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const callToken = this.peek();
+    if (!this.isWord(callToken, "CALL")) {
+      this.report("KL2001", `Expected CALL after ON ${eventWord} "${tokenText(tableToken)}", found ${describe(callToken)}`, callToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const fnToken = this.peek();
+    if (fnToken.kind !== "String") {
+      this.report("KL2001", `Expected a quoted function name after CALL, found ${describe(fnToken)}`, fnToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const last = this.expectEndOfLine("ON", fnToken);
+    return {
+      kind: "Trigger",
+      event: eventWord,
+      table: tokenText(tableToken),
+      call: tokenText(fnToken),
+      span: spanBetween(opener.span, last.span),
+    };
+  }
+
+  /**
+   * Parse an API line (spec 3.8): API "menu" PUBLIC |
+   * API "orders" AUTHENTICATED.
+   */
+  private parseApi(): ApiNode | null {
+    const opener = this.advance(); // API
+    const tableToken = this.peek();
+    if (tableToken.kind !== "String") {
+      this.report("KL2001", `Expected a quoted table name after API, found ${describe(tableToken)}`, tableToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const accessToken = this.peek();
+    const accessWord = this.wordOf(accessToken);
+    if (accessWord !== "PUBLIC" && accessWord !== "AUTHENTICATED") {
+      this.report("KL2001", `Expected PUBLIC or AUTHENTICATED after API "${tokenText(tableToken)}", found ${describe(accessToken)}`, accessToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const last = this.expectEndOfLine("API", accessToken);
+    return {
+      kind: "Api",
+      table: tokenText(tableToken),
+      access: accessWord === "PUBLIC" ? "public" : "authenticated",
+      span: spanBetween(opener.span, last.span),
+    };
+  }
+
+  /**
+   * Parse a PAYMENT block (spec 3.7): Stripe Payment Links.
+   *
+   *   PAYMENT "stripe"
+   *       LINK "https://buy.stripe.com/test_..."
+   *       LINK "20" "https://buy.stripe.com/test_..."
+   *       SUCCESS "thanks.html"
+   *   END
+   *
+   * LINK lines carry one string (default link) or two (amount, url).
+   */
+  private parsePayment(): PaymentNode {
+    const opener = this.advance(); // PAYMENT
+    this.blockStack.push("END PAYMENT");
+    let last: Token = opener;
+    let provider = "";
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      provider = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted provider after PAYMENT, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (provider !== "") last = this.expectEndOfLine("PAYMENT", last);
+    const links: PaymentNode["links"] = [];
+    const props: Prop[] = [];
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("PAYMENT");
+        closed = true;
+        break;
+      }
+      if (this.wordOf(token) === "LINK") {
+        this.advance();
+        const first = this.peek();
+        if (first.kind !== "String") {
+          this.report("KL2001", `Expected a quoted URL or amount after LINK, found ${describe(first)}`, first.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        const second = this.peek();
+        if (second.kind === "String") {
+          this.advance();
+          links.push({ amount: tokenText(first), url: tokenText(second), span: spanBetween(token.span, second.span) });
+          last = second;
+        } else {
+          links.push({ amount: "", url: tokenText(first), span: spanBetween(token.span, first.span) });
+          last = first;
+        }
+        last = this.expectEndOfLine("LINK", last);
+        continue;
+      }
+      const prop = this.parsePropLine();
+      if (prop !== null) {
+        props.push(prop);
+        last = { ...token, span: prop.span };
+      }
+    }
+    if (!closed) this.reportUnclosed("PAYMENT", "Unclosed PAYMENT block: missing END", opener.span);
+    this.blockStack.pop();
+    return { kind: "Payment", provider, links, props, span: spanBetween(opener.span, last.span) };
   }
 
   /** The first command word on the next non-empty line, without consuming it. */
@@ -703,7 +1747,7 @@ class Parser {
    * one of the view's prop names; a bare DATATABLE "orders" line
    * is a complete view with default props.
    */
-  private parseDataView(word: "DATATABLE" | "DATAFORM"): DataViewNode {
+  private parseDataView(word: "DATATABLE" | "DATAFORM" | "DATASTATS"): DataViewNode {
     const opener = this.advance();
     let last: Token = opener;
     let table = "";
@@ -718,7 +1762,11 @@ class Parser {
     }
     if (table !== "") last = this.expectEndOfLine(word, last);
     const propNames =
-      word === "DATATABLE" ? new Set(["TITLE", "EDITABLE"]) : new Set(["TITLE", "SUBMIT", "BUTTON"]);
+      word === "DATATABLE"
+        ? new Set(["TITLE", "EDITABLE", "LIVE", "ROWCALL", "ROWCALLLABEL", "FILTER"])
+        : word === "DATASTATS"
+          ? new Set(["TITLE", "SUM", "COUNT", "RECENT"])
+          : new Set(["TITLE", "SUBMIT", "BUTTON"]);
     const nextWord = this.peekWordAfterNewlines();
     let props: Prop[] = [];
     if (nextWord !== null && propNames.has(nextWord)) {
@@ -729,11 +1777,77 @@ class Parser {
       this.blockStack.pop();
     }
     return {
-      kind: word === "DATATABLE" ? "DataTable" : "DataForm",
+      kind: word === "DATATABLE" ? "DataTable" : word === "DATASTATS" ? "DataStats" : "DataForm",
       table,
       props,
       span: spanBetween(opener.span, last.span),
     };
+  }
+
+  /**
+   * Parse a CALL (spec 3.7): `CALL "sell-item" "Sell"` with an
+   * optional prop block of RPC parameters (QTY 1, ID "..."). The
+   * button invokes the ACTION's Postgres RPC at runtime.
+   */
+  private parseCall(): CallNode {
+    const opener = this.advance(); // CALL
+    let last: Token = opener;
+    let action = "";
+    let label: string | null = null;
+    const actionToken = this.peek();
+    if (actionToken.kind === "String") {
+      this.advance();
+      action = tokenText(actionToken);
+      last = actionToken;
+      const labelToken = this.peek();
+      if (labelToken.kind === "String") {
+        this.advance();
+        label = tokenText(labelToken);
+        last = labelToken;
+      }
+    } else {
+      this.report("KL2001", `Expected a quoted action name after CALL, found ${describe(actionToken)}`, actionToken.span);
+      this.skipToNextLine();
+    }
+    if (action !== "") last = this.expectEndOfLine("CALL", last);
+    let props: Prop[] = [];
+    const nextWord = this.peekWordAfterNewlines();
+    if (nextWord !== null && nextWord !== "END" && !BODY_COMMANDS.has(nextWord)) {
+      this.blockStack.push("END CALL");
+      const body = this.parsePropBlockBody("CALL", opener);
+      props = body.props;
+      last = body.last;
+      this.blockStack.pop();
+    }
+    return { kind: "Call", action, label, props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /**
+   * Parse a PAYBUTTON (spec 3.7): `PAYBUTTON "Pay now"` with an
+   * optional prop block (LINK, AMOUNT, ORDER). Renders a Stripe
+   * Payment Link button; card data only ever touches Stripe.
+   */
+  private parsePayButton(): PayButtonNode {
+    const opener = this.advance(); // PAYBUTTON
+    let last: Token = opener;
+    let label: string | null = null;
+    const labelToken = this.peek();
+    if (labelToken.kind === "String") {
+      this.advance();
+      label = tokenText(labelToken);
+      last = labelToken;
+    }
+    last = this.expectEndOfLine("PAYBUTTON", last);
+    let props: Prop[] = [];
+    const nextWord = this.peekWordAfterNewlines();
+    if (nextWord !== null && ["LINK", "AMOUNT", "ORDER", "SUCCESS"].includes(nextWord)) {
+      this.blockStack.push("END PAYBUTTON");
+      const body = this.parsePropBlockBody("PAYBUTTON", opener);
+      props = body.props;
+      last = body.last;
+      this.blockStack.pop();
+    }
+    return { kind: "PayButton", label, props, span: spanBetween(opener.span, last.span) };
   }
 
   private parseStyle(): StyleNode {
@@ -783,6 +1897,143 @@ class Parser {
 
     this.blockStack.pop();
     return { kind: "Style", props, rules, span: spanBetween(opener.span, last.span) };
+  }
+
+  /**
+   * Parse the STYLES class library (spec 3.4): CLASS blocks with
+   * style props and HOVER/ACTIVE/FOCUS/MOBILE/TABLET variants.
+   */
+  private parseStyles(): StylesNode {
+    const opener = this.advance(); // STYLES
+    this.blockStack.push("END STYLES");
+    let last: Token = this.expectEndOfLine("STYLES", opener);
+    const classes: ClassDefNode[] = [];
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) {
+        this.reportUnclosed("STYLES", "Unclosed STYLES block: missing END STYLES", opener.span);
+        break;
+      }
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("STYLES");
+        break;
+      }
+      if (this.isWord(token, "CLASS")) {
+        const def = this.parseClass();
+        classes.push(def);
+        last = { ...token, span: def.span };
+        continue;
+      }
+      this.report(
+        "KL2001",
+        `Expected a CLASS block or END STYLES in STYLES, found ${describe(token)}`,
+        token.span,
+      );
+      this.skipToNextLine();
+    }
+    this.blockStack.pop();
+    return { kind: "Styles", classes, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse one CLASS definition inside STYLES (spec 3.4). */
+  private parseClass(): ClassDefNode {
+    const opener = this.advance(); // CLASS
+    const nameTok = this.peek();
+    let name = "";
+    let nameSpan = opener.span;
+    if (nameTok.kind === "String") {
+      this.advance();
+      name = tokenText(nameTok);
+      nameSpan = nameTok.span;
+    } else {
+      this.report("KL2001", `Expected a quoted class name after CLASS, found ${describe(nameTok)}`, nameTok.span);
+    }
+    let extendsName: string | undefined;
+    let last: Token = nameTok.kind === "String" ? nameTok : opener;
+    if (this.isWord(this.peek(), "EXTENDS")) {
+      this.advance();
+      const baseTok = this.peek();
+      if (baseTok.kind === "String") {
+        this.advance();
+        extendsName = tokenText(baseTok);
+        last = baseTok;
+      } else {
+        this.report("KL2001", `Expected a quoted base class name after EXTENDS, found ${describe(baseTok)}`, baseTok.span);
+      }
+    }
+    last = this.expectEndOfLine("CLASS", last);
+    this.blockStack.push("END CLASS");
+    const props: Prop[] = [];
+    const variants: ClassDefNode["variants"] = {};
+    const variantNames: Record<string, "hover" | "active" | "focus" | "mobile" | "tablet"> = {
+      HOVER: "hover",
+      ACTIVE: "active",
+      FOCUS: "focus",
+      MOBILE: "mobile",
+      TABLET: "tablet",
+    };
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) {
+        this.reportUnclosed("CLASS", `Unclosed CLASS "${name}" block: missing END CLASS`, opener.span);
+        break;
+      }
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("CLASS");
+        break;
+      }
+      const word = this.wordOf(token);
+      if (word !== null && variantNames[word] !== undefined && this.peek(1).kind === "Newline") {
+        const vOpener = this.advance();
+        this.blockStack.push(`END ${word}`);
+        this.expectEndOfLine(word, vOpener);
+        const vProps: Prop[] = [];
+        let vLast: Token = vOpener;
+        for (;;) {
+          this.skipNewlines();
+          if (this.atEof) {
+            this.reportUnclosed(word, `Unclosed ${word} variant in CLASS "${name}": missing END`, vOpener.span);
+            break;
+          }
+          const vToken = this.peek();
+          if (this.isWord(vToken, "END")) {
+            vLast = this.consumeEnd(word);
+            break;
+          }
+          const prop = this.parsePropLine();
+          if (prop !== null) {
+            vProps.push(prop);
+            vLast = { ...vToken, span: prop.span };
+          }
+        }
+        this.blockStack.pop();
+        const key = variantNames[word] as "hover" | "active" | "focus" | "mobile" | "tablet";
+        if (variants[key] !== undefined) {
+          this.report("KL3007", `Duplicate ${word} variant in CLASS "${name}": keeping the first`, vOpener.span);
+        } else {
+          variants[key] = { props: vProps, span: spanBetween(vOpener.span, vLast.span) };
+        }
+        last = vLast;
+        continue;
+      }
+      const prop = this.parsePropLine();
+      if (prop !== null) {
+        props.push(prop);
+        last = { ...token, span: prop.span };
+      }
+    }
+    this.blockStack.pop();
+    return {
+      kind: "Class",
+      name,
+      ...(extendsName !== undefined ? { extends: extendsName } : {}),
+      props,
+      variants,
+      span: spanBetween(opener.span, last.span),
+      nameSpan,
+    };
   }
 
   private parseStyleRule(selector: string): StyleRuleNode {
@@ -859,7 +2110,41 @@ class Parser {
     if (CONTAINER_TAGS.has(word)) return this.parseContainer(word as ContainerTag);
     if (word in PROP_BLOCK_KINDS) return this.parsePropBlock(word);
     if (word === "FORM") return this.parseForm();
-    if (word === "DATATABLE" || word === "DATAFORM") return this.parseDataView(word);
+    if (word === "DATATABLE" || word === "DATAFORM" || word === "DATASTATS") return this.parseDataView(word);
+    if (word === "USE") return this.parseUse();
+    if (word === "INCLUDE") return this.parseInclude();
+    if (word === "SLOT") return this.parseSlot();
+    if (word === "PAGES") return this.parsePages();
+    if (word === "TABS") return this.parseTabs();
+    if (word === "PLAYGROUND") return this.parsePlayground();
+    if (word === "PRESET") {
+      const opener = this.advance();
+      this.report(
+        "KL3076",
+        'PRESET blocks belong inside PLAYGROUND — wrap this PRESET in a PLAYGROUND block',
+        opener.span,
+      );
+      this.skipToNextLine();
+      this.parseChildren("PRESET", opener);
+      return null;
+    }
+    if (word === "ACCORDION") return this.parseAccordion();
+    if (word === "MODAL") return this.parseModal();
+    if (word === "COUNTDOWN") return this.parseCountdown();
+    if (word === "OPENHOURS") return this.parseOpenHours();
+    if (word === "CALL") return this.parseCall();
+    if (word === "PAYBUTTON") return this.parsePayButton();
+    if (word === "TAB") {
+      const opener = this.advance();
+      this.report(
+        "KL3048",
+        'TAB blocks belong inside TABS — wrap this TAB in a TABS block',
+        opener.span,
+      );
+      this.skipToNextLine();
+      this.parseChildren("TAB", opener);
+      return null;
+    }
     if (word === "FIELD") {
       // FIELD lines belong to DATA blocks only (spec 3.3).
       const opener = this.advance();
@@ -993,7 +2278,12 @@ class Parser {
     //       ACCENT "DRIVE." "#1B5FD9"
     //   END
     // ACCENT names an exact substring of TEXT and its colour.
-    if ((tag === "H1" || tag === "H2" || tag === "H3") && next.kind === "Newline") {
+    // Spec 3.4 extends the same block form to P, TEXT and ITEM, and
+    // ACCENT lines may add WEIGHT "700" and/or LINK "url" pairs.
+    if (
+      (tag === "H1" || tag === "H2" || tag === "H3" || tag === "P" || tag === "TEXT" || tag === "ITEM") &&
+      next.kind === "Newline"
+    ) {
       return this.parseHeadingBlock(tag, opener);
     }
     if (tag === "CODE" && next.kind === "Newline") {
@@ -1033,7 +2323,8 @@ class Parser {
     let text = "";
     let textSpan: SourceSpan | undefined;
     let seenText = false;
-    const accents: { text: string; color: string; span: SourceSpan }[] = [];
+    const accents: { text: string; color: string; weight?: string; link?: string; span: SourceSpan }[] = [];
+    const props: Prop[] = [];
     let last: Token = opener;
     let closed = false;
     for (;;) {
@@ -1081,17 +2372,62 @@ class Parser {
           continue;
         }
         this.advance();
+        // Spec 3.4: optional WEIGHT "700" / LINK "url" pairs.
+        let weight: string | undefined;
+        let link: string | undefined;
+        let lastTok = colTok;
+        for (;;) {
+          const optTok = this.peek();
+          const optWord = this.wordOf(optTok);
+          if (optWord !== "WEIGHT" && optWord !== "LINK") break;
+          this.advance();
+          const valTok = this.peek();
+          if (valTok.kind !== "String") {
+            this.report("KL2001", `Expected a quoted value after ${optWord} in ${tag} ACCENT`, valTok.span);
+            break;
+          }
+          this.advance();
+          if (optWord === "WEIGHT") weight = tokenText(valTok);
+          else link = tokenText(valTok);
+          lastTok = valTok;
+        }
         accents.push({
           text: tokenText(segTok),
           color: tokenText(colTok),
-          span: spanBetween(keyTok.span, colTok.span),
+          ...(weight !== undefined ? { weight } : {}),
+          ...(link !== undefined ? { link } : {}),
+          span: spanBetween(keyTok.span, lastTok.span),
         });
-        last = this.expectEndOfLine(tag, colTok);
+        last = this.expectEndOfLine(tag, lastTok);
+        continue;
+      }
+      // Spec 3.7: heading style overrides (SIZE / WEIGHT / COLOR /
+      // ALIGN / MARGINTOP / MARGINBOTTOM / CLASS) so an accessible
+      // heading level can keep its visual size.
+      if (
+        word === "SIZE" || word === "WEIGHT" || word === "COLOR" || word === "ALIGN" ||
+        word === "MARGINTOP" || word === "MARGINBOTTOM" || word === "CLASS" || word === "FONT"
+      ) {
+        const keyTok = this.advance();
+        const valTok = this.peek();
+        if (valTok.kind !== "String") {
+          this.report("KL2001", `Expected a quoted value after ${word} in ${tag} block`, valTok.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        props.push({
+          name: word,
+          value: tokenText(valTok),
+          span: spanBetween(keyTok.span, valTok.span),
+          valueSpan: valTok.span,
+        });
+        last = this.expectEndOfLine(tag, valTok);
         continue;
       }
       this.report(
         "KL2001",
-        `Expected TEXT, ACCENT or END in ${tag} block, found ${describe(token)}`,
+        `Expected TEXT, ACCENT, a style override (SIZE/WEIGHT/COLOR/ALIGN/MARGINTOP/MARGINBOTTOM/CLASS/FONT) or END in ${tag} block, found ${describe(token)}`,
         token.span,
       );
       this.skipToNextLine();
@@ -1119,6 +2455,7 @@ class Parser {
       tag,
       text,
       ...(accents.length > 0 ? { accents } : {}),
+      ...(props.length > 0 ? { props } : {}),
       span: spanBetween(opener.span, last.span),
       ...(textSpan ? { textSpan } : {}),
     };
@@ -1240,6 +2577,441 @@ class Parser {
     return { kind: "Container", tag, props, children, span: spanBetween(opener.span, last.span) };
   }
 
+  /** Parse an INCLUDE line (spec 3.5): `INCLUDE "partials/header.kelik"`. */
+  private parseInclude(): IncludeNode {
+    const opener = this.advance(); // INCLUDE
+    let path = "";
+    let pathSpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const pathToken = this.peek();
+    if (pathToken.kind === "String") {
+      this.advance();
+      path = tokenText(pathToken);
+      pathSpan = pathToken.span;
+      last = pathToken;
+    } else {
+      this.report("KL2001", `Expected a quoted partial path after INCLUDE, found ${describe(pathToken)}`, pathToken.span);
+      this.skipToNextLine();
+    }
+    if (path !== "") last = this.expectEndOfLine("INCLUDE", last);
+    return {
+      kind: "Include",
+      path,
+      span: spanBetween(opener.span, last.span),
+      ...(pathSpan ? { pathSpan } : {}),
+    };
+  }
+
+  /** Parse a SLOT line (spec 3.5): `SLOT "content"`. */
+  private parseSlot(): SlotNode {
+    const opener = this.advance(); // SLOT
+    let name = "content";
+    let last: Token = opener;
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    }
+    last = this.expectEndOfLine("SLOT", last);
+    return { kind: "Slot", name, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse a PAGES line (spec 3.5): generated navigation. */
+  private parsePages(): PagesNode {
+    const opener = this.advance(); // PAGES
+    const last = this.expectEndOfLine("PAGES", opener);
+    return { kind: "Pages", span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Leading prop lines for spec 3.6 widgets (like container instance props). */
+  private parsePreludeProps(names: ReadonlySet<string>): Prop[] {
+    const props: Prop[] = [];
+    for (;;) {
+      this.skipNewlines();
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === null || !names.has(word)) break;
+      const after = this.tokens[this.pos + 1];
+      if (after === undefined || (after.kind !== "String" && after.kind !== "Boolean")) break;
+      const prop = this.parsePropLine();
+      if (prop === null) break;
+      props.push(prop);
+    }
+    return props;
+  }
+
+  /** Parse a TABS widget (spec 3.6): TAB "Label" panels until END. */
+  private parseTabs(): TabsNode {
+    const opener = this.advance(); // TABS
+    this.blockStack.push("END TABS");
+    this.expectEndOfLine("TABS", opener);
+    const props = this.parsePreludeProps(new Set(["ID", "ACTIVE", "CLASS"]));
+    const tabs: TabNode[] = [];
+    let last: Token = opener;
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === "END") {
+        last = this.consumeEnd("TABS");
+        closed = true;
+        break;
+      }
+      if (word === "TAB") {
+        const tab = this.parseTab();
+        tabs.push(tab);
+        last = { ...token, span: tab.span };
+        continue;
+      }
+      this.report(
+        "KL3048",
+        `TABS holds TAB blocks only — wrap this content in a TAB "Label" block`,
+        token.span,
+      );
+      this.skipToNextLine();
+    }
+    if (!closed) this.reportUnclosed("TABS", "Unclosed TABS block: missing END", opener.span);
+    this.blockStack.pop();
+    return { kind: "Tabs", props, tabs, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse a PLAYGROUND widget (spec 3.9): PRESET blocks until END. */
+  private parsePlayground(): PlaygroundNode {
+    const opener = this.advance(); // PLAYGROUND
+    this.blockStack.push("END PLAYGROUND");
+    this.expectEndOfLine("PLAYGROUND", opener);
+    const props = this.parsePreludeProps(new Set(["COMPILER", "HEIGHT", "CLASS", "ID"]));
+    const presets: PresetNode[] = [];
+    let last: Token = opener;
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === "END") {
+        last = this.consumeEnd("PLAYGROUND");
+        closed = true;
+        break;
+      }
+      if (word === "PRESET") {
+        const preset = this.parsePreset();
+        presets.push(preset);
+        last = { ...token, span: preset.span };
+        continue;
+      }
+      this.report(
+        "KL3076",
+        `PLAYGROUND holds PRESET blocks only — wrap this content in a PRESET "Label" block`,
+        token.span,
+      );
+      this.skipToNextLine();
+    }
+    if (!closed) this.reportUnclosed("PLAYGROUND", "Unclosed PLAYGROUND block: missing END", opener.span);
+    this.blockStack.pop();
+    return { kind: "Playground", props, presets, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse one PRESET "Label" block (spec 3.9): a CODE leaf with Kelik source. */
+  private parsePreset(): PresetNode {
+    const opener = this.advance(); // PRESET
+    let label = "";
+    let labelSpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const labelToken = this.peek();
+    if (labelToken.kind === "String") {
+      this.advance();
+      label = tokenText(labelToken);
+      labelSpan = labelToken.span;
+      last = labelToken;
+    } else {
+      this.report("KL3076", `Expected a quoted preset label after PRESET, found ${describe(labelToken)}`, labelToken.span, {
+        description: 'Add a label: PRESET "Hello page"',
+        edits: [{ line: labelToken.span.line, column: labelToken.span.column, endLine: labelToken.span.line, endColumn: labelToken.span.column, newText: '"Hello page" ' }],
+      });
+    }
+    this.expectEndOfLine("PRESET", opener);
+    const { children, last: endToken, closed } = this.parseChildren("PRESET", opener);
+    if (!closed) this.reportUnclosed("PRESET", "Unclosed PRESET block: missing END", opener.span);
+    let code = "";
+    for (const child of children) {
+      if (child.kind === "Leaf" && child.tag === "CODE") {
+        const textProp = child.props?.find((p) => p.name.toUpperCase() === "TEXT");
+        const text =
+          textProp && typeof textProp.value === "string" ? textProp.value : child.text;
+        code = code === "" ? text : `${code}\n${text}`;
+      } else {
+        this.report(
+          "KL3076",
+          `PRESET holds one CODE block with Kelik source — move this content outside the PRESET`,
+          child.span,
+        );
+      }
+    }
+    return { kind: "Preset", label, code, span: spanBetween(opener.span, endToken.span), labelSpan };
+  }
+
+  /** Parse one TAB "Label" panel (spec 3.6). */
+  private parseTab(): TabNode {
+    const opener = this.advance(); // TAB
+    let label = "";
+    let labelSpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const labelToken = this.peek();
+    if (labelToken.kind === "String") {
+      this.advance();
+      label = tokenText(labelToken);
+      labelSpan = labelToken.span;
+      last = labelToken;
+    } else {
+      this.report("KL3048", `Expected a quoted tab label after TAB, found ${describe(labelToken)}`, labelToken.span, {
+        description: 'Add a label: TAB "Overview"',
+        edits: [
+          {
+            line: opener.span.endLine,
+            column: opener.span.endColumn,
+            endLine: opener.span.endLine,
+            endColumn: opener.span.endColumn,
+            newText: ' "Tab"',
+          },
+        ],
+      });
+    }
+    if (label !== "") last = this.expectEndOfLine("TAB", last);
+    this.blockStack.push("END TAB");
+    const { children, last: endLast, closed } = this.parseChildren("TAB", opener);
+    if (!closed) this.reportUnclosed("TAB", "Unclosed TAB block: missing END", opener.span);
+    this.blockStack.pop();
+    return {
+      kind: "Tab",
+      label,
+      children,
+      span: spanBetween(opener.span, (closed ? endLast : last).span),
+      ...(labelSpan ? { labelSpan } : {}),
+    };
+  }
+
+  /** Parse an ACCORDION widget (spec 3.6): ITEM "Title" panels until END. */
+  private parseAccordion(): AccordionNode {
+    const opener = this.advance(); // ACCORDION
+    this.blockStack.push("END ACCORDION");
+    this.expectEndOfLine("ACCORDION", opener);
+    const props = this.parsePreludeProps(new Set(["ID", "MULTI", "OPEN", "CLASS"]));
+    const items: AccordionItemNode[] = [];
+    let last: Token = opener;
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === "END") {
+        last = this.consumeEnd("ACCORDION");
+        closed = true;
+        break;
+      }
+      if (word === "ITEM") {
+        const item = this.parseAccordionItem();
+        items.push(item);
+        last = { ...token, span: item.span };
+        continue;
+      }
+      this.report(
+        "KL3048",
+        `ACCORDION holds ITEM blocks only — wrap this content in an ITEM "Title" block`,
+        token.span,
+      );
+      this.skipToNextLine();
+    }
+    if (!closed) this.reportUnclosed("ACCORDION", "Unclosed ACCORDION block: missing END", opener.span);
+    this.blockStack.pop();
+    return { kind: "Accordion", props, items, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse one ITEM "Title" panel inside ACCORDION (spec 3.6). */
+  private parseAccordionItem(): AccordionItemNode {
+    const opener = this.advance(); // ITEM
+    let title = "";
+    let titleSpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const titleToken = this.peek();
+    if (titleToken.kind === "String") {
+      this.advance();
+      title = tokenText(titleToken);
+      titleSpan = titleToken.span;
+      last = titleToken;
+    } else {
+      this.report("KL3048", `Expected a quoted item title after ITEM, found ${describe(titleToken)}`, titleToken.span, {
+        description: 'Add a title: ITEM "Question"',
+        edits: [
+          {
+            line: opener.span.endLine,
+            column: opener.span.endColumn,
+            endLine: opener.span.endLine,
+            endColumn: opener.span.endColumn,
+            newText: ' "Item"',
+          },
+        ],
+      });
+    }
+    if (title !== "") last = this.expectEndOfLine("ITEM", last);
+    this.blockStack.push("END ITEM");
+    const { children, last: endLast, closed } = this.parseChildren("ITEM", opener);
+    if (!closed) this.reportUnclosed("ITEM", "Unclosed ITEM block: missing END", opener.span);
+    this.blockStack.pop();
+    return {
+      kind: "AccordionItem",
+      title,
+      children,
+      span: spanBetween(opener.span, (closed ? endLast : last).span),
+      ...(titleSpan ? { titleSpan } : {}),
+    };
+  }
+
+  /** Parse a MODAL dialog (spec 3.6): MODAL "id" with TITLE/CLOSE props and content. */
+  private parseModal(): ModalNode {
+    const opener = this.advance(); // MODAL
+    let id = "";
+    let idSpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const idToken = this.peek();
+    if (idToken.kind === "String") {
+      this.advance();
+      id = tokenText(idToken);
+      idSpan = idToken.span;
+      last = idToken;
+    } else {
+      this.report("KL3048", `Expected a quoted modal id after MODAL, found ${describe(idToken)}`, idToken.span, {
+        description: 'Name the modal: MODAL "book" — buttons open it with ONCLICK "OPEN book"',
+        edits: [
+          {
+            line: opener.span.endLine,
+            column: opener.span.endColumn,
+            endLine: opener.span.endLine,
+            endColumn: opener.span.endColumn,
+            newText: ' "dialog"',
+          },
+        ],
+      });
+    }
+    if (id !== "") last = this.expectEndOfLine("MODAL", last);
+    this.blockStack.push("END MODAL");
+    const props = this.parsePreludeProps(new Set([...CONTAINER_PROP_NAMES, "TITLE", "CLOSE"]));
+    const { children, last: endLast, closed } = this.parseChildren("MODAL", opener);
+    if (!closed) this.reportUnclosed("MODAL", "Unclosed MODAL block: missing END", opener.span);
+    this.blockStack.pop();
+    return {
+      kind: "Modal",
+      id,
+      props,
+      children,
+      span: spanBetween(opener.span, (closed ? endLast : last).span),
+      ...(idSpan ? { idSpan } : {}),
+    };
+  }
+
+  /** Parse a COUNTDOWN (spec 3.6): COUNTDOWN "2027-01-01T09:00", optional LABEL/DONE block. */
+  private parseCountdown(): CountdownNode {
+    const opener = this.advance(); // COUNTDOWN
+    let target = "";
+    let targetSpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const targetToken = this.peek();
+    if (targetToken.kind === "String") {
+      this.advance();
+      target = tokenText(targetToken);
+      targetSpan = targetToken.span;
+      last = targetToken;
+    } else {
+      this.report("KL3048", `Expected a quoted ISO date after COUNTDOWN, found ${describe(targetToken)}`, targetToken.span, {
+        description: 'Add a target: COUNTDOWN "2027-01-01T09:00"',
+        edits: [
+          {
+            line: opener.span.endLine,
+            column: opener.span.endColumn,
+            endLine: opener.span.endLine,
+            endColumn: opener.span.endColumn,
+            newText: ' "2027-01-01"',
+          },
+        ],
+      });
+    }
+    if (target !== "") last = this.expectEndOfLine("COUNTDOWN", last);
+    // Optional block form: LABEL/DONE prop lines closed by END.
+    let props: Prop[] = [];
+    const save = this.pos;
+    this.skipNewlines();
+    const nextWord = this.wordOf(this.peek());
+    if (nextWord === "LABEL" || nextWord === "DONE") {
+      this.blockStack.push("END COUNTDOWN");
+      const body = this.parsePropBlockBody("COUNTDOWN", opener);
+      this.blockStack.pop();
+      props = body.props;
+      last = { ...opener, span: body.last.span };
+    } else {
+      this.pos = save;
+    }
+    return {
+      kind: "Countdown",
+      target,
+      props,
+      span: spanBetween(opener.span, last.span),
+      ...(targetSpan ? { targetSpan } : {}),
+    };
+  }
+
+  /** Parse an OPENHOURS badge (spec 3.6): HOURS/OPEN/CLOSED prop block. */
+  private parseOpenHours(): OpenHoursNode {
+    const opener = this.advance(); // OPENHOURS
+    this.blockStack.push("END OPENHOURS");
+    this.expectEndOfLine("OPENHOURS", opener);
+    const { props, last } = this.parsePropBlockBody("OPENHOURS", opener);
+    this.blockStack.pop();
+    return { kind: "OpenHours", props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse a FONT declaration (spec 3.6): FONT "Inter" with SOURCE/WEIGHT/STYLE/DISPLAY props. */
+  private parseFont(): FontNode {
+    const opener = this.advance(); // FONT
+    let family = "";
+    let familySpan: SourceSpan | undefined;
+    let last: Token = opener;
+    const familyToken = this.peek();
+    if (familyToken.kind === "String") {
+      this.advance();
+      family = tokenText(familyToken);
+      familySpan = familyToken.span;
+      last = familyToken;
+    } else {
+      this.report("KL3055", `Expected a quoted font family after FONT, found ${describe(familyToken)}`, familyToken.span, {
+        description: 'Name the font: FONT "Inter"',
+        edits: [
+          {
+            line: opener.span.endLine,
+            column: opener.span.endColumn,
+            endLine: opener.span.endLine,
+            endColumn: opener.span.endColumn,
+            newText: ' "Inter"',
+          },
+        ],
+      });
+    }
+    if (family !== "") last = this.expectEndOfLine("FONT", last);
+    this.blockStack.push("END FONT");
+    const { props, last: endLast } = this.parsePropBlockBody("FONT", opener);
+    this.blockStack.pop();
+    return {
+      kind: "Font",
+      family,
+      props,
+      span: spanBetween(opener.span, endLast.span),
+      ...(familySpan ? { familySpan } : {}),
+    };
+  }
+
   private parseForm(): FormNode {
     const opener = this.advance(); // FORM
     let last: Token = opener;
@@ -1250,6 +3022,21 @@ class Parser {
     }
     last = this.expectEndOfLine("FORM", last);
     this.blockStack.push("END FORM");
+    // Spec 3.4: FORM may open with instance style props (COLUMNS/GAP
+    // for the field grid), like containers. Spec 3.5 adds the form
+    // delivery props (ACTION/KEY/SUBJECT/SUCCESS/ERROR).
+    const props: Prop[] = [];
+    for (;;) {
+      this.skipNewlines();
+      const token = this.peek();
+      const word = this.wordOf(token);
+      if (word === null || !(CONTAINER_PROP_NAMES.has(word) || FORM_PROP_NAMES.has(word))) break;
+      const after = this.tokens[this.pos + 1];
+      if (after === undefined || (after.kind !== "String" && after.kind !== "Boolean")) break;
+      const prop = this.parsePropLine();
+      if (prop === null) break;
+      props.push(prop);
+    }
     const { children, last: endLast, closed } = this.parseChildren("FORM", opener);
     if (!closed) {
       this.reportUnclosed("FORM", "Unclosed FORM block: missing END", opener.span);
@@ -1258,6 +3045,7 @@ class Parser {
     return {
       kind: "Form",
       title,
+      ...(props.length > 0 ? { props } : {}),
       children,
       span: spanBetween(opener.span, (closed ? endLast : last).span),
     };
@@ -1274,7 +3062,7 @@ class Parser {
     if (word === "BUTTON" && this.peek().kind === "String") {
       const textToken = this.advance();
       const last = this.expectEndOfLine("BUTTON", textToken);
-      if (this.isWord(this.peek(), "ACTION")) {
+      if (this.isWord(this.peek(), "ACTION") || this.isWord(this.peek(), "ONCLICK") || this.isWord(this.peek(), "ON")) {
         this.blockStack.push("END BUTTON");
         const body = this.parsePropBlockBody(word, opener);
         this.blockStack.pop();
@@ -1393,6 +3181,67 @@ export function parse(source: string, registry?: PluginRegistry): ParseResult {
     return {
       ast: null,
       diagnostics: [error("KL2001", `Internal parser failure: ${message}`, spanAt(1, 1))],
+    };
+  }
+}
+
+/** Parse a LAYOUT file (spec 3.5). Never throws. */
+export function parseLayoutFile(
+  source: string,
+  registry?: PluginRegistry,
+): { layout: LayoutNode | null; diagnostics: Diagnostic[] } {
+  try {
+    const { tokens, diagnostics } = tokenize(source);
+    const parser = new Parser(tokens, diagnostics, registry, null);
+    const layout = parser.parseLayoutProgram();
+    return { layout, diagnostics: parser.diagnostics };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      layout: null,
+      diagnostics: [error("KL3039", `Internal layout parser failure: ${message}`, spanAt(1, 1))],
+    };
+  }
+}
+
+/**
+ * Parse a project styles file (spec 3.4): a bare STYLES block, or a
+ * PAGE/LAYOUT wrapper holding one. Returns the class library.
+ * Never throws.
+ */
+export function parseStylesFile(
+  source: string,
+  registry?: PluginRegistry,
+): { styles: StylesNode | null; diagnostics: Diagnostic[] } {
+  try {
+    const { tokens, diagnostics } = tokenize(source);
+    const parser = new Parser(tokens, diagnostics, registry, null);
+    const styles = parser.parseStylesProgram();
+    return { styles, diagnostics: parser.diagnostics };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      styles: null,
+      diagnostics: [error("KL3043", `Internal styles parser failure: ${message}`, spanAt(1, 1))],
+    };
+  }
+}
+
+/** Parse an INCLUDE partial (spec 3.5): bare body commands. Never throws. */
+export function parseBodyFragment(
+  source: string,
+  registry?: PluginRegistry,
+): { children: BodyNode[]; diagnostics: Diagnostic[] } {
+  try {
+    const { tokens, diagnostics } = tokenize(source);
+    const parser = new Parser(tokens, diagnostics, registry, null);
+    const children = parser.parseFragmentChildren();
+    return { children, diagnostics: parser.diagnostics };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      children: [],
+      diagnostics: [error("KL3038", `Internal partial parser failure: ${message}`, spanAt(1, 1))],
     };
   }
 }

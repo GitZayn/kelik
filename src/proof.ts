@@ -33,6 +33,10 @@ import { gzipSync } from "node:zlib";
 
 import { getProp, type ProgramNode } from "./ast.js";
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
+import type { ProofFormsClaim } from "./forms.js";
+import type { ProofIntegrationsClaim } from "./integrations.js";
+
+export type { ProofFormsClaim, ProofIntegrationsClaim };
 
 /* ------------------------------------------------------------------ */
 /* Basics                                                              */
@@ -447,6 +451,18 @@ const INLINE_TAGS: ReadonlySet<string> = new Set([
   "strong", "sub", "sup", "time", "u", "var", "wbr",
 ]);
 
+/**
+ * Text blocks: inside one, an <a> is part of the block's single
+ * scene text token (a rich paragraph carries its link text inline),
+ * so the anchor joins instead of splitting. Outside a text block
+ * (nav, footer link rows) each <a> is its own token, matching the
+ * per-link scene tokens.
+ */
+const TEXT_BLOCK_TAGS: ReadonlySet<string> = new Set([
+  "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th",
+  "blockquote", "figcaption", "summary", "dt", "dd", "caption",
+]);
+
 export function extractTokens(fragment: string): string[] {
   const tokens: string[] = [];
   const pattern = /<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>|[^<]+/gi;
@@ -456,6 +472,7 @@ export function extractTokens(fragment: string): string[] {
   // across inline tags and split only at block boundaries.
   let pending = "";
   let fragDepth = 0;
+  const textBlockStack: string[] = [];
   const flush = (): void => {
     if (pending !== "") tokens.push(decodeEntities(pending));
     pending = "";
@@ -500,6 +517,31 @@ export function extractTokens(fragment: string): string[] {
       }
       if (tag === "span" && closing && fragDepth > 0) {
         fragDepth--;
+        continue;
+      }
+      if (tag === "br") {
+        // A line break inside a text block is part of the block's
+        // single scene token (a heading drawn over three lines is
+        // still one heading string); outside a block it separates.
+        if (textBlockStack.length > 0) pending += " ";
+        else flush();
+        continue;
+      }
+      if (TEXT_BLOCK_TAGS.has(tag)) {
+        flush();
+        if (!closing && !selfClosing) textBlockStack.push(tag);
+        else if (closing) {
+          const index = textBlockStack.lastIndexOf(tag);
+          if (index >= 0) textBlockStack.length = index;
+        }
+        continue;
+      }
+      if (tag === "a" && textBlockStack.length > 0) continue;
+      // A <br> is a line break inside one text node (rich headings
+      // break lines at accent boundaries): join with a space so
+      // the token matches the scene's whole-string token.
+      if (tag === "br") {
+        pending += " ";
         continue;
       }
       if (!INLINE_TAGS.has(tag)) flush();
@@ -643,6 +685,46 @@ export interface ProofRecord {
    * Dynamic records are never part of the proof.
    */
   data?: ProofDataClaim;
+  /**
+   * Form delivery claims (spec 3.5), present when the page has a
+   * FORM: endpoint hosts, how many forms can actually send, and
+   * the honeypot field name. `kelik verify` checks the document
+   * carries the endpoints, the honeypot and the POST runtime.
+   */
+  forms?: ProofFormsClaim;
+  /**
+   * Integration claims (spec 3.5): GA4 measurement ID and the
+   * BUSINESS schema.org type/name, when declared.
+   */
+  integrations?: ProofIntegrationsClaim;
+  /**
+   * Safe Interactions claims (spec 3.6), present when the page
+   * uses interactions: the sorted interaction kinds and the total
+   * interactive element count. `kelik verify` re-derives both
+   * from the document's interaction markers.
+   */
+  interactions?: ProofInteractionsClaim;
+  /**
+   * Asset claims (spec 3.6), present when the page was compiled
+   * with an asset manifest: how many images carry responsive
+   * variants and their typical-variant byte total, which counts
+   * toward the BUDGET contract.
+   */
+  assets?: ProofAssetsClaim;
+}
+
+export interface ProofInteractionsClaim {
+  /** Sorted unique kinds: accordion, copy, countdown, modal, openhours, reveal, share, showif, tabs, toggle. */
+  kinds: string[];
+  /** Interactive elements: controllers (ONCLICK buttons) + widgets. */
+  count: number;
+}
+
+export interface ProofAssetsClaim {
+  /** Images emitted with a srcset of responsive variants. */
+  images: number;
+  /** Typical-variant byte total of referenced assets (counts toward BUDGET). */
+  bytes: number;
 }
 
 export interface ProofDataClaim {
@@ -653,8 +735,22 @@ export interface ProofDataClaim {
     schema: string;
     /** Number of PRIVATE (encrypted) fields. */
     priv: number;
-    submit: "direct" | "pr";
+    submit: "direct" | "pr" | "queue";
+    /** Storage backend when not GitHub (spec 3.7). */
+    backend?: "supabase" | "mysql" | "postgres";
   }[];
+  /** ACTION names compiled to Supabase RPCs (spec 3.7). */
+  actions?: string[];
+  /** Stripe Payment Link URLs claimed by PAYMENT blocks (spec 3.7). */
+  payments?: { links: string[] };
+  /** FUNCTION names (spec 3.8): generated Edge Functions. */
+  functions?: string[];
+  /** ON triggers as "EVENT table call" (spec 3.8). */
+  triggers?: string[];
+  /** SCHEDULEs as "name cron" (spec 3.8): pg_cron jobs. */
+  schedules?: string[];
+  /** APIs as "table:access" (spec 3.8). */
+  apis?: string[];
 }
 
 /** Escape a JSON payload for an HTML comment (no `-->` breakouts). */
@@ -766,6 +862,14 @@ export interface ProofBuild {
   parts: Record<string, number>;
   /** Kelik Data claims (spec 3.3), when the page declares DATA tables. */
   data?: ProofDataClaim;
+  /** Form delivery claims (spec 3.5), when the page has a FORM. */
+  forms?: ProofFormsClaim;
+  /** Integration claims (spec 3.5), when ANALYTICS/BUSINESS declared. */
+  integrations?: ProofIntegrationsClaim;
+  /** Safe Interactions claims (spec 3.6), when the page uses interactions. */
+  interactions?: ProofInteractionsClaim;
+  /** Asset claims (spec 3.6), when compiled with an asset manifest. */
+  assets?: ProofAssetsClaim;
 }
 
 export interface AssembledDocument {
@@ -823,7 +927,7 @@ export function assembleWithProof(options: {
       budget:
         options.budgetBytes === null
           ? null
-          : [options.budgetBytes, bytes <= options.budgetBytes],
+          : [options.budgetBytes, bytes + (built.assets?.bytes ?? 0) <= options.budgetBytes],
       badge: options.badge,
       ...(padLen > 0 ? { pad: "0".repeat(padLen) } : {}),
       a11y: {
@@ -832,6 +936,10 @@ export function assembleWithProof(options: {
         contrast: built.contrast,
       },
       ...(built.data ? { data: built.data } : {}),
+      ...(built.forms ? { forms: built.forms } : {}),
+      ...(built.integrations ? { integrations: built.integrations } : {}),
+      ...(built.interactions ? { interactions: built.interactions } : {}),
+      ...(built.assets ? { assets: built.assets } : {}),
     };
     proof.build = buildHashOf(built.doc, proof);
 

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kelik Studio — visual website editor</title>
+<meta name="description" content="Kelik Studio: build and edit Kelik websites visually. Sections, snippets, live preview, repair, QA and deploy plans — all in the browser.">
+<link rel="stylesheet" href="./studio.css">
+</head>
+<body data-view="preview">
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="7" fill="#0B3D66"/><path d="M11 8v16M11 16l8-8M12.5 14.5L21 24" stroke="#F59E0B" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="brand-text">
+      <strong>Kelik Studio</strong>
+      <span>visual editor</span>
+    </div>
+  </div>
+
+  <div class="top-group project-group">
+    <label class="field-label" for="projectName">Project</label>
+    <input id="projectName" class="text-input project-name" type="text" autocomplete="off">
+  </div>
+
+  <div class="top-group page-group">
+    <label class="field-label" for="pageSelect">Page</label>
+    <select id="pageSelect" class="select-input"></select>
+    <input id="pageRename" class="text-input" type="text" autocomplete="off" hidden>
+    <button id="pageRenameSave" class="btn btn-small" type="button" hidden>Save</button>
+    <button id="pageAdd" class="btn btn-small" type="button" title="Add a page">+ Page</button>
+    <button id="pageRenameBtn" class="btn btn-small" type="button">Rename</button>
+    <button id="pageDelete" class="btn btn-small btn-danger-ghost" type="button">Delete</button>
+  </div>
+
+  <div class="top-group">
+    <span class="field-label" id="bpLabel">Preview</span>
+    <div class="segmented" role="group" aria-labelledby="bpLabel">
+      <button class="seg-btn" type="button" data-bp="desktop">Desktop</button>
+      <button class="seg-btn" type="button" data-bp="tablet">Tablet</button>
+      <button class="seg-btn" type="button" data-bp="mobile">Mobile</button>
+    </div>
+  </div>
+
+  <div class="top-group">
+    <label class="field-label" for="roleSelect">View as</label>
+    <select id="roleSelect" class="select-input">
+      <option value="public">Public</option>
+      <option value="staff">Staff</option>
+      <option value="owner">Owner</option>
+    </select>
+  </div>
+
+  <nav class="top-actions" aria-label="Studio actions">
+    <button id="briefBtn" class="btn btn-primary" type="button">Brief → Generate</button>
+    <button id="repairBtn" class="btn" type="button">Repair</button>
+    <button id="qaBtn" class="btn" type="button">QA</button>
+    <button id="deployBtn" class="btn" type="button">Deploy plan</button>
+    <button id="downloadKelik" class="btn" type="button">Download .kelik</button>
+    <button id="downloadHtml" class="btn" type="button">Download HTML</button>
+    <button id="exportBtn" class="btn btn-quiet" type="button">Export</button>
+    <button id="importBtn" class="btn btn-quiet" type="button">Import</button>
+    <input id="importFile" type="file" accept="application/json,.json" hidden>
+  </nav>
+</header>
+
+<main class="layout">
+  <aside class="panel panel-left" aria-label="Sections">
+    <section class="panel-block">
+      <h2>Add a section</h2>
+      <p class="hint">Inserts after the selected section.</p>
+      <div id="palette" class="palette"></div>
+    </section>
+    <section class="panel-block panel-block-grow">
+      <h2>Sections</h2>
+      <p class="hint">Drag to reorder. Click a section to edit it.</p>
+      <div id="sectionList" class="section-list"></div>
+    </section>
+  </aside>
+
+  <section class="panel panel-centre" aria-label="Preview">
+    <div id="roleBanner" class="role-banner" role="status"></div>
+    <div class="preview-toolbar">
+      <span id="previewTitle" class="preview-title"></span>
+      <span id="compileStatus" class="compile-status"></span>
+    </div>
+    <div id="previewWrap" class="preview-wrap" data-bp="desktop">
+      <iframe id="preview" title="Page preview" sandbox="allow-scripts allow-same-origin"></iframe>
+    </div>
+  </section>
+
+  <aside class="panel panel-right" aria-label="Section properties">
+    <section class="panel-block">
+      <h2>Section</h2>
+      <div id="propPanel"></div>
+    </section>
+  </aside>
+</main>
+
+<section class="bottom" aria-label="Details">
+  <div class="tabs" role="tablist">
+    <button class="tab-btn" type="button" role="tab" data-tab="diagnostics">Diagnostics</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="qa">QA</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="deploy">Deploy plan</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="data">Data &amp; API</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="source">Source</button>
+    <button id="bottomToggle" class="btn btn-small btn-quiet bottom-toggle" type="button">Hide</button>
+  </div>
+  <div id="tab-diagnostics" class="tab-panel"></div>
+  <div id="tab-qa" class="tab-panel" hidden></div>
+  <div id="tab-deploy" class="tab-panel" hidden></div>
+  <div id="tab-data" class="tab-panel" hidden></div>
+  <div id="tab-source" class="tab-panel" hidden>
+    <p class="hint">The Kelik source of the current page. Edits apply as you type; the preview, sections and diagnostics follow.</p>
+    <textarea id="sourceEditor" class="source-editor" spellcheck="false" aria-label="Page source"></textarea>
+  </div>
+</section>
+
+<div id="briefModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="briefTitle">
+    <h2 id="briefTitle">Generate a site from a brief</h2>
+    <p class="hint">The Kelik engine turns this brief into a full multi-page project. It replaces the current project — export first if you want to keep it. Prices are used exactly as you write them; the engine never invents facts.</p>
+    <form id="briefForm" class="brief-form">
+      <label>Business name
+        <input name="name" type="text" required placeholder="e.g. Bloom &amp; Co. Florist">
+      </label>
+      <label>Business type
+        <select name="type" id="briefType"></select>
+      </label>
+      <label>Tagline
+        <input name="tagline" type="text" placeholder="One short line">
+      </label>
+      <label>City
+        <input name="city" type="text" placeholder="e.g. Leeds">
+      </label>
+      <label>Areas covered (comma separated)
+        <input name="areas" type="text" placeholder="Headingley, Morley, Pudsey">
+      </label>
+      <label>Phone
+        <input name="phone" type="tel" placeholder="+44 7123 456789">
+      </label>
+      <label>Email
+        <input name="email" type="email" placeholder="hello@example.co.uk">
+      </label>
+      <label>Tone
+        <select name="tone">
+          <option value="friendly">Friendly</option>
+          <option value="professional">Professional</option>
+          <option value="premium">Premium</option>
+          <option value="playful">Playful</option>
+        </select>
+      </label>
+      <label class="brief-wide">Services — one per line, as <code>name | price</code>
+        <textarea name="services" rows="4" placeholder="Bouquets | from £35&#10;Wedding flowers | from £450"></textarea>
+      </label>
+      <div id="briefErrors" class="brief-errors" role="alert"></div>
+      <div class="modal-actions">
+        <button class="btn" type="button" id="briefCancel">Cancel</button>
+        <button class="btn btn-primary" type="submit">Generate site</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<nav class="viewbar" aria-label="Studio panels">
+  <button class="view-btn" type="button" data-view="preview" aria-pressed="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="2"/></svg>
+    <span>Preview</span>
+  </button>
+  <button class="view-btn" type="button" data-view="sections" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="11" width="16" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="18" width="10" height="3" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    <span>Sections</span>
+  </button>
+  <button class="view-btn" type="button" data-view="edit" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.5-1L20 7.5a2.1 2.1 0 0 0-3-3L5.5 16 4 20z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+    <span>Edit</span>
+  </button>
+  <button class="view-btn" type="button" data-view="source" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Source</span>
+  </button>
+</nav>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

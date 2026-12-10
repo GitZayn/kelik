@@ -145,7 +145,14 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "SUBMIT",
   "DATATABLE",
   "DATAFORM",
+  "DATASTATS",
   "EDITABLE",
+  // Components + SQL backends (spec 3.8)
+  "COMPONENT",
+  "USE",
+  "PROP",
+  "MYSQL",
+  "POSTGRES",
   // Booleans (lexed as Boolean tokens, listed here as reserved words)
   "TRUE",
   "FALSE",

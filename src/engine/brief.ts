@@ -1,0 +1,438 @@
+/**
+ * Engine brief format (spec 3.6): the structured business brief an
+ * AI agent (or a human, or Kelik Studio) hands to the Kelik AI
+ * Website Generation Engine.
+ *
+ * A brief is plain JSON. `validateBrief` checks it deterministically
+ * and returns structured diagnostics (KB codes) — the same
+ * agent-friendly shape as compiler diagnostics, but addressed by
+ * JSON path instead of source span. Nothing here calls an LLM:
+ * the engine is templates + rules over this brief.
+ *
+ * Honesty rule: the generator never invents prices or facts.
+ * Missing optional data becomes a TODO in the generated project,
+ * never a fabricated claim.
+ */
+
+export type BriefSeverity = "error" | "warning";
+
+export interface BriefDiagnostic {
+  severity: BriefSeverity;
+  /** Stable machine-readable code, e.g. "KB1003". */
+  code: string;
+  message: string;
+  /** JSON path of the offending value, e.g. "services[1].price". */
+  path: string;
+  /** Suggested correction an agent can apply, when mechanical. */
+  fix?: string;
+}
+
+export interface BriefService {
+  name: string;
+  description?: string;
+  /** Display price exactly as the business states it, e.g. "£38 per hour". */
+  price?: string;
+  duration?: string;
+}
+
+export interface BriefPhoto {
+  /** Project-relative path (e.g. "assets/hero.jpg") or an https URL. */
+  src: string;
+  alt: string;
+  caption?: string;
+}
+
+export interface BriefReview {
+  author: string;
+  text: string;
+  rating?: number;
+  source?: string;
+}
+
+export interface Brief {
+  /** Business display name, e.g. "PassFirst Driving School". */
+  name: string;
+  /** Industry pack id: driving-school | trades | restaurant | salon | generic-business. */
+  type: string;
+  tagline?: string;
+  description?: string;
+  location?: {
+    city?: string;
+    areas?: string[];
+    address?: string;
+  };
+  contact?: {
+    phone?: string;
+    whatsapp?: string;
+    email?: string;
+  };
+  services?: BriefService[];
+  /** schema.org shorthand, e.g. "Mo-Sa 08:00-20:00". */
+  hours?: string;
+  /** Human-readable hours line, e.g. "Monday to Saturday, 8am to 8pm". */
+  hoursText?: string;
+  photos?: BriefPhoto[];
+  reviews?: BriefReview[];
+  brand?: {
+    primary?: string;
+    accent?: string;
+    background?: string;
+    ink?: string;
+    logo?: string;
+  };
+  /** Page kinds to generate; default: the pack's full set. */
+  pages?: string[];
+  tone?: "friendly" | "professional" | "premium" | "playful";
+  form?: {
+    /** "web3forms" preset or an https endpoint URL. */
+    action?: string;
+    web3formsKey?: string;
+    subject?: string;
+  };
+  analytics?: string;
+  /** Canonical site origin for sitemap/robots, e.g. "https://example.co.uk". */
+  domain?: string;
+  socials?: {
+    facebook?: string;
+    instagram?: string;
+  };
+  /** Founding year, only when the business states it. */
+  established?: string;
+  priceRange?: string;
+}
+
+export interface BriefValidation {
+  ok: boolean;
+  brief: Brief | null;
+  diagnostics: BriefDiagnostic[];
+}
+
+/** Page kinds every pack can generate. */
+export const PAGE_KINDS = ["home", "services", "prices", "about", "contact"] as const;
+export type PageKind = (typeof PAGE_KINDS)[number];
+
+export const TONES = ["friendly", "professional", "premium", "playful"] as const;
+
+const KNOWN_KEYS = new Set([
+  "name", "type", "tagline", "description", "location", "contact",
+  "services", "hours", "hoursText", "photos", "reviews", "brand",
+  "pages", "tone", "form", "analytics", "domain", "socials",
+  "established", "priceRange",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isHexColour(value: string): boolean {
+  return /^#[0-9a-fA-F]{6}$/.test(value.trim());
+}
+
+function isEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+function phoneDigits(value: string): string {
+  return value.replace(/[^0-9]/g, "");
+}
+
+/**
+ * Validate an unknown JSON value as an engine brief. Returns the
+ * normalised brief (trimmed strings, defaults untouched) when there
+ * are no errors; warnings never block generation.
+ */
+export function validateBrief(input: unknown, knownTypes: readonly string[]): BriefValidation {
+  const diagnostics: BriefDiagnostic[] = [];
+  const err = (code: string, message: string, path: string, fix?: string): void => {
+    diagnostics.push({ severity: "error", code, message, path, ...(fix ? { fix } : {}) });
+  };
+  const warn = (code: string, message: string, path: string, fix?: string): void => {
+    diagnostics.push({ severity: "warning", code, message, path, ...(fix ? { fix } : {}) });
+  };
+
+  if (!isRecord(input)) {
+    err("KB1001", "Brief must be a JSON object", "");
+    return { ok: false, brief: null, diagnostics };
+  }
+
+  for (const key of Object.keys(input)) {
+    if (!KNOWN_KEYS.has(key)) {
+      warn("KB1002", `Unknown brief field "${key}" (ignored by the generator)`, key);
+    }
+  }
+
+  const str = (value: unknown, path: string, required = false): string | undefined => {
+    if (value === undefined) {
+      if (required) err("KB1003", `Missing required field "${path}"`, path);
+      return undefined;
+    }
+    if (typeof value !== "string" || value.trim() === "") {
+      err("KB1003", `"${path}" must be a non-empty string`, path);
+      return undefined;
+    }
+    return value.trim();
+  };
+
+  const name = str(input.name, "name", true);
+  const type = str(input.type, "type", true);
+  if (type !== undefined && !knownTypes.includes(type)) {
+    err(
+      "KB1004",
+      `Unknown industry type "${type}": expected one of ${knownTypes.join(", ")}`,
+      "type",
+      `Set "type" to one of: ${knownTypes.join(", ")}`,
+    );
+  }
+
+  const brief: Brief = { name: name ?? "", type: type ?? "" };
+  brief.tagline = str(input.tagline, "tagline");
+  brief.description = str(input.description, "description");
+  brief.hours = str(input.hours, "hours");
+  brief.hoursText = str(input.hoursText, "hoursText");
+  brief.established = str(input.established, "established");
+  brief.priceRange = str(input.priceRange, "priceRange");
+
+  if (input.location !== undefined) {
+    if (!isRecord(input.location)) {
+      err("KB1005", `"location" must be an object`, "location");
+    } else {
+      const areas = input.location.areas;
+      brief.location = {
+        city: str(input.location.city, "location.city"),
+        address: str(input.location.address, "location.address"),
+      };
+      if (areas !== undefined) {
+        if (Array.isArray(areas) && areas.every((a) => typeof a === "string" && a.trim() !== "")) {
+          brief.location.areas = areas.map((a) => (a as string).trim());
+        } else {
+          err("KB1005", `"location.areas" must be an array of non-empty strings`, "location.areas");
+        }
+      }
+    }
+  }
+
+  if (input.contact !== undefined) {
+    if (!isRecord(input.contact)) {
+      err("KB1006", `"contact" must be an object`, "contact");
+    } else {
+      brief.contact = {
+        phone: str(input.contact.phone, "contact.phone"),
+        whatsapp: str(input.contact.whatsapp, "contact.whatsapp"),
+        email: str(input.contact.email, "contact.email"),
+      };
+      for (const field of ["phone", "whatsapp"] as const) {
+        const value = brief.contact[field];
+        if (value !== undefined && phoneDigits(value).length < 7) {
+          err("KB1006", `"contact.${field}" does not look like a phone number`, `contact.${field}`);
+        }
+      }
+      if (brief.contact.email !== undefined && !isEmail(brief.contact.email)) {
+        err("KB1006", `"contact.email" is not a valid email address`, "contact.email");
+      }
+    }
+  }
+  const hasContact =
+    brief.contact?.phone !== undefined ||
+    brief.contact?.whatsapp !== undefined ||
+    brief.contact?.email !== undefined;
+  if (!hasContact) {
+    warn("KB1007", "Brief has no contact method (phone, WhatsApp or email): the generated site will flag this as a TODO", "contact");
+  }
+
+  if (input.services !== undefined) {
+    if (!Array.isArray(input.services)) {
+      err("KB1008", `"services" must be an array`, "services");
+    } else {
+      brief.services = [];
+      input.services.forEach((entry, i) => {
+        const path = `services[${i}]`;
+        if (!isRecord(entry)) {
+          err("KB1008", `"${path}" must be an object with at least a "name"`, path);
+          return;
+        }
+        const serviceName = str(entry.name, `${path}.name`, true);
+        if (serviceName === undefined) return;
+        const service: BriefService = { name: serviceName };
+        service.description = str(entry.description, `${path}.description`);
+        service.price = str(entry.price, `${path}.price`);
+        service.duration = str(entry.duration, `${path}.duration`);
+        if (service.price === undefined) {
+          warn("KB1009", `Service "${serviceName}" has no price: the prices page will say "Ask for a quote" (prices are never invented)`, `${path}.price`);
+        }
+        brief.services?.push(service);
+      });
+    }
+  }
+  if (brief.services === undefined || brief.services.length === 0) {
+    warn("KB1009", "Brief lists no services: services/prices pages will carry a TODO placeholder", "services");
+  }
+
+  if (input.photos !== undefined) {
+    if (!Array.isArray(input.photos)) {
+      err("KB1010", `"photos" must be an array`, "photos");
+    } else {
+      brief.photos = [];
+      input.photos.forEach((entry, i) => {
+        const path = `photos[${i}]`;
+        if (!isRecord(entry)) {
+          err("KB1010", `"${path}" must be an object with "src" and "alt"`, path);
+          return;
+        }
+        const src = str(entry.src, `${path}.src`, true);
+        const alt = str(entry.alt, `${path}.alt`, true);
+        if (src === undefined || alt === undefined) return;
+        if (!/^(https:\/\/|assets\/|images\/|\/)/.test(src)) {
+          warn("KB1010", `Photo src "${src}" should be an https URL or a project path under assets/ or images/`, `${path}.src`);
+        }
+        brief.photos?.push({ src, alt, caption: str(entry.caption, `${path}.caption`) });
+      });
+    }
+  }
+
+  if (input.reviews !== undefined) {
+    if (!Array.isArray(input.reviews)) {
+      err("KB1011", `"reviews" must be an array`, "reviews");
+    } else {
+      brief.reviews = [];
+      input.reviews.forEach((entry, i) => {
+        const path = `reviews[${i}]`;
+        if (!isRecord(entry)) {
+          err("KB1011", `"${path}" must be an object with "author" and "text"`, path);
+          return;
+        }
+        const author = str(entry.author, `${path}.author`, true);
+        const text = str(entry.text, `${path}.text`, true);
+        if (author === undefined || text === undefined) return;
+        const review: BriefReview = { author, text };
+        if (entry.rating !== undefined) {
+          if (typeof entry.rating === "number" && entry.rating >= 1 && entry.rating <= 5) {
+            review.rating = entry.rating;
+          } else {
+            err("KB1011", `"${path}.rating" must be a number from 1 to 5`, `${path}.rating`);
+          }
+        }
+        review.source = str(entry.source, `${path}.source`);
+        brief.reviews?.push(review);
+      });
+    }
+  }
+
+  if (input.brand !== undefined) {
+    if (!isRecord(input.brand)) {
+      err("KB1012", `"brand" must be an object`, "brand");
+    } else {
+      brief.brand = {};
+      for (const field of ["primary", "accent", "background", "ink"] as const) {
+        const value = str(input.brand[field], `brand.${field}`);
+        if (value !== undefined) {
+          if (!isHexColour(value)) {
+            err("KB1012", `"brand.${field}" must be a hex colour such as "#0B6E4F"`, `brand.${field}`);
+          } else {
+            brief.brand[field] = value.toUpperCase();
+          }
+        }
+      }
+      brief.brand.logo = str(input.brand.logo, "brand.logo");
+    }
+  }
+
+  if (input.pages !== undefined) {
+    if (!Array.isArray(input.pages) || input.pages.some((p) => typeof p !== "string")) {
+      err("KB1013", `"pages" must be an array of page kinds`, "pages");
+    } else {
+      const pages = input.pages as string[];
+      for (const page of pages) {
+        if (!(PAGE_KINDS as readonly string[]).includes(page)) {
+          err("KB1013", `Unknown page kind "${page}": expected one of ${PAGE_KINDS.join(", ")}`, "pages");
+        }
+      }
+      if (!pages.includes("home") || !pages.includes("contact")) {
+        warn("KB1013", `Generated sites should include "home" and "contact" pages`, "pages");
+      }
+      brief.pages = [...new Set(pages)];
+    }
+  }
+
+  if (input.tone !== undefined) {
+    if (typeof input.tone === "string" && (TONES as readonly string[]).includes(input.tone)) {
+      brief.tone = input.tone as Brief["tone"];
+    } else {
+      err("KB1014", `"tone" must be one of ${TONES.join(", ")}`, "tone");
+    }
+  }
+
+  if (input.form !== undefined) {
+    if (!isRecord(input.form)) {
+      err("KB1015", `"form" must be an object`, "form");
+    } else {
+      brief.form = {
+        action: str(input.form.action, "form.action"),
+        web3formsKey: str(input.form.web3formsKey, "form.web3formsKey"),
+        subject: str(input.form.subject, "form.subject"),
+      };
+      if (brief.form.action !== undefined && brief.form.action !== "web3forms" && !brief.form.action.startsWith("https://")) {
+        err("KB1015", `"form.action" must be "web3forms" or an https endpoint URL`, "form.action");
+      }
+    }
+  }
+
+  brief.analytics = str(input.analytics, "analytics");
+  if (brief.analytics !== undefined && !/^G-[A-Za-z0-9]+$/.test(brief.analytics)) {
+    err("KB1016", `"analytics" must be a GA4 measurement ID such as "G-ABC123XYZ"`, "analytics");
+  }
+
+  brief.domain = str(input.domain, "domain");
+  if (brief.domain !== undefined) {
+    if (!/^https:\/\/[^\s/]+$/.test(brief.domain)) {
+      err("KB1017", `"domain" must be an origin such as "https://example.co.uk" (no path)`, "domain");
+    }
+  } else {
+    warn("KB1017", "No domain in brief: sitemap.xml will use a placeholder origin flagged as TODO", "domain");
+  }
+
+  if (input.socials !== undefined) {
+    if (!isRecord(input.socials)) {
+      err("KB1018", `"socials" must be an object`, "socials");
+    } else {
+      brief.socials = {
+        facebook: str(input.socials.facebook, "socials.facebook"),
+        instagram: str(input.socials.instagram, "socials.instagram"),
+      };
+      for (const field of ["facebook", "instagram"] as const) {
+        const value = brief.socials[field];
+        if (value !== undefined && !value.startsWith("https://")) {
+          err("KB1018", `"socials.${field}" must be an https URL`, `socials.${field}`);
+        }
+      }
+    }
+  }
+
+  // Drop undefined keys so the normalised brief serialises cleanly.
+  const cleaned = JSON.parse(JSON.stringify(brief)) as Brief;
+  const ok = !diagnostics.some((d) => d.severity === "error");
+  return { ok, brief: ok ? cleaned : null, diagnostics };
+}
+
+/** Deterministic JSON: object keys sorted, 2-space indent, trailing newline. */
+export function stableJson(value: unknown): string {
+  const sort = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sort);
+    if (isRecord(v)) {
+      return Object.fromEntries(
+        Object.keys(v).sort().map((k) => [k, sort(v[k])]),
+      );
+    }
+    return v;
+  };
+  return `${JSON.stringify(sort(value), null, 2)}\n`;
+}
+
+/** "PassFirst Driving School" -> "passfirst-driving-school". */
+export function slugifyName(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "business"
+  );
+}

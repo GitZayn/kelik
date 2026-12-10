@@ -41,7 +41,7 @@ export {
   type ProofRecord,
   type ContrastPair,
 } from "./proof.js";
-export { applyEdits } from "./fixes.js";
+export { applyEdits, applyFix } from "./fixes.js";
 export {
   createRegistry,
   type KelikPlugin,
@@ -106,5 +106,82 @@ export type {
   Prop,
 } from "./ast.js";
 export type { Token, TokenKind } from "./tokens.js";
+export {
+  buildProject,
+  buildToolManifest,
+  chunkColumns,
+  deployPlan,
+  deployProject,
+  generateSite,
+  getPack,
+  PACK_IDS,
+  PACKS,
+  PAGE_KINDS,
+  qaProject,
+  qaProjectFiles,
+  QA_VIEWPORTS,
+  readProjectFiles,
+  repairProject,
+  repairProjectFiles,
+  resolvePalette,
+  slugifyName,
+  stableJson,
+  TONES,
+  validateBrief,
+  writeProjectFiles,
+  type Brief,
+  type BriefDiagnostic,
+  type BriefPhoto,
+  type BriefReview,
+  type BriefService,
+  type BriefValidation,
+  type DeployPlan,
+  type DeployResult,
+  type DeployTarget,
+  type EngineTodo,
+  type EngineTool,
+  type EngineToolManifest,
+  type GenerateResult,
+  type IndustryPack,
+  type PackPage,
+  type PageKind,
+  type Palette,
+  type ProjectBuild,
+  type ProjectConfig,
+  type ProjectFiles,
+  type QaCheck,
+  type QaOptions,
+  type QaReport,
+  type QaScreenshot,
+  type QaStatus,
+  type RepairOptions,
+  type RepairReport,
+} from "./engine/index.js";
 
-export const VERSION = "3.0.0";
+import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
+export const VERSION = ENGINE_VERSION;
+
+// Kelik Studio (visual editor) core — pure, browser-safe section editing.
+export {
+  SNIPPETS,
+  blankPageSource,
+  deleteSection,
+  deserializeProject,
+  duplicateSection,
+  getSectionStyleProps,
+  insertSnippet,
+  listDataTables,
+  listSections,
+  moveSection,
+  roundTrip,
+  serializeProject,
+  setSectionProp,
+  setSectionText,
+  type DataTableInfo,
+  type SectionInfo,
+  type SectionStyleProps,
+  type SectionText,
+  type StudioProject,
+  type StudioSnippet,
+} from "./builder/studio-core.js";
+export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";

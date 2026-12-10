@@ -1,0 +1,250 @@
+/**
+ * Kelik compiler facade — the programmatic API agents and tools call.
+ *
+ * Pipeline: Source → Lexer → Parser → AST → Semantic Analysis → Code Generation.
+ * compile() runs the whole pipeline and never throws: every problem is
+ * reported as a Diagnostic, and output is null when any error occurred.
+ *
+ * Targets (selection order, spec 2.0): an explicit CompileOptions.target
+ * (the CLI --target flag, or a kelik.json "target" in project builds)
+ * wins; otherwise the page's HEAD TARGET property; otherwise "html".
+ *  - "html" (default since spec 2.0): semantic HTML/CSS, zero JavaScript
+ *    unless a button carries an action. The recommended target for
+ *    SEO-critical pages.
+ *  - "canvas": a hybrid document — a minimal HTML shell whose visual
+ *    layer is a <canvas> drawn entirely by generated JavaScript (no
+ *    HTML/CSS content elements for layout/styling), plus a
+ *    visually-hidden semantic mirror layer (title/meta/JSON-LD and text
+ *    identical to the canvas content) so the page is indexable, a
+ *    built-in Reader view that renders the mirror visibly, and a
+ *    <noscript> fallback.
+ *
+ * Budget contract (spec 1.2): a HEAD BUDGET (or a project default
+ * budget) caps the emitted size per target. Over-budget output is
+ * KL3022 (error, output null, but stats still report the measured
+ * size); output within 10% of the limit warns KL3023.
+ *
+ * Compilation is deterministic: same input + same options → byte-identical
+ * output. No timestamps or randomness are embedded (the proof record
+ * included — see src/proof.ts).
+ */
+// Kelik Studio browser shim: gzipSync is used only for size
+// estimation, so the browser build reports the uncompressed size.
+const gzipSync = (input) =>
+  typeof input === "string" ? new TextEncoder().encode(input) : input;
+import { error, hasErrors, warning } from "./diagnostics.js";
+import { parse } from "./parser.js";
+import { analyze } from "./semantic.js";
+import { generate } from "./codegen/index.js";
+import { createRegistry } from "./plugins.js";
+import { getProp } from "./ast.js";
+import { pageEditEnabled } from "./edit.js";
+import { formatBytes, pageBudgetBytes } from "./proof.js";
+import { localizeDiagnostics } from "./i18n/index.js";
+import { expandProgram } from "./expand.js";
+import { manifestBytesFor } from "./assets/manifest.js";
+import { walkBody } from "./ast.js";
+function countRequests(output) {
+    // 1 document + each unique referenced image (the canvas mirror and the
+    // scene data reference the same image; count it once).
+    const urls = new Set();
+    for (const m of output.matchAll(/<img[^>]+src="([^"]+)"/gi))
+        urls.add(m[1]);
+    for (const m of output.matchAll(/"src"\s*:\s*"([^"]+)"/g))
+        urls.add(m[1]);
+    return 1 + urls.size;
+}
+/** "runtime 10,234 bytes, mirror 448 bytes, proof 912 bytes" (largest first). */
+export function largestContributors(parts, count = 3) {
+    return Object.entries(parts)
+        .filter(([, n]) => n > 0)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, count)
+        .map(([name, n]) => `${name} ${formatBytes(n)}`)
+        .join(", ");
+}
+const EMPTY_STATS = {
+    bytes: 0,
+    gzipBytes: 0,
+    requests: 0,
+    budgetLimit: null,
+    budgetOk: null,
+    proofBytes: 0,
+    assetBytes: 0,
+};
+/**
+ * Spec 3.7: typical-variant bytes of the images this page
+ * references, plus a KL3062 warning for each local image the
+ * manifest does not know (the original is used as-is).
+ */
+function assetBytesFor(ast, manifest, diagnostics) {
+    const srcs = [];
+    walkBody(ast.page?.body?.children ?? [], (node) => {
+        const check = (src, span) => {
+            if (!src)
+                return;
+            const clean = src.trim();
+            srcs.push(clean);
+            const isLocal = !/^(https?:|data:|\/\/)/i.test(clean);
+            if (isLocal && manifest.assets[clean] === undefined) {
+                diagnostics.push(warning("KL3062", `Image "${clean}" has no entry in the asset manifest: run \`kelik assets\` to generate responsive variants (the original image is used meanwhile)`, span));
+            }
+        };
+        if (node.kind === "Image" || node.kind === "Slide") {
+            const prop = getProp(node.props, "SOURCE") ?? getProp(node.props, "SRC");
+            check(prop && typeof prop.value === "string" ? prop.value : undefined, prop?.span ?? node.span);
+        }
+        if (node.kind === "Container") {
+            const prop = getProp(node.props ?? [], "BACKGROUNDIMAGE");
+            check(prop && typeof prop.value === "string" ? prop.value : undefined, prop?.span ?? node.span);
+        }
+    });
+    return manifestBytesFor(manifest, [...new Set(srcs)]);
+}
+/** The HEAD TARGET a page declares ("html" | "canvas"), or null. */
+export function pageTarget(ast) {
+    const head = ast?.page?.head;
+    if (!head)
+        return null;
+    const prop = getProp(head.props, "TARGET");
+    if (!prop || typeof prop.value !== "string")
+        return null;
+    const value = prop.value.trim().toLowerCase();
+    return value === "html" || value === "canvas" ? value : null;
+}
+/**
+ * Target selection (spec 2.0): explicit option (CLI --target / project
+ * target) > HEAD TARGET > "html". An invalid HEAD TARGET is KL3024
+ * (semantic analysis), so resolution falls back to "html" only for
+ * reporting; the compile still fails on the diagnostic.
+ */
+export function resolveTarget(ast, explicit) {
+    return explicit ?? pageTarget(ast) ?? "html";
+}
+export function compile(source, options = {}) {
+    const result = compileInner(source, options);
+    if (options.lang === undefined)
+        return result;
+    return { ...result, diagnostics: localizeDiagnostics(result.diagnostics, options.lang) };
+}
+function compileInner(source, options = {}) {
+    const registry = createRegistry(options.plugins ?? []);
+    const { ast, diagnostics } = parse(source, registry);
+    // Edit mode (spec 2.1): --edit / options.edit, else HEAD EDIT
+    // TRUE. Editing is a canvas feature, so edit mode selects the
+    // canvas target, overriding an explicit "html" from --target or
+    // HEAD TARGET; the override is reported as editNote.
+    const edit = options.edit ?? pageEditEnabled(ast);
+    const baseTarget = resolveTarget(ast, options.target);
+    const target = edit ? "canvas" : baseTarget;
+    const editNote = edit && baseTarget !== "canvas" && (options.target === "html" || pageTarget(ast) === "html")
+        ? pageTarget(ast) === "html" && options.target === undefined
+            ? 'Edit mode selects the canvas target (editing is a canvas feature); this page declares TARGET "html", which edit mode overrides.'
+            : 'Edit mode selects the canvas target (editing is a canvas feature); the "html" target is overridden.'
+        : null;
+    const all = [...diagnostics];
+    // Spec 3.5 expansion: INCLUDE partials, LAYOUT merge, PAGES
+    // navigation, design tokens, form keys. Runs before semantic
+    // analysis so the analyzer sees the complete page.
+    if (ast && ast.page) {
+        all.push(...expandProgram(ast, options.expand ?? {}, registry));
+    }
+    if (ast && ast.page) {
+        // Spec 3.7: a kelik.json "supabase" entry supplies the project
+        // connection for SUPABASE tables that omit it in source.
+        if (options.supabase) {
+            for (const table of ast.page.data) {
+                if (table.backend !== "supabase")
+                    continue;
+                if (!table.supabaseUrl)
+                    table.supabaseUrl = options.supabase.url;
+                if (!table.props.some((p) => p.name === "ANONKEY")) {
+                    table.props.push({ name: "ANONKEY", value: options.supabase.anonKey, span: table.span });
+                }
+            }
+        }
+        // Spec 3.8: a kelik.json "sql" entry supplies the generated
+        // API base URL for MYSQL/POSTGRES tables that omit it.
+        if (options.sql) {
+            for (const table of ast.page.data) {
+                if (table.backend !== "mysql" && table.backend !== "postgres")
+                    continue;
+                if (!table.apiUrl)
+                    table.apiUrl = options.sql.apiUrl;
+            }
+        }
+        all.push(...analyze(ast, registry, { dataRepos: options.dataRepos }));
+    }
+    if (!ast || !ast.page || hasErrors(all)) {
+        return {
+            output: null,
+            html: null,
+            diagnostics: all,
+            ast,
+            target,
+            stats: { ...EMPTY_STATS },
+            bytes: 0,
+            proof: null,
+            parts: {},
+            edit,
+            editNote,
+            editSpans: [],
+        };
+    }
+    const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;
+    // Spec 3.6: asset bytes count toward the budget contract.
+    const assetBytes = options.assets ? assetBytesFor(ast, options.assets, all) : 0;
+    const generated = generate(ast, target, registry, budgetLimit, {
+        edit: edit ? { source, file: options.sourceName } : null,
+        assets: options.assets,
+    });
+    const { html, bytes, proof, parts, proofBytes, editSpans } = generated;
+    const stats = {
+        bytes,
+        gzipBytes: gzipSync(html).length,
+        requests: countRequests(html),
+        budgetLimit,
+        budgetOk: budgetLimit === null ? null : bytes + assetBytes <= budgetLimit,
+        proofBytes,
+        assetBytes,
+    };
+    if (budgetLimit !== null) {
+        const budgetProp = ast.page.head ? getProp(ast.page.head.props, "BUDGET") : undefined;
+        const span = budgetProp?.span ?? ast.page.span;
+        if (bytes + assetBytes > budgetLimit) {
+            const overage = bytes + assetBytes - budgetLimit;
+            all.push(error("KL3022", `Budget exceeded: ${target} output is ${formatBytes(bytes)}${assetBytes > 0 ? ` plus ${formatBytes(assetBytes)} of assets` : ""}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`, span));
+            return {
+                output: null,
+                html: null,
+                diagnostics: all,
+                ast,
+                target,
+                stats,
+                bytes,
+                proof,
+                parts,
+                edit,
+                editNote,
+                editSpans,
+            };
+        }
+        if (bytes + assetBytes >= budgetLimit * 0.9) {
+            all.push(warning("KL3023", `Near budget: ${target} output is ${formatBytes(bytes + assetBytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - bytes - assetBytes)} to spare)`, span));
+        }
+    }
+    return {
+        output: html,
+        html,
+        diagnostics: all,
+        ast,
+        target,
+        stats,
+        bytes,
+        proof,
+        parts,
+        edit,
+        editNote,
+        editSpans,
+    };
+}
