@@ -3461,11 +3461,13 @@ class Analyzer {
           if (!KNOWN_LEAF_TAGS.has(node.tag)) {
             this.reportError("KL3001", `Unknown command "${node.tag}"`, node.span);
           }
-          // Spec 3.7 heading style overrides.
+          // Spec 3.7 heading style overrides (CODE adds box props).
           if (node.props && node.props.length > 0) {
             this.checkUnknownProps(
               node.props,
-              new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS"]),
+              node.tag === "CODE"
+                ? new Set(["SIZE", "PADDING", "COLOR", "BACKGROUND", "RADIUS", "LINEHEIGHT", "FONT", "MARGINTOP", "MARGINBOTTOM", "CLASS"])
+                : new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS"]),
               node.tag,
             );
             this.checkDuplicateProps(node.props, node.tag);

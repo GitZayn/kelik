@@ -2470,6 +2470,7 @@ class Parser {
     let seenText = false;
     let codeTitle: string | undefined;
     let highlight = false;
+    const codeProps: Prop[] = [];
     let last: Token = opener;
     let closed = false;
     for (;;) {
@@ -2518,7 +2519,31 @@ class Parser {
         }
         continue;
       }
-      this.report("KL2001", `Expected TEXT, TITLE, HIGHLIGHT or END in CODE block, found ${describe(token)}`, token.span);
+      // Style overrides on CODE (CLASS / SIZE / PADDING / …) so a
+      // code window can shrink on small screens, like headings.
+      if (
+        word === "CLASS" || word === "SIZE" || word === "PADDING" || word === "COLOR" ||
+        word === "BACKGROUND" || word === "RADIUS" || word === "LINEHEIGHT" || word === "FONT" ||
+        word === "MARGINTOP" || word === "MARGINBOTTOM"
+      ) {
+        const keyTok = this.advance();
+        const valTok = this.peek();
+        if (valTok.kind !== "String") {
+          this.report("KL2001", `Expected a quoted value after ${word} in CODE block`, valTok.span);
+          this.skipToNextLine();
+          continue;
+        }
+        this.advance();
+        codeProps.push({
+          name: word,
+          value: tokenText(valTok),
+          span: spanBetween(keyTok.span, valTok.span),
+          valueSpan: valTok.span,
+        });
+        last = this.expectEndOfLine("CODE", valTok);
+        continue;
+      }
+      this.report("KL2001", `Expected TEXT, TITLE, HIGHLIGHT, a style override (CLASS/SIZE/PADDING/COLOR/BACKGROUND/RADIUS/LINEHEIGHT/FONT/MARGINTOP/MARGINBOTTOM) or END in CODE block, found ${describe(token)}`, token.span);
       this.skipToNextLine();
     }
     if (!closed) {
@@ -2543,6 +2568,7 @@ class Parser {
       kind: "Leaf",
       tag: "CODE",
       text,
+      ...(codeProps.length > 0 ? { props: codeProps } : {}),
       ...(codeTitle !== undefined ? { codeTitle } : {}),
       ...(highlight ? { highlight: true } : {}),
       span: spanBetween(opener.span, last.span),
