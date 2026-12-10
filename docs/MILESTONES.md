@@ -587,3 +587,56 @@ mechanism.
 - **Remaining:** Voice authoring (novelty feature 4); fuller Urdu
   catalog if wanted.
 - **Verified at integration:** ☐ — coordinator to confirm
+
+## Milestone 4 — Voice authoring (2.3.0, 2026-12-10)
+
+Fourth of the four novelty features approved 2026-12-10. Additive
+minor per SPEC §12: spec 2.3 / compiler 2.3.0. Answers Zain's
+questions directly: Kelik listens in Studio (microphone contract
+defined; Studio itself not built), commands work today offline,
+and free-form "make a website like this" is the agent path.
+
+- **Status:** Done
+- **Implemented:**
+  - `kelik voice --transcript <file|-> [-o] [--stdout] [--json]`:
+    deterministic rule-based transcript parser (no LLM) —
+    page/description, headings (H1→H2, big/small), paragraphs,
+    buttons (dark variant), links (both orders, spoken URLs,
+    allowlist enforced), lists (grouping + whole-list), images
+    (alt text required, helpful skip), contact form + inferred
+    form fields (unique NAMEs), sections, tables/rows, style
+    colours (documented CSS hex map + literal hex, contrast-safe
+    button text), TARGET, BUDGET (digits/English/Zarvik numbers).
+    Partial success: skipped lines reported with line, reason and
+    closest understood command; generated source checked
+    internally. Exit 0 clean / 1 partial-or-check-failed / 2 usage.
+  - Zarvik aliases from Guide v1.0 only (keli/zena/bera/miri/
+    lumi/vidi + number words), each cited in docs/VOICE.md —
+    including the keli "to learn" (guide §6) vs "create/build"
+    (Kelik naming) discrepancy, flagged for Guide v1.1. English
+    primary; no invented words.
+  - API `voiceToKelik()` → { source, diagnostics, skipped, ok,
+    partial, commands, title }; KV#### voice diagnostics.
+  - docs/VOICE.md: three paths (command transcripts; Studio
+    microphone contract — final-results-only, JSON error shape,
+    browser availability + typing fallback; free-form agent
+    intent with worked example). SPEC §13.3 normative.
+  - No new commands/props/KL codes: grammar.json changes only in
+    specVersion; output unchanged apart from proof version fields
+    (2.0 golden hashes pass with the version swap updated).
+- **Files:** `src/voice.ts` (new), `src/cli.ts`, `src/index.ts`,
+  `src/grammar.ts`, `tests/voice.test.ts` (new),
+  `examples/voice-demo.{txt,kelik}` (new), docs/VOICE.md (new),
+  SPEC §13.3 + §12, README voice section, AGENTS.md, llms.txt,
+  CHANGELOG [2.3.0], regenerated grammar.json + TextMate grammar.
+- **Tests:** `tests/voice.test.ts` (37). Suite: 360/360 (was 323).
+- **Known limits:** the parser understands commands, not
+  free-form descriptions (agent path); speech-to-text is out of
+  scope (Studio/browser supplies transcripts; recognition
+  quality varies by browser/accent); sentence-final punctuation
+  is stripped from payloads; a form field after a completed
+  contact form starts a new form; heading order is the speaker's
+  responsibility (H3 before H1 compiles, explain flags it).
+- **Remaining:** Kelik Studio microphone UI (contract ready);
+  fuller Urdu catalog if wanted.
+- **Verified at integration:** ☐ — coordinator to confirm

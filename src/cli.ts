@@ -32,6 +32,7 @@ import { runBench, type BenchResult } from "./bench.js";
 import { parse } from "./parser.js";
 import { verifyDocument } from "./verify.js";
 import { explain, renderExplainText } from "./explain.js";
+import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
 const VERSION = `kelik ${COMPILER_VERSION}`;
@@ -49,6 +50,8 @@ const USAGE = `Usage:
   kelik grammar                                   Print grammar.json (machine-readable language definition)
   kelik migrate <input.kelik>                    Report the spec version a file targets
   kelik bench [files...] [--json]                 Benchmark compilation (default: examples/*.kelik)
+  kelik voice --transcript <file|-> [-o page.kelik] [--stdout] [--json]
+                                                   Turn spoken-style commands into Kelik source (kelik voice --help)
   kelik --version                                 Print the version
   kelik --help                                    Print this help
 
@@ -73,7 +76,17 @@ walkthrough (exit 0 when a PAGE could be read).
 Languages (spec 2.2): --lang <code> localises diagnostics and explain
 headings on check/compile/explain. Available: en (complete, default),
 ur (stub: headings + common diagnostics; untranslated messages fall
-back to English and are marked fallback in JSON).`;
+back to English and are marked fallback in JSON).
+
+Voice (spec 2.3): kelik voice reads a spoken-style command transcript
+(--transcript <file|-> for stdin, or a positional file) and writes
+Kelik source with a deterministic rule-based parser — no AI, works
+offline. Exit 0 = every command understood and the generated source
+checks clean; 1 = partial success (skipped lines reported, source
+still written) or the generated source failed check; 2 = usage error.
+kelik voice --help lists every understood command. Real microphone
+listening happens in Kelik Studio (browser Web Speech API), which
+feeds transcripts to this same parser — see docs/VOICE.md.`;
 
 type Target = "canvas" | "html";
 
@@ -912,6 +925,154 @@ async function commandExplain(args: string[]): Promise<number> {
 }
 
 /* ------------------------------------------------------------------ */
+/* voice (spec 2.3)                                                    */
+/* ------------------------------------------------------------------ */
+
+function defaultReadStdin(): string {
+  return readFileSync(0, "utf8");
+}
+
+/** "My Bakery" -> "my-bakery.kelik" (the default voice output name). */
+function voiceOutputName(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${slug || "page"}.kelik`;
+}
+
+/**
+ * `kelik voice` — transcript → Kelik source (spec 2.3, §13.3).
+ * `readStdin` is injectable for tests; the CLI passes the real one.
+ */
+export async function commandVoice(
+  args: string[],
+  readStdin: () => string = defaultReadStdin,
+): Promise<number> {
+  let transcriptFile: string | null = null;
+  let output: string | null = null;
+  let toStdout = false;
+  let json = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--help" || arg === "-h") {
+      process.stdout.write(`${voiceHelpText()}\n`);
+      return 0;
+    } else if (arg === "--json") {
+      json = true;
+    } else if (arg === "--stdout") {
+      toStdout = true;
+    } else if (arg === "--transcript") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--transcript needs a value (a file path, or - for stdin)");
+      transcriptFile = value;
+      i += 1;
+    } else if (arg.startsWith("--transcript=")) {
+      transcriptFile = arg.slice("--transcript=".length);
+      if (!transcriptFile) return usageError("--transcript needs a value (a file path, or - for stdin)");
+    } else if (arg === "-o" || arg === "--output") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError(`${arg} needs a value`);
+      output = value;
+      i += 1;
+    } else if (arg.startsWith("--output=")) {
+      output = arg.slice("--output=".length);
+      if (!output) return usageError("--output needs a value");
+    } else if (arg === "-") {
+      transcriptFile = "-";
+    } else if (arg.startsWith("-")) {
+      return usageError(`unknown flag: ${arg}`);
+    } else if (transcriptFile === null) {
+      transcriptFile = arg;
+    } else {
+      return usageError(`unexpected argument: ${arg}`);
+    }
+  }
+
+  let transcript: string;
+  if (transcriptFile === null || transcriptFile === "-") {
+    try {
+      transcript = readStdin();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`Error: cannot read transcript from stdin: ${message}\n`);
+      return 1;
+    }
+  } else {
+    const { source, exitCode } = readInput(transcriptFile);
+    if (source === null) return exitCode;
+    transcript = source;
+  }
+
+  const result = voiceToKelik(transcript);
+  const checkDiagnostics = result.diagnostics.filter((d) => d.code.startsWith("KL"));
+  const checkOk = !hasErrors(checkDiagnostics);
+
+  // Output routing: --stdout prints the source; --json prints the
+  // report (source inside) and writes a file only with -o; plain
+  // mode writes <title-slug>.kelik (or -o) and prints a summary.
+  let destination: string | null = null;
+  if (!toStdout && (!json || output !== null)) {
+    destination = output ?? voiceOutputName(result.title);
+    if (!writeOutput(destination, result.source)) return 1;
+  }
+
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ok: result.ok,
+          partial: result.partial,
+          output: destination,
+          title: result.title,
+          commands: result.commands,
+          source: result.source,
+          diagnostics: result.diagnostics.map(diagnosticJson),
+          skipped: result.skipped,
+          check: {
+            ok: checkOk,
+            diagnostics: checkDiagnostics.map(diagnosticJson),
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return result.ok ? 0 : 1;
+  }
+
+  if (toStdout) {
+    process.stdout.write(result.source);
+  }
+  for (const skipped of result.skipped) {
+    process.stderr.write(
+      `Skipped line ${skipped.line}: "${skipped.text}" — ${skipped.reason}` +
+        (skipped.suggestion ? `. Closest understood command: "${skipped.suggestion}"` : "") +
+        `\n`,
+    );
+  }
+  for (const diagnostic of result.diagnostics) {
+    if (diagnostic.code === "KV1003") {
+      process.stderr.write(`Note: ${diagnostic.message}\n`);
+    } else if (diagnostic.code.startsWith("KL")) {
+      process.stderr.write(`${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}\n`);
+    }
+  }
+  if (!checkOk) {
+    process.stderr.write("Error: the generated source failed check (this is a voice-parser bug — please report the transcript).\n");
+    return 1;
+  }
+  const where = toStdout ? "stdout" : (destination as string);
+  process.stderr.write(
+    result.partial
+      ? `Voice: ${result.commands} command(s) understood, ${result.skipped.length} skipped — wrote ${where} (partial success; generated source checks clean)\n`
+      : `Voice: ${result.commands} command(s) understood — wrote ${where} (generated source checks clean)\n`,
+  );
+  return result.ok ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -946,6 +1107,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandMigrate(args);
     case "bench":
       return commandBench(args);
+    case "voice":
+      return commandVoice(args);
     default:
       return usageError(`unknown command: ${command}`);
   }

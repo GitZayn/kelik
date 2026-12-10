@@ -381,8 +381,8 @@ END PAGE
 
   function normalisedHash(doc: string): string {
     const swapped = doc
-      .replaceAll('"kelik":"2.2.0"', '"kelik":"2.0.0"')
-      .replaceAll('"spec":"2.2"', '"spec":"2.0"');
+      .replaceAll('"kelik":"2.3.0"', '"kelik":"2.0.0"')
+      .replaceAll('"spec":"2.3"', '"spec":"2.0"');
     const proof = extractProof(swapped).fromComment;
     if (!proof) throw new Error("no proof");
     delete proof.pad;

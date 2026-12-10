@@ -51,6 +51,19 @@ export {
 } from "./plugins.js";
 export { runBench, type BenchResult } from "./bench.js";
 export {
+  voiceToKelik,
+  splitTranscript,
+  closestCommand,
+  resolveColour,
+  normalizeUrl,
+  voiceHelpText,
+  VOICE_COLOURS,
+  VOICE_COMMANDS,
+  type VoiceResult,
+  type VoiceOptions,
+  type VoiceSkipped,
+} from "./voice.js";
+export {
   explain,
   renderExplainText,
   type ExplainReport,
@@ -94,4 +107,4 @@ export type {
 } from "./ast.js";
 export type { Token, TokenKind } from "./tokens.js";
 
-export const VERSION = "2.2.0";
+export const VERSION = "2.3.0";

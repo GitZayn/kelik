@@ -1,0 +1,78 @@
+PAGE "My Bakery"
+
+HEAD
+    TITLE "My Bakery"
+    DESCRIPTION "Fresh bread baked daily"
+    BUDGET "20KB"
+END HEAD
+
+STYLE
+    BACKGROUND "#FFFDD0"
+    H1
+        COLOR "#04AA6D"
+    END
+    H2
+        COLOR "#04AA6D"
+    END
+    H3
+        COLOR "#04AA6D"
+    END
+END STYLE
+
+BODY
+    H1 "Welcome to My Bakery"
+    P "We bake sourdough every morning"
+    LIST
+        ITEM "Sourdough"
+        ITEM "Croissants"
+        ITEM "Cakes"
+    END
+    SECTION
+        H2 "Opening Hours"
+        TABLE
+            ROW
+                CELL "Day"
+                CELL "Hours"
+            END
+            ROW
+                CELL "Monday"
+                CELL "8 to 6"
+            END
+            ROW
+                CELL "Saturday"
+                CELL "9 to 4"
+            END
+        END
+    END
+    LINK
+        TEXT "See the menu"
+        URL "https://example.com/menu"
+    END
+    BUTTON
+        TEXT "Order Now"
+        VARIANT "dark"
+    END
+    FORM "Contact Form"
+        INPUT
+            TYPE "TEXT"
+            NAME "Full Name"
+            REQUIRED TRUE
+        END
+        INPUT
+            TYPE "EMAIL"
+            NAME "Email"
+            REQUIRED TRUE
+        END
+        INPUT
+            TYPE "TEXT"
+            NAME "Message"
+            REQUIRED TRUE
+        END
+        BUTTON
+            TEXT "Send"
+            ACTION "SUBMIT_FORM"
+        END
+    END
+END BODY
+
+END PAGE

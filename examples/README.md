@@ -1,6 +1,6 @@
 # Kelik Examples
 
-Five small programs that show what Kelik looks like and what the compiler
+Small programs that show what Kelik looks like and what the compiler
 produces. Compile any of them with:
 
 ```sh
@@ -138,3 +138,24 @@ measured.
 assert on the output (titles, headings, list items, form behaviour,
 byte budgets, CSS trimming, image lazy-loading, edit spans), so the
 examples double as regression tests.
+
+## `voice-demo.txt` → `voice-demo.kelik` — voice authoring (2.3)
+
+A spoken-style command transcript and the exact Kelik source
+`kelik voice` generates from it (16 commands: page, description,
+heading, list, section with a table, link, dark button, colours,
+contact form, budget).
+
+```sh
+node dist/cli.js voice --transcript examples/voice-demo.txt
+# writes my-bakery.kelik — identical to examples/voice-demo.kelik
+node dist/cli.js check examples/voice-demo.kelik   # No problems found.
+```
+
+What it demonstrates:
+
+- The deterministic transcript parser: same transcript,
+  byte-identical source, checked internally before writing.
+- The three voice paths in [`docs/VOICE.md`](../docs/VOICE.md):
+  command transcripts (this), microphone listening in Kelik
+  Studio (contract), and free-form agent intent.

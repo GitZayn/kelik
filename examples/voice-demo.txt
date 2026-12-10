@@ -1,0 +1,20 @@
+// Voice authoring demo transcript (spec 2.3).
+// Run: kelik voice --transcript examples/voice-demo.txt
+// It writes my-bakery.kelik — the same source committed beside
+// this file as examples/voice-demo.kelik.
+create a page called My Bakery
+set the description to Fresh bread baked daily
+add a heading Welcome to My Bakery
+add a paragraph We bake sourdough every morning
+add a list with items Sourdough, Croissants and Cakes
+add a section called Opening Hours
+add a table with columns Day and Hours
+add a row Monday, 8 to 6
+add a row Saturday, 9 to 4
+end the section
+add a link to example dot com slash menu called See the menu
+add a dark button Order Now
+make the heading kelik green
+set the background to cream
+add a contact form
+set a budget of 20 KB

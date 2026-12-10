@@ -1,7 +1,15 @@
 # Kelik Language Specification
 
-**Version:** 2.2
-**Status:** Stable for the v2.2 compiler. 2.2 is an additive minor
+**Version:** 2.3
+**Status:** Stable for the v2.3 compiler. 2.3 is an additive minor
+release (§12): voice authoring (§13.3) — `kelik voice` converts
+spoken-style command transcripts into Kelik source with a
+deterministic rule-based parser (no LLM), plus the `voiceToKelik()`
+API and the Kelik Studio microphone contract (docs/VOICE.md). No
+commands, properties or diagnostic codes are added (`grammar.json`
+changes only in `specVersion`); no existing program changes meaning
+and compiled output is unchanged apart from proof version fields.
+2.2 was an additive minor
 release (§12): EXPLAIN mode (§13.2) — `kelik explain` prints a
 plain-English walkthrough of a page with measured checks and
 concrete fixes — and an i18n mechanism (§13.1) localising
@@ -31,7 +39,7 @@ conventional semantic HTML/CSS (§7.2); an opt-in canvas target draws
 the entire page on an HTML `<canvas>` element with a semantic mirror
 and Reader view (§7.1). Target selection is specified in §7.3.
 
-This document is the normative specification of Kelik v2.2: its alphabet,
+This document is the normative specification of Kelik v2.3: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -1616,9 +1624,19 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **2.2**). The
-  compiler is versioned with semantic versioning; compiler 2.2.0
-  implements language 2.2.
+- The language is versioned `MAJOR.MINOR` (this document: **2.3**). The
+  compiler is versioned with semantic versioning; compiler 2.3.0
+  implements language 2.3.
+- **Language 2.3 is an additive minor release.** It adds voice
+  authoring (§13.3: the `kelik voice` command, its spoken-command
+  grammar, the `voiceToKelik()` API, the `KV####` voice-diagnostic
+  codes, and the Kelik Studio microphone contract in
+  docs/VOICE.md). Voice is an authoring tool, not a language
+  change: no commands, properties or `KL####` diagnostic codes are
+  added, so `grammar.json` changes only in `specVersion`; no
+  existing program changes meaning and compiled output is unchanged
+  apart from proof version fields. A 2.2 file compiles under 2.3
+  without comment.
 - **Language 2.2 is an additive minor release.** It adds EXPLAIN mode
   (§13.2: `kelik explain`, its JSON schema, and the `explain()` API) and
   the i18n mechanism (§13.1: message catalogs keyed by diagnostic code
@@ -1873,3 +1891,91 @@ added, never removed or retyped. Programmatically, `explain(source,
 options)` returns this report and `renderExplainText(report)`
 renders the human walkthrough; `explain` never throws on bad
 source (it reports diagnostics instead).
+
+### 13.3 Voice authoring (v2.3)
+
+`kelik voice` converts a **spoken-style command transcript** into
+Kelik source with a deterministic, rule-based parser — no LLM, no
+network, no randomness; the same transcript always produces
+byte-identical source. Speech-to-text is out of scope: the input
+is text. The full user guide, command table, colour table, Zarvik
+alias table and worked examples live in docs/VOICE.md; this
+section states the contract.
+
+- **Input.** `--transcript <file|->` (`-` = stdin) or a positional
+  transcript file. UTF-8 text, one command per line or
+  sentence-separated (splits on `.`/`!`/`?` before a letter, so
+  URLs and decimals survive). Matching is case-insensitive and
+  punctuation-tolerant; blank lines and `//` comments are ignored;
+  spoken fillers (`please`, `now`, …) are tolerated. Payload text
+  keeps its spoken case and is emitted through the same string
+  escaping as the compiler, so generated source is always
+  well-formed.
+- **Spoken grammar (summary).** Page creation (`create a page
+  called <Title>` → `PAGE` + `TITLE`; absent, the title defaults
+  to "My Page" with a `KV1003` note), `set the description to …`,
+  headings (`H1` first, then `H2`; "big" = `H1`, "small" = `H3`),
+  paragraphs, buttons (`dark button` → `VARIANT "dark"`), links
+  (both word orders; spoken URLs — "example dot com slash menu" —
+  normalised; only the §6.3 URL allowlist is accepted), lists
+  (consecutive items group into one `LIST`; `items a, b and c`
+  adds a whole list), images (`described as <alt>` — alt text is
+  required; without it the line is skipped with instructions),
+  `add a contact form` (name/email/message + submit), form fields
+  (type inferred from the label; `INPUT NAME`s kept unique),
+  sections (following commands nest until `end the section`),
+  tables (`columns …` + `add a row …`), style commands (`make the
+  heading <colour>`, `make buttons <colour>` with an automatically
+  readable text colour, `set the background to <colour>`; colour
+  names map to documented CSS hex values, literal hex accepted),
+  `use the canvas` → `TARGET "canvas"`, and `set a budget of 20 KB`
+  → `BUDGET` (digits, English number words, Zarvik numbers).
+  Zarvik aliases use only real Guide v1.0 words (`keli`, `zena`,
+  `bera`, `miri`, `lumi`, `vidi`, number words) — docs/VOICE.md
+  cites each one; where the guide has no word, none is invented.
+- **Partial success.** An ununderstood line never aborts the run:
+  the understood commands still generate a complete page, and each
+  skipped line is reported with its line number, a plain-English
+  reason, and the closest understood command (token similarity).
+  The generated source is checked internally; for understood
+  commands it always passes (a `KL####` error in the report is a
+  parser bug, surfaced as such).
+- **Diagnostics.** Voice diagnostics use `KV####` codes — `KV1001`
+  not an understood command, `KV1002` understood shape but missing
+  or invalid detail (no alt text, unknown colour, unusable URL,
+  …), `KV1003` default-title note (warning) — with spans pointing
+  at transcript lines. `KL####` diagnostics from checking the
+  generated source follow, spans pointing at that source. In JSON
+  both use the §13 diagnostic shape.
+- **CLI.** `kelik voice --transcript <file|-> [-o page.kelik]
+  [--stdout] [--json]`. Plain mode writes `<title-slug>.kelik`
+  (or `-o`); `--stdout` prints the source; `--json` prints
+  `{ ok, partial, output, title, commands, source, diagnostics,
+  skipped, check }` and writes a file only with `-o`. Exit codes:
+  0 = clean (every command understood, generated source checks
+  clean), 1 = partial success or generated source failed check,
+  2 = usage error. `kelik voice --help` lists every understood
+  command.
+- **API.** `voiceToKelik(transcript, options?)` returns
+  `{ source, diagnostics, skipped: [{ line, text, reason,
+  suggestion? }], ok, partial, commands, title }`;
+  `options.defaultTitle` names the page when no create command is
+  given, `options.check: false` skips the internal compile check.
+  It never throws on a bad transcript.
+- **Microphone contract (Kelik Studio).** Real listening happens
+  in the browser: Studio's Web Speech API `SpeechRecognition`
+  produces final-result transcripts (interim results are
+  display-only) and feeds them to this parser via
+  `voiceToKelik()` or `kelik voice --transcript - --json`.
+  `skipped[]` + `suggestion` drive the "did you mean …?" UI.
+  `SpeechRecognition` availability varies by browser (Chrome yes;
+  elsewhere the fallback is typing the same commands). Studio is
+  not part of this release — the contract is normative here and
+  in docs/VOICE.md.
+- **Free-form intent is not voice.** "Make a website for my bakery
+  with a menu and contact form" is a description, not a command;
+  the deterministic parser does not understand descriptions. That
+  path belongs to AI agents (grammar.json + docs/AGENTS.md +
+  check/explain/verify loop); docs/VOICE.md carries a worked
+  example. The three paths (command transcripts, microphone,
+  agent intent) are documented side by side so none is oversold.

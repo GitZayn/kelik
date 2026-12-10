@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [2.3.0] - 2026-12-10
+
+Voice authoring release (language spec 2.3, **additive** per §12):
+Kelik can now be authored by speaking commands. A deterministic,
+rule-based transcript parser turns spoken-style commands into
+Kelik source — no LLM, no network, works offline. No commands,
+properties or `KL####` diagnostic codes are added (`grammar.json`
+changes only in `specVersion`); no existing program changes
+meaning and compiled output is unchanged apart from proof version
+fields.
+
+### Added
+
+- **`kelik voice`.** `kelik voice --transcript <file|->` (or a
+  positional transcript file) reads a spoken-style command
+  transcript — one command per line or sentence-separated,
+  case-insensitive, punctuation-tolerant — and writes Kelik
+  source (`<title-slug>.kelik`, `-o` to choose, `--stdout` to
+  print). The generated source is checked internally and the
+  result reported. Exit codes: 0 = every command understood and
+  the source checks clean; 1 = partial success (skipped lines
+  reported with reasons and the closest understood command,
+  source still written) or the generated source failed check;
+  2 = usage error. `kelik voice --help` lists every command.
+- **Spoken grammar.** Page creation + description; headings (H1
+  first, then H2; "big" = H1, "small" = H3); paragraphs; buttons
+  ("dark button" → `VARIANT "dark"`); links in both word orders
+  with spoken URLs ("example dot com slash menu") under the URL
+  allowlist; lists (consecutive items group; "items a, b and c"
+  adds a whole list); images with **required** alt text (missing
+  alt is a helpful skip, never a silent `KL3014` page); contact
+  forms (name/email/message + submit) and inferred-type form
+  fields with unique `INPUT NAME`s; sections; tables with rows;
+  style commands (heading/button/link/paragraph/text colours and
+  background — colour names map to documented CSS hex values,
+  literal hex accepted, button text colour chosen for contrast);
+  `use the canvas` → `TARGET`; `set a budget of 20 KB` → `BUDGET`
+  (digits, English words, Zarvik numbers).
+- **Zarvik aliases.** `keli page …` (create verb), `zena`
+  (name), `bera` (book), `miri` (speak — command introducer),
+  `lumi` (go — links), `vidi` (see — images) and Zarvik number
+  words in budgets. Every alias is a real Guide v1.0 word with
+  its guide meaning cited in docs/VOICE.md (including the honest
+  note that the guide lists *keli* = "to learn" while Kelik's
+  name/voice verb uses the project's "create/build" sense —
+  reconciliation is a Guide v1.1 decision). English stays
+  primary; no words were invented.
+- **`voiceToKelik(transcript, options?)` API** returning
+  `{ source, diagnostics, skipped: [{ line, text, reason,
+  suggestion? }], ok, partial, commands, title }`. Voice
+  diagnostics use `KV####` codes (`KV1001` unknown command,
+  `KV1002` missing/invalid detail, `KV1003` default-title note)
+  with transcript spans; `KL####` diagnostics from checking the
+  generated source follow. Deterministic; never throws.
+- **docs/VOICE.md** — the three authoring paths, documented
+  honestly: (1) command transcripts (this release), (2) real
+  microphone listening in Kelik Studio via the Web Speech API
+  (integration contract: final-results-only transcripts,
+  `voiceToKelik()` / `kelik voice --transcript - --json` entry
+  points, error JSON shape, browser availability + typing
+  fallback — Studio itself is not built yet), (3) free-form
+  intent ("make a website for my bakery…") as the AI-agent path
+  with a worked intent → Kelik → check example. The parser does
+  not understand descriptions; agents do.
+- **Example:** `examples/voice-demo.txt` (16-command transcript)
+  and the exact `examples/voice-demo.kelik` it generates
+  (checks clean; compiles to 3,748 bytes inside its 20KB
+  budget).
+
+### Notes
+
+- 360 tests passing (was 323): `tests/voice.test.ts` (37 tests —
+  transcript fixtures for title/headings/list grouping/form
+  shape/style colours/TARGET/BUDGET, generated source passes
+  check for every fixture, unknown-command suggestion quality,
+  partial success, Zarvik alias fixture, stdin mode, `--json`
+  shape, API shape). Version-assertion tests updated 2.2 → 2.3.
+
 ## [2.2.0] - 2026-12-10
 
 EXPLAIN + i18n release (language spec 2.2, **additive** per §12):

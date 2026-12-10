@@ -40,6 +40,7 @@
 - `kelik grammar` — print grammar.json
 - `kelik migrate <input.kelik>` — report the spec version a file targets
 - `kelik bench [files...] [--json]` — compile stats (bytes, gzip, requests, budget compliance)
+- `kelik voice --transcript <file|-> [-o page.kelik] [--stdout] [--json]` — spoken-style command transcript → Kelik source via a deterministic rule-based parser (no LLM, offline); exit 0 clean / 1 partial (skipped lines reported with closest-command suggestions, source still written) / 2 usage; `kelik voice --help` lists commands; docs/VOICE.md covers microphone (Kelik Studio Web Speech contract) and free-form agent intent paths
 - `kelik --version` / `kelik --help`
 
 Exit codes: 0 success (warnings allowed), 1 compile/read errors,
@@ -56,6 +57,7 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
 // compile(source, { edit: true }) -> editable canvas page; applySpanEdit() performs the same span edits as its runtime
 // verifyDocument(result.html) recomputes the proof claims from the file
 // explain(source, { lang }) returns the walkthrough report; renderExplainText(report) renders it
+// voiceToKelik(transcript) -> { source, diagnostics, skipped, ok, partial, commands, title } (spec 2.3; KV#### voice diagnostics, KL#### from checking the generated source)
 // diagnostics: { severity, code, message, span, fix? } — apply fix.edits, recompile
 ```
 
@@ -67,6 +69,7 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
 - [examples/budget.kelik](examples/budget.kelik): BUDGET contract + proof badge (v1.2)
 - [examples/tutorial.kelik](examples/tutorial.kelik): tutorial layout, pinned to canvas with TARGET
 - [examples/edit-demo.kelik](examples/edit-demo.kelik): Click-to-Edit demo (EDIT TRUE; compile with --edit, click text to edit, Save downloads the source)
+- [examples/voice-demo.txt](examples/voice-demo.txt) → [examples/voice-demo.kelik](examples/voice-demo.kelik): voice transcript and the exact source `kelik voice` generates from it (v2.3)
 - [examples/showcase-driving-school/](examples/showcase-driving-school/README.md): four-page site + hand-written HTML equivalent (docs/SHOWCASE.md)
 - [examples/seo-test/](examples/seo-test/README.md): identical-content canvas/HTML pair + Search Console indexability protocol
 
@@ -76,7 +79,7 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
   structure; leaves H1–H3/P/TEXT/ITEM; containers HEADER/NAV/MAIN/
   SECTION/FOOTER/DIV/LIST/TABLE; prop blocks IMAGE/LINK/BUTTON/INPUT/
   VIDEO; FORM; plugin commands as `plugin:NAME`.
-- Files declare their spec with a `// kelik: 2.2` header comment. 1.x files still compile under 2.x; without HEAD TARGET they now produce html (1.x defaulted to canvas) — `kelik migrate` reports the change.
+- Files declare their spec with a `// kelik: 2.3` header comment. 1.x files still compile under 2.x; without HEAD TARGET they now produce html (1.x defaulted to canvas) — `kelik migrate` reports the change.
 - EXPLAIN + i18n (v2.2): `kelik explain` prints a measured plain-English walkthrough (sizes per target, budget status, outline, block summaries, forms/links, contrast ratios, pass/fail checks, ≤5 suggestions with fix snippets; JSON schema in SPEC §13.2) and works best-effort on broken files with per-diagnostic guidance. `--lang en|ur` on check/compile/explain localises diagnostics + explain headings from catalogs keyed by KL code (en complete; ur stub — untranslated messages fall back to English marked `fallback: true` in JSON; unknown lang = usage error). No new commands/props/codes; output unchanged apart from proof version fields.
 - Click-to-Edit (v2.1): `--edit` or `HEAD EDIT TRUE` emits an editable canvas page (`<name>.edit.html`) embedding the source + a span map (box id → string-literal span). Clicking text opens an inline editor; commits replace one literal (escaped) and shift later spans, so Save always downloads valid Kelik. Text-only (no adding/removing blocks); edit mode selects canvas, overriding TARGET "html" with a note; budgets count the `edit-runtime` part; `kelik verify` passes unedited — recompile saved sources. `#edit=<boxid>` opens a box's editor. Non-edit output is unchanged from 2.0 apart from proof version fields.
 - Targets (v2.0): selection is --target flag / kelik.json target, then HEAD TARGET "html"|"canvas", then "html" (invalid TARGET = KL3024). Canvas pages are indexable via a semantic mirror identical to the visible content (machine-verifiable with kelik verify; not a Google ranking guarantee — ranking equivalence is under measurement, see examples/seo-test). HTML target recommended for SEO-critical pages.
@@ -87,4 +90,5 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
   machine-applicable `fix` (description + text edits).
 - The AST round-trips: `parse(print(ast))` equals `ast` after
   `canonicalize()` (spans stripped, TEXT-prop folding).
-- Version: Kelik 2.2.0, spec 2.2. See [CHANGELOG.md](CHANGELOG.md). Editor support: editors/vscode (TextMate grammar generated from grammar.json + diagnostics via kelik check --json).
+- Voice authoring (v2.3): `kelik voice` converts spoken-style command transcripts to Kelik source deterministically (page/headings/paragraphs/buttons/links/lists/images with required alt text/forms/sections/tables/style colours/TARGET/BUDGET; spoken URLs; Zarvik aliases keli/zena/bera/miri/lumi/vidi + number words, guide-cited). Partial success is reported per line with the closest understood command; generated source is checked internally. Real microphone listening is Kelik Studio's job (Web Speech API → transcript → this parser; contract in docs/VOICE.md, Studio not yet built). Free-form intent ("make a website for my bakery…") is the agent path (grammar.json + AGENTS.md + check/explain/verify), NOT the voice parser. No new commands/props/KL codes; grammar.json changes only in specVersion.
+- Version: Kelik 2.3.0, spec 2.3. See [CHANGELOG.md](CHANGELOG.md). Editor support: editors/vscode (TextMate grammar generated from grammar.json + diagnostics via kelik check --json).

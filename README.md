@@ -37,7 +37,7 @@ Why that matters, in order:
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 2.2); the compiler is version 2.2.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 2.3); the compiler is version 2.3.0.
 
 ## Quick start
 
@@ -218,6 +218,86 @@ kelik check page.kelik --lang ur --json
 kelik explain page.kelik --lang ur
 ```
 
+## Voice authoring (v2.3)
+
+`kelik voice` turns spoken-style commands into Kelik source with a
+deterministic, rule-based parser — no AI, no network, works offline.
+You (or a speech-to-text tool) supply the transcript as text; the
+parser understands commands, and the generated page is checked
+before it is written.
+
+```sh
+kelik voice --transcript examples/voice-demo.txt   # writes my-bakery.kelik
+kelik voice --help                                  # every understood command
+```
+
+A real transcript → output pair:
+
+```text
+create a page called My Bakery
+set the description to Fresh bread baked daily
+add a heading Welcome to My Bakery
+add a list with items Sourdough, Croissants and Cakes
+add a dark button Order Now
+make the heading kelik green
+add a contact form
+set a budget of 20 KB
+```
+
+```kelik
+PAGE "My Bakery"
+
+HEAD
+    TITLE "My Bakery"
+    DESCRIPTION "Fresh bread baked daily"
+    BUDGET "20KB"
+END HEAD
+
+STYLE
+    H1
+        COLOR "#04AA6D"
+    END
+    …
+END STYLE
+
+BODY
+    H1 "Welcome to My Bakery"
+    LIST
+        ITEM "Sourdough"
+        ITEM "Croissants"
+        ITEM "Cakes"
+    END
+    BUTTON
+        TEXT "Order Now"
+        VARIANT "dark"
+    END
+    FORM "Contact Form"
+        …
+    END
+END BODY
+
+END PAGE
+```
+
+(The full pair is committed: [`examples/voice-demo.txt`](examples/voice-demo.txt)
+→ [`examples/voice-demo.kelik`](examples/voice-demo.kelik), 16 commands,
+checks clean, compiles to 3,748 bytes inside its 20KB budget.)
+Ununderstood lines never abort the run: they are reported with a
+reason and the closest understood command, the rest still generates
+a page, and the exit code distinguishes clean (0) from partial (1).
+
+**Can Kelik listen?** The microphone half lives in Kelik Studio
+(browser Web Speech API → transcript → this same parser); the
+contract is specified now, Studio comes later. **"Make a website
+like this"?** Free-form descriptions are the AI-agent path
+(`grammar.json` + [`docs/AGENTS.md`](docs/AGENTS.md) + the
+check/explain/verify loop) — the deterministic parser does not
+understand descriptions, and says so. All three paths are
+documented honestly in [`docs/VOICE.md`](docs/VOICE.md), including
+the Zarvik alias commands (`keli page …`) with their guide
+citations. API: `voiceToKelik(transcript)` →
+`{ source, diagnostics, skipped, ok, partial, … }`.
+
 ## SEO: what we know and what we are measuring
 
 - **HTML target:** ordinary semantic HTML. Nothing hidden, nothing
@@ -265,7 +345,7 @@ kelik explain page.kelik --lang ur
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 2.2.0, bundled examples. Every size
+Compiler `stats.bytes`, Kelik 2.3.0, bundled examples. Every size
 includes the embedded proof record (~1.1 KB) and, on canvas, the
 Reader view (2,332 B) and mirror. Non-edit sizes are unchanged
 from 2.1 apart from proof version fields (a few bytes of proof
@@ -414,11 +494,14 @@ kelik ast     <input.kelik>
 kelik grammar
 kelik migrate <input.kelik>
 kelik bench   [files...] [--json]
+kelik voice   --transcript <file|-> [-o page.kelik] [--stdout] [--json]
 kelik --version | --help
 ```
 
 Exit codes: `0` success (warnings allowed), `1` compile/read errors,
-`2` usage errors. (`explain` exits 0 whenever a walkthrough could be
+`2` usage errors. (`voice` exits 0 when every command was understood
+and the generated source checks clean, 1 on partial success — skipped
+lines reported, source still written; `explain` exits 0 whenever a walkthrough could be
 produced, even for a page with errors; 1 only when no `PAGE` could be
 read.) `--json` modes exist so agents and editors never
 parse human output. `check` codegens internally, so budget
@@ -448,6 +531,7 @@ KL4001/KL4002.
   defaultBudget, edit, lang })` → `{ output, diagnostics, ast, target,
   stats, proof, parts, edit, editNote, editSpans }`;
   `explain(source, { lang })` → the walkthrough report;
+  `voiceToKelik(transcript)` → `{ source, diagnostics, skipped, ok, partial }`;
   `pageTarget`/`resolveTarget`, `buildScene`/`buildSceneWithEdit`/
   `focusOrder`, `applySpanEdit`/`escapeKelikString` (the same
   span-replacement logic the edit runtime uses),
@@ -501,9 +585,10 @@ the analyzer imports it and `grammar.json` serializes it.
 | 16 | External-review fixes (2.0): html default, canvas a11y + Reader view, honest positioning, VS Code extension, npm prep, showcase + SEO test | Done |
 | 17 | Click-to-Edit (2.1): editable canvas pages, source-span round-trip, Save .kelik | Done |
 | 18 | EXPLAIN mode + i18n mechanism (2.2): plain-English walkthroughs with measured checks/suggestions, `--lang en|ur` | Done |
-| 19 | Playground | Not started |
-| 20 | Testing | 323 tests, all passing |
-| 21 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 19 | Voice authoring (2.3): deterministic transcript parser, `kelik voice`, Studio microphone contract, Zarvik aliases | Done |
+| 20 | Playground (Kelik Studio) | Not started — voice contract defined in docs/VOICE.md |
+| 21 | Testing | 360 tests, all passing |
+| 22 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -513,7 +598,7 @@ Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 ```sh
 npm install
 npm run build        # tsc -> dist/
-npm test             # vitest run (323 tests)
+npm test             # vitest run (360 tests)
 npm run typecheck    # tsc --noEmit
 npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```
@@ -522,7 +607,8 @@ Suites by phase: lexer, parser, semantic, codegen, canvas,
 target-a11y (target selection, focus order, Reader view), cli,
 budget-proof, edit-mode (Click-to-Edit spans, round-trips, goldens),
 explain (walkthrough, suggestions, JSON schema), i18n (catalogs,
-fallback marking, --lang),
+fallback marking, --lang), voice (transcript fixtures, partial
+success, Zarvik aliases, CLI/stdin/JSON),
 agent, plugins, bench, tutorial-layout, showcase,
 vscode-grammar. House rules: new language behaviour needs a spec
 entry, a stable diagnostic code, and a test; output-size regressions

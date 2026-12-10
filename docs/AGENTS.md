@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 2.2`. Keywords are
+   them). Start the file with `// kelik: 2.3`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -86,6 +86,20 @@ disagree, the spec wins.
    marked `fallback: true` in JSON). `--lang` also works on
    `check`/`compile`; unknown codes are usage errors.
 
+**Free-form intent ("make a website like this").** When a user
+describes a page instead of dictating commands — "make a website
+for my bakery with a menu and contact form" — that is *your* path,
+not the voice parser's: you read the grammar, write the Kelik, and
+run the check/explain/verify loop above. `kelik voice` (2.3) is
+the complementary path for spoken *commands* ("add a heading…",
+"make the buttons blue"): a deterministic transcript parser
+(`voiceToKelik()` in the API) that needs no AI and works offline.
+docs/VOICE.md documents all three paths (command transcripts,
+microphone listening in Kelik Studio, free-form agent intent) and
+the Studio integration contract. Never tell a user the voice
+parser understands free-form descriptions — it does not; agents
+do.
+
 Programmatically, the same loop is one import:
 
 ```ts
@@ -114,6 +128,7 @@ result = compile(source);
 | `kelik verify <file.html> --json` | `{ ok, target, bytes, claims, proof }` — every proof claim recomputed from the file |
 | `kelik explain <file> --json` | `{ file, title, description, target, targetSource, sizes, budget, outline, blocks, stats, forms, links, images, style, checks, suggestions, diagnostics, lang }` — measured walkthrough (SPEC §13.2); suggestions carry fix snippets; works on broken files |
 | `kelik migrate <file>` | Reports the spec version the file targets; 1.x files are compatible under 2.0 and get the default-target note (add `TARGET "canvas"` to keep canvas output); unsupported majors exit 1 |
+| `kelik voice --transcript <file\|-> --json` | Spoken-style command transcript → Kelik source: `{ ok, partial, output, title, commands, source, diagnostics, skipped, check }` (SPEC §13.3, docs/VOICE.md). Deterministic parser, no LLM; `KV####` diagnostics point at transcript lines, `skipped[]` names each ununderstood line with a suggestion |
 
 A diagnostic in JSON:
 
@@ -285,7 +300,7 @@ a box's editor on load.
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"2.2"`) and `ast.declaredVersion` (what
+the compiler implements, `"2.3"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
 of the same major are compatible — minors are additive; a 1.x file
 under 2.0 gets the default-target note in its warning).
@@ -312,11 +327,11 @@ files, the 2.0 default-target change.
 
 ## Language card
 
-Kelik 2.2 — line-oriented; one command per line; blocks close with
+Kelik 2.3 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 2.2`. Exactly one `PAGE` per file.
+with `// kelik: 2.3`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -385,7 +400,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 2.2
+// kelik: 2.3
 PAGE "Home"
 HEAD
     TITLE "Home"
@@ -405,6 +420,12 @@ plain-English walkthrough (summary, structure, outline, forms/links,
 contrast, checks, ≤5 suggestions with fix snippets; works on broken
 files). `--lang en|ur` on check/compile/explain localises diagnostics
 (en complete; ur stub, English fallback marked `fallback` in JSON).
+
+**Voice (2.3):** `kelik voice --transcript <file|->` turns
+spoken-style commands into Kelik source deterministically (no AI);
+`--json` returns `{ ok, partial, source, diagnostics, skipped,
+check }`. Free-form intent is the agent path (this guide), not the
+voice parser — see docs/VOICE.md.
 
 **Agent commands:** `kelik grammar` (language definition) ·
 `kelik check <file> --json` (diagnostics; budgets measured against
