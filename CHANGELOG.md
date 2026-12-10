@@ -7,6 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.3.0] - 2026-12-10
+
+Kelik Data release (language spec 3.3): GitHub-as-Database. A page
+can carry a real database with no server — records live as JSON in
+a GitHub repository and the compiled page is the client. Additive:
+pages without `DATA` compile byte-identically apart from proof
+version fields.
+
+### Added
+
+- **Language:** `ACCOUNT` (`LOGIN "github"`), `DATA "table"
+  GITHUB "owner/repo"` with `FIELD "name" TYPE [PRIVATE]
+  [REQUIRED]` lines, `DATATABLE` (TITLE, EDITABLE) and `DATAFORM`
+  (TITLE, SUBMIT, BUTTON) views. Storage: `schema.json` +
+  `data/<table>.json` in the repo, Contents API with SHA
+  optimistic concurrency and bounded merge-retry.
+- **Compiler-enforced encryption:** `PRIVATE` fields are AES-GCM
+  encrypted in the browser (PBKDF2, 210k iterations, key from the
+  sign-in password). PRIVATE + public repository fails the build
+  (KL3033; `kelik.json` visibility wins over the source `REPO`
+  prop, runtime re-checks). A token in source is KL3030; writes
+  require `ACCOUNT` (KL3034). New diagnostics KL3030–KL3037, all
+  with machine fixes where a source edit can repair them.
+- **Moderation:** `SUBMIT "pr"` opens a branch + Pull Request per
+  submission; PRIVATE values seal automatically on the owner's
+  next sign-in. Offline reads use a local cache with an honest
+  banner. All record text renders via `textContent`.
+- **CLI:** `kelik db create|migrate|status` (token from
+  `KELIK_GITHUB_TOKEN` or a masked prompt; never written to disk).
+  `kelik.json` gains a `data` connection field (no secrets).
+- **Proof:** `data` claims (per-table schema SHA-256, PRIVATE
+  count, submit mode); `kelik verify` recomputes them as
+  `data-schema` / `data-encryption`. Canvas renders data panels
+  as DOM overlays over reserved layout space; Reader view hides
+  them and the mirror carries the static text. `window.KelikData`
+  exposes the runtime API. EXPLAIN gains a Data section + check.
+- 31 new tests (442 total): parsing, enforcement + fix repair,
+  both-target compile/verify, determinism, encryption round-trip,
+  SHA-conflict merge, PR construction, CLI db against a mock
+  GitHub API.
+
+## [3.2.0] - 2026-12-10
+
+Native-scroll canvas release (language spec 3.2). Fixes the phone
+scroll and icon problems reported on the live canvas sites: the
+canvas no longer fakes scrolling. No new commands or diagnostics;
+every 3.1 program compiles unchanged.
+
+### Changed
+
+- **Native document scroll.** The canvas is fixed to the viewport;
+  the engine publishes the content height as the page scroll height
+  (`body::after` spacer via `--kh`), so wheel, touch with momentum,
+  scrollbar and keyboard scroll are the browser's own. Scroll redraws
+  draw only the visible slice (off-viewport items culled), coalesced
+  with `requestAnimationFrame`. `overflow-anchor:none` prevents
+  scroll jumps when images load.
+- **Overlay canvas for sticky chrome.** Sticky headers and the
+  CALLBAR render on a separate fixed overlay canvas (`#zo`) that
+  redraws only on its own state changes; scrolling costs the browser
+  compositing plus one culled slice redraw. The overlay fills the
+  header/callbar strips with the page background first, so scrolled
+  content no longer bleeds through translucent header bands.
+- **Touch:** `touch-action: pan-y` (native vertical scroll, no
+  `touchmove` hijack). Carousel drags use Pointer Events with an
+  8px direction lock — horizontal captures and drags the slides
+  (neighbours pre-drawn under a clip, 40px release threshold,
+  auto-advance pauses 9s after a manual swipe); vertical releases
+  to scroll. Taps are suppressed when the pointer moved >10px or
+  the page scrolled since pointer-down.
+- **Sharpness:** backing-store DPR capped at 3 and re-read on
+  resize; SVG images supersampled through a 512px blob rewrite
+  (layout keeps natural size) so WebKit phones render icons sharp.
+- **Fixed-height boxes** centre content that fits their `HEIGHT`
+  instead of growing past it (icon chips were rendering 52×66 with
+  dead space; they are 52×52 with the icon centred).
+- Reader view preserves the canvas scroll position across toggles
+  and its button shrinks on small screens.
+- `window.__kelik.stats()` reports draw counts (draws, scrollDraws,
+  mainItems, overlayItems, contentH, hdrH) for scroll verification.
+- Plain canvas page: 17,889 bytes (3.1: 17,070) — new runtime code
+  is feature-gated so the 20KB budget contract still holds.
+
 ## [3.1.0] - 2026-12-10
 
 Mobile parity + renderer quality release (language spec 3.1).

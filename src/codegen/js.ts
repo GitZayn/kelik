@@ -9,6 +9,7 @@
 
 import type { ProgramNode, Prop } from "../ast.js";
 import { walkBody } from "../ast.js";
+import { buildDataRuntime } from "../data/runtime.js";
 
 function hasAction(props: Prop[]): boolean {
   return props.some(
@@ -44,5 +45,12 @@ export function generateJs(ast: ProgramNode): string {
       needsCarousel = true;
     }
   });
-  return (needsRuntime ? RUNTIME_JS : "") + (needsCarousel ? CAROUSEL_JS : "");
+  // Kelik Data (spec 3.3): the data runtime is a fixed string; all
+  // per-page schema arrives via the embedded JSON config.
+  const needsData = (ast.page?.data.length ?? 0) > 0;
+  return (
+    (needsRuntime ? RUNTIME_JS : "") +
+    (needsCarousel ? CAROUSEL_JS : "") +
+    (needsData ? buildDataRuntime() : "")
+  );
 }

@@ -1,5 +1,5 @@
 {
-  "specVersion": "3.1",
+  "specVersion": "3.3",
   "language": "Kelik",
   "commands": [
     {
@@ -10,7 +10,9 @@
         "HEAD",
         "STYLE",
         "BODY",
-        "SCRIPT"
+        "SCRIPT",
+        "ACCOUNT",
+        "DATA"
       ],
       "example": "PAGE \"Home\"\nBODY\n    H1 \"Hello\"\nEND BODY\nEND PAGE",
       "description": "Root block. Exactly one per file. Takes an optional quoted page name; closed by END PAGE."
@@ -265,7 +267,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "BODY\n    H1 \"Hello\"\nEND BODY",
       "description": "Page content. Required (KL3012 when missing); closed by END BODY."
@@ -365,7 +369,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "HEADER\n    H1 \"Site name\"\nEND",
       "description": "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."
@@ -402,7 +408,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND",
       "description": "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."
@@ -439,7 +447,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND",
       "description": "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."
@@ -476,7 +486,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "SECTION\n    H2 \"Services\"\nEND",
       "description": "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."
@@ -513,7 +525,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "FOOTER\n    P \"Copyright 2026\"\nEND",
       "description": "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."
@@ -550,7 +564,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "DIV\n    P \"Grouped content\"\nEND",
       "description": "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."
@@ -619,7 +635,9 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND",
       "description": "List container; ITEM children render as list items."
@@ -950,10 +968,123 @@
         "INPUT",
         "VIDEO",
         "FORM",
-        "SLIDE"
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM"
       ],
       "example": "FORM \"Contact Form\"\n    INPUT\n        TYPE \"TEXT\"\n        NAME \"Full Name\"\n    END\nEND",
       "description": "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it."
+    },
+    {
+      "name": "ACCOUNT",
+      "kind": "block",
+      "props": [
+        {
+          "name": "LOGIN",
+          "type": "string",
+          "required": true,
+          "values": [
+            "github"
+          ],
+          "description": "Login provider for Kelik Data pages. Only \"github\" exists (spec 3.3): the visitor signs in with a GitHub token entered at runtime — tokens are never written in source (KL3030) and never embedded in output."
+        }
+      ],
+      "example": "ACCOUNT\n    LOGIN \"github\"\nEND",
+      "description": "Kelik Data login (spec 3.3). A page-level block (direct child of PAGE) declaring that data panels on this page sign in with GitHub. The generated sign-in bar asks for a GitHub token and a password at runtime; the token is stored only in the browser, encrypted with a key derived from the password. LOGIN is required and must be \"github\" (KL3035). Writes (DATATABLE EDITABLE TRUE, DATAFORM SUBMIT \"direct\") require an ACCOUNT block (KL3034)."
+    },
+    {
+      "name": "DATA",
+      "kind": "block",
+      "props": [
+        {
+          "name": "GITHUB",
+          "type": "string",
+          "required": true,
+          "description": "GitHub repository holding the table, as \"owner/repo\" (KL3032 otherwise). May be written on the DATA line (DATA \"orders\" GITHUB \"owner/repo\") or as a GITHUB prop line inside the block."
+        },
+        {
+          "name": "REPO",
+          "type": "string",
+          "required": false,
+          "values": [
+            "private",
+            "public"
+          ],
+          "description": "Repository visibility: \"private\" (default) or \"public\". A table with PRIVATE fields in a public repository fails compilation (KL3033) — private client data never goes to a public repo, not even encrypted. A kelik.json \"data\" entry written by kelik db create records the real visibility and overrides this declaration."
+        },
+        {
+          "name": "SUBMIT",
+          "type": "string",
+          "required": false,
+          "values": [
+            "direct",
+            "pr"
+          ],
+          "description": "Default write mode for forms bound to this table: \"direct\" (signed-in writes commit straight to the data file) or \"pr\" (submissions open a branch + Pull Request for the owner to merge; signed-out visitors get a prefilled GitHub issue link instead, since anonymous API writes are impossible). Default \"direct\"."
+        }
+      ],
+      "children": [
+        "FIELD"
+      ],
+      "example": "DATA \"orders\" GITHUB \"owner/repo\"\n    FIELD \"name\" TEXT PRIVATE\n    FIELD \"phone\" TEL PRIVATE\n    FIELD \"sofa\" TEXT\nEND",
+      "description": "A GitHub-backed data table (spec 3.3, Kelik Data). Page-level block (direct child of PAGE). The table lives in the named repository as data/<table>.json with its schema in schema.json; reads and writes go through the GitHub Contents API with SHA-checked commits and bounded conflict retry. FIELD lines declare columns; PRIVATE fields are encrypted in the browser with AES-GCM (key derived from the user's password via PBKDF2) before anything is sent — the repository only ever holds ciphertext for them, and there is no opt-out. Create the repository with kelik db create; evolve it with kelik db migrate."
+    },
+    {
+      "name": "FIELD",
+      "kind": "leaf",
+      "props": [],
+      "example": "FIELD \"phone\" TEL PRIVATE",
+      "description": "One column of a DATA table (spec 3.3). Form: FIELD \"name\" TYPE [PRIVATE] [REQUIRED]. TYPE is one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE (KL3031 otherwise). PRIVATE marks client data: values are AES-GCM-encrypted client-side before storage and the compiler refuses PRIVATE fields in public repositories (KL3033). Names are lowercase slugs (KL3037 for invalid or reserved names: id, created, updated). FIELD only belongs inside DATA."
+    },
+    {
+      "name": "DATATABLE",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "TITLE",
+          "type": "string",
+          "required": false,
+          "description": "Heading shown above the table. Default: the table name, capitalised."
+        },
+        {
+          "name": "EDITABLE",
+          "type": "boolean",
+          "required": false,
+          "description": "TRUE shows Add / Edit / Delete controls to signed-in users (requires ACCOUNT, KL3034). Default FALSE: read-only view (private repositories still need sign-in to read)."
+        }
+      ],
+      "example": "DATATABLE \"orders\"\n    TITLE \"Orders\"\n    EDITABLE TRUE\nEND",
+      "description": "A live table bound to a DATA table (spec 3.3): DATATABLE \"orders\" renders the records from the GitHub repository, decrypting PRIVATE fields after sign-in. Offline, it shows the last synced copy with an honest \"offline\" banner. The table name must match a DATA block (KL3034). Dynamic rows are never part of the static mirror or proof text — the mirror carries the heading, field labels and sign-in note only."
+    },
+    {
+      "name": "DATAFORM",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "TITLE",
+          "type": "string",
+          "required": false,
+          "description": "Form heading. Default: \"Add to <table>\"."
+        },
+        {
+          "name": "SUBMIT",
+          "type": "string",
+          "required": false,
+          "values": [
+            "direct",
+            "pr"
+          ],
+          "description": "Write mode for this form: \"direct\" commits the record (requires ACCOUNT, KL3034); \"pr\" opens a Pull Request for the owner to merge (signed-out visitors get a prefilled GitHub issue link). Default: the table's SUBMIT."
+        },
+        {
+          "name": "BUTTON",
+          "type": "string",
+          "required": false,
+          "description": "Submit button label. Default \"Send\"."
+        }
+      ],
+      "example": "DATAFORM \"orders\"\n    TITLE \"Ask about a sofa\"\n    SUBMIT \"pr\"\n    BUTTON \"Send enquiry\"\nEND",
+      "description": "An add-record form generated from a DATA table's FIELD definitions (spec 3.3). PRIVATE fields are encrypted in the browser before submission in every mode. The table name must match a DATA block (KL3034)."
     }
   ],
   "styleProps": [
@@ -1174,6 +1305,25 @@
     "TEL",
     "DATE"
   ],
+  "fieldTypes": [
+    "TEXT",
+    "EMAIL",
+    "PASSWORD",
+    "NUMBER",
+    "TEL",
+    "DATE"
+  ],
+  "submitModes": [
+    "direct",
+    "pr"
+  ],
+  "repoVisibilities": [
+    "private",
+    "public"
+  ],
+  "loginModes": [
+    "github"
+  ],
   "buttonVariants": [
     "primary",
     "dark",
@@ -1353,6 +1503,38 @@
     {
       "code": "KL3029",
       "meaning": "Misplaced CALLBAR content (spec 3.1): CALLBAR holds LINK/BUTTON actions only (2-4 of them) and belongs as a direct child of BODY (warning; other children still render in a fallback form)."
+    },
+    {
+      "code": "KL3030",
+      "meaning": "Secret in source (spec 3.3): a GitHub-token-shaped string (ghp_/github_pat_/…) or a TOKEN property appears in the source. Tokens are entered at runtime and never written in source or embedded in output (error; remove the secret and rotate it if it was real)."
+    },
+    {
+      "code": "KL3031",
+      "meaning": "Invalid DATA schema (spec 3.3): table name is not a lowercase slug, a table has no FIELD lines, a FIELD type is not one of TEXT/EMAIL/PASSWORD/NUMBER/TEL/DATE, a field name repeats, two DATA blocks share a table name, or FIELD appears outside DATA (error)."
+    },
+    {
+      "code": "KL3032",
+      "meaning": "Invalid DATA repository reference (spec 3.3): GITHUB is missing or is not \"owner/repo\", or REPO is not \"private\"/\"public\" (error)."
+    },
+    {
+      "code": "KL3033",
+      "meaning": "PRIVATE fields in a public repository (spec 3.3): a DATA table with PRIVATE fields targets a public GitHub repository. Private client data never goes to a public repo, not even encrypted — make the repository private (error)."
+    },
+    {
+      "code": "KL3034",
+      "meaning": "Data binding problem (spec 3.3): DATATABLE/DATAFORM names a table with no DATA block, a write view (EDITABLE TRUE or SUBMIT \"direct\") has no ACCOUNT block, or a DATA table is never displayed (error for bindings/writes, warning for an unused table)."
+    },
+    {
+      "code": "KL3035",
+      "meaning": "Invalid ACCOUNT block (spec 3.3): LOGIN is missing or is not \"github\", a second ACCOUNT block appears, or ACCOUNT declares login on a page with no DATA table (error; warning when unused)."
+    },
+    {
+      "code": "KL3036",
+      "meaning": "Invalid SUBMIT mode (spec 3.3): expected \"direct\" or \"pr\" (error, with a fix)."
+    },
+    {
+      "code": "KL3037",
+      "meaning": "Invalid FIELD name (spec 3.3): field names are lowercase slugs (a-z, 0-9, _) and must not be the reserved record keys id, created or updated (error)."
     },
     {
       "code": "KL4001",

@@ -634,6 +634,27 @@ export interface ProofRecord {
     headings: [number[], boolean];
     contrast: ContrastPair[];
   };
+  /**
+   * Kelik Data claims (spec 3.3), present only when the page
+   * declares DATA tables: per table, the repository, the SHA-256
+   * of its canonical schema, the PRIVATE-field count and the
+   * submit mode. `kelik verify` recomputes the schema hash from
+   * the embedded config and checks the encryption markers.
+   * Dynamic records are never part of the proof.
+   */
+  data?: ProofDataClaim;
+}
+
+export interface ProofDataClaim {
+  tables: {
+    name: string;
+    repo: string;
+    /** SHA-256 of the canonical table schema. */
+    schema: string;
+    /** Number of PRIVATE (encrypted) fields. */
+    priv: number;
+    submit: "direct" | "pr";
+  }[];
 }
 
 /** Escape a JSON payload for an HTML comment (no `-->` breakouts). */
@@ -743,6 +764,8 @@ export interface ProofBuild {
   resourceUrls: string[];
   /** Named byte contributors, excluding the proof block itself. */
   parts: Record<string, number>;
+  /** Kelik Data claims (spec 3.3), when the page declares DATA tables. */
+  data?: ProofDataClaim;
 }
 
 export interface AssembledDocument {
@@ -808,6 +831,7 @@ export function assembleWithProof(options: {
         headings: [levels, headingsOk(levels)],
         contrast: built.contrast,
       },
+      ...(built.data ? { data: built.data } : {}),
     };
     proof.build = buildHashOf(built.doc, proof);
 

@@ -9,6 +9,7 @@
 
 import type { BodyNode, ProgramNode, Prop } from "../ast.js";
 import { walkBody } from "../ast.js";
+import { DATA_CSS } from "../data/runtime.js";
 
 /** Kelik STYLE property name -> CSS property name. */
 const STYLE_PROPS: Record<string, string> = {
@@ -602,5 +603,8 @@ export function generateCss(ast: ProgramNode): string {
     css += "}";
   }
   for (const raw of rawRules) css += raw;
+  // Kelik Data panels (spec 3.3): appended only when the page
+  // declares DATA tables, so non-data pages stay byte-identical.
+  if ((page?.data.length ?? 0) > 0) css += DATA_CSS;
   return css;
 }

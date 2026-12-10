@@ -1062,15 +1062,36 @@ for the properties above.
 
 **Viewport, scrolling, and resolution.**
 
-- The canvas fills the viewport. The engine computes the full content
-  height; if it exceeds the viewport, the page scrolls virtually: wheel,
-  touch-drag, and keyboard scrolling (arrows, PageUp/PageDown, Space when
-  no field is focused) adjust a scroll offset, and only the visible region
-  is drawn. A scrollbar is drawn at the right edge when content overflows.
+- The canvas is fixed to the viewport and the **document scrolls
+  natively** (3.2): the engine publishes the computed content height as
+  the page's scroll height (a `body::after` spacer sized by a CSS
+  variable), so wheel, touch-drag with momentum, scrollbar, and
+  keyboard scrolling (arrows, PageUp/PageDown, Space when no field is
+  focused) are the browser's own. On scroll the engine redraws only
+  the visible slice of the scene (items outside the viewport plus a
+  margin are culled), coalesced through `requestAnimationFrame`.
+- **Sticky chrome** (3.2): a sticky header and the `CALLBAR` are drawn
+  on a separate fixed overlay canvas (`#zo`, pointer-transparent), so
+  scrolling never repaints them. The overlay first fills the header
+  and callbar strips with the page background, so content cannot
+  bleed through a translucent header band. The overlay redraws only
+  when its own state changes (menu open/close, focus).
+- **Touch** (3.2): the canvas uses `touch-action: pan-y`, so vertical
+  drags scroll natively. Carousel drags use Pointer Events with a
+  direction lock: after 8px, a predominantly horizontal move captures
+  the pointer and drags the slides (neighbour slides are pre-drawn
+  under a clip); a predominantly vertical move is released to native
+  scroll. A tap is suppressed when the pointer moved more than 10px
+  or the page scrolled since pointer-down, so scrolling never fires
+  accidental activations.
 - **Device pixel ratio:** the canvas backing store is sized
-  `cssSize × devicePixelRatio` and the context is scaled by the ratio, so
-  drawing is sharp on high-DPI displays. Layout is recomputed on resize
-  (debounced) and on DPR change.
+  `cssSize × devicePixelRatio` (ratio capped at 3) and the context is
+  scaled by the ratio, so drawing is sharp on high-DPI displays.
+  Layout is recomputed on resize (debounced) and on DPR change.
+  SVG images are supersampled: the engine rewrites the SVG's width
+  to 512px through a blob URL (layout keeps the natural size), so
+  engines that rasterize SVG at its intrinsic size (WebKit) stay
+  sharp at phone DPRs.
 - Images are loaded lazily: loading starts when an image's box approaches
   the visible region, not at page load (§7.4).
 
@@ -1181,8 +1202,11 @@ nothing else:
    shell `<style>` element; one `<noscript>` element containing a
    `<style>` that un-hides the mirror and hides the Reader view button.
 3. The shell `<style>` may contain only: a margin/padding reset for
-   `html,body` (including `overflow:hidden`, since the canvas scrolls
-   virtually); `canvas{display:block}`; the visually-hidden utility
+   `html,body` (with `overflow-anchor:none`, since the document
+   scrolls natively in 3.2); fixed positioning for the canvases with
+   `touch-action:pan-y` on the main canvas and
+   `pointer-events:none` on the overlay; the `body::after` scroll
+   spacer rule (`height:var(--kh,0)`); the visually-hidden utility
    class used by the mirror; and the Reader-view chrome (the toggle
    button's own rule and rules scoped under `body.kelik-reader` that
    style the mirror while Reader view is active). It must not contain
@@ -1191,7 +1215,9 @@ nothing else:
 4. In `<body>`: one Reader view toggle
    `<button id="kelik-reader" type="button" aria-pressed="false">`;
    one `<canvas id="z" tabindex="0" role="application"
-   aria-label="…" aria-describedby="kelik-text">` element; one
+   aria-label="…" aria-describedby="kelik-text">` element; when the
+   page has a sticky header or a `CALLBAR`, one
+   `<canvas id="zo" aria-hidden="true">` overlay element (3.2); one
    `<div class="kelik-mirror" id="kelik-text">` containing the
    semantic mirror (§7.1.2); and one `<script>` element with the
    scene description, theme, generated engine, and Reader-view
@@ -1590,6 +1616,16 @@ reused or renumbered within a major version (§12).
 | KL3025 | warning  | semantic | Misplaced layout structure (v3.0): `COLUMNS` with fewer than 2 or more than 4 children or a non-`DIV`/`SECTION` child, `CAROUSEL` with no `SLIDE` or a non-`SLIDE` child, `SLIDE` outside `CAROUSEL`, or `STICKY` on a non-`HEADER` element (§4.1 item 10). Rendering falls back gracefully. |
 | KL3026 | error    | semantic | Invalid layout size (v3.0): malformed `IMAGE`/`SLIDE` sizes, `RADIUS`, `LETTERSPACING`, `MARGINTOP`/`MARGINBOTTOM`, or page-level `WIDTH` outside 480–1600px (§6.2, §6.4). Carries a fix. |
 | KL3027 | warning  | semantic | Hero background without a description (v3.0): `BACKGROUNDIMAGE` with no `BGALT` on the element or its rule (§6.4). |
+| KL3028 | error    | semantic | Invalid `ACCENT` segment (v3.1): empty, not an exact substring of the heading `TEXT` in order, or an invalid colour (§13.4). Carries a fix. |
+| KL3029 | warning  | semantic | Misplaced `CALLBAR` (v3.1): not a direct `BODY` child, or a child that is not a `LINK`/`BUTTON` action (§13.4). |
+| KL3030 | error    | semantic | Secret in source (v3.3): a GitHub-token-shaped string or a `TOKEN` property anywhere in the source. Tokens are entered at runtime, never compiled in (§13.5). Carries a fix. |
+| KL3031 | error    | semantic | Invalid DATA schema (v3.3): bad table name, no `FIELD`s, bad `FIELD` type, duplicate table/field, `FIELD` outside `DATA`, or invalid `EDITABLE` (§13.5). Carries fixes. |
+| KL3032 | error    | semantic | Invalid repository reference (v3.3): `GITHUB` missing or not `"owner/repo"`, or `REPO` not `"private"`/`"public"` (§13.5). Carries fixes. |
+| KL3033 | error    | semantic | PRIVATE fields in a public repository (v3.3): the build refuses to target a public repo with `PRIVATE` fields; `kelik.json` visibility wins over the source `REPO` prop (§13.5). Carries a fix when the source declares `REPO "public"`. |
+| KL3034 | error / warning | semantic | Data binding problem (v3.3): `DATATABLE`/`DATAFORM` names an undeclared table, or a write view has no `ACCOUNT` block — error; a `DATA` table never displayed — warning (§13.5). Carries fixes. |
+| KL3035 | error / warning | semantic | Invalid `ACCOUNT` (v3.3): `LOGIN` missing or not `"github"`, or a duplicate `ACCOUNT` — error; `ACCOUNT` with no `DATA` table — warning (§13.5). Carries fixes. |
+| KL3036 | error    | semantic | Invalid `SUBMIT` mode (v3.3): not `"direct"` or `"pr"` (§13.5). Carries a fix. |
+| KL3037 | error    | semantic | Invalid or reserved `FIELD` name (v3.3): names become JSON keys (lowercase letters, digits, underscores); `id`, `created`, `updated` are reserved (§13.5). Carries a fix. |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
@@ -1814,6 +1850,7 @@ working directory) for its `plugins` and `budget` defaults.
 | `target`  | string   | no       | `"html"` or `"canvas"`. Overrides the entry page's `HEAD TARGET` in builds (§7.3). Unset: the page's `TARGET`, then `html`. |
 | `budget`  | string/number | no  | Default page-weight budget, e.g. `"20KB"` (§6.7). A page `BUDGET` overrides it. |
 | `plugins` | string[] | no       | Plugin module paths, relative to the project root (§13). |
+| `data`    | object   | no       | Kelik Data connection (§13.5), written by `kelik db create`: `{ "repo": "owner/repo", "tables": { "<table>": { "visibility": "private", "submit": "pr" } } }`. Never contains secrets. Recorded visibility overrides the source `REPO` prop for KL3033. |
 
 Invalid JSON is KL4001; an invalid field value is KL4002. Links
 between pages use ordinary relative URLs (`URL "about.html"`),
@@ -1874,9 +1911,29 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **3.1**). The
-  compiler is versioned with semantic versioning; compiler 3.1.0
-  implements language 3.1.
+- The language is versioned `MAJOR.MINOR` (this document: **3.3**). The
+  compiler is versioned with semantic versioning; compiler 3.3.0
+  implements language 3.3.
+- **Language 3.3 is an additive minor release (Kelik Data).** It adds
+  GitHub-as-Database (§13.5): the `ACCOUNT`, `DATA`, `FIELD`,
+  `DATATABLE` and `DATAFORM` constructs, diagnostics KL3030–KL3037,
+  the `kelik db create|migrate|status` commands, the `data` field of
+  `kelik.json`, and `data` claims in the proof record (verified by
+  `kelik verify` as `data-schema` / `data-encryption`). Pages without
+  `DATA` compile byte-identically apart from proof version fields;
+  no 3.2 program becomes an error.
+- **Language 3.2 is a renderer release (native scroll).** No commands,
+  properties or diagnostic codes are added; canvas output changes:
+  the document scrolls natively (fixed viewport canvas + `body::after`
+  spacer, visible-slice culling, sticky header / `CALLBAR` on an
+  overlay canvas with an opaque backing strip), touch uses
+  `touch-action: pan-y` with a pointer direction lock for carousel
+  drags and tap suppression after scroll, the backing-store ratio is
+  capped at 3, SVG images are supersampled to 512px for WebKit, and
+  fixed-`HEIGHT` boxes centre content that fits instead of growing
+  past their height. `grammar.json` changes only in `specVersion`.
+  No existing program changes meaning; a 3.1 file compiles under 3.2
+  without comment.
 - **Language 3.1 is an additive minor release (mobile parity).** It
   adds the block-form heading with `ACCENT` segments (KL3028), the
   `CALLBAR` container (KL3029), block-form `CODE` with `TITLE` /
@@ -2317,3 +2374,178 @@ blocks; authors write no mobile-specific code.
   20px, cards inside `COLUMNS` 16px; pill/button tap targets are
   at least 48px tall. The Reader-view button is fixed
   bottom-right (88px up when a CALLBAR is present on mobile).
+
+### 13.5 Kelik Data — GitHub-as-Database (v3.3)
+
+Kelik Data gives a page a database with no server and no separate
+database account: records live as JSON in a GitHub repository, read
+and written from the visitor's browser through the GitHub Contents
+API. The compiler generates the sign-in bar, table views and forms;
+encryption of private fields is enforced by the compiler, not left
+to the author.
+
+#### Language
+
+```kelik
+ACCOUNT
+    LOGIN "github"
+END ACCOUNT
+DATA "orders" GITHUB "owner/repo"
+    FIELD "name" TEXT PRIVATE REQUIRED
+    FIELD "phone" TEL PRIVATE
+    FIELD "item" TEXT
+    REPO "private"
+    SUBMIT "pr"
+END DATA
+BODY
+    DATATABLE "orders"
+        TITLE "Orders"
+        EDITABLE TRUE
+    END DATATABLE
+    DATAFORM "orders"
+        TITLE "Place an order"
+        SUBMIT "pr"
+        BUTTON "Send order"
+    END DATAFORM
+END BODY
+```
+
+- `ACCOUNT` is a page-level block (direct child of `PAGE`, at most
+  once). `LOGIN` is required and must be `"github"` (KL3035).
+- `DATA "<table>"` is a page-level block. The repository is given
+  inline (`GITHUB "owner/repo"`) or as a `GITHUB` prop line inside
+  the block. Props: `REPO "private"|"public"` (default `"private"`,
+  the author's declaration of the repository's visibility) and
+  `SUBMIT "direct"|"pr"` (default `"direct"`). Table names become
+  file names (`data/<table>.json`): lowercase letters, digits and
+  hyphens (KL3031).
+- `FIELD "<name>" <TYPE> [PRIVATE] [REQUIRED]` declares a column.
+  `TYPE` is one of the input types (`TEXT EMAIL PASSWORD NUMBER
+  TEL DATE`). Field names become JSON keys: lowercase letters,
+  digits and underscores; `id`, `created`, `updated` are reserved
+  (KL3037). A table needs at least one field (KL3031).
+- `DATATABLE "<table>"` renders the records. Props: `TITLE`,
+  `EDITABLE TRUE` (add/edit/delete controls for signed-in users).
+- `DATAFORM "<table>"` renders an add-record form from the fields.
+  Props: `TITLE`, `SUBMIT`, `BUTTON` (submit label).
+- Write views (`EDITABLE TRUE`, `SUBMIT "direct"`) require an
+  `ACCOUNT` block (KL3034). `SUBMIT "pr"` forms work signed-out.
+- A token-shaped string (`ghp_…`, `github_pat_…`) or a `TOKEN`
+  property anywhere in the source is a hard error (KL3030): tokens
+  exist only at runtime.
+
+#### Storage format
+
+The repository holds `schema.json`
+(`{ "kelikData": 1, "tables": { "<table>": { fields, submit,
+visibility } } }`) and one `data/<table>.json` per table
+(`{ "kelikData": 1, "table": "<table>", "records": [...] }`). A
+record is `{ id, created, updated, fields }`; timestamps are ISO
+strings. A `PRIVATE` field value is stored as
+`{ "k": "aes-gcm", "iv": "<base64>", "ct": "<base64>" }` once
+sealed (see below); other values are plain JSON strings.
+
+#### Encryption (compiler-enforced)
+
+`PRIVATE` fields are encrypted in the browser with AES-GCM-256.
+The key is derived from the password the user types on the sign-in
+bar: PBKDF2, salt `"kelik-data:<owner/repo>"`, 210 000 iterations,
+SHA-256. There is no opt-out: a `PRIVATE` field is always
+encrypted before any direct write. The compiler **fails the
+build** when a table with `PRIVATE` fields targets a public
+repository (KL3033); the visibility recorded in `kelik.json` by
+`kelik db create`/`status` overrides the source `REPO` prop
+because it reflects the repository as it actually exists. The
+runtime re-checks the repository's real visibility after sign-in
+and refuses to use private data with a public repository.
+
+The GitHub token is entered on the sign-in bar and stored only in
+the browser's `localStorage`, encrypted with the same derived
+key; it is sent only to the GitHub API. No token or password is
+ever embedded in compiled output.
+
+#### Writes, conflicts, moderation
+
+Direct writes use the Contents API's SHA optimistic concurrency:
+read, merge, write; on a 409 the file is refetched, records merge
+by `id` (newer `updated` wins) and the write retries, at most
+three times. `SUBMIT "pr"` creates a branch
+(`kelik-submit/<table>-<record-id>`), commits the record there and
+opens a Pull Request; the owner merges to accept. Because a public
+visitor cannot know the owner's password, `PRIVATE` values in a
+PR submission arrive unsealed on the (private) branch; the next
+owner sign-in seals them automatically (re-encrypt + commit).
+Signed-out visitors on a public repository get a prefilled GitHub
+issue link instead; on a private repository they are asked to
+sign in. Reads fall back to a `localStorage` cache with an honest
+"Offline — showing last synced records." banner. All record text
+is rendered with `textContent`, never `innerHTML`.
+
+#### Targets, mirror and proof
+
+Both targets render the same data panels. On the HTML target they
+are ordinary sections; on canvas they are DOM panels positioned
+over layout space the scene reserves (the canvas draws nothing
+there; panels hide in Reader view, where the mirror carries the
+same static text). The static text of a panel — heading, note,
+field labels, submit button or loading line — is part of the
+mirror/proof token stream; dynamic records never are. The schema
+travels in a deterministic embedded JSON config
+(`#kelik-data-config`); the runtime is a fixed string, so output
+stays byte-identical for identical input. The proof record gains
+a `data` claim (per table: repository, SHA-256 of the canonical
+schema, PRIVATE-field count, submit mode); `kelik verify`
+recomputes the schema hash from the embedded config
+(`data-schema`) and checks the AES-GCM/PBKDF2 runtime markers, the
+absence of any embedded token, and that no `PRIVATE` field targets
+a public repository (`data-encryption`). The proof `requests`
+claim still counts static resources only; data traffic goes to
+`api.github.com` at runtime and is disclosed by the `data` claim.
+The runtime exposes `window.KelikData` (`ready`, `unlock`, `lock`,
+`addRecord`, `submitForm`, `getRecords`, `refresh`, `state`).
+
+#### CLI
+
+- `kelik db create [name]` — creates the private repository
+  (`kelik-db-<name>`, or the repository the source declares),
+  writes `schema.json` and empty table files, applies branch
+  protection best-effort (Pull Request required, owner may merge),
+  and records the connection in `kelik.json` (no secrets).
+- `kelik db migrate` — diffs the source schema against the
+  repository's `schema.json`, commits the new schema and creates
+  missing table files. Removed fields stay in the schema marked
+  `removed: true`; stored values are never deleted.
+- `kelik db status` — repository visibility, per-table record
+  counts, unsealed-PRIVATE counts and schema drift; refreshes the
+  recorded visibility in `kelik.json`.
+
+The token comes from `KELIK_GITHUB_TOKEN` or a masked terminal
+prompt; `KELIK_GITHUB_API` overrides the API base (tests).
+
+#### Honest limits
+
+- **Throughput.** Every write is a GitHub commit through the
+  Contents API. This suits small sites (orders, enquiries,
+  bookings — tens of writes a day), not high-volume apps. GitHub
+  API rate limits apply (5 000 requests/hour authenticated).
+- **Conflicts.** Concurrent writes merge by record id; two people
+  editing the *same* record at the same moment resolve to the
+  newer `updated`, silently. There are no transactions.
+- **Shared-key encryption.** Anyone holding both the password and
+  a repository token can read `PRIVATE` fields. This protects
+  data at rest on GitHub and from anyone who finds the repo; it
+  is not per-user access control. Losing the password loses the
+  `PRIVATE` values — GitHub holds only ciphertext.
+- **Public repositories** expose record counts, timestamps and
+  every non-private field to the world; that is why `PRIVATE`
+  fields are refused there. On a private repository, PR-mode
+  submissions need a signed-in visitor (or the owner's token);
+  fully anonymous submissions need a public repository.
+- **Canvas panels** reserve fixed height (tables scroll inside
+  the panel) and are hidden in Reader view, where the mirror
+  shows the panel's static text and a note that records load
+  live. Panel text is not Click-to-Edit editable in 3.3.
+- **Recovery.** The repository is the backup: every write is a
+  commit, so `git log`/`git revert` on GitHub recovers any state.
+  Deleting the repository deletes the database.
+

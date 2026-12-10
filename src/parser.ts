@@ -21,10 +21,14 @@ import { error, spanAt, warning } from "./diagnostics.js";
 import type { Diagnostic, FixSuggestion, SourceSpan } from "./diagnostics.js";
 import { SPEC_VERSION } from "./grammar.js";
 import type {
+  AccountNode,
   BodyNode,
   BodyNode_,
   ContainerNode,
   ContainerTag,
+  DataFieldNode,
+  DataNode,
+  DataViewNode,
   FormNode,
   HeadNode,
   LeafNode,
@@ -362,6 +366,8 @@ class Parser {
       style: null,
       body: null,
       script: null,
+      account: null,
+      data: [],
       span: opener.span,
     };
 
@@ -410,10 +416,22 @@ class Parser {
         } else {
           page.script = script;
         }
+      } else if (word === "ACCOUNT") {
+        const account = this.parseAccount();
+        last = { ...token, span: account.span };
+        if (page.account !== null) {
+          this.report("KL3035", "Duplicate ACCOUNT block: keeping the first ACCOUNT", account.span);
+        } else {
+          page.account = account;
+        }
+      } else if (word === "DATA") {
+        const data = this.parseData();
+        last = { ...token, span: data.span };
+        page.data.push(data);
       } else {
         this.report(
           "KL2001",
-          `Expected HEAD, STYLE, BODY, SCRIPT or END PAGE, found ${describe(token)}`,
+          `Expected HEAD, STYLE, BODY, SCRIPT, ACCOUNT, DATA or END PAGE, found ${describe(token)}`,
           token.span,
         );
         this.skipToNextLine();
@@ -508,6 +526,214 @@ class Parser {
     const { props, last } = this.parsePropBlockBody("HEAD", opener);
     this.blockStack.pop();
     return { kind: "Head", props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse an ACCOUNT block (spec 3.3): prop lines (LOGIN) until END. */
+  private parseAccount(): AccountNode {
+    const opener = this.advance(); // ACCOUNT
+    this.blockStack.push("END ACCOUNT");
+    this.expectEndOfLine("ACCOUNT", opener);
+    const { props, last } = this.parsePropBlockBody("ACCOUNT", opener);
+    this.blockStack.pop();
+    return { kind: "Account", props, span: spanBetween(opener.span, last.span) };
+  }
+
+  /**
+   * Parse one FIELD line (spec 3.3): FIELD "name" TYPE [PRIVATE]
+   * [REQUIRED]. Returns null (after reporting) when unusable.
+   */
+  private parseFieldLine(): DataFieldNode | null {
+    const opener = this.advance(); // FIELD
+    const nameToken = this.peek();
+    if (nameToken.kind !== "String") {
+      this.report("KL2001", `Expected a quoted field name after FIELD, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    const typeToken = this.peek();
+    const typeWord = this.wordOf(typeToken);
+    if (typeWord === null) {
+      this.report("KL2001", `Expected a field type after FIELD "${tokenText(nameToken)}", found ${describe(typeToken)}`, typeToken.span);
+      this.skipToNextLine();
+      return null;
+    }
+    this.advance();
+    let isPrivate = false;
+    let required = false;
+    let last: Token = typeToken;
+    for (;;) {
+      const word = this.wordOf(this.peek());
+      if (word === "PRIVATE") {
+        isPrivate = true;
+        last = this.advance();
+      } else if (word === "REQUIRED") {
+        required = true;
+        last = this.advance();
+      } else {
+        break;
+      }
+    }
+    last = this.expectEndOfLine("FIELD", last);
+    return {
+      name: tokenText(nameToken),
+      type: typeWord,
+      private: isPrivate,
+      required,
+      span: spanBetween(opener.span, last.span),
+      nameSpan: nameToken.span,
+    };
+  }
+
+  /**
+   * Parse a DATA block (spec 3.3):
+   *
+   *   DATA "orders" GITHUB "owner/repo"
+   *       FIELD "name" TEXT PRIVATE
+   *       REPO "private"
+   *       SUBMIT "pr"
+   *   END
+   *
+   * The GITHUB repository may sit on the DATA line or on a GITHUB
+   * prop line inside the block. FIELD lines declare columns; other
+   * lines are ordinary prop lines (REPO, SUBMIT, GITHUB).
+   */
+  private parseData(): DataNode {
+    const opener = this.advance(); // DATA
+    this.blockStack.push("END DATA");
+    let last: Token = opener;
+    let name = "";
+    let repo: string | null = null;
+    let repoSpan: SourceSpan | undefined;
+
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted table name after DATA, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (this.isWord(this.peek(), "GITHUB")) {
+      this.advance();
+      const repoToken = this.peek();
+      if (repoToken.kind === "String") {
+        this.advance();
+        repo = tokenText(repoToken);
+        repoSpan = repoToken.span;
+        last = repoToken;
+      } else {
+        this.report("KL2001", `Expected a quoted "owner/repo" after GITHUB, found ${describe(repoToken)}`, repoToken.span);
+        this.skipToNextLine();
+      }
+    }
+    if (name !== "") last = this.expectEndOfLine("DATA", last);
+
+    const props: Prop[] = [];
+    const fields: DataFieldNode[] = [];
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("DATA");
+        closed = true;
+        break;
+      }
+      const word = this.wordOf(token);
+      if (word === "FIELD") {
+        const field = this.parseFieldLine();
+        if (field !== null) {
+          fields.push(field);
+          last = { ...token, span: field.span };
+        }
+        continue;
+      }
+      if (word === "GITHUB") {
+        const prop = this.parsePropLine();
+        if (prop !== null) {
+          if (typeof prop.value === "string" && repo === null) {
+            repo = prop.value;
+            repoSpan = prop.valueSpan;
+          }
+          props.push(prop);
+          last = { ...token, span: prop.span };
+        }
+        continue;
+      }
+      const prop = this.parsePropLine();
+      if (prop !== null) {
+        props.push(prop);
+        last = { ...token, span: prop.span };
+      }
+    }
+    if (!closed) {
+      this.reportUnclosed("DATA", "Unclosed DATA block: missing END", opener.span);
+    }
+    this.blockStack.pop();
+    return {
+      kind: "Data",
+      name,
+      repo,
+      ...(repoSpan ? { repoSpan } : {}),
+      props,
+      fields,
+      span: spanBetween(opener.span, last.span),
+    };
+  }
+
+  /** The first command word on the next non-empty line, without consuming it. */
+  private peekWordAfterNewlines(): string | null {
+    let offset = 0;
+    while (this.peek(offset).kind === "Newline") offset += 1;
+    return this.wordOf(this.peek(offset));
+  }
+
+  /**
+   * Parse a DATATABLE / DATAFORM view (spec 3.3):
+   *
+   *   DATATABLE "orders"
+   *       TITLE "Orders"
+   *       EDITABLE TRUE
+   *   END
+   *
+   * The prop block is present only when the next line opens with
+   * one of the view's prop names; a bare DATATABLE "orders" line
+   * is a complete view with default props.
+   */
+  private parseDataView(word: "DATATABLE" | "DATAFORM"): DataViewNode {
+    const opener = this.advance();
+    let last: Token = opener;
+    let table = "";
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      table = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL2001", `Expected a quoted table name after ${word}, found ${describe(nameToken)}`, nameToken.span);
+      this.skipToNextLine();
+    }
+    if (table !== "") last = this.expectEndOfLine(word, last);
+    const propNames =
+      word === "DATATABLE" ? new Set(["TITLE", "EDITABLE"]) : new Set(["TITLE", "SUBMIT", "BUTTON"]);
+    const nextWord = this.peekWordAfterNewlines();
+    let props: Prop[] = [];
+    if (nextWord !== null && propNames.has(nextWord)) {
+      this.blockStack.push(`END ${word}`);
+      const body = this.parsePropBlockBody(word, opener);
+      props = body.props;
+      last = body.last;
+      this.blockStack.pop();
+    }
+    return {
+      kind: word === "DATATABLE" ? "DataTable" : "DataForm",
+      table,
+      props,
+      span: spanBetween(opener.span, last.span),
+    };
   }
 
   private parseStyle(): StyleNode {
@@ -633,6 +859,18 @@ class Parser {
     if (CONTAINER_TAGS.has(word)) return this.parseContainer(word as ContainerTag);
     if (word in PROP_BLOCK_KINDS) return this.parsePropBlock(word);
     if (word === "FORM") return this.parseForm();
+    if (word === "DATATABLE" || word === "DATAFORM") return this.parseDataView(word);
+    if (word === "FIELD") {
+      // FIELD lines belong to DATA blocks only (spec 3.3).
+      const opener = this.advance();
+      this.report(
+        "KL3031",
+        'FIELD lines belong inside a DATA block — move this FIELD line into the DATA "table" block it describes',
+        opener.span,
+      );
+      this.skipToNextLine();
+      return null;
+    }
     return null;
   }
 

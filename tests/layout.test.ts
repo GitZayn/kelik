@@ -283,7 +283,7 @@ describe("layout grammar and semantic checks", () => {
     expect(columns?.children.filter(isContainer).map((n) => n.tag)).toEqual(["DIV", "DIV"]);
 
     const printed = print(ast as NonNullable<typeof ast>);
-    expect(printed.startsWith("// kelik: 3.1\n")).toBe(true);
+    expect(printed.startsWith("// kelik: 3.3\n")).toBe(true);
     expect(printed).toContain("COLUMNS");
     expect(printed).toContain("CAROUSEL");
     expect(printed).toContain('BACKGROUNDIMAGE "layout-hero.jpg"');
@@ -584,7 +584,15 @@ describe("layout canvas runtime geometry", () => {
     expect(Math.abs((cards[0]?.w ?? 0) - (cards[1]?.w ?? 0))).toBeLessThan(1);
     expect(Math.abs((cards[1]?.w ?? 0) - (cards[2]?.w ?? 0))).toBeLessThan(1);
 
-    expect(sandbox.items.filter((item) => item.k === "ccard")).toHaveLength(3);
+    // Spec 3.2 pre-draws one neighbour slide each side for drag-follow;
+    // count only the cards inside the carousel clip window.
+    const clipD = sandbox.items.find((item) => item.k === "clip");
+    expect(clipD).toBeDefined();
+    expect(
+      sandbox.items.filter(
+        (item) => item.k === "ccard" && item.x >= (clipD?.x ?? 0) - 1 && item.x < (clipD?.x ?? 0) + (clipD?.w ?? 0),
+      ),
+    ).toHaveLength(3);
     const image = sandbox.items.find((item) => item.k === "img" && item.alt === "The demo learner car");
     expect(image).toMatchObject({ x: 100, w: 1100, h: 300, r: 24, fit: 1, pos: 0 });
   });
@@ -604,7 +612,13 @@ describe("layout canvas runtime geometry", () => {
     expect(cards[0]?.y).toBeLessThan(cards[1]?.y ?? 0);
     expect(cards[1]?.y).toBeLessThan(cards[2]?.y ?? 0);
 
-    expect(sandbox.items.filter((item) => item.k === "ccard")).toHaveLength(1);
+    const clipM = sandbox.items.find((item) => item.k === "clip");
+    expect(clipM).toBeDefined();
+    expect(
+      sandbox.items.filter(
+        (item) => item.k === "ccard" && item.x >= (clipM?.x ?? 0) - 1 && item.x < (clipM?.x ?? 0) + (clipM?.w ?? 0),
+      ),
+    ).toHaveLength(1);
     const image = sandbox.items.find((item) => item.k === "img" && item.alt === "The demo learner car");
     expect(image).toMatchObject({ x: 24, w: 372, h: 300, r: 24, fit: 1, pos: 0 });
   });

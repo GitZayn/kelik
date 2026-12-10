@@ -18,6 +18,7 @@ export const en: Record<string, string> = {
   "explain.structure": "Structure",
   "explain.outline": "Heading outline",
   "explain.forms": "Forms",
+  "explain.data": "Data (GitHub database)",
   "explain.links": "Links",
   "explain.style": "Style",
   "explain.checks": "Accessibility & SEO checks",

@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.1";
+export const SPEC_VERSION = "3.3";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.1.0";
+export const COMPILER_VERSION = "3.3.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -62,6 +62,18 @@ export const INPUT_TYPES: string[] = [
   "TEL",
   "DATE",
 ];
+
+/** Values allowed for a DATA FIELD type (spec 3.3; same set as INPUT TYPE). */
+export const FIELD_TYPES: string[] = [...INPUT_TYPES];
+
+/** Values allowed for DATA / DATAFORM SUBMIT (spec 3.3). */
+export const SUBMIT_MODES: string[] = ["direct", "pr"];
+
+/** Values allowed for DATA REPO visibility (spec 3.3). */
+export const REPO_VISIBILITIES: string[] = ["private", "public"];
+
+/** Values allowed for ACCOUNT LOGIN (spec 3.3). */
+export const LOGIN_MODES: string[] = ["github"];
 
 /** Properties allowed inside HEAD. */
 export const HEAD_PROPS: PropSpec[] = [
@@ -110,6 +122,7 @@ export const BODY_COMMANDS: string[] = [
   "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
   "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
   "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM", "SLIDE",
+  "DATATABLE", "DATAFORM",
 ];
 
 /** Values allowed for BUTTON VARIANT. */
@@ -138,7 +151,7 @@ export const COMMANDS: CommandSpec[] = [
     name: "PAGE",
     kind: "page",
     props: [],
-    children: ["HEAD", "STYLE", "BODY", "SCRIPT"],
+    children: ["HEAD", "STYLE", "BODY", "SCRIPT", "ACCOUNT", "DATA"],
     example: 'PAGE "Home"\nBODY\n    H1 "Hello"\nEND BODY\nEND PAGE',
     description: "Root block. Exactly one per file. Takes an optional quoted page name; closed by END PAGE.",
   },
@@ -322,6 +335,55 @@ export const COMMANDS: CommandSpec[] = [
     example: 'FORM "Contact Form"\n    INPUT\n        TYPE "TEXT"\n        NAME "Full Name"\n    END\nEND',
     description: "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it.",
   },
+  {
+    name: "ACCOUNT",
+    kind: "block",
+    props: [
+      { name: "LOGIN", type: "string", required: true, values: [...LOGIN_MODES], description: "Login provider for Kelik Data pages. Only \"github\" exists (spec 3.3): the visitor signs in with a GitHub token entered at runtime — tokens are never written in source (KL3030) and never embedded in output." },
+    ],
+    example: 'ACCOUNT\n    LOGIN "github"\nEND',
+    description: "Kelik Data login (spec 3.3). A page-level block (direct child of PAGE) declaring that data panels on this page sign in with GitHub. The generated sign-in bar asks for a GitHub token and a password at runtime; the token is stored only in the browser, encrypted with a key derived from the password. LOGIN is required and must be \"github\" (KL3035). Writes (DATATABLE EDITABLE TRUE, DATAFORM SUBMIT \"direct\") require an ACCOUNT block (KL3034).",
+  },
+  {
+    name: "DATA",
+    kind: "block",
+    props: [
+      { name: "GITHUB", type: "string", required: true, description: "GitHub repository holding the table, as \"owner/repo\" (KL3032 otherwise). May be written on the DATA line (DATA \"orders\" GITHUB \"owner/repo\") or as a GITHUB prop line inside the block." },
+      { name: "REPO", type: "string", required: false, values: [...REPO_VISIBILITIES], description: "Repository visibility: \"private\" (default) or \"public\". A table with PRIVATE fields in a public repository fails compilation (KL3033) — private client data never goes to a public repo, not even encrypted. A kelik.json \"data\" entry written by kelik db create records the real visibility and overrides this declaration." },
+      { name: "SUBMIT", type: "string", required: false, values: [...SUBMIT_MODES], description: "Default write mode for forms bound to this table: \"direct\" (signed-in writes commit straight to the data file) or \"pr\" (submissions open a branch + Pull Request for the owner to merge; signed-out visitors get a prefilled GitHub issue link instead, since anonymous API writes are impossible). Default \"direct\"." },
+    ],
+    children: ["FIELD"],
+    example: 'DATA "orders" GITHUB "owner/repo"\n    FIELD "name" TEXT PRIVATE\n    FIELD "phone" TEL PRIVATE\n    FIELD "sofa" TEXT\nEND',
+    description: "A GitHub-backed data table (spec 3.3, Kelik Data). Page-level block (direct child of PAGE). The table lives in the named repository as data/<table>.json with its schema in schema.json; reads and writes go through the GitHub Contents API with SHA-checked commits and bounded conflict retry. FIELD lines declare columns; PRIVATE fields are encrypted in the browser with AES-GCM (key derived from the user's password via PBKDF2) before anything is sent — the repository only ever holds ciphertext for them, and there is no opt-out. Create the repository with kelik db create; evolve it with kelik db migrate.",
+  },
+  {
+    name: "FIELD",
+    kind: "leaf",
+    props: [],
+    example: 'FIELD "phone" TEL PRIVATE',
+    description: "One column of a DATA table (spec 3.3). Form: FIELD \"name\" TYPE [PRIVATE] [REQUIRED]. TYPE is one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE (KL3031 otherwise). PRIVATE marks client data: values are AES-GCM-encrypted client-side before storage and the compiler refuses PRIVATE fields in public repositories (KL3033). Names are lowercase slugs (KL3037 for invalid or reserved names: id, created, updated). FIELD only belongs inside DATA.",
+  },
+  {
+    name: "DATATABLE",
+    kind: "propBlock",
+    props: [
+      { name: "TITLE", type: "string", required: false, description: "Heading shown above the table. Default: the table name, capitalised." },
+      { name: "EDITABLE", type: "boolean", required: false, description: "TRUE shows Add / Edit / Delete controls to signed-in users (requires ACCOUNT, KL3034). Default FALSE: read-only view (private repositories still need sign-in to read)." },
+    ],
+    example: 'DATATABLE "orders"\n    TITLE "Orders"\n    EDITABLE TRUE\nEND',
+    description: "A live table bound to a DATA table (spec 3.3): DATATABLE \"orders\" renders the records from the GitHub repository, decrypting PRIVATE fields after sign-in. Offline, it shows the last synced copy with an honest \"offline\" banner. The table name must match a DATA block (KL3034). Dynamic rows are never part of the static mirror or proof text — the mirror carries the heading, field labels and sign-in note only.",
+  },
+  {
+    name: "DATAFORM",
+    kind: "propBlock",
+    props: [
+      { name: "TITLE", type: "string", required: false, description: "Form heading. Default: \"Add to <table>\"." },
+      { name: "SUBMIT", type: "string", required: false, values: [...SUBMIT_MODES], description: "Write mode for this form: \"direct\" commits the record (requires ACCOUNT, KL3034); \"pr\" opens a Pull Request for the owner to merge (signed-out visitors get a prefilled GitHub issue link). Default: the table's SUBMIT." },
+      { name: "BUTTON", type: "string", required: false, description: "Submit button label. Default \"Send\"." },
+    ],
+    example: 'DATAFORM "orders"\n    TITLE "Ask about a sofa"\n    SUBMIT "pr"\n    BUTTON "Send enquiry"\nEND',
+    description: "An add-record form generated from a DATA table's FIELD definitions (spec 3.3). PRIVATE fields are encrypted in the browser before submission in every mode. The table name must match a DATA block (KL3034).",
+  },
 ];
 
 /** Diagnostic code table (docs/SPEC.md §8), mirrored into grammar.json. */
@@ -364,6 +426,14 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3027", meaning: "BACKGROUNDIMAGE without BGALT (spec 3.0): a hero background image needs an accessible description (warning)." },
   { code: "KL3028", meaning: "Invalid heading ACCENT (spec 3.1): the segment does not occur in the heading TEXT (segments must occur in order and must not overlap), the segment is empty, or the colour is not a valid CSS colour (error, with a fix)." },
   { code: "KL3029", meaning: "Misplaced CALLBAR content (spec 3.1): CALLBAR holds LINK/BUTTON actions only (2-4 of them) and belongs as a direct child of BODY (warning; other children still render in a fallback form)." },
+  { code: "KL3030", meaning: "Secret in source (spec 3.3): a GitHub-token-shaped string (ghp_/github_pat_/…) or a TOKEN property appears in the source. Tokens are entered at runtime and never written in source or embedded in output (error; remove the secret and rotate it if it was real)." },
+  { code: "KL3031", meaning: "Invalid DATA schema (spec 3.3): table name is not a lowercase slug, a table has no FIELD lines, a FIELD type is not one of TEXT/EMAIL/PASSWORD/NUMBER/TEL/DATE, a field name repeats, two DATA blocks share a table name, or FIELD appears outside DATA (error)." },
+  { code: "KL3032", meaning: "Invalid DATA repository reference (spec 3.3): GITHUB is missing or is not \"owner/repo\", or REPO is not \"private\"/\"public\" (error)." },
+  { code: "KL3033", meaning: "PRIVATE fields in a public repository (spec 3.3): a DATA table with PRIVATE fields targets a public GitHub repository. Private client data never goes to a public repo, not even encrypted — make the repository private (error)." },
+  { code: "KL3034", meaning: "Data binding problem (spec 3.3): DATATABLE/DATAFORM names a table with no DATA block, a write view (EDITABLE TRUE or SUBMIT \"direct\") has no ACCOUNT block, or a DATA table is never displayed (error for bindings/writes, warning for an unused table)." },
+  { code: "KL3035", meaning: "Invalid ACCOUNT block (spec 3.3): LOGIN is missing or is not \"github\", a second ACCOUNT block appears, or ACCOUNT declares login on a page with no DATA table (error; warning when unused)." },
+  { code: "KL3036", meaning: "Invalid SUBMIT mode (spec 3.3): expected \"direct\" or \"pr\" (error, with a fix)." },
+  { code: "KL3037", meaning: "Invalid FIELD name (spec 3.3): field names are lowercase slugs (a-z, 0-9, _) and must not be the reserved record keys id, created or updated (error)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
 ];
@@ -424,6 +494,10 @@ export interface GrammarJson {
   headProps: PropSpec[];
   actions: string[];
   inputTypes: string[];
+  fieldTypes: string[];
+  submitModes: string[];
+  repoVisibilities: string[];
+  loginModes: string[];
   buttonVariants: string[];
   shadowPresets: string[];
   textTransforms: string[];
@@ -488,6 +562,10 @@ export function buildGrammarJson(registry?: PluginRegistryLike): GrammarJson {
     headProps: HEAD_PROPS.map((p) => ({ ...p })),
     actions: [...ACTIONS],
     inputTypes: [...INPUT_TYPES],
+    fieldTypes: [...FIELD_TYPES],
+    submitModes: [...SUBMIT_MODES],
+    repoVisibilities: [...REPO_VISIBILITIES],
+    loginModes: [...LOGIN_MODES],
     buttonVariants: [...BUTTON_VARIANTS],
     shadowPresets: [...SHADOW_PRESETS],
     textTransforms: [...TEXT_TRANSFORMS],

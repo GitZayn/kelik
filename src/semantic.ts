@@ -17,11 +17,15 @@ import {
   ACTIONS,
   BUTTON_VARIANTS,
   COMMANDS,
+  FIELD_TYPES,
   HEAD_PROPS as HEAD_PROP_SPECS,
   IMAGE_POSITIONS,
   INPUT_TYPES,
+  LOGIN_MODES,
+  REPO_VISIBILITIES,
   SHADOW_PRESETS,
   STYLE_PROPS as STYLE_PROP_SPECS,
+  SUBMIT_MODES,
   TARGETS,
   TEXT_TRANSFORMS,
   commandByName,
@@ -33,6 +37,8 @@ import { closestMatch } from "./fixes.js";
 import { getProp, walkBody } from "./ast.js";
 import type {
   BodyNode,
+  DataNode,
+  DataViewNode,
   PageNode,
   PluginNode,
   ProgramNode,
@@ -208,6 +214,8 @@ interface WalkContext {
 class Analyzer {
   readonly diagnostics: Diagnostic[] = [];
   private readonly registry?: PluginRegistry;
+  /** Repository visibility recorded by `kelik db create` (kelik.json "data"). */
+  private readonly dataRepos?: Record<string, "public" | "private">;
   private pageHasForm = false;
   private page: PageNode | null = null;
 
@@ -217,8 +225,9 @@ class Analyzer {
     return rule ? getProp(rule.props, name) : undefined;
   }
 
-  constructor(registry?: PluginRegistry) {
+  constructor(registry?: PluginRegistry, options: AnalyzeOptions = {}) {
     this.registry = registry;
+    this.dataRepos = options.dataRepos;
     // Registry validation problems (KL3017: bad plugin shapes,
     // duplicate commands) are compile diagnostics too.
     if (registry) this.diagnostics.push(...registry.diagnostics);
@@ -239,6 +248,7 @@ class Analyzer {
     this.checkHead(page);
     this.checkStyle(page);
     this.checkBody(page);
+    this.checkData(page);
   }
 
   // ------------------------------------------------------------------
@@ -566,6 +576,516 @@ class Analyzer {
     );
   }
 
+  // ------------------------------------------------------------------
+  // Kelik Data (spec 3.3): ACCOUNT / DATA / DATATABLE / DATAFORM
+  // ------------------------------------------------------------------
+
+  /** GitHub token shapes that must never appear in source (KL3030). */
+  private static readonly TOKEN_RE =
+    /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}/;
+
+  /**
+   * KL3030: a token-like string or a TOKEN property anywhere in the
+   * source is a hard error. Tokens are entered at runtime on the
+   * generated sign-in bar and stored only in the visitor's browser,
+   * encrypted; a token in source would be published with the page.
+   */
+  private scanForSecrets(page: PageNode): void {
+    const scanValue = (value: string, span: SourceSpan, valueSpan?: SourceSpan): void => {
+      if (!Analyzer.TOKEN_RE.test(value)) return;
+      this.reportError(
+        "KL3030",
+        "This looks like a GitHub token. Tokens must never appear in Kelik source — they would be published with the page. Enter the token at runtime on the sign-in bar instead, and revoke this token on GitHub now: it must be treated as exposed.",
+        valueSpan ?? span,
+        valueSpan === undefined
+          ? undefined
+          : {
+              description: "Replace the token with a placeholder (then revoke the real token on GitHub)",
+              edits: [
+                {
+                  line: valueSpan.line,
+                  column: valueSpan.column,
+                  endLine: valueSpan.endLine,
+                  endColumn: valueSpan.endColumn,
+                  newText: '"YOUR_TOKEN"',
+                },
+              ],
+            },
+      );
+    };
+    const scanProps = (props: Prop[]): void => {
+      for (const prop of props) {
+        if (prop.name === "TOKEN") {
+          this.reportError(
+            "KL3030",
+            "A TOKEN property would publish a credential with the page. Remove it — GitHub tokens are entered at runtime on the sign-in bar and stored only in the visitor's browser, encrypted with their password.",
+            prop.span,
+            {
+              description: "Remove the TOKEN property",
+              edits: [
+                {
+                  line: prop.span.line,
+                  column: 1,
+                  endLine: prop.span.line + 1,
+                  endColumn: 1,
+                  newText: "",
+                },
+              ],
+            },
+          );
+          continue;
+        }
+        if (typeof prop.value === "string") scanValue(prop.value, prop.span, prop.valueSpan);
+      }
+    };
+    scanProps(page.head?.props ?? []);
+    scanProps(page.style?.props ?? []);
+    for (const rule of page.style?.rules ?? []) scanProps(rule.props);
+    scanProps(page.account?.props ?? []);
+    for (const table of page.data) {
+      scanProps(table.props);
+      if (table.repo !== null) scanValue(table.repo, table.span, table.repoSpan);
+    }
+    if (page.script !== null) {
+      for (const line of page.script.lines) scanValue(line, page.script.span);
+    }
+    if (page.body !== null) {
+      walkBody(page.body.children, (node) => {
+        if (node.kind === "Leaf") scanValue(node.text, node.span, node.textSpan);
+        if (node.kind === "Form" && node.title !== null) scanValue(node.title, node.span);
+        if (node.kind === "Plugin" && node.text !== null) scanValue(node.text, node.span);
+        if ("props" in node && node.props) scanProps(node.props);
+      });
+    }
+  }
+
+  /** Effective SUBMIT mode for a DATAFORM: form prop, else table prop, else "direct". */
+  private effectiveSubmit(view: DataViewNode, table: DataNode | undefined): string {
+    const own = getProp(view.props, "SUBMIT");
+    if (own !== undefined && typeof own.value === "string") return own.value.trim().toLowerCase();
+    const fromTable = table ? getProp(table.props, "SUBMIT") : undefined;
+    if (fromTable !== undefined && typeof fromTable.value === "string")
+      return fromTable.value.trim().toLowerCase();
+    return "direct";
+  }
+
+  private checkSubmitProp(prop: Prop | undefined, context: string): void {
+    if (prop === undefined) return;
+    const value = typeof prop.value === "string" ? prop.value.trim().toLowerCase() : "";
+    if ((SUBMIT_MODES as readonly string[]).includes(value)) return;
+    const closest = closestMatch(value, SUBMIT_MODES);
+    this.reportError(
+      "KL3036",
+      `Invalid SUBMIT "${String(prop.value)}" in ${context}: expected "direct" (commit the record, sign-in required) or "pr" (open a Pull Request for the owner to merge)`,
+      prop.span,
+      closest === null
+        ? undefined
+        : {
+            description: `Change SUBMIT to "${closest}"`,
+            edits: [
+              {
+                line: prop.span.line,
+                column: prop.span.column,
+                endLine: prop.span.endLine,
+                endColumn: prop.span.endColumn,
+                newText: `SUBMIT "${closest}"`,
+              },
+            ],
+          },
+    );
+  }
+
+  private checkData(page: PageNode): void {
+    this.scanForSecrets(page);
+    const tables = page.data;
+    const views: DataViewNode[] = [];
+    if (page.body !== null) {
+      walkBody(page.body.children, (node) => {
+        if (node.kind === "DataTable" || node.kind === "DataForm") views.push(node);
+      });
+    }
+    if (tables.length === 0 && views.length === 0 && page.account === null) return;
+
+    // ACCOUNT (KL3035).
+    if (page.account !== null) {
+      this.checkUnknownProps(page.account.props, new Set(["LOGIN"]), "ACCOUNT");
+      this.checkDuplicateProps(page.account.props, "ACCOUNT");
+      const login = getProp(page.account.props, "LOGIN");
+      if (login === undefined) {
+        this.reportError("KL3035", 'ACCOUNT block has no LOGIN: add LOGIN "github"', page.account.span, {
+          description: 'Add LOGIN "github" to ACCOUNT',
+          edits: [
+            {
+              line: page.account.span.line + 1,
+              column: 1,
+              endLine: page.account.span.line + 1,
+              endColumn: 1,
+              newText: '        LOGIN "github"\n',
+            },
+          ],
+        });
+      } else if (
+        typeof login.value !== "string" ||
+        !(LOGIN_MODES as readonly string[]).includes(login.value.trim().toLowerCase())
+      ) {
+        this.reportError(
+          "KL3035",
+          `Invalid LOGIN "${String(login.value)}" in ACCOUNT: the only supported sign-in is "github"`,
+          login.span,
+          {
+            description: 'Change LOGIN to "github"',
+            edits: [
+              {
+                line: login.span.line,
+                column: login.span.column,
+                endLine: login.span.endLine,
+                endColumn: login.span.endColumn,
+                newText: 'LOGIN "github"',
+              },
+            ],
+          },
+        );
+      }
+      if (tables.length === 0 && views.length === 0) {
+        this.reportWarning(
+          "KL3035",
+          "ACCOUNT declares GitHub sign-in but the page has no DATA table: the sign-in bar will never appear",
+          page.account.span,
+        );
+      }
+    }
+
+    // DATA tables (KL3031 schema, KL3032 repo, KL3033 privacy, KL3037 names).
+    const byName = new Map<string, DataNode>();
+    for (const table of tables) {
+      if (!/^[a-z][a-z0-9-]*$/.test(table.name)) {
+        const fixed = slugify(table.name) || "table";
+        this.reportError(
+          "KL3031",
+          `Invalid DATA table name "${table.name}": table names become file names (data/<table>.json), so use lowercase letters, digits and hyphens, starting with a letter`,
+          table.span,
+          {
+            description: `Rename the table to "${fixed}" (update DATATABLE/DATAFORM references too)`,
+            edits: [
+              {
+                line: table.span.line,
+                column: table.span.column + 6,
+                endLine: table.span.line,
+                endColumn: table.span.column + 6 + table.name.length,
+                newText: fixed,
+              },
+            ],
+          },
+        );
+      }
+      if (byName.has(table.name)) {
+        this.reportError(
+          "KL3031",
+          `Duplicate DATA table "${table.name}": each table name may be declared once`,
+          table.span,
+        );
+      } else {
+        byName.set(table.name, table);
+      }
+      if (table.fields.length === 0) {
+        this.reportError(
+          "KL3031",
+          `DATA "${table.name}" declares no FIELDs: a table needs at least one FIELD line`,
+          table.span,
+          {
+            description: 'Add FIELD "name" TEXT to the table',
+            edits: [
+              {
+                line: table.span.line + 1,
+                column: 1,
+                endLine: table.span.line + 1,
+                endColumn: 1,
+                newText: '        FIELD "name" TEXT\n',
+              },
+            ],
+          },
+        );
+      }
+      if (table.repo === null) {
+        this.reportError(
+          "KL3032",
+          `DATA "${table.name}" has no GitHub repository: write DATA "${table.name}" GITHUB "owner/repo" (create one with: kelik db create "${table.name}")`,
+          table.span,
+          {
+            description: 'Add GITHUB "owner/repo" to the DATA line',
+            edits: [
+              {
+                line: table.span.line,
+                column: table.span.column + 6 + table.name.length + 1,
+                endLine: table.span.line,
+                endColumn: table.span.column + 6 + table.name.length + 1,
+                newText: ' GITHUB "owner/repo"',
+              },
+            ],
+          },
+        );
+      } else if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(table.repo)) {
+        this.reportError(
+          "KL3032",
+          `Invalid GitHub repository "${table.repo}" in DATA "${table.name}": expected "owner/repo"`,
+          table.repoSpan ?? table.span,
+          table.repoSpan === undefined
+            ? undefined
+            : {
+                description: 'Change the repository to "owner/repo"',
+                edits: [
+                  {
+                    line: table.repoSpan.line,
+                    column: table.repoSpan.column,
+                    endLine: table.repoSpan.endLine,
+                    endColumn: table.repoSpan.endColumn,
+                    newText: '"owner/repo"',
+                  },
+                ],
+              },
+        );
+      }
+      this.checkUnknownProps(table.props, new Set(["GITHUB", "REPO", "SUBMIT"]), `DATA "${table.name}"`);
+      this.checkDuplicateProps(table.props, `DATA "${table.name}"`);
+      this.checkSubmitProp(getProp(table.props, "SUBMIT"), `DATA "${table.name}"`);
+
+      let visibility = "private";
+      const repoProp = getProp(table.props, "REPO");
+      if (repoProp !== undefined) {
+        const value = typeof repoProp.value === "string" ? repoProp.value.trim().toLowerCase() : "";
+        if ((REPO_VISIBILITIES as readonly string[]).includes(value)) {
+          visibility = value;
+        } else {
+          const closest = closestMatch(value, REPO_VISIBILITIES);
+          this.reportError(
+            "KL3032",
+            `Invalid REPO "${String(repoProp.value)}" in DATA "${table.name}": expected "private" or "public"`,
+            repoProp.span,
+            closest === null
+              ? undefined
+              : {
+                  description: `Change REPO to "${closest}"`,
+                  edits: [
+                    {
+                      line: repoProp.span.line,
+                      column: repoProp.span.column,
+                      endLine: repoProp.span.endLine,
+                      endColumn: repoProp.span.endColumn,
+                      newText: `REPO "${closest}"`,
+                    },
+                  ],
+                },
+          );
+        }
+      }
+      // kelik.json (written by `kelik db create`) records the
+      // repository as it actually exists and wins over the source.
+      const recorded = table.repo !== null ? this.dataRepos?.[table.repo] : undefined;
+      const effectiveVisibility = recorded ?? visibility;
+
+      const seenFields = new Set<string>();
+      for (const field of table.fields) {
+        if (!/^[a-z][a-z0-9_]*$/.test(field.name)) {
+          const fixed = slugify(field.name).replace(/-/g, "_") || "field";
+          this.reportError(
+            "KL3037",
+            `Invalid FIELD name "${field.name}" in DATA "${table.name}": field names become JSON keys, so use lowercase letters, digits and underscores, starting with a letter`,
+            field.nameSpan ?? field.span,
+            field.nameSpan === undefined
+              ? undefined
+              : {
+                  description: `Rename the field to "${fixed}"`,
+                  edits: [
+                    {
+                      line: field.nameSpan.line,
+                      column: field.nameSpan.column,
+                      endLine: field.nameSpan.endLine,
+                      endColumn: field.nameSpan.endColumn,
+                      newText: `"${fixed}"`,
+                    },
+                  ],
+                },
+          );
+        } else if (field.name === "id" || field.name === "created" || field.name === "updated") {
+          this.reportError(
+            "KL3037",
+            `FIELD name "${field.name}" in DATA "${table.name}" is reserved: every record already carries id, created and updated`,
+            field.nameSpan ?? field.span,
+            field.nameSpan === undefined
+              ? undefined
+              : {
+                  description: `Rename the field to "${field.name}_value"`,
+                  edits: [
+                    {
+                      line: field.nameSpan.line,
+                      column: field.nameSpan.column,
+                      endLine: field.nameSpan.endLine,
+                      endColumn: field.nameSpan.endColumn,
+                      newText: `"${field.name}_value"`,
+                    },
+                  ],
+                },
+          );
+        }
+        if (seenFields.has(field.name)) {
+          this.reportError(
+            "KL3031",
+            `Duplicate FIELD "${field.name}" in DATA "${table.name}"`,
+            field.span,
+          );
+        }
+        seenFields.add(field.name);
+        if (!FIELD_TYPES.includes(field.type.toUpperCase())) {
+          const closest = closestMatch(field.type.toUpperCase(), FIELD_TYPES);
+          this.reportError(
+            "KL3031",
+            `Invalid FIELD type "${field.type}" for "${field.name}" in DATA "${table.name}": allowed types are ${FIELD_TYPES.join(", ")}`,
+            field.span,
+            closest === null
+              ? undefined
+              : {
+                  description: `Change the type of "${field.name}" to ${closest}`,
+                  edits: [
+                    {
+                      line: field.span.line,
+                      column: field.span.column,
+                      endLine: field.span.endLine,
+                      endColumn: field.span.endColumn,
+                      newText: `FIELD "${field.name}" ${closest}${field.private ? " PRIVATE" : ""}${field.required ? " REQUIRED" : ""}`,
+                    },
+                  ],
+                },
+          );
+        }
+      }
+
+      const privateFields = table.fields.filter((f) => f.private);
+      if (effectiveVisibility === "public" && privateFields.length > 0) {
+        const fromProject = recorded !== undefined;
+        this.reportError(
+          "KL3033",
+          `DATA "${table.name}" declares PRIVATE field(s) ${privateFields.map((f) => `"${f.name}"`).join(", ")} but its repository ${table.repo ?? ""} is public${fromProject ? " (recorded in kelik.json)" : ""}. PRIVATE values are encrypted before storage, but a public repository exposes record counts, timestamps and every non-private field to the world — Kelik refuses to build this. Make the repository private${fromProject ? " on GitHub, then run kelik db status to refresh kelik.json" : ""}, or remove PRIVATE.`,
+          repoProp?.span ?? table.span,
+          !fromProject && repoProp !== undefined
+            ? {
+                description: 'Change REPO to "private" (and make the GitHub repository private)',
+                edits: [
+                  {
+                    line: repoProp.span.line,
+                    column: repoProp.span.column,
+                    endLine: repoProp.span.endLine,
+                    endColumn: repoProp.span.endColumn,
+                    newText: 'REPO "private"',
+                  },
+                ],
+              }
+            : undefined,
+        );
+      }
+    }
+
+    // Views (KL3034 bindings/writes, KL3036 submit).
+    const usedTables = new Set<string>();
+    for (const view of views) {
+      const label = view.kind === "DataTable" ? "DATATABLE" : "DATAFORM";
+      this.checkUnknownProps(
+        view.props,
+        view.kind === "DataTable" ? new Set(["TITLE", "EDITABLE"]) : new Set(["TITLE", "SUBMIT", "BUTTON"]),
+        label,
+      );
+      this.checkDuplicateProps(view.props, label);
+      if (view.kind === "DataForm") this.checkSubmitProp(getProp(view.props, "SUBMIT"), "DATAFORM");
+      if (view.kind === "DataTable") {
+        const editable = getProp(view.props, "EDITABLE");
+        if (
+          editable !== undefined &&
+          editable.value !== true &&
+          editable.value !== false &&
+          !(typeof editable.value === "string" && ["TRUE", "FALSE"].includes(editable.value.trim().toUpperCase()))
+        ) {
+          this.reportError(
+            "KL3031",
+            `Invalid EDITABLE "${String(editable.value)}" in DATATABLE "${view.table}": expected TRUE or FALSE`,
+            editable.span,
+            {
+              description: 'Change EDITABLE to TRUE',
+              edits: [
+                {
+                  line: editable.span.line,
+                  column: editable.span.column,
+                  endLine: editable.span.endLine,
+                  endColumn: editable.span.endColumn,
+                  newText: "EDITABLE TRUE",
+                },
+              ],
+            },
+          );
+        }
+      }
+      const table = byName.get(view.table);
+      if (table === undefined) {
+        const closest = closestMatch(view.table, [...byName.keys()]);
+        this.reportError(
+          "KL3034",
+          `${label} "${view.table}" names a table with no DATA block: declare DATA "${view.table}" GITHUB "owner/repo" first`,
+          view.span,
+          closest === null
+            ? undefined
+            : {
+                description: `Bind the view to DATA "${closest}"`,
+                edits: [
+                  {
+                    line: view.span.line,
+                    column: view.span.column + label.length + 2,
+                    endLine: view.span.line,
+                    endColumn: view.span.column + label.length + 2 + view.table.length,
+                    newText: closest,
+                  },
+                ],
+              },
+        );
+        continue;
+      }
+      usedTables.add(view.table);
+      const editableProp = getProp(view.props, "EDITABLE");
+      const editable =
+        view.kind === "DataTable" &&
+        (editableProp?.value === true ||
+          (typeof editableProp?.value === "string" && editableProp.value.trim().toUpperCase() === "TRUE"));
+      const writes = view.kind === "DataTable" ? editable : this.effectiveSubmit(view, table) === "direct";
+      if (writes && page.account === null) {
+        this.reportError(
+          "KL3034",
+          `${label} "${view.table}" writes records (${view.kind === "DataTable" ? "EDITABLE TRUE" : 'SUBMIT "direct"'}) but the page has no ACCOUNT block: writes need GitHub sign-in. Add ACCOUNT with LOGIN "github", or use SUBMIT "pr" for public submissions.`,
+          view.span,
+          page.body === null
+            ? undefined
+            : {
+                description: 'Add an ACCOUNT block with LOGIN "github"',
+                edits: [
+                  {
+                    line: page.body.span.line,
+                    column: 1,
+                    endLine: page.body.span.line,
+                    endColumn: 1,
+                    newText: '    ACCOUNT\n        LOGIN "github"\n    END ACCOUNT\n',
+                  },
+                ],
+              },
+        );
+      }
+    }
+    for (const table of tables) {
+      if (!usedTables.has(table.name)) {
+        this.reportWarning(
+          "KL3034",
+          `DATA "${table.name}" is never displayed: add DATATABLE "${table.name}" or DATAFORM "${table.name}" to the BODY`,
+          table.span,
+        );
+      }
+    }
+  }
+
   private walkNodes(
     nodes: BodyNode[],
     context: WalkContext,
@@ -799,6 +1319,11 @@ class Analyzer {
         }
         case "Plugin": {
           this.checkPluginNode(node, context, inputIds);
+          break;
+        }
+        case "DataTable":
+        case "DataForm": {
+          // Kelik Data views are validated by checkData (KL3030–3037).
           break;
         }
         default: {
@@ -1159,8 +1684,22 @@ class Analyzer {
   }
 }
 
-export function analyze(ast: ProgramNode, registry?: PluginRegistry): Diagnostic[] {
-  const analyzer = new Analyzer(registry);
+export interface AnalyzeOptions {
+  /**
+   * Repository visibility by "owner/repo", recorded in kelik.json
+   * by `kelik db create`. When present it overrides the source
+   * REPO prop for the KL3033 PRIVATE-in-public check, because it
+   * reflects the repository as it actually exists on GitHub.
+   */
+  dataRepos?: Record<string, "public" | "private">;
+}
+
+export function analyze(
+  ast: ProgramNode,
+  registry?: PluginRegistry,
+  options: AnalyzeOptions = {},
+): Diagnostic[] {
+  const analyzer = new Analyzer(registry, options);
   if (ast.page !== null) {
     analyzer.analyzePage(ast.page);
   }

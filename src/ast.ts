@@ -130,7 +130,53 @@ export interface FormNode {
   span: SourceSpan;
 }
 
-export type BodyNode = LeafNode | ContainerNode | PropBlockNode | FormNode | PluginNode;
+/** ACCOUNT block (spec 3.3): page-level login declaration for Kelik Data. */
+export interface AccountNode {
+  kind: "Account";
+  props: Prop[];
+  span: SourceSpan;
+}
+
+/** One FIELD line of a DATA table (spec 3.3). */
+export interface DataFieldNode {
+  /** Field name as written (semantic analysis validates the slug). */
+  name: string;
+  /** Field type as written, uppercase (TEXT/EMAIL/PASSWORD/NUMBER/TEL/DATE). */
+  type: string;
+  /** PRIVATE: values are AES-GCM-encrypted client-side before storage. */
+  private: boolean;
+  /** REQUIRED: the generated form requires a value. */
+  required: boolean;
+  span: SourceSpan;
+  /** Span of the name string literal (for diagnostics/fixes). */
+  nameSpan?: SourceSpan;
+}
+
+/** DATA block (spec 3.3): a GitHub-backed table declaration. */
+export interface DataNode {
+  kind: "Data";
+  /** Table name from `DATA "orders"`. */
+  name: string;
+  /** Repository from the inline GITHUB or a GITHUB prop line (null when absent). */
+  repo: string | null;
+  /** Span of the repo string literal, when present. */
+  repoSpan?: SourceSpan;
+  /** REPO / SUBMIT prop lines (GITHUB prop lines are folded into `repo`). */
+  props: Prop[];
+  fields: DataFieldNode[];
+  span: SourceSpan;
+}
+
+/** DATATABLE / DATAFORM body nodes (spec 3.3): views bound to a DATA table. */
+export interface DataViewNode {
+  kind: "DataTable" | "DataForm";
+  /** Table name from `DATATABLE "orders"`. */
+  table: string;
+  props: Prop[];
+  span: SourceSpan;
+}
+
+export type BodyNode = LeafNode | ContainerNode | PropBlockNode | FormNode | PluginNode | DataViewNode;
 
 /**
  * A plugin-provided command, written `plugin:NAME` in source.
@@ -167,6 +213,10 @@ export interface PageNode {
   style: StyleNode | null;
   body: BodyNode_ | null;
   script: ScriptNode | null;
+  /** ACCOUNT block (spec 3.3), null when the page has no data login. */
+  account: AccountNode | null;
+  /** DATA table declarations (spec 3.3), in source order. */
+  data: DataNode[];
   span: SourceSpan;
 }
 

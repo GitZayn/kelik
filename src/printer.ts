@@ -148,6 +148,18 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
       out.push(`${indent(level)}END`);
       return;
     }
+    case "DataTable":
+    case "DataForm": {
+      const name = node.kind === "DataTable" ? "DATATABLE" : "DATAFORM";
+      if (node.props.length === 0) {
+        out.push(`${indent(level)}${name} ${quoted(node.table)}`);
+        return;
+      }
+      out.push(`${indent(level)}${name} ${quoted(node.table)}`);
+      printProps(node.props, level + 1, out);
+      out.push(`${indent(level)}END ${name}`);
+      return;
+    }
     default: {
       printPropBlock(node, level, out);
     }
@@ -172,6 +184,25 @@ function printPage(page: PageNode, out: string[]): void {
       out.push(`${indent(2)}END ${rule.selector}`);
     }
     out.push(`${indent(1)}END STYLE`);
+  }
+
+  if (page.account !== null) {
+    out.push(`${indent(1)}ACCOUNT`);
+    printProps(page.account.props, 2, out);
+    out.push(`${indent(1)}END ACCOUNT`);
+  }
+
+  for (const table of page.data) {
+    const repoPart = table.repo === null ? "" : ` GITHUB ${quoted(table.repo)}`;
+    out.push(`${indent(1)}DATA ${quoted(table.name)}${repoPart}`);
+    for (const field of table.fields) {
+      const flags = `${field.private ? " PRIVATE" : ""}${field.required ? " REQUIRED" : ""}`;
+      out.push(`${indent(2)}FIELD ${quoted(field.name)} ${field.type}${flags}`);
+    }
+    // The repository prints inline on the DATA line; a GITHUB prop
+    // line would only duplicate it.
+    printProps(table.props.filter((p) => p.name !== "GITHUB"), 2, out);
+    out.push(`${indent(1)}END DATA`);
   }
 
   if (page.body !== null) {
@@ -208,7 +239,7 @@ function stripSpans(value: unknown): unknown {
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      if (key === "span" || key === "textSpan" || key === "valueSpan") continue;
+      if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan") continue;
       out[key] = stripSpans(entry);
     }
     return out;
@@ -266,5 +297,15 @@ export function canonicalize(ast: ProgramNode): unknown {
   const clone = JSON.parse(JSON.stringify(ast)) as ProgramNode;
   clone.declaredVersion = clone.specVersion;
   if (clone.page?.body) canonicalizeBody(clone.page.body.children);
+  // DATA (spec 3.3): the repository prints inline on the DATA line,
+  // so fold a GITHUB prop into `repo` and drop the prop.
+  for (const table of clone.page?.data ?? []) {
+    const github = table.props.find((p) => p.name === "GITHUB");
+    if (table.repo === null && github && typeof github.value === "string") {
+      table.repo = github.value;
+    }
+    table.props = table.props.filter((p) => p.name !== "GITHUB");
+    delete table.repoSpan;
+  }
   return stripSpans(clone);
 }

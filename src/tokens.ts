@@ -134,6 +134,18 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "MARGINTOP",
   "MARGINBOTTOM",
   "VISIBLE",
+  // Kelik Data (spec 3.3): GitHub-backed tables, login, bound views
+  "ACCOUNT",
+  "LOGIN",
+  "DATA",
+  "GITHUB",
+  "REPO",
+  "FIELD",
+  "PRIVATE",
+  "SUBMIT",
+  "DATATABLE",
+  "DATAFORM",
+  "EDITABLE",
   // Booleans (lexed as Boolean tokens, listed here as reserved words)
   "TRUE",
   "FALSE",

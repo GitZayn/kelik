@@ -385,23 +385,25 @@ END PAGE
 
   function normalisedHash(doc: string): string {
     const swapped = doc
-      .replaceAll('"kelik":"3.1.0"', '"kelik":"2.0.0"')
-      .replaceAll('"spec":"3.1"', '"spec":"2.0"');
+      .replaceAll('"kelik":"3.3.0"', '"kelik":"2.0.0"')
+      .replaceAll('"spec":"3.3"', '"spec":"2.0"');
     const proof = extractProof(swapped).fromComment;
     if (!proof) throw new Error("no proof");
     delete proof.pad;
     return sha256(normaliseDocument(swapped, proof));
   }
 
-  it("html output matches the 3.1 golden hash", () => {
+  it("html output matches the 3.3 golden hash", () => {
     const result = compile(HTML_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
       "062c86f2377e4a8382b8e9128c3f789e7c4d4c3b5bce5fda1361cda986212482",
     );
   });
 
-  it("canvas output matches the 3.1 golden hash", () => {
-    // Recaptured during the WH parity pass: the canvas runtime now resets
+  it("canvas output matches the 3.3 golden hash", () => {
+    // Recaptured for spec 3.2 (hash unchanged in 3.3: non-data output is byte-identical apart from version fields, which the normalisation swaps out) (native scroll + overlay canvas + pointer
+    // direction-lock + SVG supersampling + fixed-height box centring).
+    // Previously recaptured during the WH parity pass: the canvas runtime now resets
     // cx.letterSpacing before measuring/drawing links, pills, buttons and
     // nav (a letterspaced heading/tagline previously leaked its spacing
     // into nav text), nav links no longer draw an underline (matching the
@@ -414,7 +416,7 @@ END PAGE
     // of the top.
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "f1ccd0d0e9a269a6cc8a83bc0b258a853c5b67b05d87c5ec9e7ac56af12cb795",
+      "d52918564d1d0fa75aa0769cc0810125ed69efbdbb0bf71959b580beafe2d212",
     );
   });
 });

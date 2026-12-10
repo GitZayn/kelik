@@ -47,6 +47,7 @@ import {
   type SceneNode,
   type Theme,
 } from "./codegen/canvas.js";
+import { tableSchemaHash, type DataTableSchema } from "./data/schema.js";
 
 export interface VerifyClaim {
   name: string;
@@ -165,6 +166,8 @@ function sceneHeadingLevels(scene: readonly SceneNode[]): number[] {
       if (node.title) levels.push(2);
       node.c.forEach(walk);
     }
+    // Kelik Data panels carry an <h2> title in the mirror (spec 3.3).
+    if (node.t === "data") levels.push(2);
     if (node.t === "box") node.c.forEach(walk);
     if (node.t === "plugin") {
       node.ops.forEach(walk);
@@ -423,6 +426,75 @@ export function verifyDocument(doc: string): VerifyReport {
     expected: badgeFound,
     actual: proof.badge,
   });
+
+  // Kelik Data claims (spec 3.3): present when either the document
+  // carries a data config or the proof claims data tables. The
+  // schema hash is recomputed from the embedded config; the
+  // encryption claim checks the runtime's AES-GCM/PBKDF2 markers
+  // and that no token-like secret is embedded anywhere.
+  const configMatch = /<script type="application\/json" id="kelik-data-config">([\s\S]*?)<\/script>/.exec(doc);
+  if (configMatch !== null || proof.data !== undefined) {
+    let config: { tables?: DataTableSchema[] } | null = null;
+    try {
+      config = configMatch ? (JSON.parse(configMatch[1] as string) as { tables?: DataTableSchema[] }) : null;
+    } catch {
+      config = null;
+    }
+    const configTables = config?.tables ?? [];
+    const claimed = proof.data?.tables ?? [];
+    const schemaProblems: string[] = [];
+    if (configMatch === null) schemaProblems.push("proof claims data tables but no kelik-data-config is embedded");
+    if (proof.data === undefined) schemaProblems.push("document embeds a kelik-data-config but the proof claims no data tables");
+    if (configMatch !== null && config === null) schemaProblems.push("kelik-data-config is not valid JSON");
+    for (const claim of claimed) {
+      const table = configTables.find((t) => t.name === claim.name);
+      if (!table) {
+        schemaProblems.push(`table "${claim.name}" claimed in proof is missing from the config`);
+        continue;
+      }
+      const recomputed = tableSchemaHash(table);
+      if (recomputed !== claim.schema) schemaProblems.push(`table "${claim.name}" schema hash differs`);
+      if (table.repo !== claim.repo) schemaProblems.push(`table "${claim.name}" repository differs`);
+      if (table.submit !== claim.submit) schemaProblems.push(`table "${claim.name}" submit mode differs`);
+      const priv = table.fields.filter((f) => f.private).length;
+      if (priv !== claim.priv) schemaProblems.push(`table "${claim.name}" PRIVATE-field count differs`);
+    }
+    for (const table of configTables) {
+      if (!claimed.some((c) => c.name === table.name)) {
+        schemaProblems.push(`config table "${table.name}" is not claimed in the proof`);
+      }
+    }
+    claims.push({
+      name: "data-schema",
+      ok: schemaProblems.length === 0,
+      detail:
+        schemaProblems.length === 0
+          ? `${claimed.length} data table(s): schema hashes recomputed from the embedded config match the proof`
+          : schemaProblems.join("; "),
+      expected: claimed.map((c) => `${c.name}:${c.schema.slice(0, 12)}`),
+      actual: configTables.map((t) => `${t.name}:${tableSchemaHash(t).slice(0, 12)}`),
+    });
+
+    const markers = ["AES-GCM", "PBKDF2", "210000", "kelik-data:"];
+    const missingMarkers = markers.filter((m) => !doc.includes(m));
+    const tokenFound = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}/.test(doc);
+    const privateInPublic = configTables.filter(
+      (t) => t.visibility === "public" && t.fields.some((f) => f.private),
+    );
+    const encryptionProblems: string[] = [];
+    if (missingMarkers.length > 0) encryptionProblems.push(`runtime encryption markers missing: ${missingMarkers.join(", ")}`);
+    if (tokenFound) encryptionProblems.push("a token-like secret is embedded in the document");
+    if (privateInPublic.length > 0)
+      encryptionProblems.push(`PRIVATE fields target a public repository: ${privateInPublic.map((t) => t.name).join(", ")}`);
+    claims.push({
+      name: "data-encryption",
+      ok: encryptionProblems.length === 0,
+      detail:
+        encryptionProblems.length === 0
+          ? "AES-GCM + PBKDF2 (210000 iterations) runtime present; no embedded token; no PRIVATE fields target a public repository"
+          : encryptionProblems.join("; "),
+    });
+  }
 
   return { ok: claims.every((claim) => claim.ok), target, bytes, proof, claims };
 }

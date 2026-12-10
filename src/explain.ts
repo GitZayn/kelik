@@ -117,6 +117,21 @@ export interface ExplainDiagnostic {
   fallback?: boolean;
 }
 
+export interface ExplainDataField {
+  name: string;
+  type: string;
+  private: boolean;
+  required: boolean;
+}
+
+export interface ExplainDataTable {
+  name: string;
+  repo: string | null;
+  visibility: string;
+  submit: string;
+  fields: ExplainDataField[];
+}
+
 export interface ExplainReport {
   file: string;
   title: string | null;
@@ -139,6 +154,8 @@ export interface ExplainReport {
     images: number;
   };
   forms: ExplainForm[];
+  /** Kelik Data (spec 3.3): GitHub-backed tables declared on the page. */
+  data: { account: boolean; tables: ExplainDataTable[] };
   links: { internal: number; external: number; items: ExplainLink[] };
   images: ExplainImage[];
   style: {
@@ -165,6 +182,8 @@ export interface ExplainOptions {
   plugins?: KelikPlugin[];
   /** Project default budget in bytes (kelik.json "budget"). */
   defaultBudget?: number | null;
+  /** Kelik Data repository visibility from kelik.json (spec 3.3). */
+  dataRepos?: Record<string, "public" | "private">;
 }
 
 /* ------------------------------------------------------------------ */
@@ -453,6 +472,20 @@ function summariseBlock(node: BodyNode): ExplainBlock {
     }
     case "Plugin":
       return { kind: node.name, summary: `A ${node.name} plugin block.` };
+    case "DataTable": {
+      const editable = propBool(node.props, "EDITABLE");
+      return {
+        kind: "DATATABLE",
+        summary: `A live table of "${node.table}" records from GitHub${editable ? " with add, edit and delete controls for signed-in users" : " (read-only)"}.`,
+      };
+    }
+    case "DataForm": {
+      const submit = (propString(node.props, "SUBMIT") ?? "").toLowerCase();
+      return {
+        kind: "DATAFORM",
+        summary: `A form that adds "${node.table}" records${submit === "pr" ? " by opening a Pull Request for the owner to approve" : " directly to GitHub"}.`,
+      };
+    }
   }
 }
 
@@ -608,6 +641,7 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     plugins,
     defaultBudget: options.defaultBudget,
     lang,
+    dataRepos: options.dataRepos,
   });
   const ast: ProgramNode | null = resolved.ast;
   const page = ast?.page ?? null;
@@ -617,7 +651,7 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     options.target !== undefined ? "flag" : pageTarget(ast) !== null ? "head" : "default";
 
   const sizeOf = (t: Target): number | null => {
-    const result = compile(source, { target: t, plugins, edit: false });
+    const result = compile(source, { target: t, plugins, edit: false, dataRepos: options.dataRepos });
     return result.bytes > 0 ? result.bytes : null;
   };
   const sizes = { html: sizeOf("html"), canvas: sizeOf("canvas") };
@@ -807,6 +841,32 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
           ? "Canvas target: the page is indexable via its semantic mirror, whose text is identical to the canvas content and proof-verifiable; ranking equivalence with the html target is under measurement, not claimed."
           : "Html target: native semantic HTML, no mirror needed and no hidden-text risk.",
     },
+    ...((page?.data ?? []).length === 0
+      ? []
+      : [
+          {
+            id: "data-encryption",
+            pass: !(page?.data ?? []).some(
+              (t) =>
+                (propString(t.props, "REPO") ?? "private").toLowerCase() === "public" &&
+                t.fields.some((f) => f.private),
+            ),
+            detail: (() => {
+              const tables = page?.data ?? [];
+              const privCount = tables.reduce((n, t) => n + t.fields.filter((f) => f.private).length, 0);
+              const unsafe = tables.filter(
+                (t) =>
+                  (propString(t.props, "REPO") ?? "private").toLowerCase() === "public" &&
+                  t.fields.some((f) => f.private),
+              );
+              if (unsafe.length > 0)
+                return `Table(s) ${unsafe.map((t) => `"${t.name}"`).join(", ")} declare PRIVATE fields in a public repository — the build fails (KL3033) until the repository is private.`;
+              return privCount === 0
+                ? "No PRIVATE fields declared; table values are stored as plain JSON in GitHub."
+                : `${privCount} PRIVATE ${plural(privCount, "field is", "fields are")} encrypted in the browser (AES-GCM, key from the sign-in password via PBKDF2) before storage; GitHub only ever sees ciphertext.`;
+            })(),
+          },
+        ]),
   ];
 
   /* Suggestions ---------------------------------------------------- */
@@ -971,6 +1031,21 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
       images: collected.images.length,
     },
     forms: collected.forms,
+    data: {
+      account: page?.account !== null && page?.account !== undefined,
+      tables: (page?.data ?? []).map((table) => ({
+        name: table.name,
+        repo: table.repo,
+        visibility: (propString(table.props, "REPO") ?? "private").toLowerCase(),
+        submit: (propString(table.props, "SUBMIT") ?? "direct").toLowerCase(),
+        fields: table.fields.map((f) => ({
+          name: f.name,
+          type: f.type,
+          private: f.private,
+          required: f.required,
+        })),
+      })),
+    },
     links: {
       internal: collected.links.filter((l) => !l.external).length,
       external: collected.links.filter((l) => l.external).length,
@@ -1071,6 +1146,26 @@ export function renderExplainText(report: ExplainReport): string {
         `  - Submit button: ${form.submitLabel === null ? "none — the form cannot be sent" : `"${form.submitLabel}"`}`,
       );
     });
+  }
+
+  if (report.data.tables.length > 0) {
+    heading("explain.data");
+    lines.push(
+      report.data.account
+        ? "- Sign-in: GitHub (ACCOUNT block) — visitors sign in with a GitHub token and a password; the token stays in their browser, encrypted."
+        : "- Sign-in: none declared (no ACCOUNT block) — public-repository reads and Pull-Request submissions only.",
+    );
+    for (const table of report.data.tables) {
+      const priv = table.fields.filter((f) => f.private).map((f) => f.name);
+      lines.push(
+        `- Table "${table.name}" in ${table.repo ?? "(no repository)"} (${table.visibility} repository, submissions: ${table.submit}): ${table.fields.map((f) => `${f.name} ${f.type}${f.private ? " PRIVATE" : ""}${f.required ? " REQUIRED" : ""}`).join(", ")}.`,
+      );
+      lines.push(
+        priv.length > 0
+          ? `  - PRIVATE fields (${priv.join(", ")}) are encrypted in the browser (AES-GCM, password-derived key) before anything is stored on GitHub.`
+          : "  - No PRIVATE fields: values are stored as plain JSON in the repository.",
+      );
+    }
   }
 
   heading("explain.links");

@@ -25,7 +25,19 @@ import { pathToFileURL } from "node:url";
 
 import { compile, type CompileResult } from "./compiler.js";
 import { formatDiagnostics, hasErrors, type Diagnostic } from "./diagnostics.js";
-import { loadProject } from "./project.js";
+import { loadProject, projectDataRepos, writeProjectData, type ProjectData } from "./project.js";
+import { GitHubClient, GitHubError, splitRepo } from "./data/github.js";
+import {
+  countUnsealed,
+  emptyTableFile,
+  extractDataSchema,
+  parseTableFile,
+  schemaFileJson,
+  tableFileJson,
+  tableSchemaHash,
+  tableSchemaObject,
+  type DataTableSchema,
+} from "./data/schema.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
 import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
@@ -52,6 +64,10 @@ const USAGE = `Usage:
   kelik bench [files...] [--json]                 Benchmark compilation (default: examples/*.kelik)
   kelik voice --transcript <file|-> [-o page.kelik] [--stdout] [--json]
                                                    Turn spoken-style commands into Kelik source (kelik voice --help)
+  kelik db create [name] [--file page.kelik] [--json]
+                                                   Create the private GitHub database repo for the page's DATA tables
+  kelik db migrate [--file page.kelik] [--json]    Apply DATA schema changes to the database repo (records preserved)
+  kelik db status [--file page.kelik] [--json]     Show database repo, table record counts and schema drift
   kelik --version                                 Print the version
   kelik --help                                    Print this help
 
@@ -86,7 +102,14 @@ checks clean; 1 = partial success (skipped lines reported, source
 still written) or the generated source failed check; 2 = usage error.
 kelik voice --help lists every understood command. Real microphone
 listening happens in Kelik Studio (browser Web Speech API), which
-feeds transcripts to this same parser — see docs/VOICE.md.`;
+feeds transcripts to this same parser — see docs/VOICE.md.
+
+Kelik Data (spec 3.3): DATA tables live in a GitHub repository.
+kelik db create makes the private repository, writes schema.json and
+empty table files, and records the connection in kelik.json (no
+secrets). The GitHub token comes from KELIK_GITHUB_TOKEN, or an
+interactive prompt; it is never written to disk. KELIK_GITHUB_API
+overrides the API base URL (used by tests).`;
 
 type Target = "canvas" | "html";
 
@@ -158,6 +181,8 @@ interface PluginLoad {
   plugins: KelikPlugin[];
   /** Project default budget in bytes from kelik.json, if set. */
   budget: number | null;
+  /** Kelik Data repository visibility from kelik.json (spec 3.3). */
+  dataRepos: Record<string, "public" | "private">;
   error: string | null;
 }
 
@@ -192,6 +217,7 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
       return {
         plugins: [],
         budget: null,
+        dataRepos: {},
         error: formatDiagnostics(diagnostics, "", path.join(dir, "kelik.json")),
       };
     }
@@ -202,12 +228,12 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
         plugins.push(...(await importPluginFile(absolute)));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return { plugins: [], budget: null, error: `cannot load plugin ${pluginPath}: ${message}` };
+        return { plugins: [], budget: null, dataRepos: {}, error: `cannot load plugin ${pluginPath}: ${message}` };
       }
     }
-    return { plugins, budget: project.budget, error: null };
+    return { plugins, budget: project.budget, dataRepos: projectDataRepos(project), error: null };
   }
-  return { plugins: [], budget: null, error: null };
+  return { plugins: [], budget: null, dataRepos: {}, error: null };
 }
 
 async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<PluginLoad> {
@@ -218,10 +244,10 @@ async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<P
       plugins.push(...(await importPluginFile(absolute)));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { plugins: [], budget: null, error: `cannot load plugin ${pluginPath}: ${message}` };
+      return { plugins: [], budget: null, dataRepos: {}, error: `cannot load plugin ${pluginPath}: ${message}` };
     }
   }
-  return { plugins, budget: null, error: null };
+  return { plugins, budget: null, dataRepos: {}, error: null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -256,9 +282,10 @@ function runCompile(
   edit?: boolean,
   sourceName?: string,
   lang?: string,
+  dataRepos?: Record<string, "public" | "private">,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget, edit, sourceName, lang });
+    return compile(source, { target, plugins, defaultBudget, edit, sourceName, lang, dataRepos });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -378,6 +405,7 @@ async function commandCompile(args: string[]): Promise<number> {
     edit,
     path.basename(input),
     lang,
+    loaded.dataRepos,
   );
   if (result === null) return 1;
 
@@ -493,6 +521,7 @@ async function commandCheck(args: string[]): Promise<number> {
     edit,
     path.basename(input),
     lang,
+    loaded.dataRepos,
   );
   if (result === null) return 1;
 
@@ -551,6 +580,8 @@ async function commandBuild(args: string[]): Promise<number> {
     project.budget,
     undefined,
     path.basename(project.entry),
+    undefined,
+    projectDataRepos(project),
   );
   if (result === null) return 1;
 
@@ -907,6 +938,7 @@ async function commandExplain(args: string[]): Promise<number> {
       target,
       plugins: loaded.plugins,
       defaultBudget: loaded.budget,
+      dataRepos: loaded.dataRepos,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1075,6 +1107,452 @@ export async function commandVoice(
 }
 
 /* ------------------------------------------------------------------ */
+/* db (Kelik Data, spec 3.3)                                           */
+/* ------------------------------------------------------------------ */
+
+interface DbContext {
+  dir: string;
+  file: string;
+  tables: DataTableSchema[];
+  projectData: ProjectData | null;
+  json: boolean;
+  apiBase?: string;
+}
+
+/** Masked TTY prompt for the GitHub token (never echoed, never stored). */
+async function promptToken(): Promise<string | null> {
+  if (!process.stdin.isTTY || !process.stderr.isTTY) return null;
+  const { createInterface } = await import("node:readline");
+  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+  const mutable = rl as unknown as { _writeToOutput?: (s: string) => void };
+  const originalWrite = mutable._writeToOutput?.bind(rl);
+  let muted = false;
+  mutable._writeToOutput = (s: string) => {
+    if (!muted) originalWrite?.(s);
+  };
+  try {
+    const answer = await new Promise<string>((resolve) => {
+      rl.question("GitHub token (fine-grained, Contents + Pull requests read/write): ", (value) => {
+        resolve(value);
+      });
+      muted = true;
+    });
+    process.stderr.write("\n");
+    return answer.trim() === "" ? null : answer.trim();
+  } finally {
+    rl.close();
+  }
+}
+
+async function dbClient(apiBase?: string): Promise<GitHubClient | null> {
+  const token = process.env.KELIK_GITHUB_TOKEN ?? (await promptToken());
+  if (!token) {
+    process.stderr.write(
+      "Error: a GitHub token is required. Set KELIK_GITHUB_TOKEN (a fine-grained token with Contents and Pull requests read/write on the database repository), or run in a terminal to be prompted.\n",
+    );
+    return null;
+  }
+  return new GitHubClient({ token, apiBase: apiBase ?? process.env.KELIK_GITHUB_API });
+}
+
+function loadDbContext(args: string[]): { ctx: DbContext; rest: string[] } | { error: number } {
+  const rest: string[] = [];
+  let file: string | undefined;
+  let json = false;
+  let apiBase: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--file") {
+      file = args[i + 1];
+      if (file === undefined) return { error: usageError("--file needs a path") };
+      i += 1;
+    } else if (arg === "--api-base") {
+      apiBase = args[i + 1];
+      if (apiBase === undefined) return { error: usageError("--api-base needs a URL") };
+      i += 1;
+    } else if (arg.startsWith("-")) {
+      return { error: usageError(`unknown flag: ${arg}`) };
+    } else {
+      rest.push(arg);
+    }
+  }
+  const dir = process.cwd();
+  const { project, diagnostics } = loadProject(dir);
+  if (hasErrors(diagnostics)) {
+    process.stderr.write(`${formatDiagnostics(diagnostics, "", path.join(dir, "kelik.json"))}\n`);
+    return { error: 1 };
+  }
+  const entry = file ?? project.entry;
+  const { source, exitCode } = readInput(entry);
+  if (source === null) return { error: exitCode };
+  const { ast, diagnostics: parseDiagnostics } = parse(source);
+  if (ast?.page === null || ast?.page === undefined || hasErrors(parseDiagnostics)) {
+    printDiagnosticsHuman(parseDiagnostics, source, entry);
+    return { error: 1 };
+  }
+  const tables = extractDataSchema(ast.page);
+  if (tables.length === 0) {
+    process.stderr.write(
+      `Error: ${entry} declares no DATA tables. Add a DATA "table" GITHUB "owner/repo" block first.\n`,
+    );
+    return { error: 1 };
+  }
+  return { ctx: { dir, file: entry, tables, projectData: project.data, json, apiBase }, rest };
+}
+
+/** The one repository all tables target (declared GITHUB or kelik.json). */
+function dbRepoFor(ctx: DbContext): string | null {
+  const declared = [...new Set(ctx.tables.map((t) => t.repo).filter((r) => r !== ""))];
+  if (declared.length > 1) {
+    process.stderr.write(
+      `Error: DATA tables declare different repositories (${declared.join(", ")}). kelik db manages one repository per project; align the GITHUB values.\n`,
+    );
+    return null;
+  }
+  const repo = ctx.projectData?.repo ?? declared[0];
+  if (repo === undefined || repo === "") {
+    process.stderr.write(
+      "Error: no repository known. Declare GITHUB \"owner/repo\" on the DATA block, or run kelik db create <name>.\n",
+    );
+    return null;
+  }
+  return repo;
+}
+
+function dbTablesJson(ctx: DbContext, visibility: "public" | "private"): ProjectData["tables"] {
+  const tables: ProjectData["tables"] = {};
+  for (const table of ctx.tables) {
+    tables[table.name] = { visibility, submit: table.submit };
+  }
+  return tables;
+}
+
+async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Promise<number> {
+  const client = await dbClient(ctx.apiBase);
+  if (client === null) return 1;
+  try {
+    const user = await client.getAuthenticatedUser();
+    const declared = [...new Set(ctx.tables.map((t) => t.repo).filter((r) => r !== ""))];
+    if (declared.length > 1) {
+      process.stderr.write(
+        `Error: DATA tables declare different repositories (${declared.join(", ")}). kelik db manages one repository per project; align the GITHUB values.\n`,
+      );
+      return 1;
+    }
+    let repoFull: string;
+    if (declared.length === 1) {
+      repoFull = declared[0] as string;
+      const { owner } = splitRepo(repoFull);
+      if (owner !== user.login) {
+        process.stderr.write(
+          `Error: DATA declares ${repoFull}, but the token belongs to ${user.login}. kelik db create makes repositories under the token's account — change GITHUB to "${user.login}/…" or use a token for ${owner}.\n`,
+        );
+        return 1;
+      }
+    } else {
+      if (nameArg === undefined) {
+        return usageError('db create needs a name: kelik db create "<name>" (the repository becomes kelik-db-<name>)');
+      }
+      const slug = nameArg.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+      if (slug === "") return usageError(`invalid database name: ${nameArg}`);
+      repoFull = `${user.login}/kelik-db-${slug}`;
+    }
+    const { owner, name } = splitRepo(repoFull);
+
+    let repoInfo;
+    let created = false;
+    try {
+      repoInfo = await client.createRepo(name, { private: true });
+      created = true;
+    } catch (err) {
+      if (err instanceof GitHubError && err.status === 422) {
+        repoInfo = await client.getRepo(owner, name);
+      } else {
+        throw err;
+      }
+    }
+
+    const schema = await client.getFile(owner, name, "schema.json");
+    if (schema === null) {
+      await client.putFile(owner, name, "schema.json", schemaFileJson(ctx.tables), "Kelik Data schema");
+    }
+    const createdFiles: string[] = [];
+    for (const table of ctx.tables) {
+      const existing = await client.getFile(owner, name, `data/${table.name}.json`);
+      if (existing === null) {
+        await client.putFile(
+          owner,
+          name,
+          `data/${table.name}.json`,
+          tableFileJson(emptyTableFile(table)),
+          `Kelik Data table ${table.name}`,
+        );
+        createdFiles.push(`data/${table.name}.json`);
+      }
+    }
+    const protection = await client.protectBranch(owner, name, repoInfo.defaultBranch);
+    const visibility = repoInfo.private ? "private" : "public";
+    writeProjectData(ctx.dir, { repo: repoFull, tables: dbTablesJson(ctx, visibility) });
+
+    const result = {
+      repo: repoFull,
+      url: `https://github.com/${repoFull}`,
+      created,
+      visibility,
+      tables: ctx.tables.map((t) => t.name),
+      createdFiles,
+      branchProtection: protection,
+      kelikJson: "connection written to kelik.json (no secrets)",
+      sourceNote:
+        declared.length === 1
+          ? null
+          : `update the DATA block to GITHUB "${repoFull}" so the compiled page reads this repository`,
+    };
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(
+        `${created ? "Created" : "Found existing"} ${visibility} repository ${repoFull} (https://github.com/${repoFull})\n`,
+      );
+      process.stdout.write(`Tables: ${result.tables.join(", ")}\n`);
+      process.stdout.write(`Branch protection: ${protection.detail}\n`);
+      process.stdout.write("Connection written to kelik.json (repository + table settings only, no secrets).\n");
+      if (result.sourceNote) process.stdout.write(`Next: ${result.sourceNote}.\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+interface RepoSchemaTable {
+  fields: { name: string; type: string; private: boolean; required: boolean; removed?: boolean }[];
+  submit?: string;
+  visibility?: string;
+}
+
+async function commandDbMigrate(ctx: DbContext): Promise<number> {
+  const repoFull = dbRepoFor(ctx);
+  if (repoFull === null) return 1;
+  const client = await dbClient(ctx.apiBase);
+  if (client === null) return 1;
+  try {
+    const { owner, name } = splitRepo(repoFull);
+    const repoInfo = await client.getRepo(owner, name);
+    const visibility = repoInfo.private ? "private" : "public";
+    const existing = await client.getFile(owner, name, "schema.json");
+    let oldTables: Record<string, RepoSchemaTable> = {};
+    if (existing !== null) {
+      try {
+        const parsed = JSON.parse(existing.text) as { tables?: Record<string, RepoSchemaTable> };
+        oldTables = parsed.tables ?? {};
+      } catch {
+        process.stderr.write("Error: schema.json in the repository is not valid JSON; fix it before migrating.\n");
+        return 1;
+      }
+    }
+
+    const changes: string[] = [];
+    const newTables: Record<string, unknown> = {};
+    for (const table of ctx.tables) {
+      const old = oldTables[table.name];
+      const schemaObject = tableSchemaObject(table) as { fields: RepoSchemaTable["fields"] };
+      if (old === undefined) {
+        changes.push(`table "${table.name}": new table`);
+      } else {
+        const oldByName = new Map(old.fields.map((f) => [f.name, f]));
+        for (const field of table.fields) {
+          const before = oldByName.get(field.name);
+          if (before === undefined) {
+            changes.push(`table "${table.name}": field "${field.name}" added`);
+          } else if (before.removed) {
+            changes.push(`table "${table.name}": field "${field.name}" restored`);
+          } else if (
+            before.type !== field.type ||
+            before.private !== field.private ||
+            before.required !== field.required
+          ) {
+            changes.push(
+              `table "${table.name}": field "${field.name}" changed (${before.type}${before.private ? " PRIVATE" : ""} → ${field.type}${field.private ? " PRIVATE" : ""}) — stored values are kept as-is`,
+            );
+          }
+        }
+        // Removed fields stay in the schema, marked removed; their
+        // stored values are never deleted.
+        for (const before of old.fields) {
+          if (!table.fields.some((f) => f.name === before.name) && !before.removed) {
+            changes.push(`table "${table.name}": field "${before.name}" removed from source (kept in schema, data preserved)`);
+            schemaObject.fields.push({ ...before, removed: true });
+          } else if (before.removed && !table.fields.some((f) => f.name === before.name)) {
+            schemaObject.fields.push(before);
+          }
+        }
+      }
+      newTables[table.name] = schemaObject;
+    }
+    for (const [tableName, old] of Object.entries(oldTables)) {
+      if (!ctx.tables.some((t) => t.name === tableName)) {
+        changes.push(`table "${tableName}": not in source (kept in schema, data preserved)`);
+        newTables[tableName] = old;
+      }
+    }
+
+    const sortedNames = Object.keys(newTables).sort();
+    const ordered: Record<string, unknown> = {};
+    for (const tableName of sortedNames) ordered[tableName] = newTables[tableName];
+    const newSchemaJson = `${JSON.stringify({ kelikData: 1, tables: ordered }, null, 2)}\n`;
+    const schemaChanged = existing === null || existing.text !== newSchemaJson;
+
+    const createdFiles: string[] = [];
+    for (const table of ctx.tables) {
+      const file = await client.getFile(owner, name, `data/${table.name}.json`);
+      if (file === null) {
+        await client.putFile(
+          owner,
+          name,
+          `data/${table.name}.json`,
+          tableFileJson(emptyTableFile(table)),
+          `Kelik Data table ${table.name}`,
+        );
+        createdFiles.push(`data/${table.name}.json`);
+      }
+    }
+    if (schemaChanged) {
+      await client.putFile(
+        owner,
+        name,
+        "schema.json",
+        newSchemaJson,
+        `Kelik schema migration: ${changes.length} change(s)`,
+        { sha: existing?.sha },
+      );
+    }
+    writeProjectData(ctx.dir, { repo: repoFull, tables: dbTablesJson(ctx, visibility) });
+
+    const result = {
+      repo: repoFull,
+      visibility,
+      changes,
+      createdFiles,
+      schemaCommitted: schemaChanged,
+      upToDate: !schemaChanged && createdFiles.length === 0,
+    };
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else if (result.upToDate) {
+      process.stdout.write(`Database ${repoFull} is already up to date.\n`);
+    } else {
+      process.stdout.write(`Migrated ${repoFull}:\n`);
+      for (const change of changes) process.stdout.write(`  - ${change}\n`);
+      for (const file of createdFiles) process.stdout.write(`  - created ${file}\n`);
+      process.stdout.write("Records were preserved; removed fields keep their stored values.\n");
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+async function commandDbStatus(ctx: DbContext): Promise<number> {
+  const repoFull = dbRepoFor(ctx);
+  if (repoFull === null) return 1;
+  // Status works without a token on public repositories.
+  const token = process.env.KELIK_GITHUB_TOKEN ?? (await promptToken());
+  const client = new GitHubClient({ token: token ?? undefined, apiBase: ctx.apiBase ?? process.env.KELIK_GITHUB_API });
+  try {
+    const { owner, name } = splitRepo(repoFull);
+    const repoInfo = await client.getRepo(owner, name);
+    const visibility = repoInfo.private ? "private" : "public";
+    const schemaFile = await client.getFile(owner, name, "schema.json");
+    let repoTables: Record<string, RepoSchemaTable> = {};
+    if (schemaFile !== null) {
+      try {
+        repoTables = (JSON.parse(schemaFile.text) as { tables?: Record<string, RepoSchemaTable> }).tables ?? {};
+      } catch {
+        repoTables = {};
+      }
+    }
+    const tables = [];
+    for (const table of ctx.tables) {
+      const file = await client.getFile(owner, name, `data/${table.name}.json`);
+      const records = file === null ? [] : parseTableFile(file.text, table.name).records;
+      const repoTable = repoTables[table.name];
+      const inSync =
+        repoTable !== undefined &&
+        tableSchemaHash({
+          ...table,
+          fields: repoTable.fields
+            .filter((f) => !f.removed)
+            .map((f) => ({ name: f.name, type: f.type, private: f.private, required: f.required })),
+          submit: repoTable.submit === "pr" ? "pr" : "direct",
+          visibility: repoTable.visibility === "public" ? "public" : "private",
+        }) === tableSchemaHash(table);
+      tables.push({
+        name: table.name,
+        records: records.length,
+        unsealedPrivate: countUnsealed(table, records),
+        schemaInSync: inSync,
+        filePresent: file !== null,
+      });
+    }
+    // Refresh the recorded visibility: KL3033 enforcement reads it.
+    const recorded = ctx.projectData?.tables[ctx.tables[0]?.name ?? ""]?.visibility;
+    const refreshed = recorded !== visibility;
+    if (refreshed) {
+      writeProjectData(ctx.dir, { repo: repoFull, tables: dbTablesJson(ctx, visibility) });
+    }
+    const result = {
+      repo: repoFull,
+      url: `https://github.com/${repoFull}`,
+      visibility,
+      defaultBranch: repoInfo.defaultBranch,
+      tables,
+      kelikJsonRefreshed: refreshed,
+    };
+    if (ctx.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(`Repository ${repoFull} (${visibility}, default branch ${repoInfo.defaultBranch})\n`);
+      for (const table of tables) {
+        process.stdout.write(
+          `  ${table.name}: ${table.records} record(s)${table.unsealedPrivate > 0 ? `, ${table.unsealedPrivate} with unsealed PRIVATE fields (owner sign-in seals them)` : ""}${table.schemaInSync ? ", schema in sync" : ", SCHEMA DRIFT — run kelik db migrate"}${table.filePresent ? "" : ", data file missing — run kelik db migrate"}\n`,
+        );
+      }
+      if (refreshed) process.stdout.write("kelik.json visibility refreshed.\n");
+    }
+    return 0;
+  } catch (err) {
+    if (err instanceof GitHubError && (err.status === 404 || err.status === 401) && !token) {
+      process.stderr.write(
+        `Error: cannot read ${repoFull} without a token (private repository?). Set KELIK_GITHUB_TOKEN.\n`,
+      );
+      return 1;
+    }
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+}
+
+async function commandDb(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub !== "create" && sub !== "migrate" && sub !== "status") {
+    return usageError("db needs a subcommand: create, migrate or status");
+  }
+  const loaded = loadDbContext(rest);
+  if ("error" in loaded) return loaded.error;
+  const { ctx, rest: positional } = loaded;
+  if (sub === "create") {
+    if (positional.length > 1) return usageError("db create takes at most one name");
+    return commandDbCreate(ctx, positional[0]);
+  }
+  if (positional.length > 0) return usageError(`db ${sub} takes no positional arguments`);
+  return sub === "migrate" ? commandDbMigrate(ctx) : commandDbStatus(ctx);
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -1111,6 +1589,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandBench(args);
     case "voice":
       return commandVoice(args);
+    case "db":
+      return commandDb(args);
     default:
       return usageError(`unknown command: ${command}`);
   }

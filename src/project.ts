@@ -10,7 +10,7 @@
  *   }
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { Diagnostic } from "./diagnostics.js";
@@ -31,6 +31,24 @@ export interface KelikProject {
   plugins: string[];
   /** Default page-weight budget in bytes ("budget": "20KB"), if set. */
   budget: number | null;
+  /**
+   * Kelik Data connection (spec 3.3), written by `kelik db create`.
+   * Carries NO secrets — the repository and per-table visibility /
+   * submit mode only. Visibility recorded here is the repository
+   * as it actually exists on GitHub and overrides the source REPO
+   * prop for the KL3033 check.
+   */
+  data: ProjectData | null;
+}
+
+export interface ProjectDataTable {
+  visibility?: "public" | "private";
+  submit?: "direct" | "pr";
+}
+
+export interface ProjectData {
+  repo: string;
+  tables: Record<string, ProjectDataTable>;
 }
 
 const PROJECT_FILE = "kelik.json";
@@ -45,7 +63,7 @@ function defaultProject(dir: string): KelikProject {
     : existsSync(indexEntry)
       ? "index.kelik"
       : "main.kelik";
-  return { name, entry, outDir: "dist", target: null, plugins: [], budget: null };
+  return { name, entry, outDir: "dist", target: null, plugins: [], budget: null, data: null };
 }
 
 function describeType(value: unknown): string {
@@ -178,5 +196,88 @@ export function loadProject(dir: string): {
     }
   }
 
+  const data = record.data;
+  if (data !== undefined) {
+    project.data = parseProjectData(data, diagnostics);
+  }
+
   return { project, diagnostics };
+}
+
+function parseProjectData(data: unknown, diagnostics: Diagnostic[]): ProjectData | null {
+  const fail = (message: string): null => {
+    diagnostics.push(error("KL4002", message, spanAt(1, 1)));
+    return null;
+  };
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    return fail(`"data" in ${PROJECT_FILE} must be an object, found ${describeType(data)}`);
+  }
+  const record = data as Record<string, unknown>;
+  if (typeof record.repo !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(record.repo)) {
+    return fail(`"data.repo" in ${PROJECT_FILE} must be "owner/repo", found ${describeType(record.repo)}`);
+  }
+  const tables: Record<string, ProjectDataTable> = {};
+  if (record.tables !== undefined) {
+    if (record.tables === null || typeof record.tables !== "object" || Array.isArray(record.tables)) {
+      return fail(`"data.tables" in ${PROJECT_FILE} must be an object, found ${describeType(record.tables)}`);
+    }
+    for (const [name, value] of Object.entries(record.tables as Record<string, unknown>)) {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        return fail(`"data.tables.${name}" in ${PROJECT_FILE} must be an object, found ${describeType(value)}`);
+      }
+      const table = value as Record<string, unknown>;
+      const out: ProjectDataTable = {};
+      if (table.visibility !== undefined) {
+        if (table.visibility === "public" || table.visibility === "private") {
+          out.visibility = table.visibility;
+        } else {
+          return fail(`"data.tables.${name}.visibility" in ${PROJECT_FILE} must be "public" or "private"`);
+        }
+      }
+      if (table.submit !== undefined) {
+        if (table.submit === "direct" || table.submit === "pr") {
+          out.submit = table.submit;
+        } else {
+          return fail(`"data.tables.${name}.submit" in ${PROJECT_FILE} must be "direct" or "pr"`);
+        }
+      }
+      tables[name] = out;
+    }
+  }
+  return { repo: record.repo, tables };
+}
+
+/**
+ * Repository visibility by "owner/repo" from the project data
+ * connection — the map the compiler's KL3033 check consumes.
+ */
+export function projectDataRepos(project: KelikProject): Record<string, "public" | "private"> {
+  const repos: Record<string, "public" | "private"> = {};
+  if (project.data === null) return repos;
+  for (const table of Object.values(project.data.tables)) {
+    if (table.visibility !== undefined) repos[project.data.repo] = table.visibility;
+  }
+  return repos;
+}
+
+/**
+ * Merge a Kelik Data connection into kelik.json (creating the file
+ * when absent), preserving every other field. Never writes secrets:
+ * `data` carries only the repository and per-table settings.
+ */
+export function writeProjectData(dir: string, data: ProjectData): void {
+  const filePath = path.join(dir, PROJECT_FILE);
+  let record: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) as unknown;
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      record = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* absent or unreadable: start from an empty object */
+  }
+  if (typeof record.name !== "string") record.name = path.basename(path.resolve(dir)) || "kelik-project";
+  if (typeof record.entry !== "string") record.entry = defaultProject(dir).entry;
+  record.data = data;
+  writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
 }

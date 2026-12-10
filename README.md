@@ -435,9 +435,12 @@ citations. API: `voiceToKelik(transcript)` →
   Shared headers/footers are repeated per file (2.0 has no
   includes/templates — see the honest limits in
   [`docs/SHOWCASE.md`](docs/SHOWCASE.md)).
-- **Not a backend.** Forms validate and acknowledge in the browser;
-  sending enquiries anywhere real needs a form endpoint, as with any
-  static site.
+- **Not a backend.** Ordinary `FORM`s validate and acknowledge in
+  the browser; sending enquiries anywhere real needs a form
+  endpoint, as with any static site. Kelik Data (§13.5) is the one
+  exception: `DATAFORM` writes records to a GitHub repository —
+  still no server of yours, but GitHub is the backend, with its
+  rate limits and commit-per-write cost.
 - **Canvas is not native HTML.** Even with landmarks, Reader view and
   keyboard support, canvas text selection exists only in Reader view,
   mobile virtual keyboards/IME have no native field to attach to, and
@@ -608,6 +611,9 @@ kelik grammar
 kelik migrate <input.kelik>
 kelik bench   [files...] [--json]
 kelik voice   --transcript <file|-> [-o page.kelik] [--stdout] [--json]
+kelik db create [name] [--file page.kelik] [--json]
+kelik db migrate [--file page.kelik] [--json]
+kelik db status  [--file page.kelik] [--json]
 kelik --version | --help
 ```
 
@@ -623,8 +629,63 @@ diagnostics measure the real output for the resolved target.
 Project format (`kelik.json`, optional): `name`, `entry` (default
 `main.kelik`/`index.kelik`), `outDir` (default `dist`), `target`
 (`"html"`/`"canvas"`; overrides `HEAD TARGET` in builds; unset =
-page `TARGET`, then html), `budget`, `plugins`. Invalid fields are
+page `TARGET`, then html), `budget`, `plugins`, `data` (Kelik Data
+connection, written by `kelik db create`). Invalid fields are
 KL4001/KL4002.
+
+## Kelik Data — GitHub-as-Database (v3.3)
+
+A page can carry a real database with no server: records live as
+JSON in a GitHub repository, and the compiled page reads and
+writes them from the browser through the GitHub Contents API.
+
+```kelik
+ACCOUNT
+    LOGIN "github"
+END ACCOUNT
+DATA "orders" GITHUB "owner/repo"
+    FIELD "name" TEXT PRIVATE REQUIRED
+    FIELD "phone" TEL PRIVATE
+    FIELD "item" TEXT
+    SUBMIT "pr"
+END DATA
+BODY
+    DATATABLE "orders"
+        EDITABLE TRUE
+    END DATATABLE
+    DATAFORM "orders"
+        TITLE "Place an order"
+        SUBMIT "pr"
+        BUTTON "Send order"
+    END DATAFORM
+END BODY
+```
+
+- `kelik db create orders` makes the private repository, writes
+  `schema.json` + empty table files, and records the connection in
+  `kelik.json` (no secrets). `kelik db migrate` applies schema
+  changes (records preserved); `kelik db status` shows counts and
+  drift. The token comes from `KELIK_GITHUB_TOKEN` or a prompt.
+- **PRIVATE fields are encrypted in the browser** (AES-GCM, key
+  from the sign-in password via PBKDF2) — GitHub stores only
+  ciphertext. The compiler *fails the build* if PRIVATE fields
+  target a public repository (KL3033), and a token in source is a
+  hard error (KL3030). Tokens live only in the visitor's browser,
+  encrypted.
+- `SUBMIT "pr"` turns public submissions into Pull Requests the
+  owner merges to accept. Writes merge through SHA conflicts with
+  bounded retry; reads fall back to a local cache with an honest
+  offline banner. The proof record carries schema-hash claims
+  that `kelik verify` recomputes.
+
+Honest limits: every write is a GitHub commit, so this suits
+small sites (orders, enquiries, bookings), not high-volume apps;
+concurrent edits to the same record resolve to the newer write;
+anyone with the password + a repo token can read PRIVATE fields
+(lose the password, lose those values); anonymous submissions to
+a *private* repository need sign-in (fully anonymous forms need a
+public repository, which cannot hold PRIVATE fields). Full
+semantics: SPEC §13.5.
 
 ## For AI agents
 
@@ -700,9 +761,12 @@ the analyzer imports it and `grammar.json` serializes it.
 | 18 | EXPLAIN mode + i18n mechanism (2.2): plain-English walkthroughs with measured checks/suggestions, `--lang en|ur` | Done |
 | 19 | Voice authoring (2.3): deterministic transcript parser, `kelik voice`, Studio microphone contract, Zarvik aliases | Done |
 | 20 | Layout parity (3.0): full-bleed bands, COLUMNS, CAROUSEL, sticky/hero/component styling, WH Driving School acceptance rebuild | Done |
-| 21 | Playground (Kelik Studio) | Not started — voice contract defined in docs/VOICE.md |
-| 22 | Testing | 387 tests, all passing |
-| 23 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 21 | Mobile parity + renderer quality (3.1): hamburger nav, CALLBAR, ACCENT, collapsible chapters, CODE chrome | Done |
+| 22 | Native scroll (3.2): fixed-canvas scrolling, touch direction lock, DPR cap, SVG supersampling | Done |
+| 23 | Kelik Data (3.3): GitHub-as-Database — DATA/ACCOUNT/DATATABLE/DATAFORM, compiler-enforced encryption, PR submissions, `kelik db` | Done |
+| 24 | Playground (Kelik Studio) | Not started — voice contract defined in docs/VOICE.md |
+| 25 | Testing | 442 tests, all passing |
+| 26 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).

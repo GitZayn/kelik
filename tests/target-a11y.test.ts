@@ -185,7 +185,7 @@ describe("canvas keyboard focus order", () => {
     expect(html).toContain("e.key===' '");
     expect(html).toContain("document.getElementById('kelik-reader').focus()");
     // Visible focus outline: multi-ring strokeRect around the region.
-    expect(html).toContain("strokeRect(fh.x-6,fh.y-6,fh.w+12,fh.h+12)");
+    expect(html).toContain("strokeRect(h.x-6,h.y-6,h.w+12,h.h+12)");
   });
 });
 

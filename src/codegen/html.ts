@@ -9,6 +9,7 @@
 import type {
   BodyNode,
   ContainerNode,
+  DataViewNode,
   LeafNode,
   ContainerTag,
   LeafTag,
@@ -18,6 +19,20 @@ import type {
   PropBlockNode,
 } from "../ast.js";
 import { getProp } from "../ast.js";
+import {
+  DATA_STRINGS,
+  dataFormButton,
+  dataSchemaByName,
+  dataViewEditable,
+  dataViewLabels,
+  dataViewTitle,
+  effectiveSubmitMode,
+  extractDataSchema,
+  labelFor,
+  proofDataClaim,
+  type DataTableSchema,
+} from "../data/schema.js";
+import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
 import type { PluginRegistry } from "../plugins.js";
 import {
   BADGE_URL,
@@ -229,6 +244,8 @@ interface RenderContext {
   registry?: PluginRegistry;
   /** STYLE rules by selector (for BACKGROUNDIMAGE/BGALT resolution). */
   rules: Map<string, Prop[]>;
+  /** Kelik Data tables by name (spec 3.3), for DATATABLE/DATAFORM. */
+  data: Map<string, DataTableSchema>;
 }
 
 function ruleProp(ctx: RenderContext, tag: string, name: string): string | undefined {
@@ -396,6 +413,65 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
  * full-width elements carrying their own inner `.wrap`; runs of
  * other nodes are grouped into a `.wrap` column div.
  */
+/**
+ * Kelik Data panel (spec 3.3): the static skeleton the runtime
+ * mounts into. The visible text is exactly dataViewLabels() —
+ * heading, note, field labels, then the submit button (form) or the
+ * loading line (table) — so the AST/mirror token streams agree and
+ * dynamic records are never claimed as static content.
+ */
+function renderDataView(node: DataViewNode, ctx: RenderContext): string {
+  const table = ctx.data.get(node.table);
+  const title = dataViewTitle(node);
+  const labels = dataViewLabels(node, table);
+  const note = labels[1] as string;
+  if (node.kind === "DataTable") {
+    const editable = dataViewEditable(node) ? "true" : "false";
+    const head = (table?.fields ?? [])
+      .map((f) => `<th>${escapeHtml(labelFor(f.name))}</th>`)
+      .join("");
+    return (
+      `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="table" data-kelik-editable="${editable}">` +
+      `<h2>${escapeHtml(title)}</h2>` +
+      `<p class="kd-note">${escapeHtml(note)}</p>` +
+      `<div class="kd-mount"><table class="kd-table"><thead><tr>${head}</tr></thead><tbody></tbody></table></div>` +
+      `<p class="kd-status" role="status">${escapeHtml(DATA_STRINGS.loading)}</p>` +
+      `</section>`
+    );
+  }
+  const submit = effectiveSubmitMode(node, table);
+  const fields = (table?.fields ?? [])
+    .map((f) => {
+      const id = uniqueId(ctx, `kd-${slugify(node.table)}-${slugify(f.name)}`);
+      const type =
+        f.type === "EMAIL"
+          ? "email"
+          : f.type === "TEL"
+            ? "tel"
+            : f.type === "NUMBER"
+              ? "number"
+              : f.type === "DATE"
+                ? "date"
+                : f.type === "PASSWORD"
+                  ? "password"
+                  : "text";
+      const required = f.required ? " required" : "";
+      return (
+        `<div class="kd-field"><label for="${escapeAttr(id)}">${escapeHtml(labelFor(f.name))}</label>` +
+        `<input id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}" type="${type}"${required}></div>`
+      );
+    })
+    .join("");
+  return (
+    `<section class="kelik-data" data-kelik-table="${escapeAttr(node.table)}" data-kelik-view="form" data-kelik-submit="${submit}">` +
+    `<h2>${escapeHtml(title)}</h2>` +
+    `<p class="kd-note">${escapeHtml(note)}</p>` +
+    `<form class="kd-form">${fields}<button type="submit" class="kd-btn kd-primary">${escapeHtml(dataFormButton(node))}</button></form>` +
+    `<p class="kd-status" role="status"></p>` +
+    `</section>`
+  );
+}
+
 function renderFlow(children: BodyNode[], inForm: boolean, ctx: RenderContext): string {
   let out = "";
   let buffer: BodyNode[] = [];
@@ -658,6 +734,9 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       const children = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
       return rendered + children;
     }
+    case "DataTable":
+    case "DataForm":
+      return renderDataView(node, ctx);
     default:
       return renderPropBlock(node, inForm, ctx);
   }
@@ -749,6 +828,12 @@ export function astVisibleTokens(
         return;
       case "Video":
         return;
+      case "DataTable":
+      case "DataForm": {
+        const tables = dataSchemaByName(ast.page ? extractDataSchema(ast.page) : []);
+        tokens.push(...dataViewLabels(node, tables.get(node.table)));
+        return;
+      }
     }
   };
   for (const child of ast.page?.body?.children ?? []) walk(child);
@@ -792,13 +877,23 @@ export function assembleHtml(
   for (const rule of page?.style?.rules ?? []) {
     rules.set(rule.selector.toUpperCase(), rule.props);
   }
-  const ctx: RenderContext = { usedIds: new Set(), registry, rules };
+  const ctx: RenderContext = {
+    usedIds: new Set(),
+    registry,
+    rules,
+    data: dataSchemaByName(page ? extractDataSchema(page) : []),
+  };
   const children = page?.body?.children ?? [];
   let body = renderFlow(children, false, ctx);
   if (options.badgeText) {
     body += `<footer class="kelik-badge"><a href="${BADGE_URL}">${escapeHtml(options.badgeText)}</a></footer>`;
   }
   html += body;
+
+  // Kelik Data (spec 3.3): the deterministic JSON config the data
+  // runtime reads. It carries schema only — never tokens or records.
+  const dataConfig = page ? dataConfigFromAst(page) : null;
+  if (dataConfig) html += dataConfigScript(dataConfig);
 
   // The runtime is a fixed compiler-owned string (see js.ts); it
   // never contains user text, so it is emitted verbatim.
@@ -828,10 +923,17 @@ export function generateHtmlFull(
         contrast: contrastPairsHtml(css, body),
         a11yFragment: body,
         resourceUrls: extractResourceUrls(body),
+        data:
+          ast.page && ast.page.data.length > 0
+            ? proofDataClaim(extractDataSchema(ast.page))
+            : undefined,
         parts: {
           css: css ? byteLen(`<style>${css}</style>`) : 0,
           js: js ? byteLen(`<script>${js}</script>`) : 0,
           body: byteLen(body),
+          ...(ast.page && dataConfigFromAst(ast.page)
+            ? { data: byteLen(dataConfigScript(dataConfigFromAst(ast.page) as NonNullable<ReturnType<typeof dataConfigFromAst>>)) }
+            : {}),
         },
       };
     },

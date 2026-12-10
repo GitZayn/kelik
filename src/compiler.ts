@@ -69,6 +69,12 @@ export interface CompileOptions {
    * as a usage error before compiling).
    */
   lang?: string;
+  /**
+   * Kelik Data (spec 3.3): repository visibility by "owner/repo"
+   * as recorded in kelik.json by `kelik db create`. Overrides the
+   * source REPO prop for the KL3033 PRIVATE-in-public check.
+   */
+  dataRepos?: Record<string, "public" | "private">;
 }
 
 export interface CompileStats {
@@ -189,7 +195,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   const all: Diagnostic[] = [...diagnostics];
 
   if (ast && ast.page) {
-    all.push(...analyze(ast, registry));
+    all.push(...analyze(ast, registry, { dataRepos: options.dataRepos }));
   }
 
   if (!ast || !ast.page || hasErrors(all)) {

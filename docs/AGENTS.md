@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.0`. Keywords are
+   them). Start the file with `// kelik: 3.3`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -129,6 +129,9 @@ result = compile(source);
 | `kelik explain <file> --json` | `{ file, title, description, target, targetSource, sizes, budget, outline, blocks, stats, forms, links, images, style, checks, suggestions, diagnostics, lang }` — measured walkthrough (SPEC §13.2); suggestions carry fix snippets; works on broken files |
 | `kelik migrate <file>` | Reports the spec version the file targets; 1.x/2.x files are compatible under 3.0 and get the applicable notes (1.x: default-target change — add `TARGET "canvas"` to keep canvas output; 1.x/2.x: 3.0 full-bleed bands + 860px column — nest a band in a `DIV` or set `STYLE WIDTH`); unsupported majors exit 1 |
 | `kelik voice --transcript <file\|-> --json` | Spoken-style command transcript → Kelik source: `{ ok, partial, output, title, commands, source, diagnostics, skipped, check }` (SPEC §13.3, docs/VOICE.md). Deterministic parser, no LLM; `KV####` diagnostics point at transcript lines, `skipped[]` names each ununderstood line with a suggestion |
+| `kelik db create [name] --json` | Kelik Data (SPEC §13.5): create the private GitHub database repo for the page's DATA tables, write schema + table files, record the connection in kelik.json (no secrets). Token from `KELIK_GITHUB_TOKEN` or a masked prompt |
+| `kelik db migrate --json` | Apply DATA schema changes to the database repo (removed fields kept + marked, records preserved) |
+| `kelik db status --json` | Database repo visibility, per-table record counts, unsealed-PRIVATE counts, schema drift; refreshes kelik.json visibility |
 
 A diagnostic in JSON:
 
@@ -164,7 +167,7 @@ table (with meanings) is `errorCodes` in `grammar.json` and SPEC §8.
 | --- | --- | --- |
 | KL1001–1003 | lexer | unterminated string, unexpected character, bad escape |
 | KL2001–2007 | parser | expected token, unclosed block, unexpected END, missing string, END name mismatch, content outside PAGE, duplicate PAGE |
-| KL3001–3027 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024), misplaced layout structure (KL3025), invalid layout size (KL3026), hero background without BGALT (KL3027) |
+| KL3001–3037 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024), misplaced layout structure (KL3025), invalid layout size (KL3026), hero background without BGALT (KL3027), invalid ACCENT (KL3028), misplaced CALLBAR (KL3029), Kelik Data: secret in source (KL3030), invalid DATA schema (KL3031), invalid repo reference (KL3032), PRIVATE fields in a public repo (KL3033), data binding / writes without ACCOUNT (KL3034), invalid ACCOUNT (KL3035), invalid SUBMIT (KL3036), invalid/reserved FIELD name (KL3037) |
 | KL4001–4002 | project | unreadable/invalid `kelik.json`, invalid project field |
 
 ## Applying fixes
@@ -195,6 +198,14 @@ Fixes the compiler currently generates:
 | KL3021 invalid BUDGET | Replace with `BUDGET "20KB"` |
 | KL3024 invalid TARGET | Replace with the closest of `"html"`/`"canvas"` (default `"html"`) |
 | KL3026 invalid layout size | Replace with a valid size (page `WIDTH` fixes to `"1100px"`; image `RADIUS`/`WIDTH`/`HEIGHT` to a px size; `POSITION`/`SHADOW`/`TRANSFORM`/`OVERLAY`/`VISIBLE` to the closest allowed value) |
+| KL3030 secret in source | Replace the token literal with `"YOUR_TOKEN"` (then revoke the real token on GitHub), or remove the `TOKEN` property |
+| KL3031 invalid DATA schema | Rename the table to a slug; insert a starter `FIELD`; replace the field type with the closest valid type |
+| KL3032 invalid repo reference | Add `GITHUB "owner/repo"` to the DATA line; replace a malformed repo/REPO with the closest valid value |
+| KL3033 PRIVATE in public repo | Change `REPO` to `"private"` (source-declared case; when kelik.json records the repo as public, make the GitHub repo private and run `kelik db status`) |
+| KL3034 data binding | Rebind the view to the closest declared table; insert an `ACCOUNT` block with `LOGIN "github"` for write views |
+| KL3035 invalid ACCOUNT | Insert `LOGIN "github"`, or replace the LOGIN value with `"github"` |
+| KL3036 invalid SUBMIT | Replace with the closest of `"direct"`/`"pr"` |
+| KL3037 invalid FIELD name | Rename to a valid JSON key (`id` → `id_value`, etc.) |
 
 After applying a fix, always recompile: positions in later
 diagnostics refer to the pre-fix source.
@@ -211,7 +222,7 @@ shapes:
 
 - `BUTTON "Label"` vs the block form with a `TEXT "Label"` prop
   (canonical form folds TEXT into `text`);
-- the `// kelik: 3.0` header the printer always emits
+- the `// kelik: 3.3` header the printer always emits
   (`declaredVersion` normalizes to the spec version).
 
 So the safe editing pattern is: parse → mutate the AST → `print()` →
@@ -300,12 +311,29 @@ part, and `kelik verify` passes on the unedited edit page —
 recompile saved sources for a fresh proof. `#edit=<boxid>` opens
 a box's editor on load.
 
+**Kelik Data (3.3).** `DATA` tables store records as JSON in a
+GitHub repository; the compiled page is the database client.
+Authoring loop: write `ACCOUNT` + `DATA` + `DATATABLE`/
+`DATAFORM`, run `kelik db create` once (private repo + schema +
+kelik.json connection), compile, verify (proof carries `data`
+claims). `PRIVATE` fields are AES-GCM encrypted in the browser;
+PRIVATE + public repo is KL3033 (kelik.json visibility wins over
+the source `REPO` prop — refresh it with `kelik db status`);
+tokens never appear in source (KL3030), kelik.json or output.
+Schema changes go through `kelik db migrate` (records preserved,
+removed fields marked). `compile()` accepts `dataRepos` for the
+KL3033 check; the CLI feeds it from kelik.json automatically.
+Runtime API: `window.KelikData` (`ready`, `unlock`, `addRecord`,
+`submitForm`, `getRecords`). Limits are documented honestly in
+SPEC §13.5 — commit-per-write throughput, shared-key encryption,
+anonymous PR submissions need a public repo.
+
 ## Versioning
 
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"3.0"`) and `ast.declaredVersion` (what
+the compiler implements, `"3.3"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
 of the same major are compatible — minors are additive; a 2.x file
 under 3.0 gets the full-bleed/860px-column note in its warning, a
@@ -333,11 +361,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.0 — line-oriented; one command per line; blocks close with
+Kelik 3.3 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.0`. Exactly one `PAGE` per file.
+with `// kelik: 3.3`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -427,7 +455,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 3.0
+// kelik: 3.3
 PAGE "Home"
 HEAD
     TITLE "Home"
@@ -458,13 +486,30 @@ spoken-style commands into Kelik source deterministically (no AI);
 check }`. Free-form intent is the agent path (this guide), not the
 voice parser — see docs/VOICE.md.
 
+**Kelik Data (3.3):** GitHub-as-Database. Page-level `ACCOUNT`
+(`LOGIN "github"`) + `DATA "table" GITHUB "owner/repo"` with
+`FIELD "name" TYPE [PRIVATE] [REQUIRED]` lines (TYPE ∈ input
+types; `REPO "private"|"public"` default private; `SUBMIT
+"direct"|"pr"` default direct). Body views: `DATATABLE "table"`
+(props TITLE, EDITABLE) and `DATAFORM "table"` (TITLE, SUBMIT,
+BUTTON). PRIVATE fields are AES-GCM encrypted in the browser
+(PBKDF2 from the sign-in password); PRIVATE + public repo fails
+the build (KL3033, kelik.json visibility wins); a token in source
+is KL3030; writes need ACCOUNT (KL3034). Records live in
+`data/<table>.json` + `schema.json` in the repo; PR-mode
+submissions open Pull Requests. `kelik db create|migrate|status`
+manages the repo (token via `KELIK_GITHUB_TOKEN`). Proof gains
+`data` claims; verify checks `data-schema` + `data-encryption`.
+Never put a token in source, kelik.json or compiled output.
+
 **Agent commands:** `kelik grammar` (language definition) ·
 `kelik check <file> --json` (diagnostics; budgets measured against
 the resolved target) · `kelik compile <file> --json`
 (build + stats + proof + parts) · `kelik explain <file> --json`
 (measured page review + fix snippets) · `kelik verify <file.html>
 --json` (recompute proof claims) · `kelik ast <file>` ·
-`kelik bench --json`. Diagnostics carry stable `KL####` codes;
+`kelik bench --json` · `kelik db create|migrate|status` (Kelik
+Data database repos). Diagnostics carry stable `KL####` codes;
 apply a diagnostic's `fix.edits` in reverse order, then recompile.
 Targets: `html` (default) and `canvas` — selection: `--target` >
 `HEAD TARGET` > `html`. Full spec: docs/SPEC.md.
