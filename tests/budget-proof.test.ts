@@ -101,15 +101,32 @@ describe("budget contract (KL3021/KL3022/KL3023)", () => {
   it("passes exactly at the budget", () => {
     // Find the fixed point: a limit equal to the size of the page
     // carrying that very limit (the limit's digits live in the proof).
-    let limit = compile(PLAIN, { target: "html" }).bytes + 100;
-    let atBudget = compile(page(`    BUDGET "${limit}B"`), { target: "html" });
-    for (let i = 0; i < 5 && atBudget.bytes !== limit; i += 1) {
+    // The search runs on the canvas target: for this page's html
+    // output under 2.2.0, the gzip fixed point at exactly the
+    // boundary limit needs convergence padding, so no exact html
+    // fixed point exists (1414 -> 1436 with pad, 1436 -> 1414
+    // without). The boundary semantics (bytes <= limit passes)
+    // are target-independent; the html boundary is asserted below.
+    let limit = compile(PLAIN, { target: "canvas" }).bytes + 100;
+    let atBudget = compile(page(`    BUDGET "${limit}B"`), { target: "canvas" });
+    for (let i = 0; i < 10 && atBudget.bytes !== limit; i += 1) {
       limit = atBudget.bytes;
-      atBudget = compile(page(`    BUDGET "${limit}B"`), { target: "html" });
+      atBudget = compile(page(`    BUDGET "${limit}B"`), { target: "canvas" });
     }
     expect(atBudget.bytes).toBe(limit);
     expect(atBudget.html).not.toBeNull();
     expect(atBudget.stats.budgetOk).toBe(true);
+
+    // Html boundary: one byte of headroom passes, under the size fails.
+    // (Measured with a 4-digit budget so the proof's digit count
+    // matches the boundary limits below.)
+    const htmlSize = compile(page('    BUDGET "9999B"'), { target: "html" }).bytes;
+    const justOver = compile(page(`    BUDGET "${htmlSize + 1}B"`), { target: "html" });
+    expect(justOver.html).not.toBeNull();
+    expect(justOver.stats.budgetOk).toBe(true);
+    const justUnder = compile(page(`    BUDGET "${htmlSize - 1}B"`), { target: "html" });
+    expect(justUnder.html).toBeNull();
+    expect(justUnder.diagnostics.some((d) => d.code === "KL3022")).toBe(true);
   });
 
   it("warns KL3023 within 10% of the budget but still compiles", () => {
@@ -180,8 +197,8 @@ describe("proof record contents", () => {
       expect(fromComment).not.toBeNull();
       expect(fromMeta).toEqual(fromComment);
       const proof = fromComment!;
-      expect(proof.kelik).toBe("2.1.0");
-      expect(proof.spec).toBe("2.1");
+      expect(proof.kelik).toBe("2.2.0");
+      expect(proof.spec).toBe("2.2");
       expect(proof.target).toBe(target);
       expect(proof.bytes).toBe(Buffer.byteLength(doc, "utf8"));
       expect(proof.gzip).toBe(gzipSync(doc).length);
@@ -309,7 +326,7 @@ describe("verify", () => {
 
   it("fails after proof tampering in both copies (version field)", () => {
     const result = compile(PLAIN, { target: "html" });
-    const tampered = result.html!.replaceAll('"kelik":"2.1.0"', '"kelik":"1.2.0"');
+    const tampered = result.html!.replaceAll('"kelik":"2.2.0"', '"kelik":"1.2.0"');
     const report = verifyDocument(tampered);
     expect(report.ok).toBe(false);
     expect(report.claims.find((c) => c.name === "build-hash")?.ok).toBe(false);

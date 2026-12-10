@@ -37,7 +37,7 @@ Why that matters, in order:
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 2.1); the compiler is version 2.1.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 2.2); the compiler is version 2.2.0.
 
 ## Quick start
 
@@ -148,6 +148,76 @@ and a dirty indicator tracks unsaved changes.
 
 ![Click-to-Edit: the edit-demo page with its toolbar and an open heading editor](docs/screenshots/edit-mode.png)
 
+## EXPLAIN mode (v2.2)
+
+`kelik explain page.kelik` prints a plain-English walkthrough of a
+page: what it says, how it is structured, what it costs, and what
+to fix. Everything in it is measured — compiled sizes for both
+targets, WCAG contrast ratios from the proof record, the real
+heading outline — and its suggestions come only from checks that
+actually failed, each with the Kelik snippet that fixes it. A file
+with compile errors still gets a walkthrough of what the parser
+recovered, with plain-English "what to do" guidance per error.
+
+```sh
+kelik explain examples/zee-developers.kelik
+```
+
+Real output (excerpt):
+
+```
+# Explain: examples/zee-developers.kelik
+
+## Page summary
+
+- Title: "Zee Developers | Web Design"
+- Description: "Professional website development services"
+- Target: html (the default: native semantics, smallest output, recommended for SEO-critical pages)
+- Sizes: html 3,103 bytes, canvas 18,178 bytes (no BUDGET set).
+- Reading: 2 paragraphs, about 27 words — roughly 1 minute to read.
+
+## Structure
+
+- A header at the top of the page headed "Zee Developers", with 3 links.
+- The main content area headed "We Build Modern Websites", with 1 paragraph, 1 image, 1 button, 3 list items.
+- A footer at the bottom of the page with 1 paragraph.
+- In total: 1 list (3 items), 1 image.
+
+## Heading outline
+
+- H1 Zee Developers
+- H1 We Build Modern Websites
+  - H2 Our Services
+…
+## Suggestions
+
+1. The page has 2 H1 headings; one main heading keeps the outline (and search signals) clear. Demote the extra H1 "We Build Modern Websites" to H2.
+   Fix:
+     H2 "We Build Modern Websites"
+2. The button colour pair #ffffff on #1677ff measures 4.1:1, below the WCAG 4.5:1 minimum for body text — some readers will struggle to read it. #000000 on the same background passes.
+   Fix:
+     STYLE
+         BUTTON
+             COLOR "#000000"
+         END
+     END STYLE
+3. The image /images/website.jpg declares no WIDTH, so the page layout shifts when it loads. Reserving its width keeps text still.
+```
+
+`kelik explain --json` emits the same report as structured JSON
+(title, target, sizes, budget, outline, blocks, forms, links,
+style/contrast, checks, suggestions, diagnostics — schema in
+SPEC §13.2), and `explain()`/`renderExplainText()` expose it in
+the API. Diagnostics and explain headings can be localised with
+`--lang` (English complete; Urdu is a stub locale proving the
+mechanism — untranslated messages fall back to English and are
+marked `fallback` in JSON):
+
+```sh
+kelik check page.kelik --lang ur --json
+kelik explain page.kelik --lang ur
+```
+
 ## SEO: what we know and what we are measuring
 
 - **HTML target:** ordinary semantic HTML. Nothing hidden, nothing
@@ -195,24 +265,24 @@ and a dirty indicator tracks unsaved changes.
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 2.1.0, bundled examples. Every size
+Compiler `stats.bytes`, Kelik 2.2.0, bundled examples. Every size
 includes the embedded proof record (~1.1 KB) and, on canvas, the
 Reader view (2,332 B) and mirror. Non-edit sizes are unchanged
-from 2.0 apart from proof version fields (a few bytes of proof
+from 2.1 apart from proof version fields (a few bytes of proof
 convergence padding at most).
 
 | Example | HTML target | gzip | Canvas target | gzip |
 | --- | ---: | ---: | ---: | ---: |
-| `plain.kelik` | 1,409 B | 590 B | 16,655 B | 6,000 B |
-| `contact.kelik` | 2,763 B | 1,251 B | 17,336 B | 6,218 B |
-| `zee-developers.kelik` | 3,123 B | 1,410 B | 18,158 B | 6,478 B |
-| `budget.kelik` (budget 20,000) | 2,389 B | 1,043 B | 18,051 B | 6,473 B |
-| `tutorial.kelik` (TARGET canvas) | — | — | 27,576 B | 9,300 B |
-| `edit-demo.kelik` (edit mode) | — | — | 35,593 B | 11,569 B |
+| `plain.kelik` | 1,409 B | 589 B | 16,655 B | 6,000 B |
+| `contact.kelik` | 2,763 B | 1,250 B | 17,336 B | 6,220 B |
+| `zee-developers.kelik` | 3,103 B | 1,406 B | 18,178 B | 6,483 B |
+| `budget.kelik` (budget 20,000) | 2,389 B | 1,046 B | 18,051 B | 6,474 B |
+| `tutorial.kelik` (TARGET canvas) | — | — | 27,576 B | 9,299 B |
+| `edit-demo.kelik` (edit mode) | — | — | 35,568 B | 11,564 B |
 
-The edit-mode row includes the edit runtime: 13,985 B on
+The edit-mode row includes the edit runtime: 13,980 B on
 `edit-demo` (edit JS + toolbar + the embedded source and span map,
-which grow with the page; 9,237 B on the plain page), reported per
+which grow with the page; 9,236 B on the plain page), reported per
 compile as the `edit-runtime` part.
 
 How to read this honestly:
@@ -335,8 +405,9 @@ bytes.
 ## CLI reference
 
 ```
-kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--json]
-kelik check   <input.kelik> [--target html|canvas] [--edit] [--json]
+kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--json]
+kelik check   <input.kelik> [--target html|canvas] [--edit] [--lang en|ur] [--json]
+kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]
 kelik verify  <file.html> [--json]
 kelik build   [dir]
 kelik ast     <input.kelik>
@@ -347,7 +418,9 @@ kelik --version | --help
 ```
 
 Exit codes: `0` success (warnings allowed), `1` compile/read errors,
-`2` usage errors. `--json` modes exist so agents and editors never
+`2` usage errors. (`explain` exits 0 whenever a walkthrough could be
+produced, even for a page with errors; 1 only when no `PAGE` could be
+read.) `--json` modes exist so agents and editors never
 parse human output. `check` codegens internally, so budget
 diagnostics measure the real output for the resolved target.
 
@@ -366,9 +439,15 @@ KL4001/KL4002.
 - **`kelik check --json`** returns structured diagnostics with stable
   codes, spans, and `fix` edits. Apply fixes in reverse document
   order (`applyFix`/`applyEdits` in the API), recompile, repeat.
+- **`kelik explain --json`** returns the structured walkthrough
+  (SPEC §13.2): measured sizes/budget, outline, block summaries,
+  forms/links inventories, contrast pairs, pass/fail checks, and
+  suggestions with fix snippets — an agent's fastest way to review
+  a page it (or a person) wrote.
 - **Programmatic API:** `compile(source, { target, plugins,
-  defaultBudget, edit })` → `{ output, diagnostics, ast, target,
+  defaultBudget, edit, lang })` → `{ output, diagnostics, ast, target,
   stats, proof, parts, edit, editNote, editSpans }`;
+  `explain(source, { lang })` → the walkthrough report;
   `pageTarget`/`resolveTarget`, `buildScene`/`buildSceneWithEdit`/
   `focusOrder`, `applySpanEdit`/`escapeKelikString` (the same
   span-replacement logic the edit runtime uses),
@@ -421,9 +500,10 @@ the analyzer imports it and `grammar.json` serializes it.
 | 15 | Budget contract + proof records (1.2) | Done |
 | 16 | External-review fixes (2.0): html default, canvas a11y + Reader view, honest positioning, VS Code extension, npm prep, showcase + SEO test | Done |
 | 17 | Click-to-Edit (2.1): editable canvas pages, source-span round-trip, Save .kelik | Done |
-| 18 | Playground | Not started |
-| 19 | Testing | 284 tests, all passing |
-| 20 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 18 | EXPLAIN mode + i18n mechanism (2.2): plain-English walkthroughs with measured checks/suggestions, `--lang en|ur` | Done |
+| 19 | Playground | Not started |
+| 20 | Testing | 323 tests, all passing |
+| 21 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -433,7 +513,7 @@ Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 ```sh
 npm install
 npm run build        # tsc -> dist/
-npm test             # vitest run (284 tests)
+npm test             # vitest run (323 tests)
 npm run typecheck    # tsc --noEmit
 npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```
@@ -441,6 +521,8 @@ npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 Suites by phase: lexer, parser, semantic, codegen, canvas,
 target-a11y (target selection, focus order, Reader view), cli,
 budget-proof, edit-mode (Click-to-Edit spans, round-trips, goldens),
+explain (walkthrough, suggestions, JSON schema), i18n (catalogs,
+fallback marking, --lang),
 agent, plugins, bench, tutorial-layout, showcase,
 vscode-grammar. House rules: new language behaviour needs a spec
 entry, a stable diagnostic code, and a test; output-size regressions

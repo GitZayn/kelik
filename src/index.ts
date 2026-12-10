@@ -51,6 +51,26 @@ export {
 } from "./plugins.js";
 export { runBench, type BenchResult } from "./bench.js";
 export {
+  explain,
+  renderExplainText,
+  type ExplainReport,
+  type ExplainOptions,
+  type ExplainCheck,
+  type ExplainSuggestion,
+  type ExplainDiagnostic,
+} from "./explain.js";
+export {
+  AVAILABLE_LANGS,
+  DEFAULT_LANG,
+  isSupportedLang,
+  translate,
+  tr,
+  localizeDiagnostic,
+  localizeDiagnostics,
+  translatedKeys,
+  type Translated,
+} from "./i18n/index.js";
+export {
   formatDiagnostics,
   hasErrors,
   type Diagnostic,
@@ -74,4 +94,4 @@ export type {
 } from "./ast.js";
 export type { Token, TokenKind } from "./tokens.js";
 
-export const VERSION = "2.1.0";
+export const VERSION = "2.2.0";

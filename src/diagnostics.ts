@@ -40,6 +40,17 @@ export interface Diagnostic {
   span: SourceSpan;
   /** Optional structured fix (agent improvement loop). */
   fix?: FixSuggestion;
+  /**
+   * Locale the message was localised into (spec 2.2, §13.1).
+   * Absent for the default English locale, so English output is
+   * unchanged from spec 2.1.
+   */
+  lang?: string;
+  /**
+   * True when `lang` has no translation for this code and the
+   * English message was kept (spec 2.2). Present only with `lang`.
+   */
+  fallback?: boolean;
 }
 
 export function spanAt(line: number, column: number, length = 1): SourceSpan {

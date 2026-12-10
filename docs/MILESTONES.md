@@ -537,3 +537,53 @@ budget contract + proof badge, spec 1.2). Additive minor per SPEC
   features 3–4); structural editing (add/remove blocks) is
   future work if wanted.
 - **Verified at integration:** ☐ — coordinator to confirm
+
+## Milestone 3 — EXPLAIN mode + i18n mechanism (2.2.0, 2026-12-10)
+
+Third of the four novelty features approved 2026-12-10. Additive
+minor per SPEC §12: spec 2.2 / compiler 2.2.0. Kelik is a world
+project — English complete, Urdu a stub locale proving the i18n
+mechanism.
+
+- **Status:** Done
+- **Implemented:**
+  - `kelik explain <file> [--target] [--lang] [--json]`: plain-
+    English walkthrough — page summary (title, description,
+    target + why, budget status or both targets' sizes, reading
+    time), one sentence per top-level block, H1→H2→H3 outline,
+    forms inventory, links inventory (internal/external,
+    duplicate + empty-text flagged), style summary with proof
+    contrast ratios, accessibility/SEO checks, ≤5 suggestions
+    derived only from failed checks (each with the fixing Kelik
+    snippet), diagnostics with "what to do" guidance. Best-effort
+    on broken files (recovered AST; exit 0 when a PAGE could be
+    read). JSON schema documented in SPEC §13.2, deterministic.
+  - i18n: catalogs in `src/i18n/` keyed by KL codes + `explain.*`
+    strings; en complete, ur stub (headings + 6 diagnostics).
+    `--lang` on check/compile/explain; unknown lang = usage error
+    listing available. Fallback to English marked additively in
+    JSON (`lang`/`fallback`); codes/spans/fixes never localised.
+    API: `explain()`, `renderExplainText()`,
+    `compile(source, { lang })`, `localizeDiagnostic()`.
+  - No new commands/props/codes: grammar.json changes only in
+    specVersion; output unchanged apart from proof version fields
+    (2.0 golden hashes still pass with the version swap updated).
+- **Files:** `src/explain.ts` (new), `src/i18n/{en,ur,index}.ts`
+  (new), `src/cli.ts`, `src/compiler.ts`, `src/diagnostics.ts`,
+  `src/grammar.ts`, `src/index.ts`, SPEC §13.1/§13.2 + §8/§12,
+  README (EXPLAIN section with real sample output), AGENTS.md,
+  llms.txt, CHANGELOG [2.2.0], regenerated grammar.json +
+  TextMate grammar.
+- **Tests:** `tests/explain.test.ts` (22) + `tests/i18n.test.ts`
+  (17). Suite: 323/323 (was 284). One pre-existing budget test
+  adjusted: under 2.2.0 the demo page's html output has no exact
+  bytes-equals-budget fixed point (gzip convergence padding at
+  exactly 1,414 B); the exact-budget search now runs on canvas
+  with html boundary semantics asserted separately.
+- **Known limits:** Urdu covers headings + common diagnostics
+  only; explain body prose falls back to English in ur. Reading
+  time is a words÷200 estimate. Suggestions are capped at five
+  and ordered by severity.
+- **Remaining:** Voice authoring (novelty feature 4); fuller Urdu
+  catalog if wanted.
+- **Verified at integration:** ☐ — coordinator to confirm

@@ -1,0 +1,1130 @@
+/**
+ * EXPLAIN mode (spec 2.2, §13.2): a plain-English walkthrough of a
+ * Kelik page — what it says, how it is structured, what it costs,
+ * and what to fix.
+ *
+ * `explain(source, options)` returns a structured report (the
+ * `kelik explain --json` schema); `renderExplainText(report)`
+ * renders the human walkthrough (`kelik explain`). The report is
+ * derived entirely from real measurements: the AST, both targets'
+ * compiled sizes, the proof record's contrast pairs, and the
+ * compiler's own diagnostics. Suggestions come only from checks
+ * that actually failed, each with the Kelik snippet that fixes it;
+ * a clean page gets none.
+ *
+ * Explain is best-effort: a file with compile errors still gets a
+ * walkthrough of whatever the parser recovered, plus plain-English
+ * guidance for each diagnostic.
+ */
+
+import {
+  getProp,
+  walkBody,
+  type BodyNode,
+  type FormNode,
+  type PageNode,
+  type ProgramNode,
+  type Prop,
+  type PropBlockNode,
+} from "./ast.js";
+import { compile, pageTarget, resolveTarget, largestContributors, type Target } from "./compiler.js";
+import type { Diagnostic } from "./diagnostics.js";
+import { pageEditEnabled } from "./edit.js";
+import { ERROR_CODES } from "./grammar.js";
+import { DEFAULT_LANG, tr } from "./i18n/index.js";
+import type { KelikPlugin } from "./plugins.js";
+import {
+  contrastPair,
+  contrastRatio,
+  formatBytes,
+  headingsOk,
+  pageBudgetBytes,
+  type ContrastPair,
+} from "./proof.js";
+
+/* ------------------------------------------------------------------ */
+/* Report schema (spec 2.2 §13.2 — stable, additive)                   */
+/* ------------------------------------------------------------------ */
+
+export interface ExplainOutlineEntry {
+  level: number;
+  text: string;
+}
+
+export interface ExplainBlock {
+  kind: string;
+  summary: string;
+}
+
+export interface ExplainField {
+  name: string;
+  type: string;
+  required: boolean;
+}
+
+export interface ExplainForm {
+  title: string | null;
+  fields: ExplainField[];
+  submitLabel: string | null;
+}
+
+export interface ExplainLink {
+  text: string;
+  url: string;
+  external: boolean;
+  emptyText: boolean;
+  duplicate: boolean;
+}
+
+export interface ExplainImage {
+  source: string;
+  alt: string | null;
+  width: string | null;
+  height: string | null;
+}
+
+export interface ExplainContrast {
+  pair: string;
+  fg: string;
+  bg: string;
+  ratio: number | null;
+  ok: boolean | null;
+}
+
+export interface ExplainCheck {
+  id: string;
+  pass: boolean;
+  detail: string;
+}
+
+export interface ExplainSuggestion {
+  id: string;
+  message: string;
+  fix: string;
+}
+
+export interface ExplainDiagnostic {
+  severity: string;
+  code: string;
+  message: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  guidance: string;
+  fix?: Diagnostic["fix"];
+  lang?: string;
+  fallback?: boolean;
+}
+
+export interface ExplainReport {
+  file: string;
+  title: string | null;
+  description: string | null;
+  target: Target;
+  targetSource: "flag" | "head" | "default";
+  edit: boolean;
+  sizes: { html: number | null; canvas: number | null };
+  budget: { limit: number; used: number | null; ok: boolean | null } | null;
+  outline: ExplainOutlineEntry[];
+  blocks: ExplainBlock[];
+  stats: {
+    paragraphs: number;
+    words: number;
+    readingTimeMinutes: number;
+    lists: number;
+    listItems: number;
+    tables: { rows: number; cols: number }[];
+    codeBlocks: number;
+    images: number;
+  };
+  forms: ExplainForm[];
+  links: { internal: number; external: number; items: ExplainLink[] };
+  images: ExplainImage[];
+  style: {
+    background: string | null;
+    color: string | null;
+    font: string | null;
+    size: string | null;
+    rules: { selector: string; props: Record<string, string> }[];
+    contrast: ExplainContrast[];
+  };
+  checks: ExplainCheck[];
+  suggestions: ExplainSuggestion[];
+  diagnostics: ExplainDiagnostic[];
+  lang: string;
+}
+
+export interface ExplainOptions {
+  /** Display name for the file (default "<input>"). */
+  file?: string;
+  /** Locale for headings and diagnostics (default "en"). */
+  lang?: string;
+  /** Explicit target override (the CLI --target flag). */
+  target?: Target;
+  plugins?: KelikPlugin[];
+  /** Project default budget in bytes (kelik.json "budget"). */
+  defaultBudget?: number | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* AST helpers                                                         */
+/* ------------------------------------------------------------------ */
+
+function propString(props: Prop[], name: string): string | null {
+  const prop = getProp(props, name);
+  return prop !== undefined && typeof prop.value === "string" ? prop.value : null;
+}
+
+function propBool(props: Prop[], name: string): boolean {
+  const prop = getProp(props, name);
+  if (prop === undefined) return false;
+  return prop.value === true || (typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE");
+}
+
+function buttonLabel(node: PropBlockNode): string {
+  return node.text ?? propString(node.props, "TEXT") ?? "Button";
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed === "" ? 0 : trimmed.split(/\s+/).length;
+}
+
+function excerpt(text: string, max = 60): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}
+
+interface Collected {
+  outline: ExplainOutlineEntry[];
+  paragraphs: number;
+  words: number;
+  lists: number;
+  listItems: number;
+  tables: { rows: number; cols: number }[];
+  codeBlocks: number;
+  images: ExplainImage[];
+  links: ExplainLink[];
+  forms: ExplainForm[];
+  hasHeading: boolean;
+  hasLink: boolean;
+  hasButton: boolean;
+  hasCode: boolean;
+  hasSidebar: boolean;
+  hasHeaderBand: boolean;
+}
+
+function collectForm(form: FormNode): ExplainForm {
+  const fields: ExplainField[] = [];
+  let submitLabel: string | null = null;
+  walkBody(form.children, (node) => {
+    if (node.kind === "Input") {
+      fields.push({
+        name: propString(node.props, "NAME") ?? "",
+        type: (propString(node.props, "TYPE") ?? "TEXT").toUpperCase(),
+        required: propBool(node.props, "REQUIRED"),
+      });
+    }
+    if (node.kind === "Button" && submitLabel === null) {
+      const action = (propString(node.props, "ACTION") ?? "").toUpperCase();
+      if (action === "SUBMIT_FORM") submitLabel = buttonLabel(node);
+    }
+  });
+  return { title: form.title, fields, submitLabel };
+}
+
+function collect(page: PageNode): Collected {
+  const out: Collected = {
+    outline: [],
+    paragraphs: 0,
+    words: 0,
+    lists: 0,
+    listItems: 0,
+    tables: [],
+    codeBlocks: 0,
+    images: [],
+    links: [],
+    forms: [],
+    hasHeading: false,
+    hasLink: false,
+    hasButton: false,
+    hasCode: false,
+    hasSidebar: false,
+    hasHeaderBand: false,
+  };
+  const children = page.body?.children ?? [];
+  const styleRules = new Map(
+    (page.style?.rules ?? []).map((r) => [r.selector.toUpperCase(), r.props]),
+  );
+  out.hasHeaderBand =
+    styleRules.has("HEADER") && propString(styleRules.get("HEADER") as Prop[], "BACKGROUND") !== null;
+
+  const linkCounts = new Map<string, number>();
+  walkBody(children, (node) => {
+    switch (node.kind) {
+      case "Leaf": {
+        if (node.tag === "H1" || node.tag === "H2" || node.tag === "H3") {
+          out.outline.push({ level: Number(node.tag[1]), text: node.text });
+          out.hasHeading = true;
+        }
+        if (node.tag === "P") out.paragraphs += 1;
+        if (node.tag === "CODE") {
+          out.codeBlocks += 1;
+          out.hasCode = true;
+        } else {
+          out.words += countWords(node.text);
+        }
+        break;
+      }
+      case "Container": {
+        if (node.tag === "LIST") {
+          out.lists += 1;
+          out.listItems += node.children.filter((c) => c.kind === "Leaf" && c.tag === "ITEM").length;
+        }
+        if (node.tag === "SIDEBAR") out.hasSidebar = true;
+        if (node.tag === "TABLE") {
+          const rows = node.children.filter((c) => c.kind === "Container" && c.tag === "ROW");
+          const cols = rows.reduce(
+            (max, row) =>
+              Math.max(max, (row as { children: BodyNode[] }).children.filter((c) => c.kind === "Leaf" && c.tag === "CELL").length),
+            0,
+          );
+          out.tables.push({ rows: rows.length, cols });
+        }
+        break;
+      }
+      case "Form": {
+        out.forms.push(collectForm(node));
+        break;
+      }
+      case "Image": {
+        out.images.push({
+          source: propString(node.props, "SOURCE") ?? "",
+          alt: propString(node.props, "ALT"),
+          width: propString(node.props, "WIDTH"),
+          height: propString(node.props, "HEIGHT"),
+        });
+        break;
+      }
+      case "Link": {
+        const text = propString(node.props, "TEXT") ?? "";
+        const url = propString(node.props, "URL") ?? "";
+        out.hasLink = true;
+        out.words += countWords(text === "" ? url : text);
+        const key = `${url}\n${text}`;
+        linkCounts.set(key, (linkCounts.get(key) ?? 0) + 1);
+        out.links.push({
+          text,
+          url,
+          external: /^(https?|mailto|tel):/i.test(url.trim()),
+          emptyText: text.trim() === "",
+          duplicate: false,
+        });
+        break;
+      }
+      case "Button": {
+        out.hasButton = true;
+        out.words += countWords(buttonLabel(node));
+        break;
+      }
+      default:
+        break;
+    }
+  });
+  for (const link of out.links) {
+    link.duplicate = (linkCounts.get(`${link.url}\n${link.text}`) ?? 0) > 1;
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Block summaries                                                     */
+/* ------------------------------------------------------------------ */
+
+function descendantCounts(node: BodyNode): {
+  headings: string[];
+  paragraphs: number;
+  links: number;
+  images: number;
+  buttons: number;
+  items: number;
+} {
+  const counts = { headings: [] as string[], paragraphs: 0, links: 0, images: 0, buttons: 0, items: 0 };
+  walkBody([node], (n) => {
+    if (n.kind === "Leaf") {
+      if (n.tag === "H1" || n.tag === "H2" || n.tag === "H3") counts.headings.push(n.text);
+      if (n.tag === "P") counts.paragraphs += 1;
+      if (n.tag === "ITEM") counts.items += 1;
+    }
+    if (n.kind === "Link") counts.links += 1;
+    if (n.kind === "Image") counts.images += 1;
+    if (n.kind === "Button") counts.buttons += 1;
+  });
+  return counts;
+}
+
+function plural(n: number, one: string, many: string): string {
+  return n === 1 ? one : many;
+}
+
+function summariseBlock(node: BodyNode): ExplainBlock {
+  const counts = descendantCounts(node);
+  const firstHeading = counts.headings[0];
+  switch (node.kind) {
+    case "Leaf": {
+      if (node.tag === "H1") return { kind: "H1", summary: `The main heading: "${excerpt(node.text)}".` };
+      if (node.tag === "H2") return { kind: "H2", summary: `A section heading: "${excerpt(node.text)}".` };
+      if (node.tag === "H3") return { kind: "H3", summary: `A sub-heading: "${excerpt(node.text)}".` };
+      if (node.tag === "P")
+        return { kind: "P", summary: `A paragraph of ${countWords(node.text)} ${plural(countWords(node.text), "word", "words")}: "${excerpt(node.text)}".` };
+      if (node.tag === "CODE") {
+        const lines = node.text.split("\n").length;
+        return { kind: "CODE", summary: `A code block with ${lines} ${plural(lines, "line", "lines")}.` };
+      }
+      return { kind: node.tag, summary: `A ${node.tag.toLowerCase()} line: "${excerpt(node.text)}".` };
+    }
+    case "Container": {
+      const parts: string[] = [];
+      if (counts.paragraphs > 0) parts.push(`${counts.paragraphs} ${plural(counts.paragraphs, "paragraph", "paragraphs")}`);
+      if (counts.links > 0) parts.push(`${counts.links} ${plural(counts.links, "link", "links")}`);
+      if (counts.images > 0) parts.push(`${counts.images} ${plural(counts.images, "image", "images")}`);
+      if (counts.buttons > 0) parts.push(`${counts.buttons} ${plural(counts.buttons, "button", "buttons")}`);
+      if (counts.items > 0) parts.push(`${counts.items} list ${plural(counts.items, "item", "items")}`);
+      const headed = firstHeading !== undefined ? ` headed "${excerpt(firstHeading)}"` : "";
+      const detail = `${headed}${parts.length > 0 ? `${headed === "" ? " with" : ", with"} ${parts.join(", ")}` : ""}`;
+      const names: Record<string, string> = {
+        HEADER: "A header at the top of the page",
+        NAV: "A navigation bar",
+        SIDEBAR: "A sidebar for chapter navigation",
+        MAIN: "The main content area",
+        SECTION: "A content section",
+        FOOTER: "A footer at the bottom of the page",
+        DIV: "A grouped block of content",
+        LIST: "A list",
+        TABLE: "A data table",
+        ROW: "A table row",
+      };
+      return { kind: node.tag, summary: `${names[node.tag] ?? "A block"}${detail}.` };
+    }
+    case "Form": {
+      const form = collectForm(node);
+      const title = form.title === null ? "An untitled form" : `A form titled "${excerpt(form.title)}"`;
+      const submit =
+        form.submitLabel === null ? "no submit button" : `a "${excerpt(form.submitLabel)}" submit button`;
+      return {
+        kind: "FORM",
+        summary: `${title} with ${form.fields.length} ${plural(form.fields.length, "field", "fields")} and ${submit}.`,
+      };
+    }
+    case "Image": {
+      const alt = propString(node.props, "ALT");
+      const source = propString(node.props, "SOURCE") ?? "";
+      return {
+        kind: "IMAGE",
+        summary: `An image from ${source === "" ? "(no source)" : source}${alt === null ? " with no alt text" : `, described as "${excerpt(alt)}"`}.`,
+      };
+    }
+    case "Link": {
+      const text = propString(node.props, "TEXT") ?? "";
+      const url = propString(node.props, "URL") ?? "";
+      return { kind: "LINK", summary: `A link "${excerpt(text === "" ? url : text)}" to ${url === "" ? "(no URL)" : url}.` };
+    }
+    case "Button":
+      return { kind: "BUTTON", summary: `A button labelled "${excerpt(buttonLabel(node))}".` };
+    case "Input": {
+      const name = propString(node.props, "NAME") ?? "";
+      const type = (propString(node.props, "TYPE") ?? "TEXT").toUpperCase();
+      return { kind: "INPUT", summary: `A ${type} field named "${excerpt(name)}" outside a form.` };
+    }
+    case "Video": {
+      const source = propString(node.props, "SOURCE") ?? "";
+      return { kind: "VIDEO", summary: `A video from ${source === "" ? "(no source)" : source}.` };
+    }
+    case "Plugin":
+      return { kind: node.name, summary: `A ${node.name} plugin block.` };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Style + contrast                                                    */
+/* ------------------------------------------------------------------ */
+
+function manualContrast(page: PageNode, collected: Collected): ContrastPair[] {
+  const global = page.style?.props ?? [];
+  const rule = (selector: string): Prop[] =>
+    page.style?.rules.find((r) => r.selector.toUpperCase() === selector)?.props ?? [];
+  const bg = propString(global, "BACKGROUND") ?? "#ffffff";
+  const fg = propString(global, "COLOR") ?? "#000000";
+  const pairs: ContrastPair[] = [contrastPair("text", fg, bg)];
+  if (collected.hasHeading) pairs.push(contrastPair("heading", propString(rule("H1"), "COLOR") ?? fg, bg));
+  if (collected.hasLink) pairs.push(contrastPair("link", propString(rule("LINK"), "COLOR") ?? "#0000ee", bg));
+  if (collected.hasButton)
+    pairs.push(
+      contrastPair(
+        "button",
+        propString(rule("BUTTON"), "COLOR") ?? "#000000",
+        propString(rule("BUTTON"), "BACKGROUND") ?? "#efefef",
+      ),
+    );
+  if (collected.hasCode)
+    pairs.push(
+      contrastPair("code", propString(rule("CODE"), "COLOR") ?? fg, propString(rule("CODE"), "BACKGROUND") ?? "#ffffff"),
+    );
+  if (collected.hasHeaderBand)
+    pairs.push(
+      contrastPair(
+        "header",
+        propString(rule("HEADER"), "COLOR") ?? "#ffffff",
+        propString(rule("HEADER"), "BACKGROUND") ?? bg,
+      ),
+    );
+  if (collected.hasSidebar)
+    pairs.push(
+      contrastPair(
+        "sidebar",
+        propString(rule("SIDEBAR"), "COLOR") ?? fg,
+        propString(rule("SIDEBAR"), "BACKGROUND") ?? "#E7E9EB",
+      ),
+    );
+  return pairs;
+}
+
+/** A text colour that passes 4.5:1 on `bg` (black or white, whichever is stronger). */
+function passingColour(bg: string): string {
+  const black = contrastRatio("#000000", bg) ?? 0;
+  const white = contrastRatio("#ffffff", bg) ?? 0;
+  return black >= white ? "#000000" : "#FFFFFF";
+}
+
+const PAIR_SELECTORS: Record<string, string> = {
+  text: "",
+  heading: "H1",
+  link: "LINK",
+  button: "BUTTON",
+  "button-dark": "BUTTON",
+  code: "CODE",
+  header: "HEADER",
+  sidebar: "SIDEBAR",
+};
+
+/* ------------------------------------------------------------------ */
+/* Diagnostic guidance                                                 */
+/* ------------------------------------------------------------------ */
+
+const GUIDANCE: Record<string, string> = {
+  KL1001: "Add the closing double quote before the end of the line.",
+  KL1002: "Remove the unexpected character; sizes and values must be quoted strings, e.g. \"16px\".",
+  KL1003: "Use only the escapes \\\" \\\\ and \\n inside strings.",
+  KL2001: "Check the line against the grammar (kelik grammar): a required token is missing or misplaced.",
+  KL2002: "Close every open block with END (named closers like END BODY are clearest); the diagnostic's fix appends them.",
+  KL2003: "Remove the stray END, or add the block it was meant to close.",
+  KL2004: "Give the command its quoted string on the same line, e.g. H1 \"Heading\".",
+  KL2005: "Make the END name match the innermost open block.",
+  KL2006: "Wrap the page in exactly one PAGE ... END PAGE block.",
+  KL2007: "Keep one PAGE block per file; move extra content into it or into another file.",
+  KL3001: "Use a known command in this position — the message suggests the closest match; kelik grammar lists them all.",
+  KL3002: "Add the missing required property to the block (the fix inserts a placeholder — replace it with the real value).",
+  KL3003: "Use an http:, https:, mailto:, tel: or relative URL.",
+  KL3004: "Use ACTION \"OPEN_CONTACT\" or \"SUBMIT_FORM\"; SUBMIT_FORM only works on a button inside a FORM.",
+  KL3005: "Remove the duplicate block; a page has at most one HEAD, STYLE, BODY and SCRIPT.",
+  KL3006: "Remove the unknown property, or check its spelling against kelik grammar.",
+  KL3007: "Remove the duplicate property line; the first value wins.",
+  KL3008: "Use one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE for the INPUT TYPE.",
+  KL3009: "Add TITLE \"...\" to HEAD — it is the browser-tab and search-result title.",
+  KL3010: "Give the property a value of the right kind (string vs TRUE/FALSE) and within its allowed values.",
+  KL3011: "Move the INPUT inside a FORM so it can submit.",
+  KL3012: "Add a BODY ... END BODY block with the page content.",
+  KL3013: "Rename one INPUT so every NAME produces a unique field id.",
+  KL3014: "Add ALT \"...\" describing the image (ALT \"\" only for purely decorative images).",
+  KL3015: "Register the plugin in kelik.json, or correct the plugin command name.",
+  KL3016: "Update the // kelik: X.Y header to the version you target, or run kelik migrate for guidance.",
+  KL3017: "Fix the plugin definition (shape, duplicate command, or a throwing check()).",
+  KL3019: "Remove < > { } ; url( or expression( from the style value.",
+  KL3020: "Move the command to its proper place: CELL in ROW, ROW in TABLE, SIDEBAR as a direct child of BODY holding H3 and LINK.",
+  KL3021: "Write the budget as a size such as \"20KB\" (decimal units; KiB/MiB are binary).",
+  KL3022: "Shrink the largest contributors named in the message, or raise the BUDGET.",
+  KL3023: "The page is close to its budget: trim content or raise the BUDGET before it fails.",
+  KL3024: "Set TARGET to \"html\" or \"canvas\".",
+  KL4001: "Make kelik.json valid JSON.",
+  KL4002: "Correct the kelik.json field value named in the message.",
+};
+
+function guidanceFor(diagnostic: Diagnostic): string {
+  if (diagnostic.fix !== undefined) {
+    return `${diagnostic.fix.description}, then run kelik check again to confirm.`;
+  }
+  const known = GUIDANCE[diagnostic.code];
+  if (known !== undefined) return known;
+  const meaning = ERROR_CODES.find((e) => e.code === diagnostic.code)?.meaning;
+  return meaning !== undefined
+    ? `Fix this problem: ${meaning}`
+    : "Fix the problem at the reported line, then run kelik check again.";
+}
+
+function toExplainDiagnostic(diagnostic: Diagnostic): ExplainDiagnostic {
+  const out: ExplainDiagnostic = {
+    severity: diagnostic.severity,
+    code: diagnostic.code,
+    message: diagnostic.message,
+    line: diagnostic.span.line,
+    column: diagnostic.span.column,
+    endLine: diagnostic.span.endLine,
+    endColumn: diagnostic.span.endColumn,
+    guidance: guidanceFor(diagnostic),
+  };
+  if (diagnostic.fix !== undefined) out.fix = diagnostic.fix;
+  if (diagnostic.lang !== undefined) {
+    out.lang = diagnostic.lang;
+    out.fallback = diagnostic.fallback ?? false;
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* The explain pipeline                                                */
+/* ------------------------------------------------------------------ */
+
+export function explain(source: string, options: ExplainOptions = {}): ExplainReport {
+  const lang = options.lang ?? DEFAULT_LANG;
+  const file = options.file ?? "<input>";
+  const plugins = options.plugins ?? [];
+
+  const resolved = compile(source, {
+    target: options.target,
+    plugins,
+    defaultBudget: options.defaultBudget,
+    lang,
+  });
+  const ast: ProgramNode | null = resolved.ast;
+  const page = ast?.page ?? null;
+
+  const target: Target = resolveTarget(ast, options.target);
+  const targetSource: ExplainReport["targetSource"] =
+    options.target !== undefined ? "flag" : pageTarget(ast) !== null ? "head" : "default";
+
+  const sizeOf = (t: Target): number | null => {
+    const result = compile(source, { target: t, plugins, edit: false });
+    return result.bytes > 0 ? result.bytes : null;
+  };
+  const sizes = { html: sizeOf("html"), canvas: sizeOf("canvas") };
+
+  const budgetLimit = (ast !== null ? pageBudgetBytes(ast) : null) ?? options.defaultBudget ?? null;
+  const used = sizes[target];
+  const budget =
+    budgetLimit === null
+      ? null
+      : { limit: budgetLimit, used, ok: used === null ? null : used <= budgetLimit };
+
+  const headProps = page?.head?.props ?? [];
+  const title = propString(headProps, "TITLE") ?? page?.name ?? null;
+  const description = propString(headProps, "DESCRIPTION");
+
+  const collected: Collected =
+    page !== null
+      ? collect(page)
+      : {
+          outline: [],
+          paragraphs: 0,
+          words: 0,
+          lists: 0,
+          listItems: 0,
+          tables: [],
+          codeBlocks: 0,
+          images: [],
+          links: [],
+          forms: [],
+          hasHeading: false,
+          hasLink: false,
+          hasButton: false,
+          hasCode: false,
+          hasSidebar: false,
+          hasHeaderBand: false,
+        };
+
+  const blocks: ExplainBlock[] = (page?.body?.children ?? []).map(summariseBlock);
+
+  const contrastPairs: ContrastPair[] =
+    resolved.proof !== null
+      ? resolved.proof.a11y.contrast
+      : page !== null
+        ? manualContrast(page, collected)
+        : [];
+  const contrast: ExplainContrast[] = contrastPairs.map(([pair, fg, bg, ratio, ok]) => ({
+    pair,
+    fg,
+    bg,
+    ratio,
+    ok,
+  }));
+
+  const styleProps = page?.style?.props ?? [];
+  const style: ExplainReport["style"] = {
+    background: propString(styleProps, "BACKGROUND"),
+    color: propString(styleProps, "COLOR"),
+    font: propString(styleProps, "FONT"),
+    size: propString(styleProps, "SIZE"),
+    rules: (page?.style?.rules ?? []).map((rule) => ({
+      selector: rule.selector.toUpperCase(),
+      props: Object.fromEntries(
+        rule.props.map((p) => [p.name, typeof p.value === "string" ? p.value : String(p.value)]),
+      ),
+    })),
+    contrast,
+  };
+
+  /* Checks ------------------------------------------------------- */
+
+  const levels = collected.outline.map((o) => o.level);
+  const h1Count = levels.filter((l) => l === 1).length;
+  const headingOrderOk = levels.length > 0 && headingsOk(levels);
+  let headingDetail: string;
+  if (levels.length === 0) {
+    headingDetail = "The page has no headings; add an H1 so readers and search engines can find the topic.";
+  } else if (levels[0] !== 1) {
+    headingDetail = `The first heading is H${levels[0]} ("${excerpt(collected.outline[0]?.text ?? "")}"), not H1.`;
+  } else {
+    const skipAt = levels.findIndex((l, i) => i > 0 && l > (levels[i - 1] as number) + 1);
+    headingDetail =
+      skipAt === -1
+        ? "Headings descend one level at a time (H1, then H2, then H3)."
+        : `H${levels[skipAt - 1]} jumps straight to H${levels[skipAt]} at "${excerpt(collected.outline[skipAt]?.text ?? "")}", skipping a level.`;
+  }
+
+  const imagesWithAlt = collected.images.filter((i) => i.alt !== null).length;
+  const failingContrast = contrast.filter((c) => c.ok === false);
+  const emptyLinks = collected.links.filter((l) => l.emptyText);
+  const imagesWithoutWidth = collected.images.filter((i) => i.width === null);
+  const formsWithoutSubmit = collected.forms.filter((f) => f.submitLabel === null);
+  const emailNotRequired = collected.forms.flatMap((f) =>
+    f.fields.filter((field) => field.type === "EMAIL" && !field.required).map((field) => ({ form: f, field })),
+  );
+
+  const checks: ExplainCheck[] = [
+    {
+      id: "title-present",
+      pass: title !== null && title.trim() !== "",
+      detail:
+        title !== null && title.trim() !== ""
+          ? `Title is "${excerpt(title)}".`
+          : "No TITLE in HEAD (and no PAGE name to fall back on).",
+    },
+    {
+      id: "description-present",
+      pass: description !== null && description.trim() !== "",
+      detail:
+        description !== null && description.trim() !== ""
+          ? `Description is "${excerpt(description)}".`
+          : "No DESCRIPTION in HEAD; search engines will invent the snippet.",
+    },
+    {
+      id: "single-h1",
+      pass: h1Count === 1,
+      detail:
+        h1Count === 1
+          ? "Exactly one H1."
+          : h1Count === 0
+            ? "No H1 on the page."
+            : `${h1Count} H1 headings; a page should have one main heading.`,
+    },
+    { id: "heading-order", pass: headingOrderOk, detail: headingDetail },
+    {
+      id: "alt-coverage",
+      pass: imagesWithAlt === collected.images.length,
+      detail:
+        collected.images.length === 0
+          ? "No images on this page."
+          : `${imagesWithAlt} of ${collected.images.length} ${plural(collected.images.length, "image has", "images have")} ALT text.`,
+    },
+    {
+      id: "contrast",
+      pass: failingContrast.length === 0,
+      detail:
+        failingContrast.length === 0
+          ? "Every measured colour pair meets WCAG 4.5:1."
+          : failingContrast
+              .map((c) => `${c.pair} text ${c.fg} on ${c.bg} is ${c.ratio}:1 (needs 4.5:1)`)
+              .join("; ") + ".",
+    },
+    {
+      id: "link-text",
+      pass: emptyLinks.length === 0,
+      detail:
+        emptyLinks.length === 0
+          ? "Every link has visible text."
+          : `${emptyLinks.length} ${plural(emptyLinks.length, "link has", "links have")} no TEXT, so the URL itself is shown.`,
+    },
+    {
+      id: "image-dimensions",
+      pass: imagesWithoutWidth.length === 0,
+      detail:
+        collected.images.length === 0
+          ? "No images on this page."
+          : imagesWithoutWidth.length === 0
+            ? "Every image declares a WIDTH."
+            : `${imagesWithoutWidth.length} ${plural(imagesWithoutWidth.length, "image has", "images have")} no WIDTH, so the layout can shift while it loads.`,
+    },
+    {
+      id: "form-submit",
+      pass: formsWithoutSubmit.length === 0,
+      detail:
+        collected.forms.length === 0
+          ? "No forms on this page."
+          : formsWithoutSubmit.length === 0
+            ? "Every form has a SUBMIT_FORM button."
+            : `${formsWithoutSubmit.length} ${plural(formsWithoutSubmit.length, "form has", "forms have")} no SUBMIT_FORM button.`,
+    },
+    {
+      id: "budget",
+      pass: budget === null ? true : budget.ok !== false,
+      detail:
+        budget === null
+          ? `No BUDGET set; html is ${sizes.html === null ? "unknown" : formatBytes(sizes.html)}, canvas is ${sizes.canvas === null ? "unknown" : formatBytes(sizes.canvas)}.`
+          : budget.used === null
+            ? `BUDGET is ${formatBytes(budget.limit)} but the page does not compile yet, so its size is unknown.`
+            : budget.ok
+              ? `${formatBytes(budget.used)} of the ${formatBytes(budget.limit)} budget used (${formatBytes(budget.limit - budget.used)} to spare).`
+              : `${formatBytes(budget.used)} exceeds the ${formatBytes(budget.limit)} budget by ${formatBytes(budget.used - budget.limit)}.`,
+    },
+    {
+      id: "mirror",
+      pass: true,
+      detail:
+        target === "canvas"
+          ? "Canvas target: the page is indexable via its semantic mirror, whose text is identical to the canvas content and proof-verifiable; ranking equivalence with the html target is under measurement, not claimed."
+          : "Html target: native semantic HTML, no mirror needed and no hidden-text risk.",
+    },
+  ];
+
+  /* Suggestions ---------------------------------------------------- */
+
+  const suggestions: ExplainSuggestion[] = [];
+  const add = (suggestion: ExplainSuggestion): void => {
+    if (suggestions.length < 5) suggestions.push(suggestion);
+  };
+
+  if (page === null) {
+    const first = resolved.diagnostics.find((d) => d.severity === "error");
+    add({
+      id: "fix-errors",
+      message: `The file has no readable PAGE block, so there is nothing to walk through yet. ${first !== undefined ? guidanceFor(first) : "Start with a PAGE block."}`,
+      fix: 'PAGE "Home"\nBODY\n    H1 "Hello"\nEND BODY\nEND PAGE',
+    });
+  } else {
+    if (title === null || title.trim() === "") {
+      add({
+        id: "missing-title",
+        message:
+          "The page has no TITLE, so browsers and search results fall back to a generic name. Add a title that says what the page is.",
+        fix: 'HEAD\n    TITLE "Your page title"\nEND HEAD',
+      });
+    }
+    if (description === null || description.trim() === "") {
+      add({
+        id: "missing-description",
+        message:
+          "There is no DESCRIPTION, so Google invents the search snippet from page text. A written description is the snippet you control.",
+        fix: 'HEAD\n    DESCRIPTION "One sentence that sells this page in search results"\nEND HEAD',
+      });
+    }
+    if (h1Count === 0) {
+      add({
+        id: "no-h1",
+        message:
+          "The page has no H1, so its main topic is unclear to readers, screen readers and search engines. Make the main heading an H1.",
+        fix: 'H1 "Your main heading"',
+      });
+    } else if (h1Count > 1) {
+      const extra = collected.outline.filter((o) => o.level === 1)[1];
+      add({
+        id: "multiple-h1",
+        message: `The page has ${h1Count} H1 headings; one main heading keeps the outline (and search signals) clear. Demote the extra H1${extra !== undefined ? ` "${excerpt(extra.text)}"` : ""} to H2.`,
+        fix: `H2 "${extra !== undefined ? excerpt(extra.text, 40) : "Section heading"}"`,
+      });
+    } else if (!headingOrderOk) {
+      const skipAt = levels.findIndex((l, i) => i > 0 && l > (levels[i - 1] as number) + 1);
+      const skipped = skipAt === -1 ? null : collected.outline[skipAt];
+      add({
+        id: "heading-skip",
+        message: `Heading levels skip: ${headingDetail} Screen-reader users navigate by heading level, so levels should descend one at a time.`,
+        fix:
+          skipped !== null
+            ? `H${(levels[skipAt - 1] as number) + 1} "${excerpt(skipped.text, 40)}"`
+            : 'H2 "Section heading"',
+      });
+    }
+    if (failingContrast.length > 0) {
+      const worst = failingContrast.reduce((a, b) => ((a.ratio ?? 99) <= (b.ratio ?? 99) ? a : b));
+      const selector = PAIR_SELECTORS[worst.pair] ?? "";
+      const colour = passingColour(worst.bg);
+      add({
+        id: "low-contrast",
+        message: `The ${worst.pair} colour pair ${worst.fg} on ${worst.bg} measures ${worst.ratio}:1, below the WCAG 4.5:1 minimum for body text — some readers will struggle to read it. ${colour} on the same background passes.`,
+        fix:
+          selector === ""
+            ? `STYLE\n    COLOR "${colour}"\nEND STYLE`
+            : `STYLE\n    ${selector}\n        COLOR "${colour}"\n    END\nEND STYLE`,
+      });
+    }
+    const firstMissingAlt = collected.images.find((i) => i.alt === null);
+    if (firstMissingAlt !== undefined) {
+      add({
+        id: "missing-alt",
+        message: `The image ${firstMissingAlt.source} has no ALT text, so screen readers and search engines cannot tell what it shows. Describe it (or ALT "" if purely decorative).`,
+        fix: `IMAGE\n    SOURCE "${firstMissingAlt.source}"\n    ALT "Describe this image"\nEND`,
+      });
+    }
+    if (imagesWithoutWidth.length > 0) {
+      const image = imagesWithoutWidth[0] as ExplainImage;
+      add({
+        id: "image-no-width",
+        message: `The image ${image.source} declares no WIDTH, so the page layout shifts when it loads. Reserving its width keeps text still.`,
+        fix: `IMAGE\n    SOURCE "${image.source}"\n    ALT "${image.alt ?? "Describe this image"}"\n    WIDTH "600px"\nEND`,
+      });
+    }
+    if (emptyLinks.length > 0) {
+      const link = emptyLinks[0] as ExplainLink;
+      add({
+        id: "empty-link-text",
+        message: `A link to ${link.url} has no TEXT, so visitors see a raw URL and screen readers announce the address. Give it words that say where it goes.`,
+        fix: `LINK\n    TEXT "Describe the destination"\n    URL "${link.url}"\nEND`,
+      });
+    }
+    if (emailNotRequired.length > 0) {
+      const { field } = emailNotRequired[0] as { form: ExplainForm; field: ExplainField };
+      add({
+        id: "form-email-not-required",
+        message: `The email field "${field.name}" is not REQUIRED, so the form can be submitted with no way to reply. Mark it required.`,
+        fix: `INPUT\n    TYPE "EMAIL"\n    NAME "${field.name}"\n    REQUIRED TRUE\nEND`,
+      });
+    }
+    if (formsWithoutSubmit.length > 0) {
+      add({
+        id: "form-no-submit",
+        message:
+          "A form has no SUBMIT_FORM button, so visitors cannot send it. Add a submit button inside the form.",
+        fix: 'BUTTON\n    TEXT "Submit"\n    ACTION "SUBMIT_FORM"\nEND',
+      });
+    }
+    if (budget !== null && budget.used !== null && budget.ok === false) {
+      const raisedKb = Math.ceil(budget.used / 5000) * 5;
+      add({
+        id: "over-budget",
+        message: `The ${target} output is ${formatBytes(budget.used)}, over the ${formatBytes(budget.limit)} budget by ${formatBytes(budget.used - budget.limit)}. Largest contributors: ${largestContributors(resolved.parts)}. Trim those, or raise the budget deliberately.`,
+        fix: `HEAD\n    BUDGET "${raisedKb}KB"\nEND HEAD`,
+      });
+    } else if (budget !== null && budget.used !== null && budget.used >= budget.limit * 0.9) {
+      const raisedKb = Math.ceil(budget.used / 5000) * 5 + 5;
+      add({
+        id: "near-budget",
+        message: `The ${target} output uses ${formatBytes(budget.used)} of its ${formatBytes(budget.limit)} budget — only ${formatBytes(budget.limit - budget.used)} of headroom. One more section will break the budget; trim now or raise it deliberately.`,
+        fix: `HEAD\n    BUDGET "${raisedKb}KB"\nEND HEAD`,
+      });
+    }
+    const seoCritical =
+      description !== null &&
+      description.trim() !== "" &&
+      collected.outline.length >= 2 &&
+      collected.paragraphs >= 2;
+    if (target === "canvas" && seoCritical) {
+      add({
+        id: "canvas-for-seo",
+        message:
+          "This page looks SEO-critical (a written description, a heading outline and real paragraphs) but targets canvas. Canvas pages are indexable via the mirror, but ranking equivalence with html is under measurement — the html target is the safe choice when search matters.",
+        fix: 'HEAD\n    TARGET "html"\nEND HEAD',
+      });
+    }
+  }
+
+  return {
+    file,
+    title,
+    description,
+    target,
+    targetSource,
+    edit: pageEditEnabled(ast),
+    sizes,
+    budget,
+    outline: collected.outline,
+    blocks,
+    stats: {
+      paragraphs: collected.paragraphs,
+      words: collected.words,
+      readingTimeMinutes: Math.max(1, Math.round(collected.words / 200)),
+      lists: collected.lists,
+      listItems: collected.listItems,
+      tables: collected.tables,
+      codeBlocks: collected.codeBlocks,
+      images: collected.images.length,
+    },
+    forms: collected.forms,
+    links: {
+      internal: collected.links.filter((l) => !l.external).length,
+      external: collected.links.filter((l) => l.external).length,
+      items: collected.links,
+    },
+    images: collected.images,
+    style,
+    checks,
+    suggestions,
+    diagnostics: resolved.diagnostics.map(toExplainDiagnostic),
+    lang,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Human rendering                                                     */
+/* ------------------------------------------------------------------ */
+
+function targetWhy(report: ExplainReport): string {
+  const origin =
+    report.targetSource === "flag"
+      ? "chosen by --target"
+      : report.targetSource === "head"
+        ? 'pinned by HEAD TARGET'
+        : "the default";
+  return report.target === "html"
+    ? `html (${origin}: native semantics, smallest output, recommended for SEO-critical pages)`
+    : `canvas (${origin}: identical compiler-controlled rendering; indexable via mirror, ranking equivalence under measurement)`;
+}
+
+export function renderExplainText(report: ExplainReport): string {
+  const lang = report.lang;
+  const lines: string[] = [];
+  const heading = (id: string): void => {
+    lines.push("", `## ${tr(lang, id)}`, "");
+  };
+
+  lines.push(`# ${tr(lang, "explain.title", { file: report.file })}`);
+
+  heading("explain.pageSummary");
+  lines.push(`- Title: ${report.title === null ? "(no title)" : `"${report.title}"`}`);
+  lines.push(
+    `- Description: ${report.description === null || report.description.trim() === "" ? tr(lang, "explain.noDescription") : `"${report.description}"`}`,
+  );
+  lines.push(`- Target: ${targetWhy(report)}`);
+  if (report.edit) {
+    lines.push("- Edit mode: on (HEAD EDIT TRUE) — compiles emit an editable canvas page.");
+  }
+  if (report.budget === null) {
+    lines.push(
+      `- Sizes: html ${report.sizes.html === null ? "does not compile yet" : formatBytes(report.sizes.html)}, canvas ${report.sizes.canvas === null ? "does not compile yet" : formatBytes(report.sizes.canvas)} (no BUDGET set).`,
+    );
+  } else if (report.budget.used === null) {
+    lines.push(`- Budget: ${formatBytes(report.budget.limit)} set, but the page does not compile yet.`);
+  } else {
+    lines.push(
+      `- Budget: ${formatBytes(report.budget.used)} of ${formatBytes(report.budget.limit)} used — ${report.budget.ok ? "within budget" : "OVER BUDGET"} (${report.budget.ok ? `${formatBytes(report.budget.limit - report.budget.used)} to spare` : `${formatBytes(report.budget.used - report.budget.limit)} over`}). Sizes: html ${report.sizes.html === null ? "n/a" : formatBytes(report.sizes.html)}, canvas ${report.sizes.canvas === null ? "n/a" : formatBytes(report.sizes.canvas)}.`,
+    );
+  }
+  lines.push(
+    `- Reading: ${report.stats.paragraphs} ${plural(report.stats.paragraphs, "paragraph", "paragraphs")}, about ${report.stats.words} words — roughly ${report.stats.readingTimeMinutes} ${plural(report.stats.readingTimeMinutes, "minute", "minutes")} to read.`,
+  );
+
+  heading("explain.structure");
+  if (report.blocks.length === 0) {
+    lines.push("The page body is empty (or could not be read).");
+  } else {
+    for (const block of report.blocks) lines.push(`- ${block.summary}`);
+  }
+  const extras: string[] = [];
+  if (report.stats.lists > 0)
+    extras.push(`${report.stats.lists} ${plural(report.stats.lists, "list", "lists")} (${report.stats.listItems} items)`);
+  for (const table of report.stats.tables) extras.push(`a table of ${table.rows} rows × ${table.cols} columns`);
+  if (report.stats.codeBlocks > 0)
+    extras.push(`${report.stats.codeBlocks} code ${plural(report.stats.codeBlocks, "block", "blocks")}`);
+  if (report.stats.images > 0) extras.push(`${report.stats.images} ${plural(report.stats.images, "image", "images")}`);
+  if (extras.length > 0) lines.push(`- In total: ${extras.join(", ")}.`);
+
+  heading("explain.outline");
+  if (report.outline.length === 0) {
+    lines.push(tr(lang, "explain.noHeadings"));
+  } else {
+    for (const entry of report.outline) {
+      lines.push(`${"  ".repeat(entry.level - 1)}- H${entry.level} ${entry.text}`);
+    }
+  }
+
+  heading("explain.forms");
+  if (report.forms.length === 0) {
+    lines.push(tr(lang, "explain.noForms"));
+  } else {
+    report.forms.forEach((form, i) => {
+      lines.push(`- Form ${i + 1}${form.title === null ? "" : ` "${form.title}"`}:`);
+      for (const field of form.fields) {
+        lines.push(`  - ${field.name} (${field.type}${field.required ? ", required" : ", optional"})`);
+      }
+      lines.push(
+        `  - Submit button: ${form.submitLabel === null ? "none — the form cannot be sent" : `"${form.submitLabel}"`}`,
+      );
+    });
+  }
+
+  heading("explain.links");
+  if (report.links.items.length === 0) {
+    lines.push(tr(lang, "explain.noLinks"));
+  } else {
+    lines.push(`- ${report.links.internal} internal, ${report.links.external} external.`);
+    for (const link of report.links.items) {
+      const flags = [
+        link.external ? "external" : "internal",
+        ...(link.emptyText ? ["no link text"] : []),
+        ...(link.duplicate ? ["duplicate"] : []),
+      ];
+      lines.push(`- "${link.text === "" ? link.url : link.text}" → ${link.url} (${flags.join(", ")})`);
+    }
+  }
+
+  heading("explain.style");
+  const styleBits: string[] = [];
+  if (report.style.background !== null) styleBits.push(`background ${report.style.background}`);
+  if (report.style.color !== null) styleBits.push(`text ${report.style.color}`);
+  if (report.style.font !== null) styleBits.push(`font ${report.style.font}`);
+  if (report.style.size !== null) styleBits.push(`base size ${report.style.size}`);
+  lines.push(
+    styleBits.length > 0
+      ? `- Theme: ${styleBits.join(", ")}.`
+      : "- Theme: compiler defaults (black text on white, system font).",
+  );
+  for (const rule of report.style.rules) {
+    const props = Object.entries(rule.props)
+      .map(([k, v]) => `${k.toLowerCase()} ${v}`)
+      .join(", ");
+    lines.push(`- ${rule.selector}: ${props}.`);
+  }
+  for (const pair of report.style.contrast) {
+    lines.push(
+      `- Contrast (${pair.pair}): ${pair.fg} on ${pair.bg} = ${pair.ratio === null ? "unknown" : `${pair.ratio}:1`} ${pair.ok === null ? "(not measurable)" : pair.ok ? "(passes 4.5:1)" : "(FAILS 4.5:1)"}.`,
+    );
+  }
+
+  heading("explain.checks");
+  for (const check of report.checks) {
+    lines.push(`- ${check.pass ? "PASS" : "FAIL"} ${check.id}: ${check.detail}`);
+  }
+
+  heading("explain.suggestions");
+  if (report.suggestions.length === 0) {
+    lines.push(tr(lang, "explain.noSuggestions"));
+  } else {
+    report.suggestions.forEach((suggestion, i) => {
+      lines.push(`${i + 1}. ${suggestion.message}`);
+      lines.push("   Fix:");
+      for (const fixLine of suggestion.fix.split("\n")) lines.push(`     ${fixLine}`);
+    });
+  }
+
+  heading("explain.diagnostics");
+  if (report.diagnostics.length === 0) {
+    lines.push(tr(lang, "explain.noDiagnostics"));
+  } else {
+    for (const diagnostic of report.diagnostics) {
+      lines.push(
+        `- ${diagnostic.severity} ${diagnostic.code} (line ${diagnostic.line}): ${diagnostic.message}`,
+      );
+      lines.push(`  ${tr(lang, "explain.whatToDo")}: ${diagnostic.guidance}`);
+    }
+  }
+
+  return `${lines.join("\n")}\n`;
+}

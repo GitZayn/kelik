@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 2.0`. Keywords are
+   them). Start the file with `// kelik: 2.2`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -69,6 +69,22 @@ disagree, the spec wins.
    pages (or files you pass) and reports bytes/gzip/requests plus
    budget compliance per file. Kelik output is meant to be light —
    if a page grows, check what grew (`parts` in compile JSON).
+8. **Explain the page (2.2).** `kelik explain page.kelik --json`
+   returns a measured review: title/description, target + why,
+   both targets' sizes and budget status, heading outline, one
+   summary per top-level block, forms/links inventories, contrast
+   pairs, pass/fail accessibility/SEO checks, and up to five
+   suggestions — each with the Kelik snippet that fixes it. Run it
+   after compiling: a suggestion means a real check failed (missing
+   DESCRIPTION, heading skip, a 4.1:1 colour pair, thin budget
+   headroom). `kelik explain page.kelik` prints the same as a
+   plain-English walkthrough. Explain works on broken files too
+   (best-effort AST + per-diagnostic "what to do" guidance), so it
+   is the right first command for a page someone hands you.
+   `--lang ur` localises diagnostics and explain headings (Urdu is
+   a stub locale; untranslated messages fall back to English,
+   marked `fallback: true` in JSON). `--lang` also works on
+   `check`/`compile`; unknown codes are usage errors.
 
 Programmatically, the same loop is one import:
 
@@ -96,6 +112,7 @@ result = compile(source);
 | `kelik grammar` | `grammar.json`: the machine-readable language definition |
 | `kelik bench [files...] --json` | Per-file compile stats as JSON (incl. budget compliance) |
 | `kelik verify <file.html> --json` | `{ ok, target, bytes, claims, proof }` — every proof claim recomputed from the file |
+| `kelik explain <file> --json` | `{ file, title, description, target, targetSource, sizes, budget, outline, blocks, stats, forms, links, images, style, checks, suggestions, diagnostics, lang }` — measured walkthrough (SPEC §13.2); suggestions carry fix snippets; works on broken files |
 | `kelik migrate <file>` | Reports the spec version the file targets; 1.x files are compatible under 2.0 and get the default-target note (add `TARGET "canvas"` to keep canvas output); unsupported majors exit 1 |
 
 A diagnostic in JSON:
@@ -118,7 +135,10 @@ A diagnostic in JSON:
 
 Positions are 1-based; `endColumn` is exclusive (just past the last
 character). Codes are stable within a major version — key your
-repair logic on `code`, never on the message text.
+repair logic on `code`, never on the message text. With
+`--lang ur` (2.2) each diagnostic additionally carries `"lang":
+"ur"` and `"fallback": true|false` (true = untranslated, English
+message kept); English JSON has neither field.
 
 ## Error codes
 
@@ -265,7 +285,7 @@ a box's editor on load.
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"2.1"`) and `ast.declaredVersion` (what
+the compiler implements, `"2.2"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
 of the same major are compatible — minors are additive; a 1.x file
 under 2.0 gets the default-target note in its warning).
@@ -292,11 +312,11 @@ files, the 2.0 default-target change.
 
 ## Language card
 
-Kelik 2.1 — line-oriented; one command per line; blocks close with
+Kelik 2.2 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 2.1`. Exactly one `PAGE` per file.
+with `// kelik: 2.2`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -365,7 +385,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 2.1
+// kelik: 2.2
 PAGE "Home"
 HEAD
     TITLE "Home"
@@ -380,10 +400,17 @@ END BODY
 END PAGE
 ```
 
+**EXPLAIN + i18n (2.2):** `kelik explain <file> [--json]` — measured
+plain-English walkthrough (summary, structure, outline, forms/links,
+contrast, checks, ≤5 suggestions with fix snippets; works on broken
+files). `--lang en|ur` on check/compile/explain localises diagnostics
+(en complete; ur stub, English fallback marked `fallback` in JSON).
+
 **Agent commands:** `kelik grammar` (language definition) ·
 `kelik check <file> --json` (diagnostics; budgets measured against
 the resolved target) · `kelik compile <file> --json`
-(build + stats + proof + parts) · `kelik verify <file.html>
+(build + stats + proof + parts) · `kelik explain <file> --json`
+(measured page review + fix snippets) · `kelik verify <file.html>
 --json` (recompute proof claims) · `kelik ast <file>` ·
 `kelik bench --json`. Diagnostics carry stable `KL####` codes;
 apply a diagnostic's `fix.edits` in reverse order, then recompile.

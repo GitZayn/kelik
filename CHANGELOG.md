@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [2.2.0] - 2026-12-10
+
+EXPLAIN + i18n release (language spec 2.2, **additive** per §12):
+the compiler can now describe a page in plain English and speak
+diagnostics in more than one language. No commands, properties or
+diagnostic codes are added (`grammar.json` changes only in
+`specVersion`); no existing program changes meaning and compiled
+output is unchanged apart from proof version fields.
+
+### Added
+
+- **EXPLAIN mode.** `kelik explain page.kelik` prints a
+  plain-English walkthrough: page summary (title, description or
+  "no description — add one for Google", target + why, budget
+  status or both targets' sizes, reading time), one sentence per
+  top-level block, the H1→H2→H3 outline, forms inventory (fields
+  with type/required, submit label), links inventory (internal vs
+  external, duplicates and empty-text links flagged), style
+  summary with WCAG contrast ratios (the proof record's pairs),
+  accessibility/SEO checks, and diagnostics with "what to do"
+  guidance. Suggestions (≤5) come only from checks that actually
+  failed — missing DESCRIPTION, heading skip, a measured
+  low-contrast pair, thin budget headroom, missing ALT/WIDTH,
+  empty link text, an unrequired email field, canvas on an
+  SEO-critical-looking page — each with the Kelik snippet that
+  fixes it; a clean page gets "No suggestions — this page passes
+  all checks". Explain is best-effort: a file with compile errors
+  still gets a walkthrough of the recovered AST (exit 0 when a
+  PAGE could be read). Try it:
+  `kelik explain examples/zee-developers.kelik`.
+- **`kelik explain --json`** — the same report as structured JSON
+  (schema in SPEC §13.2: `file, title, description, target,
+  targetSource, sizes, budget, outline, blocks, stats, forms,
+  links, images, style, checks, suggestions, diagnostics, lang`),
+  deterministically ordered. API: `explain()` +
+  `renderExplainText()`.
+- **i18n mechanism.** Message catalogs in `src/i18n/` keyed by
+  stable IDs (diagnostic codes KL#### + `explain.*` strings).
+  English is complete; Urdu (`ur`) is a stub locale (explain
+  headings + KL1001/KL2002/KL3002/KL3009/KL3014/KL3022) proving
+  the mechanism — Kelik is a world project, English first.
+  `--lang <code>` on `check`/`compile`/`explain` (API:
+  `compile(source, { lang })`); unknown codes are usage errors
+  listing the available languages. Untranslated keys fall back to
+  English, marked additively in JSON (`lang` + `fallback`);
+  English JSON is unchanged in shape. Diagnostic templates keep
+  the instance detail via `{message}`, and codes/spans/fixes are
+  never localised.
+
+### Notes
+
+- The budget fixed-point test now searches on the canvas target:
+  under 2.2.0 this page's html output has no exact
+  bytes-equals-budget fixed point (at exactly 1,414 B the gzip
+  fixed point needs convergence padding → 1,436 B; at 1,436 B it
+  needs none → 1,414 B). Boundary semantics (bytes ≤ limit
+  passes, over fails KL3022) are asserted on both targets.
+- 323 tests passing (was 284): `tests/explain.test.ts` (walkthrough
+  facts, suggestion triggers incl. heading skip / low contrast /
+  budget headroom, clean-page silence, JSON schema + determinism,
+  broken-file walkthroughs, CLI) and `tests/i18n.test.ts`
+  (catalog completeness, Urdu localisation with detail preserved,
+  fallback marking, `--lang` on all three commands, unknown-lang
+  usage errors).
+
 ## [2.1.0] - 2026-12-10
 
 Click-to-Edit release (language spec 2.1, **additive** per §12):

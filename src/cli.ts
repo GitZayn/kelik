@@ -31,14 +31,18 @@ import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
 import { parse } from "./parser.js";
 import { verifyDocument } from "./verify.js";
+import { explain, renderExplainText } from "./explain.js";
+import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
 const VERSION = `kelik ${COMPILER_VERSION}`;
 
 const USAGE = `Usage:
-  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--json]
+  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--json]
                                                    Compile one file (default target: html)
-  kelik check <input.kelik> [--target html|canvas] [--edit] [--json]
+  kelik check <input.kelik> [--target html|canvas] [--edit] [--lang en|ur] [--json]
                                                    Check a file without writing output
+  kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]
+                                                   Plain-English walkthrough of a page
   kelik verify <file.html> [--json]              Verify an emitted file against its proof record
   kelik build [dir]                               Build a project (kelik.json, default: current directory)
   kelik ast <input.kelik>                        Print the AST as JSON
@@ -57,7 +61,19 @@ Edit mode (spec 2.1): --edit (or HEAD EDIT TRUE) emits an editable canvas
 page — click any text to edit it in place, then Save downloads the updated
 .kelik source. Default output name is <name>.edit.html. Editing is a
 canvas feature, so edit mode selects the canvas target (a note is printed
-when it overrides TARGET "html" or --target html).`;
+when it overrides TARGET "html" or --target html).
+
+Explain (spec 2.2): kelik explain prints a plain-English walkthrough —
+page summary, structure, heading outline, forms, links, style with
+contrast ratios, accessibility/SEO checks, and concrete suggestions
+with the Kelik snippet that fixes each one. --json emits the same
+report as structured JSON. A file with errors still gets a
+walkthrough (exit 0 when a PAGE could be read).
+
+Languages (spec 2.2): --lang <code> localises diagnostics and explain
+headings on check/compile/explain. Available: en (complete, default),
+ur (stub: headings + common diagnostics; untranslated messages fall
+back to English and are marked fallback in JSON).`;
 
 type Target = "canvas" | "html";
 
@@ -92,7 +108,29 @@ function diagnosticJson(d: Diagnostic): Record<string, unknown> {
     endColumn: d.span.endColumn,
   };
   if (d.fix) out.fix = d.fix;
+  // Localised diagnostics (spec 2.2) carry lang/fallback additively;
+  // English output has neither field, exactly as in 2.1.
+  if (d.lang !== undefined) {
+    out.lang = d.lang;
+    out.fallback = d.fallback ?? false;
+  }
   return out;
+}
+
+/**
+ * Parse a --lang value. Returns the locale, or null after printing
+ * a usage error (caller returns exit code 2).
+ */
+function parseLang(value: string | undefined): string | null {
+  if (value === undefined) {
+    usageError(`--lang needs a value (available: ${AVAILABLE_LANGS.join(", ")})`);
+    return null;
+  }
+  if (!isSupportedLang(value)) {
+    usageError(`unknown language: ${value} (available: ${AVAILABLE_LANGS.join(", ")})`);
+    return null;
+  }
+  return value;
 }
 
 function diagnosticsJson(diagnostics: Diagnostic[]): string {
@@ -204,9 +242,10 @@ function runCompile(
   defaultBudget?: number | null,
   edit?: boolean,
   sourceName?: string,
+  lang?: string,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget, edit, sourceName });
+    return compile(source, { target, plugins, defaultBudget, edit, sourceName, lang });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -261,6 +300,7 @@ async function commandCompile(args: string[]): Promise<number> {
   let target: Target | undefined;
   let json = false;
   let edit: boolean | undefined;
+  let lang: string | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
@@ -268,6 +308,15 @@ async function commandCompile(args: string[]): Promise<number> {
       json = true;
     } else if (arg === "--edit") {
       edit = true;
+    } else if (arg === "--lang") {
+      const parsed = parseLang(args[i + 1]);
+      if (parsed === null) return 2;
+      lang = parsed;
+      i += 1;
+    } else if (arg.startsWith("--lang=")) {
+      const parsed = parseLang(arg.slice("--lang=".length));
+      if (parsed === null) return 2;
+      lang = parsed;
     } else if (arg === "--target") {
       const value = args[i + 1];
       if (value === undefined) return usageError("--target needs a value (canvas or html)");
@@ -315,6 +364,7 @@ async function commandCompile(args: string[]): Promise<number> {
     loaded.budget,
     edit,
     path.basename(input),
+    lang,
   );
   if (result === null) return 1;
 
@@ -379,11 +429,21 @@ async function commandCheck(args: string[]): Promise<number> {
   let json = false;
   let target: Target | undefined;
   let edit: boolean | undefined;
+  let lang: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--json") json = true;
     else if (arg === "--edit") edit = true;
-    else if (arg === "--target") {
+    else if (arg === "--lang") {
+      const parsed = parseLang(args[i + 1]);
+      if (parsed === null) return 2;
+      lang = parsed;
+      i += 1;
+    } else if (arg.startsWith("--lang=")) {
+      const parsed = parseLang(arg.slice("--lang=".length));
+      if (parsed === null) return 2;
+      lang = parsed;
+    } else if (arg === "--target") {
       const value = args[i + 1];
       if (value === undefined) return usageError("--target needs a value (canvas or html)");
       const parsed = parseTarget(value);
@@ -419,6 +479,7 @@ async function commandCheck(args: string[]): Promise<number> {
     loaded.budget,
     edit,
     path.basename(input),
+    lang,
   );
   if (result === null) return 1;
 
@@ -777,6 +838,80 @@ async function commandVerify(args: string[]): Promise<number> {
 }
 
 /* ------------------------------------------------------------------ */
+/* explain (spec 2.2)                                                  */
+/* ------------------------------------------------------------------ */
+
+async function commandExplain(args: string[]): Promise<number> {
+  let input: string | null = null;
+  let json = false;
+  let target: Target | undefined;
+  let lang: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--lang") {
+      const parsed = parseLang(args[i + 1]);
+      if (parsed === null) return 2;
+      lang = parsed;
+      i += 1;
+    } else if (arg.startsWith("--lang=")) {
+      const parsed = parseLang(arg.slice("--lang=".length));
+      if (parsed === null) return 2;
+      lang = parsed;
+    } else if (arg === "--target") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--target needs a value (canvas or html)");
+      const parsed = parseTarget(value);
+      if (parsed === null) return usageError(`invalid target: ${value} (expected canvas or html)`);
+      target = parsed;
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      const parsed = parseTarget(arg.slice("--target=".length));
+      if (parsed === null) return usageError(`invalid target: ${arg.slice("--target=".length)} (expected canvas or html)`);
+      target = parsed;
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (input === null) input = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (input === null) return usageError("explain needs an input file");
+
+  const { source, exitCode } = readInput(input);
+  if (source === null) return exitCode;
+
+  const loaded = await loadPluginsFor(input);
+  if (loaded.error) {
+    process.stderr.write(`Error: ${loaded.error}\n`);
+    return 1;
+  }
+
+  let report;
+  try {
+    report = explain(source, {
+      file: input,
+      lang,
+      target,
+      plugins: loaded.plugins,
+      defaultBudget: loaded.budget,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: explain failed: ${message}\n`);
+    return 1;
+  }
+
+  if (json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(renderExplainText(report));
+  }
+  // Explain is best-effort (spec 2.2): a walkthrough was produced
+  // whenever a PAGE could be read, even if the page has errors.
+  // Exit 1 only when there was no page to walk through.
+  const noPage = report.suggestions.some((s) => s.id === "fix-errors");
+  return noPage ? 1 : 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -797,6 +932,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandCompile(args);
     case "check":
       return commandCheck(args);
+    case "explain":
+      return commandExplain(args);
     case "verify":
       return commandVerify(args);
     case "build":

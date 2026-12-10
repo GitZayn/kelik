@@ -38,6 +38,7 @@ import { createRegistry, type KelikPlugin } from "./plugins.js";
 import { getProp, type ProgramNode } from "./ast.js";
 import { pageEditEnabled, type EditSpan } from "./edit.js";
 import { formatBytes, pageBudgetBytes, type ProofRecord } from "./proof.js";
+import { localizeDiagnostics } from "./i18n/index.js";
 
 export type { Target };
 
@@ -60,6 +61,14 @@ export interface CompileOptions {
   edit?: boolean;
   /** Source file name for the edit page's Save download. */
   sourceName?: string;
+  /**
+   * Locale for diagnostic messages (spec 2.2, §13.1): "en"
+   * (default) or "ur". Localisation replaces only `message` and
+   * adds `lang`/`fallback`; codes, spans and fixes are unchanged.
+   * An unsupported locale behaves as English (the CLI rejects it
+   * as a usage error before compiling).
+   */
+  lang?: string;
 }
 
 export interface CompileStats {
@@ -156,6 +165,12 @@ export function resolveTarget(ast: ProgramNode | null, explicit?: Target): Targe
 }
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
+  const result = compileInner(source, options);
+  if (options.lang === undefined) return result;
+  return { ...result, diagnostics: localizeDiagnostics(result.diagnostics, options.lang) };
+}
+
+function compileInner(source: string, options: CompileOptions = {}): CompileResult {
   const registry = createRegistry(options.plugins ?? []);
   const { ast, diagnostics } = parse(source, registry);
   // Edit mode (spec 2.1): --edit / options.edit, else HEAD EDIT

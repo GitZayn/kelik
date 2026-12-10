@@ -1,10 +1,15 @@
 # Kelik Language Specification
 
-**Version:** 2.1
-**Status:** Stable for the v2.1 compiler. 2.1 is an additive minor
-release (§12): Click-to-Edit mode (§7.1.9) — `HEAD EDIT TRUE` or
-`kelik compile --edit` emits an editable canvas page whose text can
-be edited in the browser and saved back as `.kelik` source. 2.0 was
+**Version:** 2.2
+**Status:** Stable for the v2.2 compiler. 2.2 is an additive minor
+release (§12): EXPLAIN mode (§13.2) — `kelik explain` prints a
+plain-English walkthrough of a page with measured checks and
+concrete fixes — and an i18n mechanism (§13.1) localising
+diagnostics and explain headings (`--lang en|ur`). 2.1 was an
+additive minor release: Click-to-Edit mode (§7.1.9) — `HEAD EDIT
+TRUE` or `kelik compile --edit` emits an editable canvas page whose
+text can be edited in the browser and saved back as `.kelik`
+source. 2.0 was
 a breaking release (§12): the default output target changed from
 `canvas` to `html`, and pages may pin their target with the `HEAD
 TARGET` property. It also upgraded the canvas target's
@@ -26,7 +31,7 @@ conventional semantic HTML/CSS (§7.2); an opt-in canvas target draws
 the entire page on an HTML `<canvas>` element with a semantic mirror
 and Reader view (§7.1). Target selection is specified in §7.3.
 
-This document is the normative specification of Kelik v2.1: its alphabet,
+This document is the normative specification of Kelik v2.2: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -182,7 +187,7 @@ is terminated exactly like every other line.
 
 ### 3.2 Keywords
 
-The reserved words of Kelik v2.1 are:
+The reserved words of Kelik v2.2 are:
 
 - Structure: `PAGE HEAD BODY STYLE SCRIPT END`
 - HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE TARGET EDIT`
@@ -390,7 +395,7 @@ source.
 
 | Node          | Produced by | Contents |
 | ------------- | ----------- | -------- |
-| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"2.1"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"2.2"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
 | `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
 | `HeadNode`    | `HEAD`      | `props: Prop[]`. |
 | `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
@@ -1367,6 +1372,12 @@ reused or renumbered within a major version (§12).
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
+Diagnostic *codes* are locale-independent; diagnostic *messages* may be
+localised with `--lang` (§13.1). Localisation replaces only the message
+text (instance detail is preserved) and adds `lang`/`fallback` fields to
+JSON output — codes, spans, severities and fixes never change, so tooling
+keyed on `code` is unaffected by locale.
+
 Diagnostics render in the classic compiler format with the offending source
 line and a caret span:
 
@@ -1605,9 +1616,18 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **2.1**). The
-  compiler is versioned with semantic versioning; compiler 2.1.0
-  implements language 2.1.
+- The language is versioned `MAJOR.MINOR` (this document: **2.2**). The
+  compiler is versioned with semantic versioning; compiler 2.2.0
+  implements language 2.2.
+- **Language 2.2 is an additive minor release.** It adds EXPLAIN mode
+  (§13.2: `kelik explain`, its JSON schema, and the `explain()` API) and
+  the i18n mechanism (§13.1: message catalogs keyed by diagnostic code
+  and explain string, `--lang` on `check`/`compile`/`explain`, additive
+  `lang`/`fallback` JSON fields). No commands, properties or diagnostic
+  codes are added, so `grammar.json` changes only in `specVersion`; no
+  existing program changes meaning and compiled output is unchanged
+  apart from proof version fields. A 2.1 file compiles under 2.2
+  without comment.
 - **Language 2.1 is an additive minor release.** It adds the `EDIT`
   head property, Click-to-Edit mode (§7.1.9: `--edit`, the
   `.edit.html` output name, edit-mode target selection), AST
@@ -1671,7 +1691,9 @@ alongside this specification in the compiler repository.)
   the discrepancy is a bug.
 - **Structured diagnostics.** Every diagnostic is available as JSON:
   `{ "severity", "code", "message", "line", "column", "endLine",
-  "endColumn", "fix"? }`. Codes are the stable KL codes of §8. Where a
+  "endColumn", "fix"?, "lang"?, "fallback"? }`. The `lang`/`fallback`
+  fields appear only for localised output (§13.1); English JSON is
+  byte-identical in shape to 2.1. Codes are the stable KL codes of §8. Where a
   mechanical fix exists (a mistyped command, a missing required
   property, an invalid `TARGET`), `fix` carries `{ description, edits }`
   in machine-applicable form (apply edits in reverse document order,
@@ -1709,3 +1731,145 @@ alongside this specification in the compiler repository.)
   1.x files under 2.0 it reports compatibility plus the
   default-target change (and the `TARGET "canvas"` remedy when the
   file has no `TARGET`); for unsupported majors it exits 1 (§12).
+
+### 13.1 Internationalisation (v2.2)
+
+Compiler messages live in **catalogs keyed by stable message IDs**:
+diagnostic codes (`KL####`) and EXPLAIN strings (`explain.*`).
+Templates may carry `{placeholder}` slots; diagnostic templates
+receive `{message}` (the instance-specific English message) and
+`{code}`, so localisation never loses detail such as property names
+or byte counts.
+
+- **Locales.** `en` is complete (every diagnostic code's meaning
+  plus all explain strings) and is the default and the fallback.
+  `ur` (Urdu) is a **stub locale** proving the mechanism: the
+  explain headings and the most common diagnostics (KL1001, KL2002,
+  KL3002, KL3009, KL3014, KL3022). Kelik is a world project —
+  English completeness comes first; further locales and fuller
+  coverage are additive catalog work, not language changes.
+- **Selection.** `--lang <code>` on `kelik check`, `kelik compile`
+  and `kelik explain` (or `lang` in `compile()`/`explain()`
+  options). An unknown code is a usage error (exit 2) listing the
+  available languages. Localisation affects diagnostic messages
+  (human and JSON) and explain headings/fixed lines; explain body
+  prose in a stub locale falls back to English.
+- **Fallback marking.** A key missing from the requested locale
+  renders its English text. In JSON diagnostics this is explicit
+  and additive: localised entries gain `"lang": "<code>"` and
+  `"fallback": true|false` (`true` = untranslated, English kept).
+  English output carries neither field, so existing consumers are
+  unaffected. Codes, spans, severities and fixes are never
+  localised.
+- **Catalog contract.** Adding a locale is adding a catalog; adding
+  a message is adding its English entry (and translations where
+  available). Message IDs are stable within a major version, like
+  diagnostic codes.
+
+### 13.2 EXPLAIN mode (v2.2)
+
+`kelik explain <file.kelik> [--target html|canvas] [--lang <code>]
+[--json]` prints a plain-English walkthrough of one page. It is a
+reading of the page, not a compile: it writes no output file. The
+walkthrough contains:
+
+- **Page summary:** title; description (or "no description — add
+  one for Google"); the resolved target and why (flag / `HEAD
+  TARGET` / default, with the target's trade-off in one line);
+  budget status (bytes used vs `BUDGET`, or both targets' sizes
+  when no budget is set); paragraph/word counts and a reading-time
+  estimate (words ÷ 200, minimum one minute).
+- **Structure:** one sentence per top-level body block (header,
+  nav, sidebar, main, sections, footer, …), plus totals for lists,
+  tables (rows × columns), code blocks and images.
+- **Heading outline:** the H1→H2→H3 tree in document order.
+- **Forms inventory:** each form's fields (name, type, required)
+  and its submit button's label (or that it has none).
+- **Links inventory:** internal vs external counts and every link,
+  flagging duplicates (same text and URL) and empty-text links
+  (no `TEXT`, so the raw URL is shown).
+- **Style summary:** theme colours/font/size, per-element rules,
+  and WCAG contrast pairs with ratios — the proof record's pairs
+  (§7.5) when the page compiles, recomputed from `STYLE` otherwise.
+- **Accessibility & SEO checks:** title/description presence,
+  exactly-one-H1, heading order, ALT coverage, contrast ≥ 4.5:1,
+  link text, image `WIDTH` presence, form submit buttons, budget,
+  and the mirror statement — for canvas, the honest §7.1.3 wording
+  (indexable via the mirror; ranking equivalence under
+  measurement); for html, native semantics with no mirror needed.
+- **Suggestions:** at most five, each derived from a check that
+  actually failed (missing `DESCRIPTION`/`TITLE`, no/multiple H1,
+  heading skip, a low-contrast pair with its measured ratio,
+  missing `ALT`, image without `WIDTH`, empty link text, an email
+  field that is not `REQUIRED`, a form without a submit button,
+  budget overage or headroom under 10%, a canvas target on an
+  SEO-critical-looking page). Each suggestion states what is wrong,
+  why it matters, and the exact Kelik snippet that fixes it. A page
+  passing every check gets none ("No suggestions — this page
+  passes all checks").
+- **Diagnostics:** the compiler's errors/warnings in plain English,
+  each with a "what to do" line (the diagnostic's fix description
+  when it has one, else per-code guidance).
+
+Explain is **best-effort**: a file with compile errors still gets a
+walkthrough of the recovered AST (sizes are then reported as
+unknown), because "explain my broken page" is the primary use.
+Exit codes: 0 when a walkthrough was produced (a `PAGE` could be
+read), 1 when the file is unreadable or has no readable `PAGE`,
+2 for usage errors (including an unknown `--lang`).
+
+**JSON schema (`--json`).** The report is one JSON object with
+deterministic ordering (document order for blocks, outline, forms,
+links and diagnostics; fixed check/suggestion order):
+
+```json
+{
+  "file": "page.kelik",
+  "title": "string | null",
+  "description": "string | null",
+  "target": "html | canvas",
+  "targetSource": "flag | head | default",
+  "edit": false,
+  "sizes": { "html": 3103, "canvas": 18178 },
+  "budget": { "limit": 20000, "used": 3103, "ok": true },
+  "outline": [{ "level": 1, "text": "…" }],
+  "blocks": [{ "kind": "HEADER", "summary": "…" }],
+  "stats": { "paragraphs": 2, "words": 27, "readingTimeMinutes": 1,
+             "lists": 1, "listItems": 3,
+             "tables": [{ "rows": 2, "cols": 2 }],
+             "codeBlocks": 0, "images": 1 },
+  "forms": [{ "title": "Contact", "submitLabel": "Send",
+              "fields": [{ "name": "Email", "type": "EMAIL", "required": true }] }],
+  "links": { "internal": 3, "external": 0,
+             "items": [{ "text": "Home", "url": "/", "external": false,
+                         "emptyText": false, "duplicate": false }] },
+  "images": [{ "source": "/x.jpg", "alt": "…", "width": "600px", "height": null }],
+  "style": { "background": "#F5F8FC", "color": "#172B4D", "font": "Arial",
+             "size": null,
+             "rules": [{ "selector": "BUTTON", "props": { "BACKGROUND": "#1677FF" } }],
+             "contrast": [{ "pair": "text", "fg": "#172b4d", "bg": "#f5f8fc",
+                            "ratio": 13.24, "ok": true }] },
+  "checks": [{ "id": "heading-order", "pass": true, "detail": "…" }],
+  "suggestions": [{ "id": "missing-description", "message": "…", "fix": "HEAD\n…" }],
+  "diagnostics": [{ "severity": "error", "code": "KL3002", "message": "…",
+                    "line": 6, "column": 5, "endLine": 8, "endColumn": 8,
+                    "guidance": "…", "fix": { "…": "…" } }],
+  "lang": "en"
+}
+```
+
+`sizes` values are `null` when that target does not compile;
+`budget` is `null` when no budget applies (its `used`/`ok` are
+`null` when the size is unknown). Check IDs: `title-present`,
+`description-present`, `single-h1`, `heading-order`,
+`alt-coverage`, `contrast`, `link-text`, `image-dimensions`,
+`form-submit`, `budget`, `mirror`. Suggestion IDs:
+`missing-title`, `missing-description`, `no-h1`, `multiple-h1`,
+`heading-skip`, `low-contrast`, `missing-alt`, `image-no-width`,
+`empty-link-text`, `form-email-not-required`, `form-no-submit`,
+`over-budget`, `near-budget`, `canvas-for-seo`, `fix-errors`.
+The schema is additive within a major version: fields may be
+added, never removed or retyped. Programmatically, `explain(source,
+options)` returns this report and `renderExplainText(report)`
+renders the human walkthrough; `explain` never throws on bad
+source (it reports diagnostics instead).
