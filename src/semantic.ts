@@ -15,6 +15,7 @@ import { error, warning } from "./diagnostics.js";
 import type { Diagnostic, FixSuggestion, SourceSpan } from "./diagnostics.js";
 import {
   ACTIONS,
+  BUTTON_VARIANTS,
   COMMANDS,
   HEAD_PROPS as HEAD_PROP_SPECS,
   INPUT_TYPES,
@@ -145,6 +146,16 @@ function isValidUrl(raw: string): boolean {
   if (schemeMatch === null) return true; // relative reference, no scheme
   const scheme = (schemeMatch[1] as string).toLowerCase();
   return ALLOWED_URL_SCHEMES.has(scheme);
+}
+
+/** Placement context threaded through the body walk. */
+interface WalkContext {
+  inList: boolean;
+  inForm: boolean;
+  inRow: boolean;
+  inTable: boolean;
+  inSidebar: boolean;
+  topLevel: boolean;
 }
 
 class Analyzer {
@@ -327,12 +338,16 @@ class Analyzer {
     walkBody(body.children, (node) => {
       if (node.kind === "Form") this.pageHasForm = true;
     });
-    this.walkNodes(body.children, { inList: false, inForm: false }, inputIds);
+    this.walkNodes(
+      body.children,
+      { inList: false, inForm: false, inRow: false, inTable: false, inSidebar: false, topLevel: true },
+      inputIds,
+    );
   }
 
   private walkNodes(
     nodes: BodyNode[],
-    context: { inList: boolean; inForm: boolean },
+    context: WalkContext,
     inputIds: Map<string, Prop>,
   ): void {
     for (const node of nodes) {
@@ -344,21 +359,83 @@ class Analyzer {
           if (node.tag === "ITEM" && !context.inList) {
             this.reportWarning("KL3010", "ITEM outside LIST: items only render inside a LIST", node.span);
           }
+          if (node.tag === "CELL" && !context.inRow) {
+            this.reportWarning("KL3020", "CELL outside ROW: cells only render inside a table ROW", node.span);
+          }
+          if (context.inSidebar && node.tag !== "H3") {
+            this.reportWarning(
+              "KL3020",
+              `${node.tag} inside SIDEBAR: a sidebar holds H3 group headings and LINK chapters`,
+              node.span,
+            );
+          }
           break;
         }
         case "Container": {
           if (!KNOWN_CONTAINER_TAGS.has(node.tag)) {
             this.reportError("KL3001", `Unknown command "${node.tag}"`, node.span);
           }
+          if (node.tag === "ROW" && !context.inTable) {
+            this.reportWarning("KL3020", "ROW outside TABLE: rows only render inside a TABLE", node.span);
+          }
+          if (node.tag === "TABLE") {
+            for (const child of node.children) {
+              if (!(child.kind === "Container" && child.tag === "ROW")) {
+                this.reportWarning(
+                  "KL3020",
+                  "TABLE child is not a ROW: wrap table content in ROW blocks of CELL leaves",
+                  child.span,
+                );
+              }
+            }
+          }
+          if (node.tag === "SIDEBAR") {
+            if (!context.topLevel) {
+              this.reportWarning(
+                "KL3020",
+                "SIDEBAR is not a direct child of BODY: it renders inline instead of as the page sidebar",
+                node.span,
+              );
+            }
+            for (const child of node.children) {
+              const ok =
+                (child.kind === "Leaf" && child.tag === "H3") || child.kind === "Link";
+              if (!ok) {
+                this.reportWarning(
+                  "KL3020",
+                  "SIDEBAR child is not H3 or LINK: a sidebar holds H3 group headings and LINK chapters",
+                  child.span,
+                );
+              }
+            }
+          }
+          if (context.inSidebar) {
+            this.reportWarning(
+              "KL3020",
+              `${node.tag} inside SIDEBAR: a sidebar holds H3 group headings and LINK chapters`,
+              node.span,
+            );
+          }
           this.walkNodes(
             node.children,
-            { inList: context.inList || node.tag === "LIST", inForm: context.inForm },
+            {
+              inList: context.inList || node.tag === "LIST",
+              inForm: context.inForm,
+              inRow: node.tag === "ROW" ? true : context.inRow && node.tag !== "TABLE",
+              inTable: node.tag === "TABLE" ? true : context.inTable,
+              inSidebar: node.tag === "SIDEBAR" ? true : context.inSidebar,
+              topLevel: false,
+            },
             inputIds,
           );
           break;
         }
         case "Form": {
-          this.walkNodes(node.children, { inList: context.inList, inForm: true }, inputIds);
+          this.walkNodes(
+            node.children,
+            { ...context, inForm: true, topLevel: false },
+            inputIds,
+          );
           break;
         }
         case "Image":
@@ -395,7 +472,7 @@ class Analyzer {
    */
   private checkPluginNode(
     node: PluginNode,
-    context: { inList: boolean; inForm: boolean },
+    context: WalkContext,
     inputIds: Map<string, Prop>,
   ): void {
     const command = this.registry?.get(node.name);
@@ -471,7 +548,7 @@ class Analyzer {
 
   private checkPropBlock(
     node: PropBlockNode,
-    context: { inList: boolean; inForm: boolean },
+    context: WalkContext,
     inputIds: Map<string, Prop>,
   ): void {
     const kind = node.kind;
@@ -502,6 +579,33 @@ class Analyzer {
     this.checkUrlProp(getProp(node.props, "SOURCE"), label);
 
     if (kind === "Button") {
+      const variant = getProp(node.props, "VARIANT");
+      if (variant !== undefined) {
+        const value =
+          typeof variant.value === "string" ? variant.value.trim().toLowerCase() : "";
+        if (!BUTTON_VARIANTS.includes(value)) {
+          const closest = closestMatch(value, BUTTON_VARIANTS);
+          this.reportError(
+            "KL3010",
+            `Invalid VARIANT "${String(variant.value)}" in BUTTON: expected one of ${BUTTON_VARIANTS.join(", ")}`,
+            variant.span,
+            closest === null
+              ? undefined
+              : {
+                  description: `Change VARIANT to "${closest}"`,
+                  edits: [
+                    {
+                      line: variant.span.line,
+                      column: variant.span.column,
+                      endLine: variant.span.endLine,
+                      endColumn: variant.span.endColumn,
+                      newText: `VARIANT "${closest}"`,
+                    },
+                  ],
+                },
+          );
+        }
+      }
       const action = getProp(node.props, "ACTION");
       if (action !== undefined) {
         const value = typeof action.value === "string" ? action.value.trim().toUpperCase() : "";

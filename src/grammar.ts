@@ -17,7 +17,7 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "1.0";
+export const SPEC_VERSION = "1.1";
 
 export interface PropSpec {
   name: string;
@@ -83,10 +83,14 @@ export const STYLE_PROPS: PropSpec[] = [
 
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
 export const BODY_COMMANDS: string[] = [
-  "H1", "H2", "H3", "P", "TEXT", "ITEM",
+  "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
   "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
+  "SIDEBAR", "ROW",
   "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM",
 ];
+
+/** Values allowed for BUTTON VARIANT. */
+export const BUTTON_VARIANTS: string[] = ["primary", "dark"];
 
 function leaf(name: string, example: string, description: string): CommandSpec {
   return { name, kind: "leaf", props: [], example, description };
@@ -141,6 +145,8 @@ export const COMMANDS: CommandSpec[] = [
   leaf("P", 'P "A paragraph of text."', "Paragraph. Takes one quoted string."),
   leaf("TEXT", 'TEXT "Inline text"', "Plain text line. Takes one quoted string."),
   leaf("ITEM", 'ITEM "First item"', "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."),
+  leaf("CODE", 'CODE "PAGE \\"Hello\\"\\nBODY"', "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed."),
+  leaf("CELL", 'CELL "Lightweight"', "Table cell. Only renders inside ROW (KL3020 elsewhere). Takes one quoted string."),
   container("HEADER", "HEADER\n    H1 \"Site name\"\nEND", "Page header container."),
   container("NAV", "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND", "Navigation container, typically holding LINK blocks."),
   container("MAIN", "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND", "Main content container."),
@@ -148,7 +154,30 @@ export const COMMANDS: CommandSpec[] = [
   container("FOOTER", "FOOTER\n    P \"Copyright 2026\"\nEND", "Page footer container."),
   container("DIV", "DIV\n    P \"Grouped content\"\nEND", "Generic grouping container."),
   container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
-  container("TABLE", "TABLE\n    TEXT \"Cell\"\nEND", "Table container."),
+  {
+    name: "TABLE",
+    kind: "container",
+    props: [],
+    children: ["ROW"],
+    example: "TABLE\n    ROW\n        CELL \"Feature\"\n        CELL \"Meaning\"\n    END\n    ROW\n        CELL \"Lightweight\"\n        CELL \"356 bytes\"\n    END\nEND",
+    description: "Data table. Children are ROW blocks of CELL leaves; the first ROW renders as the header row. Non-ROW children are KL3020 and render as plain stacked content (v1.0 compatibility).",
+  },
+  {
+    name: "ROW",
+    kind: "container",
+    props: [],
+    children: ["CELL"],
+    example: "ROW\n    CELL \"One\"\n    CELL \"Two\"\nEND",
+    description: "Table row. Only meaningful inside TABLE (KL3020 elsewhere). CELL children are its columns.",
+  },
+  {
+    name: "SIDEBAR",
+    kind: "container",
+    props: [],
+    children: ["H3", "LINK"],
+    example: "SIDEBAR\n    H3 \"Tutorial\"\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n        ACTIVE TRUE\n    END\nEND",
+    description: "Tutorial sidebar. As a direct child of BODY it becomes the page's left column (H3 group headings + LINK chapter links; ACTIVE TRUE highlights the current chapter). On narrow screens it collapses to a horizontal link row. Other children are KL3020.",
+  },
   {
     name: "IMAGE",
     kind: "propBlock",
@@ -167,9 +196,10 @@ export const COMMANDS: CommandSpec[] = [
     props: [
       { name: "TEXT", type: "string", required: false, description: "Visible link text." },
       { name: "URL", type: "string", required: true, description: "Link target: http:, https:, mailto:, tel: or a relative URL (KL3003 otherwise)." },
+      { name: "ACTIVE", type: "boolean", required: false, description: "TRUE marks the current page's link; inside SIDEBAR it renders highlighted. In HTML output it adds class=\"active\" and aria-current=\"page\"." },
     ],
     example: 'LINK\n    TEXT "About"\n    URL "/about"\nEND',
-    description: "Hyperlink block. URL is required (KL3002).",
+    description: "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter).",
   },
   {
     name: "BUTTON",
@@ -177,9 +207,10 @@ export const COMMANDS: CommandSpec[] = [
     props: [
       { name: "TEXT", type: "string", required: false, description: "Button label. The inline form BUTTON \"Label\" sets this without a block." },
       { name: "ACTION", type: "string", required: false, values: [...ACTIONS], description: "OPEN_CONTACT scrolls to the contact form; SUBMIT_FORM submits the enclosing form (KL3004 otherwise)." },
+      { name: "VARIANT", type: "string", required: false, values: [...BUTTON_VARIANTS], description: "primary (default, the BUTTON style colours) or dark (dark #282A35 background, white text) (KL3010 otherwise)." },
     ],
     example: 'BUTTON\n    TEXT "Get Started"\n    ACTION "OPEN_CONTACT"\nEND',
-    description: "Button block, or inline: BUTTON \"Label\" on one line.",
+    description: "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style.",
   },
   {
     name: "INPUT",
@@ -244,6 +275,7 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3016", meaning: "Spec version mismatch: the file declares a different // kelik: X.Y version than the compiler implements (warning)." },
   { code: "KL3017", meaning: "Invalid plugin: a plugin or command shape is malformed, a command is registered twice, or a plugin check() threw." },
   { code: "KL3019", meaning: "Invalid style value: contains < > { } ; url( or expression(." },
+  { code: "KL3020", meaning: "Misplaced structural command: CELL outside ROW, ROW outside TABLE, a non-ROW child of TABLE, a non-H3/LINK child of SIDEBAR, or SIDEBAR not a direct child of BODY (warning; the content still renders in a fallback form)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
 ];
@@ -304,6 +336,7 @@ export interface GrammarJson {
   headProps: PropSpec[];
   actions: string[];
   inputTypes: string[];
+  buttonVariants: string[];
   targets: string[];
   errorCodes: { code: string; meaning: string }[];
 }
@@ -362,6 +395,7 @@ export function buildGrammarJson(registry?: PluginRegistryLike): GrammarJson {
     headProps: HEAD_PROPS.map((p) => ({ ...p })),
     actions: [...ACTIONS],
     inputTypes: [...INPUT_TYPES],
+    buttonVariants: [...BUTTON_VARIANTS],
     targets: ["canvas", "html"],
     errorCodes: ERROR_CODES.map((e) => ({ ...e })),
   };

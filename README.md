@@ -163,9 +163,19 @@ The essentials:
 - **Blocks** open with a keyword and close with `END` (or `END HEAD`,
   `END BODY`, `END PAGE`). Mismatched ends are compile errors (KL2005).
 - **Leaf commands** take one string: `H1 "…"`, `H2`, `H3`, `P`, `TEXT`,
-  `ITEM`. A leaf without its string is KL2004.
+  `ITEM`, and (v1.1) `CODE` for monospace code boxes (`\n` separates
+  lines) and `CELL` for table cells. A leaf without its string is KL2004.
 - **Containers** group children: `HEADER`, `NAV`, `MAIN`, `SECTION`,
-  `FOOTER`, `DIV`, `LIST`, `TABLE`, `FORM`.
+  `FOOTER`, `DIV`, `LIST`, `TABLE`, `FORM`, and (v1.1) `SIDEBAR` —
+  chapter navigation (`H3` headings + `LINK`s, `ACTIVE TRUE` marks the
+  current chapter) that becomes a left column on wide screens and a link
+  row on narrow ones — plus `ROW` for table rows (first `ROW` = header).
+- **Tutorial layout (v1.1).** A `HEADER` with a style `BACKGROUND` is a
+  full-width band (logo + right-aligned nav); a `SECTION` with a
+  `BACKGROUND` is a note/example box; `BUTTON` accepts
+  `VARIANT "dark"`. Together with `SIDEBAR`, `CODE` and `TABLE` these
+  build W3Schools-style tutorial pages — see
+  [`examples/tutorial.kelik`](examples/tutorial.kelik).
 - **Property blocks** — `IMAGE`, `LINK`, `BUTTON`, `INPUT`, `VIDEO` — take
   `KEY "value"` / `KEY TRUE` lines. `BUTTON "text"` is the inline shorthand.
 - **Strings** support `\"`, `\\` and `\n` escapes. `//` starts a comment.
@@ -173,7 +183,7 @@ The essentials:
   `SUBMIT_FORM`, …) — anything else is KL3004. There is no arbitrary
   JavaScript in Kelik source.
 
-See [`examples/`](examples/README.md) for three complete programs and
+See [`examples/`](examples/README.md) for four complete programs and
 `docs/SPEC.md` for the full language specification.
 
 ## CLI reference
@@ -310,7 +320,7 @@ easily as by people:
   improvements are proven, not claimed.
 - **Agent docs:** `docs/AGENTS.md` and `llms.txt` give agents a one-screen
   language card and the full workflow (write → `check --json` → apply
-  fixes → compile → verify stats). Spec versioning (`// kelik: 1.0`
+  fixes → compile → verify stats). Spec versioning (`// kelik: 1.1`
   headers + `kelik migrate`) keeps agent-written code valid across
   releases.
 

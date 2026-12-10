@@ -31,7 +31,7 @@ import { buildGrammarJson, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
 import { parse } from "./parser.js";
 
-const VERSION = "kelik 1.0.0";
+const VERSION = "kelik 1.1.0";
 
 const USAGE = `Usage:
   kelik compile <input.kelik> [-o output.html] [--target canvas|html] [--json]
@@ -502,6 +502,22 @@ async function commandMigrate(args: string[]): Promise<number> {
   if (declared === SPEC_VERSION) {
     process.stdout.write(
       `Spec version: ${declared} (current); no migration needed.\n`,
+    );
+    return 0;
+  }
+  // Minor versions are additive (SPEC §12): a file targeting an
+  // older minor of the same major compiles unchanged.
+  const [declMajor, declMinor] = declared.split(".").map(Number);
+  const [curMajor, curMinor] = SPEC_VERSION.split(".").map(Number);
+  if (declMajor === curMajor && (declMinor ?? 0) <= (curMinor ?? 0)) {
+    process.stdout.write(
+      `Spec version: ${declared} (compiler implements ${SPEC_VERSION}); compatible, no migration needed.\n`,
+    );
+    return 0;
+  }
+  if (declMajor === curMajor) {
+    process.stdout.write(
+      `Spec version: ${declared} is newer than compiler ${SPEC_VERSION}; some ${declared} features may be unsupported.\n`,
     );
     return 0;
   }

@@ -38,7 +38,7 @@ export interface StyleNode {
   span: SourceSpan;
 }
 
-export type LeafTag = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM";
+export type LeafTag = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM" | "CODE" | "CELL";
 
 export interface LeafNode {
   kind: "Leaf";
@@ -55,7 +55,9 @@ export type ContainerTag =
   | "FOOTER"
   | "DIV"
   | "LIST"
-  | "TABLE";
+  | "TABLE"
+  | "SIDEBAR"
+  | "ROW";
 
 export interface ContainerNode {
   kind: "Container";
@@ -123,7 +125,7 @@ export interface PageNode {
 
 export interface ProgramNode {
   kind: "Program";
-  /** Language spec version this AST conforms to, e.g. "1.0". */
+  /** Language spec version this AST conforms to, e.g. "1.1". */
   specVersion: string;
   /** Version declared by a `// kelik: X.Y` header comment, if present. */
   declaredVersion: string | null;

@@ -1,7 +1,8 @@
 # Kelik Language Specification
 
-**Version:** 1.0
-**Status:** Stable for the v1.0 compiler
+**Version:** 1.1
+**Status:** Stable for the v1.1 compiler (additive over 1.0: tutorial-layout
+commands `SIDEBAR`, `CODE`, `ROW`, `CELL`; `LINK ACTIVE`; `BUTTON VARIANT`)
 **File extension:** `.kelik`
 
 Kelik is a programming language for building lightweight websites. A Kelik
@@ -11,7 +12,7 @@ single self-contained web page. The primary output target draws the entire
 page on an HTML `<canvas>` element (see §7.1); an alternative target emits
 conventional HTML/CSS (§7.2).
 
-This document is the normative specification of Kelik v1.0: its alphabet,
+This document is the normative specification of Kelik v1.1: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -28,7 +29,7 @@ blocks:
 | `HEAD`   | Page metadata: title, description, language, author.          |
 | `STYLE`  | Page-wide style properties and per-element style rules.        |
 | `BODY`   | The visible content: headings, text, images, links, forms…     |
-| `SCRIPT` | Reserved for future use; parsed but never executed in v1.0.     |
+| `SCRIPT` | Reserved for future use; parsed but never executed in v1.1.     |
 
 Example:
 
@@ -159,14 +160,14 @@ is terminated exactly like every other line.
 
 ### 3.2 Keywords
 
-The reserved words of Kelik v1.0 are:
+The reserved words of Kelik v1.1 are:
 
 - Structure: `PAGE HEAD BODY STYLE SCRIPT END`
 - HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR`
-- Leaf commands: `H1 H2 H3 P TEXT ITEM`
-- Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE`
+- Leaf commands: `H1 H2 H3 P TEXT ITEM CODE CELL`
+- Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW`
 - Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM`
-- Property names: `SOURCE ALT WIDTH HEIGHT URL ACTION TYPE NAME PLACEHOLDER REQUIRED`
+- Property names: `SOURCE ALT WIDTH HEIGHT URL ACTION TYPE NAME PLACEHOLDER REQUIRED ACTIVE VARIANT`
 - STYLE properties: `BACKGROUND COLOR FONT SIZE RADIUS PADDING MARGIN ALIGN WEIGHT BORDER DISPLAY GAP LINEHEIGHT`
 - Booleans: `TRUE FALSE` (lexed as `Boolean` tokens)
 
@@ -262,11 +263,12 @@ body-item      = leaf | container | prop-block | form-block
                | plugin-block | newline ;
 
 leaf           = leaf-tag, string, newline ;
-leaf-tag       = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM" ;
+leaf-tag       = "H1" | "H2" | "H3" | "P" | "TEXT" | "ITEM" | "CODE"
+               | "CELL" ;
 
 container      = container-tag, newline, { body-item }, end-line ;
 container-tag  = "HEADER" | "NAV" | "MAIN" | "SECTION" | "FOOTER"
-               | "DIV" | "LIST" | "TABLE" ;
+               | "DIV" | "LIST" | "TABLE" | "SIDEBAR" | "ROW" ;
 
 prop-block     = image-block | link-block | button-block
                | input-block | video-block ;
@@ -331,8 +333,18 @@ constraints complete the syntax. Violations are parser (KL2xxx) or semantic
    `// kelik: X.Y` spelling, from before the language was renamed Kelik,
    is accepted as an alias). The declaration is a comment, so it does not
    appear in the token stream; the parser records it as the program's
-   `declaredVersion` (§5). A declared version different from the version
-   the compiler implements is a warning (KL3016), not an error.
+   `declaredVersion` (§5). Minor versions are additive (§12), so a file
+   declaring an older minor of the same major compiles without comment;
+   KL3016 warns only when the declared major differs from the compiler's,
+   or the declared minor is newer than the compiler implements.
+9. **Tutorial-layout placement (v1.1).** The EBNF lets `SIDEBAR`, `ROW`,
+   and `CELL` appear anywhere a container or leaf may appear; semantic
+   analysis checks their placement and warns (KL3020) when it is wrong:
+   `SIDEBAR` must be a direct child of `BODY` and may contain only `H3`
+   group headings and `LINK` items; `ROW` belongs inside `TABLE`; `CELL`
+   belongs inside `ROW`; a `TABLE`'s children should be `ROW`s (the first
+   `ROW` is the header row). Misplaced commands still render with a
+   documented fallback (§7.1.4, §7.2), so a KL3020 page is never blank.
 8. **Plugin commands.** A `plugin:NAME` command (§13, plugins) parses
    generically — the parser needs no plugin knowledge to build the tree.
    In block form, a line starting with a known body command or another
@@ -354,7 +366,7 @@ source.
 
 | Node          | Produced by | Contents |
 | ------------- | ----------- | -------- |
-| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"1.0"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"1.1"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
 | `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
 | `HeadNode`    | `HEAD`      | `props: Prop[]`. |
 | `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
@@ -391,8 +403,16 @@ throws and reports every problem it finds in one pass.
   offending word and, where a close match exists, suggests it.
 - `ITEM` is intended for `LIST` but is permitted anywhere a leaf is allowed
   in v1.0; no diagnostic is issued.
-- `TABLE` is a plain container in v1.0. Dedicated row/cell commands are
-  future work.
+- `TABLE` (v1.1) is a container of `ROW` containers; each `ROW` contains
+  `CELL` leaves. The first `ROW` is the header row. A `TABLE` with no
+  `ROW` children keeps the v1.0 behaviour (children stacked vertically),
+  so v1.0 programs render unchanged.
+- `SIDEBAR` (v1.1) is a container for chapter navigation: `H3` group
+  headings and `LINK` items, placed as a direct child of `BODY`
+  (typically before `MAIN`). Placement violations are KL3020 warnings
+  (§4.1 item 9).
+- `CODE` (v1.1) is a leaf whose string is source code; `\n` separates
+  lines. Code is data, never executed (§11).
 
 ### 6.2 Properties
 
@@ -431,6 +451,7 @@ engines understand an image; an author who wants a decorative image writes
 | -------- | -------- | ------- |
 | `URL`    | yes      | Destination (§6.3). |
 | `TEXT`   | no       | Link text. Defaults to the URL. |
+| `ACTIVE` | no       | Boolean (v1.1). Marks the current page's link — highlighted in a `SIDEBAR`, bold elsewhere. Defaults to `FALSE`. |
 
 **BUTTON** (block form):
 
@@ -438,6 +459,7 @@ engines understand an image; an author who wants a decorative image writes
 | -------- | -------- | ------- |
 | `TEXT`   | no       | Button label. Defaults to `"Button"`. |
 | `ACTION` | no       | Behaviour when clicked (§6.4). |
+| `VARIANT` | no      | Visual variant (v1.1): `"primary"` (default; `BUTTON` style colours) or `"dark"` (dark `#282A35` background, white text). Case-insensitive; anything else is KL3010. |
 
 The inline form `BUTTON "Learn More"` is shorthand for a block with
 `TEXT "Learn More"` and no action.
@@ -505,9 +527,9 @@ per-element rules. All values are strings.
 | `GAP`        | Spacing between children |
 | `LINEHEIGHT` | Line height       |
 
-A style rule's selector is an element name: `H1 H2 H3 P TEXT ITEM HEADER
-NAV MAIN SECTION FOOTER DIV LIST TABLE IMAGE LINK BUTTON INPUT VIDEO FORM
-BODY`. Any other selector is KL3001. Global properties apply to the page
+A style rule's selector is an element name: `H1 H2 H3 P TEXT ITEM CODE
+CELL HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW IMAGE LINK
+BUTTON INPUT VIDEO FORM BODY`. Any other selector is KL3001. Global properties apply to the page
 (the `body` element on the HTML target; the page background and default
 text style on the canvas target). Element rules override global properties
 for that element. If the same element has two rules, both apply in source
@@ -679,7 +701,41 @@ output small and behaviour uniform.
   placeholder (muted) or the current value, with a text caret when
   focused. `PASSWORD` fields mask their value with `•` characters.
 - `DISPLAY "none"` removes an element from layout entirely. Other
-  `DISPLAY` values are treated as block in v1.0 (see §7.1.7).
+  `DISPLAY` values are treated as block in v1.1 (see §7.1.7).
+- **Sidebar layout (v1.1).** When a top-level `SIDEBAR` is present and the
+  viewport is at least 760px wide, the page becomes two columns: content
+  before the sidebar (typically the `HEADER` band) spans the full width;
+  the sidebar occupies a left column (`SIDEBAR` style `WIDTH`, default
+  250px, clamped 160–420px) whose background (`SIDEBAR` style
+  `BACKGROUND`, default `#E7E9EB`) extends the full content height; the
+  remaining content flows in a column right of the sidebar (max 920px).
+  `H3` children are group headings; `LINK` children are full-width rows —
+  the `ACTIVE` link is filled with the button background colour and white
+  text. Below 760px the sidebar collapses to a wrapping horizontal link
+  row on a rounded background band above the main content. Only the first
+  top-level `SIDEBAR` takes the column; later ones render as link rows.
+- **Header band (v1.1).** When `HEADER` has a style `BACKGROUND`, the
+  header is a full-width band: its children draw in the `HEADER` style
+  `COLOR` (default white), headings render at `H3` size (logo scale), and
+  a `NAV` following a heading sits right-aligned on the heading's row
+  when the measured widths fit, otherwise it stacks below. Without a
+  `BACKGROUND`, `HEADER` behaves as a plain container (v1.0 behaviour).
+- **Section bands (v1.1).** When `SECTION` has a style `BACKGROUND`, the
+  section draws a background band (padding, `SECTION` style `RADIUS`,
+  optional `COLOR` for its text) behind its content — note and example
+  boxes are `SECTION`s with a `BACKGROUND`. Without one, sections keep
+  the v1.0 divider behaviour.
+- **Code boxes (v1.1).** `CODE` draws monospace text (the `CODE` style
+  `FONT`/`SIZE`/`BACKGROUND`/`COLOR` when given) in a box with a light
+  border and a 5px left accent bar in the link colour. Lines never wrap;
+  over-long lines are clipped at the box edge.
+- **Tables (v1.1).** A `TABLE` with `ROW` children draws a real table:
+  column widths are proportional to measured cell content (minimum 50px,
+  scaled to the column width), cell text wraps, the first row is the
+  header (button background colour, white bold text), body rows zebra-
+  shade alternately, and rows are separated by hairlines. A `TABLE`
+  without `ROW`s keeps the v1.0 stacked rendering. A `CELL` outside a
+  `ROW` renders as a paragraph (KL3020 warns).
 
 **Style mapping to drawing state.** `STYLE` properties map to canvas
 drawing state as follows. Lengths are CSS lengths (`"16px"`, `"1.5em"`,
@@ -814,7 +870,7 @@ nothing else:
 
 No other elements, attributes, or styles are permitted in the shell. In
 particular there are no content-styling CSS rules, no external resources,
-and no hidden keyboard-capture input in v1.0 (§7.1.6).
+and no hidden keyboard-capture input in v1.1 (§7.1.6).
 
 ### 7.2 HTML target (`--target html`)
 
@@ -834,11 +890,16 @@ and, only when the page contains a `FORM` or any `ACTION`, a small inline
 | `H1`/`H2`/`H3`/`P` | `<h1>`/`<h2>`/`<h3>`/`<p>` |
 | `TEXT` | `<span>` |
 | `ITEM` | `<li>` |
+| `CODE` (v1.1) | `<pre><code>` with the code text HTML-escaped |
 | `HEADER`/`NAV`/`MAIN`/`SECTION`/`FOOTER`/`DIV`/`TABLE` | Same-named elements |
+| `SIDEBAR` (v1.1) | `<aside>`; base CSS floats it left at the `SIDEBAR` style `WIDTH` (default 250px) with its `BACKGROUND`, `MAIN` is offset beside it, and a 760px media query stacks it full-width. The `ACTIVE` link carries `class="active"` (button-background fill) and `aria-current="page"`. |
+| `TABLE`/`ROW`/`CELL` (v1.1) | `<table>`/`<tr>`/`<th>` (first row) or `<td>`; base CSS gives the header row the button background, zebra rows, and cell padding. A `TABLE` without `ROW`s renders its children stacked, as in v1.0. |
+| `HEADER` with `BACKGROUND` (v1.1) | Full-width flex band: `H1` at logo size, `NAV` pushed right, links inherit the header colour. |
+| `SECTION` with `BACKGROUND` (v1.1) | Padded, rounded band via the section's own `background` (note/example boxes). |
 | `LIST` | `<ul>` |
 | `IMAGE` | `<img src alt loading="lazy" decoding="async">` plus `width`/`height` attributes when given (a trailing `px` is stripped) |
-| `LINK` | `<a href>` with `TEXT` (or the URL) as its content |
-| `BUTTON` | `<button type="button">`, or `type="submit"` for `SUBMIT_FORM` inside a form; `ACTION` becomes a `data-kelik-action` attribute handled by the runtime |
+| `LINK` | `<a href>` with `TEXT` (or the URL) as its content; `ACTIVE TRUE` adds `class="active"` and `aria-current="page"` (v1.1) |
+| `BUTTON` | `<button type="button">`, or `type="submit"` for `SUBMIT_FORM` inside a form; `ACTION` becomes a `data-kelik-action` attribute handled by the runtime; `VARIANT "dark"` adds `class="dark"` (`#282A35` background, v1.1) |
 | `INPUT` | `<label for>` + `<input>`; the `id` is `f-` plus a slug of `NAME`; `REQUIRED TRUE` adds `required`; `PLACEHOLDER` adds `placeholder` |
 | `VIDEO` | `<video controls src>` plus `width`/`height` when given |
 | `FORM` | `<form class="kelik-form">`; the title, if any, becomes an `<h2>` |
@@ -937,15 +998,16 @@ reused or renumbered within a major version (§12).
 | KL3007 | warning  | semantic | Duplicate property; the first occurrence wins. |
 | KL3008 | error    | semantic | Invalid input type: `INPUT TYPE` not one of `TEXT EMAIL PASSWORD NUMBER TEL DATE`. |
 | KL3009 | warning  | semantic | Missing `TITLE` in `HEAD` (or no `HEAD` block). |
-| KL3010 | error / warning | semantic | Invalid property value kind (boolean where a string is required, or vice versa) or plugin value outside its allowlist — error; `ITEM` outside `LIST` — warning. |
+| KL3010 | error / warning | semantic | Invalid property value kind (boolean where a string is required, or vice versa), `BUTTON VARIANT` outside `primary|dark`, or plugin value outside its allowlist — error; `ITEM` outside `LIST` — warning. |
 | KL3011 | warning  | semantic | `INPUT` outside `FORM`: inputs only submit inside a form. |
 | KL3012 | error / warning | semantic | Missing `BODY` block (error); empty `BODY` rendering no content (warning). |
 | KL3013 | error    | semantic | Duplicate generated element ID: two `INPUT` `NAME`s produce the same ID. |
 | KL3014 | warning  | semantic | `IMAGE` missing `ALT` text (accessibility). |
 | KL3015 | error    | semantic | Unknown plugin command: no registered plugin provides this `plugin:NAME`. |
-| KL3016 | warning  | parser   | Spec version mismatch: the file declares a different `// kelik: X.Y` version than the compiler implements. |
+| KL3016 | warning  | parser   | Spec version mismatch: the file declares a `// kelik: X.Y` major different from the compiler's, or a newer minor than the compiler implements (§4.1 item 7). |
 | KL3017 | error    | semantic | Invalid plugin: malformed plugin/command shape, duplicate registration, or a plugin `check()` threw. |
 | KL3019 | error    | semantic | Invalid style value: contains `<`, `>`, `{`, `}`, `;`, `url(` or `expression(` (§6.4). |
+| KL3020 | warning  | semantic | Misplaced structural command (v1.1): `CELL` outside `ROW`, `ROW` outside `TABLE`, a non-`ROW` child of `TABLE`, a non-`H3`/`LINK` child of `SIDEBAR`, or `SIDEBAR` not a direct child of `BODY` (§4.1 item 9). Rendering falls back gracefully. |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
@@ -1030,6 +1092,19 @@ breaking change (§12).
 20. **No raw-HTML escape hatch.** There is no way to embed arbitrary HTML
     or CSS in a Kelik program. *Rationale:* an escape hatch would void
     the safety guarantees of §11 and the mirror's anti-cloaking rule.
+21. **Tutorial layout is language, not convention (v1.1).** `SIDEBAR`,
+    `CODE`, and `ROW`/`CELL` tables are first-class commands rather than
+    `DIV` recipes. *Rationale:* documentation sites are Kelik's flagship
+    use case; the canvas engine can only do two-column layout, code
+    boxes, and proportional tables if the language names them.
+22. **Placement problems warn, never blank the page (v1.1).** Misplaced
+    `CELL`/`ROW`/`SIDEBAR` content is KL3020 (warning) with a rendering
+    fallback. *Rationale:* a beginner's slightly-wrong table should still
+    show its text while the diagnostic teaches the right shape.
+23. **`BUTTON VARIANT "dark"` is a fixed colour, not a style lookup
+    (v1.1).** The dark variant is always `#282A35` with white text.
+    *Rationale:* "dark" must mean the same thing on every page and both
+    targets; authors wanting another colour restyle `BUTTON` itself.
 
 ---
 
@@ -1116,9 +1191,11 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **1.0**). The
-  compiler is versioned with semantic versioning; compiler 1.x implements
-  language 1.0.
+- The language is versioned `MAJOR.MINOR` (this document: **1.1**). The
+  compiler is versioned with semantic versioning; compiler 1.1.0
+  implements language 1.1. Language 1.1 is additive over 1.0 (tutorial-
+  layout commands, two properties, one diagnostic code); 1.0 programs
+  compile unchanged, and `kelik migrate` reports them compatible.
 - **Minor language versions are additive:** new commands, properties,
   actions, and diagnostic codes may be added; existing programs keep their
   meaning. New diagnostic codes take the next free number in their range.

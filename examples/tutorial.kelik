@@ -1,0 +1,149 @@
+// kelik: 1.1
+PAGE "Kelik Tutorial"
+HEAD
+    TITLE "Kelik Tutorial"
+    DESCRIPTION "Learn Kelik — the language for building websites without HTML, CSS or JavaScript."
+    AUTHOR "Zain"
+END HEAD
+STYLE
+    BACKGROUND "#ffffff"
+    COLOR "#1d2a32"
+    SIZE "16px"
+    BUTTON
+        BACKGROUND "#04AA6D"
+        COLOR "#ffffff"
+        RADIUS "6px"
+    END
+    LINK
+        COLOR "#04AA6D"
+    END
+    HEADER
+        BACKGROUND "#282A35"
+        COLOR "#ffffff"
+    END
+    SECTION
+        BACKGROUND "#FFF4A3"
+    END
+    H1
+        SIZE "40px"
+    END
+    H2
+        SIZE "30px"
+    END
+END STYLE
+BODY
+    HEADER
+        H1 "KELIK"
+        NAV
+            LINK
+                TEXT "Tutorials"
+                URL "/tutorial"
+            END
+            LINK
+                TEXT "Reference"
+                URL "/reference"
+            END
+            LINK
+                TEXT "Examples"
+                URL "/examples"
+            END
+            LINK
+                TEXT "GitHub"
+                URL "https://github.com/GitZayn/kelik"
+            END
+        END
+    END
+    SIDEBAR
+        H3 "Kelik Tutorial"
+        LINK
+            TEXT "Kelik HOME"
+            URL "/"
+            ACTIVE TRUE
+        END
+        LINK
+            TEXT "Kelik Intro"
+            URL "/intro"
+        END
+        LINK
+            TEXT "Kelik Install"
+            URL "/install"
+        END
+        LINK
+            TEXT "Kelik Syntax"
+            URL "/syntax"
+        END
+        LINK
+            TEXT "Kelik Headings"
+            URL "/headings"
+        END
+        LINK
+            TEXT "Kelik Links"
+            URL "/links"
+        END
+        LINK
+            TEXT "Kelik Forms"
+            URL "/forms"
+        END
+        LINK
+            TEXT "Kelik Style"
+            URL "/style"
+        END
+        H3 "Kelik Reference"
+        LINK
+            TEXT "All Commands"
+            URL "/commands"
+        END
+        LINK
+            TEXT "Error Codes"
+            URL "/errors"
+        END
+    END
+    MAIN
+        H1 "Kelik Tutorial"
+        P "Learn Kelik — the language for building websites without HTML, CSS or JavaScript."
+        BUTTON "Start learning Kelik now »"
+        H3 "Example"
+        CODE "PAGE \"Hello\"\nBODY\n    H1 \"Hello, world\"\n    P \"This page was written in Kelik.\"\n    BUTTON \"Learn More\"\nEND BODY\nEND PAGE"
+        BUTTON "Try it Yourself »"
+        H2 "What is Kelik?"
+        P "Kelik is a small programming language for building websites. You write a page in plain, readable blocks — PAGE, HEAD, BODY, H1, BUTTON — and the Kelik compiler turns it into a single self-contained file that runs in any browser."
+        P "Kelik pages render on canvas, so the output carries no HTML or CSS content elements. A semantic text layer mirrors your content, so Google can still rank your site."
+        H2 "Why learn Kelik?"
+        TABLE
+            ROW
+                CELL "Feature"
+                CELL "What it means"
+            END
+            ROW
+                CELL "Lightweight"
+                CELL "A complete page can be 356 bytes"
+            END
+            ROW
+                CELL "Error checking"
+                CELL "Problems reported with line numbers"
+            END
+            ROW
+                CELL "Google-friendly"
+                CELL "Title, description and content indexed"
+            END
+            ROW
+                CELL "Agent-first"
+                CELL "AI agents can write and fix Kelik code"
+            END
+        END
+        SECTION
+            P "Note: Kelik is free and open source. Install it from GitHub in five minutes — see the Kelik Install chapter."
+        END
+        H2 "Install Kelik"
+        CODE "git clone https://github.com/GitZayn/kelik\nnpm install && npm run build\nnode dist/cli.js compile page.kelik"
+        BUTTON
+            TEXT "Next: Kelik Intro »"
+            VARIANT "dark"
+        END
+    END
+    FOOTER
+        P "Kelik — created by Zain, Zee Developers · Version 1.1"
+        P "A New Language. A New Way to Build Technology."
+    END
+END BODY
+END PAGE

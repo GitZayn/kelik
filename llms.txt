@@ -45,7 +45,7 @@ Exit codes: 0 success (warnings allowed), 1 compile/read errors,
 ```ts
 import { compile, parse, print, buildGrammarJson, applyFix } from "kelik";
 
-const grammar = buildGrammarJson();        // language definition (specVersion "1.0")
+const grammar = buildGrammarJson();        // language definition (specVersion "1.1")
 const result = compile(source, { target: "canvas" });
 // result: { output, html, diagnostics, ast, target, stats, bytes }
 // diagnostics: { severity, code, message, span, fix? } — apply fix.edits, recompile
@@ -63,10 +63,10 @@ const result = compile(source, { target: "canvas" });
   structure; leaves H1–H3/P/TEXT/ITEM; containers HEADER/NAV/MAIN/
   SECTION/FOOTER/DIV/LIST/TABLE; prop blocks IMAGE/LINK/BUTTON/INPUT/
   VIDEO; FORM; plugin commands as `plugin:NAME`.
-- Files declare their spec with a `// kelik: 1.0` header comment.
+- Files declare their spec with a `// kelik: 1.1` header comment.
 - Diagnostics use stable KL codes (KL1xxx lexer, KL2xxx parser,
   KL3xxx semantic, KL4xxx project) and often carry a
   machine-applicable `fix` (description + text edits).
 - The AST round-trips: `parse(print(ast))` equals `ast` after
   `canonicalize()` (spans stripped, TEXT-prop folding).
-- Version: Kelik 1.0.0, spec 1.0. See [CHANGELOG.md](CHANGELOG.md).
+- Version: Kelik 1.1.0, spec 1.1. See [CHANGELOG.md](CHANGELOG.md).

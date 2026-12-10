@@ -32,7 +32,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 1.0`. Keywords are
+   them). Start the file with `// kelik: 1.1`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -76,7 +76,7 @@ result = compile(source);
 | `kelik ast <file>` | The AST as JSON (`kind: "Program"`, `specVersion`, `declaredVersion`, spans on every node) |
 | `kelik grammar` | `grammar.json`: the machine-readable language definition |
 | `kelik bench [files...] --json` | Per-file compile stats as JSON |
-| `kelik migrate <file>` | Reports the spec version the file targets (1.0 accepts; anything else exits 1) |
+| `kelik migrate <file>` | Reports the spec version the file targets (same-major minors are compatible; other majors exit 1) |
 
 A diagnostic in JSON:
 
@@ -153,7 +153,7 @@ shapes:
 
 - `BUTTON "Label"` vs the block form with a `TEXT "Label"` prop
   (canonical form folds TEXT into `text`);
-- the `// kelik: 1.0` header the printer always emits
+- the `// kelik: 1.1` header the printer always emits
   (`declaredVersion` normalizes to the spec version).
 
 So the safe editing pattern is: parse → mutate the AST → `print()` →
@@ -207,9 +207,9 @@ diffable and cacheable, and `stats` (`bytes`, `gzipBytes`,
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"1.0"`) and `ast.declaredVersion` (what
+the compiler implements, `"1.1"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016.
-`kelik migrate <file>` reports the declared version; in 1.0 it is
+`kelik migrate <file>` reports the declared version; in 1.1 it is
 a no-op check that defines the upgrade path.
 
 ## Working on the compiler
@@ -232,11 +232,11 @@ a no-op check that defines the upgrade path.
 
 ## Language card
 
-Kelik 1.0 — line-oriented; one command per line; blocks close with
+Kelik 1.1 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 1.0`. Exactly one `PAGE` per file.
+with `// kelik: 1.1`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR) · `STYLE`
@@ -249,11 +249,20 @@ COLOR, FONT, SIZE, RADIUS, PADDING, MARGIN, WIDTH, HEIGHT, ALIGN,
 WEIGHT, BORDER, DISPLAY, GAP, LINEHEIGHT.
 
 **Leaves** (take one quoted string): `H1`, `H2`, `H3`, `P`, `TEXT`,
-`ITEM` (ITEM only renders inside LIST).
+`ITEM` (ITEM only renders inside LIST), `CODE` (monospace code box;
+`\n` separates lines), `CELL` (table cell, inside `ROW`).
 
 **Containers** (children until END): `HEADER`, `NAV`, `MAIN`,
-`SECTION`, `FOOTER`, `DIV`, `LIST`, `TABLE`. `FORM` is a container
-with an optional quoted title: `FORM "Contact"`.
+`SECTION`, `FOOTER`, `DIV`, `LIST`, `TABLE`, `SIDEBAR`, `ROW`. `FORM`
+is a container with an optional quoted title: `FORM "Contact"`.
+
+**Tutorial layout (1.1):** `SIDEBAR` (direct child of `BODY`, before
+`MAIN`) holds `H3` group headings + `LINK` chapter items and becomes
+a left column ≥760px wide, a link row below that. `TABLE` holds
+`ROW`s of `CELL`s; the first `ROW` is the header. A `HEADER` with a
+style `BACKGROUND` is a full-width band (logo + right-aligned nav);
+a `SECTION` with a `BACKGROUND` is a note/example box. Misplaced
+`CELL`/`ROW`/`SIDEBAR` content warns KL3020 and still renders.
 
 **Prop blocks** (`KEY "value"` lines until END; `KEY TRUE` for
 booleans):
@@ -261,8 +270,8 @@ booleans):
 | Command | Props (required in bold) |
 | --- | --- |
 | `IMAGE` | **SOURCE**, ALT, WIDTH, HEIGHT |
-| `LINK` | TEXT, **URL** |
-| `BUTTON` | TEXT, ACTION — or inline `BUTTON "Label"` |
+| `LINK` | TEXT, **URL**, ACTIVE (boolean: current-page highlight) |
+| `BUTTON` | TEXT, ACTION, VARIANT (`"primary"`|`"dark"`) — or inline `BUTTON "Label"` |
 | `INPUT` | **TYPE**, **NAME**, PLACEHOLDER, REQUIRED (boolean) |
 | `VIDEO` | **SOURCE**, WIDTH, HEIGHT |
 
@@ -277,7 +286,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 1.0
+// kelik: 1.1
 PAGE "Home"
 HEAD
     TITLE "Home"

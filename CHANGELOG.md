@@ -7,6 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [1.1.0] - 2026-12-10
+
+Tutorial-layout release (language spec 1.1, additive over 1.0):
+everything a W3Schools-style documentation page needs, on both
+targets. 1.0 programs compile unchanged; `kelik migrate` reports
+them compatible.
+
+### Added
+
+- **`SIDEBAR` container.** Chapter navigation: `H3` group headings
+  and `LINK` items as a direct child of `BODY`. Canvas: left column
+  (default 250px, `SIDEBAR` style `WIDTH`/`BACKGROUND`) with the
+  remaining content flowing right of it at ≥760px viewport width;
+  below that it collapses to a wrapping link row on a band. HTML:
+  `<aside>` with matching CSS and a 760px media query.
+- **`LINK ACTIVE` property** (boolean): marks the current page's
+  link — filled highlight in a sidebar, bold elsewhere;
+  `class="active"` + `aria-current="page"` on the HTML target and
+  in the canvas mirror.
+- **`CODE` leaf.** Monospace code box with a left accent border;
+  `\n` separates lines; long lines clip on canvas and scroll on
+  HTML (`<pre><code>`, fully escaped). Code text is included in
+  the canvas mirror as `<pre>`.
+- **Real tables.** `TABLE` now takes `ROW` containers of `CELL`
+  leaves; the first `ROW` is the header (button-background header
+  row, zebra body rows, proportional column widths on canvas;
+  `<th>`/`<td>` on HTML). A `TABLE` without `ROW`s keeps the 1.0
+  stacked rendering.
+- **Header bands.** A `HEADER` with a style `BACKGROUND` renders
+  as a full-width band on both targets: logo-scale headings,
+  header `COLOR` text, and a following `NAV` right-aligned on the
+  heading row when widths fit.
+- **Section bands.** A `SECTION` with a style `BACKGROUND` draws a
+  padded, rounded background band — note and example boxes.
+- **`BUTTON VARIANT`** property: `"primary"` (default) or `"dark"`
+  (`#282A35` background, white text) on both targets.
+- **KL3020** (warning): misplaced structural command (`CELL`
+  outside `ROW`, `ROW` outside `TABLE`, non-`ROW` child of
+  `TABLE`, non-`H3`/`LINK` child of `SIDEBAR`, `SIDEBAR` not a
+  direct child of `BODY`). Rendering falls back gracefully.
+- `examples/tutorial.kelik`: a complete tutorial page exercising
+  the new layout (canvas 22.7 KB, HTML 4.1 KB).
+
+### Changed
+
+- Language spec version is now 1.1 (`grammar.json` regenerated;
+  the printer emits `// kelik: 1.1`). KL3016 now warns only across
+  major versions or when a file targets a newer minor, since minor
+  versions are additive.
+- The canvas runtime now emits its sidebar/table/code/band layout
+  code only when a page uses those features, so pages that do not
+  stay near their 1.0 size (plain page 11,666 → 12,507 bytes; the
+  tutorial page, which uses everything, is 22,683 bytes). The HTML
+  target is byte-identical for pages using none of the new
+  features (plain page still 356 bytes).
+
 ## [1.0.0] - 2026-12-10
 
 First release of the Kelik language and compiler: a line-oriented

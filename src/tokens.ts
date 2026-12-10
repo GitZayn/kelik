@@ -68,6 +68,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "P",
   "TEXT",
   "ITEM",
+  "CODE",
+  "CELL",
   // Container commands
   "HEADER",
   "NAV",
@@ -77,6 +79,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "DIV",
   "LIST",
   "TABLE",
+  "SIDEBAR",
+  "ROW",
   // Property blocks and forms
   "IMAGE",
   "LINK",
@@ -95,6 +99,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "NAME",
   "PLACEHOLDER",
   "REQUIRED",
+  "ACTIVE",
+  "VARIANT",
   // STYLE properties
   "BACKGROUND",
   "COLOR",

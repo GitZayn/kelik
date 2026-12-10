@@ -1,5 +1,5 @@
 {
-  "specVersion": "1.0",
+  "specVersion": "1.1",
   "language": "Kelik",
   "commands": [
     {
@@ -156,6 +156,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -164,6 +166,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -224,6 +228,20 @@
       "description": "List item. Only renders inside LIST (KL3010 elsewhere). Takes one quoted string."
     },
     {
+      "name": "CODE",
+      "kind": "leaf",
+      "props": [],
+      "example": "CODE \"PAGE \\\"Hello\\\"\\nBODY\"",
+      "description": "Code sample, rendered in monospace in a bordered box. Takes one quoted string; use \\n for line breaks. The text is never executed."
+    },
+    {
+      "name": "CELL",
+      "kind": "leaf",
+      "props": [],
+      "example": "CELL \"Lightweight\"",
+      "description": "Table cell. Only renders inside ROW (KL3020 elsewhere). Takes one quoted string."
+    },
+    {
       "name": "HEADER",
       "kind": "container",
       "props": [],
@@ -234,6 +252,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -242,6 +262,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -263,6 +285,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -271,6 +295,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -292,6 +318,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -300,6 +328,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -321,6 +351,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -329,6 +361,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -350,6 +384,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -358,6 +394,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -379,6 +417,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -387,6 +427,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -408,6 +450,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -416,6 +460,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -431,29 +477,31 @@
       "kind": "container",
       "props": [],
       "children": [
-        "H1",
-        "H2",
-        "H3",
-        "P",
-        "TEXT",
-        "ITEM",
-        "HEADER",
-        "NAV",
-        "MAIN",
-        "SECTION",
-        "FOOTER",
-        "DIV",
-        "LIST",
-        "TABLE",
-        "IMAGE",
-        "LINK",
-        "BUTTON",
-        "INPUT",
-        "VIDEO",
-        "FORM"
+        "ROW"
       ],
-      "example": "TABLE\n    TEXT \"Cell\"\nEND",
-      "description": "Table container."
+      "example": "TABLE\n    ROW\n        CELL \"Feature\"\n        CELL \"Meaning\"\n    END\n    ROW\n        CELL \"Lightweight\"\n        CELL \"356 bytes\"\n    END\nEND",
+      "description": "Data table. Children are ROW blocks of CELL leaves; the first ROW renders as the header row. Non-ROW children are KL3020 and render as plain stacked content (v1.0 compatibility)."
+    },
+    {
+      "name": "ROW",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "CELL"
+      ],
+      "example": "ROW\n    CELL \"One\"\n    CELL \"Two\"\nEND",
+      "description": "Table row. Only meaningful inside TABLE (KL3020 elsewhere). CELL children are its columns."
+    },
+    {
+      "name": "SIDEBAR",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H3",
+        "LINK"
+      ],
+      "example": "SIDEBAR\n    H3 \"Tutorial\"\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n        ACTIVE TRUE\n    END\nEND",
+      "description": "Tutorial sidebar. As a direct child of BODY it becomes the page's left column (H3 group headings + LINK chapter links; ACTIVE TRUE highlights the current chapter). On narrow screens it collapses to a horizontal link row. Other children are KL3020."
     },
     {
       "name": "IMAGE",
@@ -502,10 +550,16 @@
           "type": "string",
           "required": true,
           "description": "Link target: http:, https:, mailto:, tel: or a relative URL (KL3003 otherwise)."
+        },
+        {
+          "name": "ACTIVE",
+          "type": "boolean",
+          "required": false,
+          "description": "TRUE marks the current page's link; inside SIDEBAR it renders highlighted. In HTML output it adds class=\"active\" and aria-current=\"page\"."
         }
       ],
       "example": "LINK\n    TEXT \"About\"\n    URL \"/about\"\nEND",
-      "description": "Hyperlink block. URL is required (KL3002)."
+      "description": "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter)."
     },
     {
       "name": "BUTTON",
@@ -526,10 +580,20 @@
             "SUBMIT_FORM"
           ],
           "description": "OPEN_CONTACT scrolls to the contact form; SUBMIT_FORM submits the enclosing form (KL3004 otherwise)."
+        },
+        {
+          "name": "VARIANT",
+          "type": "string",
+          "required": false,
+          "values": [
+            "primary",
+            "dark"
+          ],
+          "description": "primary (default, the BUTTON style colours) or dark (dark #282A35 background, white text) (KL3010 otherwise)."
         }
       ],
       "example": "BUTTON\n    TEXT \"Get Started\"\n    ACTION \"OPEN_CONTACT\"\nEND",
-      "description": "Button block, or inline: BUTTON \"Label\" on one line."
+      "description": "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style."
     },
     {
       "name": "INPUT",
@@ -608,6 +672,8 @@
         "P",
         "TEXT",
         "ITEM",
+        "CODE",
+        "CELL",
         "HEADER",
         "NAV",
         "MAIN",
@@ -616,6 +682,8 @@
         "DIV",
         "LIST",
         "TABLE",
+        "SIDEBAR",
+        "ROW",
         "IMAGE",
         "LINK",
         "BUTTON",
@@ -757,6 +825,10 @@
     "TEL",
     "DATE"
   ],
+  "buttonVariants": [
+    "primary",
+    "dark"
+  ],
   "targets": [
     "canvas",
     "html"
@@ -873,6 +945,10 @@
     {
       "code": "KL3019",
       "meaning": "Invalid style value: contains < > { } ; url( or expression(."
+    },
+    {
+      "code": "KL3020",
+      "meaning": "Misplaced structural command: CELL outside ROW, ROW outside TABLE, a non-ROW child of TABLE, a non-H3/LINK child of SIDEBAR, or SIDEBAR not a direct child of BODY (warning; the content still renders in a fallback form)."
     },
     {
       "code": "KL4001",

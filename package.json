@@ -1,1 +1,32 @@
-{"bin":{"kelik":"dist/cli.js"},"description":"Kelik — a programming language for building lightweight websites. Compiler: Lexer → Parser → AST → Semantic Analysis → HTML/CSS/JS.","devDependencies":{"@types/node":"^22.0.0","typescript":"^5.6.0","vitest":"^2.1.0"},"engines":{"node":">=18"},"keywords":["kelik","compiler","programming-language","website"],"license":"MIT","main":"dist/index.js","name":"kelik","scripts":{"build":"tsc","test":"vitest run","test:watch":"vitest","typecheck":"tsc --noEmit"},"type":"module","types":"dist/index.d.ts","version":"1.0.0"}
+{
+  "bin": {
+    "kelik": "dist/cli.js"
+  },
+  "description": "Kelik \u2014 a programming language for building lightweight websites. Compiler: Lexer \u2192 Parser \u2192 AST \u2192 Semantic Analysis \u2192 HTML/CSS/JS.",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "kelik",
+    "compiler",
+    "programming-language",
+    "website"
+  ],
+  "license": "MIT",
+  "main": "dist/index.js",
+  "name": "kelik",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "types": "dist/index.d.ts",
+  "version": "1.1.0"
+}

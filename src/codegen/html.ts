@@ -99,6 +99,8 @@ const LEAF_TAGS: Record<LeafTag, string> = {
   P: "p",
   TEXT: "span",
   ITEM: "li",
+  CODE: "pre",
+  CELL: "span",
 };
 
 const CONTAINER_TAGS: Record<ContainerTag, string> = {
@@ -110,6 +112,8 @@ const CONTAINER_TAGS: Record<ContainerTag, string> = {
   DIV: "div",
   LIST: "ul",
   TABLE: "table",
+  SIDEBAR: "aside",
+  ROW: "tr",
 };
 
 const INPUT_TYPES: Record<string, string> = {
@@ -170,14 +174,19 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
     case "Link": {
       const url = safeUrl(propString(props, "URL") ?? "#");
       const text = propString(props, "TEXT") ?? node.text ?? propString(props, "URL") ?? "Link";
-      return `<a href="${escapeAttr(url)}">${escapeHtml(text)}</a>`;
+      const active = propTruthy(props, "ACTIVE") ? ` class="active" aria-current="page"` : "";
+      return `<a href="${escapeAttr(url)}"${active}>${escapeHtml(text)}</a>`;
     }
     case "Button": {
       const action = (propString(props, "ACTION") ?? "").trim().toUpperCase();
       const type = inForm && action === "SUBMIT_FORM" ? "submit" : "button";
       const actionAttr = action ? ` data-kelik-action="${escapeAttr(action)}"` : "";
+      const dark =
+        (propString(props, "VARIANT") ?? "").trim().toLowerCase() === "dark"
+          ? ` class="dark"`
+          : "";
       const text = propString(props, "TEXT") ?? node.text ?? "Button";
-      return `<button type="${type}"${actionAttr}>${escapeHtml(text)}</button>`;
+      return `<button type="${type}"${dark}${actionAttr}>${escapeHtml(text)}</button>`;
     }
     case "Input": {
       const name = propString(props, "NAME") ?? "field";
@@ -200,10 +209,37 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
 function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext): string {
   switch (node.kind) {
     case "Leaf": {
+      if (node.tag === "CODE") {
+        return `<pre><code>${escapeHtml(node.text)}</code></pre>`;
+      }
       const tag = LEAF_TAGS[node.tag];
       return `<${tag}>${escapeHtml(node.text)}</${tag}>`;
     }
     case "Container": {
+      if (node.tag === "TABLE") {
+        const rowNodes = node.children.filter(
+          (c) => c.kind === "Container" && c.tag === "ROW",
+        );
+        if (rowNodes.length > 0) {
+          const rows = rowNodes
+            .map((row, ri) => {
+              const cellTag = ri === 0 ? "th" : "td";
+              const cells =
+                row.kind === "Container"
+                  ? row.children
+                      .filter((c) => c.kind === "Leaf")
+                      .map(
+                        (c) =>
+                          `<${cellTag}>${escapeHtml(c.kind === "Leaf" ? c.text : "")}</${cellTag}>`,
+                      )
+                      .join("")
+                  : "";
+              return `<tr>${cells}</tr>`;
+            })
+            .join("");
+          return `<table>${rows}</table>`;
+        }
+      }
       const tag = CONTAINER_TAGS[node.tag];
       const inner = node.children.map((c) => renderNode(c, inForm, ctx)).join("");
       return `<${tag}>${inner}</${tag}>`;

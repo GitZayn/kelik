@@ -1,6 +1,6 @@
 # Kelik Examples
 
-Three small programs that show what Kelik looks like and what the compiler
+Four small programs that show what Kelik looks like and what the compiler
 produces. Compile any of them with:
 
 ```sh
@@ -66,8 +66,24 @@ What it demonstrates:
 - The lightweight guarantee at real-world scale: the test suite budgets this
   example at **under 2,200 bytes** of HTML.
 
+## `tutorial.kelik` — a W3Schools-style tutorial page (v1.1)
+
+A documentation page built from the v1.1 tutorial-layout features: a dark
+`HEADER` band with logo and right-aligned nav, a `SIDEBAR` with chapter
+links (`ACTIVE TRUE` on the current chapter), `CODE` example boxes, a
+`TABLE` of `ROW`/`CELL` with a header row, a yellow note `SECTION`, and a
+`VARIANT "dark"` next-chapter button.
+
+What it demonstrates:
+
+- The two-column tutorial layout on the canvas target (sidebar column at
+  ≥760px, link row below) and its `<aside>` equivalent on the HTML target.
+- `CODE` boxes with escaped, line-broken source text on both targets.
+- Header-row tables with zebra striping, and section background bands.
+
 ## Running the examples through the tests
 
-`tests/codegen.test.ts` compiles all three examples and asserts on the
+`tests/codegen.test.ts` compiles the first three examples and
+`tests/tutorial-layout.test.ts` covers `tutorial.kelik`; both assert on the
 output (titles, headings, list items, form behaviour, byte budgets, CSS
 trimming, image lazy-loading), so the examples double as regression tests.

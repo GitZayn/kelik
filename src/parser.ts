@@ -48,7 +48,7 @@ export interface ParseResult {
   diagnostics: Diagnostic[];
 }
 
-const LEAF_TAGS: ReadonlySet<string> = new Set(["H1", "H2", "H3", "P", "TEXT", "ITEM"]);
+const LEAF_TAGS: ReadonlySet<string> = new Set(["H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL"]);
 
 const CONTAINER_TAGS: ReadonlySet<string> = new Set([
   "HEADER",
@@ -59,6 +59,8 @@ const CONTAINER_TAGS: ReadonlySet<string> = new Set([
   "DIV",
   "LIST",
   "TABLE",
+  "SIDEBAR",
+  "ROW",
 ]);
 
 const PROP_BLOCK_KINDS: Readonly<Record<string, PropBlockKind>> = {
@@ -588,7 +590,7 @@ class Parser {
       } else {
         this.report(
           "KL2001",
-          `Expected a body command (H1, H2, H3, P, TEXT, ITEM, a container, IMAGE, LINK, BUTTON, INPUT, VIDEO, FORM, a plugin:NAME command or END), found ${describe(token)}`,
+          `Expected a body command (H1, H2, H3, P, TEXT, ITEM, CODE, CELL, a container, IMAGE, LINK, BUTTON, INPUT, VIDEO, FORM, a plugin:NAME command or END), found ${describe(token)}`,
           token.span,
         );
         this.skipToNextLine();
@@ -884,13 +886,20 @@ export function parse(source: string, registry?: PluginRegistry): ParseResult {
     const ast = parser.parseProgram();
     const all = parser.diagnostics;
     if (declared !== null && declared.version !== SPEC_VERSION) {
-      all.push(
-        warning(
-          "KL3016",
-          `File targets spec ${declared.version}; compiler implements ${SPEC_VERSION}`,
-          declared.span,
-        ),
-      );
+      // Minor versions are additive (SPEC §12): an older minor of
+      // the same major needs no warning. Warn only across majors
+      // or when the file targets a newer minor than implemented.
+      const [declMajor, declMinor] = declared.version.split(".").map(Number);
+      const [curMajor, curMinor] = SPEC_VERSION.split(".").map(Number);
+      if (declMajor !== curMajor || (declMinor ?? 0) > (curMinor ?? 0)) {
+        all.push(
+          warning(
+            "KL3016",
+            `File targets spec ${declared.version}; compiler implements ${SPEC_VERSION}`,
+            declared.span,
+          ),
+        );
+      }
     }
     return { ast, diagnostics: all };
   } catch (err) {

@@ -46,6 +46,10 @@ const SELECTORS: Record<string, string> = {
   FOOTER: "footer",
   DIV: "div",
   TABLE: "table",
+  SIDEBAR: "aside",
+  ROW: "tr",
+  CELL: "td",
+  CODE: "pre",
   VIDEO: "video",
   BODY: "body",
   H1: "h1",
@@ -105,17 +109,44 @@ export function generateCss(ast: ProgramNode): string {
   const page = ast.page;
   const bodyChildren = page?.body?.children ?? [];
 
+  // Style-rule lookup (for theme values the base rules depend on).
+  const styleRules = new Map<string, Prop[]>();
+  for (const rule of page?.style?.rules ?? []) {
+    styleRules.set(rule.selector.toUpperCase(), rule.props);
+  }
+  const ruleValue = (selector: string, name: string): string | undefined => {
+    const prop = styleRules
+      .get(selector)
+      ?.find((p) => p.name.toUpperCase() === name);
+    return prop && typeof prop.value === "string" ? prop.value : undefined;
+  };
+  const btnBg = ruleValue("BUTTON", "BACKGROUND") ?? "#0b57d0";
+  const linkColor = ruleValue("LINK", "COLOR") ?? "#0b57d0";
+
   // Which elements does this page actually use?
   const used = new Set<string>();
+  let darkButton = false;
   walkBody(bodyChildren, (node) => {
     if (node.kind === "Container") used.add(node.tag);
     else if (node.kind === "Form") used.add("FORM");
     else if (node.kind === "Leaf") used.add(node.tag);
     else used.add(node.kind.toUpperCase()); // Image/Link/Button/Input/Video
+    if (node.kind === "Button") {
+      const variant = node.props.find((p) => p.name.toUpperCase() === "VARIANT");
+      if (
+        variant &&
+        typeof variant.value === "string" &&
+        variant.value.trim().toLowerCase() === "dark"
+      ) {
+        darkButton = true;
+      }
+    }
   });
 
   // Selector -> declarations, in emission order.
   const rules = new Map<string, Decls>();
+  /** Complete CSS fragments (media queries) appended after the rules. */
+  const rawRules: string[] = [];
   const rule = (selector: string): Decls => {
     let decls = rules.get(selector);
     if (!decls) {
@@ -150,6 +181,69 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(button, "padding", "12px 22px");
     addDecl(button, "cursor", "pointer");
     addDecl(button, "font-size", "16px");
+    if (darkButton) {
+      const dark = rule("button.dark");
+      addDecl(dark, "background", "#282A35");
+      addDecl(dark, "color", "#fff");
+    }
+  }
+  if (used.has("SIDEBAR")) {
+    const sbWidth = ruleValue("SIDEBAR", "WIDTH") ?? "250px";
+    const aside = rule("aside");
+    addDecl(aside, "width", sbWidth);
+    addDecl(aside, "float", "left");
+    addDecl(aside, "background", ruleValue("SIDEBAR", "BACKGROUND") ?? "#E7E9EB");
+    addDecl(aside, "padding", "18px 0");
+    const asideH3 = rule("aside h3");
+    addDecl(asideH3, "padding", "8px 20px");
+    addDecl(asideH3, "margin", "0");
+    const asideA = rule("aside a");
+    addDecl(asideA, "display", "block");
+    addDecl(asideA, "padding", "7px 20px");
+    addDecl(asideA, "text-decoration", "none");
+    addDecl(asideA, "color", "inherit");
+    const asideActive = rule("aside a.active");
+    addDecl(asideActive, "background", btnBg);
+    addDecl(asideActive, "color", "#fff");
+    if (used.has("MAIN")) {
+      const main = rule("main");
+      const px = parseFloat(sbWidth);
+      addDecl(main, "margin-left", Number.isFinite(px) ? `${px + 20}px` : "270px");
+    }
+    // Media queries need nested braces, so they are emitted raw.
+    rawRules.push(
+      `@media(max-width:760px){aside{width:100%;float:none}main{margin-left:0}}`,
+    );
+  }
+  if (used.has("CODE")) {
+    const pre = rule("pre");
+    addDecl(pre, "background", ruleValue("CODE", "BACKGROUND") ?? "#fff");
+    addDecl(pre, "border-left", `5px solid ${linkColor}`);
+    addDecl(pre, "padding", "16px 18px");
+    addDecl(pre, "overflow-x", "auto");
+    addDecl(pre, "font-family", "Consolas,'Courier New',monospace");
+    addDecl(pre, "line-height", "1.6");
+  }
+  if (used.has("TABLE")) {
+    const table = rule("table");
+    addDecl(table, "border-collapse", "collapse");
+    addDecl(table, "width", "100%");
+    const th = rule("th");
+    addDecl(th, "background", btnBg);
+    addDecl(th, "color", "#fff");
+    addDecl(th, "text-align", "left");
+    addDecl(th, "padding", "10px 14px");
+    const td = rule("td");
+    addDecl(td, "padding", "10px 14px");
+    addDecl(td, "border-bottom", "1px solid #ddd");
+    const zebra = rule("tr:nth-child(even) td");
+    addDecl(zebra, "background", "#F1F1F1");
+  }
+  if (used.has("SECTION") && ruleValue("SECTION", "BACKGROUND")) {
+    const section = rule("section");
+    addDecl(section, "padding", "16px 20px");
+    addDecl(section, "border-radius", ruleValue("SECTION", "RADIUS") ?? "6px");
+    addDecl(section, "margin", "16px 0");
   }
   if (used.has("IMAGE")) {
     const img = rule("img");
@@ -174,6 +268,25 @@ export function generateCss(ast: ProgramNode): string {
   const style = page?.style;
   if (style) {
     applyProps(bodyDecls, style.props);
+    // A HEADER with a BACKGROUND is a full-width band: drop the
+    // centred-column constraint from the layout rule for <header>.
+    if (ruleValue("HEADER", "BACKGROUND")) {
+      const header = rule("header");
+      addDecl(header, "max-width", "none");
+      addDecl(header, "margin", "0");
+      addDecl(header, "display", "flex");
+      addDecl(header, "align-items", "center");
+      addDecl(header, "flex-wrap", "wrap");
+      addDecl(header, "gap", "8px 26px");
+      const headerH1 = rule("header h1");
+      addDecl(headerH1, "font-size", "28px");
+      addDecl(headerH1, "margin", "0");
+      const headerNav = rule("header nav");
+      addDecl(headerNav, "margin-left", "auto");
+      const headerA = rule("header a");
+      addDecl(headerA, "color", "inherit");
+      addDecl(headerA, "text-decoration", "none");
+    }
     for (const styleRule of style.rules) {
       const selector = selectorFor(styleRule.selector);
       if (!selector) continue;
@@ -192,5 +305,6 @@ export function generateCss(ast: ProgramNode): string {
     }
     css += "}";
   }
+  for (const raw of rawRules) css += raw;
   return css;
 }
