@@ -1158,6 +1158,13 @@ export function generateCss(ast: ProgramNode): string {
       const headerBrand = rule("header .wrap>a");
       addDecl(headerBrand, "padding", "10px 4px");
       addDecl(headerBrand, "display", "inline-block");
+      // Tap targets (spec 3.6 QA): footer links are controls too;
+      // give them the 44px target height so they stay tappable on
+      // phones regardless of font metrics.
+      const footerA = rule("footer a");
+      addDecl(footerA, "display", "inline-flex");
+      addDecl(footerA, "align-items", "center");
+      addDecl(footerA, "min-height", "44px");
       const headerActive = rule("header nav a.active");
       const activeBg = ruleValue("LINK", "ACTIVEBACKGROUND");
       addDecl(headerActive, "background", activeBg && isSafeValue(activeBg) ? minifyValue(activeBg) : "rgba(43,127,255,0.18)");
