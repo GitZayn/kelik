@@ -1,1 +1,67 @@
-{"activationEvents":["onLanguage:kelik"],"categories":["Programming Languages","Linters"],"contributes":{"configuration":{"properties":{"kelik.cliPath":{"default":"kelik","description":"Path to the Kelik compiler CLI used for diagnostics (kelik check --json). Default: \"kelik\" on PATH.","type":"string"}},"title":"Kelik"},"grammars":[{"language":"kelik","path":"./syntaxes/kelik.tmLanguage.json","scopeName":"source.kelik"}],"languages":[{"aliases":["Kelik","kelik"],"configuration":"./language-configuration.json","extensions":[".kelik"],"id":"kelik"}],"snippets":[{"language":"kelik","path":"./snippets/kelik.json"}]},"description":"Language support for Kelik (.kelik): syntax highlighting, snippets, and live diagnostics from the Kelik compiler.","devDependencies":{"@types/node":"^22.0.0","@types/vscode":"^1.85.0","typescript":"^5.6.0"},"displayName":"Kelik","engines":{"vscode":"^1.85.0"},"license":"MIT","main":"./out/extension.js","name":"kelik","publisher":"zee-developers","scripts":{"compile":"tsc -p ./","gen-grammar":"node ../../scripts/gen-textmate.mjs","watch":"tsc -watch -p ./"},"version":"2.0.0"}
+{
+  "activationEvents": [
+    "onLanguage:kelik"
+  ],
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "contributes": {
+    "configuration": {
+      "properties": {
+        "kelik.cliPath": {
+          "default": "kelik",
+          "description": "Path to the Kelik compiler CLI used for diagnostics (kelik check --json). Default: \"kelik\" on PATH.",
+          "type": "string"
+        }
+      },
+      "title": "Kelik"
+    },
+    "grammars": [
+      {
+        "language": "kelik",
+        "path": "./syntaxes/kelik.tmLanguage.json",
+        "scopeName": "source.kelik"
+      }
+    ],
+    "languages": [
+      {
+        "aliases": [
+          "Kelik",
+          "kelik"
+        ],
+        "configuration": "./language-configuration.json",
+        "extensions": [
+          ".kelik"
+        ],
+        "id": "kelik"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "kelik",
+        "path": "./snippets/kelik.json"
+      }
+    ]
+  },
+  "description": "Language support for Kelik (.kelik): syntax highlighting, snippets, and live diagnostics from the Kelik compiler.",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
+  },
+  "displayName": "Kelik",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "license": "MIT",
+  "main": "./out/extension.js",
+  "name": "kelik",
+  "publisher": "zee-developers",
+  "scripts": {
+    "compile": "tsc -p ./",
+    "gen-grammar": "node ../../scripts/gen-textmate.mjs",
+    "watch": "tsc -watch -p ./"
+  },
+  "version": "2.1.0"
+}

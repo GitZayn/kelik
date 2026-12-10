@@ -96,6 +96,24 @@ What it demonstrates:
 - The footer badge — "Built with Kelik · 15.0 KB · verified" — whose
   size text is itself a verified claim.
 
+## `edit-demo.kelik` — Click-to-Edit (2.1)
+
+A small bakery page built to be edited in the browser. It declares
+`EDIT TRUE`, so every compile is an edit compile:
+
+```sh
+node dist/cli.js compile examples/edit-demo.kelik --edit
+# -> edit-demo.edit.html (canvas target, edit mode)
+```
+
+Open the output and click any heading, paragraph, list item, table
+cell, link or button text to edit it in place (Enter commits, Esc
+cancels; Tab walks the text in reading order). **Save .kelik**
+downloads the updated source — each commit replaced exactly one
+string literal, so the download is always valid Kelik; recompile it
+for a fresh proof record. Editing is text-only: blocks cannot be
+added or removed. Screenshot: `docs/screenshots/edit-mode.png`.
+
 ## `showcase-driving-school/` — a four-page site (2.0)
 
 A complete UK driving-school website (home, prices, recent passes,
@@ -114,7 +132,9 @@ measured.
 
 ## Running the examples through the tests
 
-`tests/codegen.test.ts` compiles the first three examples and
-`tests/tutorial-layout.test.ts` covers `tutorial.kelik`; both assert on the
-output (titles, headings, list items, form behaviour, byte budgets, CSS
-trimming, image lazy-loading), so the examples double as regression tests.
+`tests/codegen.test.ts` compiles the first three examples,
+`tests/tutorial-layout.test.ts` covers `tutorial.kelik`, and
+`tests/edit-mode.test.ts` covers the Click-to-Edit round-trip; all
+assert on the output (titles, headings, list items, form behaviour,
+byte budgets, CSS trimming, image lazy-loading, edit spans), so the
+examples double as regression tests.

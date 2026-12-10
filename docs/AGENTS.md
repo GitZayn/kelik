@@ -51,6 +51,14 @@ disagree, the spec wins.
    largest byte contributors — shrink those), within 10% warns
    KL3023. `kelik check` measures the resolved target;
    `--target canvas` measures the canvas output.
+   **Click-to-Edit (2.1):** `kelik compile page.kelik --edit`
+   writes `page.edit.html`, an editable canvas page (click text to
+   edit, Save downloads the updated `.kelik`); `HEAD EDIT TRUE`
+   does the same for every compile. Edit mode selects canvas and
+   overrides `TARGET "html"` (note printed; JSON carries `edit`,
+   `editNote`, `output`). The API returns `editSpans` plus
+   `applySpanEdit`/`escapeKelikString` so you can perform the
+   same lossless text edits programmatically, then recompile.
 6. **Verify the proof.** Every output embeds a proof record (sizes,
    build hash, mirror-equivalence hashes, contrast pairs, budget,
    badge). `kelik verify page.html --json` recomputes every claim
@@ -83,7 +91,7 @@ result = compile(source);
 | Command | Output |
 | --- | --- |
 | `kelik check <file> --json` | JSON array of diagnostics (`[]` when clean) |
-| `kelik compile <file> --json` | `{ ok, target, bytes, gzipBytes, requests, diagnostics }`; the document is still written to the `-o` path |
+| `kelik compile <file> --json` | `{ ok, target, edit, editNote, output, bytes, gzipBytes, requests, diagnostics }`; the document is still written to the `-o` path (edit mode defaults to `<name>.edit.html`) |
 | `kelik ast <file>` | The AST as JSON (`kind: "Program"`, `specVersion`, `declaredVersion`, spans on every node) |
 | `kelik grammar` | `grammar.json`: the machine-readable language definition |
 | `kelik bench [files...] --json` | Per-file compile stats as JSON (incl. budget compliance) |
@@ -241,12 +249,23 @@ contrast checks, budget and badge claims. `kelik verify` (or
 flipping any byte fails. `HEAD BADGE TRUE` renders the visible
 badge; absent, it costs zero bytes.
 
+**Click-to-Edit (2.1).** `--edit` / `HEAD EDIT TRUE` emits an
+editable canvas page (`<name>.edit.html`) embedding the source
+and a span map (box id → string-literal span + text). Clicking
+text edits it in place; commits replace one literal and shift
+later spans, so Save always downloads valid Kelik. Text-only:
+no adding/removing blocks. Edit mode selects canvas (overrides
+`TARGET "html"`, with a note), budgets count the `edit-runtime`
+part, and `kelik verify` passes on the unedited edit page —
+recompile saved sources for a fresh proof. `#edit=<boxid>` opens
+a box's editor on load.
+
 ## Versioning
 
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"2.0"`) and `ast.declaredVersion` (what
+the compiler implements, `"2.1"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
 of the same major are compatible — minors are additive; a 1.x file
 under 2.0 gets the default-target note in its warning).
@@ -273,15 +292,15 @@ files, the 2.0 default-target change.
 
 ## Language card
 
-Kelik 2.0 — line-oriented; one command per line; blocks close with
+Kelik 2.1 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 2.0`. Exactly one `PAGE` per file.
+with `// kelik: 2.1`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
-TARGET `"html"`|`"canvas"` — default html) · `STYLE`
+TARGET `"html"`|`"canvas"` — default html, EDIT boolean) · `STYLE`
 (global style props + element rules: element keyword line opens a
 rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
 raw lines, never executed).
@@ -331,13 +350,22 @@ deterministic proof record (sizes, build hash, mirror-equivalence
 hashes, request count, ALT/heading/contrast checks) — verify any
 file with `kelik verify <file.html>`.
 
+**Click-to-Edit (2.1):** `kelik compile page.kelik --edit` (or
+`EDIT TRUE` in HEAD) → `page.edit.html`: an editable canvas page —
+click any text to edit it, Save downloads the updated `.kelik`
+source (span-exact literal replacement, text-only: no
+adding/removing blocks). Edit mode selects canvas, overriding
+`TARGET "html"` with a printed note; budgets count the
+`edit-runtime` part; verify passes unedited — recompile saved
+sources. `#edit=<boxid>` opens a box's editor.
+
 **Plugins:** `plugin:NAME` commands (inline `plugin:NAME "text"`
 or block form until END), discovered via `grammar.json`.
 
 **Minimal example:**
 
 ```kelik
-// kelik: 2.0
+// kelik: 2.1
 PAGE "Home"
 HEAD
     TITLE "Home"

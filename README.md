@@ -37,7 +37,7 @@ Why that matters, in order:
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 2.0); the compiler is version 2.0.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 2.1); the compiler is version 2.1.0.
 
 ## Quick start
 
@@ -111,6 +111,43 @@ is selectable only in Reader view. Choose it when you want identical,
 compiler-controlled rendering everywhere; choose HTML for native
 behaviour and the smallest, safest-for-SEO output.
 
+## Click-to-Edit (v2.1)
+
+Compile a page editable, click any text in the browser, type, and
+save the updated `.kelik` source — the round-trip is mechanical:
+each editable element carries a source span pointing at its string
+literal, and a commit replaces exactly that literal (with proper
+escaping), so the downloaded source is always a valid Kelik program.
+
+```bash
+kelik compile examples/edit-demo.kelik --edit
+# -> edit-demo.edit.html  (canvas target, edit mode)
+```
+
+Open `edit-demo.edit.html`, click a heading, paragraph, list item,
+table cell, link or button text, and edit it in place (Enter
+commits, Esc cancels, Tab moves through the page's text in reading
+order, Enter on focused text opens its editor). The toolbar's
+**Save .kelik** downloads the updated source; recompile it for a
+fresh proof record. **Copy source** and **Reset** do what they say,
+and a dirty indicator tracks unsaved changes.
+
+- `HEAD EDIT TRUE` makes every compile of a page an edit compile;
+  `--edit` does it for one compile. Editing is a canvas feature, so
+  edit mode selects the canvas target — if the page declares
+  `TARGET "html"`, the CLI prints a note that edit mode overrides it.
+- Editing is **text-only** in v1: blocks cannot be added, removed or
+  reordered, and styles/URLs are not editable. Elements whose text
+  has no source literal (a link defaulting to its URL, the proof
+  badge) are not editable.
+- Edit pages carry a valid proof (`kelik verify` passes unedited);
+  after in-browser edits, recompile the saved source. Budgets count
+  the edit runtime (reported as the `edit-runtime` part).
+- Normal compiles are unaffected: no edit runtime is emitted, and
+  output matches spec 2.0 apart from proof version fields.
+
+![Click-to-Edit: the edit-demo page with its toolbar and an open heading editor](docs/screenshots/edit-mode.png)
+
 ## SEO: what we know and what we are measuring
 
 - **HTML target:** ordinary semantic HTML. Nothing hidden, nothing
@@ -158,17 +195,25 @@ behaviour and the smallest, safest-for-SEO output.
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 2.0.0, bundled examples. Every size
+Compiler `stats.bytes`, Kelik 2.1.0, bundled examples. Every size
 includes the embedded proof record (~1.1 KB) and, on canvas, the
-Reader view (2,332 B) and mirror.
+Reader view (2,332 B) and mirror. Non-edit sizes are unchanged
+from 2.0 apart from proof version fields (a few bytes of proof
+convergence padding at most).
 
 | Example | HTML target | gzip | Canvas target | gzip |
 | --- | ---: | ---: | ---: | ---: |
-| `plain.kelik` | 1,409 B | 590 B | 16,675 B | 6,008 B |
-| `contact.kelik` | 2,763 B | 1,252 B | 17,336 B | 6,218 B |
-| `zee-developers.kelik` | 3,103 B | 1,402 B | 18,158 B | 6,477 B |
-| `budget.kelik` (budget 20,000) | 2,389 B | 1,046 B | 18,051 B | 6,476 B |
-| `tutorial.kelik` (TARGET canvas) | — | — | 27,576 B | 9,301 B |
+| `plain.kelik` | 1,409 B | 590 B | 16,655 B | 6,000 B |
+| `contact.kelik` | 2,763 B | 1,251 B | 17,336 B | 6,218 B |
+| `zee-developers.kelik` | 3,123 B | 1,410 B | 18,158 B | 6,478 B |
+| `budget.kelik` (budget 20,000) | 2,389 B | 1,043 B | 18,051 B | 6,473 B |
+| `tutorial.kelik` (TARGET canvas) | — | — | 27,576 B | 9,300 B |
+| `edit-demo.kelik` (edit mode) | — | — | 35,593 B | 11,569 B |
+
+The edit-mode row includes the edit runtime: 13,985 B on
+`edit-demo` (edit JS + toolbar + the embedded source and span map,
+which grow with the page; 9,237 B on the plain page), reported per
+compile as the `edit-runtime` part.
 
 How to read this honestly:
 
@@ -290,8 +335,8 @@ bytes.
 ## CLI reference
 
 ```
-kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--json]
-kelik check   <input.kelik> [--target html|canvas] [--json]
+kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--json]
+kelik check   <input.kelik> [--target html|canvas] [--edit] [--json]
 kelik verify  <file.html> [--json]
 kelik build   [dir]
 kelik ast     <input.kelik>
@@ -322,10 +367,13 @@ KL4001/KL4002.
   codes, spans, and `fix` edits. Apply fixes in reverse document
   order (`applyFix`/`applyEdits` in the API), recompile, repeat.
 - **Programmatic API:** `compile(source, { target, plugins,
-  defaultBudget })` → `{ output, diagnostics, ast, target, stats,
-  proof, parts }`; `pageTarget`/`resolveTarget`, `buildScene`/
-  `focusOrder`, `verifyDocument`, `print` (AST round-trips through
-  the printer). `compile()` never throws.
+  defaultBudget, edit })` → `{ output, diagnostics, ast, target,
+  stats, proof, parts, edit, editNote, editSpans }`;
+  `pageTarget`/`resolveTarget`, `buildScene`/`buildSceneWithEdit`/
+  `focusOrder`, `applySpanEdit`/`escapeKelikString` (the same
+  span-replacement logic the edit runtime uses),
+  `verifyDocument`, `print` (AST round-trips through the printer).
+  `compile()` never throws.
 - **Plugins** add `plugin:NAME` commands through a documented API
   (see `examples/plugins/`); `kelik bench` measures size/speed so
   improvements are proven.
@@ -372,9 +420,10 @@ the analyzer imports it and `grammar.json` serializes it.
 | 14 | Self-improvement loop (plugins, bench) | Done |
 | 15 | Budget contract + proof records (1.2) | Done |
 | 16 | External-review fixes (2.0): html default, canvas a11y + Reader view, honest positioning, VS Code extension, npm prep, showcase + SEO test | Done |
-| 17 | Playground | Not started |
-| 18 | Testing | 264 tests, all passing |
-| 19 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 17 | Click-to-Edit (2.1): editable canvas pages, source-span round-trip, Save .kelik | Done |
+| 18 | Playground | Not started |
+| 19 | Testing | 284 tests, all passing |
+| 20 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -384,14 +433,15 @@ Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 ```sh
 npm install
 npm run build        # tsc -> dist/
-npm test             # vitest run (264 tests)
+npm test             # vitest run (284 tests)
 npm run typecheck    # tsc --noEmit
 npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```
 
 Suites by phase: lexer, parser, semantic, codegen, canvas,
 target-a11y (target selection, focus order, Reader view), cli,
-budget-proof, agent, plugins, bench, tutorial-layout, showcase,
+budget-proof, edit-mode (Click-to-Edit spans, round-trips, goldens),
+agent, plugins, bench, tutorial-layout, showcase,
 vscode-grammar. House rules: new language behaviour needs a spec
 entry, a stable diagnostic code, and a test; output-size regressions
 fail the byte-budget tests; the canvas mirror must always match the

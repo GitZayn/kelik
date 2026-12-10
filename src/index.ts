@@ -16,7 +16,20 @@ export { analyze } from "./semantic.js";
 export { generate, type CodegenResult } from "./codegen/index.js";
 export { print } from "./printer.js";
 export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEFAULT_TARGET, type GrammarJson } from "./grammar.js";
-export { buildScene, focusOrder, type FocusEntry, type SceneNode } from "./codegen/canvas.js";
+export { buildScene, buildSceneWithEdit, focusOrder, type FocusEntry, type SceneNode } from "./codegen/canvas.js";
+export {
+  applySpanEdit,
+  escapeKelikString,
+  kelikLiteral,
+  makeEditSpan,
+  pageEditEnabled,
+  shiftSpansAfterEdit,
+  spanOffsets,
+  unescapeKelikLiteral,
+  EDIT_JS_HELPERS,
+  type EditSpan,
+  type SpanEditResult,
+} from "./edit.js";
 export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
 export {
   parseBudget,
@@ -61,4 +74,4 @@ export type {
 } from "./ast.js";
 export type { Token, TokenKind } from "./tokens.js";
 
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";

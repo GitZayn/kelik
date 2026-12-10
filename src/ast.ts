@@ -14,6 +14,12 @@ export interface Prop {
   name: string;
   value: string | boolean;
   span: SourceSpan;
+  /**
+   * Span of the value token alone (for a string value, the string
+   * literal including its quotes). Click-to-Edit (spec 2.1) uses
+   * this to map a LINK/BUTTON `TEXT` prop back to its literal.
+   */
+  valueSpan?: SourceSpan;
 }
 
 export interface HeadNode {
@@ -45,6 +51,12 @@ export interface LeafNode {
   tag: LeafTag;
   text: string;
   span: SourceSpan;
+  /**
+   * Span of the leaf's string literal (including quotes), for
+   * Click-to-Edit source mapping (spec 2.1). Absent when the
+   * string was missing (KL2004 recovery).
+   */
+  textSpan?: SourceSpan;
 }
 
 export type ContainerTag =
@@ -74,6 +86,12 @@ export interface PropBlockNode {
   /** Inline text form, e.g. BUTTON "Learn More". Null when the block form is used. */
   text: string | null;
   span: SourceSpan;
+  /**
+   * Span of the inline text's string literal (including quotes),
+   * for Click-to-Edit source mapping (spec 2.1). Block-form text
+   * lives on the `TEXT` prop's `valueSpan` instead.
+   */
+  textSpan?: SourceSpan;
 }
 
 export interface FormNode {

@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [2.1.0] - 2026-12-10
+
+Click-to-Edit release (language spec 2.1, **additive** per §12):
+compiled canvas pages can be edited in the browser and saved back
+as `.kelik` source through an exact source-span round-trip. No
+existing program changes meaning; non-edit output is byte-identical
+to 2.0 apart from proof version fields (golden-tested).
+
+### Added
+
+- **Click-to-Edit mode.** `kelik compile page.kelik --edit` (or
+  `HEAD EDIT TRUE`, or `compile(source, { edit: true })`) emits an
+  editable canvas page — default name `page.edit.html`. The page
+  embeds its original source and a span map (box id → string-
+  literal span + text) for every text-bearing element (H1–H3, P,
+  TEXT, ITEM, CODE, CELL, LINK/BUTTON text, sidebar links).
+  Clicking text opens an inline editor over the canvas region
+  (Enter/blur commits, Esc cancels); a commit replaces exactly
+  one string literal in the embedded source (proper `\"`/`\\`/`\n`
+  escaping), shifts later spans, re-runs layout and redraws. A
+  fixed toolbar offers **Save .kelik** (download updated source),
+  **Copy source**, **Reset**, and a dirty indicator. Editing is
+  text-only in v1 (no adding/removing blocks — stated in the
+  toolbar tooltip and SPEC §7.1.9). Tab traverses interactive
+  regions and editable text interleaved in reading order (the
+  Milestone 0 focus order is preserved); Enter/Space on focused
+  text opens its editor. `#edit=<boxid>` opens a box's editor on
+  load. Try it: `kelik compile examples/edit-demo.kelik --edit`.
+- **Edit mode selects the canvas target** (editing is a canvas
+  feature): it overrides `TARGET "html"` / `--target html`, with
+  a printed note (API: `editNote`). `kelik check --edit` measures
+  budgets against the edit output; `kelik build` writes
+  `<name>.edit.html` for EDIT TRUE pages.
+- **`HEAD EDIT`** (boolean, spec 2.1) in the grammar tables,
+  `grammar.json`, and the VS Code TextMate grammar. A string value
+  is KL3010. AST nodes gain `textSpan` (leaf/inline-button
+  literals) and props gain `valueSpan`.
+- **API:** `CompileResult.edit` / `editNote` / `editSpans`;
+  `applySpanEdit`, `escapeKelikString`, `unescapeKelikLiteral`,
+  `shiftSpansAfterEdit`, `pageEditEnabled`, `buildSceneWithEdit`
+  (the emitted runtime's span helpers are the same module's
+  `EDIT_JS_HELPERS`, test-asserted identical in behaviour).
+- **Example + screenshot:** `examples/edit-demo.kelik` (a bakery
+  page built for editing) and `docs/screenshots/edit-mode.png`.
+
+### Notes
+
+- Edit pages carry a valid proof: `kelik verify` passes on the
+  unedited edit page. After in-browser edits the proof no longer
+  matches (by design) — recompile the saved `.kelik` source. The
+  mirror/Reader view likewise show pre-edit text until then.
+- Budgets apply to edit output with the edit runtime counted as
+  the `edit-runtime` part: 9,237 B on the plain page (edit JS +
+  toolbar + embedded source/span map; grows with source size),
+  13,985 B on `edit-demo` (35,593 B total). KL3022 names it.
+- 284 tests passing (was 264): `tests/edit-mode.test.ts` covers
+  span mapping for every element kind, simulated round-trip edits
+  (check-clean, recompiles with new text), escaping, sequential
+  span shifting, EDIT TRUE / `--edit` target selection, proof
+  verification, budget accounting, CLI naming/notes, and 2.0
+  golden hashes proving non-edit output is unchanged. The edit
+  runtime was also driven end-to-end in headless Chromium (open,
+  edit with quotes, cell edit after span shift, Esc, Reset,
+  Tab+Enter, save → recompile → verify).
+
 ## [2.0.0] - 2026-12-10
 
 External-review release (language spec 2.0, **breaking**): the

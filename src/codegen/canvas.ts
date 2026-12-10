@@ -63,6 +63,8 @@ import {
   type AssembledDocument,
   type ContrastFlags,
 } from "../proof.js";
+import { EDIT_JS_HELPERS, makeEditSpan, type EditSpan } from "../edit.js";
+import type { SourceSpan } from "../diagnostics.js";
 
 /* ------------------------------------------------------------------ */
 /* Small helpers (mirroring html.ts semantics)                         */
@@ -149,18 +151,18 @@ function embedJson(value: unknown): string {
 /* ------------------------------------------------------------------ */
 
 export type SceneNode =
-  | { t: "h"; l: number; x: string }
-  | { t: "p"; x: string }
-  | { t: "li"; x: string }
-  | { t: "code"; x: string }
-  | { t: "table"; rows: string[][] }
+  | { t: "h"; l: number; x: string; e?: number }
+  | { t: "p"; x: string; e?: number }
+  | { t: "li"; x: string; e?: number }
+  | { t: "code"; x: string; e?: number }
+  | { t: "table"; rows: string[][]; er?: number[][] }
   | {
       t: "box";
       k: "stack" | "nav" | "list" | "header" | "section" | "footer" | "main" | "sidebar";
       c: SceneNode[];
     }
-  | { t: "a"; href: string; x: string; act?: number; fo?: number }
-  | { t: "btn"; x: string; act: string; sub?: number; dark?: number; fo?: number }
+  | { t: "a"; href: string; x: string; act?: number; fo?: number; e?: number }
+  | { t: "btn"; x: string; act: string; sub?: number; dark?: number; fo?: number; e?: number }
   | { t: "img"; src: string; alt: string; w: number; h: number }
   | { t: "in"; name: string; type: string; ph: string; req: number; fo?: number }
   | { t: "form"; title: string; c: SceneNode[] }
@@ -169,7 +171,31 @@ export type SceneNode =
   | { t: "spacer"; h: number }
   | { t: "plugin"; html: string; ops: SceneNode[]; c: SceneNode[] };
 
-function scenePropBlock(node: PropBlockNode, inForm: boolean): SceneNode {
+/**
+ * Click-to-Edit scene-building context (spec 2.1): while building
+ * an edit-mode scene, every text-bearing node registers the source
+ * span of its string literal and carries the span's id as `e`.
+ * Absent in normal compiles, so non-edit scenes are unchanged.
+ */
+interface EditCtx {
+  source: string;
+  spans: EditSpan[];
+}
+
+/** Register an editable literal; returns its box id (undefined when not editable). */
+function regSpan(
+  ec: EditCtx | undefined,
+  kind: string,
+  literalSpan: SourceSpan | undefined,
+  text: string,
+): number | undefined {
+  if (!ec || !literalSpan) return undefined;
+  const id = ec.spans.length;
+  ec.spans.push(makeEditSpan(id, kind, ec.source, literalSpan, text));
+  return id;
+}
+
+function scenePropBlock(node: PropBlockNode, inForm: boolean, ec?: EditCtx): SceneNode {
   const props = node.props;
   switch (node.kind) {
     case "Image":
@@ -181,12 +207,19 @@ function scenePropBlock(node: PropBlockNode, inForm: boolean): SceneNode {
         h: parsePx(propString(props, "HEIGHT"), 0),
       };
     case "Link": {
+      const textProp = props.find((p) => p.name.toUpperCase() === "TEXT");
       const link: SceneNode = {
         t: "a",
         href: safeUrl(propString(props, "URL") ?? "#"),
         x: propString(props, "TEXT") ?? node.text ?? propString(props, "URL") ?? "Link",
       };
       if (propTruthy(props, "ACTIVE")) link.act = 1;
+      // Editable only when the visible text comes from a TEXT literal
+      // (a link defaulting to its URL has no text literal to rewrite).
+      if (textProp && typeof textProp.value === "string") {
+        const e = regSpan(ec, "LINK", textProp.valueSpan, link.x);
+        if (e !== undefined) link.e = e;
+      }
       return link;
     }
     case "Button": {
@@ -198,6 +231,12 @@ function scenePropBlock(node: PropBlockNode, inForm: boolean): SceneNode {
       };
       if (inForm && act === "SUBMIT_FORM") btn.sub = 1;
       if ((propString(props, "VARIANT") ?? "").trim().toLowerCase() === "dark") btn.dark = 1;
+      const textProp = props.find((p) => p.name.toUpperCase() === "TEXT");
+      const e =
+        textProp && typeof textProp.value === "string"
+          ? regSpan(ec, "BUTTON", textProp.valueSpan, btn.x)
+          : regSpan(ec, "BUTTON", node.textSpan, btn.x);
+      if (e !== undefined) btn.e = e;
       return btn;
     }
     case "Input":
@@ -233,7 +272,12 @@ function opToScene(op: CanvasOp): SceneNode {
   }
 }
 
-function sceneNode(node: BodyNode, inForm: boolean, registry?: PluginRegistry): SceneNode {
+function sceneNode(
+  node: BodyNode,
+  inForm: boolean,
+  registry?: PluginRegistry,
+  ec?: EditCtx,
+): SceneNode {
   switch (node.kind) {
     case "Plugin": {
       const command = pluginCommand(registry, node);
@@ -244,17 +288,19 @@ function sceneNode(node: BodyNode, inForm: boolean, registry?: PluginRegistry): 
         t: "plugin",
         html: command.renderHtml(node, pluginHelpers),
         ops: command.renderCanvas(node, pluginHelpers).map(opToScene),
-        c: node.children.map((c) => sceneNode(c, inForm, registry)),
+        c: node.children.map((c) => sceneNode(c, inForm, registry, ec)),
       };
     }
-    case "Leaf":
-      if (node.tag === "H1") return { t: "h", l: 1, x: node.text };
-      if (node.tag === "H2") return { t: "h", l: 2, x: node.text };
-      if (node.tag === "H3") return { t: "h", l: 3, x: node.text };
-      if (node.tag === "ITEM") return { t: "li", x: node.text };
-      if (node.tag === "CODE") return { t: "code", x: node.text };
+    case "Leaf": {
+      const e = regSpan(ec, node.tag, node.textSpan, node.text);
+      if (node.tag === "H1") return { t: "h", l: 1, x: node.text, ...(e !== undefined ? { e } : {}) };
+      if (node.tag === "H2") return { t: "h", l: 2, x: node.text, ...(e !== undefined ? { e } : {}) };
+      if (node.tag === "H3") return { t: "h", l: 3, x: node.text, ...(e !== undefined ? { e } : {}) };
+      if (node.tag === "ITEM") return { t: "li", x: node.text, ...(e !== undefined ? { e } : {}) };
+      if (node.tag === "CODE") return { t: "code", x: node.text, ...(e !== undefined ? { e } : {}) };
       // CELL outside a table ROW (KL3020 upstream) falls back to text.
-      return { t: "p", x: node.text };
+      return { t: "p", x: node.text, ...(e !== undefined ? { e } : {}) };
+    }
     case "Container": {
       if (node.tag === "TABLE") {
         const rowNodes = node.children.filter(
@@ -268,10 +314,24 @@ function sceneNode(node: BodyNode, inForm: boolean, registry?: PluginRegistry): 
                   .map((c) => (c.kind === "Leaf" ? c.text : ""))
               : [],
           );
-          return { t: "table", rows };
+          const table: SceneNode = { t: "table", rows };
+          if (ec) {
+            table.er = rowNodes.map((row) =>
+              row.kind === "Container"
+                ? row.children
+                    .filter((c) => c.kind === "Leaf")
+                    .map((c) =>
+                      c.kind === "Leaf"
+                        ? (regSpan(ec, "CELL", c.textSpan, c.text) ?? -1)
+                        : -1,
+                    )
+                : [],
+            );
+          }
+          return table;
         }
         // Legacy v1.0 table without ROW children: stacked content.
-        return { t: "box", k: "stack", c: node.children.map((c) => sceneNode(c, inForm, registry)) };
+        return { t: "box", k: "stack", c: node.children.map((c) => sceneNode(c, inForm, registry, ec)) };
       }
       const k =
         node.tag === "NAV"
@@ -289,16 +349,16 @@ function sceneNode(node: BodyNode, inForm: boolean, registry?: PluginRegistry): 
                     : node.tag === "SIDEBAR"
                       ? "sidebar"
                       : "stack";
-      return { t: "box", k, c: node.children.map((c) => sceneNode(c, inForm, registry)) };
+      return { t: "box", k, c: node.children.map((c) => sceneNode(c, inForm, registry, ec)) };
     }
     case "Form":
       return {
         t: "form",
         title: node.title ?? "",
-        c: node.children.map((c) => sceneNode(c, true, registry)),
+        c: node.children.map((c) => sceneNode(c, true, registry, ec)),
       };
     default:
-      return scenePropBlock(node, inForm);
+      return scenePropBlock(node, inForm, ec);
   }
 }
 
@@ -587,7 +647,13 @@ const RT_LAYOUT_SB = `var sb=-1;for(var i=0;i<S.length;i++){if(S[i].t==='box'&&S
   contentH=y+24;
  }`;
 
-function buildRuntime(feat: RuntimeFeatures): string {
+function buildRuntime(feat: RuntimeFeatures, edit = false): string {
+  // With edit=false every conditional below is empty, so the
+  // emitted runtime is byte-identical to the spec-2.0 runtime
+  // (golden-tested in tests/edit-mode.test.ts). The edit variant
+  // tags drawn items with their edit box id (`e`), rebuilds edit
+  // regions after each layout, and routes clicks/Enter on text to
+  // the editor (EDIT_JS) instead of activating links/buttons.
   return `
 var cv=document.getElementById('z'),cx=cv.getContext('2d');
 var W=0,H=0,DPR=1,items=[],hits=[],contentH=0,scrollY=0,focusIdx=-1,hoverIdx=-1,caretOn=true,formY=-1,firstInput=-1,FG=null,HDR=0;
@@ -598,39 +664,39 @@ function colW(){return Math.min(W-48,860)}
 function colX(){return (W-colW())/2}
 function wrap(txt,f,mw){cx.font=f;var words=String(txt).split(/\\s+/).filter(Boolean);if(!words.length)return[''];var lines=[],cur=words[0];for(var i=1;i<words.length;i++){var t=cur+' '+words[i];if(cx.measureText(t).width<=mw){cur=t}else{lines.push(cur);cur=words[i]}}lines.push(cur);return lines}
 function alignX(a,x,w,lw){return a==='center'?x+(w-lw)/2:a==='right'?x+w-lw:x}
-function addText(txt,style,x,w,y,mb){var f=font(style.s,style.b),lh=Math.round(style.s*1.5),lines=wrap(txt,f,w),out=[];cx.font=f;for(var i=0;i<lines.length;i++){var lw=cx.measureText(lines[i]).width;out.push({s:lines[i],x:alignX(style.a,x,w,lw),y:y+i*lh})}items.push({k:'tx',lines:out,font:f,color:style.c});return y+lines.length*lh+mb}
+function addText(txt,style,x,w,y,mb${edit ? ",e" : ""}){var f=font(style.s,style.b),lh=Math.round(style.s*1.5),lines=wrap(txt,f,w),out=[];cx.font=f;for(var i=0;i<lines.length;i++){var lw=cx.measureText(lines[i]).width;out.push({s:lines[i],x:alignX(style.a,x,w,lw),y:y+i*lh})}items.push({k:'tx',lines:out,font:f,color:style.c${edit ? ",e:(e===undefined?-1:e)" : ""}});return y+lines.length*lh+mb}
 function rr(x,y,w,h,r){r=Math.min(r,w/2,h/2);cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.closePath()}
 function imgFor(src){if(!imgs[src]){var im=new Image();im.onload=function(){layout();draw()};im.src=src;imgs[src]=im}return imgs[src]}
 function vidFor(src){if(!vids[src]){var v=document.createElement('video');v.src=src;v.preload='metadata';vids[src]=v}return vids[src]}
 function layout(){items=[];hits=[];formY=-1;firstInput=-1;FG=null;HDR=0;
 ${feat.sidebar ? RT_LAYOUT_SB : RT_LAYOUT_PLAIN}
- hits.sort(function(a,b){return (a.n.fo||0)-(b.n.fo||0)});firstInput=-1;for(var fi=0;fi<hits.length;fi++){if(hits[fi].kind==='in'){firstInput=fi;break}}
+ hits.sort(function(a,b){return (a.n.fo||0)-(b.n.fo||0)});firstInput=-1;for(var fi=0;fi<hits.length;fi++){if(hits[fi].kind==='in'){firstInput=fi;break}}${edit ? "buildEdit();" : ""}
  var ms=Math.max(0,contentH-H);if(scrollY>ms)scrollY=ms;if(scrollY<0)scrollY=0}
 ${feat.sidebar ? `function laySidebar(n,x,w,y){
  var sy=y+14,sv=FG;FG=T.sbFg;
  for(var i=0;i<n.c.length;i++){var c=n.c[i];
-  if(c.t==='h'){sy=addText(c.x,{s:T.h3.s,b:1,c:T.sbFg,a:'left'},x+20,w-40,sy+8,8)}
-  else if(c.t==='a'){var lh=T.base+16;items.push({k:'slink',x:x,y:sy,w:w,h:lh,txt:c.x,act:c.act?1:0,font:font(T.base-1,c.act?1:0)});hits.push({x:x,y:sy,w:w,h:lh,kind:'a',n:c});sy+=lh}
+  if(c.t==='h'){sy=addText(c.x,{s:T.h3.s,b:1,c:T.sbFg,a:'left'},x+20,w-40,sy+8,8${edit ? ",c.e" : ""})}
+  else if(c.t==='a'){var lh=T.base+16;items.push({k:'slink',x:x,y:sy,w:w,h:lh,txt:c.x,act:c.act?1:0,font:font(T.base-1,c.act?1:0)${edit ? ",e:(c.e===undefined?-1:c.e)" : ""}});hits.push({x:x,y:sy,w:w,h:lh,kind:'a',n:c});sy+=lh}
   else{sy=lay(c,x+20,w-40,sy)}
  }
  FG=sv;return sy+10}
 function laySidebarRow(n,x,w,y){
  var mark=items.length,ry=y+10,nx=x+4,rowH=T.base+14;
  for(var i=0;i<n.c.length;i++){var c=n.c[i];
-  if(c.t==='a'){var f=font(T.base-1,c.act?1:0);cx.font=f;var tw=cx.measureText(c.x).width+20;if(nx+tw>x+w&&nx>x+4){nx=x+4;ry+=rowH+4}items.push({k:'slink',x:nx,y:ry,w:tw,h:rowH,txt:c.x,act:c.act?1:0,font:f});hits.push({x:nx,y:ry,w:tw,h:rowH,kind:'a',n:c});nx+=tw+6}
-  else if(c.t==='h'){if(nx>x+4){ry+=rowH+4;nx=x+4}ry=addText(c.x,{s:T.h3.s,b:1,c:T.sbFg,a:'left'},x+4,w-8,ry+4,6)}
+  if(c.t==='a'){var f=font(T.base-1,c.act?1:0);cx.font=f;var tw=cx.measureText(c.x).width+20;if(nx+tw>x+w&&nx>x+4){nx=x+4;ry+=rowH+4}items.push({k:'slink',x:nx,y:ry,w:tw,h:rowH,txt:c.x,act:c.act?1:0,font:f${edit ? ",e:(c.e===undefined?-1:c.e)" : ""}});hits.push({x:nx,y:ry,w:tw,h:rowH,kind:'a',n:c});nx+=tw+6}
+  else if(c.t==='h'){if(nx>x+4){ry+=rowH+4;nx=x+4}ry=addText(c.x,{s:T.h3.s,b:1,c:T.sbFg,a:'left'},x+4,w-8,ry+4,6${edit ? ",c.e" : ""})}
   else{if(nx>x+4){ry+=rowH+4;nx=x+4}ry=lay(c,x,w,ry)}
  }
  ry+=rowH+6;items.splice(mark,0,{k:'band',x:x,y:y,w:w,h:ry-y,bg:T.sbBg,r:6});return ry+10}` : ""}
 function lay(n,x,w,y){
- if(n.t==='h'){var st=HDR&&n.l===1?T.h3:n.l===1?T.h1:n.l===2?T.h2:T.h3;var hm=n.l===1?16:n.l===2?30:20;return addText(n.x,{s:st.s,b:1,c:FG||st.c,a:st.a},x,w,y+hm,12)}
- if(n.t==='p'){return addText(n.x,{s:T.p.s,b:0,c:FG||T.p.c,a:T.p.a},x,w,y,14)}
- if(n.t==='li'){var f=font(T.p.s,0),lh=Math.round(T.p.s*1.35),lines=wrap(n.x,f,w-20),out=[];for(var i=0;i<lines.length;i++)out.push({s:lines[i],x:x+20,y:y+i*lh});items.push({k:'tx',lines:[{s:'\\u2022',x:x,y:y}],font:f,color:FG||T.link});items.push({k:'tx',lines:out,font:f,color:FG||T.p.c});return y+lines.length*lh+9}
-${feat.code ? ` if(n.t==='code'){var cf=T.codeS+'px '+T.mono,clh=Math.round(T.codeS*1.6),cls=String(n.x).split('\\n');var ch=cls.length*clh+28;items.push({k:'code',x:x,y:y,w:w,h:ch,lines:cls,font:cf,lh:clh});return y+ch+16}
+ if(n.t==='h'){var st=HDR&&n.l===1?T.h3:n.l===1?T.h1:n.l===2?T.h2:T.h3;var hm=n.l===1?16:n.l===2?30:20;return addText(n.x,{s:st.s,b:1,c:FG||st.c,a:st.a},x,w,y+hm,12${edit ? ",n.e" : ""})}
+ if(n.t==='p'){return addText(n.x,{s:T.p.s,b:0,c:FG||T.p.c,a:T.p.a},x,w,y,14${edit ? ",n.e" : ""})}
+ if(n.t==='li'){var f=font(T.p.s,0),lh=Math.round(T.p.s*1.35),lines=wrap(n.x,f,w-20),out=[];for(var i=0;i<lines.length;i++)out.push({s:lines[i],x:x+20,y:y+i*lh});items.push({k:'tx',lines:[{s:'\\u2022',x:x,y:y}],font:f,color:FG||T.link});items.push({k:'tx',lines:out,font:f,color:FG||T.p.c${edit ? ",e:(n.e===undefined?-1:n.e)" : ""}});return y+lines.length*lh+9}
+${feat.code ? ` if(n.t==='code'){var cf=T.codeS+'px '+T.mono,clh=Math.round(T.codeS*1.6),cls=String(n.x).split('\\n');var ch=cls.length*clh+28;items.push({k:'code',x:x,y:y,w:w,h:ch,lines:cls,font:cf,lh:clh${edit ? ",e:(n.e===undefined?-1:n.e)" : ""}});return y+ch+16}
 ` : ""}${feat.table ? ` if(n.t==='table'){return layTable(n,x,w,y)}
 ` : ""}
- if(n.t==='a'){var f2=font(T.p.s,n.act?1:0);cx.font=f2;var tw=cx.measureText(n.x).width,ax=alignX(T.p.a,x,w,tw);items.push({k:'a',x:ax,y:y,w:tw,h:T.p.s+4,txt:n.x,font:f2,color:FG||T.link});hits.push({x:ax,y:y,w:tw,h:T.p.s+4,kind:'a',n:n});return y+T.p.s+16}
- if(n.t==='btn'){var f3=font(T.base,1);cx.font=f3;var bw=Math.max(140,cx.measureText(n.x).width+56),bh=T.base+30,bx=alignX(T.align,x,w,bw);items.push({k:'btn',x:bx,y:y,w:bw,h:bh,txt:n.x,font:f3,dark:n.dark?1:0});hits.push({x:bx,y:y,w:bw,h:bh,kind:'btn',n:n});return y+bh+18}
+ if(n.t==='a'){var f2=font(T.p.s,n.act?1:0);cx.font=f2;var tw=cx.measureText(n.x).width,ax=alignX(T.p.a,x,w,tw);items.push({k:'a',x:ax,y:y,w:tw,h:T.p.s+4,txt:n.x,font:f2,color:FG||T.link${edit ? ",e:(n.e===undefined?-1:n.e)" : ""}});hits.push({x:ax,y:y,w:tw,h:T.p.s+4,kind:'a',n:n});return y+T.p.s+16}
+ if(n.t==='btn'){var f3=font(T.base,1);cx.font=f3;var bw=Math.max(140,cx.measureText(n.x).width+56),bh=T.base+30,bx=alignX(T.align,x,w,bw);items.push({k:'btn',x:bx,y:y,w:bw,h:bh,txt:n.x,font:f3,dark:n.dark?1:0${edit ? ",e:(n.e===undefined?-1:n.e)" : ""}});hits.push({x:bx,y:y,w:bw,h:bh,kind:'btn',n:n});return y+bh+18}
  if(n.t==='img'){var im=imgFor(n.src),iw,ih;if(n.w){iw=Math.min(n.w,w)}else if(im.naturalWidth){iw=Math.min(im.naturalWidth,w)}else{iw=Math.min(w,640)}if(n.h){ih=n.h*(iw/(n.w||iw))}else if(im.naturalWidth){ih=iw*im.naturalHeight/im.naturalWidth}else{ih=Math.min(360,iw*0.5625)}items.push({k:'img',x:alignX(T.align,x,w,iw),y:y,w:iw,h:ih,im:im,alt:n.alt});return y+ih+14}
  if(n.t==='vid'){var vw=Math.min(w,800),vh=vw*0.5625;items.push({k:'vid',x:alignX(T.align,x,w,vw),y:y,w:vw,h:vh,n:n});hits.push({x:alignX(T.align,x,w,vw),y:y,w:vw,h:vh,kind:'vid',n:n});return y+vh+14}
  if(n.t==='in'){var iw2=Math.min(420,w);items.push({k:'tx',lines:[{s:n.name,x:x,y:y}],font:font(T.base-2,1),color:T.fg});y+=T.base+2;items.push({k:'in',x:x,y:y,w:iw2,h:40,n:n});var hi=hits.length;hits.push({x:x,y:y,w:iw2,h:40,kind:'in',n:n});if(firstInput<0)firstInput=hi;return y+52}
@@ -641,7 +707,7 @@ ${feat.code ? ` if(n.t==='code'){var cf=T.codeS+'px '+T.mono,clh=Math.round(T.co
  if(n.t==='box'){
 ${feat.sidebar ? `  if(n.k==='sidebar'){return laySidebarRow(n,x,w,y)}
 ` : ""}
-  if(n.k==='nav'){var f4=font(T.base,0);cx.font=f4;var tot=0;for(var q=0;q<n.c.length;q++){if(n.c[q].t==='a')tot+=cx.measureText(n.c[q].x).width+22}var nx=HDR?x+Math.max(0,w-(tot-22)):x+Math.max(0,(w-(tot-22))/2),ny=y+6;for(var i3=0;i3<n.c.length;i3++){var c=n.c[i3];if(c.t==='a'){var tw2=cx.measureText(c.x).width;if(nx+tw2>x+w&&nx>x){nx=x;ny+=T.base+16}items.push({k:'a',x:nx,y:ny,w:tw2,h:T.base+4,txt:c.x,font:f4,color:FG||T.link});hits.push({x:nx,y:ny,w:tw2,h:T.base+4,kind:'a',n:c});nx+=tw2+22}else{ny=lay(c,x,w,ny);nx=x}}return ny+T.base+22}
+  if(n.k==='nav'){var f4=font(T.base,0);cx.font=f4;var tot=0;for(var q=0;q<n.c.length;q++){if(n.c[q].t==='a')tot+=cx.measureText(n.c[q].x).width+22}var nx=HDR?x+Math.max(0,w-(tot-22)):x+Math.max(0,(w-(tot-22))/2),ny=y+6;for(var i3=0;i3<n.c.length;i3++){var c=n.c[i3];if(c.t==='a'){var tw2=cx.measureText(c.x).width;if(nx+tw2>x+w&&nx>x){nx=x;ny+=T.base+16}items.push({k:'a',x:nx,y:ny,w:tw2,h:T.base+4,txt:c.x,font:f4,color:FG||T.link${edit ? ",e:(c.e===undefined?-1:c.e)" : ""}});hits.push({x:nx,y:ny,w:tw2,h:T.base+4,kind:'a',n:c});nx+=tw2+22}else{ny=lay(c,x,w,ny);nx=x}}return ny+T.base+22}
 ${feat.headerBand ? `  if(n.k==='header'&&T.hdrBg){var hm2=items.length,sv2=FG;FG=T.hdrFg;HDR=1;var hy=y+10,headY=-1,headW=0;for(var hi=0;hi<n.c.length;hi++){var hc=n.c[hi];if(hc.t==='box'&&hc.k==='nav'&&headY>=0){cx.font=font(T.base,0);var nw=0;for(var ni=0;ni<hc.c.length;ni++){if(hc.c[ni].t==='a')nw+=cx.measureText(hc.c[ni].x).width+22}if(headW+nw+40<=w){var nb=lay(hc,x,w,headY+22);if(nb>hy)hy=nb}else{hy=lay(hc,x,w,hy)}headY=-1}else{var before=hy;hy=lay(hc,x,w,hy);if(hc.t==='h'){headY=before;cx.font=font(T.h3.s,1);headW=cx.measureText(hc.x).width}}}HDR=0;FG=sv2;var full=w>=W-60;items.splice(hm2,0,{k:'band',x:full?0:x,y:y,w:full?W:w,h:hy-y+6,bg:T.hdrBg,r:0});return hy+14}` : ""}
 ${feat.sectionBand ? `  if(n.k==='section'&&T.secBg){var sm=items.length,sv3=FG;if(T.secFg)FG=T.secFg;var sy2=y+18;for(var si=0;si<n.c.length;si++)sy2=lay(n.c[si],x+20,w-40,sy2);FG=sv3;items.splice(sm,0,{k:'band',x:x,y:y,w:w,h:sy2-y+8,bg:T.secBg,r:T.secR});return sy2+18}` : ""}
   var by=y;if(n.k==='section'||n.k==='footer'){items.push({k:'div',x:x,y:by+14,w:w});by+=34}for(var i4=0;i4<n.c.length;i4++)by=lay(n.c[i4],x,w,by);return by+10}
@@ -660,7 +726,7 @@ ${feat.table ? `function layTable(n,x,w,y){
   for(var c4=0;c4<cols;c4++){
    var txt=rows[r3][c4]||'',lines=wrap(txt,font(fs,r3===0?1:0),widths[c4]-pad*2);
    if(lines.length>maxL)maxL=lines.length;
-   cells.push({lines:lines,x:cx2,w:widths[c4]});cx2+=widths[c4];
+   cells.push({lines:lines,x:cx2,w:widths[c4]${edit ? ",e:(n.er&&n.er[r3]?n.er[r3][c4]:-1)" : ""}});cx2+=widths[c4];
   }
   var rh=maxL*lh+20;
   items.push({k:'trow',x:x,y:ty,w:w,h:rh,head:r3===0?1:0,zebra:r3>0&&r3%2===0?1:0,cells:cells,font:font(fs,r3===0?1:0),lh:lh,pad:pad});
@@ -685,7 +751,7 @@ ${feat.table ? `  else if(it.k==='trow'){if(it.head){cx.fillStyle=T.btnBg;cx.fil
   else if(it.k==='vid'){var v=vidFor(it.n.src);cx.fillStyle='#000000';cx.fillRect(it.x,it.y,it.w,it.h);if(v.readyState>=2){cx.drawImage(v,it.x,it.y,it.w,it.h)}if(v.paused){cx.fillStyle='#ffffff';cx.beginPath();var px=it.x+it.w/2,py=it.y+it.h/2;cx.moveTo(px-14,py-18);cx.lineTo(px+18,py);cx.lineTo(px-14,py+18);cx.closePath();cx.fill();cx.font=font(T.base-2,0);cx.fillText('Video',it.x+8,it.y+8)}}
   else if(it.k==='in'){var foc=focusIdx>=0&&hits[focusIdx]&&hits[focusIdx].n===it.n;rr(it.x,it.y,it.w,it.h,6);cx.fillStyle='#ffffff';cx.fill();cx.lineWidth=foc?2:1;cx.strokeStyle=it.n.inv?'#d93025':foc?'#1a73e8':'#999999';cx.stroke();cx.font=font(T.base,0);var val=it.n.type==='PASSWORD'?String(it.n.v||'').replace(/./g,'\\u2022'):(it.n.v||'');if(val){cx.fillStyle='#111111';cx.fillText(val,it.x+10,it.y+11)}else if(it.n.ph){cx.fillStyle='#888888';cx.fillText(it.n.ph,it.x+10,it.y+11)}if(foc&&caretOn){cx.fillStyle='#111111';var cw2=cx.measureText(val).width;cx.fillRect(it.x+11+cw2,it.y+10,1,20)}}
  }
- if(focusIdx>=0&&hits[focusIdx]){var fh=hits[focusIdx];cx.lineWidth=2;cx.strokeStyle='#111111';cx.strokeRect(fh.x-6,fh.y-6,fh.w+12,fh.h+12);cx.lineWidth=3;cx.strokeStyle='#ffffff';cx.strokeRect(fh.x-4,fh.y-4,fh.w+8,fh.h+8);cx.lineWidth=2;cx.strokeStyle='#0b57d0';cx.strokeRect(fh.x-2,fh.y-2,fh.w+4,fh.h+4)}}
+ if(focusIdx>=0&&hits[focusIdx]){var fh=hits[focusIdx];cx.lineWidth=2;cx.strokeStyle='#111111';cx.strokeRect(fh.x-6,fh.y-6,fh.w+12,fh.h+12);cx.lineWidth=3;cx.strokeStyle='#ffffff';cx.strokeRect(fh.x-4,fh.y-4,fh.w+8,fh.h+8);cx.lineWidth=2;cx.strokeStyle='#0b57d0';cx.strokeRect(fh.x-2,fh.y-2,fh.w+4,fh.h+4)}${edit ? "drawEditFocus();" : ""}}
 function hitAt(px,py){var y=py+scrollY;for(var i=hits.length-1;i>=0;i--){var h=hits[i];if(px>=h.x&&px<=h.x+h.w&&y>=h.y&&y<=h.y+h.h)return i}return -1}
 function scrollToY(y){var ms=Math.max(0,contentH-H);scrollY=Math.max(0,Math.min(y,ms));draw()}
 function ensureVisible(h){if(h.y<scrollY)scrollToY(h.y-10);else if(h.y+h.h>scrollY+H)scrollToY(h.y+h.h-H+10);else draw()}
@@ -697,18 +763,26 @@ function activate(h){if(!h)return;var n=h.n;
  if(h.kind==='btn'){if(n.sub){var f=findForm({c:S});if(f)submitForm(f);return}
   if(n.act==='OPEN_CONTACT'){var f2=findForm({c:S});if(f2&&formY>=0){scrollToY(formY-20);if(firstInput>=0){focusIdx=firstInput;ensureVisible(hits[focusIdx])}}else{location.assign('mailto:info@zee-developers.co.uk')}return}
   if(n.act==='SUBMIT_FORM'){var f3=findForm({c:S});if(f3)submitForm(f3)}}}
-cv.addEventListener('click',function(e){var r=cv.getBoundingClientRect();var i=hitAt(e.clientX-r.left,e.clientY-r.top);focusIdx=i;if(i>=0)activate(hits[i]);draw()});
-cv.addEventListener('mousemove',function(e){var r=cv.getBoundingClientRect();var i=hitAt(e.clientX-r.left,e.clientY-r.top);if(i!==hoverIdx){hoverIdx=i;cv.style.cursor=i>=0?'pointer':'default'}});
+${edit ? `cv.addEventListener('click',function(e){var r=cv.getBoundingClientRect();var px=e.clientX-r.left,py=e.clientY-r.top;var reg=eregAt(px,py);if(reg){openEditor(reg);return}var i=hitAt(px,py);focusIdx=i;syncEF();if(i>=0)activate(hits[i]);draw()});
+cv.addEventListener('mousemove',function(e){var r=cv.getBoundingClientRect();var px=e.clientX-r.left,py=e.clientY-r.top;if(eregAt(px,py)){cv.style.cursor='text';return}var i=hitAt(px,py);if(i!==hoverIdx){hoverIdx=i;cv.style.cursor=i>=0?'pointer':'default'}});` : `cv.addEventListener('click',function(e){var r=cv.getBoundingClientRect();var i=hitAt(e.clientX-r.left,e.clientY-r.top);focusIdx=i;if(i>=0)activate(hits[i]);draw()});
+cv.addEventListener('mousemove',function(e){var r=cv.getBoundingClientRect();var i=hitAt(e.clientX-r.left,e.clientY-r.top);if(i!==hoverIdx){hoverIdx=i;cv.style.cursor=i>=0?'pointer':'default'}});`}
 cv.addEventListener('wheel',function(e){e.preventDefault();scrollToY(scrollY+e.deltaY)},{passive:false});
 var touchY=null;cv.addEventListener('touchstart',function(e){touchY=e.touches[0].clientY},{passive:true});
 cv.addEventListener('touchmove',function(e){if(touchY===null)return;var y=e.touches[0].clientY;scrollToY(scrollY+(touchY-y));touchY=y;e.preventDefault()},{passive:false});
-cv.addEventListener('keydown',function(e){
+${edit ? `cv.addEventListener('keydown',function(e){
+ if(editing>=0)return;
+ if(e.key==='Tab'){e.preventDefault();if(!foc.length)return;if(e.shiftKey){if(efIdx<=0){efIdx=-1;focusIdx=-1;draw();document.getElementById('kelik-reader').focus();return}efIdx-=1}else{if(efIdx>=foc.length-1){efIdx=-1;focusIdx=-1;draw();document.getElementById('kelik-reader').focus();return}efIdx+=1}focusFoc();return}
+ var h=focusIdx>=0?hits[focusIdx]:null;
+ if(e.key==='Enter'){var fe=efIdx>=0?foc[efIdx]:null;if(fe&&fe.e>=0){openEditor(regById(fe.e));return}if(h&&h.kind==='in'){var f=findForm({c:S});if(f)submitForm(f)}else if(h){activate(h)}return}
+ if(e.key===' '||e.key==='Spacebar'){e.preventDefault();var fe2=efIdx>=0?foc[efIdx]:null;if(fe2&&fe2.e>=0){openEditor(regById(fe2.e));return}if(h&&h.kind==='in'){h.n.v=String(h.n.v||'')+' ';h.n.inv=0;draw()}else if(h){activate(h)}else{scrollToY(scrollY+H*0.9)}return}
+ if(h&&h.kind==='in'){if(e.key==='Backspace'){h.n.v=String(h.n.v||'').slice(0,-1);h.n.inv=0;e.preventDefault();draw()}else if(e.key.length===1){h.n.v=String(h.n.v||'')+e.key;h.n.inv=0;draw()}return}
+ if(e.key==='PageDown'||e.key==='ArrowDown'){scrollToY(scrollY+H*0.9)}else if(e.key==='PageUp'||e.key==='ArrowUp'){scrollToY(scrollY-H*0.9)}});` : `cv.addEventListener('keydown',function(e){
  if(e.key==='Tab'){e.preventDefault();if(!hits.length)return;if(e.shiftKey){if(focusIdx<=0){focusIdx=-1;draw();document.getElementById('kelik-reader').focus();return}focusIdx-=1}else{if(focusIdx>=hits.length-1){focusIdx=-1;draw();document.getElementById('kelik-reader').focus();return}focusIdx+=1}ensureVisible(hits[focusIdx]);return}
  var h=focusIdx>=0?hits[focusIdx]:null;
  if(e.key==='Enter'){if(h&&h.kind==='in'){var f=findForm({c:S});if(f)submitForm(f)}else if(h){activate(h)}return}
  if(e.key===' '||e.key==='Spacebar'){e.preventDefault();if(h&&h.kind==='in'){h.n.v=String(h.n.v||'')+' ';h.n.inv=0;draw()}else if(h){activate(h)}else{scrollToY(scrollY+H*0.9)}return}
  if(h&&h.kind==='in'){if(e.key==='Backspace'){h.n.v=String(h.n.v||'').slice(0,-1);h.n.inv=0;e.preventDefault();draw()}else if(e.key.length===1){h.n.v=String(h.n.v||'')+e.key;h.n.inv=0;draw()}return}
- if(e.key==='PageDown'||e.key==='ArrowDown'){scrollToY(scrollY+H*0.9)}else if(e.key==='PageUp'||e.key==='ArrowUp'){scrollToY(scrollY-H*0.9)}});
+ if(e.key==='PageDown'||e.key==='ArrowDown'){scrollToY(scrollY+H*0.9)}else if(e.key==='PageUp'||e.key==='ArrowUp'){scrollToY(scrollY-H*0.9)}});`}
 setInterval(function(){caretOn=!caretOn;if(focusIdx>=0&&hits[focusIdx]&&hits[focusIdx].kind==='in')draw()},530);
 window.addEventListener('resize',function(){setup();layout();draw()});
 setup();layout();draw();
@@ -758,6 +832,75 @@ window.__kelik={focusOrder:function(){return hits.map(function(h){return h.kind}
 `;
 
 const READER_BUTTON = `<button id="kelik-reader" type="button" aria-pressed="false">Reader view</button>`;
+
+/* ------------------------------------------------------------------ */
+/* Click-to-Edit runtime (spec 2.1 §7.1.9, edit mode only)            */
+/* ------------------------------------------------------------------ */
+
+// Edit-mode chrome: a fixed toolbar (Save .kelik / Copy source /
+// Reset + dirty indicator) and the inline editor textarea. Emitted
+// ONLY in edit mode; normal canvas output is byte-identical to
+// spec 2.0 (golden-tested). The toolbar/editor are shell chrome,
+// not page content: excluded from the mirror, the scene, and the
+// proof's visible-text hash, like the Reader view button.
+const EDIT_CSS =
+  "#kelik-editbar{position:fixed;top:48px;right:8px;z-index:10;display:flex;gap:6px;align-items:center;font:14px system-ui,sans-serif;background:#fff;color:#111;border:1px solid #888;border-radius:6px;padding:6px 8px}" +
+  "#kelik-editbar button{font:inherit;padding:4px 10px;border:1px solid #888;border-radius:6px;background:#fff;color:#111;cursor:pointer}" +
+  "#kelik-editbar button:focus-visible{outline:3px solid #0b57d0;outline-offset:2px}" +
+  "#kelik-edit-state{color:#555;font-size:13px}" +
+  "#kelik-editor{position:fixed;z-index:20;display:none;box-sizing:border-box;padding:6px 8px;border:2px solid #0b57d0;border-radius:6px;background:#fff;color:#111;resize:both}" +
+  "body.kelik-reader #kelik-editbar,body.kelik-reader #kelik-editor{display:none!important}";
+
+const EDIT_TOOLBAR =
+  `<div id="kelik-editbar" role="toolbar" aria-label="Edit mode" title="Edit mode: click any text to edit it. Text-only editing — blocks cannot be added or removed.">` +
+  `<span id="kelik-edit-state">No changes</span>` +
+  `<button id="kelik-edit-save" type="button">Save .kelik</button>` +
+  `<button id="kelik-edit-copy" type="button">Copy source</button>` +
+  `<button id="kelik-edit-reset" type="button">Reset</button></div>`;
+
+// The edit runtime. ED (emitted before the main runtime) carries
+// the original source and the span map. Clicking a text region
+// opens an inline editor over the canvas; committing patches the
+// scene node, replaces the span's string literal in the embedded
+// source (kApply — the JS twin of src/edit.ts applySpanEdit),
+// shifts later spans, re-runs layout, and redraws. Tab traverses
+// the combined focus list (interactive regions + editable text, in
+// reading order); Enter/Space on a text region opens its editor.
+// `#edit=<boxid>` opens that box's editor on load (screenshots and
+// keyboard testing, like #reader/#focus).
+const EDIT_JS = `
+${EDIT_JS_HELPERS}
+var esrc=ED.src,espans=[],ereg=[],foc=[],efIdx=-1,editing=-1,enodes={},eta=null;
+function cloneSpans(){espans=ED.spans.map(function(s){return {id:s.id,kind:s.kind,start:s.start,end:s.end,line:s.line,column:s.column,endLine:s.endLine,endColumn:s.endColumn,text:s.text}})}
+cloneSpans();
+function regById(id){for(var i=0;i<ereg.length;i++)if(ereg[i].e===id)return ereg[i];return null}
+function hitIndexOf(n){for(var i=0;i<hits.length;i++)if(hits[i].n===n)return i;return -1}
+function collectNodes(nodes){for(var i=0;i<nodes.length;i++){var n=nodes[i];if((n.t==='h'||n.t==='p'||n.t==='li'||n.t==='code'||n.t==='a'||n.t==='btn')&&n.e!==undefined&&n.e>=0)enodes[n.e]={n:n};if(n.t==='table'&&n.er){for(var r=0;r<n.er.length;r++)for(var c=0;c<n.er[r].length;c++)if(n.er[r][c]>=0)enodes[n.er[r][c]]={n:n,r:r,c:c}}if(n.c)collectNodes(n.c);if(n.ops)collectNodes(n.ops)}}
+function buildFoc(nodes){for(var i=0;i<nodes.length;i++){var n=nodes[i];if(n.t==='a'||n.t==='btn'){foc.push({e:(n.e===undefined?-1:n.e),hit:hitIndexOf(n)})}else if(n.t==='h'||n.t==='p'||n.t==='li'||n.t==='code'){if(n.e!==undefined&&n.e>=0)foc.push({e:n.e,hit:-1})}else if(n.t==='in'||n.t==='vid'){foc.push({e:-1,hit:hitIndexOf(n)})}else if(n.t==='table'){if(n.er)for(var r=0;r<n.er.length;r++)for(var c=0;c<n.er[r].length;c++)if(n.er[r][c]>=0)foc.push({e:n.er[r][c],hit:-1})}else if(n.t==='box'||n.t==='form'){buildFoc(n.c)}else if(n.t==='plugin'){buildFoc(n.ops);buildFoc(n.c)}}}
+function fsOf(f){var m=/([0-9.]+)px/.exec(f||'');return m?parseFloat(m[1]):16}
+function buildEdit(){ereg=[];foc=[];enodes={};collectNodes(S);for(var i=0;i<items.length;i++){var it=items[i];if(it.k==='tx'&&it.e>=0&&it.lines.length){cx.font=it.font;var mn=1e9,mx=-1e9;for(var j=0;j<it.lines.length;j++){var ln=it.lines[j];if(ln.x<mn)mn=ln.x;var w2=ln.x+cx.measureText(ln.s).width;if(w2>mx)mx=w2}var lh=it.lines.length>1?it.lines[1].y-it.lines[0].y:fsOf(it.font)*1.5;ereg.push({e:it.e,x:mn-4,y:it.lines[0].y-2,w:mx-mn+8,h:lh*it.lines.length+4,font:it.font})}else if((it.k==='a'||it.k==='btn'||it.k==='slink'||it.k==='code')&&it.e>=0){ereg.push({e:it.e,x:it.x,y:it.y,w:it.w,h:it.h,font:it.font})}else if(it.k==='trow'){for(var tc=0;tc<it.cells.length;tc++){var cell=it.cells[tc];if(cell.e>=0)ereg.push({e:cell.e,x:cell.x,y:it.y,w:cell.w,h:it.h,font:it.font})}}}buildFoc(S)}
+function eregAt(px,py){var y=py+scrollY;for(var i=ereg.length-1;i>=0;i--){var r=ereg[i];if(px>=r.x&&px<=r.x+r.w&&y>=r.y&&y<=r.y+r.h)return r}return null}
+function drawEditFocus(){if(typeof efIdx==='undefined'||efIdx<0||!foc)return;var f=foc[efIdx];if(!f||f.hit>=0||f.e<0)return;var r=regById(f.e);if(!r)return;cx.lineWidth=2;cx.strokeStyle='#111111';cx.strokeRect(r.x-6,r.y-6,r.w+12,r.h+12);cx.lineWidth=3;cx.strokeStyle='#ffffff';cx.strokeRect(r.x-4,r.y-4,r.w+8,r.h+8);cx.lineWidth=2;cx.strokeStyle='#0b57d0';cx.strokeRect(r.x-2,r.y-2,r.w+4,r.h+4)}
+function ensureReg(r){if(r.y<scrollY)scrollToY(r.y-10);else if(r.y+r.h>scrollY+H)scrollToY(r.y+r.h-H+10);else draw()}
+function focusFoc(){var f=foc[efIdx];if(!f)return;focusIdx=f.hit;if(f.hit>=0&&hits[f.hit])ensureVisible(hits[f.hit]);else{var r=regById(f.e);if(r)ensureReg(r);else draw()}}
+function syncEF(){efIdx=-1;for(var i=0;i<foc.length;i++)if(focusIdx>=0&&foc[i].hit===focusIdx){efIdx=i;break}}
+function nodeText(e){var en=enodes[e];if(!en)return '';return en.n.t==='table'?en.n.rows[en.r][en.c]:en.n.x}
+function setNodeText(e,txt){var en=enodes[e];if(!en)return;if(en.n.t==='table')en.n.rows[en.r][en.c]=txt;else en.n.x=txt}
+function setDirty(){var el=document.getElementById('kelik-edit-state');if(el)el.textContent=esrc!==ED.src?'\\u25cf Unsaved changes':'No changes'}
+function openEditor(reg){if(!reg)return;if(editing>=0)commitEditor();ensureReg(reg);reg=regById(reg.e)||reg;if(!eta){eta=document.createElement('textarea');eta.id='kelik-editor';eta.setAttribute('aria-label','Edit text');document.body.appendChild(eta);eta.addEventListener('keydown',function(ev){if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();commitEditor()}else if(ev.key==='Escape'){ev.preventDefault();cancelEditor()}else if(ev.key==='Tab'){ev.preventDefault();commitEditor();if(efIdx<foc.length-1){efIdx+=1;focusFoc()}}});eta.addEventListener('blur',function(){if(editing>=0)commitEditor()})}editing=reg.e;efIdx=-1;for(var i=0;i<foc.length;i++)if(foc[i].e===reg.e){efIdx=i;break}var cr=cv.getBoundingClientRect();eta.value=nodeText(reg.e);var ew=Math.max(240,Math.min(reg.w+32,W-reg.x-12));var ex=reg.x;if(ex+ew>W-8)ex=Math.max(8,W-ew-8);eta.style.display='block';eta.style.left=(cr.left+ex)+'px';eta.style.top=(cr.top+reg.y-scrollY)+'px';eta.style.width=ew+'px';eta.style.height=Math.max(40,reg.h+22)+'px';eta.style.font=reg.font;eta.style.lineHeight='1.3';eta.focus();eta.setSelectionRange(eta.value.length,eta.value.length)}
+function hideEditor(){if(eta)eta.style.display='none'}
+function commitEditor(){if(editing<0)return;var e=editing;editing=-1;var txt=eta?eta.value:nodeText(e);hideEditor();var sp=espans[e];if(sp&&txt!==sp.text){var oldStart=sp.start;var r=kApply(esrc,sp,txt);esrc=r[0];var delta=r[1];for(var i=0;i<espans.length;i++){if(espans[i].id===e){espans[i].end=r[2];espans[i].text=txt}else if(espans[i].start>oldStart){espans[i].start+=delta;espans[i].end+=delta}}setNodeText(e,txt)}setDirty();layout();draw();cv.focus()}
+function cancelEditor(){editing=-1;hideEditor();draw();cv.focus()}
+function saveSource(){if(editing>=0)commitEditor();var blob=new Blob([esrc],{type:'text/plain;charset=utf-8'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=ED.file||'page.kelik';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},2000)}
+function copySource(){if(editing>=0)commitEditor();var done=function(){var el=document.getElementById('kelik-edit-state');if(el)el.textContent='Source copied'};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(esrc).then(done,function(){})}else{var t=document.createElement('textarea');t.value=esrc;document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(err){}t.remove();done()}}
+function resetSource(){if(editing>=0){editing=-1;hideEditor()}esrc=ED.src;cloneSpans();for(var i=0;i<espans.length;i++)setNodeText(espans[i].id,espans[i].text);setDirty();layout();draw();cv.focus()}
+document.getElementById('kelik-edit-save').addEventListener('click',saveSource);
+document.getElementById('kelik-edit-copy').addEventListener('click',copySource);
+document.getElementById('kelik-edit-reset').addEventListener('click',resetSource);
+buildEdit();setDirty();draw();
+var em=/edit=([0-9]+)/.exec(location.hash);if(em){var er0=regById(parseInt(em[1],10));if(er0)openEditor(er0)}
+window.__kelikEdit={open:function(id){var r=regById(id);if(r)openEditor(r)},regions:function(){return ereg},focus:function(){return foc},source:function(){return esrc},dirty:function(){return esrc!==ED.src},commit:function(){commitEditor()}};
+`;
 
 /** One keyboard-focusable region, in reading order. */
 export interface FocusEntry {
@@ -837,7 +980,26 @@ export function buildScene(
   registry?: PluginRegistry,
   badgeText?: string | null,
 ): SceneNode[] {
-  const scene = (ast.page?.body?.children ?? []).map((c) => sceneNode(c, false, registry));
+  return buildSceneWithEdit(ast, registry, badgeText).scene;
+}
+
+/**
+ * Build the scene tree for an edit-mode page (spec 2.1): text nodes
+ * carry `e` box ids and the returned span map points each id at
+ * its string literal in `source`. Without `source`, behaves
+ * exactly like buildScene (no `e` fields, empty span map).
+ */
+export function buildSceneWithEdit(
+  ast: ProgramNode,
+  registry?: PluginRegistry,
+  badgeText?: string | null,
+  source?: string,
+): { scene: SceneNode[]; spans: EditSpan[] } {
+  const ec: EditCtx | undefined =
+    source === undefined ? undefined : { source, spans: [] };
+  const scene = (ast.page?.body?.children ?? []).map((c) =>
+    sceneNode(c, false, registry, ec),
+  );
   if (badgeText) {
     scene.push({
       t: "box",
@@ -846,7 +1008,7 @@ export function buildScene(
     });
   }
   assignFocusOrder(scene);
-  return scene;
+  return { scene, spans: ec?.spans ?? [] };
 }
 
 /** Visible-text tokens of a scene, in drawing order (proof hashing). */
@@ -971,6 +1133,8 @@ export function sceneResourceUrls(scene: readonly SceneNode[]): string[] {
 export interface CanvasBuildOptions {
   badgeText?: string | null;
   proofJson?: string;
+  /** Click-to-Edit (spec 2.1): embed source + span map + edit runtime. */
+  edit?: { source: string; file?: string } | null;
 }
 
 /** Assemble the canvas-target document (proof payloads inserted verbatim). */
@@ -978,7 +1142,14 @@ export function assembleCanvas(
   ast: ProgramNode,
   registry?: PluginRegistry,
   options: CanvasBuildOptions = {},
-): { doc: string; scene: SceneNode[]; theme: Theme; mirror: string; parts: Record<string, number> } {
+): {
+  doc: string;
+  scene: SceneNode[];
+  theme: Theme;
+  mirror: string;
+  parts: Record<string, number>;
+  spans: EditSpan[];
+} {
   const page = ast.page;
   const headProps = page?.head?.props ?? [];
 
@@ -987,7 +1158,12 @@ export function assembleCanvas(
   const author = propString(headProps, "AUTHOR");
   const lang = langCode(propString(headProps, "LANGUAGE"));
 
-  const scene = buildScene(ast, registry, options.badgeText);
+  const { scene, spans } = buildSceneWithEdit(
+    ast,
+    registry,
+    options.badgeText,
+    options.edit?.source,
+  );
   const theme = buildTheme(ast);
 
   // JSON-LD structured data (fields omitted when absent).
@@ -1018,30 +1194,56 @@ export function assembleCanvas(
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
   html += `<script type="application/ld+json">${jsonLd}</script>`;
-  html += `<style>${SHELL_CSS}</style>`;
-  html += `<noscript><style>${NOSCRIPT_CSS}</style></noscript>`;
+  html += `<style>${options.edit ? SHELL_CSS + EDIT_CSS : SHELL_CSS}</style>`;
+  html += `<noscript><style>${options.edit ? NOSCRIPT_CSS + "#kelik-editbar{display:none}" : NOSCRIPT_CSS}</style></noscript>`;
   html += "</head><body>";
   html += READER_BUTTON;
+  if (options.edit) html += EDIT_TOOLBAR;
   html += `<canvas id="z" role="application" aria-label="${escapeAttr(summary)}" aria-describedby="kelik-text" tabindex="0"></canvas>`;
   const mirrorDiv = `<div class="kelik-mirror" id="kelik-text">${mirror}</div>`;
   html += mirrorDiv;
   const sceneJson = embedJson(scene);
   const themeJson = embedJson(theme);
-  const runtime = buildRuntime(runtimeFeatures(scene, theme));
-  html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${READER_JS}</script>`;
+  const feat = runtimeFeatures(scene, theme);
+  const runtime = buildRuntime(feat, Boolean(options.edit));
+  let editDataJson = "";
+  if (options.edit) {
+    // ED is emitted before the runtime so the edit-variant layout
+    // can build edit regions on its first pass.
+    editDataJson = embedJson({
+      file: options.edit.file ?? "page.kelik",
+      src: options.edit.source,
+      spans,
+    });
+    html += `<script>var S=${sceneJson};var T=${themeJson};var ED=${editDataJson};${runtime}${READER_JS}${EDIT_JS}</script>`;
+  } else {
+    html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${READER_JS}</script>`;
+  }
   html += "</body></html>";
+  const parts: Record<string, number> = {
+    runtime: byteLen(runtime),
+    scene: byteLen(sceneJson),
+    theme: byteLen(themeJson),
+    mirror: byteLen(mirrorDiv),
+    reader: byteLen(READER_JS) + byteLen(READER_CSS) + byteLen(READER_BUTTON),
+  };
+  if (options.edit) {
+    // The edit runtime's true cost: its JS + toolbar + styles +
+    // embedded source/span map + the edit-variant runtime delta.
+    parts["edit-runtime"] =
+      byteLen(EDIT_JS) +
+      byteLen(EDIT_CSS) +
+      byteLen(EDIT_TOOLBAR) +
+      byteLen(`var ED=${editDataJson};`) +
+      Math.max(0, byteLen(runtime) - byteLen(buildRuntime(feat, false)));
+  }
   return {
     doc: html,
     scene,
     theme,
     mirror,
-    parts: {
-      runtime: byteLen(runtime),
-      scene: byteLen(sceneJson),
-      theme: byteLen(themeJson),
-      mirror: byteLen(mirrorDiv),
-      reader: byteLen(READER_JS) + byteLen(READER_CSS) + byteLen(READER_BUTTON),
-    },
+    parts,
+    spans,
   };
 }
 
@@ -1050,13 +1252,16 @@ export function generateCanvasFull(
   ast: ProgramNode,
   registry?: PluginRegistry,
   budgetBytes?: number | null,
-): AssembledDocument {
-  return assembleWithProof({
+  edit?: { source: string; file?: string } | null,
+): AssembledDocument & { spans: EditSpan[] } {
+  let spans: EditSpan[] = [];
+  const assembled = assembleWithProof({
     target: "canvas",
     budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
     badge: pageBadge(ast),
     build: (badgeText, proofJson) => {
-      const built = assembleCanvas(ast, registry, { badgeText, proofJson });
+      const built = assembleCanvas(ast, registry, { badgeText, proofJson, edit });
+      spans = built.spans;
       return {
         doc: built.doc,
         visibleTokens: sceneVisibleTokens(built.scene),
@@ -1068,6 +1273,7 @@ export function generateCanvasFull(
       };
     },
   });
+  return { ...assembled, spans };
 }
 
 export function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): string {

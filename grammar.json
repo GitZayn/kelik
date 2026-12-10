@@ -1,5 +1,5 @@
 {
-  "specVersion": "2.0",
+  "specVersion": "2.1",
   "language": "Kelik",
   "commands": [
     {
@@ -64,6 +64,12 @@
             "canvas"
           ],
           "description": "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024."
+        },
+        {
+          "name": "EDIT",
+          "type": "boolean",
+          "required": false,
+          "description": "TRUE enables Click-to-Edit mode (spec 2.1): the page compiles to an editable canvas page (page.edit.html) where clicking text edits it in place and Save downloads the updated .kelik source. Edit mode selects the canvas target, overriding TARGET \"html\" (the CLI prints a note). The CLI --edit flag enables it for one compile. Default FALSE; zero output cost when absent."
         }
       ],
       "example": "HEAD\n    TITLE \"Home\"\nEND HEAD",
@@ -855,6 +861,12 @@
         "canvas"
       ],
       "description": "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024."
+    },
+    {
+      "name": "EDIT",
+      "type": "boolean",
+      "required": false,
+      "description": "TRUE enables Click-to-Edit mode (spec 2.1): the page compiles to an editable canvas page (page.edit.html) where clicking text edits it in place and Save downloads the updated .kelik source. Edit mode selects the canvas target, overriding TARGET \"html\" (the CLI prints a note). The CLI --edit flag enables it for one compile. Default FALSE; zero output cost when absent."
     }
   ],
   "actions": [

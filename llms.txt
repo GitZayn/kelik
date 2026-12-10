@@ -31,8 +31,8 @@
 
 ## CLI
 
-- `kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--json]`
-- `kelik check <input.kelik> [--target html|canvas] [--json]` — JSON diagnostics array (budget KL3022/KL3023 measured per target)
+- `kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--json]` — `--edit` (or HEAD EDIT TRUE) emits an editable canvas page (`<name>.edit.html`): click text to edit, Save downloads the updated .kelik source
+- `kelik check <input.kelik> [--target html|canvas] [--edit] [--json]` — JSON diagnostics array (budget KL3022/KL3023 measured per target; --edit measures the edit output)
 - `kelik verify <file.html> [--json]` — recompute the embedded proof record from the file (PASS/FAIL per claim, exit 0/1)
 - `kelik build [dir]` — build a project from `kelik.json`
 - `kelik ast <input.kelik>` — AST as JSON (kind Program, specVersion, spans)
@@ -49,9 +49,10 @@ Exit codes: 0 success (warnings allowed), 1 compile/read errors,
 ```ts
 import { compile, parse, print, buildGrammarJson, applyFix } from "kelik";
 
-const grammar = buildGrammarJson();        // language definition (specVersion "2.0", defaultTarget "html")
+const grammar = buildGrammarJson();        // language definition (specVersion "2.1", defaultTarget "html")
 const result = compile(source);            // target: option > HEAD TARGET > "html"
-// result: { output, html, diagnostics, ast, target, stats, bytes, proof, parts }
+// result: { output, html, diagnostics, ast, target, stats, bytes, proof, parts, edit, editNote, editSpans }
+// compile(source, { edit: true }) -> editable canvas page; applySpanEdit() performs the same span edits as its runtime
 // verifyDocument(result.html) recomputes the proof claims from the file
 // diagnostics: { severity, code, message, span, fix? } — apply fix.edits, recompile
 ```
@@ -63,6 +64,7 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
 - [examples/zee-developers.kelik](examples/zee-developers.kelik): full site page
 - [examples/budget.kelik](examples/budget.kelik): BUDGET contract + proof badge (v1.2)
 - [examples/tutorial.kelik](examples/tutorial.kelik): tutorial layout, pinned to canvas with TARGET
+- [examples/edit-demo.kelik](examples/edit-demo.kelik): Click-to-Edit demo (EDIT TRUE; compile with --edit, click text to edit, Save downloads the source)
 - [examples/showcase-driving-school/](examples/showcase-driving-school/README.md): four-page site + hand-written HTML equivalent (docs/SHOWCASE.md)
 - [examples/seo-test/](examples/seo-test/README.md): identical-content canvas/HTML pair + Search Console indexability protocol
 
@@ -72,7 +74,8 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
   structure; leaves H1–H3/P/TEXT/ITEM; containers HEADER/NAV/MAIN/
   SECTION/FOOTER/DIV/LIST/TABLE; prop blocks IMAGE/LINK/BUTTON/INPUT/
   VIDEO; FORM; plugin commands as `plugin:NAME`.
-- Files declare their spec with a `// kelik: 2.0` header comment. 1.x files still compile under 2.0; without HEAD TARGET they now produce html (1.x defaulted to canvas) — `kelik migrate` reports the change.
+- Files declare their spec with a `// kelik: 2.1` header comment. 1.x files still compile under 2.x; without HEAD TARGET they now produce html (1.x defaulted to canvas) — `kelik migrate` reports the change.
+- Click-to-Edit (v2.1): `--edit` or `HEAD EDIT TRUE` emits an editable canvas page (`<name>.edit.html`) embedding the source + a span map (box id → string-literal span). Clicking text opens an inline editor; commits replace one literal (escaped) and shift later spans, so Save always downloads valid Kelik. Text-only (no adding/removing blocks); edit mode selects canvas, overriding TARGET "html" with a note; budgets count the `edit-runtime` part; `kelik verify` passes unedited — recompile saved sources. `#edit=<boxid>` opens a box's editor. Non-edit output is unchanged from 2.0 apart from proof version fields.
 - Targets (v2.0): selection is --target flag / kelik.json target, then HEAD TARGET "html"|"canvas", then "html" (invalid TARGET = KL3024). Canvas pages are indexable via a semantic mirror identical to the visible content (machine-verifiable with kelik verify; not a Google ranking guarantee — ranking equivalence is under measurement, see examples/seo-test). HTML target recommended for SEO-critical pages.
 - Canvas accessibility (v2.0): reading-order keyboard focus with drawn outlines, landmark mirror (header/nav/main/footer, real form controls), built-in Reader view rendering the mirror visibly.
 - Page-weight budgets (v1.2): `HEAD BUDGET "20KB"` (decimal units) fails compilation over budget (KL3022, largest contributors named) and warns within 10% (KL3023); `kelik.json` `"budget"` sets a project default. Every output embeds a deterministic proof record (sizes, build hash, visible/mirror hashes, request count, ALT/heading/WCAG-contrast checks, budget, badge) verifiable with `kelik verify`; `HEAD BADGE TRUE` renders the visible proof badge.
@@ -81,4 +84,4 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
   machine-applicable `fix` (description + text edits).
 - The AST round-trips: `parse(print(ast))` equals `ast` after
   `canonicalize()` (spans stripped, TEXT-prop folding).
-- Version: Kelik 2.0.0, spec 2.0. See [CHANGELOG.md](CHANGELOG.md). Editor support: editors/vscode (TextMate grammar generated from grammar.json + diagnostics via kelik check --json).
+- Version: Kelik 2.1.0, spec 2.1. See [CHANGELOG.md](CHANGELOG.md). Editor support: editors/vscode (TextMate grammar generated from grammar.json + diagnostics via kelik check --json).

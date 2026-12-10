@@ -18,6 +18,7 @@
  */
 
 import type { ProgramNode } from "../ast.js";
+import type { EditSpan } from "../edit.js";
 import type { PluginRegistry } from "../plugins.js";
 import type { ProofRecord } from "../proof.js";
 import { generateCanvasFull } from "./canvas.js";
@@ -37,6 +38,18 @@ export interface CodegenResult {
   parts: Record<string, number>;
   /** Byte cost of the embedded proof block (comment + meta). */
   proofBytes: number;
+  /** Click-to-Edit span map (empty unless edit mode generated it). */
+  editSpans: EditSpan[];
+}
+
+export interface GenerateOptions {
+  /**
+   * Click-to-Edit mode (spec 2.1, canvas target): embed the source
+   * and span map plus the edit runtime. `source` is the original
+   * `.kelik` text the AST was parsed from; `file` names the
+   * downloaded source (default "page.kelik").
+   */
+  edit?: { source: string; file?: string } | null;
 }
 
 export function generate(
@@ -44,16 +57,32 @@ export function generate(
   target: Target = "html",
   registry?: PluginRegistry,
   budgetBytes?: number | null,
+  options: GenerateOptions = {},
 ): CodegenResult {
-  const assembled =
-    target === "html"
-      ? generateHtmlFull(ast, generateCss(ast), generateJs(ast), registry, budgetBytes)
-      : generateCanvasFull(ast, registry, budgetBytes);
+  if (target === "html") {
+    const assembled = generateHtmlFull(
+      ast,
+      generateCss(ast),
+      generateJs(ast),
+      registry,
+      budgetBytes,
+    );
+    return {
+      html: assembled.doc,
+      bytes: assembled.proof.bytes,
+      proof: assembled.proof,
+      parts: assembled.parts,
+      proofBytes: assembled.proofBytes,
+      editSpans: [],
+    };
+  }
+  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit);
   return {
     html: assembled.doc,
     bytes: assembled.proof.bytes,
     proof: assembled.proof,
     parts: assembled.parts,
     proofBytes: assembled.proofBytes,
+    editSpans: assembled.spans,
   };
 }

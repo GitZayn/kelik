@@ -35,9 +35,9 @@ import { verifyDocument } from "./verify.js";
 const VERSION = `kelik ${COMPILER_VERSION}`;
 
 const USAGE = `Usage:
-  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--json]
+  kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--json]
                                                    Compile one file (default target: html)
-  kelik check <input.kelik> [--target html|canvas] [--json]
+  kelik check <input.kelik> [--target html|canvas] [--edit] [--json]
                                                    Check a file without writing output
   kelik verify <file.html> [--json]              Verify an emitted file against its proof record
   kelik build [dir]                               Build a project (kelik.json, default: current directory)
@@ -51,7 +51,13 @@ const USAGE = `Usage:
 Targets (selection: --target flag, then HEAD TARGET, then the default):
   html     Lightweight semantic HTML/CSS (default since spec 2.0)
   canvas   Minimal shell + <canvas>; the page is drawn by generated JavaScript,
-           with a semantic mirror and a built-in Reader view`;
+           with a semantic mirror and a built-in Reader view
+
+Edit mode (spec 2.1): --edit (or HEAD EDIT TRUE) emits an editable canvas
+page — click any text to edit it in place, then Save downloads the updated
+.kelik source. Default output name is <name>.edit.html. Editing is a
+canvas feature, so edit mode selects the canvas target (a note is printed
+when it overrides TARGET "html" or --target html).`;
 
 type Target = "canvas" | "html";
 
@@ -196,9 +202,11 @@ function runCompile(
   target: Target | undefined,
   plugins: KelikPlugin[],
   defaultBudget?: number | null,
+  edit?: boolean,
+  sourceName?: string,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget });
+    return compile(source, { target, plugins, defaultBudget, edit, sourceName });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -236,6 +244,13 @@ function htmlName(input: string): string {
   return `${ext ? base.slice(0, -ext.length) : base}.html`;
 }
 
+/** Edit-mode default output: "page.kelik" -> "page.edit.html" (spec 2.1). */
+function editHtmlName(input: string): string {
+  const base = path.basename(input);
+  const ext = path.extname(base);
+  return `${ext ? base.slice(0, -ext.length) : base}.edit.html`;
+}
+
 /* ------------------------------------------------------------------ */
 /* compile                                                             */
 /* ------------------------------------------------------------------ */
@@ -245,11 +260,14 @@ async function commandCompile(args: string[]): Promise<number> {
   let output: string | null = null;
   let target: Target | undefined;
   let json = false;
+  let edit: boolean | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--json") {
       json = true;
+    } else if (arg === "--edit") {
+      edit = true;
     } else if (arg === "--target") {
       const value = args[i + 1];
       if (value === undefined) return usageError("--target needs a value (canvas or html)");
@@ -290,11 +308,18 @@ async function commandCompile(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, target, loaded.plugins, loaded.budget);
+  const result = runCompile(
+    source,
+    target,
+    loaded.plugins,
+    loaded.budget,
+    edit,
+    path.basename(input),
+  );
   if (result === null) return 1;
 
   const ok = !hasErrors(result.diagnostics) && result.html !== null;
-  const destination = output ?? htmlName(input);
+  const destination = output ?? (result.edit ? editHtmlName(input) : htmlName(input));
 
   if (ok && result.html !== null) {
     if (!writeOutput(destination, result.html)) return 1;
@@ -306,6 +331,9 @@ async function commandCompile(args: string[]): Promise<number> {
         {
           ok,
           target: result.target,
+          edit: result.edit,
+          editNote: result.editNote,
+          output: ok ? destination : null,
           bytes: result.stats.bytes,
           gzipBytes: result.stats.gzipBytes,
           requests: result.stats.requests,
@@ -330,13 +358,14 @@ async function commandCompile(args: string[]): Promise<number> {
   }
 
   printDiagnosticsHuman(result.diagnostics, source, input);
+  if (result.editNote) process.stdout.write(`Note: ${result.editNote}\n`);
   if (!ok) return 1;
   const budgetNote =
     result.stats.budgetLimit === null
       ? ""
       : `, budget ${result.stats.budgetLimit} bytes: OK (${result.bytes} used)`;
   process.stdout.write(
-    `Compiled ${input} -> ${destination} (${result.bytes} bytes, ${result.target} target${budgetNote})\n`,
+    `Compiled ${input} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""}${budgetNote})\n`,
   );
   return 0;
 }
@@ -349,9 +378,11 @@ async function commandCheck(args: string[]): Promise<number> {
   let input: string | null = null;
   let json = false;
   let target: Target | undefined;
+  let edit: boolean | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     if (arg === "--json") json = true;
+    else if (arg === "--edit") edit = true;
     else if (arg === "--target") {
       const value = args[i + 1];
       if (value === undefined) return usageError("--target needs a value (canvas or html)");
@@ -379,14 +410,23 @@ async function commandCheck(args: string[]): Promise<number> {
   }
 
   // Check codegens internally so budget claims (KL3022/KL3023) are
-  // measured against the real output for the chosen target.
-  const result = runCompile(source, target, loaded.plugins, loaded.budget);
+  // measured against the real output for the chosen target (and,
+  // with --edit or HEAD EDIT TRUE, against the edit-mode output).
+  const result = runCompile(
+    source,
+    target,
+    loaded.plugins,
+    loaded.budget,
+    edit,
+    path.basename(input),
+  );
   if (result === null) return 1;
 
   if (json) {
     process.stdout.write(`${diagnosticsJson(result.diagnostics)}\n`);
     return hasErrors(result.diagnostics) ? 1 : 0;
   }
+  if (result.editNote) process.stdout.write(`Note: ${result.editNote}\n`);
 
   if (result.diagnostics.length === 0) {
     process.stdout.write("No problems found.\n");
@@ -430,16 +470,28 @@ async function commandBuild(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, project.target ?? undefined, loaded.plugins, project.budget);
+  const result = runCompile(
+    source,
+    project.target ?? undefined,
+    loaded.plugins,
+    project.budget,
+    undefined,
+    path.basename(project.entry),
+  );
   if (result === null) return 1;
 
   printDiagnosticsHuman(result.diagnostics, source, entryPath);
+  if (result.editNote) process.stdout.write(`Note: ${result.editNote}\n`);
   if (hasErrors(result.diagnostics) || result.html === null) return 1;
 
-  const destination = path.join(dir, project.outDir, htmlName(project.entry));
+  const destination = path.join(
+    dir,
+    project.outDir,
+    result.edit ? editHtmlName(project.entry) : htmlName(project.entry),
+  );
   if (!writeOutput(destination, result.html)) return 1;
   process.stdout.write(
-    `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target)\n`,
+    `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""})\n`,
   );
   return 0;
 }

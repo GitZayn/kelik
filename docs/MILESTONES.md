@@ -461,3 +461,79 @@ positioning. Supersedes the canvas-default parts of Milestones
   tutorial site sources need `TARGET "canvas"` before recompiling
   under 2.0; npm publish (Zain).
 - **Verified at integration:** ☑ 2026-12-10 — build, typecheck, 264/264 tests, pack + verify green
+
+## Milestone 2 — Click-to-Edit visual round-trip (2.1.0, 2026-12-10)
+
+Second of the four novelty features approved 2026-12-10 (after the
+budget contract + proof badge, spec 1.2). Additive minor per SPEC
+§12: spec 2.1 / compiler 2.1.0.
+
+- **Status:** Done
+- **Implemented:**
+  - Edit mode: `kelik compile page.kelik --edit` (or `HEAD EDIT
+    TRUE`, or API `edit: true`) emits `page.edit.html`, an editable
+    canvas page. Editing is a canvas feature, so edit mode selects
+    the canvas target and overrides `TARGET "html"` /
+    `--target html` with a printed note (API `editNote`).
+    `kelik check --edit` measures budgets on the edit output;
+    `kelik build` writes `<name>.edit.html` for EDIT TRUE pages.
+  - Source spans: AST gains `textSpan` (leaf + inline BUTTON
+    literals) and prop `valueSpan`; edit scenes register a span
+    (offsets + line/col of the string literal) per text-bearing
+    element (H1–H3/P/TEXT/ITEM/CODE/CELL, LINK/BUTTON text,
+    sidebar links) with box ids in reading order. The edit page
+    embeds the original source + span map (`var ED=`).
+  - Runtime: click a text region → inline textarea over the canvas
+    box (Enter/blur commits, Esc cancels, Shift+Enter newline);
+    commit patches the scene, replaces the span's literal in the
+    embedded source (shared `src/edit.ts` logic; the emitted JS
+    helpers are test-asserted behaviour-identical), shifts later
+    spans, re-layouts and redraws. Fixed toolbar (top-right):
+    Save .kelik / Copy source / Reset + dirty indicator, tooltip
+    stating text-only v1. Tab traverses interactive + editable
+    regions interleaved in reading order (Milestone 0 order
+    preserved for interactive elements); Enter/Space on focused
+    text opens its editor. `#edit=<boxid>` opens an editor on
+    load. The edit runtime is emitted only in edit mode.
+  - Proof/budget: edit pages verify unedited (`kelik verify`
+    PASS); post-edit proof staleness is documented (recompile the
+    saved source). Budgets count the edit runtime as the
+    `edit-runtime` part (9,237 B plain page; 13,985 B on
+    edit-demo, incl. embedded source/span map); KL3022 names it.
+  - Non-edit output is byte-identical to 2.0 apart from proof
+    version fields + proof convergence pad — proven by golden
+    hashes captured from the 2.0.0 compiler in
+    `tests/edit-mode.test.ts`.
+- **Files:** `src/edit.ts` (new), `src/ast.ts`, `src/parser.ts`,
+  `src/tokens.ts`, `src/grammar.ts`, `src/codegen/canvas.ts`,
+  `src/codegen/index.ts`, `src/compiler.ts`, `src/cli.ts`,
+  `src/index.ts`, `src/printer.ts`, `examples/edit-demo.kelik`,
+  `docs/screenshots/edit-mode.png`, SPEC §7.1.9 + §7.3/§7.5/§9.29,
+  README, `docs/AGENTS.md`, `llms.txt`, CHANGELOG [2.1.0],
+  regenerated `grammar.json` + TextMate grammar.
+- **Tests:** `tests/edit-mode.test.ts` (20 tests): span mapping
+  per element kind (literal unescapes to element text, line/col
+  agree), simulated edits (check-clean, recompile contains new
+  text), sequential-edit span shifting, escaping round-trip
+  (quotes/backslash/newline/unicode), emitted-JS vs TS helper
+  equivalence, EDIT TRUE, `--edit` + TARGET html override note,
+  2.0 golden hashes (html + canvas), verify PASS on edit pages,
+  KL3022 naming `edit-runtime`, CLI naming/JSON/notes. Suite:
+  284/284 (was 264). Runtime also driven in headless Chromium
+  via CDP: open/edit/commit (with quotes), cell edit after span
+  shift, Esc discard, Reset, Tab+Enter opens editor, saved
+  source recompiles and verifies.
+- **Results:** `examples/edit-demo.kelik --edit` → 35,593 B
+  (gzip 11,569 B), verify PASS; screenshot shows toolbar + open
+  heading editor. Plain page edit compile: 25,932 B vs 16,655 B
+  canvas (edit-runtime part 9,237 B).
+- **Known bugs:** None known. Known limits (documented in SPEC
+  §7.1.9): text-only editing; mirror/Reader view show pre-edit
+  text after in-browser edits until recompile; edit pages embed
+  full source (authoring artifacts, not production pages);
+  elements without a source literal (URL-default links, badge,
+  form titles/labels, plugin-drawn text) are not editable.
+- **Remaining:** EXPLAIN mode and voice authoring (novelty
+  features 3–4); structural editing (add/remove blocks) is
+  future work if wanted.
+- **Verified at integration:** ☐ — coordinator to confirm

@@ -1,14 +1,18 @@
 # Kelik Language Specification
 
-**Version:** 2.0
-**Status:** Stable for the v2.0 compiler. 2.0 is a breaking release
-(§12): the default output target changed from `canvas` to `html`, and
-pages may pin their target with the new `HEAD TARGET` property. It
-also upgrades the canvas target's accessibility (reading-order
-keyboard focus, landmark mirror, Reader view — §7.1.5). 1.2 added the
-budget contract `BUDGET`, the proof badge `BADGE`, embedded proof
-records and `kelik verify`; 1.1 added the tutorial-layout commands
-`SIDEBAR`, `CODE`, `ROW`, `CELL`, `LINK ACTIVE`, `BUTTON VARIANT`.
+**Version:** 2.1
+**Status:** Stable for the v2.1 compiler. 2.1 is an additive minor
+release (§12): Click-to-Edit mode (§7.1.9) — `HEAD EDIT TRUE` or
+`kelik compile --edit` emits an editable canvas page whose text can
+be edited in the browser and saved back as `.kelik` source. 2.0 was
+a breaking release (§12): the default output target changed from
+`canvas` to `html`, and pages may pin their target with the `HEAD
+TARGET` property. It also upgraded the canvas target's
+accessibility (reading-order keyboard focus, landmark mirror,
+Reader view — §7.1.5). 1.2 added the budget contract `BUDGET`, the
+proof badge `BADGE`, embedded proof records and `kelik verify`; 1.1
+added the tutorial-layout commands `SIDEBAR`, `CODE`, `ROW`,
+`CELL`, `LINK ACTIVE`, `BUTTON VARIANT`.
 **File extension:** `.kelik`
 
 Kelik is a programming language for building lightweight websites,
@@ -22,7 +26,7 @@ conventional semantic HTML/CSS (§7.2); an opt-in canvas target draws
 the entire page on an HTML `<canvas>` element with a semantic mirror
 and Reader view (§7.1). Target selection is specified in §7.3.
 
-This document is the normative specification of Kelik v2.0: its alphabet,
+This document is the normative specification of Kelik v2.1: its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.
@@ -178,10 +182,10 @@ is terminated exactly like every other line.
 
 ### 3.2 Keywords
 
-The reserved words of Kelik v2.0 are:
+The reserved words of Kelik v2.1 are:
 
 - Structure: `PAGE HEAD BODY STYLE SCRIPT END`
-- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE TARGET`
+- HEAD properties: `TITLE DESCRIPTION LANGUAGE AUTHOR BUDGET BADGE TARGET EDIT`
 - Leaf commands: `H1 H2 H3 P TEXT ITEM CODE CELL`
 - Containers: `HEADER NAV MAIN SECTION FOOTER DIV LIST TABLE SIDEBAR ROW`
 - Property blocks and forms: `IMAGE LINK BUTTON INPUT VIDEO FORM`
@@ -386,7 +390,7 @@ source.
 
 | Node          | Produced by | Contents |
 | ------------- | ----------- | -------- |
-| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"2.0"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
+| `ProgramNode` | whole file  | The single `PageNode` (or `null` if parsing failed before it), plus `specVersion` (the spec version the compiler implements, `"2.1"`) and `declaredVersion` (the version from the file's `// kelik: X.Y` header, §4.1 item 7, or `null`). |
 | `PageNode`    | `PAGE`      | Optional name; `head`, `style`, `body`, `script` slots (each nullable). |
 | `HeadNode`    | `HEAD`      | `props: Prop[]`. |
 | `StyleNode`   | `STYLE`     | Global `props` plus `rules: StyleRuleNode[]`. |
@@ -398,7 +402,7 @@ source.
 | `FormNode`    | `FORM`      | Optional `title` and `children`. |
 | `PluginNode`  | `plugin:NAME` | Namespaced `name` (e.g. `"plugin:TESTIMONIAL"`), `text` (non-null only for the inline form), `props`, and `children`. Parsed generically; validated and rendered through the plugin registry. |
 | `ScriptNode`  | `SCRIPT`    | Raw `lines` (reserved; not executed in v1.0). |
-| `Prop`        | property line | `name`, `value` (`string \| boolean`), `span`. |
+| `Prop`        | property line | `name`, `value` (`string \| boolean`), `span`, and `valueSpan` (the value token's own span — for a string, the literal including quotes; used by Click-to-Edit, §7.1.9). Text-bearing nodes also carry `textSpan`: a `LeafNode`'s string literal, and a `PropBlockNode`'s inline `BUTTON "…"` literal. |
 
 `BodyNode` is the union `LeafNode | ContainerNode | PropBlockNode |
 FormNode | PluginNode`. Property lookup (`getProp`) returns the **first** occurrence of a
@@ -454,6 +458,7 @@ required) is an error (KL3010). A missing required property is an error
 | `BUDGET`      | Page-weight budget contract (v1.2): a size string such as `"20KB"` (§6.7). |
 | `BADGE`       | Boolean (v1.2). `TRUE` renders the proof badge (§7.5). Defaults to `FALSE`. |
 | `TARGET`      | Output target (v2.0): `"html"` or `"canvas"`, case-insensitive (§7.3). Any other value is an error (KL3024, with a fix); a boolean value is KL3010. Absent means no page-level pin. |
+| `EDIT`        | Boolean (v2.1). `TRUE` enables Click-to-Edit mode (§7.1.9): every compile of the page emits an editable canvas page. A string value is KL3010. Defaults to `FALSE`; zero output cost when absent. |
 
 **IMAGE**:
 
@@ -533,7 +538,11 @@ A project may set a default budget with `"budget": "20KB"` in
 (§7.5) carries the effective budget and whether it was met, and
 `kelik bench` reports compliance per file. The budget counts the whole
 emitted document, proof record and badge included — the contract is
-about the bytes a visitor downloads, with no exceptions.
+about the bytes a visitor downloads, with no exceptions. In
+Click-to-Edit mode (§7.1.9) the budget is measured against the edit
+output: the edit runtime, toolbar, embedded source and span map all
+count, reported as the `edit-runtime` contributor, so an over-budget
+edit compile fails KL3022 naming it.
 
 ### 6.3 URL policy
 
@@ -992,6 +1001,106 @@ The Reader view button's label ("Reader view"/"Canvas view") is
 shell chrome, not page content: it is excluded from the mirror, the
 scene, and the proof record's visible-text hash.
 
+**Edit-mode exception (v2.1).** An edit-mode document (§7.1.9) may
+additionally contain: one edit toolbar
+`<div id="kelik-editbar">` (dirty indicator plus Save/Copy/Reset
+buttons), edit-chrome rules in the shell `<style>` (toolbar and
+editor positioning, hiding both in Reader view), a `<noscript>`
+rule hiding the toolbar, and — inside the single `<script>` — the
+edit data (`ED`: original source + span map) and the edit runtime.
+The toolbar and editor are shell chrome like the Reader view
+button: excluded from the mirror, the scene, and the proof's
+visible-text hash. A non-edit document contains none of this and
+is byte-identical to its spec-2.0 form apart from proof version
+fields.
+
+#### 7.1.9 Click-to-Edit mode (v2.1)
+
+Click-to-Edit turns a compiled canvas page into a lightweight
+visual editor for its own text: click any text, type, and save the
+updated `.kelik` source — no server, no build step in the browser.
+
+**Enabling.** Edit mode is on when the compile requests it
+(`kelik compile page.kelik --edit`, or `edit: true` in the API) or
+the page declares `HEAD EDIT TRUE`. An explicit API/CLI choice
+wins over the page property. The default output name for an edit
+compile is `page.edit.html` (unless `-o` is given), so an edit
+page never silently overwrites the production page. Editing is a
+canvas feature — the canvas scene's layout boxes are what make
+click-to-edit regions exact — so **edit mode selects the canvas
+target**: it overrides a `TARGET "html"` page pin or a
+`--target html` flag, and the CLI prints a note saying so (the API
+returns it as `editNote`). `kelik check --edit` measures budgets
+against the edit output.
+
+**Span model.** At compile time, every text-bearing scene element
+— `H1`/`H2`/`H3`/`P`/`TEXT`/`ITEM`/`CODE` leaves, `CELL`s, `LINK`
+text, `BUTTON` text (inline or `TEXT` prop), including sidebar
+links — registers a **source span**: the start/end character
+offsets and 1-based line/column of its string literal (quotes
+included) in the original source, taken from the AST's
+`textSpan`/`valueSpan` (§5). Each span gets a box id in document
+(reading) order. The edit page embeds (a) the original source
+text and (b) the span map (box id → span + current text), and the
+scene nodes carry their box ids. Elements whose visible text has
+no source literal — a `LINK` defaulting to its URL, a `BUTTON`
+defaulting to `"Button"`, plugin-drawn text, the proof badge, form
+titles and field labels — are not editable in v1.
+
+**Runtime behaviour.** The edit runtime derives a clickable
+region for each editable element from the laid-out scene (text
+line boxes, link/button/sidebar-link boxes, code boxes, table
+cells). Clicking a region opens an inline editor (a textarea
+positioned over the region, prefilled with the current text, in
+the element's font). Enter or blur commits; Esc cancels;
+Shift+Enter inserts a newline (stored as `\n`). A commit patches
+the scene text, replaces the span's string literal in the
+embedded source with a correctly escaped literal for the new text
+(`\"`, `\\`, `\n` — §3.3), shifts the spans after it by the
+length delta, re-runs layout, and redraws. A fixed toolbar
+(top-right, below the Reader view button) offers **Save .kelik**
+(download the updated source under its original file name),
+**Copy source** (clipboard), **Reset** (restore the original
+source and texts), and a dirty indicator ("● Unsaved changes" /
+"No changes"). The toolbar tooltip states the v1 limit:
+**editing is text-only — blocks cannot be added, removed, or
+reordered**, and styles, URLs, and structure are not editable.
+
+**Keyboard.** Edit mode preserves the §7.1.5 focus model and
+extends it: Tab/Shift+Tab traverse a combined focus list —
+interactive regions (links, buttons, inputs, videos) and editable
+text regions interleaved in reading order — with the same drawn
+multi-ring outline; Tab past either end still moves to the Reader
+view button (from which the toolbar buttons are reachable by
+ordinary DOM tabbing). Enter or Space on a focused text element
+opens its editor (in edit mode this replaces link/button
+activation — clicking a link edits its text instead of
+navigating); focused form inputs keep their §7.1.6 typing
+behaviour. Inside the editor, Tab commits and advances to the
+next focusable element. A `#edit=<boxid>` URL fragment opens that
+box's editor on load (for screenshots and keyboard testing, like
+`#reader`/`#focus=N`).
+
+**Proof and budget interaction.** An edit page carries a valid
+proof record for its unedited state: `kelik verify` passes on it
+(the toolbar is shell chrome, §7.1.8, so mirror equivalence is
+unaffected). After in-browser edits the proof no longer matches
+the page — by design, since the bytes changed — and the mirror
+still shows the original text until recompilation. The workflow
+is: edit, **Save .kelik**, recompile the downloaded source (which
+carries a fresh proof and mirror). The budget contract (§6.7)
+applies to the edit output as emitted, edit runtime counted.
+
+**Limits, stated plainly.** Text-only (above); the mirror and
+Reader view show pre-edit text after in-browser edits until the
+source is recompiled; edit pages embed the full `.kelik` source,
+so treat them as authoring artifacts, not production pages to
+publish where source exposure matters; the editor is a plain
+textarea (no rich text, no spell-check control beyond the
+browser's). Non-edit compiles are unaffected: the edit runtime is
+emitted only in edit mode, and normal html/canvas output is
+unchanged from spec 2.0 apart from proof version fields.
+
 ### 7.2 HTML target (default)
 
 The HTML target emits semantic HTML with a single inline `<style>` block
@@ -1057,6 +1166,15 @@ An invalid `TARGET` value is KL3024 (error, with a fix) — resolution
 never silently guesses. `kelik check` and budget enforcement (§6.7)
 measure the resolved target. The resolved target is reported in
 compile output and in the proof record's `target` field.
+
+**Edit mode overrides target selection (v2.1).** When Click-to-Edit
+is enabled (`--edit`, API `edit: true`, or `HEAD EDIT TRUE` —
+§7.1.9), the resolved target is `canvas` regardless of the order
+above, because editing is a canvas feature. When that overrides an
+explicit `"html"` (a `TARGET "html"` pin or `--target html`), the
+CLI prints a note and the API returns `editNote`; an edit compile
+with no explicit html target needs no note. An explicit
+`edit: false` disables a page's `EDIT TRUE`.
 
 **Choosing.** `html` is the default because it is the target with
 native semantics, the smallest output, and zero hidden-text risk.
@@ -1164,6 +1282,14 @@ the build-hash claim. (The size and gzip claims are themselves
 recomputed directly, so tampering with them fails those claims
 instead.) A `pad` field of `"0"`s may appear when the size/gzip
 fixed-point needed it; it is covered by the hash like any field.
+
+**Edit pages (v2.1).** A Click-to-Edit page (§7.1.9) carries a
+proof record like any canvas page, computed over the edit document
+as emitted (edit runtime included in `bytes` and in the budget
+claim). `kelik verify` passes on the unedited edit page. After
+in-browser edits the record no longer describes the page — the
+edited `.kelik` source should be recompiled, which issues a fresh
+proof. The proof makes no claim about post-edit state.
 
 **Badge.** `HEAD BADGE TRUE` renders a small footer badge —
 `Built with Kelik · {size} · verified`, where `{size}` is the
@@ -1367,6 +1493,17 @@ breaking change (§12).
     search engines treat mirror content like HTML content is an
     empirical question; Kelik ships the measurement protocol
     (`examples/seo-test/`) instead of an assertion.
+29. **Click-to-Edit round-trips through source spans, text-only
+    (v2.1).** (§7.1.9.) An edit page embeds its source and a span
+    map; a commit replaces exactly one string literal and shifts
+    later spans, so the downloaded source is always a valid Kelik
+    program whose recompile is the source of truth. *Rationale:*
+    editing the drawn page is only trustworthy if the round-trip
+    back to source is mechanical and lossless — a visual editor
+    that regenerates source from a scene would lose comments,
+    formatting, and anything the scene does not model. Text-only
+    v1 keeps the invariant trivially: one literal in, one literal
+    out, everything else byte-identical.
 
 ---
 
@@ -1376,7 +1513,9 @@ breaking change (§12).
 
 Kelik source files use the extension **`.kelik`** and are UTF-8 text.
 One file is one page (§9.16). Compiling `about.kelik` produces
-`about.html`.
+`about.html`; an edit-mode compile (§7.1.9) produces
+`about.edit.html` by default, so edit pages never overwrite the
+production page by accident.
 
 ### 10.2 Project file: `kelik.json`
 
@@ -1441,7 +1580,18 @@ text into a program. These rules are normative for code generation.
 6. **Mirror integrity.** The mirror is generated from the same AST walk
    as the canvas scene (§7.1.2); the anti-cloaking rule is enforced by
    construction, not by author discipline.
-7. **Preview sandboxing.** Tooling that previews compiled output (e.g.
+7. **Edit-mode data is inert.** A Click-to-Edit page (§7.1.9) embeds
+   its `.kelik` source and span map as JSON string data (escaped
+   like all generated JS data, rule 2); the edit runtime contains
+   no `eval` and treats edited text as data — a commit only ever
+   replaces a string literal in the embedded source, with §3.3
+   escaping, so edited text cannot inject markup, script, or
+   Kelik structure into the downloaded source. The Save download
+   is a plain-text `.kelik` file produced locally (Blob URL); the
+   edit runtime makes no network requests. Edit pages do expose
+   their full source to anyone who opens them — that is their
+   purpose as authoring artifacts (§7.1.9 limits).
+8. **Preview sandboxing.** Tooling that previews compiled output (e.g.
    Kelik Studio) must render it in a sandboxed frame: an `<iframe>` with
    `sandbox="allow-scripts"` and **without** `allow-same-origin`, so
    previewed code runs with an opaque origin and cannot reach the host
@@ -1455,9 +1605,18 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **2.0**). The
-  compiler is versioned with semantic versioning; compiler 2.0.0
-  implements language 2.0.
+- The language is versioned `MAJOR.MINOR` (this document: **2.1**). The
+  compiler is versioned with semantic versioning; compiler 2.1.0
+  implements language 2.1.
+- **Language 2.1 is an additive minor release.** It adds the `EDIT`
+  head property, Click-to-Edit mode (§7.1.9: `--edit`, the
+  `.edit.html` output name, edit-mode target selection), AST
+  `textSpan`/`valueSpan` fields, and the `edit-runtime` byte part.
+  No existing program changes meaning; non-edit output is
+  byte-identical to 2.0 apart from proof version fields. A 2.0
+  file compiles under 2.1 without comment; a 2.1 file using
+  `EDIT` under a 2.0 compiler warns KL3006 (unknown property) and
+  compiles without edit mode.
 - **Language 2.0 is a breaking release.** The breaking change is the
   default output target: a compile with no explicit target and no
   `HEAD TARGET` produced `canvas` under 1.x and produces `html`
@@ -1534,6 +1693,13 @@ alongside this specification in the compiler repository.)
 - **Programmatic API.** The compiler exposes a `compile(source, options)`
   function returning `{ output, diagnostics, ast }` without touching the
   filesystem, so agents and editors can compile in-process.
+- **Edit spans (v2.1).** `compile(source, { edit: true })` returns
+  the edit span map (`editSpans`: box id, kind, offsets,
+  line/column, current text) alongside `edit`/`editNote`, and the
+  span-replacement helpers (`applySpanEdit`, `escapeKelikString`,
+  `unescapeKelikLiteral`) are exported, so agents and editors can
+  perform the same lossless text edits the browser runtime does
+  (§7.1.9) and recompile to verify.
 - **Agent documentation.** `docs/AGENTS.md` (how to work on the compiler),
   `llms.txt` (index of documentation for language models), and a one-screen
   language card (the whole language on one page: commands, properties,

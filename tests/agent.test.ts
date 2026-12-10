@@ -47,9 +47,9 @@ function findDiag(diagnostics: Diagnostic[], code: string): Diagnostic {
 }
 
 describe("grammar.json", () => {
-  it("has specVersion 2.0 and the full command table", () => {
+  it("has specVersion 2.1 and the full command table", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("2.0");
+    expect(grammar.specVersion).toBe("2.1");
     expect(grammar.specVersion).toBe(SPEC_VERSION);
     expect(grammar.language).toBe("Kelik");
     expect(grammar.targets).toEqual(["html", "canvas"]);
@@ -84,9 +84,10 @@ describe("grammar.json", () => {
     expect(grammar.styleProps.map((p) => p.name)).toContain("BACKGROUND");
     expect(grammar.styleProps.every((p) => !p.required && p.type === "string")).toBe(true);
     expect(grammar.headProps.map((p) => p.name)).toEqual([
-      "TITLE", "DESCRIPTION", "LANGUAGE", "AUTHOR", "BUDGET", "BADGE", "TARGET",
+      "TITLE", "DESCRIPTION", "LANGUAGE", "AUTHOR", "BUDGET", "BADGE", "TARGET", "EDIT",
     ]);
     expect(grammar.headProps.find((p) => p.name === "TARGET")?.values).toEqual(["html", "canvas"]);
+    expect(grammar.headProps.find((p) => p.name === "EDIT")?.type).toBe("boolean");
 
     const input = grammar.commands.find((c) => c.name === "INPUT");
     expect(input?.props.find((p) => p.name === "REQUIRED")?.type).toBe("boolean");
@@ -300,7 +301,7 @@ describe("printer round-trip", () => {
       const first = parse(source);
       expect(first.ast).not.toBeNull();
       const printed = print(first.ast as NonNullable<typeof first.ast>);
-      expect(printed.startsWith("// kelik: 2.0\n")).toBe(true);
+      expect(printed.startsWith("// kelik: 2.1\n")).toBe(true);
 
       const second = parse(printed);
       expect(second.ast).not.toBeNull();
@@ -356,12 +357,12 @@ describe("printer round-trip", () => {
 describe("spec version plumbing", () => {
   it("stamps specVersion and reads declaredVersion from the header", () => {
     const withHeader = parse(`// kelik: 2.0\n${pageWith('    H1 "Hi"')}`);
-    expect(withHeader.ast?.specVersion).toBe("2.0");
+    expect(withHeader.ast?.specVersion).toBe("2.1");
     expect(withHeader.ast?.declaredVersion).toBe("2.0");
     expect(withHeader.diagnostics.filter((d) => d.code === "KL3016")).toEqual([]);
 
     const withoutHeader = parse(pageWith('    H1 "Hi"'));
-    expect(withoutHeader.ast?.specVersion).toBe("2.0");
+    expect(withoutHeader.ast?.specVersion).toBe("2.1");
     expect(withoutHeader.ast?.declaredVersion).toBeNull();
   });
 
@@ -376,7 +377,7 @@ describe("spec version plumbing", () => {
     expect(result.ast?.declaredVersion).toBe("1.2");
     const diag = findDiag(result.diagnostics, "KL3016");
     expect(diag.severity).toBe("warning");
-    expect(diag.message).toContain("File targets spec 1.2; compiler implements 2.0");
+    expect(diag.message).toContain("File targets spec 1.2; compiler implements 2.1");
     expect(diag.message).toContain('TARGET "canvas"');
     // A warning, not an error: the 1.x program still compiles (to html).
     const compiled = compile(`// kelik: 1.2\n${pageWith('    H1 "Hi"')}`);
@@ -389,6 +390,6 @@ describe("spec version plumbing", () => {
     expect(result.ast?.declaredVersion).toBe("0.9");
     const diag = findDiag(result.diagnostics, "KL3016");
     expect(diag.severity).toBe("warning");
-    expect(diag.message).toContain("File targets spec 0.9; compiler implements 2.0");
+    expect(diag.message).toContain("File targets spec 0.9; compiler implements 2.1");
   });
 });

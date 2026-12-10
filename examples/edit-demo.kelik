@@ -1,0 +1,82 @@
+// kelik: 2.1
+// Click-to-Edit demo (spec 2.1). Compile it editable with:
+//   kelik compile examples/edit-demo.kelik --edit
+// then open edit-demo.edit.html and click any text to edit it.
+// "Save .kelik" downloads the updated source. HEAD EDIT TRUE
+// below makes every compile of this page an edit page.
+PAGE "Sunrise Bakery"
+
+HEAD
+    TITLE "Sunrise Bakery — Fresh Bread Daily"
+    DESCRIPTION "A small bakery page built for Kelik Click-to-Edit."
+    EDIT TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#FFF8F0"
+    COLOR "#3B2A1A"
+    FONT "Georgia"
+    HEADER
+        BACKGROUND "#8A4B12"
+        COLOR "#FFFFFF"
+    END
+    BUTTON
+        BACKGROUND "#B45F06"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+END STYLE
+
+BODY
+    HEADER
+        H1 "Sunrise Bakery"
+        NAV
+            LINK
+                TEXT "Home"
+                URL "/"
+            END
+            LINK
+                TEXT "Menu"
+                URL "/menu"
+            END
+            LINK
+                TEXT "Visit us"
+                URL "/visit"
+            END
+        END
+    END
+
+    MAIN
+        H1 "Fresh bread, every morning"
+        P "We bake sourdough, croissants and seeded loaves before sunrise, so the first customers get them warm. Click this paragraph and rewrite it — then press Save .kelik and recompile."
+        H2 "Today's favourites"
+        LIST
+            ITEM "Sourdough loaf — £4.50"
+            ITEM "Almond croissant — £3.20"
+            ITEM "Seeded multigrain — £3.80"
+        END
+        H2 "Opening hours"
+        TABLE
+            ROW
+                CELL "Day"
+                CELL "Hours"
+            END
+            ROW
+                CELL "Monday to Friday"
+                CELL "7:00 – 15:00"
+            END
+            ROW
+                CELL "Saturday"
+                CELL "8:00 – 14:00"
+            END
+        END
+        P "Try editing a table cell, a list item, or the button below. Enter commits, Esc cancels, and Tab moves through the page's text in reading order."
+        BUTTON "Order for pickup"
+    END
+
+    FOOTER
+        P "Sunrise Bakery — 12 Mill Lane. Baked with Kelik."
+    END
+END BODY
+
+END PAGE

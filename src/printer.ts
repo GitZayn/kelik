@@ -189,7 +189,7 @@ function stripSpans(value: unknown): unknown {
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      if (key === "span") continue;
+      if (key === "span" || key === "textSpan" || key === "valueSpan") continue;
       out[key] = stripSpans(entry);
     }
     return out;

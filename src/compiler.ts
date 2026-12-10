@@ -36,6 +36,7 @@ import { analyze } from "./semantic.js";
 import { generate, type Target } from "./codegen/index.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
 import { getProp, type ProgramNode } from "./ast.js";
+import { pageEditEnabled, type EditSpan } from "./edit.js";
 import { formatBytes, pageBudgetBytes, type ProofRecord } from "./proof.js";
 
 export type { Target };
@@ -49,6 +50,16 @@ export interface CompileOptions {
    * HEAD BUDGET overrides it. Null/undefined means no default.
    */
   defaultBudget?: number | null;
+  /**
+   * Click-to-Edit mode (spec 2.1): emit an editable canvas page
+   * with the source and span map embedded. Undefined means "the
+   * page decides" (HEAD EDIT TRUE); an explicit boolean wins.
+   * Edit mode selects the canvas target — it overrides an "html"
+   * target from --target or HEAD TARGET (see editNote).
+   */
+  edit?: boolean;
+  /** Source file name for the edit page's Save download. */
+  sourceName?: string;
 }
 
 export interface CompileStats {
@@ -84,6 +95,16 @@ export interface CompileResult {
   proof: ProofRecord | null;
   /** Named byte contributors of the output (runtime/scene/mirror/css/body/proof/shell). */
   parts: Record<string, number>;
+  /** Whether this compile produced a Click-to-Edit page (spec 2.1). */
+  edit: boolean;
+  /**
+   * Note when edit mode overrode an explicit "html" target
+   * (editing is a canvas feature); null otherwise. The CLI prints
+   * it; API callers can surface it the same way.
+   */
+  editNote: string | null;
+  /** The edit span map embedded in the output (empty when not editing). */
+  editSpans: EditSpan[];
 }
 
 function countRequests(output: string): number {
@@ -137,7 +158,19 @@ export function resolveTarget(ast: ProgramNode | null, explicit?: Target): Targe
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   const registry = createRegistry(options.plugins ?? []);
   const { ast, diagnostics } = parse(source, registry);
-  const target: Target = resolveTarget(ast, options.target);
+  // Edit mode (spec 2.1): --edit / options.edit, else HEAD EDIT
+  // TRUE. Editing is a canvas feature, so edit mode selects the
+  // canvas target, overriding an explicit "html" from --target or
+  // HEAD TARGET; the override is reported as editNote.
+  const edit = options.edit ?? pageEditEnabled(ast);
+  const baseTarget: Target = resolveTarget(ast, options.target);
+  const target: Target = edit ? "canvas" : baseTarget;
+  const editNote: string | null =
+    edit && baseTarget !== "canvas" && (options.target === "html" || pageTarget(ast) === "html")
+      ? pageTarget(ast) === "html" && options.target === undefined
+        ? 'Edit mode selects the canvas target (editing is a canvas feature); this page declares TARGET "html", which edit mode overrides.'
+        : 'Edit mode selects the canvas target (editing is a canvas feature); the "html" target is overridden.'
+      : null;
   const all: Diagnostic[] = [...diagnostics];
 
   if (ast && ast.page) {
@@ -155,12 +188,17 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       bytes: 0,
       proof: null,
       parts: {},
+      edit,
+      editNote,
+      editSpans: [],
     };
   }
 
   const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;
-  const generated = generate(ast, target, registry, budgetLimit);
-  const { html, bytes, proof, parts, proofBytes } = generated;
+  const generated = generate(ast, target, registry, budgetLimit, {
+    edit: edit ? { source, file: options.sourceName } : null,
+  });
+  const { html, bytes, proof, parts, proofBytes, editSpans } = generated;
   const stats: CompileStats = {
     bytes,
     gzipBytes: gzipSync(html).length,
@@ -192,6 +230,9 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
         bytes,
         proof,
         parts,
+        edit,
+        editNote,
+        editSpans,
       };
     }
     if (bytes >= budgetLimit * 0.9) {
@@ -205,5 +246,18 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     }
   }
 
-  return { output: html, html, diagnostics: all, ast, target, stats, bytes, proof, parts };
+  return {
+    output: html,
+    html,
+    diagnostics: all,
+    ast,
+    target,
+    stats,
+    bytes,
+    proof,
+    parts,
+    edit,
+    editNote,
+    editSpans,
+  };
 }

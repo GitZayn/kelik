@@ -450,7 +450,12 @@ class Parser {
     }
     this.advance();
     this.expectEndOfLine(name, valueToken);
-    return { name, value, span: spanBetween(nameToken.span, valueToken.span) };
+    return {
+      name,
+      value,
+      span: spanBetween(nameToken.span, valueToken.span),
+      valueSpan: valueToken.span,
+    };
   }
 
   /** Parse prop lines until END / EOF. Returns props plus closing info. */
@@ -749,6 +754,7 @@ class Parser {
       tag,
       text: tokenText(textToken),
       span: spanBetween(opener.span, last.span),
+      textSpan: textToken.span,
     };
   }
 
@@ -807,6 +813,7 @@ class Parser {
           props: body.props,
           text: tokenText(textToken),
           span: spanBetween(opener.span, body.last.span),
+          textSpan: textToken.span,
         };
       }
       return {
@@ -814,6 +821,7 @@ class Parser {
         props: [],
         text: tokenText(textToken),
         span: spanBetween(opener.span, last.span),
+        textSpan: textToken.span,
       };
     }
 
