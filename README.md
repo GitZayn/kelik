@@ -1,10 +1,36 @@
 # Kelik
 
-**Kelik is a small programming language for building websites, designed so
-that AI agents (and people) cannot produce broken or unsafe pages with
-it.** You write a page in plain, readable blocks — `PAGE`, `HEAD`, `BODY`,
-`H1`, `BUTTON` — and the Kelik compiler turns it into a single
-self-contained file that runs in any browser.
+**Kelik is an AI Website Generation Engine built on a small programming
+language for building websites, designed so that AI agents (and people)
+cannot produce broken or unsafe pages with it.** An agent writes a
+structured business brief; the engine generates a complete multi-page
+website, repairs it against the compiler's machine fixes, QA-checks it
+visually, and deploys it — deterministically, with verifiable proof at
+every step. Underneath, you can also write pages directly in plain,
+readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
+compiler turns them into single self-contained files that run in any
+browser.
+
+Compiler 3.8.0 implements spec 3.8.
+
+## The engine loop
+
+```sh
+kelik brief validate brief.json        # structured KB diagnostics
+kelik generate --brief brief.json --out my-site
+kelik repair my-site                   # apply compiler machine fixes
+kelik qa my-site                       # static + visual QA, screenshots
+kelik deploy --target vercel my-site   # or --target github-pages
+kelik tools                            # MCP-style manifest for AI agents
+```
+
+Generation is templates + rules over the brief (industry packs for
+driving schools, trades, restaurants, salons and generic businesses) —
+no LLM runs inside the compiler, and the same brief always produces a
+byte-identical site. Prices and facts come only from the brief: missing
+data becomes a TODO report, never an invented claim. Full architecture:
+[`docs/ENGINE.md`](docs/ENGINE.md); worked example:
+[`examples/engine-demo/`](examples/engine-demo/).
 
 Why that matters, in order:
 
@@ -32,12 +58,12 @@ Why that matters, in order:
    compiler enforces at build time.
 5. **Lightweight.** Output is a single file with only-needed CSS, system
    fonts, and zero JavaScript unless a button carries an action. A plain
-   page is **1,484 bytes** including its proof record (measured below).
+   page is **1,967 bytes** including its proof record (measured below).
    Lightweight is a real benefit, but it is the supporting claim — the
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 3.0); the compiler is version 3.0.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 3.8); the compiler is version 3.8.0.
 
 ## Quick start
 
@@ -274,35 +300,31 @@ Real output (excerpt):
 - Title: "Zee Developers | Web Design"
 - Description: "Professional website development services"
 - Target: html (the default: native semantics, smallest output, recommended for SEO-critical pages)
-- Sizes: html 4,677 bytes, canvas 24,349 bytes (no BUDGET set).
+- Sizes: html 4,944 bytes, canvas 45,095 bytes (no BUDGET set).
 - Reading: 2 paragraphs, about 27 words — roughly 1 minute to read.
 
 ## Structure
 
-- A header at the top of the page headed "Zee Developers", with 3 links.
+- A header at the top of the page with 3 links.
 - The main content area headed "We Build Modern Websites", with 1 paragraph, 1 image, 1 button, 3 list items.
 - A footer at the bottom of the page with 1 paragraph.
 - In total: 1 list (3 items), 1 image.
 
 ## Heading outline
 
-- H1 Zee Developers
 - H1 We Build Modern Websites
   - H2 Our Services
 …
 ## Suggestions
 
-1. The page has 2 H1 headings; one main heading keeps the outline (and search signals) clear. Demote the extra H1 "We Build Modern Websites" to H2.
-   Fix:
-     H2 "We Build Modern Websites"
-2. The button colour pair #ffffff on #1677ff measures 4.1:1, below the WCAG 4.5:1 minimum for body text — some readers will struggle to read it. #000000 on the same background passes.
+1. The button colour pair #ffffff on #1677ff measures 4.1:1, below the WCAG 4.5:1 minimum for body text — some readers will struggle to read it. #000000 on the same background passes.
    Fix:
      STYLE
          BUTTON
              COLOR "#000000"
          END
      END STYLE
-3. The image /images/website.jpg declares no WIDTH, so the page layout shifts when it loads. Reserving its width keeps text still.
+2. The image /images/website.jpg declares no WIDTH, so the page layout shifts when it loads. Reserving its width keeps text still.
 ```
 
 `kelik explain --json` emits the same report as structured JSON
@@ -424,6 +446,42 @@ citations. API: `voiceToKelik(transcript)` →
   extraction, exact-phrase indexing, 7/28-day repeats, success
   criteria).
 
+## Commercial readiness — what Kelik is for today
+
+Kelik's direction is a complete AI Website Generation Engine
+(brief → generate → repair → QA → deploy), and the language now
+covers the full shape of a small-business website: multi-page
+projects with shared layouts and design tokens, working contact
+forms that deliver to an inbox (Web3Forms or any https endpoint,
+with a honeypot and honest success/error states), GA4 analytics,
+schema.org LocalBusiness structured data, and — for simple record
+keeping — Kelik Data on GitHub or Supabase. Output is static,
+deterministic and proof-verified, so an agent (or a person) can
+build, check and ship a site with evidence at every step.
+
+What that means in practice:
+
+- **Landing pages and small-business sites: yes.** Service
+  businesses, trades, driving schools, restaurants, salons,
+  portfolios — the engine's industry packs cover these shapes,
+  and the language expresses them without hand-written HTML/CSS.
+  Forms deliver, pages share one layout, SEO basics (titles,
+  descriptions, structured data, sitemap) are built in.
+- **Shops and complex applications: no.** There is no cart,
+  checkout, user-account system, or arbitrary application logic,
+  and the closed vocabulary deliberately excludes custom
+  JavaScript. WooCommerce/WordPress (or a real app framework)
+  remains the right tool for e-commerce and anything needing
+  payments, memberships or bespoke interactivity beyond the
+  built-in safe interactions.
+- **Client production work: judge per project.** Kelik sites are
+  static files with no CMS — a client who must edit content
+  themselves needs either the engine loop (an agent edits the
+  brief/source and redeploys), Click-to-Edit for text tweaks, or
+  a CMS platform. For hands-off client editing today, WordPress
+  is still the safer recommendation; Kelik fits agent-maintained
+  sites, demos, landing pages and generated microsites.
+
 ## What Kelik is not
 
 - **Not a general HTML replacement.** The vocabulary is closed by
@@ -431,65 +489,75 @@ citations. API: `voiceToKelik(transcript)` →
   escape hatch. If a page needs a widget Kelik cannot express, Kelik
   is the wrong tool for that page (plugins can add commands, within
   the same safety model).
-- **Not a multi-page framework.** Each `.kelik` file is one page.
-  Shared headers/footers are repeated per file (2.0 has no
-  includes/templates — see the honest limits in
-  [`docs/SHOWCASE.md`](docs/SHOWCASE.md)).
-- **Not a backend.** Ordinary `FORM`s validate and acknowledge in
-  the browser; sending enquiries anywhere real needs a form
-  endpoint, as with any static site. Kelik Data (§13.5) is the one
-  exception: `DATAFORM` writes records to a GitHub repository —
-  still no server of yours, but GitHub is the backend, with its
-  rate limits and commit-per-write cost.
+- **Not a backend.** `FORM`s deliver to an external endpoint
+  (Web3Forms or your own https handler) — Kelik itself runs no
+  server. Kelik Data stores records in GitHub, Supabase or a
+  generated MySQL/PostgreSQL API: still no server of yours to
+  operate, but the backend's rate limits apply. The GitHub
+  backend fits small record sets (enquiries, bookings, lists);
+  Supabase adds real SQL — foreign keys, row-level security,
+  transactions via RPCs, generated Edge Functions (§13.8) — for
+  application data like orders and stock. Payment card data
+  never touches Kelik or the database (Stripe Payment Links;
+  see [`SECURITY.md`](SECURITY.md)).
 - **Canvas is not native HTML.** Even with landmarks, Reader view and
   keyboard support, canvas text selection exists only in Reader view,
   mobile virtual keyboards/IME have no native field to attach to, and
   form fields lack native autofill. The HTML target has none of these
-  limits.
+  limits and is the recommended target for SEO-critical pages.
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 3.1.0, bundled examples. Every size
-includes the embedded proof record (~1.1 KB) and, on canvas, the
-Reader view and mirror. Canvas runtime chunks are feature-gated:
-pages that use columns, carousels, sticky bands or hero images pay
-for those engines; plain pages stay close to their pre-3.0 weight.
+Compiler `stats.bytes`, Kelik 3.7.0, bundled examples. Every size
+includes the embedded proof record and, on canvas, the Reader
+view and mirror. Canvas runtime chunks are feature-gated: pages
+that use columns, carousels, sticky bands, forms or hero images
+pay for those engines; a page with no form ships no form runtime.
 
 | Example | HTML target | gzip | Canvas target | gzip |
 | --- | ---: | ---: | ---: | ---: |
-| `plain.kelik` | 1,484 B | 636 B | 17,070 B | 6,266 B |
-| `contact.kelik` | 2,854 B | 1,294 B | 17,751 B | 6,485 B |
-| `zee-developers.kelik` | 4,677 B | 2,044 B | 24,349 B | 8,594 B |
-| `budget.kelik` (budget 26,000) | 2,528 B | 1,100 B | 20,204 B | 7,434 B |
-| `tutorial.kelik` (TARGET canvas) | — | — | 39,867 B | 13,524 B |
-| `layout.kelik` (TARGET canvas) | 12,530 B | 4,180 B | 42,176 B | 14,055 B |
-| `edit-demo.kelik` (edit mode) | — | — | 45,625 B | 14,896 B |
+| `plain.kelik` | 1,967 B | 884 B | 31,143 B | 11,125 B |
+| `contact.kelik` | 5,316 B | 2,234 B | 34,246 B | 12,229 B |
+| `zee-developers.kelik` | 4,944 B | 2,117 B | 45,095 B | 15,688 B |
+| `budget.kelik` (budget 26,000) | 2,935 B | 1,309 B | 38,950 B — over budget, build fails (KL3022) | — |
+| `tutorial.kelik` (TARGET canvas) | — | — | 63,625 B | 21,520 B |
+| `layout.kelik` (TARGET canvas) | 13,059 B | 4,334 B | 83,577 B | 27,591 B |
+| `edit-demo.kelik` (edit mode) | — | — | 69,781 B | 23,006 B |
 
 The edit-mode row includes the edit runtime (edit JS + toolbar +
 the embedded source and span map, which grow with the page),
-reported per compile as the `edit-runtime` part. Before 3.0 the
-plain page measured 1,409 B (html) / 16,655 B (canvas) and the
-tutorial 5,743 B / 27,576 B; the 3.0 growth is the layout engine
-(full-bleed bands, text styles, columns/carousel/sticky chunks —
-feature-gated, so a page pays only for the constructs it uses) and
-the HTML `.wrap` column. In 3.1 the plain canvas page got
-*smaller* (17,070 B) because more runtime chunks are gated
-(box layout, video, quote, chip flow); feature-rich pages pay for
-the mobile menu, call bar and code chrome they use.
+reported per compile as the `edit-runtime` part. Growth since
+3.1 (plain page 1,484 B / 17,070 B then) is stated plainly: the
+HTML target gained the skip link, focus-visible styles and a
+larger proof record (accessibility claims); the canvas base
+runtime grew with the pixel-perfect layout engine (exact header
+geometry, state styles, text strokes), safe interactions,
+keyboard focus order with a live region, and the asset pipeline.
+Feature gating still holds — the form runtime, carousel, table,
+code, data and interaction chunks are emitted only when the
+scene uses them — but the always-on layout/drawing core is
+heavier than it was. The `budget.kelik` canvas row shows the
+budget contract doing its job: at 38,950 B against a 26,000 B
+budget the build fails with KL3022 naming the runtime (30,342 B)
+as the largest contributor. Canvas authors should budget
+≈40 KB, or use the HTML target where a 20 KB budget is realistic.
 
 How to read this honestly:
 
 - The **HTML target** is small because the compiler emits only what
   the page uses: CSS rules only for elements present, **zero
   JavaScript** when the page has no actions, system fonts, minified
-  output, lazy images. The test suite enforces budgets including the
-  proof record (plain page < 1,500 B; the Zee Developers page
-  < 3,400 B), and authors can enforce their own with `BUDGET`.
+  output, lazy images (the hero image loads eagerly for LCP).
+  The test suite enforces budgets including the proof record
+  (plain page < 2,100 B; the Zee Developers page < 5,100 B), and
+  authors can enforce their own with `BUDGET`.
 - The **canvas target** pays a fixed cost: the layout/drawing/
-  hit-testing/keyboard/forms runtime + Reader view +
-  scene/theme/mirror/proof. Content growth on top is small (plain →
-  full marketing page ≈ +1.5 KB), and 3.0's optional layout chunks
-  (columns, carousel, sticky, hero backgrounds, pill links) are
+  hit-testing/keyboard runtime + Reader view +
+  scene/theme/mirror/proof (≈31 KB plain, ≈11 KB gzipped).
+  Content growth on top is the engines the page actually uses
+  (plain → full marketing page ≈ +14.0 KB: header/nav geometry,
+  image handling, menu), and optional chunks (columns, carousel,
+  sticky, hero backgrounds, pill links, forms, interactions) are
   emitted only when the scene uses them — measured per compile in
   `parts` (`runtime`, `reader`, `mirror`, `proof`, …).
 - Both targets are single self-contained files (images the page
@@ -505,7 +573,7 @@ compiler caught during authoring — is in
 ## Language tour
 
 ```kelik
-// kelik: 3.0
+// kelik: 3.7
 PAGE "Hello"
 
 HEAD
@@ -577,6 +645,82 @@ END PAGE
 Full language: [`docs/SPEC.md`](docs/SPEC.md). Examples:
 [`examples/`](examples/README.md).
 
+## Safe interactions, accessibility & assets (v3.7)
+
+Interactivity without arbitrary JavaScript. Interactions are
+declared with a fixed vocabulary and compiled to a small fixed
+runtime — feature-gated, so a plain page ships none of it:
+
+```kelik
+BUTTON
+    TEXT "Show prices"
+    ONCLICK "TOGGLE prices"
+END
+SECTION
+    ID "prices"
+    P "Manual lessons from £38/hour."
+END
+
+TABS
+    TAB "Manual"
+        P "Manual lessons in a dual-control car."
+    END
+    TAB "Automatic"
+        P "Automatic lessons, same instructor."
+    END
+END
+
+ACCORDION
+    ITEM "How many lessons will I need?"
+        P "Most learners need 30–40 hours."
+    END
+END
+
+BUTTON
+    TEXT "Book now"
+    ONCLICK "OPEN book"
+END
+MODAL "book"
+    TITLE "Book a lesson"
+    P "Call 07729 820644 to book."
+END
+
+COUNTDOWN "2027-01-01T09:00"
+OPENHOURS
+    HOURS "Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed"
+    OPEN "Open now — closes {closes}"
+    CLOSED "Closed — opens {next}"
+END
+```
+
+- **Click verbs:** `TOGGLE`/`SHOW`/`HIDE` (element `ID`), `OPEN`/
+  `CLOSE` (a `MODAL`), `COPY "text"`, `SHARE` — on `BUTTON` via
+  `ONCLICK`. Unknown targets fail the build (KL3047, with
+  did-you-mean fixes); an unopened modal warns (KL3049). HTML gets
+  real ARIA wiring (`aria-expanded`, WAI-ARIA tabs, native
+  `<dialog>`); canvas gets focusable hit regions, arrow-key tabs,
+  and a focus-trapped modal. All widget content stays in the HTML
+  source and the canvas mirror — nothing exists only in JS state.
+- **More widgets:** `REVEAL "fade|slide|zoom"` (scroll-in
+  animation, reduced-motion safe) and form-field `SHOWIF
+  "experience EQUALS Yes"` (hidden fields never submit).
+- **Accessibility is compile-time:** missing `ALT` is an error
+  (KL3014), plus heading-order (KL3050), contrast with computed
+  ratios and suggested fixes (KL3051), 44px tap targets (KL3052),
+  landmarks (KL3053) and accessible names (KL3054). Every page
+  ships a skip-to-content link and `:focus-visible` styles.
+  `kelik a11y page.kelik` prints the full report.
+- **Assets:** `kelik assets` generates responsive webp+jpg
+  variants (480/960/1440) and `kelik-assets.json`; compiles then
+  emit `srcset`/`sizes`/`width`/`height` (first image eager, rest
+  lazy) and canvas picks variants by viewport×DPR. Asset bytes
+  count toward `BUDGET` and the proof. `FONT "Inter"` +
+  `SOURCE "fonts/inter.woff2"` self-hosts a font (swap + preload);
+  `SOURCE "google:Inter:400,700"` opts into Google Fonts.
+
+The proof record lists the interaction kinds and asset totals a
+page uses; `kelik verify` re-derives both from the emitted file.
+
 ## Page-weight budgets and proof records
 
 `HEAD BUDGET "20KB"` (decimal units; `KiB`/`MiB` binary) makes page
@@ -601,19 +745,32 @@ bytes.
 ## CLI reference
 
 ```
-kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--json]
+kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--assets kelik-assets.json] [--json]
 kelik check   <input.kelik> [--target html|canvas] [--edit] [--lang en|ur] [--json]
 kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]
 kelik verify  <file.html> [--json]
-kelik build   [dir]
+kelik a11y    <input.kelik> [--json] [--strict]
+kelik assets  [dir|files...] [--out dir] [--manifest kelik-assets.json] [--widths 480,960,1440] [--quality 80] [--json]
+kelik build   [dir] [--target html|canvas] [--out dir]
 kelik ast     <input.kelik>
 kelik grammar
 kelik migrate <input.kelik>
 kelik bench   [files...] [--json]
 kelik voice   --transcript <file|-> [-o page.kelik] [--stdout] [--json]
 kelik db create [name] [--file page.kelik] [--json]
+kelik db create --backend supabase [--url <project-url>] [--anon-key <key>] [--out dir] [--json]
 kelik db migrate [--file page.kelik] [--json]
 kelik db status  [--file page.kelik] [--json]
+kelik db sealkey [--export | --import <base64> | --regen] [--force] [--json]
+kelik db unseal [--json]
+kelik db compact [--days N] [--force] [--json]
+kelik db rotate-password [--json]
+kelik brief validate <brief.json> [--json]
+kelik generate --brief <brief.json> --out <dir> [--force] [--json]
+kelik repair [dir] [--max-iterations N] [--dry-run] [--json]
+kelik qa [dir] [--out <qa-dir>] [--no-browser] [--json]
+kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
+kelik tools
 kelik --version | --help
 ```
 
@@ -663,29 +820,179 @@ END BODY
 
 - `kelik db create orders` makes the private repository, writes
   `schema.json` + empty table files, and records the connection in
-  `kelik.json` (no secrets). `kelik db migrate` applies schema
-  changes (records preserved); `kelik db status` shows counts and
-  drift. The token comes from `KELIK_GITHUB_TOKEN` or a prompt.
-- **PRIVATE fields are encrypted in the browser** (AES-GCM, key
-  from the sign-in password via PBKDF2) — GitHub stores only
-  ciphertext. The compiler *fails the build* if PRIVATE fields
+  `kelik.json` (no secrets). It also creates the owner seal
+  keypair: the public key is published as `sealKey` in
+  `schema.json`, the private key stays in the gitignored
+  `.kelik-secrets.json` beside `kelik.json` (back it up with
+  `kelik db sealkey --export`). `kelik db migrate` applies schema
+  changes (records preserved); `kelik db status` shows counts,
+  sealed-pending submissions and drift; `kelik db unseal`
+  converts sealed submissions to password encryption;
+  `kelik db compact` prunes old deletion tombstones;
+  `kelik db rotate-password` re-encrypts everything under a new
+  password. The token
+  comes from `KELIK_GITHUB_TOKEN` or a prompt.
+- **PRIVATE fields are encrypted in the browser** (AES-GCM-256
+  format v2: PBKDF2-HMAC-SHA256 at 600 000 iterations, HKDF key
+  separation, ciphertexts bound to repo/table/record/field and
+  padded) — GitHub stores only ciphertext. The compiler *fails
+  the build* if PRIVATE fields
   target a public repository (KL3033), and a token in source is a
   hard error (KL3030). Tokens live only in the visitor's browser,
-  encrypted.
+  encrypted under a separate token key. A 2026-12-10 security
+  audit hardened sign-in (transactional, verifier-checked,
+  auto-locking), conflict handling (monotonic revisions,
+  tombstones, offline queue) and repository parsing (fails
+  closed) — see `docs/SECURITY-AUDIT-3.3.md`.
 - `SUBMIT "pr"` turns public submissions into Pull Requests the
-  owner merges to accept. Writes merge through SHA conflicts with
-  bounded retry; reads fall back to a local cache with an honest
-  offline banner. The proof record carries schema-hash claims
-  that `kelik verify` recomputes.
+  owner merges to accept. PRIVATE fields in a submission are
+  **sealed to the owner's X25519 seal key** (ephemeral ECDH +
+  HKDF + AES-GCM), so the submission branch never carries
+  plaintext; the owner unseals them on sign-in (optional seal-key
+  field) or with `kelik db unseal`. Browsers without WebCrypto
+  X25519 refuse anonymous PR submission of PRIVATE fields rather
+  than sending them unsealed. Writes merge through SHA conflicts
+  with bounded retry; reads fall back to a local cache with an
+  honest offline banner. The proof record carries schema-hash
+  claims that `kelik verify` recomputes.
 
 Honest limits: every write is a GitHub commit, so this suits
-small sites (orders, enquiries, bookings), not high-volume apps;
-concurrent edits to the same record resolve to the newer write;
+small sites (orders, enquiries, bookings — tens of writes a
+day), not high-volume apps and never payment data; concurrent
+edits to the same record resolve deterministically by revision
+and the conflict is reported, but one edit still wins;
 anyone with the password + a repo token can read PRIVATE fields
-(lose the password, lose those values); anonymous submissions to
-a *private* repository need sign-in (fully anonymous forms need a
-public repository, which cannot hold PRIVATE fields). Full
-semantics: SPEC §13.5.
+(lose the password, lose those values; lose the seal private key,
+lose still-sealed submissions); anonymous submissions to a
+*private* repository need sign-in (fully anonymous forms need a
+public repository, which cannot hold PRIVATE fields). Never
+store payment or regulated data. Full semantics: SPEC §13.5;
+threat model: SECURITY.md.
+
+## Kelik Data — Supabase backend + payments (v3.7)
+
+The same `DATA` language with one word changed — `SUPABASE`
+instead of `GITHUB` — targets Postgres on Supabase: realtime
+tables, owner/staff/kitchen roles, atomic transactions and
+Stripe checkout. Choose GitHub for free, low-write sites where
+every write being a commit is a feature; choose Supabase when
+the page needs a live kitchen board, stock that cannot oversell,
+or card payments.
+
+```kelik
+ACCOUNT
+    LOGIN "supabase"
+END ACCOUNT
+DATA "orders" SUPABASE "https://your-ref.supabase.co"
+    ANONKEY "eyJ..."   // anon (public) key — RLS is the boundary
+    SEALKEY "<owner public key>"
+    SUBMIT "queue"
+    FIELD "name" TEXT PRIVATE ENCRYPTED REQUIRED
+    FIELD "item" TEXT REQUIRED
+    FIELD "total" MONEY REQUIRED
+END DATA
+ACTION "sell-item"
+    TABLE "menu"
+    DECREMENT "stock"
+    INSERT "orders"
+END ACTION
+PAYMENT "stripe"
+    LINK "https://buy.stripe.com/..."
+END PAYMENT
+```
+
+`kelik db create --backend supabase` generates the migration
+(tables, RLS policies, realtime, RPCs), the Stripe webhook
+snippet and a 3-minute setup guide; the Supabase project itself
+is the owner's free account. The compiler fails the build for a
+service-role key anywhere (KL3030), `PUBLIC` + `PRIVATE`
+(KL3058), realtime/RPC on the GitHub backend (KL3060) and
+non-Stripe payment links (KL3061). Free tier: 500 MB database,
+realtime and auth included; free projects pause after 7 idle
+days (a trading business will not), Pro is $25/mo when grown.
+Full working example: `examples/restaurant/` (menu, order queue,
+live kitchen board, sell-item RPC, Stripe button) with
+screenshots and a mock-tested end-to-end suite
+(`tests/supabase.test.ts`). Spec: §13.7.
+
+## Kelik Data — full-stack completion (v3.8)
+
+3.8 closes the remaining full-stack gaps, mostly on Supabase
+(spec §13.8):
+
+- **Relations & joins** — `FIELD "customer_id" RELATION
+  "customers"` is a real foreign key (`ONDELETE
+  RESTRICT|CASCADE|SETNULL`); forms render a picker of target
+  records; `DATATABLE … JOIN "customers.name"` displays related
+  fields (PostgREST embedding server-side). On GitHub the id is
+  stored and resolved client-side — integrity is not enforced
+  there, and the docs say so.
+- **Per-user permissions** — `ROLES` + `PERMIT "READ
+  owner-row,owner,staff"` compile to row-level-security
+  policies; `FIELD "owner_id" OWNER` (defaults to `auth.uid()`)
+  scopes rows to their owner, so signed-in customers see only
+  their own orders while staff see everything. `ENCRYPTED
+  PERUSER` derives the AES-GCM key per user instead of one
+  shared password key.
+- **Backend logic** — `FUNCTION "order-confirmation"` generates
+  a typed Supabase Edge Function scaffold (auth check +
+  FIELD-derived validation; the handler body is yours — Kelik
+  does not invent business logic). `ON INSERT "orders" CALL
+  "order-confirmation"` wires a database trigger;
+  `SCHEDULE "daily-report"` + `CRON "0 8 * * *"` registers a
+  pg_cron job.
+- **Public API** — `API "menu" PUBLIC` publishes a
+  column-restricted read-only view (PRIVATE/ENCRYPTED columns
+  excluded); `db create` writes `API.md` with endpoints, curl
+  examples and rate-limit guidance.
+- **Server-side queries** — `PAGE "50"`, `SEARCH "item"`,
+  `SORT "created desc"` and `FILTER` compile to one indexed
+  PostgREST request per screen (GitHub: client-side, honestly
+  noted). Guidance on when each backend stops fitting is in
+  §13.8.
+
+Honest limits: functions run on Supabase (Kelik generates and
+validates the shell); there is no general transaction language
+beyond ACTION RPCs; the GitHub backend cannot enforce foreign
+keys, per-user rows or server-side queries. The restaurant
+demo now exercises all of it — customers relation, owner-row
+isolation, joined boards, pagination/search, confirmation
+function, daily-report schedule and the public menu API
+(`tests/fullstack.test.ts`).
+
+## Website Builder ecosystem (v3.8)
+
+Spec 3.8 grows Kelik into a website builder ecosystem over the
+same `.kelik` source (architecture: [docs/BUILDER.md](docs/BUILDER.md)):
+
+- **Components** — `COMPONENT "PriceCard"` declares a reusable
+  template with `PROP`s and one `SLOT`; `USE "PriceCard"` fills
+  it. Expansion is compile-time, with structured diagnostics
+  (KL3070–KL3072) and printer round-trip.
+- **Kelik Studio** — a visual editor (`studio/`, deployable
+  build in `studio/dist`): multi-page projects, section/
+  component palette with drag-to-reorder, live preview at
+  desktop/tablet/mobile widths, property panel over design
+  tokens and classes, click-to-edit text, brief → generate,
+  repair/QA/deploy panels, data panel with API docs, and a
+  role simulator. Every visual edit rewrites `.kelik` source
+  deterministically — the text stays the source of truth.
+- **Admin generator** — `kelik admin --from page.kelik`
+  generates a role-gated dashboard (login, stats, searchable
+  editable tables, moderation queue, add forms) as Kelik
+  source from the page's `DATA` schemas.
+- **MySQL/PostgreSQL backends** — `DATA "orders" MYSQL` /
+  `POSTGRES`: `kelik db create --backend mysql|postgres`
+  generates the SQL schema plus a deployable serverless API
+  (Vercel function or Cloudflare Worker) with parameterized
+  queries, token auth and the `PERMIT` matrix enforced
+  server-side. Database credentials live only in the API's
+  environment — never in the page.
+- **DATASTATS** — live counts, sums and latest-record panels
+  computed identically on all four backends.
+- **Robustness audit** — [docs/ROBUSTNESS.md](docs/ROBUSTNESS.md)
+  maps every documented feature to its module, tests and
+  known gaps, with reproduced verdicts.
 
 ## For AI agents
 
@@ -764,9 +1071,12 @@ the analyzer imports it and `grammar.json` serializes it.
 | 21 | Mobile parity + renderer quality (3.1): hamburger nav, CALLBAR, ACCENT, collapsible chapters, CODE chrome | Done |
 | 22 | Native scroll (3.2): fixed-canvas scrolling, touch direction lock, DPR cap, SVG supersampling | Done |
 | 23 | Kelik Data (3.3): GitHub-as-Database — DATA/ACCOUNT/DATATABLE/DATAFORM, compiler-enforced encryption, PR submissions, `kelik db` | Done |
-| 24 | Playground (Kelik Studio) | Not started — voice contract defined in docs/VOICE.md |
-| 25 | Testing | 442 tests, all passing |
-| 26 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 24 | Styling system (3.4): STYLES/CLASS with variants, EXTENDS, precise style controls | Done |
+| 25 | Multi-page + integrations (3.5): INCLUDE/LAYOUT/PAGES, design tokens, working forms, ANALYTICS, BUSINESS schema | Done |
+| 26 | AI Website Generation Engine (3.6): brief → generate → repair → QA → deploy, industry packs, MCP-style tool manifest | Done |
+| 27 | Playground (Kelik Studio) | Groundwork done — engine API + Studio contract in docs/ENGINE.md; UI next |
+| 28 | Testing | Audited baseline at 3.7.0 milestone start: 696 passed / 1 failed (TextMate staleness) / 1 skipped — see `docs/ROBUSTNESS.md` |
+| 29 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -776,7 +1086,7 @@ Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 ```sh
 npm install
 npm run build        # tsc -> dist/
-npm test             # vitest run (387 tests)
+npm test             # vitest run (see docs/ROBUSTNESS.md for the audited baseline)
 npm run typecheck    # tsc --noEmit
 npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```

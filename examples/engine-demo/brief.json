@@ -1,0 +1,35 @@
+{
+  "name": "PassFirst Driving School",
+  "type": "driving-school",
+  "tagline": "Calm, patient driving lessons",
+  "location": {
+    "city": "Leeds",
+    "areas": ["Headingley", "Harehills", "Roundhay", "Chapel Allerton", "Morley", "Pudsey", "Horsforth"]
+  },
+  "contact": {
+    "phone": "+44 7123 456789",
+    "whatsapp": "+447123456789",
+    "email": "hello@passfirst.example"
+  },
+  "services": [
+    { "name": "Manual lessons", "description": "One-to-one manual lessons in a modern dual-controlled car, planned around your pace.", "price": "£38 per hour", "duration": "1 hour" },
+    { "name": "Automatic lessons", "description": "Automatic lessons for a calmer, clutch-free start to driving.", "price": "£42 per hour", "duration": "1 hour" },
+    { "name": "Intensive course", "description": "A focused course for learners with a test already booked.", "price": "£650", "duration": "20 hours" },
+    { "name": "Motorway lessons", "description": "Confidence-building motorway sessions for newly qualified drivers.", "price": "£45 per hour", "duration": "2 hours" }
+  ],
+  "hours": "Mo-Sa 08:00-20:00",
+  "hoursText": "Monday to Saturday, 8am to 8pm",
+  "photos": [
+    { "src": "assets/hero.svg", "alt": "A PassFirst instructor and learner in a dual-controlled car", "caption": "Your first lesson starts in a quiet area." },
+    { "src": "assets/pass.svg", "alt": "A learner holding a pass certificate", "caption": "Another first-time pass." }
+  ],
+  "reviews": [
+    { "author": "Priya S.", "text": "Passed first time. Calm, clear teaching from start to finish — never rushed, never shouted at.", "rating": 5, "source": "Google" },
+    { "author": "Tom H.", "text": "Booked an intensive course with my test six weeks away and passed with two minors.", "rating": 5 },
+    { "author": "Aisha K.", "text": "I was a nervous learner. Lessons were patient and structured, and the mock tests made the real thing feel familiar.", "rating": 5, "source": "Google" }
+  ],
+  "brand": { "primary": "#0B6E4F", "ink": "#14213D" },
+  "form": { "action": "web3forms", "web3formsKey": "12345678-1234-1234-1234-123456789abc", "subject": "New lesson enquiry — PassFirst website" },
+  "domain": "https://passfirst.example",
+  "priceRange": "££"
+}

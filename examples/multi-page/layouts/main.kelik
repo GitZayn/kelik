@@ -1,0 +1,40 @@
+// kelik: 3.8
+// Shared layout: header, footer and theme are defined once here.
+// Pages declare LAYOUT "main" and fill the content SLOT.
+LAYOUT "main"
+HEAD
+    AUTHOR "Multi-Page Example"
+    TARGET "html"
+END HEAD
+STYLE
+    BACKGROUND TOKEN "paper"
+    COLOR TOKEN "ink"
+    FONT "Arial"
+    BUTTON
+        BACKGROUND TOKEN "brand"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+    LINK
+        COLOR TOKEN "brand"
+    END
+    HEADER
+        BACKGROUND TOKEN "ink"
+        COLOR "#FFFFFF"
+    END
+END STYLE
+BODY
+    HEADER
+        H1 "Multi-Page Example"
+        NAV
+            PAGES
+        END
+    END
+    MAIN
+        SLOT "content"
+    END
+    FOOTER
+        P "Multi-Page Example — built with Kelik layouts, includes and tokens."
+    END
+END BODY
+END LAYOUT

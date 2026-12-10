@@ -1,0 +1,6 @@
+// Shared call-to-action band — INCLUDEd by pages that want it.
+SECTION
+    H2 "Ready to start?"
+    P "One partial, included everywhere it is needed. Edit it once, rebuild, every page updates."
+    BUTTON "Contact us"
+END

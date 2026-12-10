@@ -1,7 +1,12 @@
 # Kelik for AI agents
 
-Kelik is a small, line-oriented language for building lightweight
-websites.
+Kelik is an AI Website Generation Engine built on a small,
+line-oriented language for building lightweight websites. As an
+agent you have two paths: the **engine loop** (write a business
+brief, let the engine generate/repair/QA/deploy the site — §13.6,
+docs/ENGINE.md) and the **language loop** below (write Kelik source
+yourself). Prefer the engine loop for whole business websites;
+drop to the language loop for custom pages and edits.
 
 > Naming note: Kelik takes its name from "keli" — to create, to
 > build — in Zarvik, Zain's spoken-language project. Zarvik remains
@@ -18,7 +23,37 @@ This guide covers the agent workflow end to end. The normative
 language definition is [SPEC.md](SPEC.md); if this guide and the spec
 disagree, the spec wins.
 
-## The agent loop
+## The engine loop (3.6) — whole websites from a brief
+
+1. **Write `brief.json`** with business facts only: name, industry
+   `type` (driving-school, trades, restaurant, salon,
+   generic-business), location/areas, contact details, services
+   with real prices, hours, photos (src + alt), real reviews,
+   brand colours, form endpoint, domain. **Never invent prices,
+   reviews or facts** — missing data becomes a TODO for the owner.
+2. **Validate:** `kelik brief validate brief.json --json` →
+   structured `KB####` diagnostics by JSON path. Fix every error.
+3. **Generate:** `kelik generate --brief brief.json --out site
+   --json` → a complete project (layout, tokens, classes, pages,
+   working form, LocalBusiness schema, sitemap/robots, TODO.md).
+   Deterministic: same brief → byte-identical project.
+4. **Repair:** `kelik repair site --json` applies compiler machine
+   fixes until clean. Read `remaining` for anything unfixable.
+5. **QA:** `kelik qa site --json` — compile, proof, SEO, contrast,
+   links, form deliverability, plus headless-browser overflow /
+   tap-target / broken-image / console checks with screenshots at
+   1300px and 390px. Fix failures; surface TODO.md to the owner.
+6. **Deploy:** `kelik deploy --target vercel site` (Vercel CLI
+   when installed; Kelik never handles tokens) or
+   `--target github-pages` (writes the Actions workflow).
+7. **Verify:** `kelik verify` each deployed page's proof.
+
+Programmatically: `generateSite(brief)`, `repairProject(dir)`,
+`qaProject(dir)`, `validateBrief(brief)`, `deployProject(...)`,
+and `buildToolManifest()` (the MCP-style manifest `kelik tools`
+prints). Architecture + Studio contract: docs/ENGINE.md.
+
+## The agent loop (language level)
 
 1. **Read the language definition.** Run `kelik grammar` (or read
    `grammar.json` in the repo root; regenerate it with
@@ -32,7 +67,7 @@ disagree, the spec wins.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.3`. Keywords are
+   them). Start the file with `// kelik: 3.8`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -130,8 +165,21 @@ result = compile(source);
 | `kelik migrate <file>` | Reports the spec version the file targets; 1.x/2.x files are compatible under 3.0 and get the applicable notes (1.x: default-target change — add `TARGET "canvas"` to keep canvas output; 1.x/2.x: 3.0 full-bleed bands + 860px column — nest a band in a `DIV` or set `STYLE WIDTH`); unsupported majors exit 1 |
 | `kelik voice --transcript <file\|-> --json` | Spoken-style command transcript → Kelik source: `{ ok, partial, output, title, commands, source, diagnostics, skipped, check }` (SPEC §13.3, docs/VOICE.md). Deterministic parser, no LLM; `KV####` diagnostics point at transcript lines, `skipped[]` names each ununderstood line with a suggestion |
 | `kelik db create [name] --json` | Kelik Data (SPEC §13.5): create the private GitHub database repo for the page's DATA tables, write schema + table files, record the connection in kelik.json (no secrets). Token from `KELIK_GITHUB_TOKEN` or a masked prompt |
+| `kelik db create --backend supabase --json` | Kelik Data on Supabase (SPEC §13.7/§13.8): generate `supabase/migrations/<ts>_kelik_data.sql` (tables, FK relations, PERMIT-matrix RLS incl. owner-row, indexes, realtime, ACTION RPCs, pg_net triggers, pg_cron schedules, public API views), Edge Function scaffolds per `FUNCTION` (`supabase/functions/kelik-<name>/`), `supabase/API.md` when `API` is declared, the Stripe webhook Edge Function and `supabase/KELIK-SETUP.md`; record `{url, anonKey}` in kelik.json. Flags: `--url`, `--anon-key`, `--out`. The Supabase project + SQL paste are the owner's 3-minute step; service-role keys are refused (KL3030) — trigger/cron SQL carries a `<SERVICE_ROLE_KEY>` placeholder the owner fills in the SQL editor only |
+| `kelik db create --backend mysql\|postgres --json` | Kelik Data on MySQL/PostgreSQL (SPEC §13.9): generate `kelik-sql/schema.sql` (dialect DDL incl. `kelik_users`, FKs, indexes) + a deployable serverless API (`--target vercel\|worker`; parameterized queries, HMAC tokens, PERMIT enforcement, `/stats`) + `SETUP.md`; record `{sql:{apiUrl}}` in kelik.json. DB credentials + `KELIK_API_SECRET` live only in the API env. `kelik db user add <email> [--role owner]` writes a hashed insert; `db status --backend mysql\|postgres` checks `<api>/health` |
+| `kelik admin --from page.kelik --json` | Admin generator (SPEC §13.9): emit a role-gated dashboard as Kelik source from the page's DATA schemas (DATASTATS, editable searchable tables, pending queue, add forms); `--out`, `--compile` flags. Works for GitHub/Supabase/MySQL/Postgres; mixed-backend tables on other backends render read-only |
 | `kelik db migrate --json` | Apply DATA schema changes to the database repo (removed fields kept + marked, records preserved) |
 | `kelik db status --json` | Database repo visibility, per-table record counts, unsealed-PRIVATE counts, schema drift; refreshes kelik.json visibility |
+| `kelik db compact [--days N] [--force] --json` | Remove deletion tombstones older than N days (default 30; `--days 0` needs `--force`) |
+| `kelik db rotate-password --json` | Re-encrypt every PRIVATE value under a new password (old verified first; new from `KELIK_DATA_NEW_PASSWORD` or a masked prompt) |
+| `kelik brief validate <brief.json> --json` | Engine (3.6): `{ ok, diagnostics, brief }` — KB diagnostics by JSON path |
+| `kelik generate --brief <f> --out <dir> --json` | Engine: `{ ok, pack, pages, files, todos, diagnostics }` — deterministic project generation |
+| `kelik repair [dir] --json` | Engine: `{ ok, fixesApplied, changedFiles, iterations, remaining }` — machine-fix loop log |
+| `kelik qa [dir] --json` | Engine: `{ ok, checks, screenshots, summary }` — static + visual QA (writes qa/qa-report.html) |
+| `kelik deploy --target <t> [dir] --json` | Engine: `{ ok, steps, writtenFiles, output }` — build + publish |
+| `kelik tools` | MCP-style tool manifest JSON for the engine loop |
+| `kelik a11y <file> --json` | Accessibility report (3.7): `{ ok, file, checks, errors, warnings, issues }` — alt text, heading order, contrast, tap targets, landmarks, names; exit 1 on errors (warnings too with `--strict`) |
+| `kelik assets [dir\|files...] --json` | Asset pipeline (3.7): responsive webp+jpg variants + `kelik-assets.json` manifest; compile auto-loads it (or `--assets <path>`) for srcset/canvas variant picking; typical-variant bytes count toward BUDGET |
 
 A diagnostic in JSON:
 
@@ -167,8 +215,9 @@ table (with meanings) is `errorCodes` in `grammar.json` and SPEC §8.
 | --- | --- | --- |
 | KL1001–1003 | lexer | unterminated string, unexpected character, bad escape |
 | KL2001–2007 | parser | expected token, unclosed block, unexpected END, missing string, END name mismatch, content outside PAGE, duplicate PAGE |
-| KL3001–3037 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT, unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024), misplaced layout structure (KL3025), invalid layout size (KL3026), hero background without BGALT (KL3027), invalid ACCENT (KL3028), misplaced CALLBAR (KL3029), Kelik Data: secret in source (KL3030), invalid DATA schema (KL3031), invalid repo reference (KL3032), PRIVATE fields in a public repo (KL3033), data binding / writes without ACCOUNT (KL3034), invalid ACCOUNT (KL3035), invalid SUBMIT (KL3036), invalid/reserved FIELD name (KL3037) |
+| KL3001–3062 | semantic | unknown command, missing required prop, invalid URL/ACTION/TYPE, duplicate block/prop/ID, unknown prop, missing TITLE, ITEM/INPUT placement, missing BODY, missing ALT (KL3014, error since 3.7), unknown plugin command, spec version mismatch, invalid plugin, invalid style value, misplaced structural command, invalid BUDGET format (KL3021), budget exceeded (KL3022), near budget (KL3023), invalid TARGET (KL3024), misplaced layout structure (KL3025), invalid layout size (KL3026), hero background without BGALT (KL3027), invalid ACCENT (KL3028), misplaced CALLBAR (KL3029), Kelik Data: secret in source (KL3030), invalid DATA schema (KL3031), invalid repo reference (KL3032), PRIVATE fields in a public repo (KL3033), data binding / writes without ACCOUNT (KL3034), invalid ACCOUNT (KL3035), invalid SUBMIT (KL3036), invalid/reserved FIELD name (KL3037); multi-page + integrations: INCLUDE cycle/missing (KL3038), LAYOUT/SLOT/PAGES misuse (KL3039), unknown design token (KL3040), form delivery — no ACTION, placeholder key, non-https endpoint (KL3041), ANALYTICS/BUSINESS validation (KL3042); STYLES/CLASS system (KL3043–3046); safe interactions + a11y + assets (3.7): interaction target/duplicate ID (KL3047), invalid interaction spec (KL3048), unreachable modal/ID (KL3049), heading order (KL3050), contrast (KL3051), tap targets (KL3052), landmarks (KL3053), accessible names (KL3054), invalid FONT (KL3055), image missing from asset manifest (KL3062); Supabase backend (3.7): connection/LOGIN mismatch (KL3057), PUBLIC+PRIVATE or queue+ENCRYPTED without SEALKEY (KL3058), ACTION/CALL binding (KL3059), LIVE/ROWCALL on GitHub backend (KL3060), Stripe payment problems (KL3061); full-stack (3.8): relation/JOIN problems (KL3063), OWNER/PERUSER/PERMIT/ROLES problems (KL3064), FUNCTION/ON/SCHEDULE problems (KL3065), API/PAGE/SEARCH/SORT problems (KL3066) |
 | KL4001–4002 | project | unreadable/invalid `kelik.json`, invalid project field |
+| KB1001–1018 | engine brief | brief shape, unknown type, bad contact/colour/analytics values (JSON-path addressed; see docs/ENGINE.md) |
 
 ## Applying fixes
 
@@ -222,7 +271,7 @@ shapes:
 
 - `BUTTON "Label"` vs the block form with a `TEXT "Label"` prop
   (canonical form folds TEXT into `text`);
-- the `// kelik: 3.3` header the printer always emits
+- the `// kelik: 3.7` header the printer always emits
   (`declaredVersion` normalizes to the spec version).
 
 So the safe editing pattern is: parse → mutate the AST → `print()` →
@@ -333,7 +382,7 @@ anonymous PR submissions need a public repo.
 Files may declare their target spec with a `// kelik: X.Y` comment
 in the first five lines (the legacy `// zarvik: X.Y` spelling is
 accepted as an alias). The parser stamps `ast.specVersion` (what
-the compiler implements, `"3.3"`) and `ast.declaredVersion` (what
+the compiler implements, `"3.7"`) and `ast.declaredVersion` (what
 the file declared, or null). A mismatch warns KL3016 (older minors
 of the same major are compatible — minors are additive; a 2.x file
 under 3.0 gets the full-bleed/860px-column note in its warning, a
@@ -361,18 +410,20 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.3 — line-oriented; one command per line; blocks close with
+Kelik 3.8 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.3`. Exactly one `PAGE` per file.
+with `// kelik: 3.7`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
-TARGET `"html"`|`"canvas"` — default html, EDIT boolean) · `STYLE`
+TARGET `"html"`|`"canvas"` — default html, EDIT boolean, ANALYTICS
+`"G-…"` GA4 id) · `STYLE`
 (global style props + element rules: element keyword line opens a
 rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
-raw lines, never executed).
+raw lines, never executed) · `LAYOUT "name"` (multi-page, below) ·
+`BUSINESS` (schema.org block, below) · `STYLES` (class library).
 
 **Style props** (STYLE, rules, and container instance props — all
 optional strings): BACKGROUND (colour or `linear-gradient(...)`),
@@ -427,9 +478,37 @@ booleans):
 | `SLIDE` | **SOURCE**, **ALT**, CAPTION (`"Name — rest"` splits title/rest) — inside CAROUSEL only |
 
 **Values:** ACTION ∈ {OPEN_CONTACT, SUBMIT_FORM} · INPUT TYPE ∈
-{TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE} · URLs: http:, https:,
+{TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE, SELECT, TEXTAREA} · URLs: http:, https:,
 mailto:, tel: or relative only (`javascript:` is rejected) · INPUT
 belongs inside FORM; INPUT NAMEs must be unique per page.
+
+**Multi-page projects (3.5):** `INCLUDE "partials/x.kelik"` splices
+a partial's body nodes (nesting + cycle detection, KL3038; spans
+name the partial file). A layout file (`LAYOUT "main"` + HEAD/STYLE/
+BODY with one `SLOT "content"`) wraps pages that declare
+`LAYOUT "main"` — page HEAD/STYLE win per property, the page BODY
+fills the slot (KL3039/KL3012 on misuse). `PAGES` inside a layout
+NAV expands to links from `kelik.json` `pages` (entries with
+`"nav": false` are built but unlisted), marking the current page
+ACTIVE. Any prop value may be `TOKEN "name"`, resolved from
+`kelik.json` `tokens` (unknown token = KL3040). `kelik build`
+compiles every `pages` entry (`--target`/`--out` for a second
+target copy). Full rules: SPEC §10.3.
+
+**Working forms (3.5):** FORM leading props `ACTION "web3forms"`
+(or an https endpoint; http localhost allowed), `KEY`, `SUBJECT`,
+`SUCCESS`, `ERROR`. Real fetch POST; success only on confirmed
+2xx; `botcheck` honeypot silently drops bots. No ACTION or a
+placeholder key = unconfigured: KL3041 warning and the form
+honestly says "not connected" — never fake success. Web3Forms key
+may live in `kelik.json` `forms.web3formsKey` (public by design).
+Proof claims endpoint hosts; verify checks `form-endpoint`.
+
+**Integrations (3.5):** `ANALYTICS "G-…"` in HEAD emits the GA4
+gtag snippet (KL3042 on a malformed id). Page-level `BUSINESS`
+(TYPE allowlist, NAME required, PHONE/EMAIL/URL/AREA/HOURS/PRICE)
+emits schema.org LocalBusiness JSON-LD, sorted keys, both targets.
+Never invent business facts — undeclared fields are not emitted.
 
 **Budget & proof (1.2):** `BUDGET "20KB"` in HEAD caps emitted size
 per target (decimal units, KiB/MiB binary; over = KL3022 error with
@@ -455,7 +534,7 @@ or block form until END), discovered via `grammar.json`.
 **Minimal example:**
 
 ```kelik
-// kelik: 3.3
+// kelik: 3.7
 PAGE "Home"
 HEAD
     TITLE "Home"
@@ -497,10 +576,74 @@ BUTTON). PRIVATE fields are AES-GCM encrypted in the browser
 the build (KL3033, kelik.json visibility wins); a token in source
 is KL3030; writes need ACCOUNT (KL3034). Records live in
 `data/<table>.json` + `schema.json` in the repo; PR-mode
-submissions open Pull Requests. `kelik db create|migrate|status`
-manages the repo (token via `KELIK_GITHUB_TOKEN`). Proof gains
+submissions open Pull Requests. `kelik db create|migrate|status|compact|rotate-password`
+manages the repo (token via `KELIK_GITHUB_TOKEN`). PR submissions
+seal PRIVATE fields to the owner's X25519 `sealKey` (published in
+`schema.json`; private key only in gitignored
+`.kelik-secrets.json`) before any branch is created — no plaintext
+window; the owner unseals on sign-in (`kelik db sealkey|unseal`).
+Proof gains
 `data` claims; verify checks `data-schema` + `data-encryption`.
 Never put a token in source, kelik.json or compiled output.
+Threat model: SECURITY.md.
+
+**Safe interactions (3.7):** no author JavaScript ever runs.
+Elements take `ID "name"` (+ `HIDDEN "true"`, `OPEN "true"`,
+`REVEAL "fade|slide|zoom"`, `ARIA "label"`). `BUTTON` prop
+`ONCLICK "TOGGLE <id>"` (also `ON CLICK TOGGLE "id"`; verbs
+TOGGLE/SHOW/HIDE/OPEN/CLOSE/COPY/SHARE) — unknown ids KL3047,
+bad verbs KL3048, unopened modals KL3049. Widgets: `TABS`/`TAB
+"Label"` (ACTIVE), `ACCORDION`/`ITEM "Title"` (MULTI, OPEN),
+`MODAL "id"` (TITLE, CLOSE; opened via `ONCLICK "OPEN id"`),
+`COUNTDOWN "2027-01-01T09:00"` (LABEL/DONE), `OPENHOURS` (HOURS
+`"Mo-Fr 09:00-17:00; Su closed"`, OPEN/CLOSED templates with
+{closes}/{next}/{hours}), form-field `SHOWIF "field EQUALS x"`
+(EQUALS/NOTEQUALS/EMPTY/NOTEMPTY; hidden fields never submit).
+Both targets: real ARIA wiring in HTML, focusable hit regions +
+focus trap on canvas, all content in the mirror; proof carries an
+`interactions` claim verify re-derives. Runtime is feature-gated —
+plain pages ship none of it. Full rules: SPEC §7.7.
+
+**Accessibility (3.7):** compile-time checks — missing ALT is an
+error (KL3014; `ALT ""` = decorative), heading order KL3050
+(brand `H2` before the page `H1` is fine; block-form headings
+accept `SIZE`/`WEIGHT`/`COLOR`/`ALIGN`/`MARGINTOP`/
+`MARGINBOTTOM`/`FONT`/`CLASS` overrides so the right level can
+keep its visual size), contrast KL3051 (ratio + suggested
+colour; translucent backgrounds composite over the page
+background), tap targets <44px KL3052, landmarks KL3053,
+accessible names KL3054. Skip-to-content
+link + `:focus-visible` always emitted. Focus rings are
+keyboard-only by default (pointer/touch activation paints no
+outline; `FOCUSRING "always"` next to `FOCUSCOLOR` forces the
+ring for pointer users too). Carousels animate 450ms ease-out,
+page entry 250ms, pressed 120ms — all instant under
+`prefers-reduced-motion`. The canvas Reader toggle is visually
+hidden until keyboard focus (no floating button). `kelik a11y <file>
+[--json] [--strict]` prints the report; EXPLAIN carries it too.
+SPEC §7.8.
+
+**Assets & fonts (3.7):** `kelik assets` writes webp+jpg variants
+(480/960/1440, never upscaled) + `kelik-assets.json`; compile
+auto-loads it (or `--assets`): HTML gets srcset/sizes/width/height
+(first image eager, rest lazy), canvas picks by viewport×DPR;
+typical-variant bytes count toward BUDGET + proof `assets` claim;
+missing manifest entry = KL3062. `FONT "Inter"` + `SOURCE
+"fonts/inter.woff2"` (self-hosted, swap + preload) or `SOURCE
+"google:Inter:400,700"` (opt-in; Google sees visitor IPs);
+WEIGHT/STYLE/DISPLAY; invalid = KL3055. Canvas gates first paint
+on fonts (800ms cap). SPEC §7.9.
+
+**Engine (3.6):** brief → generate → repair → QA → deploy.
+`kelik brief validate brief.json` (KB diagnostics) ·
+`kelik generate --brief brief.json --out site` (deterministic
+multi-page project from an industry pack; missing facts become
+TODO.md entries, never invented prices) · `kelik repair site`
+(machine-fix loop) · `kelik qa site` (static + visual QA,
+screenshots 1300/390) · `kelik deploy --target vercel|github-pages
+site` · `kelik tools` (MCP-style manifest). API:
+`generateSite`, `repairProject`, `qaProject`, `validateBrief`.
+See docs/ENGINE.md.
 
 **Agent commands:** `kelik grammar` (language definition) ·
 `kelik check <file> --json` (diagnostics; budgets measured against

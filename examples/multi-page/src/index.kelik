@@ -1,0 +1,21 @@
+// kelik: 3.8
+PAGE "Home"
+HEAD
+    TITLE "Home | Multi-Page Example"
+    DESCRIPTION "A three-page Kelik project sharing one layout, design tokens and an included call-to-action."
+    ANALYTICS "G-EXAMPLE123"
+END HEAD
+LAYOUT "main"
+BUSINESS
+    TYPE "LocalBusiness"
+    NAME "Multi-Page Example"
+    PHONE "07123 456789"
+    AREA "Leeds"
+    HOURS "Mo-Fr 09:00-17:00"
+END BUSINESS
+BODY
+    H2 "One layout, many pages"
+    P "The header, navigation, footer and theme come from layouts/main.kelik. This page supplies only its own content; the navigation marks Home active automatically."
+    INCLUDE "partials/cta.kelik"
+END BODY
+END PAGE

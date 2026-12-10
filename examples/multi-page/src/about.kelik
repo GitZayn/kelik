@@ -1,0 +1,13 @@
+// kelik: 3.7
+PAGE "About"
+HEAD
+    TITLE "About | Multi-Page Example"
+    DESCRIPTION "About the multi-page example project."
+END HEAD
+LAYOUT "main"
+BODY
+    H2 "About this example"
+    P "Design tokens (brand, ink, paper) live in kelik.json and are referenced as TOKEN values in the layout theme. Change a token once and the whole site follows."
+    INCLUDE "partials/cta.kelik"
+END BODY
+END PAGE

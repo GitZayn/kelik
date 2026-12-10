@@ -7,6 +7,297 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [Unreleased]
+
+### Fixed
+
+- **Spacing system** (site spacing audit): SPACING flow margins no
+  longer add trailing space after a container's last block
+  (`:last-child` margin zeroed), so padded cards and sections stay
+  symmetric; table header cells follow the CELL rule's padding;
+  sidebar defaults to inset panel padding (24px/12px, SIDEBAR
+  PADDING honoured) with 44px-tall links and a 32px content gap;
+  playground chrome aligned to the 8-point spacing scale.
+- **Device matrix** (320–1920px + landscape): tables scroll inside
+  their own box on phones instead of overflowing the page; the
+  mobile header fits one row at 320px; playground controls meet
+  the 44px tap-target minimum; the canvas fixed-header brand and
+  tagline are measured at their rendered size and shrunk to one
+  line (burger space reserved, SZ override cleared) instead of
+  wrapping and clipping inside the header band.
+
+## [3.8.0] - 2026-12-10
+
+Website Builder ecosystem + full-stack data release (language
+spec 3.8). Kelik grows from a language + engine into a website
+builder: visual editing, reusable components, four database
+backends and a generated admin dashboard over the same
+`.kelik` source. Architecture: docs/BUILDER.md.
+
+### Added
+
+- **Components**: `COMPONENT "Name"` with `PROP` declarations
+  (`REQUIRED`, defaults), `{{prop}}` substitution and one
+  `SLOT`; `USE "Name"` with prop lines + slot children.
+  Compile-time expansion (KL3070–KL3072, did-you-mean fixes),
+  printer round-trip, both targets.
+- **DATASTATS**: `COUNT`/`SUM`/`RECENT` aggregate panels on
+  every backend (KL3075); mirror/proof-safe labels.
+- **MySQL/PostgreSQL connectors**: `DATA … MYSQL|POSTGRES`,
+  `ACCOUNT LOGIN "api"`, dialect DDL generation, a generated
+  serverless API (Vercel/Worker) with parameterized queries,
+  HMAC token auth, PBKDF2 password verification, PERMIT
+  enforcement, PRIVATE-field stripping, queue moderation and
+  `/stats` aggregates; `kelik db create|migrate|status
+  --backend mysql|postgres`, `kelik db user add`. Credentials
+  only in the API environment (KL3073–KL3074).
+- **Admin generator**: `kelik admin` emits a role-gated
+  dashboard as Kelik source (stats, editable searchable
+  tables, pending queue, add forms) for GitHub, Supabase and
+  SQL backends; E2E-tested (login → approve → stats).
+- **Kelik Studio**: visual editor in `studio/` (multi-page
+  projects, palette + drag-reorder, breakpoint preview,
+  property panel, brief → generate, repair/QA/deploy, data
+  panel + API docs, role simulator) over deterministic AST
+  round-trips; `studio/dist` is the deployable build.
+- **Full-stack data depth** (SPEC §13.8): relations and joins
+  (`FIELD … RELATION "customers"` with `ONDELETE
+  RESTRICT|CASCADE|SETNULL` → real foreign keys on Supabase,
+  stored ids resolved client-side on GitHub; relation pickers
+  in forms; `JOIN "customers.name"` via PostgREST embedding);
+  per-user permissions (`ROLES`, `PERMIT "READ
+  owner-row,owner,staff"` matrices compiled to RLS policies,
+  `FIELD … OWNER` defaulting to `auth.uid()`, `ENCRYPTED
+  PERUSER` per-user keys vs the shared-password model);
+  backend logic (`FUNCTION` Edge Function scaffolds with typed
+  rows, auth checks and FIELD-derived validation, `ON INSERT
+  … CALL` pg_net triggers, `SCHEDULE` pg_cron jobs); public
+  API surface (`API "menu" PUBLIC` column-restricted views +
+  generated `API.md`); server-side `PAGE`/`SEARCH`/`SORT`/
+  `FILTER` queries with generated indexes and honest
+  GitHub-vs-Supabase scale guidance. Diagnostics KL3063–KL3066;
+  the restaurant demo now exercises all of it (customers
+  relation, owner-row isolation, joined boards, pagination,
+  confirmation function, daily-report schedule, public menu
+  API) with a mock E2E proving join display + ownership
+  isolation + pagination (`tests/fullstack.test.ts`).
+- **Robustness pass**: `docs/ROBUSTNESS.md` feature audit.
+
+### Fixed
+
+- `applyFix` public export restored (documented but missing).
+- A `DATAFORM` with a `CHOICE` field failed `kelik verify`
+  (visible-hash): select options are visible text but were
+  missing from the proof's label list. Fixed for `CHOICE`
+  options and relation-picker placeholders.
+- Grammar artefacts (`grammar.json`, TextMate) regenerated —
+  they had drifted behind the grammar source.
+- Block links (`a.k-link`) get a 44px minimum height so
+  generated sites pass the engine QA tap-target check again.
+- **Polish pass (live-site feedback)**: focus indicators are
+  keyboard-only by default in both targets — pointer/mouse/
+  touch activation paints no outline or border (HTML
+  `:focus:not(:focus-visible)` reset + tap-highlight removal;
+  canvas input-modality tracking), while Tab keeps the ring
+  (WCAG 2.4.7). New `FOCUSRING "always"` opt-in forces the ring
+  for pointer users. Wrap-mode carousels now animate next/
+  previous with the same 450ms ease-out transform as nowrap
+  ones (previously an instant jump); drag release and
+  auto-advance animate too. The canvas Reader toggle is no
+  longer a floating button — visually hidden until keyboard
+  focus or while Reader view is active. Fixed a style-field
+  collision where `STICKY` leaked into the text-stroke channel
+  and rendered sticky-header text hollow (brand names invisible
+  on dark headers). Canvas runtime guards `performance.now` for
+  older engines. Backdrop blur (glass header/cards) now renders
+  through a quarter-resolution offscreen instead of a full-res
+  filter pass per scroll frame, and the sticky overlay refreshes
+  after scrolling settles — WH home scroll at DSF2 in headless
+  Chromium improved from p95 200ms to p95 50ms (DSF1: 60fps).
+  Fixed HTML proof tokens for structured slide captions
+  (NAME/RESULT/DATE/TAG were missing, failing `kelik verify` on
+  structured carousels).
+
+## [3.7.0] - 2026-12-10
+
+AI Website Generation Engine + safe interactions + Supabase backend release
+(language spec 3.7; the engine landed as spec 3.6 in the same
+cycle). Kelik is
+now an engine, not just a language: an agent writes a business
+brief and the engine generates, repairs, QA-checks and deploys a
+complete website — deterministically, with the compiler unchanged
+in spirit. Spec 3.4 (STYLES/CLASS styling system) and 3.5
+(multi-page projects, working forms, integrations) shipped in the
+same cycle and are documented in SPEC §12.
+
+### Added
+
+- **Supabase backend + payments (spec 3.7, SPEC §13.7):** Kelik
+  Data gains a second backend behind the same language —
+  `DATA "orders" SUPABASE "https://ref.supabase.co"` with
+  `ACCOUNT LOGIN "supabase"`. `kelik db create --backend
+  supabase` generates a deterministic Postgres migration (typed
+  tables incl. new `MONEY`/`BOOL`/`CHOICE` field types,
+  row-level-security policies, owner/staff/kitchen roles,
+  realtime publication, atomic `ACTION` RPCs), a Stripe webhook
+  Edge Function snippet and a 3-minute setup guide, and records
+  the connection in `kelik.json` (`supabase` field; anon key
+  only). `SUBMIT "queue"` is the moderation queue
+  (pending/approved/rejected/paid); `DATATABLE … LIVE TRUE`
+  updates without refresh (Phoenix websocket + polling
+  fallback); `ACTION`/`CALL`/`ROWCALL` run one atomic
+  transaction (stock decrement that cannot oversell + order
+  insert); `PAYMENT "stripe"` + `PAYBUTTON` check out through
+  Stripe Payment Links with per-amount resolution and
+  `client_reference_id` order binding — card data never touches
+  Kelik. `PRIVATE` is server-enforced by RLS; `ENCRYPTED` adds
+  client-side AES-GCM, and public submissions seal to the
+  owner's `SEALKEY` (required for queue + ENCRYPTED, KL3058).
+  Service-role keys are hard errors everywhere (KL3030).
+  Diagnostics KL3057–KL3061; proof gains a `data-payments`
+  claim. New example `examples/restaurant/` (menu, order queue,
+  live kitchen board, sell-item RPC, Stripe button) with
+  screenshots; 27 new tests incl. a mock-PostgREST browser E2E
+  (order → approve → kitchen → sell → oversell refused → pay).
+  The GitHub backend is unchanged.
+
+- **Safe interactions (spec 3.7):** declarative interactivity with
+  no arbitrary scripting, compiled to a small feature-gated
+  runtime. `ID`/`HIDDEN`/`OPEN` element state; `BUTTON ONCLICK`
+  verbs TOGGLE/SHOW/HIDE/OPEN/CLOSE/COPY/SHARE (also spelled
+  `ON CLICK TOGGLE "id"`); widgets `TABS`/`TAB`, `ACCORDION`/
+  `ITEM`, `MODAL`, `COUNTDOWN`, `OPENHOURS` (live open/closed
+  badge, overnight ranges), `REVEAL` scroll-in animations
+  (reduced-motion safe) and form-field `SHOWIF` conditional
+  visibility (hidden fields never submit). HTML renders real
+  ARIA wiring (WAI-ARIA tabs, `aria-expanded`, native
+  `<dialog>`); canvas renders focusable hit regions with
+  arrow-key tabs/accordion, a focus-trapped modal, and Reader
+  parity for all widget content. Diagnostics KL3047 (unknown
+  target/duplicate ID, did-you-mean fixes), KL3048 (invalid
+  interaction spec), KL3049 (unreachable modal/ID). The proof
+  record gains an `interactions` claim (kinds + count) that
+  `kelik verify` re-derives from the document.
+- **Accessibility hardening (spec 3.7):** missing `ALT` is now
+  an error (KL3014; `ALT ""` = decorative, machine fix included).
+  New compile-time checks: heading order (KL3050; block-form
+  headings accept SIZE/WEIGHT/COLOR/ALIGN/margin/FONT/CLASS
+  overrides so the accessible level keeps its visual size),
+  WCAG contrast
+  with computed ratios and suggested passing colours (KL3051),
+  44px tap targets (KL3052), landmarks (KL3053), accessible
+  names (KL3054). Skip-to-content link and `:focus-visible`
+  styles on every page, both targets. New `kelik a11y` report
+  command (`--json`, `--strict`); EXPLAIN gains Interactions and
+  Accessibility sections plus KL3047–KL3055/KL3062 guidance.
+- **Asset pipeline + fonts (spec 3.7):** `kelik assets` scans
+  referenced images and writes responsive variants (webp + jpg
+  at 480/960/1440, quality 80, never upscaled; optional `sharp`
+  dependency) plus `kelik-assets.json`. Compiles auto-load the
+  manifest (`--assets` to override): HTML emits
+  srcset/sizes/width/height (first image eager, rest lazy),
+  canvas picks the nearest variant by viewport×DPR. Typical-
+  variant bytes count toward the BUDGET contract and the proof
+  `assets` claim; a referenced image missing from the manifest
+  warns KL3062. `FONT` declarations: self-hosted woff2/woff/ttf/
+  otf with `font-display: swap` + preload, or opt-in
+  `google:Family:400,700` (KL3055 when invalid); canvas gates
+  first paint on declared fonts (800ms cap).
+- **Engine (`src/engine/`):** brief format + validation (`KB####`
+  diagnostics by JSON path), deterministic generation from five
+  industry packs (driving-school, trades, restaurant, salon,
+  generic-business) producing a full project (layout, tokens,
+  classes, 5 pages, working form, LocalBusiness schema,
+  sitemap/robots, `TODO.md`), the repair loop over compiler
+  machine fixes, deterministic visual QA (static checks +
+  headless-browser screenshots at 1300px/390px with fixed
+  overflow/tap-target/contrast thresholds), deploy helpers
+  (Vercel CLI / GitHub Pages workflow, tokens never handled), and
+  an MCP-style agent tool manifest.
+- **CLI:** `kelik brief validate`, `kelik generate`, `kelik
+  repair`, `kelik qa`, `kelik deploy`, `kelik tools`.
+- **API:** `generateSite`, `repairProject`, `qaProject`,
+  `validateBrief`, `deployProject`, `buildToolManifest` — the
+  Kelik Studio groundwork (docs/ENGINE.md).
+- **Honesty rule:** prices and facts come only from the brief;
+  missing data becomes TODOs and honest placeholder copy, never
+  invented claims. Low-contrast brand colours are darkened
+  deterministically and reported.
+- **Renderer tap targets:** nav/brand links carry padding to the
+  44px target height, form fields are at least 48px, mobile
+  header pills 44px — so generated sites pass the QA thresholds.
+- **Docs/demo:** SPEC §13.6, docs/ENGINE.md, docs/engine-tools.json,
+  tutorial chapter "AI Generation Engine", worked example in
+  examples/engine-demo/ (brief → site → repair log → QA report).
+- **Multi-page projects (spec 3.5):** `INCLUDE "partials/x.kelik"`
+  partials (nesting, cycle detection KL3038, diagnostics that name
+  the partial's file and line), layout files (`LAYOUT "main"` +
+  `SLOT "content"`, page settings win per property, KL3039),
+  `PAGES` navigation generated from the kelik.json page list with
+  active-state marking (`nav: false` pages are built but
+  unlisted), design tokens (`TOKEN "name"` resolved from
+  kelik.json `tokens`, unknown token = KL3040), and
+  `kelik build --target/--out` for a second target copy. Worked
+  project: `examples/multi-page/`; the WH showcase site migrated
+  to one shared layout with byte-identical scenes. Tutorial
+  chapter "Kelik Multi-Page Sites".
+- **Working forms (spec 3.5):** `FORM ACTION "web3forms"` (or any
+  https endpoint; http localhost for tests) with
+  `KEY`/`SUBJECT`/`SUCCESS`/`ERROR` props, a `botcheck` honeypot
+  that silently drops bots, and loading/success/error states —
+  success only on a confirmed 2xx, never faked. No ACTION or a
+  placeholder key = KL3041 warning and an honest "not connected"
+  message on both targets (the canvas draws the status line and
+  announces it through the mirror's aria-live region). The
+  Web3Forms key may live in kelik.json `forms.web3formsKey`
+  (public by design). Proof claims endpoint hosts; `kelik verify`
+  checks `form-endpoint`. Tutorial chapter "Kelik Forms" covers
+  delivery.
+- **Integrations (spec 3.5):** `ANALYTICS "G-…"` (GA4 gtag,
+  KL3042 on malformed ids) and a `BUSINESS` block → schema.org
+  LocalBusiness JSON-LD (allowlisted types, sorted keys,
+  undeclared facts never invented), both covered by the
+  `integrations` proof claim.
+- **Kelik Data sealing (spec 3.5):** PR submissions encrypt
+  PRIVATE fields to the owner's X25519 `sealKey` (ephemeral
+  X25519 → HKDF → AES-GCM) before any branch exists — no
+  plaintext window on branches; `kelik db sealkey|unseal`;
+  `SECURITY.md` threat model; security tests prove no plaintext
+  in branch payloads, tamper rejection and fail-closed wrong
+  passwords.
+- **Cross-browser smoke suite:** `npm run test:browsers`
+  (Chromium/Firefox/WebKit, desktop + mobile) over the WH and
+  Kelik sites — console errors, hero visibility, navigation, and
+  form submission against a local mock endpoint. It caught (and
+  now guards) a canvas bug where form status messages were set
+  but never drawn.
+- **Version consistency:** package.json, COMPILER_VERSION,
+  grammar.json (now carrying `compilerVersion`), README, SPEC
+  header, llms.txt, docs/AGENTS.md, CHANGELOG and bundled
+  example headers must agree or the suite fails
+  (`tests/version.test.ts`).
+
+### Security
+
+- **Kelik Data audit + hardening:** adversarial audit of the 3.3.0
+  data layer (token handling, authentication, encryption,
+  concurrent writes, GitHub API robustness) — full report in
+  `docs/SECURITY-AUDIT-3.3.md`. Format v2 encryption (PBKDF2
+  600 000, HKDF field/token key separation, AAD context binding,
+  32-byte padding, strict fail-closed parsing; v1 stays readable
+  and upgrades on owner sign-in); transactional verifier-checked
+  sign-in with password policy, exponential backoff, read-only
+  token mode and 15-minute auto-lock; monotonic record `rev`
+  with deterministic conflict reporting, deletion tombstones
+  (`kelik db compact`) and a browser offline write queue;
+  repository visibility re-checked before every write;
+  repository JSON sanitized (prototype-pollution and
+  type-coercion defences, size caps); `SEALKEY` pin (KL3056);
+  `kelik db rotate-password`. Every fix carries an adversarial
+  test (`tests/data-security.test.ts`); `kelik verify` now
+  requires the v2 runtime markers and rejects `innerHTML` sinks
+  in the data runtime.
+
 ## [3.3.0] - 2026-12-10
 
 Kelik Data release (language spec 3.3): GitHub-as-Database. A page

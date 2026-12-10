@@ -1,0 +1,37 @@
+// kelik: 3.7
+PAGE "Contact"
+HEAD
+    TITLE "Contact | Multi-Page Example"
+    DESCRIPTION "Send an enquiry — the form delivers via Web3Forms once a real access key is set in kelik.json."
+END HEAD
+LAYOUT "main"
+BODY
+    H2 "Contact us"
+    P "This form delivers through Web3Forms. Replace forms.web3formsKey in kelik.json with your own access key; until then the compiler warns (KL3041) and the form honestly reports that it is not connected."
+    FORM "Enquiry"
+        ACTION "web3forms"
+        SUBJECT "New enquiry — Multi-Page Example"
+        INPUT
+            TYPE "TEXT"
+            NAME "name"
+            PLACEHOLDER "Your name"
+            REQUIRED TRUE
+        END
+        INPUT
+            TYPE "EMAIL"
+            NAME "email"
+            PLACEHOLDER "you@example.co.uk"
+            REQUIRED TRUE
+        END
+        INPUT
+            TYPE "TEXTAREA"
+            NAME "message"
+            PLACEHOLDER "How can we help?"
+        END
+        BUTTON
+            TEXT "Send enquiry"
+            ACTION "SUBMIT_FORM"
+        END
+    END
+END BODY
+END PAGE

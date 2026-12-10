@@ -1,7 +1,20 @@
 # Kelik Language Specification
 
-**Version:** 3.0
-**Status:** Stable for the v3.0 compiler. 3.0 is a breaking
+**Version:** 3.8
+**Status:** Stable for the v3.8 compiler (spec 3.8). 3.8 adds the
+Website Builder ecosystem (§13.9): `COMPONENT`/`USE` reusable
+templates, `DATASTATS`, MySQL/PostgreSQL backends behind a
+generated API, the `kelik admin` dashboard generator and Kelik
+Studio — plus full-stack data depth (relations, roles, permits,
+functions). 3.7 adds safe
+interactions (TABS, ACCORDION, MODAL, COUNTDOWN, OPENHOURS);
+3.6 added the AI Website Generation Engine (§13.6) on top of the
+language: brief →
+generate → repair → QA → deploy, with the compiler unchanged in
+spirit — deterministic, closed-vocabulary, verifiable. 3.5 added
+multi-page projects (INCLUDE/LAYOUT/PAGES, design tokens), working
+form delivery and integrations (ANALYTICS, BUSINESS); 3.4 added the
+STYLES/CLASS styling system. 3.0 is a breaking
 layout-parity release (§12): `HEADER`/`SECTION`/`FOOTER` bands with a
 `BACKGROUND` or `BACKGROUNDIMAGE` now bleed edge-to-edge with their
 content in a centred column (default 860px, set by page-level
@@ -1115,15 +1128,23 @@ for the properties above.
   reading order regardless of layout (sidebar columns, header bands).
   The focused region is drawn with a multi-ring outline (dark outer
   ring, light halo, blue inner ring) so it is visible on any
-  background. Enter or Space activates the focused link, button or
+  background — but only for keyboard navigation: pointer
+  activation focuses without painting the ring (§7.8 focus
+  modality), unless the element sets `FOCUSRING "always"`.
+  Enter or Space activates the focused link, button or
   video; typing edits the focused field. Tab past the last region
   (or Shift+Tab before the first) moves focus to the Reader view
   button, so the page's full focus order is: Reader view button,
   then the canvas regions in reading order.
-- **Reader view (2.0).** A small "Reader view" button (top corner,
-  `aria-pressed` toggle) swaps the canvas for the mirror rendered
+- **Reader view (2.0).** The "Reader view" toggle
+  (`aria-pressed`) swaps the canvas for the mirror rendered
   visibly with basic clean styling — text selection, find-in-page,
-  and screen-reader parity — and back ("Canvas view"). Reader view
+  and screen-reader parity — and back ("Canvas view"). The toggle
+  is not a floating button: it stays visually hidden (like the
+  skip link) and appears only when a keyboard user tabs to it
+  (`:focus-visible`) or while Reader view is active, so it can be
+  switched back. Pointer users never see it; the accessibility
+  fallback itself is unchanged. Reader view
   reuses the single mirror node; it never injects a second copy of
   the content, so reader text cannot diverge from canvas text. The
   Reader-view runtime and styles exist only on the canvas target
@@ -1569,6 +1590,172 @@ skipped heading level) are reported claims: they pass verification
 when they recompute accurately, and the report shows them — verify
 proves the record is truthful; it does not gate on WCAG perfection.
 
+### 7.7 Safe interactions (spec 3.7)
+
+Kelik pages never run author JavaScript. Interactivity is declared
+with a fixed vocabulary and compiled to a small, fixed runtime; the
+compiler validates every target at build time, and the proof record
+lists the interaction kinds a page uses (`interactions` claim,
+re-derived by `kelik verify` from the document's markers). The
+runtime is feature-gated: a page with no interactions ships no
+interaction code.
+
+**Element identity.** Any element may carry `ID "name"` (letters,
+digits, `-`, `_`; must start with a letter). Ids must be unique
+(KL3047). `HIDDEN "true"` starts an element hidden; its content
+stays in the HTML source and the canvas mirror.
+
+**Click actions.** A `BUTTON` may carry
+`ONCLICK "<verb> <arg>"` (also written `ON CLICK TOGGLE "details"`):
+
+| Verb | Argument | Effect |
+| --- | --- | --- |
+| `TOGGLE` | element id | Show/hide the element; the button carries `aria-expanded`/`aria-controls` |
+| `SHOW` / `HIDE` | element id | Show or hide the element |
+| `OPEN` / `CLOSE` | modal id | Open/close a `MODAL` |
+| `COPY` | text | Copy the text to the clipboard (announced via an aria-live region) |
+| `SHARE` | optional title | Web Share API, falling back to copying the page link |
+
+`TOGGLE`/`SHOW` targets start hidden unless they carry
+`OPEN "true"`. Unknown verbs are KL3048; unknown ids, `OPEN` on a
+non-modal, `TOGGLE` on a modal, and duplicate ids are KL3047 (with
+did-you-mean fixes). A modal nothing opens, or an id nothing
+references, is KL3049 (warning). `ONCLICK` cannot combine with
+`ACTION` (KL3048). Author strings reach the page only as text
+content or clipboard payloads — never as code; there is no `eval`,
+no `innerHTML` sink for author text, and URLs stay under the §6.3
+allowlist.
+
+**Widgets.**
+
+- `TABS` holds `TAB "Label"` panels (`ID`, `ACTIVE` 1-based).
+  HTML uses the WAI-ARIA tabs pattern (roving tabindex,
+  Arrow/Home/End keys); canvas draws a focusable tab bar. All
+  panels are in the document/mirror.
+- `ACCORDION` holds `ITEM "Title"` panels (`ID`, `MULTI`,
+  `OPEN` 1-based). Headers are real buttons with
+  `aria-expanded`/`aria-controls` in HTML and focusable hit
+  regions on canvas. All item content is in the mirror.
+- `MODAL "id"` (`TITLE`, `CLOSE`) is a dialog opened by
+  `ONCLICK "OPEN id"`. HTML uses the native `<dialog>` (Esc and
+  backdrop close, focus returns to the opener); canvas draws a
+  dimmed overlay card, traps focus inside it while open, and
+  returns focus on close. Modal content is in the mirror.
+- `COUNTDOWN "2027-01-01T09:00"` (optional `LABEL`/`DONE` block)
+  renders a live timer (`role="timer"`, 1s updates); without
+  JavaScript it shows the target date. Naive datetimes use the
+  visitor's local time. Malformed targets are KL3048.
+- `OPENHOURS` (`HOURS` required, e.g.
+  `"Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed"`; `OPEN`/`CLOSED`
+  templates with `{closes}`, `{next}`, `{hours}`) renders a live
+  open/closed badge in the visitor's local time, refreshed every
+  minute; overnight ranges (close before open) run past midnight.
+  Without JavaScript it shows the opening-hours text.
+- `REVEAL "fade|slide|zoom"` animates an element in when it
+  scrolls into view. Content is visible without JavaScript and
+  under `prefers-reduced-motion`.
+- `SHOWIF "<field> EQUALS <value>"` on a form field (operators
+  `EQUALS`, `NOTEQUALS`, `EMPTY`, `NOTEMPTY`; field matched by
+  `INPUT NAME`) shows the field only while the condition holds;
+  hidden fields are disabled so they never submit. Outside a
+  `FORM` it is KL3048; an unknown field is KL3047.
+
+On the canvas target every interactive element is a keyboard-
+focusable hit region in reading order with a drawn focus ring;
+tabs support Arrow/Home/End, accordion headers ArrowUp/ArrowDown,
+Escape closes an open modal, and Tab is trapped inside an open
+modal. The Reader view carries the same content (tabs as a real
+tablist, accordion as `<details>`, modal as a labelled section).
+
+### 7.8 Accessibility (spec 3.7)
+
+Accessibility is checked at compile time, not left to the author:
+
+- **KL3014 is an error** (was a warning): `IMAGE`/`SLIDE` without
+  `ALT` fails the build with a machine fix; `ALT ""` remains the
+  explicit decorative marker.
+- **KL3050** heading order: levels must descend one at a time
+  (warning, with a rename fix). A brand `H2` in the header
+  before the page `H1` is a legitimate outline; the warning
+  fires only when the page has no `H1` at all. Block-form
+  headings accept style override lines (`SIZE`, `WEIGHT`,
+  `COLOR`, `ALIGN`, `MARGINTOP`, `MARGINBOTTOM`, `FONT`,
+  `CLASS`) so the accessible level can keep its visual size —
+  e.g. an `H2` card title at `SIZE "20px"` instead of an `H3`
+  that skips a level. Header brand headings (`H1` or `H2`)
+  render at brand size in both targets.
+- **KL3051** contrast: text/background pairs from page, heading,
+  button, link, container and class colours are measured against
+  WCAG 4.5:1 (3:1 for large text); the warning carries the
+  computed ratio and a suggested passing colour.
+- **KL3052** tap targets: explicit `HEIGHT`/`PADDING`/`SIZE`
+  values that make a control smaller than 44px warn.
+- **KL3053** landmarks: a page without `MAIN`, or repeated
+  `NAV`/`HEADER`/`FOOTER` landmarks without `ARIA "…"` labels,
+  warns.
+- **KL3054** accessible names: controls with empty or
+  "click here"-style names warn.
+
+Both targets emit a skip-to-content link as the first body
+element, `:focus-visible` outlines, and semantic landmarks
+(`header`/`nav`/`main`/`footer`). `kelik a11y <file> [--json]
+[--strict]` prints the full report with fixes (exit 1 on errors,
+or on warnings under `--strict`); `kelik explain` carries the same
+findings in its Accessibility section.
+
+**Focus modality (3.8).** Focus indicators are keyboard-only by
+default, matching native browser behaviour: pointer, mouse and
+touch activation never paints an outline or border (HTML:
+`:focus:not(:focus-visible){outline:none}` plus
+`-webkit-tap-highlight-color:transparent`; canvas: the runtime
+tracks the last input modality and draws the focus ring only
+after Tab navigation or `#focus=N`). Keyboard users always get
+the ring (WCAG 2.4.7). An author who wants the ring for pointer
+users too sets `FOCUSRING "always"` next to `FOCUSCOLOR` (both
+targets; HTML emits `:focus` instead of `:focus-visible`).
+
+**Motion (3.8).** Carousel next/previous (buttons, dots, drag
+release, auto-advance) animate with a 450ms ease-out cubic
+transform; page entry fades/rises over 250ms with the page
+background painted before first frame (no white flash);
+pressed controls scale to 0.97 for 120ms. All motion is instant
+under `prefers-reduced-motion`. Canvas scroll frames draw only
+the visible slice (culling + sprite caches), keeping sustained
+frame times inside a 60fps budget on the reference pages.
+
+### 7.9 Assets & fonts (spec 3.7)
+
+`kelik assets [dir|files...]` scans the images a project
+references and writes responsive variants (webp + jpg at 480/960/
+1440px by default, quality 80, never upscaled) plus
+`kelik-assets.json`, a manifest of intrinsic dimensions and
+variant byte sizes (image processing uses the optional `sharp`
+dependency; without it the command fails with install guidance).
+Remote images are skipped; SVG/GIF pass through with recorded
+dimensions.
+
+When a manifest is present (auto-loaded from the project
+directory, or `--assets <path>`), the HTML target emits
+`srcset`/`sizes`/`width`/`height` for images, slides and hero
+backgrounds (first image eager, the rest lazy), and the canvas
+target picks the nearest variant for the viewport × device pixel
+ratio. Typical-variant bytes (the ≤960px variant) count toward
+the `BUDGET` contract and are recorded in the proof (`assets`
+claim: responsive-image count + bytes; verify re-derives the
+count). A local image missing from the manifest is KL3062
+(warning; the original is used).
+
+`FONT "Inter"` declares a font (page-level or in a `LAYOUT`):
+`SOURCE` is a local woff2/woff/ttf/otf file (self-hosted,
+`font-display: swap` by default, preloaded) or
+`"google:Inter:400,700"` for Google Fonts — an explicit opt-in;
+Google sees visitor IPs when the stylesheet loads, so self-hosted
+is the privacy-preserving default. `WEIGHT` (100–900 or
+`variable`), `STYLE`, and `DISPLAY` refine the declaration;
+invalid declarations are KL3055. On canvas, first paint waits for
+declared fonts (800ms cap) so text does not flash in a fallback
+face.
+
 ---
 
 ## 8. Error codes
@@ -1603,7 +1790,7 @@ reused or renumbered within a major version (§12).
 | KL3011 | warning  | semantic | `INPUT` outside `FORM`: inputs only submit inside a form. |
 | KL3012 | error / warning | semantic | Missing `BODY` block (error); empty `BODY` rendering no content (warning). |
 | KL3013 | error    | semantic | Duplicate generated element ID: two `INPUT` `NAME`s produce the same ID. |
-| KL3014 | warning  | semantic | `IMAGE` or `SLIDE` missing `ALT` text (accessibility). |
+| KL3014 | error (v3.7; warning before) | semantic | `IMAGE` or `SLIDE` missing `ALT` text (accessibility, §7.8). `ALT ""` is the explicit decorative marker. Carries a fix. |
 | KL3015 | error    | semantic | Unknown plugin command: no registered plugin provides this `plugin:NAME`. |
 | KL3016 | warning  | parser   | Spec version mismatch: the file declares a `// kelik: X.Y` major different from the compiler's, or a newer minor than the compiler implements (§4.1 item 7). |
 | KL3017 | error    | semantic | Invalid plugin: malformed plugin/command shape, duplicate registration, or a plugin `check()` threw. |
@@ -1625,7 +1812,42 @@ reused or renumbered within a major version (§12).
 | KL3034 | error / warning | semantic | Data binding problem (v3.3): `DATATABLE`/`DATAFORM` names an undeclared table, or a write view has no `ACCOUNT` block — error; a `DATA` table never displayed — warning (§13.5). Carries fixes. |
 | KL3035 | error / warning | semantic | Invalid `ACCOUNT` (v3.3): `LOGIN` missing or not `"github"`, or a duplicate `ACCOUNT` — error; `ACCOUNT` with no `DATA` table — warning (§13.5). Carries fixes. |
 | KL3036 | error    | semantic | Invalid `SUBMIT` mode (v3.3): not `"direct"` or `"pr"` (§13.5). Carries a fix. |
-| KL3037 | error    | semantic | Invalid or reserved `FIELD` name (v3.3): names become JSON keys (lowercase letters, digits, underscores); `id`, `created`, `updated` are reserved (§13.5). Carries a fix. |
+| KL3037 | error    | semantic | Invalid or reserved `FIELD` name (v3.3): names become JSON keys (lowercase letters, digits, underscores); `id`, `created`, `updated`, `rev`, `deleted` and prototype keys are reserved (§13.5). Carries a fix. |
+| KL3038 | error    | semantic | `INCLUDE` problem (v3.5): the partial path is empty, the file cannot be resolved, includes nest deeper than 16 levels, or an include cycle exists (§10.3). |
+| KL3039 | error / warning | semantic | `LAYOUT`/`PAGES` problem (v3.5): unknown or unresolvable layout, duplicate `LAYOUT`, layout without exactly one `SLOT`, nested layout, or a `SLOT` outside layout merge — error; `PAGES` without a project page list and layout name mismatch — warning (§10.3). |
+| KL3040 | error    | semantic | Unknown design token (v3.5): a `TOKEN "name"` reference has no matching entry in the project tokens (`kelik.json` `tokens`) (§10.3). |
+| KL3041 | error / warning | semantic | Form delivery problem (v3.5): `ACTION` is not `"web3forms"` or an https endpoint — error; a `FORM` without `ACTION` does not deliver enquiries, a Web3Forms form has a missing/placeholder `KEY`, `KEY` is set without the web3forms preset, or an `ACTION` form has no `INPUT` fields — warning (§10.4). |
+| KL3042 | error    | semantic | Invalid integration (v3.5): `ANALYTICS` is not a GA4 measurement ID (`G-…`), or `BUSINESS` is missing `NAME`, has an unknown `TYPE`, or a malformed `PHONE`/`EMAIL`/`HOURS` value (§10.5). |
+| KL3043 | error    | semantic | Unknown class (v3.4): an element's `CLASS` names a class that no `STYLES` block defines. Carries a did-you-mean fix (§6.4). |
+| KL3044 | error    | semantic | Invalid class composition (v3.4): `EXTENDS` names an unknown class, or the `EXTENDS` chain cycles (§6.4). |
+| KL3045 | error    | semantic | Duplicate or malformed class (v3.4): two `CLASS` blocks in one `STYLES` share a name, or a class name is not a valid identifier (letters, digits, `-` and `_`, starting with a letter) (§6.4). |
+| KL3046 | warning  | semantic | Unused class (v3.4): a page `STYLES` class is never applied on the page (§6.4). |
+| KL3056 | error    | semantic | Invalid `SEALKEY` pin (v3.3 hardening): not a base64-encoded 32-byte X25519 public key; the runtime would refuse to seal against a mismatched published key (§13.5). |
+| KL3047 | error    | semantic | Interaction target problem (v3.7): an `ONCLICK` verb or `SHOWIF` names a missing element id / form field, `OPEN`/`CLOSE` names a non-`MODAL`, `TOGGLE` names a `MODAL`, or two elements share one `ID` (§7.7). Carries did-you-mean fixes. |
+| KL3048 | error    | semantic | Invalid interaction spec (v3.7): unknown `ONCLICK` verb or malformed id, `ONCLICK` combined with `ACTION` or placed off a `BUTTON`, empty `TABS`/`ACCORDION`, `ACTIVE`/`OPEN` out of range, malformed `COUNTDOWN` target or `OPENHOURS` `HOURS`, bad `REVEAL` value, `SHOWIF` outside a `FORM` (§7.7). |
+| KL3049 | warning  | semantic | Unreachable interaction (v3.7): a `MODAL` nothing opens, or an `ID` nothing references (anchor `URL "#id"` counts as a reference) (§7.7). |
+| KL3050 | warning  | semantic | Heading order (v3.7): heading levels skip a level or the first heading is not H1 (§7.8). Carries a rename fix. |
+| KL3051 | warning  | semantic | Contrast (v3.7): a text/background pair measures below WCAG 4.5:1 (3:1 large text); the message carries the ratio and a suggested passing colour (§7.8). |
+| KL3052 | warning  | semantic | Tap target (v3.7): an explicit `HEIGHT`/`PADDING`/`SIZE` makes a control smaller than 44px (§7.8). |
+| KL3053 | warning  | semantic | Landmarks (v3.7): no `MAIN`, or repeated `NAV`/`HEADER`/`FOOTER` landmarks without `ARIA` labels (§7.8). |
+| KL3054 | warning  | semantic | Accessible name (v3.7): a control has an empty or "click here"-style accessible name (§7.8). |
+| KL3055 | error    | semantic | Invalid `FONT` (v3.7): missing `SOURCE`, unknown font file type, malformed `google:` source, or `WEIGHT` outside 100–900/`variable` (§7.9). |
+| KL3057 | error    | semantic | Supabase connection problem (v3.7): missing/invalid project URL or `ANONKEY`, a `LOGIN` that does not match the table backend, or a form whose `SUBMIT` mode does not fit its backend (§13.7). Carries fixes. |
+| KL3058 | error    | semantic | Supabase privacy problem (v3.7): `PUBLIC TRUE` with `PRIVATE` fields (the KL3033 mirror), or `ENCRYPTED` fields on a public `queue` table with no `SEALKEY` to seal submissions to (§13.7). Carries fixes. |
+| KL3059 | error    | semantic | Action binding problem (v3.7): invalid/duplicate `ACTION` name, `TABLE`/`INSERT` naming a non-Supabase table, `DECREMENT` naming a non-numeric field, `CALL`/`ROWCALL` naming no `ACTION`, or a non-positive `QTY` (§13.7). Carries did-you-mean fixes. |
+| KL3060 | error    | semantic | Realtime/RPC on the GitHub backend (v3.7): `LIVE` or `ROWCALL` on a GitHub table — switch the table to `SUPABASE` or remove the prop (§13.7). |
+| KL3061 | error    | semantic | Payment problem (v3.7): provider not `"stripe"`, a `LINK` that is not a Stripe Payment Link URL, a malformed amount, a `PAYBUTTON` with no `PAYMENT`/`LINK`, or `AMOUNT` naming no field (§13.7). |
+| KL3062 | warning  | semantic | Asset problem (v3.7): a referenced local image has no entry in the asset manifest (run `kelik assets`); the original image is used meanwhile (§7.9). |
+| KL3063 | error    | semantic | Relation problem (v3.8): a `RELATION` field names no DATA table, omits its target, relates across backends/projects, uses an invalid `ONDELETE` mode or `SETNULL` while `REQUIRED`; or a `DATATABLE JOIN` names a target the table does not relate to, or a field the target does not declare (§13.8). |
+| KL3064 | error    | semantic | Permission/ownership problem (v3.8): `OWNER` on the GitHub backend, multiple `OWNER` fields, `OWNER REQUIRED` with queue submissions, `PERUSER` without `ENCRYPTED`/`OWNER`/a server backend or on a queue table, `PERMIT` naming an undeclared role or actor, `owner-row` permits without an `OWNER` field, invalid `ROLES` (§13.8). |
+| KL3065 | error    | semantic | Backend-logic problem (v3.8): a `FUNCTION` without a known `TABLE`, a duplicate function name, an invalid `AUTH`, an `ON … CALL` naming an unknown table or function, a `SCHEDULE` with an invalid cron expression or unknown `CALL` target (§13.8). |
+| KL3066 | error    | semantic | API/query problem (v3.8): an `API` line naming an unknown or GitHub-backend table, a duplicate `API` declaration, or a `DATATABLE PAGE`/`SEARCH`/`SORT` that is invalid (page size outside 1–500, unknown field, bad direction) (§13.8). |
+| KL3070 | error/warning | expand | Component problem (v3.8): `USE` names no declared `COMPONENT` (error, did-you-mean fix), a `COMPONENT` is declared twice or has an empty template (error), or a `COMPONENT` is never used (warning) (§13.9). |
+| KL3071 | error | expand | Component prop problem (v3.8): `USE` sets an undeclared prop or omits a `REQUIRED` one, a `PROP` name is invalid/duplicated, or a `{{placeholder}}` names no declared `PROP` (§13.9). |
+| KL3072 | error | expand | Component expansion problem (v3.8): a component (indirectly) `USE`s itself or nests deeper than 16 levels, a template has more than one `SLOT`, or `USE` provides slot children to a component without a `SLOT` (§13.9). |
+| KL3073 | error | semantic | MySQL/PostgreSQL configuration (v3.8): a `MYSQL`/`POSTGRES` table has no generated-API base URL, or the URL is not https (loopback http allowed for development). Database connection strings are never valid here (§13.9). |
+| KL3074 | error | semantic | MySQL/PostgreSQL privacy/submit (v3.8): a `PUBLIC` table declares `PRIVATE` fields, `SUBMIT "pr"` on a SQL backend, or `ENCRYPTED` queue submissions without a `SEALKEY` (§13.9). |
+| KL3075 | error | semantic | `DATASTATS` problem (v3.8): no statistic requested (`SUM`/`COUNT`/`RECENT`), `SUM` names an unknown or non-numeric field, or `COUNT`/`RECENT` is not `TRUE`/`FALSE` (§13.9). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
 
@@ -1851,11 +2073,130 @@ working directory) for its `plugins` and `budget` defaults.
 | `budget`  | string/number | no  | Default page-weight budget, e.g. `"20KB"` (§6.7). A page `BUDGET` overrides it. |
 | `plugins` | string[] | no       | Plugin module paths, relative to the project root (§13). |
 | `data`    | object   | no       | Kelik Data connection (§13.5), written by `kelik db create`: `{ "repo": "owner/repo", "tables": { "<table>": { "visibility": "private", "submit": "pr" } } }`. Never contains secrets. Recorded visibility overrides the source `REPO` prop for KL3033. |
+| `supabase` | object  | no       | Supabase connection (§13.7), written by `kelik db create --backend supabase`: `{ "url": "https://your-ref.supabase.co", "anonKey": "eyJ…" }`. The anon key is public by design (row-level security is the boundary); a service-role key here is rejected (KL3030/KL4002). Source `SUPABASE`/`ANONKEY` props win over this entry. |
+| `layouts` | object   | no       | Layout name → layout file path (§10.3), e.g. `{ "main": "layouts/main.kelik" }`. Unlisted names resolve to `layouts/<name>.kelik`. |
+| `tokens`  | object   | no       | Design tokens (§10.3): name → string value, referenced from any property as `TOKEN "name"`. |
+| `styles`  | string   | no       | Project STYLES file (class library, §6.9), merged under page classes. |
+| `pages`   | array    | no       | Multi-page build list (§10.3): `{ "file", "path", "label", "nav"? }`. `kelik build` compiles every entry; `PAGES` nav is generated from it. |
+| `forms`   | object   | no       | Form delivery defaults (§10.4): `{ "web3formsKey": "…" }`. The Web3Forms access key is public by design (it routes mail; it is not a secret). |
 
 Invalid JSON is KL4001; an invalid field value is KL4002. Links
 between pages use ordinary relative URLs (`URL "about.html"`),
 validated by the URL policy (§6.3); the compiler does not rewrite
 URLs between targets.
+
+### 10.3 Multi-page projects: INCLUDE, LAYOUT, PAGES, tokens (3.5)
+
+A multi-page project shares structure instead of repeating it.
+Expansion runs at compile time, before semantic analysis, and is
+deterministic: the same project always expands to the same page.
+
+**`INCLUDE "partials/header.kelik"`** (body command) splices the
+partial's body nodes in place. Paths resolve relative to the
+including file. Includes nest; a cycle, a missing file, or nesting
+deeper than 16 is **KL3038**. Diagnostics inside a partial keep
+their own file and line: spans carry the partial's path, so error
+output names the file the author must edit. `INCLUDE` in a file
+compiled without expansion context is KL3038.
+
+**Layouts.** A layout file declares `LAYOUT "name"` with `HEAD`,
+`STYLE` and `BODY` sections; its `BODY` contains exactly one
+`SLOT "content"`. A page declares `LAYOUT "main"` (page level) and
+supplies `BODY` content, which replaces the slot. Merging is
+page-wins: a page `HEAD` property overrides the layout's, a page
+style rule property overrides the layout's per property, and
+anything the page omits falls back to the layout. A layout with
+zero or multiple slots, a missing layout file, or a name mismatch
+is **KL3039**; a layout page without `BODY` is KL3012. Layouts do
+not nest. `SLOT` outside a layout is KL3039.
+
+**`PAGES`** (body command, normally inside a layout `NAV`) expands
+to one `LINK` per `kelik.json` `pages` entry with `"nav"` not
+false, in list order, marking the link whose `path` matches the
+page being built `ACTIVE`. Layout-authored links inside a `NAV`
+are marked the same way; links elsewhere (footer quick links)
+never gain `ACTIVE`. `PAGES` with no project page list is a
+KL3039 warning and expands to nothing. `kelik build` compiles
+every `pages` entry to its `path` (output name from the path);
+`--target` and `--out` override the project target/output
+directory for a second build (e.g. an HTML-target copy).
+
+**Design tokens.** Any property value may be written
+`TOKEN "brand"`; expansion substitutes the `kelik.json` `tokens`
+value before analysis, so codegen only ever sees literals. An
+unknown token — or any token use without a project — is
+**KL3040**. The printer round-trips the `TOKEN` form, so sources
+stay token-based. `TOKEN` here is a design token, unrelated to
+credentials (KL3030 still rejects credential-shaped strings).
+
+### 10.4 Form delivery (3.5)
+
+`FORM` leading properties configure real delivery:
+
+```kelik
+FORM "Enquiry"
+    ACTION "web3forms"
+    KEY "…"            // or kelik.json forms.web3formsKey
+    SUBJECT "New enquiry"
+    SUCCESS "…"        // optional; shown only on confirmed 2xx
+    ERROR "…"          // optional
+    INPUT …
+    BUTTON
+        TEXT "Send"
+        ACTION "SUBMIT_FORM"
+    END
+END
+```
+
+`ACTION "web3forms"` posts JSON to `https://api.web3forms.com/submit`
+with the access key; any other `ACTION` must be an `https://`
+endpoint (`http://localhost` is allowed for tests). Submission is
+a `fetch` POST with a loading state; **success is shown only after
+a confirmed 2xx response** (for Web3Forms, its JSON `success` flag
+must not be false). Every form carries a `botcheck` honeypot
+checkbox: a filled honeypot is silently dropped (bots see the
+success text; nothing is sent). A form with no `ACTION`, or a
+Web3Forms form whose key is missing or still a placeholder
+(`REPLACE…`, `your_…`, `placeholder`, `changeme`), is
+**unconfigured**: it warns **KL3041** at compile time and at
+runtime tells the visitor honestly that the form is not connected
+— it never fakes a successful send. A non-https endpoint is a
+KL3041 error. Both targets behave identically; the canvas mirror
+form carries the same endpoint attributes, honeypot and status
+line, so Reader-view submissions deliver too. The proof record
+claims each form's endpoint hosts, configured count and honeypot
+field; `kelik verify` checks them (`form-endpoint` claim).
+
+### 10.5 Integrations: ANALYTICS and BUSINESS (3.5)
+
+`ANALYTICS "G-XXXX"` in `HEAD` injects the standard GA4 `gtag`
+snippet (measurement id validated as `G-[A-Z0-9]{4,}`; anything
+else is **KL3042**). It is the plain Google snippet — sites that
+need consent gating should treat analytics as a deployment
+decision; Kelik emits no other trackers.
+
+A page-level `BUSINESS` block emits schema.org JSON-LD:
+
+```kelik
+BUSINESS
+    TYPE "DrivingSchool"   // default LocalBusiness; allowlisted
+    NAME "WH Driving School"   // required
+    PHONE "07729 820644"
+    EMAIL "…"
+    URL "https://…"
+    AREA "Luton, Dunstable"    // comma list → areaServed
+    HOURS "Mo-Sa 08:00-20:00"  // schema.org openingHours format
+    PRICE "££"
+END BUSINESS
+```
+
+`TYPE` must be an allowlisted schema.org local-business type;
+`NAME` is required; `PHONE`/`EMAIL`/`HOURS`/`URL` are format
+checked (**KL3042**). The JSON-LD is emitted with sorted keys and
+`<` escaped, identically on both targets. Proof claims record the
+analytics id and business type/name; `kelik verify` checks them
+(`integrations` claim). Kelik never invents business facts: what
+is not declared is not emitted.
 
 ---
 
@@ -1911,9 +2252,55 @@ text into a program. These rules are normative for code generation.
 
 ## 12. Versioning
 
-- The language is versioned `MAJOR.MINOR` (this document: **3.3**). The
-  compiler is versioned with semantic versioning; compiler 3.3.0
-  implements language 3.3.
+- The language is versioned `MAJOR.MINOR` (this document: **3.8**). The
+  compiler is versioned with semantic versioning; compiler 3.8.0
+  implements language 3.8.
+- **Language 3.8 is an additive minor release (Website Builder +
+  full-stack data).** It adds `COMPONENT`/`USE` reusable
+  parameterised templates with one `SLOT` (KL3070–KL3072),
+  `DATASTATS` aggregate panels (KL3075), MySQL/PostgreSQL Kelik
+  Data backends behind a generated serverless API (`DATA …
+  MYSQL|POSTGRES`, `ACCOUNT LOGIN "api"`, KL3073–KL3074,
+  `kelik db create --backend mysql|postgres`, `kelik db user
+  add`), the `kelik admin` dashboard generator, Kelik Studio
+  (visual editor over the same `.kelik` source), and full-stack
+  data depth: `RELATION`/`OWNER`/`PERUSER` fields, `ROLES`/
+  `PERMIT`, view queries (`JOIN`/`PAGE`/`SEARCH`/`SORT`),
+  `FUNCTION`/`ON … CALL`/`SCHEDULE`/`API` (KL3063–KL3066). No
+  3.7 program becomes an error.
+- **Language 3.7 is an additive minor release (safe interactions +
+  Supabase backend).** It adds the `TABS`/`TAB`, `ACCORDION`,
+  `MODAL`, `COUNTDOWN` and `OPENHOURS` constructs — interactive
+  components with no arbitrary scripting — plus accessibility and
+  asset-pipeline hardening, and the Supabase backend for Kelik
+  Data (§13.7): `DATA … SUPABASE`, `ACCOUNT LOGIN "supabase"`,
+  `SUBMIT "queue"`, `LIVE` tables, `ACTION`/`CALL` transactions,
+  Stripe `PAYMENT`/`PAYBUTTON`, diagnostics KL3057–KL3061, the
+  `kelik db create --backend supabase` migration generator, and
+  the `data-payments` proof claim. No 3.6 program becomes an
+  error.
+- **Language 3.6 is an additive minor release (AI Website Generation
+  Engine).** It adds the engine layer (§13.6): the `brief.json`
+  format with `KB####` diagnostics, deterministic generation from
+  industry packs, the repair loop over compiler machine fixes,
+  deterministic visual QA, deploy helpers, and the MCP-style agent
+  tool manifest. No commands, properties or `KL####` codes are
+  added; generated projects declare `// kelik: 3.6`. Renderer
+  tap-target CSS is strengthened (nav/brand padding, 48px form
+  fields) so generated sites pass the QA thresholds.
+- **Language 3.5 is an additive minor release (multi-page +
+  integrations).** It adds `INCLUDE` partials (KL3038), `LAYOUT`/
+  `SLOT`/`PAGES` (KL3039), design tokens `TOKEN "name"` (KL3040),
+  working form delivery (`ACTION "web3forms"` or an https endpoint,
+  honeypot, confirmed-2xx success; KL3041), `ANALYTICS` and the
+  `BUSINESS` schema.org block (KL3042), and the `layouts`, `tokens`,
+  `styles`, `pages` and `forms` fields of `kelik.json`.
+- **Language 3.4 is an additive minor release (styling system).**
+  It adds `STYLES`/`CLASS` with `EXTENDS` composition and
+  HOVER/ACTIVE/FOCUS/MOBILE/TABLET variants (KL3043–KL3046), the
+  `CLASS` property on elements, and precise style controls
+  (per-side borders, letter-spacing, shadows, image aspect/position,
+  form grids).
 - **Language 3.3 is an additive minor release (Kelik Data).** It adds
   GitHub-as-Database (§13.5): the `ACCOUNT`, `DATA`, `FIELD`,
   `DATATABLE` and `DATAFORM` constructs, diagnostics KL3030–KL3037,
@@ -2422,8 +2809,14 @@ END BODY
 - `FIELD "<name>" <TYPE> [PRIVATE] [REQUIRED]` declares a column.
   `TYPE` is one of the input types (`TEXT EMAIL PASSWORD NUMBER
   TEL DATE`). Field names become JSON keys: lowercase letters,
-  digits and underscores; `id`, `created`, `updated` are reserved
-  (KL3037). A table needs at least one field (KL3031).
+  digits and underscores; `id`, `created`, `updated`, `rev`,
+  `deleted` and prototype keys (`__proto__`, `constructor`,
+  `prototype`) are reserved (KL3037). A table needs at least one
+  field (KL3031).
+- `SEALKEY "<base64>"` (optional DATA prop) pins the owner's seal
+  public key into the compiled page. The runtime refuses to seal
+  when `schema.json` publishes a different key, so a swapped key
+  cannot redirect submissions (KL3056 for a malformed pin).
 - `DATATABLE "<table>"` renders the records. Props: `TITLE`,
   `EDITABLE TRUE` (add/edit/delete controls for signed-in users).
 - `DATAFORM "<table>"` renders an add-record form from the fields.
@@ -2438,48 +2831,159 @@ END BODY
 
 The repository holds `schema.json`
 (`{ "kelikData": 1, "tables": { "<table>": { fields, submit,
-visibility } } }`) and one `data/<table>.json` per table
-(`{ "kelikData": 1, "table": "<table>", "records": [...] }`). A
-record is `{ id, created, updated, fields }`; timestamps are ISO
-strings. A `PRIVATE` field value is stored as
-`{ "k": "aes-gcm", "iv": "<base64>", "ct": "<base64>" }` once
-sealed (see below); other values are plain JSON strings.
+visibility } }, "sealKey": "<base64>", "verifier": {…} }`) and one
+`data/<table>.json` per table (`{ "kelikData": 1, "table":
+"<table>", "records": [...] }`). A record is `{ id, created,
+updated, rev, fields }` (timestamps are ISO strings; `rev` is a
+monotonic per-record revision incremented on every edit). A
+deleted record remains as a **tombstone** (`deleted: true`,
+`fields: {}`) so a concurrent older edit cannot resurrect it;
+`kelik db compact` removes old tombstones. A `PRIVATE` field
+value is always stored as ciphertext, in one of two forms:
+`{ "k": "aes-gcm", "v": 2, "iv": "<base64>", "ct": "<base64>" }`
+(password-encrypted, direct writes) or `{ "k": "sealed", "v": 2,
+"epk": "<base64>", "iv": "<base64>", "ct": "<base64>" }` (sealed
+to the owner's seal key, PR submissions — see below); other
+values are plain JSON strings. Values without `v` are format v1
+(pre-hardening): still decryptable, upgraded to v2 on the next
+owner sign-in or `kelik db unseal`. Unknown versions and
+malformed ciphertexts fail closed — they are never treated as
+plaintext. `verifier` is an AES-GCM encryption of a known
+constant under the password key, letting sign-in prove the
+password before any write. Repository JSON is treated as
+untrusted input: records are sanitized on load (inert ids,
+schema fields only, scalar-or-ciphertext values, size caps) and
+malformed files fail closed instead of reading as empty. `sealKey` is the owner's X25519 public key
+(base64 raw 32 bytes), published by `kelik db create`; the
+matching private key is stored only in the owner's local
+`.kelik-secrets.json` (gitignored) and never appears in the
+repository or in compiled output. The seal key is not part of
+the hashed table schema, so rotating it does not change the
+proof's schema claim.
 
 #### Encryption (compiler-enforced)
 
-`PRIVATE` fields are encrypted in the browser with AES-GCM-256.
-The key is derived from the password the user types on the sign-in
-bar: PBKDF2, salt `"kelik-data:<owner/repo>"`, 210 000 iterations,
-SHA-256. There is no opt-out: a `PRIVATE` field is always
-encrypted before any direct write. The compiler **fails the
-build** when a table with `PRIVATE` fields targets a public
-repository (KL3033); the visibility recorded in `kelik.json` by
-`kelik db create`/`status` overrides the source `REPO` prop
-because it reflects the repository as it actually exists. The
-runtime re-checks the repository's real visibility after sign-in
-and refuses to use private data with a public repository.
+`PRIVATE` fields are encrypted in the browser with AES-GCM-256
+(format **v2**). A master key is derived from the password typed
+on the sign-in bar: PBKDF2-HMAC-SHA256, salt
+`"kelik-data:<owner/repo>"`, **600 000 iterations** (OWASP
+Password Storage guidance). HKDF-SHA256 then separates two keys:
+the field key (`kelik-field-v2`) encrypts `PRIVATE` values, the
+token key (`kelik-token-v2`) encrypts the stored GitHub token —
+compromise of one does not yield the other. Each v2 ciphertext
+carries a random 96-bit IV (never reused), is bound to its
+context by additional authenticated data
+(`kelik-v2\n<repo>\n<table>\n<record-id>\n<field>` — a ciphertext
+copied to another field, record, table or repository fails
+authentication), and the plaintext is padded to a 32-byte
+multiple so ciphertext length leaks only a coarse size bucket.
+Format v1 (210 000 iterations, single key, no AAD) remains
+readable; v1 values are upgraded to v2 when the owner next
+signs in or runs `kelik db unseal`, and `kelik db
+rotate-password` re-encrypts everything under a new password.
+There is no opt-out: a `PRIVATE` field is always encrypted
+before any direct write. The compiler **fails the build** when
+a table with `PRIVATE` fields targets a public repository
+(KL3033); the visibility recorded in `kelik.json` by `kelik db
+create`/`status` overrides the source `REPO` prop because it
+reflects the repository as it actually exists. The runtime
+re-checks the repository's real visibility at sign-in **and
+immediately before every write**, and refuses to use private
+data with a public repository.
 
-The GitHub token is entered on the sign-in bar and stored only in
-the browser's `localStorage`, encrypted with the same derived
-key; it is sent only to the GitHub API. No token or password is
-ever embedded in compiled output.
+Sign-in is transactional: the token is verified against the
+repository, visibility is confirmed, and the password is proven
+(against the stored `verifier`, or by decrypting an existing
+ciphertext) **before** anything is persisted or any write is
+enabled — a wrong password can never encrypt new data under
+the wrong key. New passwords must satisfy a minimum policy
+(≥10 characters, not a repeated character, not a common
+password); existing weak passwords still unlock, with a
+warning. Repeated failures back off exponentially. A
+read-only token (no push permission) yields a read-only
+session with editing disabled. The session auto-locks after
+15 minutes idle; signing out clears keys and decrypted caches,
+and "Forget saved sign-in" deletes the stored token blob.
+
+The GitHub token is entered on the sign-in bar and stored only
+in the browser's `localStorage`, encrypted with the token key
+above (v2 blob, AAD-bound to the repository); it is sent only
+to the GitHub API, never in a URL, and never embedded in
+compiled output. Use a fine-grained token scoped to the single
+database repository (Contents + Pull requests). The runtime's
+API-base override (`window.KELIK_DATA_API`) is honoured only
+for `https://api.github.com` or loopback test hosts, so it
+cannot redirect a token to another server.
+
+#### Sealed submissions
+
+A PR-mode submitter cannot know the owner's password, so
+`PRIVATE` values in a PR submission are **sealed** to the
+owner's seal public key instead of being password-encrypted:
+per value, the runtime generates an ephemeral X25519 keypair,
+runs ECDH with the `sealKey` from `schema.json` (fetched at
+submission time; when the page pins `SEALKEY`, the published
+key must match the pin), derives an AES-GCM-256 key with
+HKDF-SHA256 (salt `"kelik-seal:<owner/repo>"`, info
+`"kelik-sealed-field-v2"`) and encrypts with the same
+context-bound AAD and padding as v2 field encryption,
+producing `{ "k": "sealed", "v": 2, "epk", "iv", "ct" }`.
+The submission branch therefore carries only ciphertext — there
+is no plaintext window. When the owner signs in and provides
+the seal private key in the sign-in bar's optional "Seal key
+(owner, optional)" field (kept in memory only, checked against
+the published `sealKey`, cleared on sign-out), sealed values
+are unsealed, re-encrypted under the password key and
+committed; `kelik db unseal` does the same from the command
+line. A wrong seal key or tampered ciphertext fails closed:
+the sealed value is left untouched and nothing is written for
+that table. Legacy plaintext `PRIVATE` values (pre-sealing
+data) are encrypted on the same pass.
+
+Sealing needs WebCrypto X25519, which the runtime
+feature-detects (`subtle.generateKey({name:"X25519"})` in a
+try/catch). Where it is unavailable, anonymous PR submission of
+`PRIVATE` fields is **refused** with an honest warning and
+nothing is sent: the visitor must sign in and use direct mode,
+or use a newer browser. The same refusal applies when the
+database publishes no `sealKey`. There is no plaintext
+fallback.
 
 #### Writes, conflicts, moderation
 
 Direct writes use the Contents API's SHA optimistic concurrency:
 read, merge, write; on a 409 the file is refetched, records merge
-by `id` (newer `updated` wins) and the write retries, at most
-three times. `SUBMIT "pr"` creates a branch
+by `id` and the write retries, at most three times. Merge order
+is by per-record `rev` (monotonic, clock-independent), then
+`updated`, then a deterministic content hash — every client
+reaches the same winner, and a same-`rev` conflict (two editors
+changed one record concurrently) is reported in the status line
+rather than silently resolved. Deletes write tombstones (see
+Storage format), so a stale concurrent edit cannot resurrect a
+deleted record. Writes made while offline are queued in
+`localStorage` (already-encrypted records and tombstones, capped
+at 100) and replayed on reconnect; the status line says so
+honestly. `SUBMIT "pr"` creates a branch
 (`kelik-submit/<table>-<record-id>`), commits the record there and
-opens a Pull Request; the owner merges to accept. Because a public
-visitor cannot know the owner's password, `PRIVATE` values in a
-PR submission arrive unsealed on the (private) branch; the next
-owner sign-in seals them automatically (re-encrypt + commit).
-Signed-out visitors on a public repository get a prefilled GitHub
-issue link instead; on a private repository they are asked to
-sign in. Reads fall back to a `localStorage` cache with an honest
-"Offline — showing last synced records." banner. All record text
-is rendered with `textContent`, never `innerHTML`.
+opens a Pull Request; the owner merges to accept. If the branch
+or PR already exists (a retried submission), the existing PR is
+returned instead of an error. Before every write the runtime
+re-checks the repository's visibility and refuses when a
+`PRIVATE` table's repository has become public. GitHub
+rate-limit responses surface as an honest "rate limited" status
+with the retry delay, never as a sign-in failure. `PRIVATE`
+values in a PR submission arrive **sealed** to the owner's seal
+key (see Sealed submissions above) — the branch carries only
+ciphertext — and become readable when the owner unseals them on
+sign-in or with `kelik db unseal`. The Node-side PR helper
+refuses to open a Pull Request carrying plaintext `PRIVATE`
+values at all. Signed-out visitors on a public repository get a
+prefilled GitHub issue link instead (sealed values stay
+ciphertext in the issue payload too); on a private repository
+they are asked to sign in. Reads fall back to a `localStorage`
+cache with an honest "Offline — showing last synced records."
+banner. All record text is rendered with `textContent`, never
+`innerHTML`.
 
 #### Targets, mirror and proof
 
@@ -2510,14 +3014,49 @@ The runtime exposes `window.KelikData` (`ready`, `unlock`, `lock`,
   (`kelik-db-<name>`, or the repository the source declares),
   writes `schema.json` and empty table files, applies branch
   protection best-effort (Pull Request required, owner may merge),
-  and records the connection in `kelik.json` (no secrets).
+  and records the connection in `kelik.json` (no secrets). It
+  also generates the owner seal keypair: the public key is
+  published as `sealKey` in `schema.json`, the private key is
+  stored only in `.kelik-secrets.json` in the project directory
+  (gitignored, owner-only permissions). Re-running `create`
+  reuses the existing keypair.
 - `kelik db migrate` — diffs the source schema against the
   repository's `schema.json`, commits the new schema and creates
   missing table files. Removed fields stay in the schema marked
-  `removed: true`; stored values are never deleted.
-- `kelik db status` — repository visibility, per-table record
-  counts, unsealed-PRIVATE counts and schema drift; refreshes the
-  recorded visibility in `kelik.json`.
+  `removed: true`; stored values are never deleted. The
+  published `sealKey` is preserved; a schema gaining `PRIVATE`
+  fields without one gets a fresh keypair.
+- `kelik db status` — repository visibility, seal-key presence
+  (published + locally stored), per-table record counts,
+  sealed-pending and plaintext-PRIVATE counts and schema drift;
+  refreshes the recorded visibility in `kelik.json`.
+- `kelik db sealkey` — reports the published seal key and local
+  private-key state. `--export` prints the private key (base64)
+  for owner backup; `--import <base64>` stores a backed-up key
+  after verifying it matches the published `sealKey` (mismatch
+  refuses unless `--force`); `--regen` rotates to a fresh
+  keypair and republishes, refusing while sealed submissions
+  are pending unless `--force` (rotation orphans values sealed
+  to the old key).
+- `kelik db unseal` — unseals sealed submissions with the local
+  seal private key and re-encrypts them under the password key
+  (v2), committing per table. It verifies the seal key against
+  the published `sealKey` and the password against the stored
+  `verifier` (or an existing encrypted value), fails closed (no
+  write) on any mismatch or tampered value, upgrades v1
+  ciphertexts to v2, and publishes the `verifier`. The password
+  comes from `KELIK_DATA_PASSWORD` or a masked prompt;
+  `KELIK_SEAL_KEY` overrides the stored private key.
+- `kelik db compact [--days N] [--force]` — removes deletion
+  tombstones older than N days (default 30). Removing a
+  tombstone too early lets a long-offline device resurrect the
+  record, so `--days 0` requires `--force`.
+- `kelik db rotate-password` — verifies the current password,
+  then re-encrypts every `PRIVATE` value under a new password
+  (policy-checked) and republishes the `verifier`; per-table
+  commits, fails closed on any undecryptable value. The new
+  password comes from `KELIK_DATA_NEW_PASSWORD` or a masked
+  prompt. Saved browser sign-ins must re-enter the new password.
 
 The token comes from `KELIK_GITHUB_TOKEN` or a masked terminal
 prompt; `KELIK_GITHUB_API` overrides the API base (tests).
@@ -2528,14 +3067,29 @@ prompt; `KELIK_GITHUB_API` overrides the API base (tests).
   Contents API. This suits small sites (orders, enquiries,
   bookings — tens of writes a day), not high-volume apps. GitHub
   API rate limits apply (5 000 requests/hour authenticated).
-- **Conflicts.** Concurrent writes merge by record id; two people
-  editing the *same* record at the same moment resolve to the
-  newer `updated`, silently. There are no transactions.
+- **Conflicts.** Concurrent writes merge by record id and `rev`;
+  two people editing the *same* record concurrently resolve
+  deterministically (higher `rev`, then `updated`, then content
+  hash) and the conflict is reported, but one edit still wins —
+  there are no transactions. Deletes are tombstones; a device
+  offline longer than the `kelik db compact` cutoff (default 30
+  days) can resurrect a deleted record.
+- **Metadata.** Anyone who can read the repository sees record
+  counts, non-private fields in plaintext, ciphertext sizes
+  (padded to 32-byte buckets), and commit timing/authors.
+  `PRIVATE` fields cannot be searched or sorted server-side —
+  decryption happens in the browser after load.
 - **Shared-key encryption.** Anyone holding both the password and
   a repository token can read `PRIVATE` fields. This protects
   data at rest on GitHub and from anyone who finds the repo; it
   is not per-user access control. Losing the password loses the
-  `PRIVATE` values — GitHub holds only ciphertext.
+  `PRIVATE` values — GitHub holds only ciphertext. Losing the
+  seal private key likewise loses every still-sealed submission:
+  back it up (`kelik db sealkey --export`). The full threat
+  model — what GitHub sees, token and browser-storage handling,
+  branch/PR exposure, the X25519 fallback, XSS caveats, and why
+  payment or regulated data must never be stored — is in
+  `SECURITY.md`.
 - **Public repositories** expose record counts, timestamps and
   every non-private field to the world; that is why `PRIVATE`
   fields are refused there. On a private repository, PR-mode
@@ -2549,3 +3103,614 @@ prompt; `KELIK_GITHUB_API` overrides the API base (tests).
   commit, so `git log`/`git revert` on GitHub recovers any state.
   Deleting the repository deletes the database.
 
+
+### 13.6 AI Website Generation Engine (v3.6)
+
+The engine turns a structured business **brief** into a complete,
+verified website. It is an orchestration layer around the compiler:
+the compiler stays deterministic and LLM-free; an AI agent (or Kelik
+Studio, or a person) writes the brief and drives the loop
+
+```
+brief ──validate──▶ generate ──▶ repair ──▶ qa ──▶ deploy ──▶ verify
+```
+
+**Brief format.** `brief.json` is a JSON object: `name` and `type`
+(required; type selects an industry pack), plus optional `tagline`,
+`description`, `location {city, areas, address}`, `contact {phone,
+whatsapp, email}`, `services [{name, description, price, duration}]`,
+`hours` (schema.org shorthand) and `hoursText`, `photos [{src, alt,
+caption}]`, `reviews [{author, text, rating, source}]`, `brand
+{primary, accent, background, ink, logo}` (hex colours), `pages`
+(page kinds: home, services, prices, about, contact), `tone`,
+`form {action, web3formsKey, subject}`, `analytics` (GA4 ID),
+`domain` (site origin), `socials`, `established`, `priceRange`.
+`kelik brief validate` (API `validateBrief`) returns structured
+`KB####` diagnostics addressed by JSON path (KB1001 shape, KB1002
+unknown field, KB1003 required/type, KB1004 unknown type, KB1005
+location, KB1006 contact, KB1007 no contact method (warning),
+KB1008 services, KB1009 missing price/services (warning), KB1010
+photos, KB1011 reviews, KB1012 brand, KB1013 pages, KB1014 tone,
+KB1015 form, KB1016 analytics, KB1017 domain, KB1018 socials).
+Errors block generation; warnings never do.
+
+**Generation.** `kelik generate --brief <f> --out <dir>` (API
+`generateSite(brief)` → `{ ok, files, todos, diagnostics }`) is
+pure and deterministic: the same brief produces a byte-identical
+project. Industry packs (`driving-school`, `trades`, `restaurant`,
+`salon`, `generic-business`) supply page blueprints (home, services,
+prices, about, contact with pack labels/slugs), section libraries
+and copy scaffolds whose slots are filled only from brief facts.
+The generated project contains `kelik.json` (layouts, tokens,
+styles, pages, forms), `layouts/main.kelik` (header with `PAGES`
+nav, `SLOT`, footer, mobile `CALLBAR`), `styles.kelik` (project
+classes), `partials/cta.kelik`, one `.kelik` per page (per-page
+SEO title/description, `BUSINESS` LocalBusiness schema, working
+form on the contact page), `sitemap.xml`, `robots.txt`, the
+normalised `brief.json`, and `TODO.md`. Brand colours are resolved
+through design tokens; a brand colour failing WCAG AA contrast
+with both white and ink text is darkened deterministically and
+reported. Local photos become deterministic SVG placeholders
+flagged in `TODO.md` until replaced with real files.
+
+**Honesty rule.** Prices and facts come only from the brief. A
+service without a price renders "Ask for a quote" and a `needed`
+TODO; missing photos/reviews/hours/domain/form key likewise become
+TODOs with honest placeholder copy. The engine never invents a
+price, a review, a rating or a founding year.
+
+**Repair.** `kelik repair [dir]` (API `repairProject`) compiles
+every page, groups diagnostics carrying machine `fix` edits by
+target file (span `file` maps INCLUDE/LAYOUT/STYLES diagnostics to
+their files), applies them in reverse document order, and
+recompiles — bounded by `--max-iterations` (default 8). The report
+logs each iteration (errors before/after, applied fixes) and lists
+remaining diagnostics; diagnostics without fixes are reported,
+never guessed. `--dry-run` computes without writing.
+
+**QA.** `kelik qa [dir]` (API `qaProject`) runs deterministic
+checks with fixed thresholds: compile-clean, proof verification,
+title (10–70 chars), meta description, exactly one H1, image alt
+text, local image existence, internal-link resolution, non-empty
+sections, proof contrast pairs ≥ 4.5:1, form deliverability
+(proof `forms.configured`), and LocalBusiness schema presence.
+Browser checks (headless Chromium via playwright-core, skipped
+with a stated reason when unavailable) screenshot every page at
+1300×900 and 390×844 and measure horizontal overflow (tolerance
+1px), tap targets (controls and pill links ≥ 44px; inline text
+links, honeypots and hidden toggles exempt), broken images,
+console errors and rendered empty sections. Output:
+`qa/qa-report.json`, `qa/qa-report.html`, `qa/screenshots/*.png`.
+Exit 0 iff no check fails (warnings allowed).
+
+**Deploy.** `kelik deploy --target vercel|github-pages [dir]`
+builds the project (refusing on compile errors), writes `dist/`
+plus static assets, and either runs the Vercel CLI when installed
+(`vercel deploy dist --prod --yes`; the CLI reads its own login or
+`VERCEL_TOKEN` — Kelik never handles tokens) or writes
+`.github/workflows/kelik-pages.yml`. `--dry-run` prints the exact
+steps without writing or executing.
+
+**Agent contract.** `kelik tools` prints an MCP-style tool
+manifest (`kelik_generate`, `kelik_repair`, `kelik_qa`,
+`kelik_verify`, `kelik_brief_validate`, `kelik_deploy`) with JSON
+input schemas including the brief schema; the same manifest is
+checked in as `docs/engine-tools.json` and returned by
+`buildToolManifest()`. The JS API (`generateSite`,
+`repairProject`, `qaProject`, `validateBrief`, `deployProject`)
+is the Kelik Studio groundwork: brief form → generate → preview →
+Click-to-Edit → deploy (see docs/ENGINE.md).
+
+#### Honest limits
+
+- Generation quality is bounded by the brief: thin briefs produce
+  correct but plain sites with long TODO lists. The engine does
+  not write marketing copy beyond pack scaffolds.
+- QA screenshots are evidence, not judgement: QA catches overflow,
+  contrast, tap-target, link, image and console defects; it does
+  not grade design taste.
+- Deploy depends on external CLIs/accounts (Vercel, GitHub). The
+  engine prepares and verifies everything up to the account step.
+- Canvas-target QA uses the same static checks; browser probes run
+  against the HTML target the engine generates by default.
+
+### 13.7 Kelik Data — Supabase backend + payments (v3.7)
+
+Kelik Data (§13.5) gains a second backend. The language is the
+same; the author switches one word:
+
+```
+ACCOUNT
+    LOGIN "supabase"
+END ACCOUNT
+
+DATA "orders" SUPABASE "https://your-ref.supabase.co"
+    ANONKEY "eyJ..."              // the anon (public) key
+    SEALKEY "<owner public key>"  // for ENCRYPTED public submissions
+    SUBMIT "queue"
+    FIELD "name" TEXT PRIVATE ENCRYPTED REQUIRED
+    FIELD "item" TEXT REQUIRED
+    FIELD "total" MONEY REQUIRED
+END DATA
+```
+
+`kelik db create --backend supabase` generates
+`supabase/migrations/<timestamp>_kelik_data.sql` (tables, indexes,
+row-level-security policies, realtime publication entries and
+`ACTION` RPCs), a Stripe webhook Edge Function snippet and a
+setup guide, and records `{url, anonKey}` in `kelik.json`. The
+Supabase project itself is created by the owner; Kelik never
+holds a service-role key. `kelik db migrate --backend supabase`
+regenerates the migration; `kelik db status --backend supabase`
+reports per-table counts visible to the anon key.
+
+#### When to use which backend
+
+- **GitHub (§13.5):** free forever, zero extra accounts, tens of
+  writes a day, every write a commit. No realtime, no roles, no
+  transactions; PR moderation for public submissions.
+- **Supabase:** realtime displays, roles (owner/staff/kitchen),
+  atomic transactions, payments, hundreds of writes a day. Free
+  tier covers a small business (500 MB database, realtime, auth);
+  free projects pause after 7 days without activity — a trading
+  business will not pause, and `kelik db status` wakes one.
+  Growth path is Supabase Pro ($25/mo) on the owner's account.
+  Stripe charges per successful payment only; page hosting stays
+  free on any static host.
+
+#### Schema, RLS and roles
+
+FIELD types map to Postgres: `TEXT`/`TEL`/`EMAIL`/`PASSWORD`/
+`CHOICE` → `text` (CHOICE adds a `check` constraint from its
+option list: `FIELD "size" CHOICE "S,M,L"`), `NUMBER` → `numeric`,
+`MONEY` → `numeric(12,2)`, `DATE` → `date`, `BOOL` → `boolean`.
+`REQUIRED` → `not null`. Every table gets `id`, `created_at`,
+`updated_at` (trigger-maintained) and row-level security:
+
+- `PUBLIC TRUE` tables: anonymous `select` (a menu, a catalogue).
+  `PUBLIC TRUE` with any `PRIVATE` field is a build failure
+  (KL3058) — the Supabase mirror of KL3033.
+- All tables: signed-in roles `owner`/`staff`/`kitchen` (a
+  `profiles` table + `kelik_role()`) may select/insert/update;
+  only `owner` may delete. `PRIVATE` on Supabase therefore means
+  "row-level security restricts reads to signed-in roles" —
+  server-enforced, unlike the GitHub backend's client-side model.
+- `SUBMIT "queue"` adds a `status` column
+  (`pending`/`approved`/`rejected`/`paid`) and an anonymous
+  insert policy `with check (status = 'pending')` — the Supabase
+  equivalent of PR mode. `SUBMIT "pr"` on Supabase is KL3036.
+- `DATATABLE … LIVE TRUE` adds the table to the
+  `supabase_realtime` publication; the runtime subscribes over
+  the Phoenix websocket protocol and falls back to polling
+  (5 s default) when the socket is unavailable. `LIVE`/`ROWCALL`
+  on a GitHub table is KL3060. `FILTER "status=pending"` scopes a
+  view; `ROWCALL "sell-item"` renders a per-row action button.
+
+#### Encryption on Supabase
+
+`ENCRYPTED` (implies `PRIVATE`) keeps client-side AES-GCM
+(PBKDF2 600k → HKDF `kelik-field-v2`, AAD `table/field/id`) on
+top of RLS. Signed-in staff encrypt/decrypt with their sign-in
+password. Public queue submitters have no password, so their
+ENCRYPTED values **seal to the owner's X25519 public key**
+(`SEALKEY`, the same sealed-box as §13.5 PR submissions); the
+owner imports the private half once per browser
+(`KelikSupabase.importSealKey`). `ENCRYPTED` + `queue` with no
+`SEALKEY` is KL3058 — the compiler refuses a form whose
+submissions would be locked on arrival. Record ids are minted
+client-side so sealed/encrypted AAD binds to the real id in the
+first write (anonymous submitters cannot PATCH afterwards).
+Magic-link sign-ins have no password, so ENCRYPTED fields show
+"Locked" until a password sign-in or seal-key import.
+
+#### Transactions: ACTION and CALL
+
+```
+ACTION "sell-item"
+    TABLE "menu"
+    DECREMENT "stock"
+    INSERT "orders"
+END ACTION
+```
+
+compiles to one `security definer` Postgres RPC
+(`kelik_sell_item(p_id, p_qty)`) that decrements stock only
+`where stock >= qty` — otherwise it raises
+`kelik: insufficient stock` — and inserts the order row in the
+same transaction (sale conventions: `item ← name`,
+`quantity ← qty`, `total ← price × qty`; queue tables land as
+`approved`). Two tills can never sell the last portion twice.
+`CALL "sell-item" "Sell"` (with an optional `QTY` prop block) and
+`DATATABLE … ROWCALL` invoke it from the page; the RPC refuses
+anonymous callers (`kelik_role() is null` → 42501). Unknown
+actions, non-Supabase targets and non-numeric `DECREMENT` fields
+are KL3059.
+
+#### Payments: PAYMENT and PAYBUTTON
+
+```
+PAYMENT "stripe"
+    LINK "https://buy.stripe.com/..."        // default
+    LINK "12.50" "https://buy.stripe.com/..." // per-amount
+END PAYMENT
+
+PAYBUTTON "Pay for my order"
+    AMOUNT "total"
+    ORDER "orders"
+END PAYBUTTON
+```
+
+Payment Links are fixed-price by nature, so amounts map to
+declared links: the button resolves `LINK` (explicit) >
+the link whose amount equals the customer's latest `ORDER`
+record's `AMOUNT` field > the default link, and appends
+`client_reference_id=<order id>`. On return with
+`?kelik_paid=<id>` the runtime marks the order `paid` (staff can
+always confirm manually); for server-verified confirmation the
+CLI generates a Stripe webhook Edge Function that verifies the
+signature and flips `status` to `paid` on
+`checkout.session.completed`. Dynamic amounts beyond declared
+links need the Stripe API and are out of scope for the static
+runtime. Card data never touches Kelik — checkout is Stripe's
+page. Non-Stripe links, malformed amounts and unbound buttons
+are KL3061. The proof record claims the payment links
+(`data-payments`); `kelik verify` fails a document whose claimed
+links were swapped.
+
+#### Security rules (compiler-enforced)
+
+- The anon key is public-safe **only** because RLS is the
+  boundary; the compiler rejects service-role keys anywhere in
+  source or output — `sb_secret_…` and service-role JWTs are
+  KL3030, and `kelik verify` re-checks the emitted document.
+- `LOGIN` must match the backend (`"supabase"` tables need
+  `LOGIN "supabase"`) — KL3057. Missing/invalid URL or ANONKEY
+  is KL3057 with a fix.
+- The runtime is a small fetch-based PostgREST/GoTrue/Realtime
+  client (no SDK); records render via `textContent` only.
+
+#### Honest limits
+
+- Payment Links are fixed amounts; see above.
+- Realtime depends on the Supabase websocket; polling fallback
+  bounds staleness to the poll interval.
+- ENCRYPTED needs a password sign-in (or the seal private key)
+  to read; losing both loses the values — RLS alone cannot
+  recover ciphertext.
+- The mock-tested runtime is verified against a
+  PostgREST-shaped local mock and SQL review; a real project is
+  the owner's 3-minute setup (generated guide), after which
+  `kelik db status --backend supabase` confirms reachability.
+
+### 13.8 Kelik Data — full-stack completion (v3.8)
+
+Spec 3.8 closes the remaining full-stack gaps on the Supabase
+backend: relations and joins, per-user permissions and
+ownership, generated backend functions with triggers and
+schedules, a documented public API surface, and server-side
+pagination/search/sort. The GitHub backend gains the same
+language surface where it honestly can (relations resolved
+client-side, client-side queries) and says so where it cannot.
+
+#### Relations and joins
+
+`FIELD "customer_id" RELATION "customers"` declares a foreign
+key to another DATA table on the same backend and project.
+`ONDELETE RESTRICT` (default — the database refuses to delete a
+referenced row), `CASCADE` (referencing rows are deleted too)
+or `SETNULL` (the link is cleared; not with `REQUIRED`) sets
+the delete behaviour. On Supabase the generated migration adds
+a real `uuid` column plus a guarded `foreign key … on delete …`
+constraint (added after every table exists, so declaration
+order and self-references work). On GitHub the field stores
+the related record's id and the runtime resolves labels
+client-side — referential integrity is *not* enforced there:
+deleting a customer leaves orders pointing at a missing id,
+which renders as the short id. The compiler validates targets
+(KL3063, with did-you-mean fixes), rejects cross-backend and
+cross-project relations, and warns on self-relations.
+
+Forms render a relation picker: a `<select>` populated from
+the related table, labelled by its first text field. Tables
+display the related label in the relation column, and
+`DATATABLE … JOIN "customers.name,customers.phone"` adds joined
+columns — PostgREST embedding (`select=*,customers(name)`) on
+Supabase, client-side resolution on GitHub. JOIN entries must
+follow a declared RELATION to a field the target declares
+(KL3063). Note that embedding respects the target table's RLS:
+a role that cannot read `customers` sees empty joined cells,
+which is the honest behaviour.
+
+#### Per-user permissions and ownership
+
+`ROLES "owner,staff,kitchen,customer"` declares the project's
+role names (the union across tables becomes the `profiles`
+check constraint; default `owner,staff,kitchen`). Repeatable
+`PERMIT "READ owner-row,owner,staff,kitchen"`,
+`PERMIT "WRITE …"`, `PERMIT "DELETE …"` lines set the
+permission matrix per table. Actors are `public` (anyone,
+including anonymous), `authenticated` (any signed-in user),
+`owner-row` (the row's OWNER field equals the caller), or a
+declared role. The matrix compiles to one RLS policy per
+operation and actor class; the 3.7 defaults (staff read/write,
+owner delete, public read only with `PUBLIC TRUE`) are just
+the default matrix, and an `OWNER` field adds `owner-row`
+read/write by default.
+
+`FIELD "owner_id" OWNER` (Supabase and MySQL/PostgreSQL only)
+is a `uuid` referencing `auth.users`, defaulting to
+`auth.uid()` — forms never ask for it and inserts never name
+it. With `owner-row` permits, each signed-in user sees and
+edits only their own rows while staff roles see everything;
+the database enforces this, not the page. A nullable OWNER
+field lets anonymous queue submissions coexist: guest rows
+have no owner and stay staff-only. `OWNER` + `REQUIRED` +
+queue submissions is an error (KL3064), as are multiple OWNER
+fields and `owner-row` permits without an OWNER field.
+`PERMIT "READ public"` on a table with PRIVATE fields is
+KL3058: RLS is row-level, not column-level, so public read
+would expose private values; publish a column-restricted view
+with `API … PUBLIC` instead (below). `WRITE public` warns —
+anyone could then change rows.
+
+Per-user encryption: `FIELD … PRIVATE ENCRYPTED PERUSER`
+derives the AES-GCM key per signed-in user (the PBKDF2/HKDF
+salt includes the user id), so one user's ciphertext cannot be
+opened with another user's key even for the same password.
+PERUSER requires ENCRYPTED, an OWNER field and a server
+backend, and cannot combine with queue submissions (anonymous
+submitters have no personal key) — KL3064. This replaces the
+shared-key model *for those fields*: on the GitHub backend all
+PRIVATE fields share one password key (anyone with the
+password reads everything — appropriate for a single-owner
+business), while PERUSER + owner-row RLS on Supabase gives
+each customer cryptographic and row-level isolation. Losing a
+user's password loses that user's PERUSER values; there is no
+recovery key unless the owner keeps one.
+
+#### Backend functions, triggers, schedules
+
+`FUNCTION "order-confirmation"` with `TABLE "orders"` and
+`AUTH "required"|"none"` generates a Supabase Edge Function
+scaffold at `supabase/functions/kelik-order-confirmation/
+index.ts`: a typed row interface from the FIELD definitions,
+input validation derived from those fields (required, email,
+number, date, choice membership, relation id shape), and an
+auth check — a user JWT verified with `auth.getUser`, or the
+service-role key for database-originated calls. The handler
+body is a marked TODO: Kelik generates and validates the
+shell, it does not invent business logic (sending the email,
+calling a third-party API). Deploy with
+`supabase functions deploy kelik-order-confirmation`.
+
+`ON INSERT "orders" CALL "order-confirmation"` (also UPDATE,
+DELETE) generates a Postgres trigger that posts the changed
+row to the function via `supabase_functions.http_request`
+(pg_net). `SCHEDULE "daily-report"` with `CRON "0 8 * * *"`
+(five-field cron, validated — KL3065) registers a pg_cron job
+invoking the function of the same name (or `CALL "other"`).
+Both need their extensions enabled (pg_net, pg_cron) and the
+service-role key pasted over the `<SERVICE_ROLE_KEY>`
+placeholder **in the SQL editor only** — the key never lives
+in Kelik source, kelik.json or the page; the generated
+function accepts service-role callers as trusted database
+calls and everyone else must present a valid user JWT (when
+AUTH is `required`). Unknown tables/functions, duplicate
+names and invalid cron expressions are KL3065.
+
+#### Public API surface
+
+`API "menu" PUBLIC` publishes a read-only PostgREST view
+`kelik_api_menu` containing only non-PRIVATE, non-ENCRYPTED
+columns, granted to `anon`. `API "orders" AUTHENTICATED`
+documents the table endpoint under RLS. `kelik db create
+--backend supabase` writes `supabase/API.md`: endpoints, curl
+examples, join syntax, pagination/filter parameters and
+rate-limit guidance. Unknown or GitHub-backend tables and
+duplicate API lines are KL3066 — the GitHub backend has no
+query API to publish.
+
+#### Server-side queries and scale
+
+`DATATABLE` gains `PAGE "50"` (page size 1–500), `SEARCH
+"name,item"` (case-insensitive contains over text fields,
+with a search box) and `SORT "created desc"`; together with
+the existing `FILTER`, a Supabase panel issues one PostgREST
+request per screen — embedded joins, `eq`/`ilike` filters,
+`order=`, and `limit`/`offset` with an exact count for the
+pager — instead of downloading the table. Invalid values are
+KL3066. The migration indexes RELATION, OWNER, queue-status
+and every FILTER/SORT/SEARCH field. On GitHub the same props
+apply client-side over the loaded records (honest note in the
+generated docs): the whole table is already in memory, which
+is that backend's scaling limit.
+
+Measured guidance, stated plainly:
+
+- **GitHub backend** fits hundreds to a few thousand records
+  per table with low write rates (every write is a commit;
+  concurrent writers merge by revision). Reads load the whole
+  table file. When a table grows past a few thousand rows, or
+  many users write concurrently, move it to Supabase — the
+  DATA declaration changes, the page does not.
+- **Supabase free tier** (500 MB database, auth, realtime,
+  Edge Functions) comfortably covers a small business trading
+  daily; free projects pause after 7 days without activity,
+  which a live business site will not hit. **Pro ($25/mo)**
+  removes the pause, raises compute/storage and adds backups
+  and log retention — the step to take when the database
+  approaches the free limits, when the business cannot
+  tolerate a paused project, or when point-in-time recovery
+  matters. PostgREST itself is stateless; the practical
+  ceiling is database CPU, which is why generated queries are
+  indexed and paginated rather than whole-table.
+- **Transactions**: ACTION RPCs (§13.7) remain the atomic
+  multi-step write. Relations add referential integrity;
+  triggers add server-side reactions. There is no general
+  multi-statement transaction language — a workflow needing
+  more than one atomic step belongs in an Edge Function
+  calling RPCs, or in a hand-written RPC the owner adds.
+
+#### Honest limits
+
+- Kelik generates function *scaffolds*, not business logic:
+  the TODO handler is the owner's code, running on Supabase
+  Edge Functions with their limits (Deno runtime, per-request
+  CPU/time caps, cold starts). Arbitrary server code beyond
+  the generated functions is out of scope.
+- Everything in this section except client-side relations
+  and queries depends on Supabase (or the generated
+  MySQL/PostgreSQL API, §13.9, which enforces the same PERMIT
+  matrix in its server code). The GitHub backend cannot
+  enforce foreign keys, per-user rows or server-side queries.
+- RLS is row-level: column-level privacy comes from PRIVATE
+  fields + ENCRYPTED/PERUSER, or from publishing a restricted
+  view with `API … PUBLIC` — never from a PERMIT alone.
+- Trigger/cron invocation trusts the service-role key pasted
+  into the SQL editor; rotating that key means re-running the
+  trigger/schedule SQL. Kelik never sees or stores it.
+- The runtime is verified against a PostgREST-shaped mock
+  (embedding, pagination, search, owner isolation) and SQL
+  review; a real project remains the owner's 3-minute setup.
+
+### 13.9 Website Builder ecosystem (v3.8)
+
+Spec 3.8 grows Kelik from a language + engine into a website
+builder ecosystem: reusable components, aggregate data panels,
+two more database backends, a generated admin dashboard, and a
+visual editor — all over the same `.kelik` source of truth.
+Architecture and capability matrix: `docs/BUILDER.md`.
+
+#### Components: `COMPONENT` / `USE`
+
+A `COMPONENT` is a page-level, parameterised body template.
+`PROP "name" TYPE ["default"] [REQUIRED]` lines declare its
+parameters; the remaining body commands form the template.
+`{{name}}` placeholders in leaf text, heading accents, string
+prop values, form titles, tab labels and accordion titles are
+substituted at expansion time; the template's single
+`SLOT "content"` is replaced by the `USE` block's children.
+`USE "PriceCard"` is followed by lowercase prop lines
+(`title "Manual lessons"`) and optional slot children, closed
+by `END USE`; a bare `USE "Name"` line works when every prop
+has a default. Body commands win over prop names, so a prop
+cannot be named like a body command (e.g. `text`). Components
+may `USE` other components (depth cap 16). Expansion runs
+after `INCLUDE` expansion and before semantic analysis, so
+both targets render identical output and diagnostics inside a
+template point at the template. Unknown/duplicate components
+are KL3070, prop problems KL3071, cycles/multiple SLOTs/
+orphan slot children KL3072. The printer round-trips
+`COMPONENT`/`USE`, so visual editors can rewrite them
+deterministically.
+
+#### `DATASTATS`
+
+`DATASTATS "orders"` renders live aggregates for a table:
+`COUNT TRUE` (record count), `SUM "total"` (comma-separated
+`NUMBER`/`MONEY` fields) and `RECENT TRUE` (latest record
+date). At least one statistic is required; unknown or
+non-numeric `SUM` fields are KL3075. Every backend computes
+the same three numbers: the generated MySQL/PostgreSQL API
+aggregates server-side (`GET /tables/:table/stats`), Supabase
+aggregates the rows visible under RLS, and the GitHub backend
+aggregates loaded records (sums over `PRIVATE` fields stay
+locked until sign-in). Dynamic values never enter the static
+mirror or proof text; the mirror carries the heading, note,
+stat labels and loading line only.
+
+#### MySQL/PostgreSQL backends
+
+Browsers cannot speak MySQL/Postgres wire protocols, so these
+backends put a generated serverless API between the page and
+the owner's database:
+
+```
+page runtime ──HTTPS JSON──▶ generated API ──SQL──▶ MySQL/Postgres
+```
+
+`DATA "orders" MYSQL "https://api.example.com"` (or
+`POSTGRES`) names the API base URL; a `kelik.json` `"sql":
+{ "apiUrl": … }` entry can supply it. `ACCOUNT LOGIN "api"`
+signs in against the API (email + password, HMAC bearer
+token). `kelik db create --backend mysql|postgres` generates:
+
+- `schema.sql` — dialect DDL: a `kelik_users` table (salted
+  PBKDF2 password hashes), one table per `DATA` block (typed
+  columns, `status` on queue tables, foreign keys for
+  `RELATION` with `ONDELETE`, indexes for relation/owner/
+  view-query fields);
+- a deployable API (`--target vercel` function or
+  `--target worker` Cloudflare Worker + Hyperdrive) whose
+  platform-neutral core binds every value as a SQL parameter
+  (`?` MySQL, `$n` Postgres), takes identifiers only from a
+  generated allowlist, enforces the `PERMIT` matrix (public
+  reads strip `PRIVATE` fields, owner-row scope filters to
+  the caller's rows, queue submissions are forced to
+  `status=pending`, only write-role moderators may change
+  status), validates/coerces input against the `FIELD`
+  definitions, and serves list/search/filter/sort/pagination
+  plus `/stats` aggregates;
+- `SETUP.md` — the owner's deploy steps. Database
+  credentials and `KELIK_API_SECRET` live only in the API's
+  environment, never in source, `kelik.json` or the page.
+  `kelik db user add <email> --role owner` writes a
+  `kelik_users` insert (password hashed locally, never
+  stored); `kelik db status` checks `<api>/health`;
+  `kelik db migrate` regenerates schema + API (the schema is
+  create-if-not-exists; column changes to existing tables
+  need a reviewed `ALTER TABLE`).
+
+The DATA language is identical across backends: `PRIVATE` is
+enforced by the API's field stripping + permits, `ENCRYPTED`
+adds client-side AES-GCM (public queue submissions seal to
+the owner's `SEALKEY`, as on Supabase), `OWNER`/`PERUSER`
+work through the API's per-request checks. `LIVE`/`ROWCALL`
+stay Supabase-only (KL3060). Missing/invalid API URLs are
+KL3073; `PUBLIC` + `PRIVATE`, `SUBMIT "pr"`, and unsealed
+`ENCRYPTED` queue submissions are KL3074.
+
+#### Admin generator: `kelik admin`
+
+`kelik admin --from page.kelik [--out admin.kelik]
+[--compile]` generates an admin dashboard **as Kelik source**
+from the page's `DATA` schemas: an `ACCOUNT` login matching
+the backend, per-table `DATASTATS`, searchable/paginated
+editable `DATATABLE` browsers (with `JOIN` display columns),
+a pending moderation queue (`FILTER "status=pending"`) for
+queue tables, and add-record `DATAFORM`s. The page's `DATA`
+blocks are reused verbatim, so the admin works on GitHub,
+Supabase and SQL backends alike and compiles to both targets
+with the usual proof record. On mixed-backend pages the
+login matches the first table's backend; other-backend tables
+render read-only with an explanatory note.
+
+#### Kelik Studio
+
+Kelik Studio (`studio/`, built to `studio/dist`) is the
+visual editor: a static web app running the compiler/engine
+in the browser. It edits multi-page projects (page list,
+layout/tokens), offers a section/component palette with
+drag-to-reorder, a live compiled preview in an iframe with
+desktop/tablet/mobile breakpoint widths, a property panel
+(text, token colours, spacing, breakpoint overrides written
+as generated classes), click-to-edit text, brief → generate,
+repair/QA/deploy panels, a data panel with API docs view,
+and a role simulator (preview as owner/staff/public — UI
+preview only; real enforcement stays server-side). The
+source of truth remains `.kelik` text: every visual edit
+rewrites source deterministically through the AST printer,
+and round-trip stability is tested (`tests/studio.test.ts`).
+
+#### Honest limits
+
+- SQL backends are verified against an in-memory SQL executor
+  and generated-API handler tests, not a live MySQL/Postgres
+  server; the owner's deploy steps are in the generated
+  `SETUP.md`, after which `kelik db status` confirms
+  reachability.
+- Studio drag-and-drop reorders section cards (HTML5 DnD);
+  free-form canvas dragging is not claimed. The role
+  simulator previews visibility; it does not authenticate.
+- Admin dashboards inherit each backend's honest limits
+  (GitHub write volume, Supabase RLS scope, SQL API hosting).

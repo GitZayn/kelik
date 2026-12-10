@@ -1,4 +1,4 @@
-// kelik: 3.0
+// kelik: 3.8
 // Click-to-Edit demo (spec 2.1). Compile it editable with:
 //   kelik compile examples/edit-demo.kelik --edit
 // then open edit-demo.edit.html and click any text to edit it.
@@ -29,7 +29,7 @@ END STYLE
 
 BODY
     HEADER
-        H1 "Sunrise Bakery"
+        TEXT "Sunrise Bakery"
         NAV
             LINK
                 TEXT "Home"

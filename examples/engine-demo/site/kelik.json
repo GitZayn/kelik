@@ -1,0 +1,46 @@
+{
+  "entry": "index.kelik",
+  "forms": {
+    "web3formsKey": "12345678-1234-1234-1234-123456789abc"
+  },
+  "layouts": {
+    "main": "layouts/main.kelik"
+  },
+  "name": "passfirst-driving-school",
+  "outDir": "dist",
+  "pages": [
+    {
+      "file": "index.kelik",
+      "label": "Home",
+      "path": "index.html"
+    },
+    {
+      "file": "lessons.kelik",
+      "label": "Lessons",
+      "path": "lessons.html"
+    },
+    {
+      "file": "prices.kelik",
+      "label": "Prices",
+      "path": "prices.html"
+    },
+    {
+      "file": "about.kelik",
+      "label": "About",
+      "path": "about.html"
+    },
+    {
+      "file": "contact.kelik",
+      "label": "Contact",
+      "path": "contact.html"
+    }
+  ],
+  "styles": "styles.kelik",
+  "target": "html",
+  "tokens": {
+    "accent": "#B45309",
+    "brand": "#0B6E4F",
+    "ink": "#14213D",
+    "paper": "#FFFFFF"
+  }
+}

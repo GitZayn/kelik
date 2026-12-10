@@ -1,4 +1,4 @@
-// kelik: 3.1
+// kelik: 3.8
 // Mobile parity demo (spec 3.1): hamburger nav, accent heading,
 // chip flow, CODE window chrome and a CALLBAR. Compile it and
 // narrow the browser below 760px to see the mobile layout.

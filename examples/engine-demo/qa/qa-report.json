@@ -1,0 +1,796 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "id": "compile",
+      "label": "Project compiles without errors",
+      "status": "pass",
+      "detail": "5 page(s) compiled"
+    },
+    {
+      "id": "verify",
+      "label": "Proof record verifies",
+      "status": "pass",
+      "detail": "all proof claims hold",
+      "page": "index.html"
+    },
+    {
+      "id": "seo-title",
+      "label": "Title present (10–70 chars)",
+      "status": "pass",
+      "detail": "\"PassFirst Driving School | Driving Lessons in Leeds\" (51 chars)",
+      "page": "index.html"
+    },
+    {
+      "id": "seo-description",
+      "label": "Meta description present",
+      "status": "pass",
+      "detail": "120 chars",
+      "page": "index.html"
+    },
+    {
+      "id": "seo-h1",
+      "label": "Exactly one H1",
+      "status": "pass",
+      "detail": "1 H1 element(s)",
+      "page": "index.html"
+    },
+    {
+      "id": "images-alt",
+      "label": "Every image has alt text",
+      "status": "pass",
+      "detail": "1/1 images have alt text",
+      "page": "index.html"
+    },
+    {
+      "id": "images-exist",
+      "label": "Local image files exist",
+      "status": "pass",
+      "detail": "all local images present",
+      "page": "index.html"
+    },
+    {
+      "id": "links-internal",
+      "label": "Internal links resolve",
+      "status": "pass",
+      "detail": "all internal links resolve",
+      "page": "index.html"
+    },
+    {
+      "id": "empty-sections",
+      "label": "No empty sections",
+      "status": "pass",
+      "detail": "6 section(s) have content",
+      "page": "index.html"
+    },
+    {
+      "id": "contrast",
+      "label": "Text contrast ≥ 4.5:1 (WCAG AA)",
+      "status": "pass",
+      "detail": "4 colour pair(s) pass",
+      "page": "index.html"
+    },
+    {
+      "id": "verify",
+      "label": "Proof record verifies",
+      "status": "pass",
+      "detail": "all proof claims hold",
+      "page": "lessons.html"
+    },
+    {
+      "id": "seo-title",
+      "label": "Title present (10–70 chars)",
+      "status": "pass",
+      "detail": "\"Driving lessons in Leeds | PassFirst Driving School\" (51 chars)",
+      "page": "lessons.html"
+    },
+    {
+      "id": "seo-description",
+      "label": "Meta description present",
+      "status": "pass",
+      "detail": "160 chars",
+      "page": "lessons.html"
+    },
+    {
+      "id": "seo-h1",
+      "label": "Exactly one H1",
+      "status": "pass",
+      "detail": "1 H1 element(s)",
+      "page": "lessons.html"
+    },
+    {
+      "id": "images-alt",
+      "label": "Every image has alt text",
+      "status": "pass",
+      "detail": "2/2 images have alt text",
+      "page": "lessons.html"
+    },
+    {
+      "id": "images-exist",
+      "label": "Local image files exist",
+      "status": "pass",
+      "detail": "all local images present",
+      "page": "lessons.html"
+    },
+    {
+      "id": "links-internal",
+      "label": "Internal links resolve",
+      "status": "pass",
+      "detail": "all internal links resolve",
+      "page": "lessons.html"
+    },
+    {
+      "id": "empty-sections",
+      "label": "No empty sections",
+      "status": "pass",
+      "detail": "6 section(s) have content",
+      "page": "lessons.html"
+    },
+    {
+      "id": "contrast",
+      "label": "Text contrast ≥ 4.5:1 (WCAG AA)",
+      "status": "pass",
+      "detail": "4 colour pair(s) pass",
+      "page": "lessons.html"
+    },
+    {
+      "id": "verify",
+      "label": "Proof record verifies",
+      "status": "pass",
+      "detail": "all proof claims hold",
+      "page": "prices.html"
+    },
+    {
+      "id": "seo-title",
+      "label": "Title present (10–70 chars)",
+      "status": "pass",
+      "detail": "\"Prices | PassFirst Driving School\" (33 chars)",
+      "page": "prices.html"
+    },
+    {
+      "id": "seo-description",
+      "label": "Meta description present",
+      "status": "pass",
+      "detail": "86 chars",
+      "page": "prices.html"
+    },
+    {
+      "id": "seo-h1",
+      "label": "Exactly one H1",
+      "status": "pass",
+      "detail": "1 H1 element(s)",
+      "page": "prices.html"
+    },
+    {
+      "id": "images-alt",
+      "label": "Every image has alt text",
+      "status": "pass",
+      "detail": "no images",
+      "page": "prices.html"
+    },
+    {
+      "id": "images-exist",
+      "label": "Local image files exist",
+      "status": "pass",
+      "detail": "all local images present",
+      "page": "prices.html"
+    },
+    {
+      "id": "links-internal",
+      "label": "Internal links resolve",
+      "status": "pass",
+      "detail": "all internal links resolve",
+      "page": "prices.html"
+    },
+    {
+      "id": "empty-sections",
+      "label": "No empty sections",
+      "status": "pass",
+      "detail": "1 section(s) have content",
+      "page": "prices.html"
+    },
+    {
+      "id": "contrast",
+      "label": "Text contrast ≥ 4.5:1 (WCAG AA)",
+      "status": "pass",
+      "detail": "4 colour pair(s) pass",
+      "page": "prices.html"
+    },
+    {
+      "id": "verify",
+      "label": "Proof record verifies",
+      "status": "pass",
+      "detail": "all proof claims hold",
+      "page": "about.html"
+    },
+    {
+      "id": "seo-title",
+      "label": "Title present (10–70 chars)",
+      "status": "pass",
+      "detail": "\"About | PassFirst Driving School\" (32 chars)",
+      "page": "about.html"
+    },
+    {
+      "id": "seo-description",
+      "label": "Meta description present",
+      "status": "pass",
+      "detail": "69 chars",
+      "page": "about.html"
+    },
+    {
+      "id": "seo-h1",
+      "label": "Exactly one H1",
+      "status": "pass",
+      "detail": "1 H1 element(s)",
+      "page": "about.html"
+    },
+    {
+      "id": "images-alt",
+      "label": "Every image has alt text",
+      "status": "pass",
+      "detail": "1/1 images have alt text",
+      "page": "about.html"
+    },
+    {
+      "id": "images-exist",
+      "label": "Local image files exist",
+      "status": "pass",
+      "detail": "all local images present",
+      "page": "about.html"
+    },
+    {
+      "id": "links-internal",
+      "label": "Internal links resolve",
+      "status": "pass",
+      "detail": "all internal links resolve",
+      "page": "about.html"
+    },
+    {
+      "id": "empty-sections",
+      "label": "No empty sections",
+      "status": "pass",
+      "detail": "4 section(s) have content",
+      "page": "about.html"
+    },
+    {
+      "id": "contrast",
+      "label": "Text contrast ≥ 4.5:1 (WCAG AA)",
+      "status": "pass",
+      "detail": "4 colour pair(s) pass",
+      "page": "about.html"
+    },
+    {
+      "id": "verify",
+      "label": "Proof record verifies",
+      "status": "pass",
+      "detail": "all proof claims hold",
+      "page": "contact.html"
+    },
+    {
+      "id": "seo-title",
+      "label": "Title present (10–70 chars)",
+      "status": "pass",
+      "detail": "\"Contact | PassFirst Driving School\" (34 chars)",
+      "page": "contact.html"
+    },
+    {
+      "id": "seo-description",
+      "label": "Meta description present",
+      "status": "pass",
+      "detail": "160 chars",
+      "page": "contact.html"
+    },
+    {
+      "id": "seo-h1",
+      "label": "Exactly one H1",
+      "status": "pass",
+      "detail": "1 H1 element(s)",
+      "page": "contact.html"
+    },
+    {
+      "id": "images-alt",
+      "label": "Every image has alt text",
+      "status": "pass",
+      "detail": "no images",
+      "page": "contact.html"
+    },
+    {
+      "id": "images-exist",
+      "label": "Local image files exist",
+      "status": "pass",
+      "detail": "all local images present",
+      "page": "contact.html"
+    },
+    {
+      "id": "links-internal",
+      "label": "Internal links resolve",
+      "status": "pass",
+      "detail": "all internal links resolve",
+      "page": "contact.html"
+    },
+    {
+      "id": "empty-sections",
+      "label": "No empty sections",
+      "status": "pass",
+      "detail": "2 section(s) have content",
+      "page": "contact.html"
+    },
+    {
+      "id": "contrast",
+      "label": "Text contrast ≥ 4.5:1 (WCAG AA)",
+      "status": "pass",
+      "detail": "5 colour pair(s) pass",
+      "page": "contact.html"
+    },
+    {
+      "id": "form",
+      "label": "Enquiry form present and deliverable",
+      "status": "pass",
+      "detail": "form posts to a configured endpoint"
+    },
+    {
+      "id": "schema",
+      "label": "LocalBusiness structured data present",
+      "status": "pass",
+      "detail": "schema.org JSON-LD emitted from BUSINESS"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "index.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "index.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "index.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "index.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "index.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "lessons.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "lessons.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "lessons.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "lessons.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "lessons.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "prices.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "prices.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "prices.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "prices.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "prices.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "about.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "about.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "about.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "about.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "about.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "contact.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "contact.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "contact.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "contact.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "contact.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "index.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "index.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "index.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "index.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "index.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "lessons.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "lessons.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "lessons.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "lessons.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "lessons.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "prices.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "prices.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "prices.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "prices.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "prices.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "about.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "about.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "about.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "about.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "about.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "contact.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "contact.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "contact.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "contact.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "contact.html",
+      "viewport": "mobile-390"
+    }
+  ],
+  "screenshots": [
+    {
+      "page": "index.html",
+      "viewport": "desktop-1300",
+      "path": "examples/engine-demo/qa/screenshots/index-desktop-1300.png"
+    },
+    {
+      "page": "lessons.html",
+      "viewport": "desktop-1300",
+      "path": "examples/engine-demo/qa/screenshots/lessons-desktop-1300.png"
+    },
+    {
+      "page": "prices.html",
+      "viewport": "desktop-1300",
+      "path": "examples/engine-demo/qa/screenshots/prices-desktop-1300.png"
+    },
+    {
+      "page": "about.html",
+      "viewport": "desktop-1300",
+      "path": "examples/engine-demo/qa/screenshots/about-desktop-1300.png"
+    },
+    {
+      "page": "contact.html",
+      "viewport": "desktop-1300",
+      "path": "examples/engine-demo/qa/screenshots/contact-desktop-1300.png"
+    },
+    {
+      "page": "index.html",
+      "viewport": "mobile-390",
+      "path": "examples/engine-demo/qa/screenshots/index-mobile-390.png"
+    },
+    {
+      "page": "lessons.html",
+      "viewport": "mobile-390",
+      "path": "examples/engine-demo/qa/screenshots/lessons-mobile-390.png"
+    },
+    {
+      "page": "prices.html",
+      "viewport": "mobile-390",
+      "path": "examples/engine-demo/qa/screenshots/prices-mobile-390.png"
+    },
+    {
+      "page": "about.html",
+      "viewport": "mobile-390",
+      "path": "examples/engine-demo/qa/screenshots/about-mobile-390.png"
+    },
+    {
+      "page": "contact.html",
+      "viewport": "mobile-390",
+      "path": "examples/engine-demo/qa/screenshots/contact-mobile-390.png"
+    }
+  ],
+  "summary": {
+    "pass": 98,
+    "fail": 0,
+    "warn": 0,
+    "skip": 0
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "ok": true,
+  "dir": "site",
+  "dryRun": false,
+  "fixesApplied": 3,
+  "changedFiles": [
+    "contact.kelik",
+    "index.kelik",
+    "layouts/main.kelik"
+  ],
+  "iterations": [
+    {
+      "iteration": 1,
+      "errorsBefore": 7,
+      "warningsBefore": 0,
+      "applied": [
+        {
+          "file": "layouts/main.kelik",
+          "code": "KL3024",
+          "description": "Change TARGET to \"html\""
+        },
+        {
+          "file": "index.kelik",
+          "code": "KL3043",
+          "description": "Change CLASS to \"card\""
+        },
+        {
+          "file": "contact.kelik",
+          "code": "KL3008",
+          "description": "Change TYPE to \"EMAIL\""
+        }
+      ],
+      "errorsAfter": 0
+    }
+  ],
+  "remaining": []
+}
