@@ -9,6 +9,16 @@ The language spec version (`// kelik: X.Y`) is tracked separately in
 
 ## [Unreleased]
 
+### Added
+
+- **CODE style overrides**: block-form `CODE` accepts `CLASS` /
+  `SIZE` / `PADDING` / `COLOR` / `BACKGROUND` / `RADIUS` /
+  `LINEHEIGHT` / `FONT` / `MARGINTOP` / `MARGINBOTTOM` lines, so a
+  code window can shrink on small screens (class `MOBILE` variants
+  included). HTML emits the class on the `<pre>`/code window;
+  canvas carries `sz`/`szS`; unknown class is KL3043; the printer
+  round-trips the lines.
+
 ### Fixed
 
 - **Spacing system** (site spacing audit): SPACING flow margins no

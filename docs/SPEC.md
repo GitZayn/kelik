@@ -2750,6 +2750,12 @@ blocks; authors write no mobile-specific code.
   title bar and syntax colouring (keywords, strings, comments,
   numbers; palette adapts to the CODE background luminance). The
   title text joins the mirror so proof hashes stay honest.
+  Block-form `CODE` also accepts style overrides (`CLASS`, `SIZE`,
+  `PADDING`, `COLOR`, `BACKGROUND`, `RADIUS`, `LINEHEIGHT`,
+  `FONT`, `MARGINTOP`, `MARGINBOTTOM`) so a code window can shrink
+  on small screens — e.g. a class with a `MOBILE` `SIZE` variant;
+  HTML puts the class on the `<pre>`/window, canvas carries the
+  size as `sz`/`szS`, and an unknown class is KL3043.
 - **Hero overlays.** A child with a negative `MARGINTOP` following
   a sibling is anchored so its bottom sits 16px above the
   previous sibling's visual bottom (clamped to stay 8px below

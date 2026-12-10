@@ -438,7 +438,9 @@ rule for that instance.
 
 **Leaves** (take one quoted string): `H1`, `H2`, `H3`, `P`, `TEXT`,
 `ITEM` (ITEM only renders inside LIST), `CODE` (monospace code box;
-`\n` separates lines), `CELL` (table cell, inside `ROW`).
+`\n` separates lines; block form takes `TITLE`/`HIGHLIGHT` plus
+style overrides `CLASS`/`SIZE`/`PADDING`/… so a code window can
+shrink on mobile), `CELL` (table cell, inside `ROW`).
 
 **Containers** (children until END): `HEADER`, `NAV`, `MAIN`,
 `SECTION`, `FOOTER`, `DIV`, `LIST`, `TABLE`, `SIDEBAR`, `ROW`,
