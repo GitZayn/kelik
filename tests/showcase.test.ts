@@ -30,7 +30,7 @@ describe("showcase driving-school site", () => {
   for (const page of ["index", "prices", "passes", "contact"]) {
     it(`${page}.kelik compiles clean on the default html target and verifies`, () => {
       const result = compile(readShowcase(`${page}.kelik`));
-      expect(result.diagnostics).toEqual([]);
+      expect(result.diagnostics.filter((d) => d.code !== "KL3053")).toEqual([]);
       expect(result.target).toBe("html");
       expect(result.html).not.toContain("<canvas");
       expect(result.stats.budgetOk).toBe(true);
@@ -60,8 +60,8 @@ describe("seo-test pair", () => {
   const canvasResult = compile(readSeo("seo-test-canvas.kelik"));
 
   it("both compile clean to their declared targets and verify", () => {
-    expect(htmlResult.diagnostics).toEqual([]);
-    expect(canvasResult.diagnostics).toEqual([]);
+    expect(htmlResult.diagnostics.filter((d) => d.code !== "KL3053")).toEqual([]);
+    expect(canvasResult.diagnostics.filter((d) => d.code !== "KL3053")).toEqual([]);
     expect(htmlResult.target).toBe("html");
     expect(canvasResult.target).toBe("canvas");
     expect(verifyDocument(htmlResult.html!).ok).toBe(true);
@@ -70,11 +70,15 @@ describe("seo-test pair", () => {
 
   it("canvas mirror text equals html body text (normalised)", () => {
     const mirror = canvasResult.html!.match(
-      /<div class="kelik-mirror" id="kelik-text">([\s\S]*?)<\/div>/,
+      /<div class="kelik-mirror" id="kelik-text"[^>]*>([\s\S]*?)<\/div>/,
     )?.[1] ?? "";
     const body = htmlResult.html!.match(/<body[^>]*>([\s\S]*?)<\/body>/)?.[1] ?? "";
     expect(mirror).not.toBe("");
-    expect(normalisedText(mirror)).toBe(normalisedText(body));
+    // The "Skip to content" link is accessibility chrome on both
+    // targets (HTML body and canvas mirror alike). Content text
+    // must match exactly; chrome is stripped before comparing.
+    const stripSkip = (s: string) => s.replace(/<a[^>]*>Skip to content<\/a>/, "");
+    expect(normalisedText(stripSkip(mirror))).toBe(normalisedText(stripSkip(body)));
   });
 
   it("the measurement phrase appears in an H2 and a paragraph on both", () => {

@@ -181,7 +181,7 @@ describe("canvas keyboard focus order", () => {
 
   it("the runtime sorts hits by fo, activates on Space, and tabs out to Reader view", () => {
     const { html } = compile(page('    TARGET "canvas"', FOCUS_FIXTURE_BODY));
-    expect(html).toContain("hits.sort(function(a,b){return (a.n.fo||0)-(b.n.fo||0)})");
+    expect(html).toContain("hits.sort(function(a,b){return (a.fo!==undefined?a.fo:(a.n.fo||0))");
     expect(html).toContain("e.key===' '");
     expect(html).toContain("document.getElementById('kelik-reader').focus()");
     // Visible focus outline: multi-ring strokeRect around the region.
@@ -191,7 +191,7 @@ describe("canvas keyboard focus order", () => {
 
 describe("canvas Reader view and mirror landmarks", () => {
   const { html, parts } = compile(page('    TARGET "canvas"', FOCUS_FIXTURE_BODY));
-  const mirror = html!.match(/<div class="kelik-mirror" id="kelik-text">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const mirror = html!.match(/<div class="kelik-mirror" id="kelik-text"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
 
   it("canvas output carries the Reader view toggle; html output does not", () => {
     expect(html).toContain('<button id="kelik-reader" type="button" aria-pressed="false">Reader view</button>');
@@ -222,16 +222,16 @@ describe("canvas Reader view and mirror landmarks", () => {
 
   it("mirror wraps loose content in <main> when the page has no MAIN", () => {
     const loose = compile(page('    TARGET "canvas"')).html!;
-    const looseMirror = loose.match(/<div class="kelik-mirror" id="kelik-text">([\s\S]*?)<\/div>/)?.[1] ?? "";
+    const looseMirror = loose.match(/<div class="kelik-mirror" id="kelik-text"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(looseMirror).toContain("<main><h1>Hi</h1><p>Text.</p></main>");
   });
 
   it("mirror form fields are real labelled controls (Reader view can use them)", () => {
-    expect(mirror).toContain("<form>");
+    expect(mirror).toContain("<form");
     expect(mirror).toContain('<label for="kelik-f-1">Full Name</label>');
-    expect(mirror).toContain('<input id="kelik-f-1" type="text">');
+    expect(mirror).toContain('<input id="kelik-f-1" type="text" data-kelik-field="full-name">');
     expect(mirror).toContain('<label for="kelik-f-2">Email</label>');
-    expect(mirror).toContain('<input id="kelik-f-2" type="email">');
+    expect(mirror).toContain('<input id="kelik-f-2" type="email" data-kelik-field="email">');
     expect(mirror).toContain('<button type="submit">Send</button>');
     expect(mirror).toContain('<button type="button">Book now</button>');
   });

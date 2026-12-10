@@ -1,3 +1,4 @@
+import { SPEC_VERSION } from "../src/grammar.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/compiler.js";
 import { parse } from "../src/parser.js";
@@ -91,7 +92,7 @@ function diagnosticsOf(source: string) {
 describe("grammar: v1.1 tutorial-layout additions", () => {
   it("registers SIDEBAR, CODE, ROW, CELL and the new props", () => {
     const grammar = buildGrammarJson();
-    expect(grammar.specVersion).toBe("3.3");
+    expect(grammar.specVersion).toBe(SPEC_VERSION);
     const names = grammar.commands.map((c) => c.name);
     for (const name of ["SIDEBAR", "CODE", "ROW", "CELL"]) {
       expect(names).toContain(name);
@@ -325,7 +326,7 @@ describe("html target: tutorial layout parity", () => {
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     const html = result.html!;
     expect(html).toContain("<aside>");
-    expect(html).toContain('<a href="/" class="active" aria-current="page">Kelik HOME</a>');
+    expect(html).toContain('<a href="/" class="k-link active" aria-current="page">');
     expect(html).toContain("<pre><code>");
     expect(html).toContain("<th>Feature</th>");
     expect(html).toContain("<td>356 bytes</td>");
@@ -362,6 +363,9 @@ END PAGE
 `;
     const html = compile(source, { target: "html" }).html!;
     expect(html).not.toContain("aside");
-    expect(html).not.toContain("@media");
+    // No sidebar layout CSS (the smoothness reduced-motion media
+    // query is part of every page's baseline and is allowed).
+    expect(html).not.toContain(".side");
+    expect(html).not.toContain("grid-template-columns:240px");
   });
 });

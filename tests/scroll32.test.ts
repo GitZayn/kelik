@@ -142,9 +142,13 @@ function runCanvas(html: string, width: number, height = 844, dpr = 2): Sandbox 
       return { addColorStop() {} };
     },
     setTransform() {},
+    translate() {},
+    scale() {},
+    rotate() {},
     clearRect() {},
     fillRect() {},
     fillText() {},
+    strokeText() {},
     beginPath() {},
     moveTo() {},
     lineTo() {},
@@ -205,7 +209,7 @@ function runCanvas(html: string, width: number, height = 844, dpr = 2): Sandbox 
         },
       },
       createElement() {
-        return { style: {}, addEventListener() {}, focus() {}, paused: true, readyState: 0 };
+        return { style: {}, addEventListener() {}, focus() {}, paused: true, readyState: 0, width: 0, height: 0, getContext: () => makeCtx() };
       },
     },
     location: { hash: "", assign() {} },
