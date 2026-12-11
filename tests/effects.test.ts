@@ -212,6 +212,6 @@ describe("effects engine brief", () => {
     expect(home).toContain("EFFECT GRADIENT");
     expect(home).toContain("EFFECT PARALLAX");
     expect(home).toContain("EFFECT REVEAL WORDS");
-    expect(home).toContain("// kelik: 3.12");
+    expect(home).toContain("// kelik: 3.13");
   });
 });
