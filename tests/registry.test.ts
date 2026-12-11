@@ -55,17 +55,21 @@ function errorsOf(source: string): string[] {
 }
 
 describe("built-in registry", () => {
-  it("ships the eight documented components with valid metadata", () => {
+  it("ships the twelve documented components with valid metadata", () => {
     const index = loadBuiltinRegistry();
     expect(index.components.map((c) => c.name).sort()).toEqual([
+      "consent-banner",
       "contact-form",
       "faq",
       "footer",
       "gallery",
       "hero",
+      "mosaic-gallery",
       "navbar",
       "pricing",
+      "process-steps",
       "reviews",
+      "stat-counters",
     ]);
     for (const component of index.components) {
       expect(component.version).toMatch(/^\d+\.\d+\.\d+$/);
@@ -77,7 +81,7 @@ describe("built-in registry", () => {
   it("search matches name, description and tags", () => {
     const index = loadBuiltinRegistry();
     expect(searchRegistry(index, "price").map((c) => c.name)).toEqual(["pricing"]);
-    expect(searchRegistry(index, "photos").map((c) => c.name)).toEqual(["gallery"]);
+    expect(searchRegistry(index, "photos").map((c) => c.name).sort()).toEqual(["gallery", "mosaic-gallery"]);
     expect(searchRegistry(index, "form").map((c) => c.name)).toContain("contact-form");
     expect(searchRegistry(index, "no-such-thing")).toEqual([]);
   });

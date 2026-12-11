@@ -282,8 +282,8 @@ describe("QA", () => {
     const generated = generateSite(DEMO_BRIEF);
     const files: ProjectFiles = { ...generated.files };
     files["index.kelik"] = (files["index.kelik"] as string).replace(
-      'H1 "Learn to drive in Leeds — calmly, at your pace"',
-      'H1 "Learn to drive in Leeds — calmly, at your pace"\n    DIV\n        WIDTH "2400px"\n        P "Wide"\n    END',
+      'H2 "Driving lessons"',
+      'H2 "Driving lessons"\n    DIV\n        WIDTH "2400px"\n        P "Wide"\n    END',
     );
     const report = await qaProjectFiles(files, { browser: true });
     const browserRan = report.checks.some((c) => c.id === "overflow");

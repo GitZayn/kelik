@@ -58,7 +58,7 @@ describe("engine spacing QA", () => {
   it("fails when section padding is stripped", async () => {
     const generated = generateSite(BRIEF);
     const files: ProjectFiles = { ...generated.files };
-    files["styles.kelik"] = (files["styles.kelik"] as string).replace('PADDING "48px 0"', 'PADDING "0px"');
+    files["styles.kelik"] = (files["styles.kelik"] as string).replace('PADDING "56px 0"', 'PADDING "0px"');
     const report = await qaProjectFiles(files, { browser: false });
     expect(report.checks.some((c) => c.id === "spacing-section" && c.status === "fail")).toBe(true);
   });

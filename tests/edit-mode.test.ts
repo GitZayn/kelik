@@ -452,9 +452,15 @@ END PAGE
     // kelik.zee-developers.co.uk (was kelik-theta.vercel.app)
     // and the proof records compilerVersion 3.10.1; scene and
     // mirror otherwise unchanged.
+    // Recaptured for 3.12.0: the 3.11 canvas runtime
+    // (Effects/FitLab) landed after the previous capture, so
+    // plain canvas output changed; versions are normalised out
+    // by normalisedHash, and Live-Data adds no bytes to a page
+    // without BIND (runtime, config and proof.live absent).
+    // Fixture content and mirror unchanged.
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "8726908462e8827e60f0c9e259fcd8a627d20d02ca2c1a5b3bd37cd94f58cfa2",
+      "ff455eff8c2cefe5b0d4c586c6605400771378e96be50956beff97cb935f9923",
     );
   });
 });

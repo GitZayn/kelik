@@ -56,7 +56,7 @@ describe("grammar.json", () => {
     expect(grammar.defaultTarget).toBe("html");
     expect(grammar.actions).toEqual(["OPEN_CONTACT", "SUBMIT_FORM"]);
     expect(grammar.inputTypes).toEqual([
-      "TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE", "SELECT", "TEXTAREA",
+      "TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE", "SELECT", "TEXTAREA", "PILLS",
     ]);
 
     const names = grammar.commands.map((c) => c.name);
