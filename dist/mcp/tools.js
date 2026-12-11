@@ -1,0 +1,451 @@
+/**
+ * Kelik MCP tools (spec 3.9): the tool surface an MCP-capable agent
+ * calls. Every handler is deterministic, returns structured data,
+ * and never throws across the protocol boundary — failures come back
+ * as { ok: false, error } tool results (or MCP isError results for
+ * invalid arguments).
+ *
+ * Security posture: handlers operate only on the inputs they are
+ * given (source strings / in-memory file maps). No handler reads or
+ * writes the filesystem, and none makes network calls. QA browser
+ * checks run only when the caller explicitly passes browser: true.
+ */
+import { compile } from "../compiler.js";
+import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "../grammar.js";
+import { verifyDocument } from "../verify.js";
+import { explain } from "../explain.js";
+import { hasErrors } from "../diagnostics.js";
+import { expandA11yChecks } from "../proof.js";
+import { buildLanguageCard } from "./language-card.js";
+import { buildProject, generateSite, qaProjectFiles, repairProjectFiles, validateBrief, } from "../engine/index.js";
+/* ------------------------------------------------------------------ */
+/* Shared helpers                                                      */
+/* ------------------------------------------------------------------ */
+function diagJson(d) {
+    const out = {
+        severity: d.severity,
+        code: d.code,
+        message: d.message,
+        span: {
+            line: d.span.line,
+            column: d.span.column,
+            endLine: d.span.endLine,
+            endColumn: d.span.endColumn,
+            ...(d.span.file ? { file: d.span.file } : {}),
+        },
+    };
+    if (d.fix) {
+        out.fix = {
+            description: d.fix.description,
+            edits: d.fix.edits.map((e) => ({
+                line: e.line,
+                column: e.column,
+                endLine: e.endLine,
+                endColumn: e.endColumn,
+                newText: e.newText,
+            })),
+        };
+    }
+    return out;
+}
+function proofJson(result) {
+    if (!result.proof)
+        return null;
+    const p = result.proof;
+    return {
+        compilerVersion: p.kelik,
+        specVersion: p.spec,
+        target: result.target,
+        bytes: result.stats.bytes,
+        gzipBytes: result.stats.gzipBytes,
+        requests: result.stats.requests,
+        externalRequests: result.stats.externalRequests,
+        budgetLimit: result.stats.budgetLimit,
+        budgetOk: result.stats.budgetOk,
+        requestBudgetLimit: result.stats.requestBudgetLimit,
+        requestBudgetOk: result.stats.requestBudgetOk,
+        budgetRelaxed: result.stats.budgetRelaxed,
+        requestBudgetRelaxed: result.stats.requestBudgetRelaxed,
+        a11yChecks: expandA11yChecks(p.a11y.checks),
+        a11yTapTargets: p.a11y.tapTargets ?? [0, 0, true],
+        a11yFormLabels: p.a11y.formLabels ?? [0, 0, true],
+        proofBytes: result.stats.proofBytes,
+        buildHash: p.build,
+        mirrorOk: p.mirrorOk,
+        parts: result.parts,
+    };
+}
+function compileSummary(result, includeOutput) {
+    const ok = result.output !== null && !hasErrors(result.diagnostics);
+    const out = {
+        ok,
+        target: result.target,
+        bytes: result.stats.bytes,
+        gzipBytes: result.stats.gzipBytes,
+        requests: result.stats.requests,
+        externalRequests: result.stats.externalRequests,
+        budgetLimit: result.stats.budgetLimit,
+        budgetOk: result.stats.budgetOk,
+        requestBudgetLimit: result.stats.requestBudgetLimit,
+        requestBudgetOk: result.stats.requestBudgetOk,
+        proof: proofJson(result),
+        diagnostics: result.diagnostics.map(diagJson),
+        errorCount: result.diagnostics.filter((d) => d.severity === "error").length,
+        warningCount: result.diagnostics.filter((d) => d.severity === "warning").length,
+    };
+    if (includeOutput)
+        out.html = result.output;
+    return out;
+}
+function asFiles(args) {
+    const files = args.files;
+    if (files !== undefined) {
+        if (typeof files !== "object" || files === null || Array.isArray(files))
+            return null;
+        const map = {};
+        for (const [k, v] of Object.entries(files)) {
+            if (typeof v !== "string")
+                return null;
+            map[k] = v;
+        }
+        return map;
+    }
+    const source = args.source;
+    if (typeof source === "string")
+        return { "index.kelik": source };
+    return null;
+}
+function invalid(message) {
+    return { data: { ok: false, error: message }, isError: true };
+}
+function qaJson(report, full) {
+    const checks = full
+        ? report.checks
+        : report.checks.filter((c) => c.status !== "pass");
+    return {
+        ok: report.ok,
+        summary: report.summary,
+        checks: checks.map((c) => ({ id: c.id, label: c.label, status: c.status, detail: c.detail })),
+        note: full
+            ? "All checks listed."
+            : "Only non-passing checks listed; pass full: true for every check.",
+    };
+}
+/* ------------------------------------------------------------------ */
+/* kelik_grammar                                                       */
+/* ------------------------------------------------------------------ */
+const grammarTool = {
+    name: "kelik_grammar",
+    description: "Return the Kelik language card: every command, block, style property, rule and error code an agent needs to author valid Kelik pages. Call this first, before writing any Kelik source. Deterministic; generated from the compiler's own grammar tables.",
+    inputSchema: {
+        type: "object",
+        properties: {
+            format: {
+                type: "string",
+                enum: ["card", "json"],
+                description: "card = compact text language card (default); json = full grammar.json structure.",
+            },
+        },
+        additionalProperties: false,
+    },
+};
+function grammarHandler(args) {
+    const format = args.format ?? "card";
+    if (format !== "card" && format !== "json")
+        return invalid("format must be \"card\" or \"json\"");
+    if (format === "json") {
+        return { data: { ok: true, compilerVersion: COMPILER_VERSION, specVersion: SPEC_VERSION, grammar: buildGrammarJson() } };
+    }
+    return { data: { ok: true, compilerVersion: COMPILER_VERSION, specVersion: SPEC_VERSION, card: buildLanguageCard() } };
+}
+/* ------------------------------------------------------------------ */
+/* kelik_compile                                                       */
+/* ------------------------------------------------------------------ */
+const compileTool = {
+    name: "kelik_compile",
+    description: "Compile Kelik source to a self-contained HTML or canvas document. Pass `source` for a single page or `files` (path → content map, including kelik.json) for a multi-page project. Returns ok, byte/gzip/request stats, the proof record summary, and structured diagnostics with machine-applicable fixes. On any error, ok is false and no output is returned — never partial success. Set output: \"full\" to also receive the HTML.",
+    inputSchema: {
+        type: "object",
+        properties: {
+            source: { type: "string", description: "Single-page Kelik source." },
+            files: {
+                type: "object",
+                description: "Project file map: relative path → file content (e.g. {\"index.kelik\": \"...\", \"kelik.json\": \"{...}\"}).",
+                additionalProperties: { type: "string" },
+            },
+            target: { type: "string", enum: ["html", "canvas"], description: "Output target (default: page HEAD TARGET, else html)." },
+            budget: { type: "number", description: "Project default byte budget (a page HEAD BUDGET overrides it)." },
+            requestBudget: { type: "number", description: "Project default external-request budget (a page HEAD REQUESTS overrides it)." },
+            output: { type: "string", enum: ["summary", "full"], description: "summary (default) omits HTML; full includes it." },
+        },
+        additionalProperties: false,
+    },
+};
+function compileHandler(args) {
+    const includeOutput = args.output === "full";
+    const target = args.target === "html" || args.target === "canvas" ? args.target : undefined;
+    if (args.target !== undefined && target === undefined)
+        return invalid("target must be \"html\" or \"canvas\"");
+    const budget = typeof args.budget === "number" && Number.isFinite(args.budget) ? Math.floor(args.budget) : undefined;
+    const requestBudget = typeof args.requestBudget === "number" && Number.isFinite(args.requestBudget) && args.requestBudget >= 0
+        ? Math.floor(args.requestBudget)
+        : undefined;
+    if (args.files !== undefined) {
+        const files = asFiles(args);
+        if (!files)
+            return invalid("files must be an object mapping paths to string contents");
+        const build = buildProject(files);
+        return {
+            data: {
+                ok: build.ok,
+                pages: build.pages.map((p) => ({ file: p.file, path: p.path, ...compileSummary(p.result, includeOutput) })),
+            },
+        };
+    }
+    if (typeof args.source !== "string")
+        return invalid("provide either source (string) or files (object)");
+    const result = compile(args.source, { target, defaultBudget: budget ?? null, defaultRequestBudget: requestBudget ?? null });
+    return { data: compileSummary(result, includeOutput) };
+}
+/* ------------------------------------------------------------------ */
+/* kelik_verify                                                        */
+/* ------------------------------------------------------------------ */
+const verifyTool = {
+    name: "kelik_verify",
+    description: "Verify a compiled Kelik document: recompute its embedded proof record from the file itself and report PASS/FAIL per claim (bytes, budget, mirror parity, security scans). Use after kelik_compile with output: \"full\", or on any Kelik-built HTML you were handed.",
+    inputSchema: {
+        type: "object",
+        properties: {
+            html: { type: "string", description: "The compiled HTML document to verify." },
+        },
+        required: ["html"],
+        additionalProperties: false,
+    },
+};
+function verifyHandler(args) {
+    if (typeof args.html !== "string" || args.html.length === 0)
+        return invalid("html (non-empty string) is required");
+    const report = verifyDocument(args.html);
+    return {
+        data: {
+            ok: report.ok,
+            verdict: report.ok ? "PASS" : "FAIL",
+            target: report.target,
+            bytes: report.bytes,
+            claims: report.claims.map((c) => ({
+                name: c.name,
+                ok: c.ok,
+                detail: c.detail,
+                ...(c.expected !== undefined ? { expected: c.expected } : {}),
+                ...(c.actual !== undefined ? { actual: c.actual } : {}),
+            })),
+        },
+    };
+}
+/* ------------------------------------------------------------------ */
+/* kelik_explain                                                       */
+/* ------------------------------------------------------------------ */
+const explainTool = {
+    name: "kelik_explain",
+    description: "Explain Kelik things in agent terms. Pass `code` (e.g. \"KL3022\") for a diagnostic code's meaning and how to fix it; pass `construct` (e.g. \"CAROUSEL\") for a command's spec, props and example; or pass `source` for a structured walkthrough of a page (outline, sizes, budget, checks, suggestions).",
+    inputSchema: {
+        type: "object",
+        properties: {
+            code: { type: "string", description: "Diagnostic code, e.g. KL3022." },
+            construct: { type: "string", description: "Command name, e.g. CAROUSEL or FORM." },
+            source: { type: "string", description: "Kelik source to walk through." },
+        },
+        additionalProperties: false,
+    },
+};
+function explainHandler(args) {
+    const g = buildGrammarJson();
+    if (typeof args.code === "string") {
+        const code = args.code.trim().toUpperCase();
+        const found = g.errorCodes.find((e) => e.code.toUpperCase() === code);
+        if (!found)
+            return { data: { ok: false, error: `unknown diagnostic code: ${code}`, knownCodes: g.errorCodes.map((e) => e.code) } };
+        return {
+            data: {
+                ok: true,
+                code: found.code,
+                meaning: found.meaning,
+                guidance: "Diagnostics carry a 1-based span and usually a machine-applicable fix (text edits). Apply the fix from the kelik_compile diagnostic, or call kelik_repair to apply all fixes automatically, then recompile. Pass `source` to kelik_explain to see each fixable diagnostic with a \"yours → fixed\" diff of the lines its fix changes.",
+            },
+        };
+    }
+    if (typeof args.construct === "string") {
+        const name = args.construct.trim().toUpperCase();
+        const found = g.commands.find((c) => c.name.toUpperCase() === name);
+        if (!found)
+            return { data: { ok: false, error: `unknown construct: ${name}`, knownConstructs: g.commands.map((c) => c.name) } };
+        return { data: { ok: true, construct: found } };
+    }
+    if (typeof args.source === "string") {
+        const report = explain(args.source);
+        return { data: { ok: true, report: report } };
+    }
+    return invalid("provide one of: code, construct, source");
+}
+/* ------------------------------------------------------------------ */
+/* kelik_generate                                                      */
+/* ------------------------------------------------------------------ */
+const generateTool = {
+    name: "kelik_generate",
+    description: "Run the full Kelik Generation Engine from a structured business brief: validate → generate → repair → QA → compiled summary. Returns the generated project sources, owner TODOs (data the brief lacked — prices are never invented), the QA report and per-page compile summaries. Brief fields: name, type (driving-school | trades | restaurant | salon | generic-business), tagline, description, location {city, areas, address}, contact {phone, whatsapp, email}, services [{name, description, price, duration}], hours, hoursText, photos [{src, alt}], reviews [{author, text, rating}], brand {primary, accent, background, ink, logo}, pages, tone, form {action, web3formsKey, subject}, effects {particles: bool|{count,color,speed,linked}, reveal: bool|{words}, parallax, gradient} (spec 3.11 decorative motion, reduced-motion safe, particle-budgeted), features {videoHero {src,poster,bytes}, counters [{value,suffix,label}], peekCarousel, modals, autoTabs, wizard, stickyLocations, consent, backToTop, steps, mosaic, hoverCards, megaMenu, videoLightbox} (spec 3.11 FitLab interaction pack; counter values and video files come only from the brief).",
+    inputSchema: {
+        type: "object",
+        properties: {
+            brief: { type: "object", description: "The business brief (see tool description for fields)." },
+            browser: { type: "boolean", description: "Run headless-browser QA checks too (default false; static checks always run)." },
+            output: { type: "string", enum: ["summary", "full"], description: "full also includes compiled HTML per page." },
+        },
+        required: ["brief"],
+        additionalProperties: false,
+    },
+};
+async function generateHandler(args) {
+    if (typeof args.brief !== "object" || args.brief === null)
+        return invalid("brief (object) is required");
+    const validation = validateBrief(args.brief);
+    if (!validation.ok || validation.brief === null) {
+        return {
+            data: {
+                ok: false,
+                stage: "validate",
+                diagnostics: validation.diagnostics.map((d) => ({ severity: d.severity, code: d.code, message: d.message, path: d.path, ...(d.fix ? { fix: d.fix } : {}) })),
+            },
+        };
+    }
+    const generated = generateSite(args.brief);
+    if (!generated.ok) {
+        return {
+            data: {
+                ok: false,
+                stage: "generate",
+                diagnostics: generated.diagnostics.map((d) => ({ severity: d.severity, code: d.code, message: d.message, path: d.path, ...(d.fix ? { fix: d.fix } : {}) })),
+            },
+        };
+    }
+    const { files, report: repair } = repairProjectFiles(generated.files);
+    const qa = await qaProjectFiles(files, { browser: args.browser === true, outDir: null });
+    const build = buildProject(files);
+    const includeOutput = args.output === "full";
+    return {
+        data: {
+            ok: build.ok && qa.ok,
+            pack: generated.pack,
+            pages: generated.pages.map((p) => ({ kind: p.kind, path: p.path, label: p.label })),
+            files,
+            todos: generated.todos,
+            repair: {
+                ok: repair.ok,
+                fixesApplied: repair.fixesApplied,
+                changedFiles: repair.changedFiles,
+                remaining: repair.remaining.map((r) => ({ file: r.file, diagnostic: diagJson(r.diagnostic) })),
+            },
+            qa: qaJson(qa, false),
+            compiled: build.pages.map((p) => ({ file: p.file, path: p.path, ...compileSummary(p.result, includeOutput) })),
+        },
+    };
+}
+/* ------------------------------------------------------------------ */
+/* kelik_repair                                                        */
+/* ------------------------------------------------------------------ */
+const repairTool = {
+    name: "kelik_repair",
+    description: "Repair Kelik source automatically: compile, apply the compiler's machine-applicable fixes, and repeat until clean (or only unfixable diagnostics remain). Pass `source` or `files`. Returns the repaired source/files, every fix applied per iteration, and any remaining diagnostics. Deterministic; never rewrites by guessing — only compiler-issued fixes are applied.",
+    inputSchema: {
+        type: "object",
+        properties: {
+            source: { type: "string", description: "Single-page Kelik source to repair." },
+            files: { type: "object", description: "Project file map to repair.", additionalProperties: { type: "string" } },
+            maxIterations: { type: "number", description: "Compile→fix rounds (default 8, max 32)." },
+        },
+        additionalProperties: false,
+    },
+};
+function repairHandler(args) {
+    const files = asFiles(args);
+    if (!files)
+        return invalid("provide either source (string) or files (object)");
+    const maxIterations = typeof args.maxIterations === "number" ? args.maxIterations : undefined;
+    const { files: repaired, report } = repairProjectFiles(files, { maxIterations });
+    const single = args.files === undefined;
+    return {
+        data: {
+            ok: report.ok,
+            fixesApplied: report.fixesApplied,
+            changedFiles: report.changedFiles,
+            iterations: report.iterations.map((it) => ({
+                iteration: it.iteration,
+                errorsBefore: it.errorsBefore,
+                warningsBefore: it.warningsBefore,
+                errorsAfter: it.errorsAfter,
+                fixes: it.applied.map((f) => ({ file: f.file, code: f.code, description: f.description })),
+            })),
+            remaining: report.remaining.map((r) => ({ file: r.file, diagnostic: diagJson(r.diagnostic) })),
+            ...(single ? { source: repaired["index.kelik"] ?? "" } : { files: repaired }),
+        },
+    };
+}
+/* ------------------------------------------------------------------ */
+/* kelik_qa                                                            */
+/* ------------------------------------------------------------------ */
+const qaTool = {
+    name: "kelik_qa",
+    description: "Run Kelik QA over a page or project: compile cleanliness, budgets, SEO/meta completeness, accessibility (contrast, alt text, tap targets), form wiring, honesty checks (no invented prices), and — with browser: true — headless viewport checks (overflow, tap targets) at desktop-1300 and mobile-390. Returns a structured pass/fail/warn/skip report. Static checks always run; browser checks are opt-in.",
+    inputSchema: {
+        type: "object",
+        properties: {
+            source: { type: "string", description: "Single-page Kelik source." },
+            files: { type: "object", description: "Project file map.", additionalProperties: { type: "string" } },
+            browser: { type: "boolean", description: "Also run headless-browser viewport checks (default false)." },
+            full: { type: "boolean", description: "List every check, not only non-passing ones (default false)." },
+        },
+        additionalProperties: false,
+    },
+};
+async function qaHandler(args) {
+    const files = asFiles(args);
+    if (!files)
+        return invalid("provide either source (string) or files (object)");
+    const report = await qaProjectFiles(files, { browser: args.browser === true, outDir: null });
+    return { data: qaJson(report, args.full === true) };
+}
+/* ------------------------------------------------------------------ */
+/* Registry                                                            */
+/* ------------------------------------------------------------------ */
+export const MCP_TOOLS = [
+    grammarTool,
+    compileTool,
+    verifyTool,
+    explainTool,
+    generateTool,
+    repairTool,
+    qaTool,
+];
+const HANDLERS = {
+    kelik_grammar: grammarHandler,
+    kelik_compile: compileHandler,
+    kelik_verify: verifyHandler,
+    kelik_explain: explainHandler,
+    kelik_generate: generateHandler,
+    kelik_repair: repairHandler,
+    kelik_qa: qaHandler,
+};
+export async function callTool(name, args) {
+    const handler = HANDLERS[name];
+    if (!handler)
+        return invalid(`unknown tool: ${name}`);
+    try {
+        return await handler(args ?? {});
+    }
+    catch (err) {
+        return {
+            data: { ok: false, error: `tool ${name} failed: ${err instanceof Error ? err.message : String(err)}` },
+            isError: true,
+        };
+    }
+}
+//# sourceMappingURL=tools.js.map
