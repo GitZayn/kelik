@@ -1,0 +1,326 @@
+/**
+ * Kelik Plugin SDK — marketplace registry (spec 3.15).
+ *
+ * The public registry is a static JSON index (GitHub-hosted:
+ * GitZayn/kelik-extensions) listing extension packages with
+ * their content hashes and badges:
+ *
+ * - **Verified** — the package passed `kelik extension test` in
+ *   registry CI at the pinned hash.
+ * - **Community** — listed without CI verification. Studio may
+ *   install it only after an explicit warning, and the local
+ *   gauntlet + build gate still run. A badge never replaces
+ *   local verification; it only tells owners what CI saw.
+ *
+ * Hash pinning: the index carries the SHA-256 package hash.
+ * Studio refuses a download whose hash differs (KL3158), and
+ * records the hash at install, so a package that changes under
+ * the same version cannot silently replace the installed one
+ * (KL3159).
+ *
+ * The index is cached under the project's .kelik-cache so the
+ * gallery works offline with the last-seen index, labelled as
+ * cached. Transport is https-only (localhost http for tests),
+ * reusing the component-registry rule.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { compareVersions, parseExtensionJson, } from "./manifest.js";
+import { readZipPackage } from "./package.js";
+export const DEFAULT_EXTENSIONS_REGISTRY = "https://raw.githubusercontent.com/GitZayn/kelik-extensions/main/index.json";
+const defaultFetchBytes = async (url) => {
+    const response = await fetch(url, { redirect: "follow" });
+    return { ok: response.ok, status: response.status, bytes: async () => Buffer.from(await response.arrayBuffer()) };
+};
+function err(code, message, fix, p) {
+    return { code, severity: "error", message, fix, ...(p ? { path: p } : {}) };
+}
+function isRecord(v) {
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function urlAllowed(raw) {
+    try {
+        const url = new URL(raw);
+        if (url.protocol === "https:")
+            return true;
+        return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1");
+    }
+    catch {
+        return false;
+    }
+}
+const SLUG = /^[a-z][a-z0-9-]*$/;
+const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const HASH = /^[0-9a-f]{64}$/;
+/** Validate a marketplace index. Collects every problem. */
+export function validateMarketplaceIndex(raw) {
+    const diagnostics = [];
+    if (!isRecord(raw)) {
+        return { index: null, diagnostics: [err("KL3158", "The extensions registry index must be a JSON object.", "Publish an index with registryVersion 1 and an extensions array.")] };
+    }
+    if (raw.registryVersion !== 1) {
+        diagnostics.push(err("KL3158", `"registryVersion" must be 1, found ${JSON.stringify(raw.registryVersion)}.`, "Set \"registryVersion\": 1.", "registryVersion"));
+    }
+    if (!Array.isArray(raw.extensions)) {
+        diagnostics.push(err("KL3158", `"extensions" must be an array.`, "List one entry per published extension version.", "extensions"));
+        return { index: null, diagnostics };
+    }
+    const entries = [];
+    const seen = new Set();
+    raw.extensions.forEach((entry, i) => {
+        const at = `extensions[${i}]`;
+        if (!isRecord(entry)) {
+            diagnostics.push(err("KL3158", `${at} must be an object.`, "Give name, version, author, description, packageUrl, hash and badge.", at));
+            return;
+        }
+        const name = typeof entry.name === "string" ? entry.name.trim() : "";
+        const version = typeof entry.version === "string" ? entry.version.trim() : "";
+        const author = typeof entry.author === "string" ? entry.author.trim() : "";
+        const description = typeof entry.description === "string" ? entry.description.trim() : "";
+        const category = typeof entry.category === "string" ? entry.category.trim() : "Other";
+        const minKelik = typeof entry.minKelik === "string" ? entry.minKelik.trim() : "3.15";
+        const packageUrl = typeof entry.packageUrl === "string" ? entry.packageUrl.trim() : "";
+        const hash = typeof entry.hash === "string" ? entry.hash.trim().toLowerCase() : "";
+        const badge = entry.badge;
+        let bad = false;
+        const badField = (field, want) => {
+            diagnostics.push(err("KL3158", `${at}.${field} ${want}.`, "Fix the registry entry; Studio refuses entries it cannot pin and describe.", at));
+            bad = true;
+        };
+        if (!SLUG.test(name))
+            badField("name", "must be a lowercase slug");
+        if (!SEMVER.test(version))
+            badField("version", "must be a version like \"1.0.0\"");
+        if (author === "")
+            badField("author", "must name the author");
+        if (description.length < 10)
+            badField("description", "must describe the extension in at least 10 characters");
+        if (!/^\d+\.\d+(?:\.\d+)?$/.test(minKelik))
+            badField("minKelik", "must be a version like \"3.15\"");
+        if (!urlAllowed(packageUrl))
+            badField("packageUrl", "must be an https URL (http only for localhost)");
+        if (!HASH.test(hash))
+            badField("hash", "must be the package sha256 (64 hex characters) — run kelik extension test to print it");
+        if (badge !== "verified" && badge !== "community")
+            badField("badge", "must be \"verified\" or \"community\"");
+        const key = `${name}@${version}`;
+        if (seen.has(key))
+            badField("version", `duplicates ${key} — one entry per version`);
+        seen.add(key);
+        if (bad)
+            return;
+        entries.push({
+            name,
+            version,
+            author,
+            description,
+            category,
+            minKelik,
+            packageUrl,
+            hash,
+            badge: badge,
+            permissions: isRecord(entry.permissions)
+                ? entry.permissions
+                : {
+                    data: { read: [], write: [] },
+                    forms: { destinations: [] },
+                    liveData: false,
+                    externalLinks: [],
+                    externalMedia: [],
+                    effects: { particles: 0 },
+                    budgets: { maxDeltaBytes: 25000, maxExternalRequests: 0 },
+                },
+        });
+    });
+    if (diagnostics.some((d) => d.severity === "error"))
+        return { index: null, diagnostics };
+    return {
+        index: {
+            registryVersion: 1,
+            name: typeof raw.name === "string" ? raw.name : "Kelik Extensions",
+            extensions: entries,
+        },
+        diagnostics,
+    };
+}
+/** Latest entry per extension name (highest version). */
+export function latestEntries(index) {
+    const byName = new Map();
+    for (const entry of index.extensions) {
+        const current = byName.get(entry.name);
+        if (!current || compareVersions(entry.version, current.version) > 0)
+            byName.set(entry.name, entry);
+    }
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function cachePath(projectDir) {
+    return path.join(projectDir, ".kelik-cache", "extensions-index.json");
+}
+/**
+ * Fetch the marketplace index, caching it under the project.
+ * On fetch failure the cached index is served (labelled cached);
+ * with no cache the failure is reported, never faked.
+ */
+export async function loadMarketplaceIndex(options) {
+    const url = options.registryUrl ?? DEFAULT_EXTENSIONS_REGISTRY;
+    const fetchBytes = options.fetchBytes ?? defaultFetchBytes;
+    const diagnostics = [];
+    if (!urlAllowed(url)) {
+        return {
+            index: { registryVersion: 1, name: "Kelik Extensions", extensions: [] },
+            source: url,
+            cached: false,
+            diagnostics: [err("KL3158", `Refusing registry URL ${url}: registries must be https (http only for localhost).`, "Use the https index URL.")],
+        };
+    }
+    try {
+        const response = await fetchBytes(url);
+        if (!response.ok)
+            throw new Error(`HTTP ${response.status}`);
+        const text = (await response.bytes()).toString("utf8");
+        const parsed = parseExtensionJson(text, "extensions registry index");
+        if (parsed.value === null) {
+            return { index: { registryVersion: 1, name: "Kelik Extensions", extensions: [] }, source: url, cached: false, diagnostics: parsed.diagnostics };
+        }
+        const validated = validateMarketplaceIndex(parsed.value);
+        if (validated.index === null) {
+            return { index: { registryVersion: 1, name: "Kelik Extensions", extensions: [] }, source: url, cached: false, diagnostics: validated.diagnostics };
+        }
+        if (options.projectDir) {
+            try {
+                const file = cachePath(options.projectDir);
+                mkdirSync(path.dirname(file), { recursive: true });
+                writeFileSync(file, text, "utf8");
+            }
+            catch {
+                /* cache is best-effort */
+            }
+        }
+        return { index: validated.index, source: url, cached: false, diagnostics };
+    }
+    catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        if (options.projectDir && existsSync(cachePath(options.projectDir))) {
+            try {
+                const text = readFileSync(cachePath(options.projectDir), "utf8");
+                const parsed = parseExtensionJson(text, "cached extensions registry index");
+                const validated = parsed.value !== null ? validateMarketplaceIndex(parsed.value) : { index: null, diagnostics: [] };
+                if (validated.index !== null) {
+                    return {
+                        index: validated.index,
+                        source: url,
+                        cached: true,
+                        diagnostics: [{
+                                code: "KL3158",
+                                severity: "warning",
+                                message: `The registry could not be reached (${message}); showing the last downloaded index. Installs still verify hashes locally.`,
+                                fix: "Reconnect to refresh the gallery.",
+                            }],
+                    };
+                }
+            }
+            catch {
+                /* fall through to the failure below */
+            }
+        }
+        return {
+            index: { registryVersion: 1, name: "Kelik Extensions", extensions: [] },
+            source: url,
+            cached: false,
+            diagnostics: [err("KL3158", `Cannot fetch the extensions registry (${message}).`, "Check the connection, or install from a .zip file instead.")],
+        };
+    }
+}
+/**
+ * Download one marketplace package and pin it to the index hash.
+ * A hash mismatch is KL3158 — the bytes are not what CI verified.
+ */
+export async function fetchMarketplacePackage(entry, fetchBytes = defaultFetchBytes) {
+    if (!urlAllowed(entry.packageUrl)) {
+        return { pkg: null, diagnostics: [err("KL3158", `Refusing package URL ${entry.packageUrl}: packages must be https.`, "Publish the package over https.")] };
+    }
+    let data;
+    try {
+        const response = await fetchBytes(entry.packageUrl);
+        if (!response.ok)
+            throw new Error(`HTTP ${response.status}`);
+        data = await response.bytes();
+    }
+    catch (e) {
+        return { pkg: null, diagnostics: [err("KL3158", `Cannot download "${entry.name}": ${e instanceof Error ? e.message : String(e)}`, "Try again, or install from a .zip file.")] };
+    }
+    if (data.length > 6 * 1024 * 1024) {
+        return { pkg: null, diagnostics: [err("KL3158", `The "${entry.name}" download is over 6 MB — refused.`, "Extension packages are small declarative zips.")] };
+    }
+    const loaded = readZipPackage(data, entry.packageUrl);
+    if (loaded.pkg === null)
+        return loaded;
+    if (loaded.pkg.hash !== entry.hash) {
+        return {
+            pkg: null,
+            diagnostics: [err("KL3158", `The downloaded "${entry.name}" package hash (${loaded.pkg.hash.slice(0, 12)}…) does not match the registry pin (${entry.hash.slice(0, 12)}…) — the bytes are not what the registry verified. Refusing.`, "Do not install this download. Report the mismatch to the registry maintainers.")],
+        };
+    }
+    if (loaded.pkg.manifest.name !== entry.name || loaded.pkg.manifest.version !== entry.version) {
+        return {
+            pkg: null,
+            diagnostics: [err("KL3158", `The registry lists ${entry.name} ${entry.version} but the package declares ${loaded.pkg.manifest.name} ${loaded.pkg.manifest.version}.`, "Fix the registry entry to match the package manifest.")],
+        };
+    }
+    return loaded;
+}
+/**
+ * Permission diff between two manifest versions, for update
+ * approval: anything newly granted needs fresh owner approval.
+ */
+export function permissionDiff(before, after) {
+    const flatten = (p) => {
+        const out = new Set();
+        for (const t of p.data.read)
+            out.add(`data:read:${t}`);
+        for (const t of p.data.write)
+            out.add(`data:write:${t}`);
+        for (const d of p.forms.destinations)
+            out.add(`form:${d.name}:${d.kind}:${d.url ?? ""}`);
+        if (p.liveData)
+            out.add("live-data");
+        for (const h of p.externalLinks)
+            out.add(`link:${h}`);
+        for (const h of p.externalMedia)
+            out.add(`media:${h}`);
+        if (p.effects.particles > 0)
+            out.add(`particles:${p.effects.particles}`);
+        out.add(`budget-bytes:${p.budgets.maxDeltaBytes}`);
+        out.add(`budget-requests:${p.budgets.maxExternalRequests}`);
+        return out;
+    };
+    const a = flatten(before);
+    const b = flatten(after);
+    const added = [...b].filter((x) => {
+        if (a.has(x))
+            return false;
+        // Numeric widenings count as added.
+        if (x.startsWith("particles:") && before.effects.particles > 0)
+            return after.effects.particles > before.effects.particles;
+        if (x.startsWith("budget-bytes:"))
+            return after.budgets.maxDeltaBytes > before.budgets.maxDeltaBytes;
+        if (x.startsWith("budget-requests:"))
+            return after.budgets.maxExternalRequests > before.budgets.maxExternalRequests;
+        return true;
+    });
+    const removed = [...a].filter((x) => {
+        if (b.has(x))
+            return false;
+        // A numeric token replaced by a larger value is a widening (counted
+        // in `added`), not a removal; a smaller value is a narrowing.
+        if (x.startsWith("particles:"))
+            return after.effects.particles < before.effects.particles;
+        if (x.startsWith("budget-bytes:"))
+            return after.budgets.maxDeltaBytes < before.budgets.maxDeltaBytes;
+        if (x.startsWith("budget-requests:"))
+            return after.budgets.maxExternalRequests < before.budgets.maxExternalRequests;
+        return true;
+    });
+    return { added: added.sort(), removed: removed.sort() };
+}
+//# sourceMappingURL=marketplace.js.map

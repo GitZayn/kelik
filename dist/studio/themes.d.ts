@@ -1,0 +1,160 @@
+/**
+ * Kelik Studio — Themes (spec 3.13, Studio Power Pack).
+ *
+ * The WordPress-themes analogue, Kelik-style: a theme is a
+ * curated design preset (palette + font pairing + radius/shadow/
+ * spacing personality) applied by rewriting the site's design
+ * tokens, its class library and its layout fonts — never by
+ * injecting runtime CSS. Applying a theme is a source edit like
+ * any other: it lands as a draft, publishes through the same
+ * build + proof gate, and rolls back through history.
+ *
+ * Contrast guarantee: every text/background pair the theme
+ * controls is measured before applying. A pair below WCAG AA
+ * 4.5:1 is auto-adjusted by the smallest deterministic move
+ * (the same nearest-variant search the compiler uses for
+ * KL3051 fixes) and the adjustment is reported in plain
+ * language — a theme can never silently make text unreadable.
+ * If no adjustment can satisfy every pair, the apply is
+ * refused (KL3135) and nothing changes.
+ */
+import type { ClassDefNode } from "../ast.js";
+import type { KelikProject } from "../project.js";
+import type { FileProvider } from "../editor/model.js";
+export interface ThemePalette {
+    /** Primary brand colour (buttons, bands, eyebrows). */
+    brand: string;
+    /** Secondary accent (highlights, chips). */
+    accent: string;
+    /** Page background. */
+    paper: string;
+    /** Main text colour. */
+    ink: string;
+    /** Soft band / card-tint background. */
+    surface: string;
+    /** Secondary text colour. */
+    muted: string;
+    /** Text colour on brand backgrounds (derived, contrast-checked). */
+    onBrand: string;
+}
+export interface ThemePreset {
+    id: string;
+    name: string;
+    description: string;
+    palette: Omit<ThemePalette, "onBrand">;
+    fonts: {
+        heading: string;
+        body: string;
+    };
+    /** Card/hero corner radius, e.g. "18px". */
+    radius: string;
+    /** Button radius, e.g. "999px" (pill) or "10px". */
+    buttonRadius: string;
+    shadow: "soft" | "card" | "none";
+    /** Section vertical padding, e.g. "56px 0". */
+    sectionPadding: string;
+    /** Heading letter spacing personality. */
+    headingTracking: string;
+    /** Dark themes render on a dark paper colour. */
+    dark?: boolean;
+}
+export declare const THEME_PRESETS: ThemePreset[];
+export declare function themePreset(id: string): ThemePreset | null;
+export interface ContrastPairResult {
+    label: string;
+    fg: string;
+    bg: string;
+    /** Measured ratio after any adjustment (2dp). */
+    ratio: number;
+    target: number;
+    ok: boolean;
+    /** Original colour before adjustment, when adjusted. */
+    adjustedFrom?: string;
+}
+export interface ResolvedPalette {
+    palette: ThemePalette;
+    pairs: ContrastPairResult[];
+    /** Plain-language notes for every automatic adjustment. */
+    notes: string[];
+}
+export declare function isHexColour(value: string): boolean;
+/**
+ * Resolve a palette input into a guaranteed-readable palette.
+ * Deterministic: brand is darkened until white text passes
+ * (the engine's resolvePalette rule), ink is nudged until it
+ * passes on paper and surface, muted is nudged to 4.5 on paper,
+ * accent to 4.5 on paper (it is used for small bold eyebrows
+ * and chips). Throws EditorError KL3135 when a pair cannot be
+ * satisfied at all.
+ */
+export declare function resolveThemePalette(input: {
+    brand: string;
+    accent: string;
+    paper: string;
+    ink: string;
+    surface?: string;
+    muted?: string;
+}): ResolvedPalette;
+export interface ThemePlan {
+    presetId: string;
+    presetName: string;
+    palette: ThemePalette;
+    pairs: ContrastPairResult[];
+    notes: string[];
+    /** kelik.json token superset to merge. */
+    tokens: Record<string, string>;
+    /**
+     * Styles file path + merged content. Null when the theme
+     * classes were merged into layout STYLES blocks instead (the
+     * site keeps its class library in its layout).
+     */
+    stylesPath: string;
+    stylesSource: string | null;
+    /** True when kelik.json must gain "styles": stylesPath. */
+    setStylesPath: boolean;
+    /** Layout file → rewritten source (font changes), when layouts exist. */
+    layoutSources: Record<string, string>;
+    fonts: {
+        heading: string;
+        body: string;
+    };
+}
+/** The class library a theme installs (engine class names + blog classes). */
+export declare function themeClasses(preset: ThemePreset, palette: ThemePalette): ClassDefNode[];
+/** Emit a STYLES block (no file header) from class definitions. */
+export declare function printStylesBlock(classes: ClassDefNode[], indent?: string): string;
+/** Emit a styles file (STYLES block) from class definitions. */
+export declare function printStylesFile(classes: ClassDefNode[], headerNote: string): string;
+/** Merge theme classes into an existing styles file (same-named classes replaced). */
+export declare function mergeThemeStyles(existingSource: string | null, theme: ClassDefNode[]): string;
+/**
+ * Rewrite layout fonts via span edits: STYLE-level FONT becomes
+ * the body stack; H1/H2/H3/HEADER rule FONTs become the heading
+ * stack (inserted when a rule exists without one). Returns null
+ * when the layout has no STYLE block to edit.
+ */
+export declare function themedLayoutSource(source: string, fonts: {
+    heading: string;
+    body: string;
+}, themeClassDefs?: ClassDefNode[]): string | null;
+/**
+ * Build the full theme plan for a project: resolved palette,
+ * token superset (including role remaps for layout STYLE token
+ * references), merged styles, and themed layout sources.
+ */
+export declare function planTheme(project: KelikProject, files: FileProvider, preset: ThemePreset, customPalette?: {
+    brand: string;
+    accent: string;
+    paper: string;
+    ink: string;
+}): ThemePlan;
+/**
+ * The candidate project + files a theme plan would produce,
+ * without writing anything (spec 3.13): Studio compiles the
+ * candidate for live previews, and the apply route writes the
+ * same changes through the store behind the build gate.
+ */
+export declare function themeCandidate(project: KelikProject, files: FileProvider, plan: ThemePlan): {
+    project: KelikProject;
+    files: FileProvider;
+};
