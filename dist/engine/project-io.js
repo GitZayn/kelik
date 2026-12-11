@@ -1,0 +1,199 @@
+/**
+ * Engine project I/O + in-memory project compilation (spec 3.6).
+ *
+ * The engine works on a file map (project-relative POSIX path →
+ * content) so generation, repair and QA are testable without disk.
+ * This module converts between disk and the map, and compiles a
+ * whole project from the map using the same expansion resolvers
+ * the CLI uses (INCLUDE/LAYOUT/tokens/styles/pages).
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { compile } from "../compiler.js";
+import { parseStylesFile } from "../parser.js";
+import { parseBudget, parseRequestBudget } from "../proof.js";
+import { parseProjectJson, projectDataRepos } from "../project.js";
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "qa"]);
+/** Read a project directory into a file map (text files only). */
+export function readProjectFiles(dir) {
+    const files = {};
+    const walk = (current) => {
+        for (const entry of readdirSync(current, { withFileTypes: true })) {
+            if (entry.isDirectory()) {
+                if (!SKIP_DIRS.has(entry.name))
+                    walk(path.join(current, entry.name));
+                continue;
+            }
+            if (!entry.isFile())
+                continue;
+            const absolute = path.join(current, entry.name);
+            const relative = path.relative(dir, absolute).split(path.sep).join("/");
+            files[relative] = readFileSync(absolute, "utf8");
+        }
+    };
+    walk(dir);
+    return files;
+}
+/** Write a file map to disk under `dir`, creating directories. */
+export function writeProjectFiles(dir, files) {
+    const written = [];
+    for (const [relative, content] of Object.entries(files)) {
+        const absolute = path.join(dir, relative);
+        mkdirSync(path.dirname(absolute), { recursive: true });
+        writeFileSync(absolute, content, "utf8");
+        written.push(relative);
+    }
+    return written.sort();
+}
+/** Parse kelik.json from a file map with engine defaults. */
+export function projectConfig(files) {
+    const fallback = {
+        name: "kelik-project",
+        entry: files["index.kelik"] !== undefined ? "index.kelik" : "main.kelik",
+        outDir: "dist",
+        target: null,
+        layouts: {},
+        tokens: {},
+        styles: null,
+        pages: [],
+        budget: null,
+        requestBudget: null,
+        live: null,
+        dataRepos: {},
+    };
+    const raw = files["kelik.json"];
+    if (raw === undefined)
+        return fallback;
+    let parsed;
+    try {
+        parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    }
+    catch {
+        return fallback;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+        return fallback;
+    const record = parsed;
+    const config = { ...fallback };
+    if (typeof record.name === "string" && record.name.trim() !== "")
+        config.name = record.name.trim();
+    if (typeof record.entry === "string" && record.entry.trim() !== "")
+        config.entry = record.entry.trim();
+    if (typeof record.outDir === "string" && record.outDir.trim() !== "")
+        config.outDir = record.outDir.trim();
+    if (record.target === "html" || record.target === "canvas")
+        config.target = record.target;
+    if (record.layouts !== null && typeof record.layouts === "object" && !Array.isArray(record.layouts)) {
+        config.layouts = Object.fromEntries(Object.entries(record.layouts).filter((entry) => typeof entry[1] === "string"));
+    }
+    if (record.tokens !== null && typeof record.tokens === "object" && !Array.isArray(record.tokens)) {
+        config.tokens = Object.fromEntries(Object.entries(record.tokens).filter((entry) => typeof entry[1] === "string"));
+    }
+    if (typeof record.styles === "string" && record.styles.trim() !== "")
+        config.styles = record.styles.trim();
+    if (Array.isArray(record.pages)) {
+        config.pages = record.pages.filter((p) => p !== null &&
+            typeof p === "object" &&
+            typeof p.file === "string" &&
+            typeof p.path === "string" &&
+            typeof p.label === "string");
+    }
+    if (record.forms !== null && typeof record.forms === "object" && !Array.isArray(record.forms)) {
+        const key = record.forms.web3formsKey;
+        if (typeof key === "string" && key.trim() !== "")
+            config.web3formsKey = key.trim();
+    }
+    if (typeof record.budget === "string")
+        config.budget = parseBudget(record.budget);
+    else if (typeof record.budget === "number" && Number.isFinite(record.budget) && record.budget >= 0) {
+        config.budget = Math.floor(record.budget);
+    }
+    const parsedProject = parseProjectJson(raw).project;
+    config.live = parsedProject.live;
+    config.dataRepos = projectDataRepos(parsedProject);
+    if (typeof record.requestBudget === "string")
+        config.requestBudget = parseRequestBudget(record.requestBudget);
+    else if (typeof record.requestBudget === "number" &&
+        Number.isFinite(record.requestBudget) &&
+        record.requestBudget >= 0) {
+        config.requestBudget = Math.floor(record.requestBudget);
+    }
+    return config;
+}
+function resolveFrom(files, relative) {
+    const source = files[relative];
+    return source === undefined ? null : { source, file: relative };
+}
+/** Build ExpandOptions backed by a file map (mirrors the CLI's disk resolvers). */
+export function expandOptionsFromFiles(files, config, pagePath) {
+    const pages = config.pages.map((p) => ({ file: p.file, path: p.path, label: p.label }));
+    return {
+        resolveInclude: (includePath, fromFile) => {
+            const base = fromFile ? path.posix.dirname(fromFile) : ".";
+            const joined = path.posix.normalize(path.posix.join(base, includePath));
+            return resolveFrom(files, joined) ?? resolveFrom(files, includePath);
+        },
+        resolveLayout: (name) => {
+            const rel = config.layouts[name] ?? `layouts/${name}.kelik`;
+            return resolveFrom(files, rel);
+        },
+        tokens: config.tokens,
+        projectStyles: (() => {
+            if (!config.styles)
+                return null;
+            const resolved = resolveFrom(files, config.styles);
+            if (!resolved)
+                return null;
+            const parsed = parseStylesFile(resolved.source);
+            if (parsed.styles) {
+                for (const def of parsed.styles.classes) {
+                    if (def.span.file === undefined)
+                        def.span.file = resolved.file;
+                    if (def.nameSpan.file === undefined)
+                        def.nameSpan.file = resolved.file;
+                }
+            }
+            return parsed.styles;
+        })(),
+        pages,
+        pagePath,
+        web3formsKey: config.web3formsKey,
+    };
+}
+/** Compile every page of a project file map. Never throws. */
+export function buildProject(files) {
+    const config = projectConfig(files);
+    const pageList = config.pages.length > 0
+        ? config.pages
+        : [{ file: config.entry, path: config.entry.replace(/\.kelik$/i, ".html"), label: config.name }];
+    const pages = [];
+    for (const page of pageList) {
+        const source = files[page.file];
+        if (source === undefined)
+            continue;
+        const result = compile(source, {
+            target: config.target ?? undefined,
+            sourceName: path.posix.basename(page.file),
+            defaultBudget: config.budget,
+            defaultRequestBudget: config.requestBudget,
+            expand: expandOptionsFromFiles(files, config, page.path),
+            live: config.live,
+            dataRepos: config.dataRepos,
+        });
+        pages.push({ file: page.file, path: page.path, result });
+    }
+    const ok = pages.length > 0 &&
+        pages.every((p) => p.result.html !== null && !p.result.diagnostics.some((d) => d.severity === "error"));
+    return { config, pages, ok };
+}
+/** True when `dir` exists and is a directory. */
+export function isDirectory(dir) {
+    try {
+        return statSync(dir).isDirectory();
+    }
+    catch {
+        return false;
+    }
+}
+export { existsSync };
+//# sourceMappingURL=project-io.js.map

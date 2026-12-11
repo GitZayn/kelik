@@ -1,0 +1,885 @@
+/**
+ * Kelik Studio core — the pure, browser-safe editing model behind the
+ * visual drag-and-drop editor (Kelik Studio).
+ *
+ * Everything here works on Kelik *source text*: parse → mutate the AST
+ * → print. The printer is the single source of truth for formatting, so
+ * every Studio edit round-trips through the same canonical form the CLI
+ * produces (`print(parse(print(parse(src)))) === print(parse(src))`).
+ *
+ * Browser safety: this module imports only the parser, the printer and
+ * AST types. No Node.js imports, no filesystem, no DOM — it runs
+ * identically under Node (tests) and in the browser (Studio UI).
+ *
+ * Sections: a "section" is one top-level BODY child of a page. Studio
+ * lists, reorders, duplicates and deletes sections, inserts snippet
+ * fragments, and edits the texts and style props inside a section.
+ *
+ * Text paths: `listSections` returns, per section, every editable text
+ * with a stable path of the form `<nodePath>#<field>`:
+ *   - nodePath is `self` for the section node itself, otherwise the
+ *     dot-joined child indices from the section node (`0`, `1.2`, …).
+ *     Tabs and accordion items count as children of TABS / ACCORDION.
+ *   - field is `text` for the node's own text (leaf text, button/link
+ *     label, form title, tab label, accordion item title, …) or
+ *     `prop:NAME` for an editable string prop (ALT, URL, NAME, …).
+ * `setSectionText` resolves the same path back to the AST node, so a
+ * path from `listSections` always edits exactly the text it named.
+ * Paths are positional: they are valid for the source they were listed
+ * from and must be re-listed after a structural edit.
+ *
+ * Breakpoint style edits: Kelik instance props have no breakpoint
+ * dimension, but STYLES classes do (MOBILE / TABLET variants, spec
+ * 3.4). A breakpoint edit therefore creates or updates a generated
+ * class and applies it to the section with a CLASS prop:
+ *   - the class name is seeded from the section index
+ *     (`studio-<index>`, then `studio-<index>-2`, … if taken), but once
+ *     applied it is *stable*: later edits find the section's existing
+ *     `studio-*` class and reuse it, so reordering or deleting other
+ *     sections never merges two sections' breakpoint styles;
+ *   - the prop is upserted into that class's MOBILE or TABLET variant;
+ *   - base (desktop) edits write instance props directly, which win
+ *     over classes in the cascade, so base and breakpoint values can
+ *     coexist without fighting.
+ * Setting a prop value to the empty string removes the prop.
+ */
+import { parse, parseBodyFragment } from "../parser.js";
+import { print } from "../printer.js";
+/* ------------------------------------------------------------------ */
+/* Parsing helpers                                                     */
+/* ------------------------------------------------------------------ */
+const FALLBACK_SPAN = { line: 1, column: 1, endLine: 1, endColumn: 1 };
+function parseOrThrow(source) {
+    const { ast, diagnostics } = parse(source);
+    if (ast === null || ast.page === null) {
+        const first = diagnostics[0];
+        throw new Error(first
+            ? `Cannot parse page source: ${first.code} ${first.message}`
+            : "Cannot parse page source: no PAGE block found");
+    }
+    return ast;
+}
+function bodyChildren(ast) {
+    const page = ast.page;
+    if (page.body === null) {
+        throw new Error("Page has no BODY block: add a BODY … END BODY section first");
+    }
+    return page.body.children;
+}
+function sectionAt(children, index) {
+    const node = children[index];
+    if (node === undefined) {
+        throw new RangeError(`Section index ${index} is out of range: the page has ${children.length} section(s)`);
+    }
+    return node;
+}
+function cloneNode(node) {
+    return JSON.parse(JSON.stringify(node));
+}
+function childList(node) {
+    switch (node.kind) {
+        case "Container":
+        case "Form":
+        case "Plugin":
+        case "Modal":
+        case "Tab":
+        case "AccordionItem":
+            return node.children;
+        case "Tabs":
+            return node.tabs;
+        case "Accordion":
+            return node.items;
+        default:
+            return [];
+    }
+}
+function kindOf(node) {
+    switch (node.kind) {
+        case "Leaf":
+        case "Container":
+            return node.tag;
+        case "Form":
+            return "FORM";
+        case "Tabs":
+            return "TABS";
+        case "Accordion":
+            return "ACCORDION";
+        case "Modal":
+            return "MODAL";
+        case "Countdown":
+            return "COUNTDOWN";
+        case "OpenHours":
+            return "OPENHOURS";
+        case "DataTable":
+            return "DATATABLE";
+        case "DataForm":
+            return "DATAFORM";
+        case "Call":
+            return "CALL";
+        case "PayButton":
+            return "PAYBUTTON";
+        case "Plugin":
+            return node.name;
+        case "Include":
+            return "INCLUDE";
+        case "Slot":
+            return "SLOT";
+        case "Pages":
+            return "PAGES";
+        default:
+            return node.kind.toUpperCase();
+    }
+}
+/** String props Studio exposes as editable texts on prop-block nodes. */
+const EDITABLE_PROPS = new Set([
+    "ALT",
+    "CAPTION",
+    "NAME",
+    "PLACEHOLDER",
+    "URL",
+    "SOURCE",
+    "TITLE",
+    "QUOTE",
+    "AUTHOR",
+    "ROLE",
+    "LABEL",
+    "DONE",
+]);
+function propString(props, name) {
+    const prop = props.find((p) => p.name === name);
+    return prop !== undefined && typeof prop.value === "string" ? prop.value : null;
+}
+function collectTexts(node, nodePath, out) {
+    const push = (field, text) => {
+        if (text !== null)
+            out.push({ path: `${nodePath}#${field}`, text });
+    };
+    const pushEditableProps = (props) => {
+        for (const prop of props) {
+            if (EDITABLE_PROPS.has(prop.name) && typeof prop.value === "string") {
+                push(`prop:${prop.name}`, prop.value);
+            }
+        }
+    };
+    switch (node.kind) {
+        case "Leaf":
+            push("text", node.text);
+            break;
+        case "Form":
+            push("text", node.title);
+            break;
+        case "Tab":
+            push("text", node.label);
+            break;
+        case "AccordionItem":
+            push("text", node.title);
+            break;
+        case "Call":
+        case "PayButton":
+            push("text", node.label);
+            break;
+        case "Plugin":
+            push("text", node.text);
+            pushEditableProps(node.props);
+            break;
+        case "Image":
+        case "Link":
+        case "Button":
+        case "Input":
+        case "Video":
+        case "Slide": {
+            // Block-form text lives on the TEXT prop; inline text on `text`.
+            push("text", node.text ?? propString(node.props, "TEXT"));
+            pushEditableProps(node.props);
+            break;
+        }
+        case "Modal":
+        case "Countdown":
+        case "OpenHours":
+        case "DataTable":
+        case "DataForm":
+            pushEditableProps(node.props);
+            break;
+        default:
+            break;
+    }
+    childList(node).forEach((child, i) => {
+        collectTexts(child, nodePath === "self" ? String(i) : `${nodePath}.${i}`, out);
+    });
+}
+function firstHeading(node) {
+    if (node.kind === "Leaf" && (node.tag === "H1" || node.tag === "H2" || node.tag === "H3")) {
+        return node.text;
+    }
+    for (const child of childList(node)) {
+        const found = firstHeading(child);
+        if (found !== null)
+            return found;
+    }
+    return null;
+}
+function resolveNodePath(section, nodePath) {
+    if (nodePath === "self" || nodePath === "")
+        return section;
+    let current = section;
+    for (const part of nodePath.split(".")) {
+        const index = Number(part);
+        const next = childList(current)[index];
+        if (next === undefined || !Number.isInteger(index) || index < 0) {
+            throw new Error(`Text path "${nodePath}" does not resolve inside this section`);
+        }
+        current = next;
+    }
+    return current;
+}
+function upsertProp(props, name, value, span) {
+    const existing = props.find((p) => p.name === name);
+    if (value === "") {
+        const at = props.findIndex((p) => p.name === name);
+        if (at !== -1)
+            props.splice(at, 1);
+        return;
+    }
+    if (existing !== undefined) {
+        existing.value = value;
+        delete existing.token;
+        return;
+    }
+    props.push({ name, value, span });
+}
+/* ------------------------------------------------------------------ */
+/* Section listing and structural edits                                */
+/* ------------------------------------------------------------------ */
+/** List the top-level BODY children of a page source as sections. */
+export function listSections(source) {
+    const { ast } = parse(source);
+    if (ast === null || ast.page === null || ast.page.body === null)
+        return [];
+    return ast.page.body.children.map((node, index) => {
+        const texts = [];
+        collectTexts(node, "self", texts);
+        const label = firstHeading(node) ?? texts[0]?.text ?? kindOf(node);
+        return { index, kind: kindOf(node), label: label.trim(), texts };
+    });
+}
+/**
+ * Move the section at `from` so it ends up at index `to` in the
+ * resulting order. Returns the printed source.
+ */
+export function moveSection(source, from, to) {
+    const ast = parseOrThrow(source);
+    const children = bodyChildren(ast);
+    const node = sectionAt(children, from);
+    if (!Number.isInteger(to) || to < 0 || to >= children.length) {
+        throw new RangeError(`Target index ${to} is out of range: the page has ${children.length} section(s)`);
+    }
+    children.splice(from, 1);
+    children.splice(to, 0, node);
+    return print(ast);
+}
+/** Delete the section at `index`. Returns the printed source. */
+export function deleteSection(source, index) {
+    const ast = parseOrThrow(source);
+    const children = bodyChildren(ast);
+    sectionAt(children, index);
+    children.splice(index, 1);
+    return print(ast);
+}
+/** Duplicate the section at `index`, inserting the copy after it. */
+export function duplicateSection(source, index) {
+    const ast = parseOrThrow(source);
+    const children = bodyChildren(ast);
+    const node = sectionAt(children, index);
+    children.splice(index + 1, 0, cloneNode(node));
+    return print(ast);
+}
+/**
+ * Insert a Kelik body fragment (one or more body commands) at section
+ * position `atIndex` (clamped to the section range; `sections.length`
+ * appends). Throws when the fragment does not parse.
+ */
+export function insertSnippet(source, atIndex, snippetBodySource) {
+    const ast = parseOrThrow(source);
+    const children = bodyChildren(ast);
+    const { children: fragment, diagnostics } = parseBodyFragment(snippetBodySource);
+    const error = diagnostics.find((d) => d.severity === "error");
+    if (error !== undefined) {
+        throw new Error(`Snippet does not parse: ${error.code} ${error.message}`);
+    }
+    if (fragment.length === 0) {
+        throw new Error("Snippet is empty: it contains no body commands");
+    }
+    const at = Math.max(0, Math.min(atIndex, children.length));
+    children.splice(at, 0, ...fragment.map((node) => cloneNode(node)));
+    return print(ast);
+}
+/* ------------------------------------------------------------------ */
+/* Text and style edits                                                */
+/* ------------------------------------------------------------------ */
+/**
+ * Replace one editable text inside a section. `textPath` must come
+ * from `listSections` for the same source. Returns printed source.
+ */
+export function setSectionText(source, sectionIndex, textPath, newText) {
+    const ast = parseOrThrow(source);
+    const section = sectionAt(bodyChildren(ast), sectionIndex);
+    const hashAt = textPath.lastIndexOf("#");
+    if (hashAt === -1) {
+        throw new Error(`Text path "${textPath}" is malformed: expected "<nodePath>#<field>"`);
+    }
+    const node = resolveNodePath(section, textPath.slice(0, hashAt));
+    const field = textPath.slice(hashAt + 1);
+    if (field.startsWith("prop:")) {
+        const name = field.slice("prop:".length);
+        const withProps = node;
+        if (!Array.isArray(withProps.props)) {
+            throw new Error(`Text path "${textPath}": this node has no ${name} prop to edit`);
+        }
+        upsertProp(withProps.props, name, newText, node.span ?? FALLBACK_SPAN);
+        return print(ast);
+    }
+    if (field !== "text") {
+        throw new Error(`Text path "${textPath}": unknown field "${field}"`);
+    }
+    switch (node.kind) {
+        case "Leaf":
+            node.text = newText;
+            break;
+        case "Form":
+            node.title = newText;
+            break;
+        case "Tab":
+            node.label = newText;
+            break;
+        case "AccordionItem":
+            node.title = newText;
+            break;
+        case "Call":
+        case "PayButton":
+            node.label = newText;
+            break;
+        case "Plugin":
+            node.text = newText;
+            break;
+        case "Image":
+        case "Link":
+        case "Button":
+        case "Input":
+        case "Video":
+        case "Slide": {
+            // Write back where the text lives: an existing TEXT prop wins,
+            // otherwise the inline text slot (the printer folds it back to
+            // a TEXT prop when the block also carries props).
+            const textProp = node.props.find((p) => p.name === "TEXT");
+            if (textProp !== undefined) {
+                textProp.value = newText;
+                delete textProp.token;
+            }
+            else {
+                node.text = newText;
+            }
+            break;
+        }
+        default:
+            throw new Error(`Text path "${textPath}": this node has no editable text`);
+    }
+    return print(ast);
+}
+function propsRecord(props) {
+    const out = {};
+    for (const prop of props) {
+        out[prop.name] =
+            typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : prop.value;
+    }
+    return out;
+}
+function appliedClassNames(section) {
+    if (section.kind !== "Container" && section.kind !== "Form")
+        return [];
+    const raw = propString(section.props ?? [], "CLASS");
+    return raw === null ? [] : raw.split(/\s+/).filter((name) => name !== "");
+}
+/** Read a section's style props, split into base / mobile / tablet. */
+export function getSectionStyleProps(source, sectionIndex) {
+    const ast = parseOrThrow(source);
+    const section = sectionAt(bodyChildren(ast), sectionIndex);
+    const base = section.kind === "Container" || section.kind === "Form"
+        ? propsRecord(section.props ?? [])
+        : {};
+    const mobile = {};
+    const tablet = {};
+    const defs = ast.page?.styles?.classes ?? [];
+    for (const name of appliedClassNames(section)) {
+        const def = defs.find((d) => d.name === name);
+        if (def === undefined)
+            continue;
+        Object.assign(mobile, propsRecord(def.variants.mobile?.props ?? []));
+        Object.assign(tablet, propsRecord(def.variants.tablet?.props ?? []));
+    }
+    return { base, mobile, tablet };
+}
+function ensureStyles(page, span) {
+    if (page.styles === null) {
+        page.styles = { kind: "Styles", classes: [], span };
+    }
+    return page.styles;
+}
+/**
+ * Find the section's generated breakpoint class, creating it (seeded
+ * from the section index, de-collided) and applying it when absent.
+ */
+function ensureStudioClass(page, section, sectionIndex) {
+    if (section.kind !== "Container" && section.kind !== "Form") {
+        throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: breakpoint styles need a container section (SECTION, DIV, …)`);
+    }
+    section.props ??= [];
+    const styles = ensureStyles(page, section.span ?? FALLBACK_SPAN);
+    const applied = appliedClassNames(section);
+    const existingName = applied.find((name) => name.startsWith("studio-"));
+    if (existingName !== undefined) {
+        const existing = styles.classes.find((d) => d.name === existingName);
+        if (existing !== undefined)
+            return existing;
+    }
+    let name = `studio-${sectionIndex}`;
+    for (let n = 2; styles.classes.some((d) => d.name === name); n += 1) {
+        name = `studio-${sectionIndex}-${n}`;
+    }
+    const def = {
+        kind: "Class",
+        name,
+        props: [],
+        variants: {},
+        span: section.span ?? FALLBACK_SPAN,
+        nameSpan: section.span ?? FALLBACK_SPAN,
+    };
+    styles.classes.push(def);
+    const classProp = section.props.find((p) => p.name === "CLASS");
+    if (classProp !== undefined && typeof classProp.value === "string") {
+        classProp.value = [...applied, name].join(" ");
+        delete classProp.token;
+    }
+    else {
+        section.props.push({ name: "CLASS", value: name, span: section.span ?? FALLBACK_SPAN });
+    }
+    return def;
+}
+/**
+ * Set a style prop on a container section. Without `breakpoint` the
+ * prop is written as an instance prop; with `"mobile"` / `"tablet"`
+ * it is written into the section's generated STYLES class variant
+ * (see the module header). An empty value removes the prop.
+ */
+export function setSectionProp(source, sectionIndex, propName, value, breakpoint) {
+    const name = propName.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]*$/.test(name)) {
+        throw new Error(`"${propName}" is not a valid Kelik style prop name`);
+    }
+    const ast = parseOrThrow(source);
+    const page = ast.page;
+    const section = sectionAt(bodyChildren(ast), sectionIndex);
+    if (section.kind !== "Container" && section.kind !== "Form") {
+        throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: style props need a container section (SECTION, DIV, …)`);
+    }
+    section.props ??= [];
+    if (breakpoint === undefined) {
+        upsertProp(section.props, name, value, section.span ?? FALLBACK_SPAN);
+        return print(ast);
+    }
+    const def = ensureStudioClass(page, section, sectionIndex);
+    const variant = def.variants[breakpoint] ?? {
+        props: [],
+        span: section.span ?? FALLBACK_SPAN,
+    };
+    def.variants[breakpoint] = variant;
+    upsertProp(variant.props, name, value, section.span ?? FALLBACK_SPAN);
+    if (variant.props.length === 0)
+        delete def.variants[breakpoint];
+    return print(ast);
+}
+/* ------------------------------------------------------------------ */
+/* Round-trip, DATA tables, projects                                   */
+/* ------------------------------------------------------------------ */
+/** Parse and re-print a page source in canonical form. */
+export function roundTrip(source) {
+    return print(parseOrThrow(source));
+}
+/** List the DATA tables declared on a page, with their fields. */
+export function listDataTables(source) {
+    const { ast } = parse(source);
+    if (ast === null || ast.page === null)
+        return [];
+    return ast.page.data.map((table) => ({
+        name: table.name,
+        backend: table.backend,
+        repo: table.repo,
+        supabaseUrl: table.supabaseUrl,
+        fields: table.fields.map((field) => ({
+            name: field.name,
+            type: field.type,
+            private: field.private,
+            required: field.required,
+            encrypted: field.encrypted === true,
+        })),
+    }));
+}
+/** Serialize a Studio project to JSON (versioned envelope). */
+export function serializeProject(project) {
+    return `${JSON.stringify({ version: 1, name: project.name, pages: project.pages }, null, 2)}\n`;
+}
+/** Parse a serialized Studio project. Throws on malformed input. */
+export function deserializeProject(json) {
+    let parsed;
+    try {
+        parsed = JSON.parse(json);
+    }
+    catch {
+        throw new Error("Project file is not valid JSON");
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Project file must be a JSON object with name and pages");
+    }
+    const record = parsed;
+    if (typeof record.name !== "string" || record.name.trim() === "") {
+        throw new Error("Project file has no project name");
+    }
+    if (!Array.isArray(record.pages) || record.pages.length === 0) {
+        throw new Error("Project file has no pages");
+    }
+    const pages = record.pages.map((page, i) => {
+        if (page === null || typeof page !== "object" || Array.isArray(page)) {
+            throw new Error(`Project page ${i} is not an object`);
+        }
+        const entry = page;
+        if (typeof entry.name !== "string" || typeof entry.source !== "string") {
+            throw new Error(`Project page ${i} needs a name and a source`);
+        }
+        return { name: entry.name, source: entry.source };
+    });
+    return { name: record.name, pages };
+}
+/** A minimal compilable page source for a new Studio page. */
+export function blankPageSource(title) {
+    const safe = title.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+    return [
+        `PAGE "${safe}"`,
+        "  HEAD",
+        `    TITLE "${safe}"`,
+        "  END HEAD",
+        "  BODY",
+        "    SECTION",
+        `      H1 "${safe}"`,
+        '      P "Start writing here, or add a section from the palette."',
+        "    END SECTION",
+        "  END BODY",
+        "END PAGE",
+        "",
+    ].join("\n");
+}
+/* ------------------------------------------------------------------ */
+/* Snippet palette                                                     */
+/* ------------------------------------------------------------------ */
+/**
+ * The Studio snippet palette. Every snippet is a Kelik body fragment
+ * built from plain commands (SECTION / COLUMNS / DIV / ACCORDION /
+ * FORM / FOOTER) and compiles with zero errors on any page — the
+ * test suite inserts each one and compiles the result.
+ */
+export const SNIPPETS = [
+    {
+        id: "hero",
+        name: "Hero",
+        description: "Headline, supporting line and a call to action.",
+        source: [
+            "SECTION",
+            '    BACKGROUND "#0B3D66"',
+            '    COLOR "#FFFFFF"',
+            '    PADDING "72px 24px"',
+            '    ALIGN "center"',
+            '    TEXT "Welcome"',
+            '    H1 "Your headline here"',
+            '    P "One clear sentence about what you offer and who it is for."',
+            "    LINK",
+            '        TEXT "Get started"',
+            '        URL "contact.html"',
+            '        BACKGROUND "#F59E0B"',
+            '        COLOR "#1A1A1A"',
+            '        PADDING "14px 28px"',
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "features",
+        name: "Features grid",
+        description: "Three feature cards in columns.",
+        source: [
+            "SECTION",
+            '    PADDING "56px 24px"',
+            '    H2 "Why choose us"',
+            '    P "A short line about what makes the difference."',
+            "    COLUMNS",
+            "        DIV",
+            '            BACKGROUND "#F5F8FC"',
+            '            BORDER "1px solid #D9E2EC"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            H3 "Fast response"',
+            '            P "We reply quickly and keep you updated at every step."',
+            "        END",
+            "        DIV",
+            '            BACKGROUND "#F5F8FC"',
+            '            BORDER "1px solid #D9E2EC"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            H3 "Clear pricing"',
+            '            P "The price we quote is the price you pay — no surprises."',
+            "        END",
+            "        DIV",
+            '            BACKGROUND "#F5F8FC"',
+            '            BORDER "1px solid #D9E2EC"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            H3 "Local and trusted"',
+            '            P "Real reviews from real customers in your area."',
+            "        END",
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "pricing",
+        name: "Pricing cards",
+        description: "Three price cards with feature lists.",
+        source: [
+            "SECTION",
+            '    PADDING "56px 24px"',
+            '    H2 "Prices"',
+            '    P "Clear pricing, agreed before we start."',
+            "    COLUMNS",
+            "        DIV",
+            '            BACKGROUND "#FFFFFF"',
+            '            BORDER "1px solid #D9E2EC"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            H3 "Starter"',
+            '            TEXT "£50"',
+            "            LIST",
+            '                ITEM "First feature"',
+            '                ITEM "Second feature"',
+            '                ITEM "Email support"',
+            "            END",
+            "            LINK",
+            '                TEXT "Choose Starter"',
+            '                URL "contact.html"',
+            "            END",
+            "        END",
+            "        DIV",
+            '            BACKGROUND "#0B3D66"',
+            '            COLOR "#FFFFFF"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            H3 "Standard"',
+            '            TEXT "£100"',
+            "            LIST",
+            '                ITEM "Everything in Starter"',
+            '                ITEM "Priority booking"',
+            '                ITEM "Phone support"',
+            "            END",
+            "            LINK",
+            '                TEXT "Choose Standard"',
+            '                URL "contact.html"',
+            '                BACKGROUND "#F59E0B"',
+            '                COLOR "#1A1A1A"',
+            '                PADDING "12px 22px"',
+            "            END",
+            "        END",
+            "        DIV",
+            '            BACKGROUND "#FFFFFF"',
+            '            BORDER "1px solid #D9E2EC"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            H3 "Premium"',
+            '            TEXT "£200"',
+            "            LIST",
+            '                ITEM "Everything in Standard"',
+            '                ITEM "Same-week start"',
+            '                ITEM "Dedicated contact"',
+            "            END",
+            "            LINK",
+            '                TEXT "Choose Premium"',
+            '                URL "contact.html"',
+            "            END",
+            "        END",
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "testimonial",
+        name: "Testimonials",
+        description: "Three customer quotes.",
+        source: [
+            "SECTION",
+            '    BACKGROUND "#F5F8FC"',
+            '    PADDING "56px 24px"',
+            '    H2 "What customers say"',
+            "    COLUMNS",
+            "        DIV",
+            '            BACKGROUND "#FFFFFF"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            P "\\"Brilliant from start to finish — clear, calm and professional.\\""',
+            '            TEXT "— Customer one"',
+            "        END",
+            "        DIV",
+            '            BACKGROUND "#FFFFFF"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            P "\\"Booked on Monday and everything was sorted by Friday.\\""',
+            '            TEXT "— Customer two"',
+            "        END",
+            "        DIV",
+            '            BACKGROUND "#FFFFFF"',
+            '            RADIUS "16px"',
+            '            PADDING "24px"',
+            '            P "\\"Honest pricing and no pressure. I would recommend them to anyone.\\""',
+            '            TEXT "— Customer three"',
+            "        END",
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "faq",
+        name: "FAQ accordion",
+        description: "Collapsible questions and answers.",
+        source: [
+            "SECTION",
+            '    PADDING "56px 24px"',
+            '    H2 "Common questions"',
+            "    ACCORDION",
+            '        ITEM "How do I book?"',
+            '            P "Send the enquiry form or call us, and we will agree a time that suits you."',
+            "        END",
+            '        ITEM "How much does it cost?"',
+            '            P "Prices are listed on this page and agreed before we start — no hidden extras."',
+            "        END",
+            '        ITEM "Which areas do you cover?"',
+            '            P "We cover the local area and nearby towns. Ask us about your postcode."',
+            "        END",
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "contact",
+        name: "Contact form",
+        description: "Enquiry form (point ACTION at your own endpoint).",
+        source: [
+            "SECTION",
+            '    PADDING "56px 24px"',
+            '    H2 "Get in touch"',
+            '    P "Tell us what you need and we will reply within one working day."',
+            '    FORM "Send an enquiry"',
+            "        // TODO: replace this endpoint with your own form endpoint,",
+            '        // or use ACTION "web3forms" with your KEY.',
+            '        ACTION "https://example.com/api/enquiries"',
+            '        SUBJECT "Website enquiry"',
+            "        INPUT",
+            '            TYPE "TEXT"',
+            '            NAME "Your name"',
+            "            REQUIRED TRUE",
+            "        END",
+            "        INPUT",
+            '            TYPE "EMAIL"',
+            '            NAME "Email address"',
+            "            REQUIRED TRUE",
+            "        END",
+            "        INPUT",
+            '            TYPE "TEXTAREA"',
+            '            NAME "Message"',
+            '            PLACEHOLDER "How can we help?"',
+            "        END",
+            "        BUTTON",
+            '            TEXT "Send enquiry"',
+            '            ACTION "SUBMIT_FORM"',
+            "        END",
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "cta",
+        name: "Call to action",
+        description: "A coloured band with one clear action.",
+        source: [
+            "SECTION",
+            '    BACKGROUND "#0B6E4F"',
+            '    COLOR "#FFFFFF"',
+            '    PADDING "48px 24px"',
+            '    ALIGN "center"',
+            '    H2 "Ready to get started?"',
+            '    P "Send us a message and we will reply within one working day."',
+            "    LINK",
+            '        TEXT "Contact us"',
+            '        URL "contact.html"',
+            '        BACKGROUND "#FFFFFF"',
+            '        COLOR "#0B6E4F"',
+            '        PADDING "14px 28px"',
+            "    END",
+            "END",
+            "",
+        ].join("\n"),
+    },
+    {
+        id: "footer",
+        name: "Footer",
+        description: "Business, page links and contact columns.",
+        source: [
+            "FOOTER",
+            '    BACKGROUND "#14213D"',
+            '    COLOR "#FFFFFF"',
+            '    PADDING "40px 24px"',
+            "    COLUMNS",
+            "        DIV",
+            '            H3 "Your business"',
+            '            P "A short line about what you do and where."',
+            "        END",
+            "        DIV",
+            '            H3 "Pages"',
+            "            LINK",
+            '                TEXT "Home"',
+            '                URL "index.html"',
+            '                COLOR "#DCEAFF"',
+            "            END",
+            "            LINK",
+            '                TEXT "Prices"',
+            '                URL "prices.html"',
+            '                COLOR "#DCEAFF"',
+            "            END",
+            "            LINK",
+            '                TEXT "Contact"',
+            '                URL "contact.html"',
+            '                COLOR "#DCEAFF"',
+            "            END",
+            "        END",
+            "        DIV",
+            '            H3 "Contact"',
+            '            P "Call us to book or ask a question."',
+            '            P "hello@example.com"',
+            "        END",
+            "    END",
+            '    P "© 2026 Your business. All rights reserved."',
+            "END",
+            "",
+        ].join("\n"),
+    },
+];
+//# sourceMappingURL=studio-core.js.map

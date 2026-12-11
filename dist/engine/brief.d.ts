@@ -1,0 +1,162 @@
+/**
+ * Engine brief format (spec 3.6): the structured business brief an
+ * AI agent (or a human, or Kelik Studio) hands to the Kelik AI
+ * Website Generation Engine.
+ *
+ * A brief is plain JSON. `validateBrief` checks it deterministically
+ * and returns structured diagnostics (KB codes) — the same
+ * agent-friendly shape as compiler diagnostics, but addressed by
+ * JSON path instead of source span. Nothing here calls an LLM:
+ * the engine is templates + rules over this brief.
+ *
+ * Honesty rule: the generator never invents prices or facts.
+ * Missing optional data becomes a TODO in the generated project,
+ * never a fabricated claim.
+ */
+export type BriefSeverity = "error" | "warning";
+export interface BriefDiagnostic {
+    severity: BriefSeverity;
+    /** Stable machine-readable code, e.g. "KB1003". */
+    code: string;
+    message: string;
+    /** JSON path of the offending value, e.g. "services[1].price". */
+    path: string;
+    /** Suggested correction an agent can apply, when mechanical. */
+    fix?: string;
+}
+export interface BriefService {
+    name: string;
+    description?: string;
+    /** Display price exactly as the business states it, e.g. "£38 per hour". */
+    price?: string;
+    duration?: string;
+}
+export interface BriefPhoto {
+    /** Project-relative path (e.g. "assets/hero.jpg") or an https URL. */
+    src: string;
+    alt: string;
+    caption?: string;
+}
+export interface BriefReview {
+    author: string;
+    text: string;
+    rating?: number;
+    source?: string;
+}
+export interface Brief {
+    /** Business display name, e.g. "PassFirst Driving School". */
+    name: string;
+    /** Industry pack id: driving-school | trades | restaurant | salon | generic-business. */
+    type: string;
+    tagline?: string;
+    description?: string;
+    location?: {
+        city?: string;
+        areas?: string[];
+        address?: string;
+    };
+    contact?: {
+        phone?: string;
+        whatsapp?: string;
+        email?: string;
+    };
+    services?: BriefService[];
+    /** schema.org shorthand, e.g. "Mo-Sa 08:00-20:00". */
+    hours?: string;
+    /** Human-readable hours line, e.g. "Monday to Saturday, 8am to 8pm". */
+    hoursText?: string;
+    photos?: BriefPhoto[];
+    reviews?: BriefReview[];
+    brand?: {
+        primary?: string;
+        accent?: string;
+        background?: string;
+        ink?: string;
+        logo?: string;
+    };
+    /** Page kinds to generate; default: the pack's full set. */
+    pages?: string[];
+    tone?: "friendly" | "professional" | "premium" | "playful";
+    form?: {
+        /** "web3forms" preset or an https endpoint URL. */
+        action?: string;
+        web3formsKey?: string;
+        subject?: string;
+    };
+    analytics?: string;
+    /** Canonical site origin for sitemap/robots, e.g. "https://example.co.uk". */
+    domain?: string;
+    socials?: {
+        facebook?: string;
+        instagram?: string;
+    };
+    /** Founding year, only when the business states it. */
+    established?: string;
+    priceRange?: string;
+    /**
+     * Spec 3.11 Effects: decorative motion for the generated site.
+     * The engine applies particles + gradient + parallax to the hero
+     * and reveal to sections when enabled. All effects honour
+     * prefers-reduced-motion and stay within the particle budget.
+     */
+    effects?: {
+        particles?: boolean | {
+            count?: number;
+            color?: string;
+            speed?: string;
+            linked?: boolean;
+        };
+        reveal?: boolean | {
+            words?: boolean;
+        };
+        parallax?: boolean;
+        gradient?: boolean;
+    };
+    /**
+     * Spec 3.11 FitLab interaction pack toggles. Only brief-supplied
+     * facts are used (video file, counter values) — never invented.
+     */
+    features?: {
+        videoHero?: {
+            src: string;
+            poster?: string;
+            bytes?: number;
+        };
+        counters?: {
+            value: string;
+            suffix?: string;
+            label?: string;
+        }[];
+        peekCarousel?: boolean;
+        modals?: boolean;
+        autoTabs?: boolean;
+        wizard?: boolean;
+        stickyLocations?: boolean;
+        consent?: boolean;
+        backToTop?: boolean;
+        steps?: boolean;
+        mosaic?: boolean;
+        hoverCards?: boolean;
+        megaMenu?: boolean;
+        videoLightbox?: boolean;
+    };
+}
+export interface BriefValidation {
+    ok: boolean;
+    brief: Brief | null;
+    diagnostics: BriefDiagnostic[];
+}
+/** Page kinds every pack can generate. */
+export declare const PAGE_KINDS: readonly ["home", "services", "prices", "about", "contact"];
+export type PageKind = (typeof PAGE_KINDS)[number];
+export declare const TONES: readonly ["friendly", "professional", "premium", "playful"];
+/**
+ * Validate an unknown JSON value as an engine brief. Returns the
+ * normalised brief (trimmed strings, defaults untouched) when there
+ * are no errors; warnings never block generation.
+ */
+export declare function validateBrief(input: unknown, knownTypes: readonly string[]): BriefValidation;
+/** Deterministic JSON: object keys sorted, 2-space indent, trailing newline. */
+export declare function stableJson(value: unknown): string;
+/** "PassFirst Driving School" -> "passfirst-driving-school". */
+export declare function slugifyName(name: string): string;
