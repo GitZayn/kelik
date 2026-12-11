@@ -1,0 +1,1325 @@
+/**
+ * Kelik Studio — the visual editor UI.
+ *
+ * Studio edits Kelik source through the pure studio-core model
+ * (parse → mutate → print), previews the compiled HTML in an iframe,
+ * and drives the engine loop (brief → generate → repair → QA →
+ * deploy plan) entirely in the browser. State persists in
+ * localStorage; the built-in demo project loads on first open so
+ * Studio works offline with no setup.
+ */
+
+import {
+  PACKS,
+  SNIPPETS,
+  blankPageSource,
+  buildProject,
+  deleteSection,
+  deployPlan,
+  deserializeProject,
+  duplicateSection,
+  generateSite,
+  getSectionStyleProps,
+  insertSnippet,
+  listDataTables,
+  listSections,
+  moveSection,
+  repairProjectFiles,
+  serializeProject,
+  setSectionProp,
+  setSectionText,
+  verifyDocument,
+} from "./lib/index.js";
+
+/* ------------------------------------------------------------------ */
+/* Built-in demo project                                               */
+/* ------------------------------------------------------------------ */
+
+const DEMO_HOME = `PAGE "Bloom & Co. Florist — Home"
+  HEAD
+    TITLE "Bloom & Co. Florist | Flowers in Leeds"
+    DESCRIPTION "Fresh bouquets, wedding flowers and weekly subscriptions from Bloom & Co. Florist in Leeds. Same-day local delivery."
+    LANGUAGE "English"
+  END HEAD
+  STYLE
+    BACKGROUND "#FFFFFF"
+    COLOR "#1F2937"
+    SIZE "17px"
+    WIDTH "1100px"
+    BUTTON
+      BACKGROUND "#0B6E4F"
+      COLOR "#FFFFFF"
+      RADIUS "999px"
+    END BUTTON
+    LINK
+      COLOR "#0B6E4F"
+    END LINK
+  END STYLE
+  BODY
+    HEADER
+      TEXT "Bloom & Co. Florist"
+      NAV
+        LINK
+          TEXT "Home"
+          URL "index.html"
+          ACTIVE TRUE
+        END LINK
+        LINK
+          TEXT "Contact"
+          URL "contact.html"
+        END LINK
+      END NAV
+    END HEADER
+    SECTION
+      BACKGROUND "#14532D"
+      COLOR "#FFFFFF"
+      PADDING "72px 24px"
+      ALIGN "center"
+      TEXT "Fresh flowers, made to order"
+      H1 "Flowers that say it properly"
+      P "Hand-tied bouquets, wedding flowers and weekly subscriptions from our Leeds studio — made fresh the morning they leave."
+      LINK
+        TEXT "Order flowers"
+        URL "contact.html"
+        BACKGROUND "#F59E0B"
+        COLOR "#1A1A1A"
+        PADDING "14px 28px"
+      END LINK
+    END SECTION
+    SECTION
+      PADDING "56px 24px"
+      H2 "Why order from us"
+      P "Small studio, big care — every order is made by the florist who takes it."
+      COLUMNS
+        DIV
+          BACKGROUND "#F5F8FC"
+          BORDER "1px solid #D9E2EC"
+          RADIUS "16px"
+          PADDING "24px"
+          H3 "Same-day local delivery"
+          P "Order by 1pm and your flowers arrive the same day across Leeds."
+        END DIV
+        DIV
+          BACKGROUND "#F5F8FC"
+          BORDER "1px solid #D9E2EC"
+          RADIUS "16px"
+          PADDING "24px"
+          H3 "Wedding specialists"
+          P "Bouquets, buttonholes and venue flowers planned with you, stem by stem."
+        END DIV
+        DIV
+          BACKGROUND "#F5F8FC"
+          BORDER "1px solid #D9E2EC"
+          RADIUS "16px"
+          PADDING "24px"
+          H3 "Weekly subscriptions"
+          P "Fresh stems for homes and businesses, from £25 a week. Pause any time."
+        END DIV
+      END COLUMNS
+    END SECTION
+    SECTION
+      BACKGROUND "#F5F8FC"
+      PADDING "56px 24px"
+      H2 "What customers say"
+      COLUMNS
+        DIV
+          BACKGROUND "#FFFFFF"
+          RADIUS "16px"
+          PADDING "24px"
+          P "\\"The bouquet was stunning — my mum cried happy tears. Delivered within three hours.\\""
+          TEXT "— Priya S."
+        END DIV
+        DIV
+          BACKGROUND "#FFFFFF"
+          RADIUS "16px"
+          PADDING "24px"
+          P "\\"They did our whole wedding. Calm, clear and the flowers were perfect all day.\\""
+          TEXT "— Tom and Ellie"
+        END DIV
+        DIV
+          BACKGROUND "#FFFFFF"
+          RADIUS "16px"
+          PADDING "24px"
+          P "\\"Our office subscription gets compliments every single week.\\""
+          TEXT "— Northgate Dental"
+        END DIV
+      END COLUMNS
+    END SECTION
+    SECTION
+      PADDING "56px 24px"
+      H2 "Common questions"
+      ACCORDION
+        ITEM "Do you deliver today?"
+          P "Yes — order by 1pm for same-day delivery across Leeds. Later orders arrive the next morning."
+        END ITEM
+        ITEM "Can I choose the colours?"
+          P "Of course. Tell us the palette and the occasion and we will build the bouquet around both."
+        END ITEM
+        ITEM "How do subscriptions work?"
+          P "Pick a size and a day. We deliver fresh stems weekly and you can pause or cancel any time."
+        END ITEM
+      END ACCORDION
+    END SECTION
+    SECTION
+      BACKGROUND "#0B6E4F"
+      COLOR "#FFFFFF"
+      PADDING "48px 24px"
+      ALIGN "center"
+      H2 "Need flowers today?"
+      P "Send an enquiry and we will reply within one working hour."
+      LINK
+        TEXT "Contact us"
+        URL "contact.html"
+        BACKGROUND "#FFFFFF"
+        COLOR "#0B6E4F"
+        PADDING "14px 28px"
+      END LINK
+    END SECTION
+    FOOTER
+      BACKGROUND "#14213D"
+      COLOR "#FFFFFF"
+      PADDING "40px 24px"
+      COLUMNS
+        DIV
+          H3 "Bloom & Co. Florist"
+          P "Fresh flowers made to order in Leeds."
+        END DIV
+        DIV
+          H3 "Pages"
+          LINK
+            TEXT "Home"
+            URL "index.html"
+            COLOR "#DCEAFF"
+          END LINK
+          LINK
+            TEXT "Contact"
+            URL "contact.html"
+            COLOR "#DCEAFF"
+          END LINK
+        END DIV
+        DIV
+          H3 "Contact"
+          P "Call us to order or ask a question."
+          P "hello@bloomandco.example"
+        END DIV
+      END COLUMNS
+      P "© 2026 Bloom & Co. Florist. All rights reserved."
+    END FOOTER
+  END BODY
+END PAGE
+`;
+
+const DEMO_CONTACT = `PAGE "Bloom & Co. Florist — Contact"
+  HEAD
+    TITLE "Contact | Bloom & Co. Florist"
+    DESCRIPTION "Send Bloom & Co. Florist an enquiry about bouquets, weddings and subscriptions. Opening hours and studio address."
+    LANGUAGE "English"
+  END HEAD
+  DATA "enquiries" GITHUB "bloomco/demo-site"
+    FIELD "name" TEXT REQUIRED
+    FIELD "email" EMAIL PRIVATE REQUIRED
+    FIELD "phone" TEL
+    FIELD "message" TEXT
+    REPO "private"
+    SUBMIT "pr"
+  END DATA
+  BODY
+    SECTION
+      PADDING "56px 24px"
+      H1 "Contact us"
+      P "Tell us what you are planning — a bouquet, a wedding, a subscription — and we will reply within one working hour."
+      TEXT "Prefer to talk? Call +44 7123 456789."
+    END SECTION
+    DATAFORM "enquiries"
+      TITLE "Send an enquiry"
+      BUTTON "Send enquiry"
+    END DATAFORM
+    SECTION
+      PADDING "40px 24px"
+      H2 "Opening hours"
+      P "Monday to Saturday, 9am to 5:30pm. Closed Sundays — collections resume Monday morning."
+    END SECTION
+    SECTION
+      PADDING "40px 24px"
+      H2 "Visit the studio"
+      P "Bloom & Co. Florist, 14 Kirkgate, Leeds. Collections are ready from 10am on your chosen day."
+    END SECTION
+  END BODY
+END PAGE
+`;
+
+function demoState() {
+  return {
+    projectName: "Bloom & Co. Florist",
+    pages: [
+      { name: "Home", file: "index.kelik", path: "index.html", source: DEMO_HOME },
+      { name: "Contact", file: "contact.kelik", path: "contact.html", source: DEMO_CONTACT },
+    ],
+    files: {},
+    current: 0,
+    breakpoint: "desktop",
+    role: "public",
+    selected: 1,
+    propTarget: "base",
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* State + persistence                                                 */
+/* ------------------------------------------------------------------ */
+
+const STORAGE_KEY = "kelik-studio-v1";
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return demoState();
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) return demoState();
+    return { ...demoState(), ...parsed };
+  } catch {
+    return demoState();
+  }
+}
+
+let state = loadState();
+let lastBuild = null;
+let lastDiagnostics = [];
+let lastHtml = null;
+let repairSummary = null;
+let generatedTodos = [];
+
+const $ = (selector) => document.querySelector(selector);
+const els = {
+  projectName: $("#projectName"),
+  pageSelect: $("#pageSelect"),
+  pageRename: $("#pageRename"),
+  pageRenameSave: $("#pageRenameSave"),
+  roleSelect: $("#roleSelect"),
+  roleBanner: $("#roleBanner"),
+  palette: $("#palette"),
+  sectionList: $("#sectionList"),
+  preview: $("#preview"),
+  previewWrap: $("#previewWrap"),
+  previewTitle: $("#previewTitle"),
+  compileStatus: $("#compileStatus"),
+  propPanel: $("#propPanel"),
+  toast: $("#toast"),
+  sourceEditor: $("#sourceEditor"),
+  briefModal: $("#briefModal"),
+  briefForm: $("#briefForm"),
+  briefErrors: $("#briefErrors"),
+  briefType: $("#briefType"),
+};
+
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      /* storage full/blocked: Studio keeps working in memory */
+    }
+  }, 200);
+}
+
+function toast(message) {
+  els.toast.textContent = message;
+  els.toast.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 3200);
+}
+
+function esc(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function debounce(fn, ms) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+function currentPage() {
+  return state.pages[Math.min(state.current, state.pages.length - 1)];
+}
+
+function slugify(text) {
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug === "" ? "page" : slug;
+}
+
+function uniquePageIdentity(name) {
+  const base = slugify(name);
+  const taken = new Set(state.pages.map((p) => p.file));
+  let slug = base;
+  for (let n = 2; taken.has(`${slug}.kelik`); n += 1) slug = `${base}-${n}`;
+  return {
+    file: `${slug}.kelik`,
+    path: slug === "home" || slug === "index" ? "index.html" : `${slug}.html`,
+  };
+}
+
+/** The full project file map the engine compiles (pages + extras). */
+function buildFiles() {
+  const files = { ...state.files };
+  for (const page of state.pages) files[page.file] = page.source;
+  let config = {};
+  try {
+    config = JSON.parse(files["kelik.json"] ?? "{}");
+  } catch {
+    config = {};
+  }
+  config.name = slugify(state.projectName);
+  config.entry = state.pages[0].file;
+  config.outDir = config.outDir ?? "dist";
+  config.target = config.target ?? "html";
+  config.pages = state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name }));
+  files["kelik.json"] = `${JSON.stringify(config, null, 2)}\n`;
+  state.files["kelik.json"] = files["kelik.json"];
+  return files;
+}
+
+function compileCurrent() {
+  const page = currentPage();
+  try {
+    lastBuild = buildProject(buildFiles());
+  } catch (err) {
+    lastBuild = null;
+    lastDiagnostics = [
+      {
+        severity: "error",
+        code: "STUDIO",
+        message: `Build failed: ${err instanceof Error ? err.message : String(err)}`,
+        span: { line: 1, column: 1 },
+      },
+    ];
+    lastHtml = null;
+    return;
+  }
+  const pageBuild =
+    lastBuild.pages.find((p) => p.file === page.file) ?? lastBuild.pages[state.current];
+  lastDiagnostics = pageBuild?.result.diagnostics ?? [];
+  lastHtml = pageBuild?.result.html ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Rendering                                                           */
+/* ------------------------------------------------------------------ */
+
+const CONTAINER_KINDS = new Set([
+  "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
+  "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR", "FORM",
+]);
+
+function renderTopbar() {
+  if (document.activeElement !== els.projectName) els.projectName.value = state.projectName;
+  els.pageSelect.innerHTML = state.pages
+    .map((p, i) => `<option value="${i}"${i === state.current ? " selected" : ""}>${esc(p.name)}</option>`)
+    .join("");
+  document.querySelectorAll(".seg-btn[data-bp]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.dataset.bp === state.breakpoint ? "true" : "false");
+  });
+  els.roleSelect.value = state.role;
+  els.previewWrap.dataset.bp = state.breakpoint;
+  const roleText = {
+    public: "Public view — what every visitor sees.",
+    staff: "Staff preview — preview only; the server still enforces who can see staff data.",
+    owner: "Owner preview — preview only; the server still enforces owner access.",
+  };
+  els.roleBanner.dataset.role = state.role;
+  els.roleBanner.textContent = roleText[state.role] ?? roleText.public;
+}
+
+function renderPalette() {
+  els.palette.innerHTML = SNIPPETS.map(
+    (s) =>
+      `<button class="snippet-btn" type="button" data-snippet="${esc(s.id)}"><strong>${esc(s.name)}</strong><span>${esc(s.description)}</span></button>`,
+  ).join("");
+  els.palette.querySelectorAll("[data-snippet]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const snippet = SNIPPETS.find((s) => s.id === btn.dataset.snippet);
+      if (!snippet) return;
+      const at = Math.min(state.selected + 1, listSections(currentPage().source).length);
+      applySourceEdit(() => insertSnippet(currentPage().source, at, snippet.source), {
+        select: at,
+        message: `${snippet.name} section added`,
+      });
+      if (phoneQuery.matches) setView("edit");
+    });
+  });
+}
+
+const ICONS = {
+  grip: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="8" r="1.4" fill="currentColor"/><circle cx="11" cy="8" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/><circle cx="11" cy="13" r="1.4" fill="currentColor"/></svg>',
+  up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l5 6H3z" fill="currentColor"/></svg>',
+  down: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13L3 7h10z" fill="currentColor"/></svg>',
+  copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+  trash: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M6 4V2h4v2M4 4l1 10h6l1-10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+function renderSections() {
+  const sections = listSections(currentPage().source);
+  if (state.selected >= sections.length) state.selected = Math.max(0, sections.length - 1);
+  if (sections.length === 0) {
+    els.sectionList.innerHTML = '<p class="prop-empty">No sections yet — add one from the palette, or fix the page source.</p>';
+    return;
+  }
+  els.sectionList.innerHTML = sections
+    .map(
+      (s) => `
+      <article class="section-card${s.index === state.selected ? " selected" : ""}" draggable="true" data-index="${s.index}" tabindex="0" aria-label="Section ${s.index + 1}: ${esc(s.label)}">
+        <div class="section-card-head">
+          <span class="drag-handle" title="Drag to reorder">${ICONS.grip}</span>
+          <span class="kind-chip">${esc(s.kind)}</span>
+          <span class="section-label">${esc(s.label)}</span>
+        </div>
+        <div class="section-meta">${s.texts.length} editable text${s.texts.length === 1 ? "" : "s"}</div>
+        <div class="section-actions">
+          <button class="icon-btn" type="button" data-act="up" title="Move up">${ICONS.up} Up</button>
+          <button class="icon-btn" type="button" data-act="down" title="Move down">${ICONS.down} Down</button>
+          <button class="icon-btn" type="button" data-act="dup" title="Duplicate">${ICONS.copy} Duplicate</button>
+          <button class="icon-btn danger" type="button" data-act="del" title="Delete">${ICONS.trash} Delete</button>
+        </div>
+      </article>`,
+    )
+    .join("");
+
+  els.sectionList.querySelectorAll(".section-card").forEach((card) => {
+    const index = Number(card.dataset.index);
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("[data-act]")) return;
+      selectSection(index);
+      if (phoneQuery.matches) setView("edit");
+    });
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectSection(index);
+        if (phoneQuery.matches) setView("edit");
+      }
+    });
+    card.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.addEventListener("click", () => sectionAction(btn.dataset.act, index));
+    });
+    card.addEventListener("dragstart", (event) => {
+      dragIndex = index;
+      card.classList.add("dragging");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(index));
+    });
+    card.addEventListener("dragend", () => {
+      dragIndex = null;
+      clearDropMarks();
+      card.classList.remove("dragging");
+    });
+    card.addEventListener("dragover", (event) => {
+      if (dragIndex === null || dragIndex === index) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const rect = card.getBoundingClientRect();
+      const after = event.clientY > rect.top + rect.height / 2;
+      clearDropMarks();
+      card.classList.add(after ? "drop-after" : "drop-before");
+      dropTarget = after ? index + 1 : index;
+    });
+    card.addEventListener("drop", (event) => {
+      event.preventDefault();
+      if (dragIndex === null || dropTarget === null) return;
+      let to = dropTarget;
+      if (dragIndex < to) to -= 1;
+      const from = dragIndex;
+      dragIndex = null;
+      dropTarget = null;
+      clearDropMarks();
+      if (to !== from) {
+        applySourceEdit(() => moveSection(currentPage().source, from, to), { select: to });
+      }
+    });
+  });
+}
+
+let dragIndex = null;
+let dropTarget = null;
+function clearDropMarks() {
+  els.sectionList
+    .querySelectorAll(".drop-before, .drop-after")
+    .forEach((el) => el.classList.remove("drop-before", "drop-after"));
+}
+
+function sectionAction(action, index) {
+  const source = currentPage().source;
+  const count = listSections(source).length;
+  if (action === "up" && index > 0) {
+    applySourceEdit(() => moveSection(source, index, index - 1), { select: index - 1 });
+  } else if (action === "down" && index < count - 1) {
+    applySourceEdit(() => moveSection(source, index, index + 1), { select: index + 1 });
+  } else if (action === "dup") {
+    applySourceEdit(() => duplicateSection(source, index), {
+      select: index + 1,
+      message: "Section duplicated",
+    });
+  } else if (action === "del") {
+    applySourceEdit(() => deleteSection(source, index), {
+      select: Math.max(0, index - 1),
+      message: "Section deleted",
+    });
+  }
+}
+
+function selectSection(index) {
+  state.selected = index;
+  save();
+  renderSections();
+  renderProps();
+}
+
+function renderPreview() {
+  const page = currentPage();
+  const errors = lastDiagnostics.filter((d) => d.severity === "error").length;
+  const warnings = lastDiagnostics.length - errors;
+  els.previewTitle.textContent = `${page.name} · ${page.path}`;
+  if (lastHtml !== null) {
+    els.preview.srcdoc = lastHtml;
+    els.compileStatus.textContent =
+      errors === 0
+        ? `Compiled clean${warnings > 0 ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}`
+        : `Compiled with ${errors} error${errors === 1 ? "" : "s"}`;
+    els.compileStatus.className = `compile-status ${errors === 0 ? "ok" : "bad"}`;
+  } else {
+    els.compileStatus.textContent = "Compile failed — see Diagnostics";
+    els.compileStatus.className = "compile-status bad";
+    els.preview.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:system-ui,sans-serif;padding:32px;color:#14213d}h1{font-size:20px}li{margin:6px 0}code{color:#b3261e;font-weight:700}</style></head><body><h1>This page does not compile yet</h1><p>Fix these errors in the Diagnostics tab, the Source tab, or press Repair:</p><ul>${lastDiagnostics
+      .filter((d) => d.severity === "error")
+      .map((d) => `<li><code>${esc(d.code)}</code> ${esc(d.message)}</li>`)
+      .join("")}</ul></body></html>`;
+  }
+}
+
+const PROP_LABELS = {
+  URL: "Link URL",
+  ALT: "Alt text",
+  CAPTION: "Caption",
+  NAME: "Field name",
+  PLACEHOLDER: "Placeholder",
+  SOURCE: "Source",
+  TITLE: "Title",
+  QUOTE: "Quote",
+  AUTHOR: "Author",
+  ROLE: "Role",
+  LABEL: "Label",
+  DONE: "Done text",
+};
+
+function textFieldLabel(text, seen) {
+  const field = text.path.split("#")[1] ?? "text";
+  let base = "Text";
+  if (field.startsWith("prop:")) base = PROP_LABELS[field.slice(5)] ?? field.slice(5);
+  seen[base] = (seen[base] ?? 0) + 1;
+  return { label: base, ordinal: seen[base] };
+}
+
+function renderProps() {
+  const sections = listSections(currentPage().source);
+  const section = sections[state.selected];
+  if (!section) {
+    els.propPanel.innerHTML = '<p class="prop-empty">Select a section to edit its text and styles.</p>';
+    return;
+  }
+  const seen = {};
+  const texts = section.texts.map((t) => ({ ...t, ...textFieldLabel(t, seen) }));
+  const counts = {};
+  texts.forEach((t) => {
+    counts[t.label] = (counts[t.label] ?? 0) + 1;
+  });
+
+  const isContainer = CONTAINER_KINDS.has(section.kind);
+  const styleProps = isContainer
+    ? getSectionStyleProps(currentPage().source, section.index)
+    : { base: {}, mobile: {}, tablet: {} };
+  const targetValues = styleProps[state.propTarget] ?? {};
+  const hex = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? "") ? value : "#000000");
+
+  els.propPanel.innerHTML = `
+    <div class="prop-section-head">
+      <span class="kind-chip">${esc(section.kind)}</span>
+      <div class="section-label">${esc(section.label)}</div>
+    </div>
+    <div class="prop-group">
+      <h3>Text</h3>
+      ${
+        texts.length === 0
+          ? '<p class="prop-empty">This section has no editable text.</p>'
+          : texts
+              .map(
+                (t) => `
+        <div class="text-field">
+          <label for="text-${esc(t.path)}">${esc(t.label)}${counts[t.label] > 1 ? ` ${t.ordinal}` : ""} <span class="path">${esc(t.path)}</span></label>
+          ${
+            t.text.length > 60
+              ? `<textarea id="text-${esc(t.path)}" data-text-path="${esc(t.path)}" rows="3">${esc(t.text)}</textarea>`
+              : `<input id="text-${esc(t.path)}" data-text-path="${esc(t.path)}" type="text" value="${esc(t.text)}">`
+          }
+        </div>`,
+              )
+              .join("")
+      }
+    </div>
+    <div class="prop-group">
+      <h3>Style</h3>
+      ${
+        isContainer
+          ? `
+      <div class="segmented" role="group" aria-label="Style target">
+        <button class="seg-btn" type="button" data-target="base" aria-pressed="${state.propTarget === "base"}">Base</button>
+        <button class="seg-btn" type="button" data-target="mobile" aria-pressed="${state.propTarget === "mobile"}">Mobile</button>
+        <button class="seg-btn" type="button" data-target="tablet" aria-pressed="${state.propTarget === "tablet"}">Tablet</button>
+      </div>
+      <p class="prop-note">Mobile and Tablet edits write a generated <code>studio-*</code> class variant in STYLES; Base edits write instance props. Clear a value to remove it.</p>
+      <div class="prop-row">
+        <label for="prop-BACKGROUND">Background</label>
+        <div class="color-pair">
+          <input type="color" id="color-BACKGROUND" data-color-for="BACKGROUND" value="${hex(targetValues.BACKGROUND)}" aria-label="Background colour picker">
+          <input class="prop-input" id="prop-BACKGROUND" data-prop="BACKGROUND" type="text" value="${esc(targetValues.BACKGROUND ?? "")}" placeholder="#FFFFFF">
+        </div>
+      </div>
+      <div class="prop-row">
+        <label for="prop-COLOR">Text colour</label>
+        <div class="color-pair">
+          <input type="color" id="color-COLOR" data-color-for="COLOR" value="${hex(targetValues.COLOR)}" aria-label="Text colour picker">
+          <input class="prop-input" id="prop-COLOR" data-prop="COLOR" type="text" value="${esc(targetValues.COLOR ?? "")}" placeholder="#1F2937">
+        </div>
+      </div>
+      <div class="prop-row">
+        <label for="prop-PADDING">Padding</label>
+        <input class="prop-input" id="prop-PADDING" data-prop="PADDING" type="text" value="${esc(targetValues.PADDING ?? "")}" placeholder="48px 24px">
+      </div>
+      <div class="prop-row">
+        <label for="prop-RADIUS">Corner radius</label>
+        <input class="prop-input" id="prop-RADIUS" data-prop="RADIUS" type="text" value="${esc(targetValues.RADIUS ?? "")}" placeholder="16px">
+      </div>
+      <div class="prop-row">
+        <label for="prop-ALIGN">Alignment</label>
+        <select class="prop-input" id="prop-ALIGN" data-prop="ALIGN">
+          <option value=""${!targetValues.ALIGN ? " selected" : ""}>Default</option>
+          <option value="left"${targetValues.ALIGN === "left" ? " selected" : ""}>Left</option>
+          <option value="center"${targetValues.ALIGN === "center" ? " selected" : ""}>Center</option>
+          <option value="right"${targetValues.ALIGN === "right" ? " selected" : ""}>Right</option>
+        </select>
+      </div>`
+          : `<p class="prop-note">Style props apply to container sections (SECTION, DIV, FOOTER…). This ${esc(section.kind)} section's text is editable above.</p>`
+      }
+    </div>`;
+
+  els.propPanel.querySelectorAll("[data-text-path]").forEach((input) => {
+    const apply = debounce(() => {
+      applySourceEdit(
+        () => setSectionText(currentPage().source, section.index, input.dataset.textPath, input.value),
+        { keepProps: true },
+      );
+    }, 450);
+    input.addEventListener("input", apply);
+    input.addEventListener("change", () => {
+      applySourceEdit(
+        () => setSectionText(currentPage().source, section.index, input.dataset.textPath, input.value),
+        { keepProps: true },
+      );
+    });
+  });
+
+  els.propPanel.querySelectorAll("[data-target]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.propTarget = btn.dataset.target;
+      save();
+      renderProps();
+    });
+  });
+
+  const applyProp = (name, value) => {
+    applySourceEdit(
+      () =>
+        setSectionProp(
+          currentPage().source,
+          section.index,
+          name,
+          value,
+          state.propTarget === "base" ? undefined : state.propTarget,
+        ),
+      { keepProps: true },
+    );
+  };
+  els.propPanel.querySelectorAll("[data-prop]").forEach((input) => {
+    const apply = debounce(() => applyProp(input.dataset.prop, input.value.trim()), 450);
+    input.addEventListener("input", apply);
+    input.addEventListener("change", () => applyProp(input.dataset.prop, input.value.trim()));
+  });
+  els.propPanel.querySelectorAll("[data-color-for]").forEach((picker) => {
+    picker.addEventListener("input", () => {
+      const text = els.propPanel.querySelector(`[data-prop="${picker.dataset.colorFor}"]`);
+      if (text) text.value = picker.value;
+      applyProp(picker.dataset.colorFor, picker.value);
+    });
+  });
+}
+
+function renderDiagnostics() {
+  const panel = $("#tab-diagnostics");
+  const errors = lastDiagnostics.filter((d) => d.severity === "error");
+  const warnings = lastDiagnostics.filter((d) => d.severity === "warning");
+  let html = "";
+  if (repairSummary) {
+    html += `<p><strong>Repair:</strong> ${esc(repairSummary)}</p>`;
+  }
+  if (generatedTodos.length > 0) {
+    html += `<p><strong>Generated project TODOs</strong> (facts only you can supply):</p><ul class="diag-list">${generatedTodos
+      .map((t) => `<li class="diag warning"><span class="code">${esc(t.severity)}</span><span>${esc(t.message)}</span></li>`)
+      .join("")}</ul>`;
+  }
+  if (lastDiagnostics.length === 0) {
+    html += '<p class="all-clear">No diagnostics — this page compiles clean.</p>';
+  } else {
+    html += `<p>${errors.length} error${errors.length === 1 ? "" : "s"} · ${warnings.length} warning${warnings.length === 1 ? "" : "s"} on ${esc(currentPage().name)}</p><ul class="diag-list">${lastDiagnostics
+      .map(
+        (d) =>
+          `<li class="diag ${esc(d.severity)}"><span class="code">${esc(d.code)}</span><span>${esc(d.message)}</span><span class="where">line ${d.span?.line ?? "?"}, column ${d.span?.column ?? "?"}${d.span?.file ? ` · ${esc(d.span.file)}` : ""}</span></li>`,
+      )
+      .join("")}</ul>`;
+  }
+  panel.innerHTML = html;
+}
+
+function qaChecks() {
+  const checks = [];
+  const errors = lastDiagnostics.filter((d) => d.severity === "error").length;
+  const warnings = lastDiagnostics.length - errors;
+  checks.push({
+    status: errors === 0 ? "pass" : "fail",
+    label: "Compiles without errors",
+    detail: errors === 0 ? `${warnings} warning(s)` : `${errors} error(s) — see Diagnostics`,
+  });
+  if (lastHtml === null) {
+    checks.push({ status: "skip", label: "Document checks", detail: "no compiled HTML to check" });
+    return checks;
+  }
+  const report = verifyDocument(lastHtml);
+  checks.push({
+    status: report.ok ? "pass" : "fail",
+    label: "Proof record verifies (verifyDocument)",
+    detail: report.ok
+      ? `${report.claims.length} claims recompute exactly · ${report.bytes.toLocaleString()} bytes`
+      : report.claims.filter((c) => !c.ok).map((c) => c.name).join(", ") || "proof mismatch",
+  });
+  for (const claim of report.claims) {
+    checks.push({
+      status: claim.ok ? "pass" : "fail",
+      label: `Proof: ${claim.name}`,
+      detail: claim.detail,
+    });
+  }
+  const doc = new DOMParser().parseFromString(lastHtml, "text/html");
+  const title = doc.querySelector("title")?.textContent?.trim() ?? "";
+  checks.push({
+    status: title !== "" ? "pass" : "fail",
+    label: "Page has a <title>",
+    detail: title || "missing",
+  });
+  const description = doc.querySelector('meta[name="description"]')?.getAttribute("content") ?? "";
+  checks.push({
+    status: description !== "" ? "pass" : "warn",
+    label: "Meta description present",
+    detail: description === "" ? "add DESCRIPTION to HEAD" : `${description.length} characters`,
+  });
+  const h1s = doc.querySelectorAll("h1").length;
+  checks.push({
+    status: h1s === 1 ? "pass" : "warn",
+    label: "Exactly one H1",
+    detail: `${h1s} found`,
+  });
+  const headings = [...doc.querySelectorAll("h1, h2, h3")].map((h) => Number(h.tagName[1]));
+  let skip = false;
+  for (let i = 1; i < headings.length; i += 1) {
+    if (headings[i] > headings[i - 1] + 1) skip = true;
+  }
+  checks.push({
+    status: skip ? "warn" : "pass",
+    label: "Heading order has no skipped levels",
+    detail: headings.join(" → ") || "no headings",
+  });
+  const images = [...doc.querySelectorAll("img")];
+  const missingAlt = images.filter((img) => !(img.getAttribute("alt") ?? "").trim()).length;
+  checks.push({
+    status: missingAlt === 0 ? "pass" : "fail",
+    label: "Every image has alt text",
+    detail: images.length === 0 ? "no <img> elements" : `${images.length - missingAlt}/${images.length} with alt`,
+  });
+  const badLinks = [...doc.querySelectorAll("a")].filter((a) => !(a.getAttribute("href") ?? "").trim()).length;
+  checks.push({
+    status: badLinks === 0 ? "pass" : "warn",
+    label: "Every link has an href",
+    detail: badLinks === 0 ? "all links resolve to a target" : `${badLinks} link(s) without href`,
+  });
+  const lang = doc.documentElement.getAttribute("lang") ?? "";
+  checks.push({
+    status: lang !== "" ? "pass" : "warn",
+    label: "Document language declared",
+    detail: lang || "set LANGUAGE in HEAD",
+  });
+  const bytes = new TextEncoder().encode(lastHtml).length;
+  checks.push({
+    status: bytes < 200_000 ? "pass" : "warn",
+    label: "Page weight under 200 KB",
+    detail: `${bytes.toLocaleString()} bytes of HTML`,
+  });
+  return checks;
+}
+
+function renderQa() {
+  const checks = qaChecks();
+  const counts = { pass: 0, warn: 0, fail: 0, skip: 0 };
+  checks.forEach((c) => {
+    counts[c.status] += 1;
+  });
+  $("#tab-qa").innerHTML = `
+    <p>Static QA for <strong>${esc(currentPage().name)}</strong>: compile diagnostics, the embedded proof record, and DOM checks on the compiled HTML. ${counts.pass} pass · ${counts.warn} warn · ${counts.fail} fail · ${counts.skip} skip.</p>
+    <ul class="check-list">${checks
+      .map(
+        (c) =>
+          `<li class="check ${c.status}"><span class="badge">${c.status.toUpperCase()}</span><span>${esc(c.label)}</span><span class="detail">${esc(c.detail)}</span></li>`,
+      )
+      .join("")}</ul>`;
+}
+
+let deployTarget = "vercel";
+function renderDeploy() {
+  const plan = deployPlan(deployTarget, buildFiles());
+  $("#tab-deploy").innerHTML = `
+    <p>Deploy plan for <strong>${esc(state.projectName)}</strong>. Studio runs in the browser, so it prepares the plan and files — the deploy itself runs from your terminal or the provider dashboard.</p>
+    <div class="segmented" role="group" aria-label="Deploy target">
+      <button class="seg-btn" type="button" data-deploy="vercel" aria-pressed="${deployTarget === "vercel"}">Vercel</button>
+      <button class="seg-btn" type="button" data-deploy="github-pages" aria-pressed="${deployTarget === "github-pages"}">GitHub Pages</button>
+    </div>
+    <ol class="deploy-steps">${plan.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    ${plan.command ? `<pre class="snippet">${esc(plan.command.join(" "))}</pre>` : ""}
+    <p class="deploy-files">Files this plan adds: ${Object.keys(plan.files).map((f) => `<code>${esc(f)}</code>`).join(", ") || "none"} · Deploy tool available here: ${plan.toolAvailable ? "yes" : "no (browser — run the command locally)"}</p>
+    <button class="btn" type="button" id="addDeployFiles">Add deploy files to project</button>`;
+  document.querySelectorAll("[data-deploy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      deployTarget = btn.dataset.deploy;
+      renderDeploy();
+    });
+  });
+  $("#addDeployFiles").addEventListener("click", () => {
+    Object.assign(state.files, plan.files);
+    save();
+    toast(`Added ${Object.keys(plan.files).join(", ")} to the project`);
+  });
+}
+
+function apiDocsFor(table) {
+  const fields = table.fields.map((f) => f.name).join(", ");
+  if (table.backend === "github") {
+    const repo = table.repo ?? "owner/repo";
+    return {
+      title: "GitHub Contents API",
+      body: `Records for <code>${esc(table.name)}</code> live as JSON in <code>${esc(repo)}</code>. The generated page reads and writes them through the GitHub Contents API; PRIVATE fields are AES-GCM-encrypted in the browser before storage, and SUBMIT mode decides whether writes land directly or as a pull request for the owner to merge.`,
+      snippet: `# Read the table\ncurl https://api.github.com/repos/${repo}/contents/data/${table.name}.json \\\n  -H "Accept: application/vnd.github+json"\n\n# Fields: ${fields}`,
+    };
+  }
+  if (table.backend === "supabase") {
+    const url = table.supabaseUrl ?? "https://your-project.supabase.co";
+    return {
+      title: "Supabase PostgREST",
+      body: `<code>${esc(table.name)}</code> is a Postgres table behind PostgREST. Row-level security is enforced by Supabase on every request — the anon key identifies the project, never bypasses policy. ENCRYPTED fields additionally hold only client-side ciphertext.`,
+      snippet: `# Read rows (public columns only, per RLS)\ncurl "${url}/rest/v1/${table.name}?select=${fields}" \\\n  -H "apikey: <anon-key>" \\\n  -H "Authorization: Bearer <anon-key>"\n\n# Insert a row\ncurl -X POST "${url}/rest/v1/${table.name}" \\\n  -H "apikey: <anon-key>" -H "Authorization: Bearer <anon-key>" \\\n  -H "Content-Type: application/json" \\\n  -d '{ "name": "Example" }'`,
+    };
+  }
+  return {
+    title: "SQL API",
+    body: `<code>${esc(table.name)}</code> is stored in a SQL table (${esc(table.backend)} backend). The browser never talks to the database directly — reads and writes go through your API layer, which enforces authentication, validation and per-row ownership server-side.`,
+    snippet: `-- Table: ${table.name}\n-- Fields: ${fields}\nSELECT ${fields} FROM ${table.name} ORDER BY id DESC LIMIT 50;`,
+  };
+}
+
+function renderData() {
+  const tables = listDataTables(currentPage().source);
+  const panel = $("#tab-data");
+  if (tables.length === 0) {
+    panel.innerHTML = `<p class="prop-empty">No DATA tables on ${esc(currentPage().name)}. Add a <code>DATA "orders" GITHUB "owner/repo"</code> block with FIELD lines in the Source tab, then bind it with DATATABLE / DATAFORM.</p>`;
+    return;
+  }
+  panel.innerHTML =
+    `<p>DATA tables declared on <strong>${esc(currentPage().name)}</strong>. The role simulator above is preview-only — these backends enforce access on the server.</p>` +
+    tables
+      .map((table) => {
+        const docs = apiDocsFor(table);
+        return `
+      <article class="data-table-card">
+        <h3>${esc(table.name)} <span class="kind-chip">${esc(table.backend)}</span></h3>
+        <div class="field-chips">${table.fields
+          .map(
+            (f) =>
+              `<span class="field-chip">${esc(f.name)} · ${esc(f.type)}${f.required ? ' <span class="flag">required</span>' : ""}${f.private ? ' <span class="flag">private</span>' : ""}${f.encrypted ? ' <span class="flag">encrypted</span>' : ""}</span>`,
+          )
+          .join("")}</div>
+        <p><strong>API — ${esc(docs.title)}.</strong> ${docs.body}</p>
+        <pre class="snippet">${esc(docs.snippet)}</pre>
+      </article>`;
+      })
+      .join("");
+}
+
+function renderSource() {
+  if (document.activeElement !== els.sourceEditor) {
+    els.sourceEditor.value = currentPage().source;
+  }
+}
+
+function refresh({ props = true, sections = true } = {}) {
+  compileCurrent();
+  renderTopbar();
+  if (sections) renderSections();
+  renderPreview();
+  if (props) renderProps();
+  renderDiagnostics();
+  renderSource();
+  renderData();
+  save();
+}
+
+/** Apply a studio-core edit (a function returning new source). */
+function applySourceEdit(edit, { select = null, keepProps = false, message = null } = {}) {
+  let next;
+  try {
+    next = edit();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err));
+    return;
+  }
+  currentPage().source = next;
+  if (select !== null) state.selected = select;
+  refresh({ props: !keepProps });
+  if (message) toast(message);
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabs                                                                */
+/* ------------------------------------------------------------------ */
+
+function switchTab(name) {
+  document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
+    btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
+  });
+  ["diagnostics", "qa", "deploy", "data", "source"].forEach((tab) => {
+    $(`#tab-${tab}`).hidden = tab !== name;
+  });
+  if (name === "qa") renderQa();
+  if (name === "deploy") renderDeploy();
+  if (name === "data") renderData();
+  if (name === "source") renderSource();
+  if (name === "diagnostics") renderDiagnostics();
+}
+
+/* ------------------------------------------------------------------ */
+/* Panel views (tablet & phone switcher)                               */
+/* ------------------------------------------------------------------ */
+
+const narrowQuery = window.matchMedia("(max-width: 1024px)");
+const phoneQuery = window.matchMedia("(max-width: 768px)");
+
+function setView(name) {
+  document.body.dataset.view = name;
+  document.querySelectorAll(".view-btn[data-view]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.dataset.view === name ? "true" : "false");
+  });
+  if (name === "source") {
+    const bottom = document.querySelector(".bottom");
+    bottom.classList.remove("collapsed");
+    $("#bottomToggle").textContent = "Hide";
+    switchTab("source");
+  }
+  if (narrowQuery.matches) window.scrollTo(0, 0);
+}
+
+/** On narrow screens the details tabs live behind the Source view;
+ *  jump there so QA / Deploy / Diagnostics results are visible. */
+function showDetails(tab) {
+  if (narrowQuery.matches) setView("source");
+  switchTab(tab);
+}
+
+function download(filename, content, type = "text/plain") {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ------------------------------------------------------------------ */
+/* Wiring                                                              */
+/* ------------------------------------------------------------------ */
+
+function init() {
+  renderPalette();
+  els.briefType.innerHTML = Object.values(PACKS)
+    .map((pack) => `<option value="${esc(pack.id)}">${esc(pack.label)}</option>`)
+    .join("");
+
+  els.projectName.addEventListener("input", () => {
+    state.projectName = els.projectName.value;
+    save();
+  });
+
+  els.pageSelect.addEventListener("change", () => {
+    state.current = Number(els.pageSelect.value);
+    state.selected = 0;
+    repairSummary = null;
+    refresh();
+  });
+
+  $("#pageAdd").addEventListener("click", () => {
+    const name = `New page ${state.pages.length}`;
+    const identity = uniquePageIdentity(name);
+    state.pages.push({ name, ...identity, source: blankPageSource(name) });
+    state.current = state.pages.length - 1;
+    state.selected = 0;
+    refresh();
+    toast(`Page "${name}" added — rename it any time`);
+  });
+
+  $("#pageRenameBtn").addEventListener("click", () => {
+    els.pageRename.value = currentPage().name;
+    els.pageRename.hidden = false;
+    els.pageRenameSave.hidden = false;
+    els.pageSelect.hidden = true;
+    els.pageRename.focus();
+    els.pageRename.select();
+  });
+  const finishRename = () => {
+    const name = els.pageRename.value.trim();
+    if (name !== "") currentPage().name = name;
+    els.pageRename.hidden = true;
+    els.pageRenameSave.hidden = true;
+    els.pageSelect.hidden = false;
+    refresh();
+  };
+  els.pageRenameSave.addEventListener("click", finishRename);
+  els.pageRename.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") finishRename();
+    if (event.key === "Escape") {
+      els.pageRename.hidden = true;
+      els.pageRenameSave.hidden = true;
+      els.pageSelect.hidden = false;
+    }
+  });
+
+  $("#pageDelete").addEventListener("click", () => {
+    if (state.pages.length === 1) {
+      toast("A project needs at least one page");
+      return;
+    }
+    if (!confirm(`Delete the page "${currentPage().name}"? This cannot be undone.`)) return;
+    state.pages.splice(state.current, 1);
+    state.current = Math.max(0, state.current - 1);
+    state.selected = 0;
+    refresh();
+    toast("Page deleted");
+  });
+
+  document.querySelectorAll(".seg-btn[data-bp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.breakpoint = btn.dataset.bp;
+      save();
+      renderTopbar();
+    });
+  });
+
+  els.roleSelect.addEventListener("change", () => {
+    state.role = els.roleSelect.value;
+    save();
+    renderTopbar();
+    toast(`Previewing as ${state.role} — preview only; the server still enforces access`);
+  });
+
+  $("#briefBtn").addEventListener("click", () => {
+    els.briefErrors.innerHTML = "";
+    els.briefModal.hidden = false;
+    els.briefForm.elements.name.focus();
+  });
+  $("#briefCancel").addEventListener("click", () => {
+    els.briefModal.hidden = true;
+  });
+  els.briefModal.addEventListener("click", (event) => {
+    if (event.target === els.briefModal) els.briefModal.hidden = true;
+  });
+
+  els.briefForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(els.briefForm);
+    const services = String(data.get("services") ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "")
+      .map((line) => {
+        const [name, price] = line.split("|").map((part) => part.trim());
+        return price ? { name, price } : { name };
+      });
+    const brief = {
+      name: String(data.get("name") ?? "").trim(),
+      type: String(data.get("type") ?? "generic-business"),
+      tagline: String(data.get("tagline") ?? "").trim() || undefined,
+      location: {
+        city: String(data.get("city") ?? "").trim() || undefined,
+        areas: String(data.get("areas") ?? "")
+          .split(",")
+          .map((area) => area.trim())
+          .filter((area) => area !== ""),
+      },
+      contact: {
+        phone: String(data.get("phone") ?? "").trim() || undefined,
+        email: String(data.get("email") ?? "").trim() || undefined,
+      },
+      services,
+      tone: String(data.get("tone") ?? "friendly"),
+    };
+    const result = generateSite(brief);
+    if (!result.ok) {
+      els.briefErrors.innerHTML = result.diagnostics
+        .map((d) => `<span>${esc(d.code)} ${esc(d.message)} (${esc(d.path)})</span>`)
+        .join("");
+      return;
+    }
+    state = {
+      ...state,
+      projectName: brief.name,
+      pages: result.pages.map((page) => ({
+        name: page.label,
+        file: page.file,
+        path: page.path,
+        source: result.files[page.file] ?? "",
+      })),
+      files: { ...result.files },
+      current: 0,
+      selected: 0,
+    };
+    generatedTodos = result.todos;
+    repairSummary = null;
+    els.briefModal.hidden = true;
+    refresh();
+    switchTab("diagnostics");
+    toast(`Generated ${result.pages.length} pages for ${brief.name} — ${result.todos.length} TODO(s) to fill in`);
+  });
+
+  $("#repairBtn").addEventListener("click", () => {
+    const { files, report } = repairProjectFiles(buildFiles());
+    for (const page of state.pages) {
+      if (files[page.file] !== undefined) page.source = files[page.file];
+    }
+    state.files = { ...files };
+    repairSummary =
+      report.fixesApplied === 0
+        ? "no machine-applicable fixes were needed"
+        : `applied ${report.fixesApplied} fix(es) across ${report.changedFiles.length} file(s); ${report.remaining.length} diagnostic(s) remain`;
+    refresh();
+    showDetails("diagnostics");
+    toast(`Repair: ${repairSummary}`);
+  });
+
+  $("#qaBtn").addEventListener("click", () => {
+    compileCurrent();
+    showDetails("qa");
+  });
+
+  $("#deployBtn").addEventListener("click", () => showDetails("deploy"));
+
+  $("#downloadKelik").addEventListener("click", () => {
+    download(currentPage().file, currentPage().source);
+    toast(`Downloaded ${currentPage().file}`);
+  });
+
+  $("#downloadHtml").addEventListener("click", () => {
+    compileCurrent();
+    if (lastHtml === null) {
+      showDetails("diagnostics");
+      toast("This page does not compile yet — fix the errors first");
+      return;
+    }
+    download(currentPage().path, lastHtml, "text/html");
+    toast(`Downloaded ${currentPage().path}`);
+  });
+
+  $("#exportBtn").addEventListener("click", () => {
+    const project = {
+      name: state.projectName,
+      pages: state.pages.map((p) => ({ name: p.name, source: p.source })),
+    };
+    download(`${slugify(state.projectName)}-studio-project.json`, serializeProject(project), "application/json");
+    toast("Project exported (pages only — generated layouts/styles stay in Studio)");
+  });
+
+  $("#importBtn").addEventListener("click", () => $("#importFile").click());
+  $("#importFile").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const project = deserializeProject(await file.text());
+      state = {
+        ...state,
+        projectName: project.name,
+        pages: project.pages.map((p) => ({ name: p.name, ...uniquePageIdentity(p.name), source: p.source })),
+        files: {},
+        current: 0,
+        selected: 0,
+      };
+      generatedTodos = [];
+      repairSummary = null;
+      refresh();
+      toast(`Imported "${project.name}" (${project.pages.length} pages)`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  document.querySelectorAll(".view-btn[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.dataset.view));
+  });
+
+  document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  $("#bottomToggle").addEventListener("click", () => {
+    const bottom = document.querySelector(".bottom");
+    bottom.classList.toggle("collapsed");
+    $("#bottomToggle").textContent = bottom.classList.contains("collapsed") ? "Show" : "Hide";
+  });
+
+  els.sourceEditor.addEventListener(
+    "input",
+    debounce(() => {
+      currentPage().source = els.sourceEditor.value;
+      refresh();
+    }, 500),
+  );
+
+  refresh();
+  switchTab("diagnostics");
+}
+
+init();

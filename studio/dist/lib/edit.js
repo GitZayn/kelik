@@ -1,0 +1,145 @@
+/**
+ * Click-to-Edit (spec 2.1, §7.1.9): source-span model and the
+ * span-replacement logic shared by the compiler, its tests, and the
+ * JavaScript edit runtime emitted into edit-mode pages.
+ *
+ * An edit page embeds the original `.kelik` source plus a span map:
+ * one entry per editable text element, pointing at the string
+ * literal in the source that produced the element's text. Editing
+ * text in the browser replaces that literal (with proper Kelik
+ * escaping) and shifts the spans after it, so the downloaded
+ * `.kelik` file is always a valid, recompilable program. Editing is
+ * text-only: blocks cannot be added, removed, or reordered.
+ */
+import { getProp } from "./ast.js";
+/** True when the page enables edit mode with `HEAD EDIT TRUE`. */
+export function pageEditEnabled(ast) {
+    const prop = ast?.page?.head ? getProp(ast.page.head.props, "EDIT") : undefined;
+    return prop?.value === true;
+}
+/**
+ * Character offsets of the start of each 1-based line, matching the
+ * lexer's position model: a leading BOM is skipped (line 1 starts
+ * after it), and `\n`, `\r\n`, and lone `\r` each end a line.
+ */
+export function lineStartOffsets(source) {
+    const starts = [source.charCodeAt(0) === 0xfeff ? 1 : 0];
+    for (let i = starts[0]; i < source.length; i += 1) {
+        const ch = source.charAt(i);
+        if (ch === "\r") {
+            if (source.charAt(i + 1) === "\n")
+                i += 1;
+            starts.push(i + 1);
+        }
+        else if (ch === "\n") {
+            starts.push(i + 1);
+        }
+    }
+    return starts;
+}
+/** Convert a line/column SourceSpan to start/end character offsets. */
+export function spanOffsets(source, span) {
+    const starts = lineStartOffsets(source);
+    const at = (line, column) => {
+        const lineStart = starts[Math.min(Math.max(line - 1, 0), starts.length - 1)] ?? 0;
+        return lineStart + Math.max(0, column - 1);
+    };
+    return { start: at(span.line, span.column), end: at(span.endLine, span.endColumn) };
+}
+/** Build an EditSpan from a string literal's SourceSpan. */
+export function makeEditSpan(id, kind, source, literalSpan, text) {
+    const { start, end } = spanOffsets(source, literalSpan);
+    return {
+        id,
+        kind,
+        start,
+        end,
+        line: literalSpan.line,
+        column: literalSpan.column,
+        endLine: literalSpan.endLine,
+        endColumn: literalSpan.endColumn,
+        text,
+    };
+}
+/**
+ * Escape text for inclusion inside a quoted Kelik string. Mirrors
+ * the lexer's three escapes (`\"`, `\\`, `\n`); CR/CRLF from text
+ * editors normalise to `\n` first.
+ */
+export function escapeKelikString(text) {
+    return text
+        .replace(/\r\n?/g, "\n")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, "\\n");
+}
+/** The full quoted Kelik string literal for `text`. */
+export function kelikLiteral(text) {
+    return `"${escapeKelikString(text)}"`;
+}
+/**
+ * Unescape a Kelik string literal (including its quotes) back to
+ * its text value, matching the lexer: `\"`, `\\`, `\n` are escapes;
+ * any other `\x` is the literal character `x` (KL1003 behaviour).
+ */
+export function unescapeKelikLiteral(literal) {
+    const inner = literal.length >= 2 && literal.startsWith('"') && literal.endsWith('"')
+        ? literal.slice(1, -1)
+        : literal;
+    let out = "";
+    for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner.charAt(i);
+        if (ch === "\\" && i + 1 < inner.length) {
+            const next = inner.charAt(i + 1);
+            out += next === "n" ? "\n" : next;
+            i += 1;
+        }
+        else {
+            out += ch;
+        }
+    }
+    return out;
+}
+/**
+ * Replace the string literal at `span` in `source` with a literal
+ * for `newText`. This is the exact operation the emitted edit
+ * runtime performs in the browser (see EDIT_JS_HELPERS).
+ */
+export function applySpanEdit(source, span, newText) {
+    const literal = kelikLiteral(newText);
+    const next = source.slice(0, span.start) + literal + source.slice(span.end);
+    return {
+        source: next,
+        delta: literal.length - (span.end - span.start),
+        newEnd: span.start + literal.length,
+    };
+}
+/**
+ * Shift spans after an edit: spans starting after the edited span
+ * move by `delta`; the edited span's own `end`/`text` update.
+ * Returns new span objects (inputs are not mutated). Line/column
+ * fields are left as compiled — the runtime only needs offsets,
+ * and a recompile regenerates exact positions.
+ */
+export function shiftSpansAfterEdit(spans, editedId, newText, result) {
+    const edited = spans.find((s) => s.id === editedId);
+    if (!edited)
+        return spans.map((s) => ({ ...s }));
+    return spans.map((s) => {
+        if (s.id === editedId)
+            return { ...s, end: result.newEnd, text: newText };
+        if (s.start > edited.start) {
+            return { ...s, start: s.start + result.delta, end: s.end + result.delta };
+        }
+        return { ...s };
+    });
+}
+/**
+ * The JavaScript twins of escapeKelikString/applySpanEdit, emitted
+ * verbatim into edit-mode pages. Keeping the runtime helpers in
+ * this module (and asserting their presence in tests) keeps the
+ * browser behaviour and the tested TS behaviour from drifting.
+ */
+export const EDIT_JS_HELPERS = `function kEsc(s){return String(s).replace(/\\r\\n?/g,'\\n').replace(/\\\\/g,'\\\\\\\\').replace(/"/g,'\\\\"').replace(/\\n/g,'\\\\n')}
+function kApply(src,sp,txt){var lit='"'+kEsc(txt)+'"';return [src.slice(0,sp.start)+lit+src.slice(sp.end),lit.length-(sp.end-sp.start),sp.start+lit.length]}`;
+//# sourceMappingURL=edit.js.map
