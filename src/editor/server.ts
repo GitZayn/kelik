@@ -266,7 +266,7 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
     const pathname = url.pathname;
 
     if (pathname.startsWith("/api/")) {
-      const isUpload = pathname.endsWith("/upload") || pathname.endsWith("/media/replace");
+      const isUpload = pathname.endsWith("/upload") || pathname.endsWith("/media/replace") || pathname.endsWith("/plugins/inspect") || pathname.endsWith("/plugins/install");
       const cap = isUpload ? UPLOAD_CAP : JSON_CAP;
       const raw = await readBody(req, cap);
       if (raw === null) {

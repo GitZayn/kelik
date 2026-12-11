@@ -225,6 +225,7 @@ export function compilePage(
         : undefined,
     supabase: project.supabase ?? undefined,
     sql: project.sql ?? undefined,
+    live: project.live ?? undefined,
   });
   const diagnostics = plainDiagnostics(result.diagnostics, pageFile);
   // Blog problems surface on blog pages; the leak guard surfaces

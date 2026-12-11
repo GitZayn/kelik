@@ -24,6 +24,7 @@ import type { KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
 import type { PublishResult } from "./publish.js";
 import type { AuthRecord } from "./auth.js";
+import type { DbCredentials } from "./store.js";
 import { EditorError } from "./edits.js";
 import {
   hashSources,
@@ -411,6 +412,43 @@ export class GitHubStore implements EditorStore {
     throw new EditorError(
       "KE-AUTH",
       "On the live site the admin password is set in the backend environment (KELIK_ADMIN_PASSWORD_HASH). Change it there and redeploy the API.",
+    );
+  }
+
+  async getDbCredentials(): Promise<DbCredentials | null> {
+    // Live mode: database credentials come from the API
+    // environment only (spec 3.14) — never from the repo.
+    const backend = (process.env.KELIK_DB_BACKEND ?? "").toLowerCase();
+    if (backend === "mysql" || backend === "postgres") {
+      const password = process.env.KELIK_DB_PASSWORD;
+      if (!password) return null;
+      return {
+        backend,
+        sql: {
+          database: process.env.KELIK_DB_NAME ?? "",
+          username: process.env.KELIK_DB_USER ?? "",
+          password,
+          host: process.env.KELIK_DB_HOST ?? "localhost",
+          port: Number(process.env.KELIK_DB_PORT ?? (backend === "mysql" ? 3306 : 5432)),
+          tablePrefix: process.env.KELIK_DB_PREFIX ?? "kelik_",
+          ssl: process.env.KELIK_DB_SSL === "true",
+        },
+        updatedAt: "",
+      };
+    }
+    if (backend === "supabase" && process.env.KELIK_SUPABASE_SERVICE_KEY) {
+      return { backend, supabaseServiceKey: process.env.KELIK_SUPABASE_SERVICE_KEY, updatedAt: "" };
+    }
+    if (backend === "github" && process.env.KELIK_GITHUB_TOKEN) {
+      return { backend, githubToken: process.env.KELIK_GITHUB_TOKEN, updatedAt: "" };
+    }
+    return null;
+  }
+
+  async setDbCredentials(): Promise<void> {
+    throw new EditorError(
+      "KE-AUTH",
+      "On the live site, database credentials are set in the backend environment (KELIK_DB_BACKEND, KELIK_DB_HOST, KELIK_DB_NAME, KELIK_DB_USER, KELIK_DB_PASSWORD, KELIK_DB_PREFIX). Set them there and redeploy the API — Kelik never stores them in the repository.",
     );
   }
 }

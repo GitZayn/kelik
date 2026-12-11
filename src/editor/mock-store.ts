@@ -15,6 +15,7 @@ import { parseProjectJson, type KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
 import type { PublishResult } from "./publish.js";
 import type { AuthRecord } from "./auth.js";
+import type { DbCredentials } from "./store.js";
 import { EditorError } from "./edits.js";
 import { adminFiles, staticHostFiles } from "./admin-emit.js";
 import {
@@ -304,5 +305,23 @@ export class MockGitHubStore implements EditorStore {
     const file = path.join(this.repoDir, ".kelik-editor", "auth.json");
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  }
+
+  siteRoot(): string {
+    return this.repoDir;
+  }
+
+  async getDbCredentials(): Promise<DbCredentials | null> {
+    try {
+      return JSON.parse(readFileSync(path.join(this.repoDir, ".kelik-editor", "database.json"), "utf8")) as DbCredentials;
+    } catch {
+      return null;
+    }
+  }
+
+  async setDbCredentials(credentials: DbCredentials): Promise<void> {
+    const file = path.join(this.repoDir, ".kelik-editor", "database.json");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(credentials, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   }
 }

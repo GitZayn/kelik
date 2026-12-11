@@ -201,6 +201,72 @@ export {
 } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 
+// Plugin SDK (spec 3.15) — third-party extensions: declarative
+// packages, permission-audited, proof-gated. See docs/PLUGINS.md.
+export {
+  CATEGORIES,
+  DEFAULT_EXTENSIONS_REGISTRY,
+  MANIFEST_FILE,
+  canonicalJson,
+  compareVersions,
+  fetchMarketplacePackage,
+  findPollutionKey,
+  hostAllowed,
+  latestEntries,
+  loadMarketplaceIndex,
+  loadPackage,
+  loadPackageFromDir,
+  loadPackageFromZip,
+  packageHash,
+  parseExtensionJson,
+  permissionDiff,
+  permissionLines,
+  readZipPackage,
+  safePackagePath,
+  scaffoldExtension,
+  testExtension,
+  testPackage,
+  validateManifest,
+  validateMarketplaceIndex,
+  validateSettingValue,
+  writeZip,
+  type ExtensionBadge,
+  type ExtensionComponentDecl,
+  type ExtensionDataDecl,
+  type ExtensionDiagnostic,
+  type ExtensionFieldDecl,
+  type ExtensionManifest,
+  type ExtensionPackage,
+  type ExtensionPermissions,
+  type ExtensionSettingDecl,
+  type FormDestinationDecl,
+  type GauntletCheck,
+  type GauntletReport,
+  type LoadedIndex,
+  type MarketplaceEntry,
+  type MarketplaceIndex,
+  type PackageFile,
+  type RegistryFetchBytes,
+  type ScaffoldResult,
+  type SettingType,
+} from "./plugins-sdk/index.js";
+export {
+  applyPluginSettings,
+  inspectPlugin,
+  inspectPluginFromRegistry,
+  inspectPluginZip,
+  installPlugin,
+  installPluginFromRegistry,
+  installPluginZip,
+  insertPluginComponent,
+  listPlugins,
+  loadPluginPackage,
+  pluginGallery,
+  uninstallPlugin,
+  type InstalledPlugin,
+  type PluginInspection,
+} from "./studio/plugins.js";
+
 // MCP server (spec 3.9) — Model Context Protocol over stdio for agents.
 export { handleMessage, handleLine, runStdioServer, SUPPORTED_PROTOCOLS, DEFAULT_PROTOCOL, type JsonRpcRequest, type JsonRpcResponse } from "./mcp/server.js";
 export { MCP_TOOLS, callTool, type McpToolDefinition, type McpToolResult } from "./mcp/tools.js";

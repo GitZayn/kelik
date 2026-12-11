@@ -24,7 +24,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import type { DataTableSchema } from "../data/schema.js";
 import {
@@ -39,7 +40,13 @@ import {
 export type LiveWriteTarget =
   | { kind: "supabase"; url: string; serviceKey: string }
   | { kind: "github"; repo: string; branch?: string; token: string }
-  | { kind: "local"; file: string };
+  | { kind: "local"; file: string }
+  | {
+      kind: "mysql" | "postgres";
+      connection: import("../studio/database.js").SqlConnectionInput;
+      /** Injectable driver factory (tests/demos use a fake). */
+      openExecutor?: import("../studio/database.js").SqlExecutorFactory;
+    };
 
 export interface LiveWriteResult {
   ok: boolean;
@@ -104,7 +111,8 @@ export async function liveWrite(
   try {
     if (target.kind === "local") return writeLocal(table.name, withIds, target.file, options.expectedRev);
     if (target.kind === "supabase") return await writeSupabase(table, withIds, target, doFetch);
-    return await writeGithub(table, withIds, target, doFetch, options.expectedRev);
+    if (target.kind === "mysql" || target.kind === "postgres") return await writeSql(table, withIds, target);
+    return await writeGithub(table, withIds, target as { repo: string; branch?: string; token: string }, doFetch, options.expectedRev);
   } catch (err) {
     return { ok: false, errors: [err instanceof Error ? err.message : String(err)] };
   }
@@ -134,6 +142,7 @@ function writeLocal(table: string, rows: LiveRow[], file: string, expectedRev?: 
   }
   const next = { version: current.version + 1, rows };
   store.tables[table] = next;
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(store, null, 2)}\n`);
   return { ok: true, version: next.version };
 }
@@ -149,6 +158,30 @@ export function seedLocalTable(file: string, table: string, rows: LiveRow[]): vo
   if (store.tables[table] !== undefined) return;
   store.tables[table] = { version: 1, rows: ensureRowIds(rows) };
   writeFileSync(file, `${JSON.stringify(store, null, 2)}\n`);
+}
+
+// --- MySQL / Postgres (spec 3.14, Studio Database Choice) ---------------
+
+async function writeSql(
+  table: DataTableSchema,
+  rows: LiveRow[],
+  target: {
+    kind: "mysql" | "postgres";
+    connection: import("../studio/database.js").SqlConnectionInput;
+    openExecutor?: import("../studio/database.js").SqlExecutorFactory;
+  },
+): Promise<LiveWriteResult> {
+  const { openSqlExecutor, plainSqlError, sqlReplaceRows } = await import("../studio/database.js");
+  const open = target.openExecutor ?? openSqlExecutor;
+  const executor = await open(target.kind, target.connection);
+  try {
+    const { version } = await sqlReplaceRows(executor, target.kind, table, target.connection.tablePrefix, rows);
+    return { ok: true, version };
+  } catch (err) {
+    return { ok: false, errors: [plainSqlError(err, target.kind, target.connection)] };
+  } finally {
+    await executor.close().catch(() => undefined);
+  }
 }
 
 // --- Supabase (PostgREST, service key) ----------------------------------

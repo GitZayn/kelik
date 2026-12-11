@@ -53,7 +53,7 @@ export type LiveRow = Record<string, string>;
 
 /** Project live configuration (kelik.json "live", spec 3.12). */
 export interface LiveProjectConfig {
-  backend: "supabase" | "github";
+  backend: "supabase" | "github" | "mysql" | "postgres" | "local";
   /** GitHub "owner/repo" (defaults to each table's DATA repo). */
   repo?: string;
   /** GitHub branch the data files live on (default "main"). */
@@ -282,7 +282,12 @@ export function resolveLiveReadUrl(
 ): string | null {
   if (config?.readUrl) {
     const base = config.readUrl.replace(/\/+$/, "");
-    return isLiveUrlAllowed(base) ? `${base}/${table.name}.json` : null;
+    if (!isLiveUrlAllowed(base)) return null;
+    // SQL backends serve <apiUrl>/live/<table> (spec 3.14: the
+    // generated API's live route); other readUrl overrides serve
+    // the <table>.json envelope shape.
+    if (config.backend === "mysql" || config.backend === "postgres") return `${base}/${table.name}`;
+    return `${base}/${table.name}.json`;
   }
   if (table.backend === "supabase") {
     const url = (config?.url ?? table.supabase?.url ?? "").replace(/\/+$/, "");
@@ -293,6 +298,11 @@ export function resolveLiveReadUrl(
     const api = (table.sql?.apiUrl ?? "").replace(/\/+$/, "");
     if (!isLiveUrlAllowed(api)) return null;
     return `${api}/live/${table.name}`;
+  }
+  if (config?.backend === "mysql" || config?.backend === "postgres" || config?.backend === "local") {
+    // Studio chose a SQL/local backend (spec 3.14) but no read
+    // route is recorded yet — the deploy step writes readUrl.
+    return null;
   }
   const repo = config?.repo ?? table.repo;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;

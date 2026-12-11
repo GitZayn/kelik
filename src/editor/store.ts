@@ -22,6 +22,7 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -99,6 +100,37 @@ export interface EditorStore {
   auditLog(limit?: number): Promise<AuditEvent[]>;
   getAuth(): Promise<AuthRecord | null>;
   setAuth(record: AuthRecord): Promise<void>;
+  /**
+   * Studio Database Choice credentials (spec 3.14). Server-side
+   * only: LocalStore keeps them in .kelik-history/ with 0600
+   * permissions (never published, never committed); the live
+   * GitHub-backed store reads them from the API environment and
+   * refuses writes. Optional so older stores keep working.
+   */
+  getDbCredentials?(): Promise<DbCredentials | null>;
+  setDbCredentials?(credentials: DbCredentials): Promise<void>;
+  /** Absolute site root on disk (local stores; spec 3.14 local live store). */
+  siteRoot?(): string;
+}
+
+/** Server-side database credentials (spec 3.14) — never in kelik.json or dist. */
+export interface DbCredentials {
+  backend: "github" | "supabase" | "mysql" | "postgres" | "local";
+  /** MySQL/Postgres connection incl. password. */
+  sql?: {
+    database: string;
+    username: string;
+    password: string;
+    host: string;
+    port: number;
+    tablePrefix: string;
+    ssl: boolean;
+  };
+  /** Supabase service key (writes only; never shipped to browsers). */
+  supabaseServiceKey?: string;
+  /** GitHub token for data-repo writes. */
+  githubToken?: string;
+  updatedAt: string;
 }
 
 /** Reject any path that escapes the project root. */
@@ -218,7 +250,7 @@ export class LocalStore implements EditorStore {
         const childAbs = path.join(dir, entry);
         try {
           if (statSync(childAbs).isDirectory()) {
-            if (entry !== "node_modules" && entry !== ".kelik-history" && entry !== "dist") {
+            if (entry !== "node_modules" && entry !== ".kelik-history" && entry !== ".kelik-editor" && entry !== "dist") {
               walk(childAbs, childRel);
             }
           } else {
@@ -490,6 +522,36 @@ export class LocalStore implements EditorStore {
   async setAuth(record: AuthRecord): Promise<void> {
     mkdirSync(path.dirname(this.authPath()), { recursive: true });
     writeFileSync(this.authPath(), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  }
+
+  private dbCredentialsPath(): string {
+    return path.join(this.root, ".kelik-editor", "database.json");
+  }
+
+  async getDbCredentials(): Promise<DbCredentials | null> {
+    try {
+      return JSON.parse(readFileSync(this.dbCredentialsPath(), "utf8")) as DbCredentials;
+    } catch {
+      return null;
+    }
+  }
+
+  siteRoot(): string {
+    return this.root;
+  }
+
+  async setDbCredentials(credentials: DbCredentials): Promise<void> {
+    mkdirSync(path.dirname(this.dbCredentialsPath()), { recursive: true });
+    // Owner-only permissions: this file holds the database password.
+    writeFileSync(this.dbCredentialsPath(), `${JSON.stringify(credentials, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    try {
+      chmodSync(this.dbCredentialsPath(), 0o600);
+    } catch {
+      /* Windows: file ACLs differ; the folder is editor-private */
+    }
   }
 
   /** Remove editor state (used by tests). */
