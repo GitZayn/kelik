@@ -14,6 +14,19 @@ export interface Prop {
   name: string;
   value: string | boolean;
   /**
+   * First string argument of a two-string prop line (spec 3.10):
+   * `DESTINATION "crm" "https://…"` stores the destination name
+   * here and the endpoint URL in `value`. Absent on ordinary props.
+   */
+  arg?: string;
+  /**
+   * Budget relaxation reason (spec 3.10): set when a BUDGET or
+   * REQUESTS line carries `RELAXED "reason"`. The empty string
+   * means RELAXED was written without a reason (KL3088); absent
+   * means the budget is enforced normally.
+   */
+  relaxed?: string;
+  /**
    * Design-token reference (spec 3.5): set when the value was
    * written `TOKEN "brand"`. The compiler resolves `value` from
    * the project tokens before semantic analysis; the token name
@@ -276,6 +289,32 @@ export interface DataNode {
   /** REPO / SUBMIT prop lines (GITHUB prop lines are folded into `repo`). */
   props: Prop[];
   fields: DataFieldNode[];
+  /**
+   * Compile-time seed records (spec 3.10): `RECORD` blocks whose
+   * values are type-checked against `fields` at compile time and
+   * written as the table's initial records by `kelik db create`.
+   * Record values are never embedded in the compiled page.
+   */
+  records: DataRecordNode[];
+  span: SourceSpan;
+}
+
+/** One `"field" "value"` line inside a RECORD block (spec 3.10). */
+export interface DataRecordValueNode {
+  /** Field name as written (semantic analysis checks it is declared). */
+  name: string;
+  /** The literal value: a quoted string or a TRUE/FALSE boolean. */
+  value: string | boolean;
+  span: SourceSpan;
+  /** Span of the field-name string literal (for diagnostics/fixes). */
+  nameSpan: SourceSpan;
+  /** Span of the value token (for diagnostics/fixes). */
+  valueSpan: SourceSpan;
+}
+
+/** A RECORD block inside DATA (spec 3.10): one seed record. */
+export interface DataRecordNode {
+  values: DataRecordValueNode[];
   span: SourceSpan;
 }
 

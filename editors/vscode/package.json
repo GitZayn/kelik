@@ -2,17 +2,43 @@
   "activationEvents": [
     "onLanguage:kelik"
   ],
+  "bugs": {
+    "url": "https://github.com/GitZayn/kelik/issues"
+  },
   "categories": [
     "Programming Languages",
-    "Linters"
+    "Linters",
+    "Formatters"
   ],
   "contributes": {
+    "commands": [
+      {
+        "category": "Kelik",
+        "command": "kelik.restartServer",
+        "title": "Restart Language Server"
+      }
+    ],
     "configuration": {
       "properties": {
         "kelik.cliPath": {
           "default": "kelik",
-          "description": "Path to the Kelik compiler CLI used for diagnostics (kelik check --json). Default: \"kelik\" on PATH.",
+          "description": "Path to the Kelik CLI. The language server runs as \"<cliPath> lsp\"; fallback diagnostics run \"<cliPath> check\". Default: \"kelik\" on PATH (install with npm install -g kelik).",
           "type": "string"
+        },
+        "kelik.trace.server": {
+          "default": "off",
+          "description": "Traces the communication between VS Code and the Kelik language server.",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "type": "string"
+        },
+        "kelik.useLanguageServer": {
+          "default": true,
+          "description": "Use the Kelik language server (kelik lsp) for diagnostics, hover, completion, formatting and quick fixes. When false, the extension falls back to running kelik check on open/save and kelik fmt for formatting.",
+          "type": "boolean"
         }
       },
       "title": "Kelik"
@@ -44,23 +70,40 @@
       }
     ]
   },
-  "description": "Language support for Kelik (.kelik): syntax highlighting, snippets, and live diagnostics from the Kelik compiler.",
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "description": "Language support for Kelik (.kelik): syntax highlighting, snippets, and a language server (diagnostics with quick fixes, hover, completion, formatting) powered by the Kelik compiler.",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.0",
     "typescript": "^5.6.0"
   },
   "displayName": "Kelik",
   "engines": {
     "vscode": "^1.85.0"
   },
+  "homepage": "https://github.com/GitZayn/kelik/blob/main/editors/vscode/README.md",
+  "keywords": [
+    "kelik",
+    "lsp",
+    "formatter",
+    "website"
+  ],
   "license": "MIT",
   "main": "./out/extension.js",
   "name": "kelik",
   "publisher": "zee-developers",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GitZayn/kelik.git"
+  },
   "scripts": {
     "compile": "tsc -p ./",
     "gen-grammar": "node ../../scripts/gen-textmate.mjs",
+    "package": "vsce package",
+    "vscode:prepublish": "npm run compile",
     "watch": "tsc -watch -p ./"
   },
   "version": "2.1.0"

@@ -1,0 +1,33 @@
+// Kelik registry component: navbar (spec 3.10).
+// A site header with a brand link, your navigation links (the
+// SLOT) and a call-to-action pill. On narrow screens the header
+// collapses to the built-in hamburger menu automatically.
+//
+//   USE "Navbar"
+//       brand "Acme Plumbing"
+//       LINK
+//           TEXT "Home"
+//           URL "index.html"
+//       END
+//   END USE
+COMPONENT "Navbar"
+    PROP "brand" TEXT "Your brand"
+    PROP "homeUrl" TEXT "index.html"
+    PROP "ctaText" TEXT "Contact"
+    PROP "ctaUrl" TEXT "contact.html"
+    HEADER
+        LINK
+            TEXT "{{brand}}"
+            URL "{{homeUrl}}"
+        END
+        NAV
+            SLOT "links"
+        END
+        LINK
+            TEXT "{{ctaText}}"
+            URL "{{ctaUrl}}"
+            BACKGROUND "#0B6E4F"
+            COLOR "#FFFFFF"
+        END
+    END
+END COMPONENT

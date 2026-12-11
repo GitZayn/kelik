@@ -58,6 +58,12 @@ export interface GenerateOptions {
    * toward the budget.
    */
   assets?: AssetManifest;
+  /**
+   * Effective external-request budget (spec 3.10): the page's
+   * REQUESTS cap, or the project "requestBudget" default.
+   * Undefined reads the page's own REQUESTS; null = no cap.
+   */
+  requestBudget?: number | null;
 }
 
 export function generate(
@@ -75,6 +81,7 @@ export function generate(
       registry,
       budgetBytes,
       options.assets,
+      options.requestBudget,
     );
     return {
       html: assembled.doc,
@@ -85,7 +92,7 @@ export function generate(
       editSpans: [],
     };
   }
-  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets);
+  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets, options.requestBudget);
   return {
     html: assembled.doc,
     bytes: assembled.proof.bytes,

@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.10.0] - 2026-12-11
+
+### Added
+
+- **Guarantees** (spec 3.10, §13.13): typed DATA (`RECORD` seeds
+  type-checked against `FIELD` schemas incl. `ENUM`/`URL`/`IMAGE`;
+  KL3077–KL3083, untyped DATA warns KL3080); accessibility proof
+  (tap targets + form labels measured from the emitted document,
+  verified by `kelik verify`); request budgets as hard errors with
+  `RELAXED "reason"` opt-out recorded in the proof
+  (KL3085–KL3088); form destination routing (`DESTINATION`/`SEND`,
+  KL3089–KL3092). Strict colour (KL3093) and length (KL3026)
+  validation — malformed values like `#0B6E4` or `17pixels` are
+  compile errors with fixes, never passed through. Local-link
+  checking (KL3094 project error / KL3095 single-file warning).
+  The benchmark seeded-error trial now catches 10/10 (was 7/10).
+- **Developer experience** (spec 3.10, §13.11): `kelik lsp` /
+  `kelik-lsp` language server (diagnostics with quick fixes,
+  hover, completion, formatting; zero runtime deps); `kelik fmt`
+  canonical formatter (`--check`, `--json`, stdin; idempotent,
+  comment-preserving); fixable diagnostics print a
+  yours → fixed snippet in CLI and MCP explain; VS Code
+  extension rebuilt as an LSP client with 29 snippets
+  (kelik-2.1.0.vsix packaged, Marketplace publish pending).
+- **Ecosystem** (spec 3.10, §13.12): component registry —
+  `kelik add` installs tested COMPONENTs (built-in: navbar,
+  hero, pricing, reviews, gallery, faq, contact-form, footer)
+  into `components/`, recorded in kelik.json; remote https
+  registries supported (KL4080–KL4082). `kelik new` scaffolds
+  business/restaurant/portfolio/landing projects that build and
+  verify out of the box (KL4083). Playground share links:
+  `Copy share link` encodes source into the URL hash.
+
+### Changed
+
+- `DataNode.records` is now a required AST field.
+- package.json homepage points at kelik.zee-developers.co.uk;
+  package-lock.json regenerated (version test now asserts
+  package.json == package-lock.json == COMPILER_VERSION).
+
 ## [3.9.0] - 2026-12-11
 
 ### Added

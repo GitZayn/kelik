@@ -46,7 +46,7 @@ import {
   type PaymentSchema,
 } from "../data/schema.js";
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
-import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
+import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
 import { analyticsId, analyticsScript, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import {
   autoWidgetId,
@@ -84,6 +84,9 @@ import {
   extractTokens,
   pageBadge,
   pageBudgetBytes,
+  pageBudgetRelaxed,
+  pageRequestBudget,
+  tapTargetsHtml,
   proofCommentTag,
   proofMetaTag,
   type AssembledDocument,
@@ -811,7 +814,9 @@ function renderDataView(node: DataViewNode, ctx: RenderContext): string {
                 ? "date"
                 : f.type === "PASSWORD"
                   ? "password"
-                  : "text";
+                  : f.type === "URL" || f.type === "IMAGE"
+                    ? "url"
+                    : "text";
       const step = f.type === "MONEY" ? ` step="0.01"` : "";
       return (
         `<div class="kd-field">${label}` +
@@ -1194,7 +1199,17 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       const config = formConfig(node);
       const genName = ctx.genClasses?.get(node)?.name;
       let attrs = ` class="kelik-form${genName ? ` ${genName}` : ""}" id="${formId}" data-kelik-form`;
-      if (config.endpoint) {
+      if (config.taintMode) {
+        // Spec 3.10 routed delivery is performed by the runtime
+        // (per-destination field subsets); there is no native
+        // action, because a native post would send every field to
+        // one endpoint and break the routing the compiler checked.
+        const first = config.destinations[0]?.endpoint ?? config.endpoint;
+        attrs += ` method="post"`;
+        if (first) attrs += ` data-endpoint="${escapeAttr(first)}"`;
+        const dstAttr = destinationsAttr(config);
+        if (dstAttr) attrs += ` data-destinations="${escapeAttr(dstAttr)}"`;
+      } else if (config.endpoint) {
         attrs += ` method="post" action="${escapeAttr(config.endpoint)}" data-endpoint="${escapeAttr(config.endpoint)}"`;
       }
       attrs += ` data-configured="${config.configured ? "1" : "0"}"`;
@@ -1333,7 +1348,8 @@ function renderPlayground(node: Extract<BodyNode, { kind: "Playground" }>, ctx: 
     `</div>` +
     `<div class="k-pg-bar"><label>Target <select class="k-pg-target"><option value="html">HTML target</option><option value="canvas">Canvas target</option></select></label>` +
     `<span class="k-pg-status" role="status" aria-live="polite">Loading the Kelik compiler…</span>` +
-    `<button type="button" class="k-pg-download">Download .kelik</button></div>` +
+    `<button type="button" class="k-pg-download">Download .kelik</button>` +
+    `<button type="button" class="k-pg-share">Copy share link</button></div>` +
     `<div class="k-pg-diags" aria-live="polite"></div>` +
     `<script type="application/json" class="k-pg-data">${presetsJson}</script>` +
     `<script src="${escapeAttr(compiler)}" defer></script>` +
@@ -1566,6 +1582,7 @@ export function astVisibleTokens(
         tokens.push("Canvas target");
         tokens.push("Loading the Kelik compiler…");
         tokens.push("Download .kelik");
+        tokens.push("Copy share link");
         return;
       }
       case "Accordion": {
@@ -1752,10 +1769,15 @@ export function generateHtmlFull(
   registry?: PluginRegistry,
   budgetBytes?: number | null,
   assets?: AssetManifest,
+  requestBudgetLimit?: number | null,
 ): AssembledDocument {
+  const relaxed = pageBudgetRelaxed(ast);
   return assembleWithProof({
     target: "html",
     budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
+    requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
+    budgetRelaxed: relaxed.bytes,
+    requestBudgetRelaxed: relaxed.requests,
     badge: pageBadge(ast),
     build: (badgeText, proofJson) => {
       const { doc, body } = assembleHtml(ast, css, js, registry, { badgeText, proofJson, assets });
@@ -1764,6 +1786,7 @@ export function generateHtmlFull(
         visibleTokens: astVisibleTokens(ast, registry, badgeText),
         mirrorTokens: extractTokens(body),
         contrast: contrastPairsHtml(css, body),
+        tapTargets: tapTargetsHtml(css, body),
         a11yFragment: body,
         resourceUrls: extractResourceUrls(body),
         data:

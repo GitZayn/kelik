@@ -1,4 +1,4 @@
-// kelik: 3.9
+// kelik: 3.10
 // Click-to-Edit demo (spec 2.1). Compile it editable with:
 //   kelik compile examples/edit-demo.kelik --edit
 // then open edit-demo.edit.html and click any text to edit it.

@@ -11,7 +11,7 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.9.0 implements spec 3.9.
+Compiler 3.10.0 implements spec 3.10.
 
 ## The engine loop
 
@@ -64,7 +64,7 @@ Why that matters, in order:
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 3.9); the compiler is version 3.9.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 3.10); the compiler is version 3.10.0.
 
 ## Quick start
 
@@ -773,6 +773,11 @@ kelik qa [dir] [--out <qa-dir>] [--no-browser] [--json]
 kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
 kelik tools
 kelik mcp
+kelik fmt     <files...> [--check] [--json]
+kelik lsp
+kelik add <name> [--registry <url>] [--dir <project>] [--json]
+kelik registry list|search <term> [--registry <url>] [--json]
+kelik new <template> [dir] [--force] [--json]
 kelik --version | --help
 ```
 
@@ -798,12 +803,33 @@ QA), `kelik_repair`, `kelik_qa`. The server is fully local: no
 network calls, no file access beyond the inputs it is given.
 Full guide: [`docs/MCP.md`](docs/MCP.md).
 
+### Developer experience (v3.10)
+
+`kelik fmt` rewrites `.kelik` files into canonical form —
+4-space indentation, uppercase keywords, named END lines,
+properties in grammar-table order — preserving comments and
+blank lines, idempotently; `--check` reports a diff summary
+instead of writing (CI-friendly). Fixable diagnostics in
+`check`/`compile` output now show a "yours → fixed" snippet of
+the lines the machine fix changes, and `kelik explain` (and MCP
+`kelik_explain`) carries the same snippet per diagnostic.
+
+`kelik lsp` (or the `kelik-lsp` bin) serves the Language Server
+Protocol for editors: compiler diagnostics with quick fixes,
+hover documentation from the grammar tables, block-aware
+completion, and formatting — compiled with your `kelik.json`
+project context, so the editor matches `kelik check`. The
+VS Code extension in [`editors/vscode`](editors/vscode) wires
+it up (with a check-on-save fallback). Full guide:
+[`docs/LSP.md`](docs/LSP.md).
+
 Exit codes: `0` success (warnings allowed), `1` compile/read errors,
 `2` usage errors. (`voice` exits 0 when every command was understood
 and the generated source checks clean, 1 on partial success — skipped
 lines reported, source still written; `explain` exits 0 whenever a walkthrough could be
 produced, even for a page with errors; 1 only when no `PAGE` could be
-read.) `--json` modes exist so agents and editors never
+read; `fmt --check` exits 1 when a file is not in canonical form.)
+`--json` modes exist so agents and editors never
 parse human output. `check` codegens internally, so budget
 diagnostics measure the real output for the resolved target.
 
@@ -1017,6 +1043,26 @@ same `.kelik` source (architecture: [docs/BUILDER.md](docs/BUILDER.md)):
 - **Robustness audit** — [docs/ROBUSTNESS.md](docs/ROBUSTNESS.md)
   maps every documented feature to its module, tests and
   known gaps, with reproduced verdicts.
+
+## Ecosystem: registry, templates, share links (v3.10)
+
+- **Component registry** — `kelik add pricing` installs a
+  reusable `COMPONENT` into your project's `components/`
+  directory and records it in `kelik.json`; pages `USE` it
+  like a local component. The package ships eight components
+  (navbar, hero, pricing, reviews, gallery, faq,
+  contact-form, footer); `kelik registry list|search` explores
+  them. Remote registries are https index URLs (GitHub-hosted
+  works), validated before anything installs. Full format +
+  publishing guide: [docs/REGISTRY.md](docs/REGISTRY.md).
+- **Templates** — `kelik new business my-site` scaffolds a
+  complete project (business, restaurant, portfolio,
+  landing) that compiles and passes `kelik verify` out of the
+  box, with honest placeholders ("Your price") instead of
+  invented facts.
+- **Playground share links** — the Try playground's *Copy
+  share link* button encodes the editor source into the URL
+  hash; opening the link loads that exact program.
 
 ## For AI agents
 

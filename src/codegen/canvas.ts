@@ -105,6 +105,10 @@ import {
   extractTokens,
   pageBadge,
   pageBudgetBytes,
+  pageBudgetRelaxed,
+  pageRequestBudget,
+  tapTargetsCanvas,
+  type SceneLike,
   proofCommentTag,
   proofMetaTag,
   type AssembledDocument,
@@ -661,6 +665,8 @@ export type SceneNode =
       ok?: string;
       err?: string;
       cfg?: 1;
+      /** Spec 3.10 routed destinations: name, endpoint, field names, web3forms flag. */
+      dst?: { n: string; u: string; f: string[]; w?: 1 }[];
       /** Stable per-page form index; pairs the canvas form with its mirror status line. */
       fid?: number;
       /** Runtime submit state: 1 sending, 2 sent, 3 error (set by the runtime). */
@@ -1771,14 +1777,24 @@ function sceneNode(
         c: node.children.map((c) => sceneNode(c, true, registry, ec, sc, dc, pc, xc)),
         ...(colsRaw !== undefined ? { cols: Math.min(2, Math.max(1, parseInt(colsRaw, 10) || 1)) } : {}),
         ...(gapRaw !== undefined ? { gap: parsePx(gapRaw, 16) } : {}),
-        ...(config.endpoint
+        ...((config.endpoint ?? config.destinations[0]?.endpoint)
           ? {
-              act: config.endpoint,
+              act: config.endpoint ?? (config.destinations[0]?.endpoint as string),
               ...(config.key ? { key: config.key } : {}),
               ...(config.subject ? { subj: config.subject } : {}),
               ok: config.success,
               err: config.error,
               ...(config.configured ? { cfg: 1 as const } : {}),
+              ...(config.taintMode && config.destinations.length > 0
+                ? {
+                    dst: config.destinations.map((d) => ({
+                      n: d.name,
+                      u: d.endpoint,
+                      f: d.fields,
+                      ...(d.web3forms ? { w: 1 as const } : {}),
+                    })),
+                  }
+                : {}),
             }
           : {}),
       };
@@ -2393,8 +2409,9 @@ function mirrorNode(node: SceneNode, ctx: MirrorContext): string {
       // Always carry the delivery state: an unconfigured form must
       // say so in the mirror too (data-configured="0"), never look
       // submittable. Endpoint attrs appear when an endpoint exists.
+      const dstAttr = node.dst ? ` data-destinations="${escapeAttr(JSON.stringify(node.dst))}"` : "";
       const action = node.act
-        ? ` method="post" action="${escapeAttr(node.act)}" data-kelik-form data-kelik-form-id="${node.fid ?? 0}" data-endpoint="${escapeAttr(node.act)}" data-configured="${node.cfg ? "1" : "0"}"${node.key ? ` data-key="${escapeAttr(node.key)}"` : ""}${node.subj ? ` data-subject="${escapeAttr(node.subj)}"` : ""} data-success="${escapeAttr(node.ok ?? "")}" data-error="${escapeAttr(node.err ?? "")}"`
+        ? ` method="post" action="${escapeAttr(node.act)}" data-kelik-form data-kelik-form-id="${node.fid ?? 0}" data-endpoint="${escapeAttr(node.act)}" data-configured="${node.cfg ? "1" : "0"}"${node.key ? ` data-key="${escapeAttr(node.key)}"` : ""}${node.subj ? ` data-subject="${escapeAttr(node.subj)}"` : ""} data-success="${escapeAttr(node.ok ?? "")}" data-error="${escapeAttr(node.err ?? "")}"${dstAttr}`
         : ` data-kelik-form data-kelik-form-id="${node.fid ?? 0}" data-configured="0" data-success="${escapeAttr(node.ok ?? "")}" data-error="${escapeAttr(node.err ?? "")}"`;
       const honeypot = `<input type="checkbox" name="${HONEYPOT_FIELD}" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none">`;
       const status = `<p class="kelik-form-status" role="status" aria-live="polite" data-kelik-form-status="${node.fid ?? 0}"></p>`;
@@ -2431,7 +2448,9 @@ function mirrorNode(node: SceneNode, ctx: MirrorContext): string {
                     ? "date"
                     : f.ty === "PASSWORD"
                       ? "password"
-                      : "text";
+                      : f.ty === "URL" || f.ty === "IMAGE"
+                        ? "url"
+                        : "text";
           return `<label for="${id}">${escapeHtml(node.labels[i] as string)}</label><input id="${id}" type="${type}"${f.rq ? " required" : ""}>`;
         })
         .join("");
@@ -2644,6 +2663,7 @@ interface RuntimeFeatures {
   data: boolean;
   /** Any FORM exists (spec 3.5): gates the submit runtime. */
   form: boolean;
+  routed: boolean;
   /** Any Safe Interaction exists (spec 3.6). */
   ix: boolean;
   tabs: boolean;
@@ -2695,6 +2715,7 @@ function runtimeFeatures(scene: SceneNode[], theme: Theme, hasFonts = false): Ru
     img: false,
     data: false,
     form: false,
+    routed: false,
     ix: false,
     tabs: false,
     acc: false,
@@ -2770,6 +2791,7 @@ function runtimeFeatures(scene: SceneNode[], theme: Theme, hasFonts = false): Ru
       }
       if (n.t === "form") {
         feat.form = true;
+        if (n.dst && n.dst.length > 0) feat.routed = true;
         walk(n.c);
       }
       if (n.t === "plugin") {
@@ -3298,7 +3320,7 @@ function buildDataPanels(){DPANELS=[];var nodes=dataNodesOf(S,[]);nodes.forEach(
    var wrap=kdEl('div','kd-field');wrap.appendChild(kdEl('label',null,n.labels[i]));
    var inp;
    if(f.rl){inp=kdEl('select');inp.setAttribute('data-kelik-relation',f.rl);var o0=kdEl('option',null,'Choose…');o0.value='';inp.appendChild(o0)}
-   else{inp=kdEl('input');inp.type=f.ty==='EMAIL'?'email':f.ty==='TEL'?'tel':f.ty==='NUMBER'?'number':f.ty==='DATE'?'date':f.ty==='PASSWORD'?'password':'text'}
+   else{inp=kdEl('input');inp.type=f.ty==='EMAIL'?'email':f.ty==='TEL'?'tel':f.ty==='NUMBER'?'number':f.ty==='DATE'?'date':f.ty==='PASSWORD'?'password':(f.ty==='URL'||f.ty==='IMAGE')?'url':'text'}
    inp.name=f.n;inp.setAttribute('data-field',f.n);if(f.rq)inp.required=true;
    wrap.appendChild(inp);form.appendChild(wrap);
   });
@@ -3388,7 +3410,7 @@ function ensureVisible(h){SY=window.scrollY||0;if(h.st){draw();return}var top=HD
 function findForm(n){if(n.t==='form')return n;if(n.c){for(var i=0;i<n.c.length;i++){var f=findForm(n.c[i]);if(f)return f}}if(n.t==='tabs'){for(var ti=0;ti<n.tabs.length;ti++){var tf=findForm({c:n.tabs[ti].c});if(tf)return tf}}if(n.t==='acc'){for(var ai=0;ai<n.items.length;ai++){var af=findForm({c:n.items[ai].c});if(af)return af}}return null}
 ${feat.form ? `function collectInputs(nodes,out){for(var i=0;i<nodes.length;i++){var c=nodes[i];if(c.t==='in'${feat.showif ? "&&!(c.sif&&!sifMatch(c.sif))" : ""})out.push(c);if(c.c)collectInputs(c.c,out);if(c.t==='tabs'){for(var ti2=0;ti2<c.tabs.length;ti2++)collectInputs(c.tabs[ti2].c,out)}if(c.t==='acc'){for(var ai2=0;ai2<c.items.length;ai2++)collectInputs(c.items[ai2].c,out)}}return out}
 function syncFormStatus(f){try{var st=document.querySelector('[data-kelik-form-status="'+(f.fid||0)+'"]');if(st){st.textContent=f.msg||'';st.setAttribute('data-kelik-state',f.st===2?'ok':f.st===3?'error':'sending')}}catch(e){}}
-function submitForm(f){var ins=collectInputs(f.c,[]);var ok=true;for(var i=0;i<ins.length;i++){var c=ins[i];c.inv=c.req&&!String(c.v||'').trim()?1:0;if(c.inv)ok=false}if(!ok){f.st=3;f.msg='Please complete the highlighted fields.';syncFormStatus(f);layout();draw();return}if(!f.act||!f.cfg){f.st=3;f.msg='This form is not connected to an inbox yet, so your message was not sent.';syncFormStatus(f);layout();draw();return}if(f.st===1)return;f.st=1;f.msg='Sending\\u2026';syncFormStatus(f);layout();draw();var data={};for(var j=0;j<ins.length;j++)data[ins[j].name]=String(ins[j].v||'');data.botcheck='';if(f.key)data.access_key=f.key;if(f.subj)data.subject=f.subj;fetch(f.act,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return{ok:r.ok,j:j}})}).then(function(res){if(res.ok&&(!res.j||res.j.success!==false)){f.st=2;f.msg=f.ok||'Thank you! Your message has been received.';for(var k=0;k<ins.length;k++)ins[k].v=''}else{f.st=3;f.msg=f.err||'Sorry \\u2014 your message could not be sent. Please try again or contact us directly.'}syncFormStatus(f);layout();draw()}).catch(function(){f.st=3;f.msg=f.err||'Sorry \\u2014 your message could not be sent. Please try again or contact us directly.';syncFormStatus(f);layout();draw()})}
+function submitForm(f){var ins=collectInputs(f.c,[]);var ok=true;for(var i=0;i<ins.length;i++){var c=ins[i];c.inv=c.req&&!String(c.v||'').trim()?1:0;if(c.inv)ok=false}if(!ok){f.st=3;f.msg='Please complete the highlighted fields.';syncFormStatus(f);layout();draw();return}if(!f.act||!f.cfg){f.st=3;f.msg='This form is not connected to an inbox yet, so your message was not sent.';syncFormStatus(f);layout();draw();return}${feat.routed ? `if(f.st===1)return;f.st=1;f.msg='Sending\\u2026';syncFormStatus(f);layout();draw();var all={};for(var j=0;j<ins.length;j++)all[ins[j].name]=String(ins[j].v||'');function send(u,data){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return r.ok&&(!j||j.success!==false)})})}var jobs;if(f.dst&&f.dst.length){jobs=f.dst.map(function(d){var data={};for(var a=0;a<d.f.length;a++){var kk=d.f[a];if(kk in all)data[kk]=all[kk]}data.botcheck='';if(d.w){if(f.key)data.access_key=f.key;if(f.subj)data.subject=f.subj}return send(d.u,data)})}else{var data={};for(var k2 in all)data[k2]=all[k2];data.botcheck='';if(f.key)data.access_key=f.key;if(f.subj)data.subject=f.subj;jobs=[send(f.act,data)]}Promise.all(jobs).then(function(oks){if(oks.every(function(o){return o})){f.st=2;f.msg=f.ok||'Thank you! Your message has been received.';for(var k=0;k<ins.length;k++)ins[k].v=''}else{f.st=3;f.msg=f.err||'Sorry \\u2014 your message could not be sent. Please try again or contact us directly.'}syncFormStatus(f);layout();draw()}).catch(function(){f.st=3;f.msg=f.err||'Sorry \\u2014 your message could not be sent. Please try again or contact us directly.';syncFormStatus(f);layout();draw()})}` : `if(f.st===1)return;f.st=1;f.msg='Sending\\u2026';syncFormStatus(f);layout();draw();var data={};for(var j=0;j<ins.length;j++)data[ins[j].name]=String(ins[j].v||'');data.botcheck='';if(f.key)data.access_key=f.key;if(f.subj)data.subject=f.subj;fetch(f.act,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)}).then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return{ok:r.ok,j:j}})}).then(function(res){if(res.ok&&(!res.j||res.j.success!==false)){f.st=2;f.msg=f.ok||'Thank you! Your message has been received.';for(var k=0;k<ins.length;k++)ins[k].v=''}else{f.st=3;f.msg=f.err||'Sorry \\u2014 your message could not be sent. Please try again or contact us directly.'}syncFormStatus(f);layout();draw()}).catch(function(){f.st=3;f.msg=f.err||'Sorry \\u2014 your message could not be sent. Please try again or contact us directly.';syncFormStatus(f);layout();draw()})}`}
 ` : `function submitForm(){}\n`}
 function activate(h){if(!h){if(SELN){SELN=null;layout();draw()}return}var n=h.n;
  if(h.kind==='selopt'){n.v=h.val;n.inv=0;SELN=null;layout();draw();return}
@@ -4167,11 +4189,16 @@ export function generateCanvasFull(
   budgetBytes?: number | null,
   edit?: { source: string; file?: string } | null,
   assets?: AssetManifest,
+  requestBudgetLimit?: number | null,
 ): AssembledDocument & { spans: EditSpan[] } {
   let spans: EditSpan[] = [];
+  const relaxed = pageBudgetRelaxed(ast);
   const assembled = assembleWithProof({
     target: "canvas",
     budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
+    requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
+    budgetRelaxed: relaxed.bytes,
+    requestBudgetRelaxed: relaxed.requests,
     badge: pageBadge(ast),
     build: (badgeText, proofJson) => {
       const built = assembleCanvas(ast, registry, { badgeText, proofJson, edit, assets });
@@ -4181,6 +4208,7 @@ export function generateCanvasFull(
         visibleTokens: sceneVisibleTokens(built.scene),
         mirrorTokens: extractTokens(built.mirror),
         contrast: contrastPairsCanvas(built.theme, sceneContrastFlags(built.scene, built.theme)),
+        tapTargets: tapTargetsCanvas(built.scene as unknown as SceneLike[], built.theme.base),
         a11yFragment: built.mirror,
         resourceUrls: [...sceneResourceUrls(built.scene), ...extractResourceUrls(built.mirror)],
         parts: built.parts,

@@ -18,6 +18,9 @@
  *           duplicated top-level HEADER/FOOTER
  *   KL3054  LINK/BUTTON accessible names: missing, or
  *           non-descriptive link text ("click here")
+ *   KL3084  form labels: an INPUT whose NAME is present but
+ *           unusable as a label (empty, blank, or symbol-only);
+ *           a wholly missing NAME stays KL3002
  *
  * Contrast maths reuses proof.ts (parseColor/contrastRatio), so
  * the ratios reported here are exactly the ones the proof record
@@ -61,6 +64,7 @@ const CHECKS: readonly string[] = [
   "tap-target (KL3052)",
   "landmarks (KL3053)",
   "accessible-name (KL3054)",
+  "form-labels (KL3084)",
 ];
 
 /* ------------------------------------------------------------------ */
@@ -394,6 +398,7 @@ interface Collected {
   plainLinkBgs: Set<string>;
   navs: ContainerNode[];
   mains: ContainerNode[];
+  inputs: PropBlockNode[];
 }
 
 function collect(page: PageNode, pageBg: string): Collected {
@@ -406,6 +411,7 @@ function collect(page: PageNode, pageBg: string): Collected {
     plainLinkBgs: new Set(),
     navs: [],
     mains: [],
+    inputs: [],
   };
   const containerCheckByKey = new Map<string, ContainerCheck>();
   const pageProps = page.style?.props;
@@ -461,6 +467,9 @@ function collect(page: PageNode, pageBg: string): Collected {
           break;
         case "Button":
           collected.buttons.push({ node, bg: ctx.bgOwner?.bg ?? pageBg });
+          break;
+        case "Input":
+          collected.inputs.push(node);
           break;
         case "Link": {
           collected.links.push({ node, bg: ctx.bgOwner?.bg ?? pageBg });
@@ -1200,13 +1209,56 @@ function checkNames(collected: Collected, issues: Diagnostic[]): void {
 }
 
 /* ------------------------------------------------------------------ */
+/* KL3084: form labels                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * An INPUT renders its NAME as the visible <label>, so a NAME
+ * that is empty, blank, or symbol-only leaves the field without
+ * an accessible label (the proof's form-labels check counts it
+ * unlabelled too). A wholly missing NAME is KL3002 (required
+ * prop) and is not duplicated here.
+ */
+function checkFormLabels(collected: Collected, issues: Diagnostic[]): void {
+  const typeLabels: Record<string, string> = {
+    EMAIL: "Email",
+    TEL: "Phone",
+    TEXTAREA: "Message",
+    SELECT: "Choose an option",
+    DATE: "Date",
+    NUMBER: "Number",
+    PASSWORD: "Password",
+    URL: "Website",
+  };
+  for (const node of collected.inputs) {
+    const nameProp = findProp(node.props, "NAME");
+    if (nameProp === undefined) continue;
+    const name = typeof nameProp.value === "string" ? nameProp.value : "";
+    if (name.trim() !== "" && /[a-zA-Z0-9]/.test(name)) continue;
+    const type = (propString(node.props, "TYPE") ?? "TEXT").trim().toUpperCase();
+    const suggestion = typeLabels[type] ?? "Field";
+    const diagnostic = warning(
+      "KL3084",
+      `INPUT NAME ${name.trim() === "" ? "is empty" : `"${name}" contains no letters or digits`}: NAME becomes the field's visible label, so this field has no accessible label. Give it a descriptive NAME such as "${suggestion}"`,
+      nameProp.span,
+    );
+    diagnostic.fix = replacePropValueFix(
+      nameProp,
+      suggestion,
+      `Set NAME to "${suggestion}" (replace it with the field's real label)`,
+    );
+    issues.push(diagnostic);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Entry points                                                        */
 /* ------------------------------------------------------------------ */
 
 /**
  * Run every accessibility check over a parsed program and return
- * the issues as Diagnostics (KL3014 errors, KL3050–KL3054
- * warnings), in check order.
+ * the issues as Diagnostics (KL3014 errors, KL3050–KL3054 and
+ * KL3084 warnings), in check order.
  */
 export function a11yIssues(ast: ProgramNode): Diagnostic[] {
   const page = ast.page;
@@ -1222,6 +1274,7 @@ export function a11yIssues(ast: ProgramNode): Diagnostic[] {
   checkTapTargets(page, collected, issues);
   checkLandmarks(page, collected, issues);
   checkNames(collected, issues);
+  checkFormLabels(collected, issues);
   return issues;
 }
 

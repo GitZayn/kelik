@@ -9,6 +9,9 @@
  *   kelik grammar
  *   kelik migrate <input.kelik>
  *   kelik bench [files...] [--json]
+ *   kelik fmt <files...> [--check] [--json]
+ *   kelik lsp
+ *   kelik add <name> | kelik registry list|search | kelik new <template>
  *   kelik --version | --help
  *
  * Exit codes: 0 success (warnings allowed), 1 compile/read errors,
@@ -25,6 +28,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { compile, type CompileResult } from "./compiler.js";
+import type { KnownPages } from "./semantic.js";
 import { emptyManifest, parseManifest, typicalBytesFor, type AssetManifest } from "./assets/manifest.js";
 import { processAssets, writeManifest } from "./assets/pipeline.js";
 import { a11yReport } from "./a11y.js";
@@ -39,12 +43,12 @@ import {
   type KelikProject,
   type ProjectData,
 } from "./project.js";
-import { generateMigration, stripeWebhookSnippet } from "./data/supabase/sql.js";
+import { generateMigration, generateSeedSql as generateSupabaseSeedSql, stripeWebhookSnippet } from "./data/supabase/sql.js";
 import { apiDoc, edgeFunctionScaffold } from "./data/supabase/functions.js";
-import { generateSqlSchema, type SqlDialect } from "./data/sql/sqlgen.js";
+import { generateSeedSql, generateSqlSchema, type SqlDialect } from "./data/sql/sqlgen.js";
 import { generateSqlApiFiles, type SqlApiTarget } from "./data/sql/api-template.js";
 import { generateAdminSource } from "./builder/admin.js";
-import type { ActionNode, BodyNode } from "./ast.js";
+import type { ActionNode, BodyNode, DataNode } from "./ast.js";
 import { expandProgram, type ExpandOptions, type ResolvedFile } from "./expand.js";
 import { GitHubClient, GitHubError, splitRepo, writeTableFile } from "./data/github.js";
 import {
@@ -63,9 +67,11 @@ import {
   schemaFileJson,
   schemaSealKey,
   schemaVerifier,
+  seedRecords,
   tableFileJson,
   tableSchemaHash,
   tableSchemaObject,
+  validateRecordValues,
   visibleRecords,
   type ApiSchema,
   type DataTableSchema,
@@ -85,6 +91,16 @@ import {
   unsealRecord,
   type SealKeyPair,
 } from "./data/crypto.js";
+import { formatDiagnosticsWithDiffs } from "./diff.js";
+import {
+  installComponent,
+  loadInstalledComponents,
+  resolveRegistry,
+  searchRegistry,
+  RegistryError,
+} from "./registry.js";
+import { listTemplates, scaffoldTemplate, TemplateError } from "./templates.js";
+import { checkFormatted, formatSource } from "./fmt.js";
 import { getSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
 import {
@@ -152,6 +168,15 @@ const USAGE = `Usage:
                                                    Deterministic QA: compile, proof, SEO, contrast, visual checks + screenshots
   kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
                                                    Build and deploy (Vercel CLI when available; GitHub Pages workflow otherwise)
+  kelik add <name> [--registry <url>] [--dir <project>] [--json]
+                                                   Install a registry component into components/ and record it in kelik.json (spec 3.10)
+  kelik registry list [--registry <url>] [--json]  List registry components
+  kelik registry search <term> [--registry <url>] [--json]
+                                                   Search registry components by name, description or tag
+  kelik new <template> [dir] [--force] [--json]    Scaffold a project from a template (business, restaurant, portfolio, landing)
+  kelik new --list [--json]                        List the project templates
+  kelik fmt <files...> [--check] [--json]         Rewrite .kelik files into canonical form (spec 3.10); --check exits 1 if unformatted; - formats stdin
+  kelik lsp                                       Serve the Language Server Protocol over stdio for editors (spec 3.10; see docs/LSP.md)
   kelik tools                                     Print the MCP-style agent tool manifest (JSON)
   kelik mcp                                       Serve the Model Context Protocol over stdio for AI agents (spec 3.9; see docs/MCP.md)
   kelik --version                                 Print the version
@@ -217,7 +242,27 @@ and publishes (Vercel CLI when installed — Kelik never handles
 tokens — or a GitHub Pages workflow). kelik tools prints the
 MCP-style manifest an AI agent uses to drive the loop. The
 compiler stays deterministic: same brief → byte-identical site.
-See docs/ENGINE.md.`;
+See docs/ENGINE.md.
+
+Ecosystem (spec 3.10): kelik add installs reusable COMPONENTs
+from a component registry into the project's components/
+directory and records name+version in kelik.json; pages use
+them with USE. The package ships a built-in registry (navbar,
+hero, pricing, reviews, gallery, faq, contact-form, footer);
+--registry <url> or a kelik.json "registry" URL points at a
+remote index (https only, http for localhost). kelik new
+scaffolds complete projects from templates (business,
+restaurant, portfolio, landing) that compile and verify out
+of the box. See docs/REGISTRY.md.
+
+Developer experience (spec 3.10): kelik fmt rewrites sources
+into canonical form (4-space indent, uppercase keywords, named
+ENDs, grammar-table property order; comments preserved,
+idempotent). kelik lsp serves the Language Server Protocol over
+stdio — diagnostics with quick fixes, hover, completion and
+formatting for editors (VS Code extension in editors/vscode).
+Fixable diagnostics print a yours -> fixed snippet. See
+docs/LSP.md.`;
 
 type Target = "canvas" | "html";
 
@@ -289,6 +334,8 @@ interface PluginLoad {
   plugins: KelikPlugin[];
   /** Project default budget in bytes from kelik.json, if set. */
   budget: number | null;
+  /** Project default external-request budget from kelik.json, if set (spec 3.10). */
+  requestBudget: number | null;
   /** Kelik Data repository visibility from kelik.json (spec 3.3). */
   dataRepos: Record<string, "public" | "private">;
   /** The loaded project + its directory (spec 3.5 expansion), when found. */
@@ -328,6 +375,7 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
       return {
         plugins: [],
         budget: null,
+        requestBudget: null,
         dataRepos: {},
         project: null,
         dir: null,
@@ -341,12 +389,14 @@ async function loadPluginsFor(filePath?: string): Promise<PluginLoad> {
         plugins.push(...(await importPluginFile(absolute)));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return { plugins: [], budget: null, dataRepos: {}, project: null, dir: null, error: `cannot load plugin ${pluginPath}: ${message}` };
+        return { plugins: [], budget: null,
+        requestBudget: null, dataRepos: {}, project: null, dir: null, error: `cannot load plugin ${pluginPath}: ${message}` };
       }
     }
-    return { plugins, budget: project.budget, dataRepos: projectDataRepos(project), project, dir, error: null };
+    return { plugins, budget: project.budget, requestBudget: project.requestBudget, dataRepos: projectDataRepos(project), project, dir, error: null };
   }
-  return { plugins: [], budget: null, dataRepos: {}, project: null, dir: null, error: null };
+  return { plugins: [], budget: null,
+        requestBudget: null, dataRepos: {}, project: null, dir: null, error: null };
 }
 
 async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<PluginLoad> {
@@ -357,10 +407,12 @@ async function loadProjectPlugins(dir: string, pluginPaths: string[]): Promise<P
       plugins.push(...(await importPluginFile(absolute)));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { plugins: [], budget: null, dataRepos: {}, project: null, dir: null, error: `cannot load plugin ${pluginPath}: ${message}` };
+      return { plugins: [], budget: null,
+        requestBudget: null, dataRepos: {}, project: null, dir: null, error: `cannot load plugin ${pluginPath}: ${message}` };
     }
   }
-  return { plugins, budget: null, dataRepos: {}, project: null, dir: null, error: null };
+  return { plugins, budget: null,
+        requestBudget: null, dataRepos: {}, project: null, dir: null, error: null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -437,6 +489,33 @@ function expandOptionsFor(
     pages: (project?.pages ?? []).filter((p) => p.nav !== false),
     pagePath: pagePath ?? path.basename(sourceFile).replace(/\.kelik$/i, ".html"),
     web3formsKey: project?.forms?.web3formsKey,
+    // Spec 3.10: installed registry components (kelik.json
+    // "components") join every page's COMPONENT map.
+    ...(project
+      ? (() => {
+          const installed = loadInstalledComponents(projectDir, project);
+          return {
+            externalComponents: installed.components,
+            externalComponentDiagnostics: installed.diagnostics,
+          };
+        })()
+      : {}),
+  };
+}
+
+/** Authoritative known-page set for local-link checking (spec 3.10). */
+function knownPagesFor(
+  project: KelikProject | null,
+  sourceFile: string,
+  pagePath?: string,
+): KnownPages | undefined {
+  if (project === null || project.pages.length === 0) return undefined;
+  const base = path.basename(sourceFile);
+  const matched = project.pages.find((p) => path.basename(p.file) === base)?.path;
+  return {
+    paths: project.pages.map((p) => p.path),
+    authoritative: true,
+    currentPage: pagePath ?? matched ?? base.replace(/\.kelik$/i, ".html"),
   };
 }
 
@@ -453,9 +532,11 @@ function runCompile(
   assets?: AssetManifest,
   supabase?: { url: string; anonKey: string },
   sql?: { apiUrl: string },
+  defaultRequestBudget?: number | null,
+  knownPages?: KnownPages,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql });
+    return compile(source, { target, plugins, defaultBudget, defaultRequestBudget, knownPages, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -500,7 +581,7 @@ function printDiagnosticsHuman(
   fileName: string,
 ): void {
   if (diagnostics.length > 0) {
-    process.stderr.write(`${formatDiagnostics(diagnostics, source, fileName)}\n`);
+    process.stderr.write(`${formatDiagnosticsWithDiffs(diagnostics, source, fileName)}\n`);
   }
 }
 
@@ -625,6 +706,7 @@ async function commandCompile(args: string[]): Promise<number> {
     expandOptionsFor(loaded.project, loaded.dir, input),
     assetsLoaded.manifest,
     loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
+    loaded.requestBudget, knownPagesFor(loaded.project, input),
   );
   if (result === null) return 1;
 
@@ -744,6 +826,7 @@ async function commandCheck(args: string[]): Promise<number> {
     expandOptionsFor(loaded.project, loaded.dir, input),
     undefined,
     loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
+    loaded.requestBudget, knownPagesFor(loaded.project, input),
   );
   if (result === null) return 1;
 
@@ -847,6 +930,7 @@ async function commandBuild(args: string[]): Promise<number> {
       expandOptionsFor(project, dir, entryPath, item.pagePath),
       buildAssets.manifest,
       project.supabase ?? undefined, project.sql ?? undefined,
+      project.requestBudget, knownPagesFor(project, entryPath, item.pagePath),
     );
     if (result === null) return 1;
 
@@ -889,7 +973,7 @@ async function commandAst(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, undefined, loaded.plugins, loaded.budget, undefined, path.basename(input), undefined, loaded.dataRepos, expandOptionsFor(loaded.project, loaded.dir, input), undefined, loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined);
+  const result = runCompile(source, undefined, loaded.plugins, loaded.budget, undefined, path.basename(input), undefined, loaded.dataRepos, expandOptionsFor(loaded.project, loaded.dir, input), undefined, loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined, loaded.requestBudget, knownPagesFor(loaded.project, input));
   if (result === null) return 1;
 
   if (result.ast === null) {
@@ -1063,6 +1147,7 @@ async function commandBench(args: string[]): Promise<number> {
   const results: BenchResult[] = runBench(entries, {
     plugins: loaded.plugins,
     defaultBudget: loaded.budget,
+    defaultRequestBudget: loaded.requestBudget,
   });
 
   if (json) {
@@ -1207,6 +1292,7 @@ async function commandExplain(args: string[]): Promise<number> {
       target,
       plugins: loaded.plugins,
       defaultBudget: loaded.budget,
+      defaultRequestBudget: loaded.requestBudget,
       dataRepos: loaded.dataRepos,
     });
   } catch (err) {
@@ -1383,6 +1469,8 @@ interface DbContext {
   dir: string;
   file: string;
   tables: DataTableSchema[];
+  /** DATA declarations from the page AST (RECORD seeds, spec 3.10). */
+  dataNodes: DataNode[];
   projectData: ProjectData | null;
   json: boolean;
   apiBase?: string;
@@ -1572,6 +1660,7 @@ function loadDbContext(args: string[]): { ctx: DbContext; rest: string[] } | { e
       dir,
       file: entry,
       tables,
+      dataNodes: ast.page.data,
       projectData: project.data,
       json,
       apiBase,
@@ -1781,11 +1870,20 @@ function commandDbCreateSql(ctx: DbContext, migrate = false): number {
     );
     return 1;
   }
+  const seedResult = validatedSeeds(ctx);
+  if ("error" in seedResult) {
+    process.stderr.write(`Error: ${seedResult.error}\n`);
+    return 1;
+  }
   const target: SqlApiTarget = ctx.apiTarget ?? "vercel";
   const outRoot = path.join(ctx.dir, ctx.out ?? "kelik-sql");
   mkdirSync(outRoot, { recursive: true });
   const schemaPath = path.join(outRoot, "schema.sql");
-  writeFileSync(schemaPath, generateSqlSchema(tables, dialect), "utf8");
+  writeFileSync(
+    schemaPath,
+    generateSqlSchema(tables, dialect) + generateSeedSql(tables, seedResult.seeds, dialect),
+    "utf8",
+  );
   const written: string[] = [];
   for (const [rel, content] of Object.entries(generateSqlApiFiles(tables, dialect, target))) {
     const dest = path.join(outRoot, rel);
@@ -1981,16 +2079,22 @@ function commandDbCreateSupabase(ctx: DbContext): number {
     );
     return 1;
   }
+  const seedResult = validatedSeeds(ctx);
+  if ("error" in seedResult) {
+    process.stderr.write(`Error: ${seedResult.error}\n`);
+    return 1;
+  }
   const resolvedTables = tables.map((t) => ({
     ...t,
     supabase: { url: url.replace(/\/+$/, ""), anonKey },
   }));
-  const migration = generateMigration(resolvedTables, ctx.actions, {
-    functions: ctx.functions,
-    triggers: ctx.triggers,
-    schedules: ctx.schedules,
-    apis: ctx.apis,
-  });
+  const migration =
+    generateMigration(resolvedTables, ctx.actions, {
+      functions: ctx.functions,
+      triggers: ctx.triggers,
+      schedules: ctx.schedules,
+      apis: ctx.apis,
+    }) + generateSupabaseSeedSql(resolvedTables, seedResult.seeds);
   const outDir = path.join(ctx.dir, ctx.out ?? path.join("supabase", "migrations"));
   mkdirSync(outDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
@@ -2145,6 +2249,33 @@ async function commandDbStatusSupabase(ctx: DbContext): Promise<number> {
   return 0;
 }
 
+/**
+ * RECORD seeds (spec 3.10) for every table, validated against the
+ * schema. Returns an error message instead of seeds when a seed
+ * record is invalid (the compiler reports the same problems as
+ * KL3077–KL3082; db create refuses to write invalid data).
+ */
+function validatedSeeds(ctx: DbContext): { seeds: Map<string, ReturnType<typeof seedRecords>> } | { error: string } {
+  const seeds = new Map<string, ReturnType<typeof seedRecords>>();
+  const now = new Date().toISOString();
+  for (const node of ctx.dataNodes) {
+    if (node.records.length === 0) continue;
+    const table = ctx.tables.find((t) => t.name === node.name);
+    if (table === undefined) continue;
+    const records = seedRecords(node, now);
+    for (const record of records) {
+      const problems = validateRecordValues(table, record.fields);
+      if (problems.length > 0) {
+        return {
+          error: `RECORD seed ${record.id} for table "${table.name}" is invalid: ${problems.join("; ")}. Run kelik check for the coded diagnostics.`,
+        };
+      }
+    }
+    seeds.set(table.name, records);
+  }
+  return { seeds };
+}
+
 async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Promise<number> {
   if (isSqlDb(ctx)) return commandDbCreateSql(ctx);
   if (isSupabaseDb(ctx)) return commandDbCreateSupabase(ctx);
@@ -2179,6 +2310,12 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
     }
     const { owner, name } = splitRepo(repoFull);
 
+    const seedResult = validatedSeeds(ctx);
+    if ("error" in seedResult) {
+      process.stderr.write(`Error: ${seedResult.error}\n`);
+      return 1;
+    }
+
     let repoInfo;
     let created = false;
     try {
@@ -2197,17 +2334,24 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
     // PRIVATE fields from the very first submission.
     const seal = await ensureSchemaSealKey(ctx, client, owner, name, repoFull);
     const createdFiles: string[] = [];
+    const seededTables: string[] = [];
     for (const table of ctx.tables) {
       const existing = await client.getFile(owner, name, `data/${table.name}.json`);
       if (existing === null) {
+        const seeds = seedResult.seeds.get(table.name) ?? [];
         await client.putFile(
           owner,
           name,
           `data/${table.name}.json`,
-          tableFileJson(emptyTableFile(table)),
-          `Kelik Data table ${table.name}`,
+          tableFileJson(
+            seeds.length > 0 ? { kelikData: 1, table: table.name, records: seeds } : emptyTableFile(table),
+          ),
+          seeds.length > 0
+            ? `Kelik Data table ${table.name} with ${seeds.length} seed record(s)`
+            : `Kelik Data table ${table.name}`,
         );
         createdFiles.push(`data/${table.name}.json`);
+        if (seeds.length > 0) seededTables.push(`${table.name} (${seeds.length})`);
       }
     }
     const protection = await client.protectBranch(owner, name, repoInfo.defaultBranch);
@@ -2221,6 +2365,7 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
       visibility,
       tables: ctx.tables.map((t) => t.name),
       createdFiles,
+      seededTables,
       branchProtection: protection,
       sealKey: seal.sealKey,
       sealPrivateKeyStored: seal.localPair !== null ? ".kelik-secrets.json (gitignored, never committed)" : null,
@@ -2238,6 +2383,9 @@ async function commandDbCreate(ctx: DbContext, nameArg: string | undefined): Pro
         `${created ? "Created" : "Found existing"} ${visibility} repository ${repoFull} (https://github.com/${repoFull})\n`,
       );
       process.stdout.write(`Tables: ${result.tables.join(", ")}\n`);
+      if (seededTables.length > 0) {
+        process.stdout.write(`Seeded from RECORD blocks: ${seededTables.join(", ")}\n`);
+      }
       process.stdout.write(`Branch protection: ${protection.detail}\n`);
       if (seal.sealKey !== null) {
         process.stdout.write(`Seal key: ${seal.sealKey} (published in schema.json)\n`);
@@ -2349,16 +2497,26 @@ async function commandDbMigrate(ctx: DbContext): Promise<number> {
     const newSchemaJson = `${JSON.stringify(schemaObj, null, 2)}\n`;
     const schemaChanged = existing === null || existing.text !== newSchemaJson;
 
+    const seedResult = validatedSeeds(ctx);
+    if ("error" in seedResult) {
+      process.stderr.write(`Error: ${seedResult.error}\n`);
+      return 1;
+    }
     const createdFiles: string[] = [];
     for (const table of ctx.tables) {
       const file = await client.getFile(owner, name, `data/${table.name}.json`);
       if (file === null) {
+        const seeds = seedResult.seeds.get(table.name) ?? [];
         await client.putFile(
           owner,
           name,
           `data/${table.name}.json`,
-          tableFileJson(emptyTableFile(table)),
-          `Kelik Data table ${table.name}`,
+          tableFileJson(
+            seeds.length > 0 ? { kelikData: 1, table: table.name, records: seeds } : emptyTableFile(table),
+          ),
+          seeds.length > 0
+            ? `Kelik Data table ${table.name} with ${seeds.length} seed record(s)`
+            : `Kelik Data table ${table.name}`,
         );
         createdFiles.push(`data/${table.name}.json`);
       }
@@ -3117,6 +3275,7 @@ async function commandAdmin(args: string[]): Promise<number> {
       undefined,
       loaded.project?.supabase ?? undefined,
       loaded.project?.sql ?? undefined,
+      loaded.requestBudget, knownPagesFor(loaded.project, out),
     );
     if (result === null) return 1;
     if (hasErrors(result.diagnostics) || result.html === null) {
@@ -3743,6 +3902,297 @@ async function commandTools(args: string[]): Promise<number> {
  * stdio so MCP-capable agents can call Kelik as a tool. Stdout
  * carries protocol frames only — usage/errors go to stderr.
  */
+function readStdin(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk: string) => {
+      data += chunk;
+    });
+    process.stdin.on("end", () => resolve(data));
+    process.stdin.on("error", reject);
+  });
+}
+
+/**
+ * `kelik fmt` (spec 3.10): rewrite .kelik files into canonical
+ * form (4-space indent, canonical property order, named ENDs;
+ * comments preserved). Idempotent. `--check` writes nothing and
+ * exits 1 with a diff summary when a file is not formatted. `-`
+ * formats stdin to stdout. Files with parse errors are formatted
+ * best-effort and their diagnostics are reported (exit 1).
+ */
+async function commandFmt(args: string[]): Promise<number> {
+  const files: string[] = [];
+  let check = false;
+  let json = false;
+  for (const arg of args) {
+    if (arg === "--check") check = true;
+    else if (arg === "--json") json = true;
+    else if (arg === "-") files.push(arg);
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else files.push(arg);
+  }
+  if (files.length === 0) {
+    return usageError("fmt needs at least one input file (or - for stdin)");
+  }
+  if (files.includes("-") && files.length > 1) {
+    return usageError("fmt - (stdin) cannot be combined with files");
+  }
+
+  if (files[0] === "-") {
+    const source = await readStdin();
+    if (check) {
+      const verdict = checkFormatted(source);
+      if (json) {
+        process.stdout.write(`${JSON.stringify({ file: "-", formatted: verdict.formatted, summary: verdict.summary })}\n`);
+      } else if (!verdict.formatted) {
+        process.stderr.write(`-: ${verdict.summary}\n`);
+      }
+      return verdict.formatted ? 0 : 1;
+    }
+    const result = formatSource(source);
+    process.stdout.write(result.output);
+    if (hasErrors(result.diagnostics)) {
+      printDiagnosticsHuman(result.diagnostics, source, "-");
+      return 1;
+    }
+    return 0;
+  }
+
+  let exitCode = 0;
+  const report: { file: string; formatted: boolean; changed: boolean; summary: string }[] = [];
+  for (const file of files) {
+    const { source, exitCode: readCode } = readInput(file);
+    if (source === null) {
+      exitCode = readCode;
+      continue;
+    }
+    if (check) {
+      const verdict = checkFormatted(source);
+      report.push({ file, formatted: verdict.formatted, changed: !verdict.formatted, summary: verdict.summary });
+      if (!verdict.formatted) {
+        exitCode = 1;
+        if (!json) process.stderr.write(`${file}: ${verdict.summary}\n`);
+      }
+      continue;
+    }
+    const result = formatSource(source);
+    report.push({ file, formatted: !result.changed, changed: result.changed, summary: "" });
+    if (result.changed) {
+      try {
+        writeFileSync(file, result.output, "utf8");
+        if (!json) process.stdout.write(`Formatted ${file}\n`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`Error: cannot write ${file}: ${message}\n`);
+        exitCode = 1;
+        continue;
+      }
+    } else if (!json) {
+      process.stdout.write(`Already formatted ${file}\n`);
+    }
+    if (hasErrors(result.diagnostics)) {
+      printDiagnosticsHuman(result.diagnostics, source, file);
+      exitCode = 1;
+    }
+  }
+  if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  return exitCode;
+}
+
+/**
+ * `kelik lsp` (spec 3.10): serve the Language Server Protocol over
+ * stdio for editors (diagnostics, hover, completion, formatting,
+ * quick fixes). Stdout carries protocol frames only. See
+ * docs/LSP.md. Equivalent to the `kelik-lsp` bin.
+ */
+async function commandLsp(args: string[]): Promise<number> {
+  if (args.length > 0) {
+    return usageError("lsp takes no arguments (it serves LSP over stdin/stdout)");
+  }
+  const { runLspStdioServer } = await import("./lsp/server.js");
+  return runLspStdioServer();
+}
+
+/**
+ * `kelik mcp` (spec 3.9): serve the Model Context Protocol over
+ * stdio so MCP-capable agents can call Kelik as a tool. Stdout
+ * carries protocol frames only — usage/errors go to stderr.
+ */
+/**
+ * `kelik add <name> [--registry <url>] [--dir <project>] [--json]`
+ * installs a registry component into the project's components/
+ * directory and records it in kelik.json. Re-adding an installed
+ * component reports the version change.
+ */
+function registryErrorExit(err: unknown): number {
+  if (err instanceof RegistryError || err instanceof TemplateError) {
+    process.stderr.write(`Error: ${err.code} ${err.message}\n`);
+    return 1;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`Error: ${message}\n`);
+  return 1;
+}
+
+async function commandAdd(args: string[]): Promise<number> {
+  let name: string | null = null;
+  let registryUrl: string | undefined;
+  let dir = ".";
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--registry") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--registry needs a registry index URL");
+      registryUrl = value;
+      i += 1;
+    } else if (arg.startsWith("--registry=")) {
+      registryUrl = arg.slice("--registry=".length);
+      if (!registryUrl) return usageError("--registry needs a registry index URL");
+    } else if (arg === "--dir") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--dir needs a project directory");
+      dir = value;
+      i += 1;
+    } else if (arg.startsWith("--dir=")) {
+      dir = arg.slice("--dir=".length);
+      if (!dir) return usageError("--dir needs a project directory");
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (name === null) name = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (name === null) return usageError("add needs a component name (see: kelik registry list)");
+
+  try {
+    const result = await installComponent(dir, name, { registryUrl });
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, ...result }, null, 2)}\n`);
+      return 0;
+    }
+    if (result.previousVersion === null) {
+      process.stdout.write(`Installed ${result.name} ${result.version} -> ${result.file} (from ${result.source})\n`);
+    } else if (result.changed) {
+      process.stdout.write(
+        `Updated ${result.name} ${result.previousVersion} -> ${result.version} -> ${result.file} (from ${result.source})\n`,
+      );
+    } else {
+      process.stdout.write(`Reinstalled ${result.name} ${result.version} (already at this version) -> ${result.file}\n`);
+    }
+    process.stdout.write(`Use it in a page with: USE "${result.component}"\n`);
+    return 0;
+  } catch (err) {
+    return registryErrorExit(err);
+  }
+}
+
+/** `kelik registry list|search <term> [--registry <url>] [--json]` (spec 3.10). */
+async function commandRegistry(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub !== "list" && sub !== "search") {
+    return usageError("registry needs a subcommand: list, or search <term>");
+  }
+  let registryUrl: string | undefined;
+  let json = false;
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--registry") {
+      const value = rest[i + 1];
+      if (value === undefined) return usageError("--registry needs a registry index URL");
+      registryUrl = value;
+      i += 1;
+    } else if (arg.startsWith("--registry=")) {
+      registryUrl = arg.slice("--registry=".length);
+      if (!registryUrl) return usageError("--registry needs a registry index URL");
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else positional.push(arg);
+  }
+  if (sub === "list" && positional.length > 0) return usageError("registry list takes no search term (use: kelik registry search <term>)");
+  if (sub === "search" && positional.length === 0) return usageError("registry search needs a search term");
+
+  try {
+    const { project } = loadProject(".");
+    const registry = await resolveRegistry({ registryUrl, project });
+    const results = sub === "list" ? registry.index.components : searchRegistry(registry.index, positional.join(" "));
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, source: registry.source, components: results }, null, 2)}\n`,
+      );
+      return 0;
+    }
+    if (results.length === 0) {
+      process.stdout.write(`No components match "${positional.join(" ")}" in the ${registry.source} registry.\n`);
+      return 0;
+    }
+    process.stdout.write(`Registry: ${registry.source} (${results.length} component${results.length === 1 ? "" : "s"})\n`);
+    for (const c of results) {
+      const installed = project.components[c.name];
+      const mark = installed ? ` [installed ${installed.version}]` : "";
+      process.stdout.write(`  ${c.name} ${c.version} — ${c.description}${mark}\n`);
+      process.stdout.write(`      USE "${c.component}" · install: kelik add ${c.name}\n`);
+    }
+    return 0;
+  } catch (err) {
+    return registryErrorExit(err);
+  }
+}
+
+/**
+ * `kelik new <template> [dir] [--force] [--json]` scaffolds a
+ * complete project from a package template (spec 3.10);
+ * `kelik new --list` lists the templates.
+ */
+async function commandNew(args: string[]): Promise<number> {
+  let template: string | null = null;
+  let dir: string | null = null;
+  let force = false;
+  let json = false;
+  let list = false;
+  for (const arg of args) {
+    if (arg === "--json") json = true;
+    else if (arg === "--force") force = true;
+    else if (arg === "--list") list = true;
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (template === null) template = arg;
+    else if (dir === null) dir = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (list) {
+    const templates = listTemplates();
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, templates }, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write("Templates:\n");
+    for (const t of templates) process.stdout.write(`  ${t.name} — ${t.description}\n`);
+    process.stdout.write("Scaffold one with: kelik new <template> [dir]\n");
+    return 0;
+  }
+  if (template === null) return usageError("new needs a template name (see: kelik new --list)");
+
+  try {
+    const result = scaffoldTemplate(template, dir ?? template, { force });
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, ...result }, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(`Created ${result.template} project "${result.projectName}" in ${result.dir} (${result.files.length} files)\n`);
+    process.stdout.write(`Next: cd ${result.dir} && kelik build . — then read README.md for the make-it-yours steps.\n`);
+    return 0;
+  } catch (err) {
+    return registryErrorExit(err);
+  }
+}
+
+/**
+ * `kelik mcp` (spec 3.9): serve the Model Context Protocol over
+ * stdio so MCP-capable agents can call Kelik as a tool. Stdout
+ * carries protocol frames only — usage/errors go to stderr.
+ */
 async function commandMcp(args: string[]): Promise<number> {
   if (args.length > 0) {
     return usageError("mcp takes no arguments (it serves MCP over stdin/stdout)");
@@ -3809,6 +4259,16 @@ export async function main(argv: string[]): Promise<number> {
       return commandA11y(args);
     case "assets":
       return commandAssets(args);
+    case "fmt":
+      return commandFmt(args);
+    case "lsp":
+      return commandLsp(args);
+    case "add":
+      return commandAdd(args);
+    case "registry":
+      return commandRegistry(args);
+    case "new":
+      return commandNew(args);
     case "mcp":
       return commandMcp(args);
     default:

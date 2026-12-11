@@ -1,0 +1,27 @@
+// Kelik registry component: faq (spec 3.10).
+// Three questions in an accessible accordion (real buttons,
+// keyboard friendly). Replace the placeholder questions with
+// the ones your customers actually ask.
+COMPONENT "Faq"
+    PROP "heading" TEXT "Frequently asked questions"
+    PROP "q1" TEXT "Your first question"
+    PROP "a1" TEXT "Your answer here."
+    PROP "q2" TEXT "Your second question"
+    PROP "a2" TEXT "Your answer here."
+    PROP "q3" TEXT "Your third question"
+    PROP "a3" TEXT "Your answer here."
+    SECTION
+        H2 "{{heading}}"
+        ACCORDION
+            ITEM "{{q1}}"
+                P "{{a1}}"
+            END
+            ITEM "{{q2}}"
+                P "{{a2}}"
+            END
+            ITEM "{{q3}}"
+                P "{{a3}}"
+            END
+        END
+    END
+END COMPONENT

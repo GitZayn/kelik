@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.9
-**Status:** Stable for the v3.9 compiler (spec 3.9). 3.9 adds the
+**Version:** 3.10
+**Status:** Stable for the v3.10 compiler (spec 3.10). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -658,6 +658,26 @@ output: the edit runtime, toolbar, embedded source and span map all
 count, reported as the `edit-runtime` contributor, so an over-budget
 edit compile fails KL3022 naming it.
 
+**Request budgets (v3.10).** `HEAD REQUESTS "3"` caps the page's
+external requests — the distinct absolute http(s) image/video URLs a
+browser fetches on load (the proof's `requests` count; anchors,
+relative resources and form posts do not count). Exceeding it is a
+compile error (KL3085, no output, stats still measured), exactly like
+KL3022. A malformed count is KL3087. A project default is
+`"requestBudget": 3` in `kelik.json` (§10.2); a page `REQUESTS`
+overrides it.
+
+**Explicit relaxation (v3.10).** The only opt-out from a budget is
+explicit and recorded: `BUDGET "100KB" RELAXED "reason"` (likewise
+`REQUESTS "2" RELAXED "reason"`), or the standalone
+`BUDGET RELAXED "reason"`, which relaxes the project default for
+that page. `RELAXED` without a non-empty reason is an error (KL3088).
+A relaxed over-budget compile succeeds with warning KL3086; the proof
+record carries the truthful `[limit, false]` tuple plus the reason
+(`budgetRelaxed` / `requestBudgetRelaxed`), and `kelik verify`
+accepts the exceeded budget only when the reason is present (§7.6).
+Pages without budgets are unaffected.
+
 ### 6.3 URL policy
 
 URLs appear in `LINK URL`, `IMAGE SOURCE`, `VIDEO SOURCE`, `SLIDE SOURCE`, and `BACKGROUNDIMAGE`. A URL is
@@ -747,7 +767,16 @@ additionally validated: malformed `WIDTH`/`HEIGHT`/`RADIUS`/
 `LETTERSPACING`/`MARGINTOP`/`MARGINBOTTOM` values and out-of-range
 page `WIDTH` are KL3026 errors with fixes; invalid `SHADOW`,
 `TRANSFORM`, `STICKY`, `OVERLAY` and `VISIBLE` values are KL3010;
-a `BACKGROUNDIMAGE` without `BGALT` warns KL3027.
+a `BACKGROUNDIMAGE` without `BGALT` warns KL3027. Since v3.10
+this validation is strict and complete: every colour-typed value
+(including gradient stops and border/shadow colours) must be a
+valid `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`, `rgb()`/`rgba()`/
+`hsl()`/`hsla()` with valid components, or a CSS named colour —
+anything else is **KL3093** with a repair fix, and never reaches
+the CSS; every length-typed value must use a supported unit
+(`px`, `%`, `em`, `rem`, `vw`, `vh`, `ch`; unitless `0`;
+`fr` in ratios) — `"17pixels"` is KL3026 with a `17px` fix.
+Token-resolved values are validated at their use sites.
 
 ### 6.5 Actions
 
@@ -1522,10 +1551,16 @@ The record claims:
 | `visible`, `mirror`, `mirrorOk` | SHA-256 of the normalised visible text and of the normalised mirror text, and whether they are equal. |
 | `requests` | External requests on load: distinct absolute `http(s)` URLs in resource-loading positions (`img`/`video` src). Anchor hrefs are navigation, not requests; relative resources are same-origin. Zero unless the author referenced an external image or video. |
 | `budget` | `[limitBytes, withinBudget]`, or `null` when no budget applies. |
+| `requestBudget` | `[limitRequests, withinBudget]` (v3.10); absent when no request budget applies. |
+| `budgetRelaxed`, `requestBudgetRelaxed` | The `RELAXED` reason strings (v3.10), present only when the page declared them. The budget tuples stay truthful (`false` when exceeded); verify honours the excess only with the reason present. |
 | `badge` | Whether the proof badge is rendered. |
 | `a11y.alt` | `[images, imagesWithAlt, ok]` — every emitted `<img>` carries an `alt` attribute (missing source `ALT` warns KL3014 at compile time). |
 | `a11y.headings` | `[levels, ok]` — heading levels in document order; sane means the first heading is `H1` and levels never skip. |
 | `a11y.contrast` | WCAG contrast pairs `[pair, fg, bg, ratio, ok]` for the theme's text/background combinations (text, heading, link, button, button-dark, code, header, sidebar — those the page uses). Ratios use the WCAG 2.x relative-luminance formula, rounded to two decimals (black on white = 21); `ok` is ratio ≥ 4.5, `null` when a colour is not a plain colour (e.g. a gradient). |
+| `a11y.tapTargets` | `[targets, targetsAtLeast44px, ok]` (v3.10) — tap targets measured from the emitted document (§7.8). Absent only when the recomputed value is `[0, 0, true]` (no tap targets). |
+| `a11y.formLabels` | `[fields, labelledFields, ok]` (v3.10) — form fields with an accessible label in the emitted document (§7.8). Absent only when `[0, 0, true]`. |
+| `a11y.checks` | Per-check results (v3.10): a name→ok map for `alt`, `headings`, `contrast`, `tap-targets`, `form-labels`. Present only when a check fails; absence is the canonical "all five pass" claim. Verify recomputes the checks and compares, so the omission cannot hide a failure. |
+| `forms.destinations` | Declared form destinations (v3.10): `[{name, host, fields}]` across all forms (§10.4). Absent when no form routes fields. |
 
 **Normalised text.** Visible text is collected in document order
 (headings, paragraphs, list items, code, table cells, link and button
@@ -1593,6 +1628,21 @@ Accessibility findings inside the proof (a contrast pair below 4.5, a
 skipped heading level) are reported claims: they pass verification
 when they recompute accurately, and the report shows them — verify
 proves the record is truthful; it does not gate on WCAG perfection.
+
+Since v3.10 the verifier additionally: requires the `a11y` section
+to be present and well-formed (a missing or malformed section fails
+at any version, claim `a11y-section`); recomputes tap targets, form
+labels and the per-check summary from the document (claims
+`a11y-tap-targets`, `a11y-form-labels`, `a11y-checks` — canonical
+omissions compare against the recomputed values, so removing a
+failing claim fails); checks the request budget (claim
+`request-budget`); accepts an exceeded byte or request budget only
+when the proof records a non-empty `RELAXED` reason and the tuple
+still recomputes truthfully; and re-derives form destinations from
+the document's `data-destinations` attributes (and the canvas scene
+`dst` lists, which must agree) against `forms.destinations` (claim
+`form-destinations`). Proofs stamped before 3.10.0 verify the
+extended claims only when the fields are present.
 
 ### 7.7 Safe interactions (spec 3.7)
 
@@ -1699,6 +1749,32 @@ Accessibility is checked at compile time, not left to the author:
   warns.
 - **KL3054** accessible names: controls with empty or
   "click here"-style names warn.
+- **KL3084** form labels (v3.10): an `INPUT` whose `NAME` is
+  present but empty, blank or symbol-only warns, because `NAME`
+  becomes the field's visible label. A wholly missing `NAME`
+  remains KL3002.
+
+**Accessibility proof (v3.10).** The compile-time checks above are
+promoted into the proof record (§7.5): `a11y.alt`,
+`a11y.headings` and `a11y.contrast` as before, plus
+`a11y.tapTargets`, `a11y.formLabels` and the `a11y.checks`
+summary. Tap targets and form labels are measured from the
+**emitted document**, not from author props, so the claim is about
+what ships: on the HTML target, buttons and non-inline links are
+measured from the emitted CSS (font size, line height, vertical
+padding and borders, `min-height`/`height` floors; links inside
+paragraphs, headings, list items and table cells are inline text
+links and excluded, as are widget chrome controls); on the canvas
+target, scene buttons and pill links are measured with the
+runtime's own metrics. Form fields count as labelled when they
+carry a non-empty `aria-label`, an `aria-labelledby`, a matching
+`<label for>`, or a wrapping `<label>` (hidden fields, the
+honeypot and toggle checkboxes are excluded). `kelik verify`
+recomputes all of it (§7.6). KL3052 remains the author-facing
+warning and is deliberately conservative: it estimates from
+explicit props only, so it can warn where the emitted CSS (e.g.
+the 48px button `min-height`) already passes the proof claim.
+docs/GUARANTEES.md states the models and their limits precisely.
 
 Both targets emit a skip-to-content link as the first body
 element, `:focus-visible` outlines, and semantic landmarks
@@ -1805,12 +1881,12 @@ reused or renumbered within a major version (§12).
 | KL3023 | warning  | semantic | Near budget (v1.2): emitted output within 10% of the `BUDGET` limit (§6.7). |
 | KL3024 | error    | semantic | Invalid `TARGET` (v2.0): `HEAD TARGET` is not `"html"` or `"canvas"` (§6.2, §7.3). Carries a fix. |
 | KL3025 | warning  | semantic | Misplaced layout structure (v3.0): `COLUMNS` with fewer than 2 or more than 4 children or a non-`DIV`/`SECTION` child, `CAROUSEL` with no `SLIDE` or a non-`SLIDE` child, `SLIDE` outside `CAROUSEL`, or `STICKY` on a non-`HEADER` element (§4.1 item 10). Rendering falls back gracefully. |
-| KL3026 | error    | semantic | Invalid layout size (v3.0): malformed `IMAGE`/`SLIDE` sizes, `RADIUS`, `LETTERSPACING`, `MARGINTOP`/`MARGINBOTTOM`, or page-level `WIDTH` outside 480–1600px (§6.2, §6.4). Carries a fix. |
+| KL3026 | error    | semantic | Invalid layout size (v3.0; strict since v3.10): malformed `IMAGE`/`SLIDE` sizes, `RADIUS`, `LETTERSPACING`, `MARGINTOP`/`MARGINBOTTOM`, page-level `WIDTH` outside 480–1600px, or any length property (`SIZE`, `WIDTH`, `HEIGHT`, `PADDING`, `MARGIN`, `GAP`, `LINEHEIGHT`, …) whose value is not a valid length with a supported unit (`px`, `%`, `em`, `rem`, `vw`, `vh`, `ch`, unitless `0`; `fr` in ratios) — `"17pixels"` is an error, never passed through (§6.2, §6.4). Carries a unit-suggestion fix. |
 | KL3027 | warning  | semantic | Hero background without a description (v3.0): `BACKGROUNDIMAGE` with no `BGALT` on the element or its rule (§6.4). |
 | KL3028 | error    | semantic | Invalid `ACCENT` segment (v3.1): empty, not an exact substring of the heading `TEXT` in order, or an invalid colour (§13.4). Carries a fix. |
 | KL3029 | warning  | semantic | Misplaced `CALLBAR` (v3.1): not a direct `BODY` child, or a child that is not a `LINK`/`BUTTON` action (§13.4). |
 | KL3030 | error    | semantic | Secret in source (v3.3): a GitHub-token-shaped string or a `TOKEN` property anywhere in the source. Tokens are entered at runtime, never compiled in (§13.5). Carries a fix. |
-| KL3031 | error    | semantic | Invalid DATA schema (v3.3): bad table name, no `FIELD`s, bad `FIELD` type, duplicate table/field, `FIELD` outside `DATA`, or invalid `EDITABLE` (§13.5). Carries fixes. |
+| KL3031 | error    | semantic | Invalid DATA schema (v3.3): bad table name, no `FIELD`s and no `RECORD`s, bad `FIELD` type, a `CHOICE`/`ENUM` field with no declared values, duplicate table/field, `FIELD` or `RECORD` outside `DATA`, or invalid `EDITABLE` (§13.5). Carries fixes. |
 | KL3032 | error    | semantic | Invalid repository reference (v3.3): `GITHUB` missing or not `"owner/repo"`, or `REPO` not `"private"`/`"public"` (§13.5). Carries fixes. |
 | KL3033 | error    | semantic | PRIVATE fields in a public repository (v3.3): the build refuses to target a public repo with `PRIVATE` fields; `kelik.json` visibility wins over the source `REPO` prop (§13.5). Carries a fix when the source declares `REPO "public"`. |
 | KL3034 | error / warning | semantic | Data binding problem (v3.3): `DATATABLE`/`DATAFORM` names an undeclared table, or a write view has no `ACCOUNT` block — error; a `DATA` table never displayed — warning (§13.5). Carries fixes. |
@@ -1846,14 +1922,37 @@ reused or renumbered within a major version (§12).
 | KL3064 | error    | semantic | Permission/ownership problem (v3.8): `OWNER` on the GitHub backend, multiple `OWNER` fields, `OWNER REQUIRED` with queue submissions, `PERUSER` without `ENCRYPTED`/`OWNER`/a server backend or on a queue table, `PERMIT` naming an undeclared role or actor, `owner-row` permits without an `OWNER` field, invalid `ROLES` (§13.8). |
 | KL3065 | error    | semantic | Backend-logic problem (v3.8): a `FUNCTION` without a known `TABLE`, a duplicate function name, an invalid `AUTH`, an `ON … CALL` naming an unknown table or function, a `SCHEDULE` with an invalid cron expression or unknown `CALL` target (§13.8). |
 | KL3066 | error    | semantic | API/query problem (v3.8): an `API` line naming an unknown or GitHub-backend table, a duplicate `API` declaration, or a `DATATABLE PAGE`/`SEARCH`/`SORT` that is invalid (page size outside 1–500, unknown field, bad direction) (§13.8). |
-| KL3070 | error/warning | expand | Component problem (v3.8): `USE` names no declared `COMPONENT` (error, did-you-mean fix), a `COMPONENT` is declared twice or has an empty template (error), or a `COMPONENT` is never used (warning) (§13.9). |
-| KL3071 | error | expand | Component prop problem (v3.8): `USE` sets an undeclared prop or omits a `REQUIRED` one, a `PROP` name is invalid/duplicated, or a `{{placeholder}}` names no declared `PROP` (§13.9). |
+| KL3070 | error/warning | expand | Component problem (v3.8): `USE` names no declared `COMPONENT` (error, did-you-mean fix), a `COMPONENT` is declared twice or has an empty template (error), or a `COMPONENT` is never used (warning) (§13.9). V3.10: also covers installed registry components — a recorded component file missing or unparsable (error), a duplicate installed component (error), and a page `COMPONENT` overriding an installed one (warning) (§13.12). |
+| KL3071 | error | expand | Component prop problem (v3.8): `USE` sets an undeclared prop or omits a `REQUIRED` one, a `PROP` name is invalid/duplicated, or a `{{placeholder}}` names no declared `PROP` (§13.9). Prop names are identifiers (start lowercase, then letters/digits/`_`); hyphenated names and names colliding with body commands (`button`, `text`, …) are invalid because a `USE` line could never set them. |
 | KL3072 | error | expand | Component expansion problem (v3.8): a component (indirectly) `USE`s itself or nests deeper than 16 levels, a template has more than one `SLOT`, or `USE` provides slot children to a component without a `SLOT` (§13.9). |
 | KL3073 | error | semantic | MySQL/PostgreSQL configuration (v3.8): a `MYSQL`/`POSTGRES` table has no generated-API base URL, or the URL is not https (loopback http allowed for development). Database connection strings are never valid here (§13.9). |
 | KL3074 | error | semantic | MySQL/PostgreSQL privacy/submit (v3.8): a `PUBLIC` table declares `PRIVATE` fields, `SUBMIT "pr"` on a SQL backend, or `ENCRYPTED` queue submissions without a `SEALKEY` (§13.9). |
 | KL3075 | error | semantic | `DATASTATS` problem (v3.8): no statistic requested (`SUM`/`COUNT`/`RECENT`), `SUM` names an unknown or non-numeric field, or `COUNT`/`RECENT` is not `TRUE`/`FALSE` (§13.9). |
+| KL3077 | error | semantic | `RECORD` value does not match its declared `FIELD` type (v3.10): malformed number/date/url/image/email/tel/money/bool value, an empty `RELATION`, an `OWNER` field set from source, or a `PRIVATE`/`ENCRYPTED` field seeded from source (§13.5). Carries a fix. |
+| KL3078 | error | semantic | `RECORD` omits a `REQUIRED` field, or sets it empty (v3.10) (§13.5). Carries an insert-placeholder fix. |
+| KL3079 | error | semantic | `RECORD` sets a field the table does not declare (v3.10) (§13.5). Carries a rename/remove fix. |
+| KL3080 | warning | semantic | Untyped DATA (v3.10): a `DATA` table has `RECORD`s but no `FIELD` declarations, so records cannot be type-checked. Add `FIELD` lines (§13.5). |
+| KL3081 | error | semantic | `RECORD` value is not one of the declared `CHOICE`/`ENUM` values (v3.10) (§13.5). Carries a closest-value fix. |
+| KL3082 | error | semantic | `RECORD` sets the same field twice (v3.10) (§13.5). Carries a remove-line fix. |
+| KL3083 | error | semantic | Field-reference type mismatch (v3.10): a `DATATABLE FILTER` value does not fit the declared field type, or a `status` filter is not `pending`/`approved`/`rejected`/`paid` (§13.5). Carries a fix. |
+| KL3084 | warning | semantic | Form label unusable (v3.10): an `INPUT` `NAME` is present but empty, blank or symbol-only, so the field has no usable label (§7.8). Carries a fix. |
+| KL3085 | error | semantic | Request budget exceeded (v3.10): the page loads more external requests than its `REQUESTS` budget allows (§6.7). |
+| KL3086 | warning | semantic | Budget exceeded but explicitly relaxed (v3.10): the byte or request budget is over, with a `RELAXED` reason recorded in the proof (§6.7). |
+| KL3087 | error | semantic | Invalid `REQUESTS` format (v3.10): expected a count such as `"2"` (§6.7). Carries a fix. |
+| KL3088 | error | semantic | `RELAXED` without a reason (v3.10): `RELAXED` must carry a non-empty reason string (§6.7). Carries a fix. |
+| KL3089 | error | semantic | Form field flows nowhere (v3.10): in a form with declared `DESTINATION`s, an `INPUT` has no `SEND` routing (§10.4). Carries an insert fix. |
+| KL3090 | error | semantic | Form field sent to an undeclared destination (v3.10): `SEND` names no declared `DESTINATION`, or `SEND` appears on an `INPUT` outside a `FORM` (§10.4). Carries a fix. |
+| KL3091 | error | semantic | Invalid `DESTINATION` (v3.10): duplicate or reserved name, bad slug, or an endpoint that is not `"web3forms"` or an https URL (§10.4). Carries a fix. |
+| KL3092 | warning | semantic | Unused `DESTINATION` (v3.10): a declared destination receives no fields (§10.4). |
+| KL3093 | error | semantic | Invalid colour value (v3.10): a colour property (or gradient stop, border or shadow colour) is not a valid `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`, `rgb()`/`rgba()`/`hsl()`/`hsla()`, or named colour — `"#0B6E4"` is an error, never passed through (§6.4). Carries a repair fix. |
+| KL3094 | error | semantic | Broken local link (v3.10): a `LINK`/`ACCENT` target names a local page that is not in the project's known page set (§6.3). Carries a did-you-mean fix. |
+| KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
+| KL4080 | error    | registry | Registry transport problem (v3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (§13.12). |
+| KL4081 | error    | registry | Invalid registry index or component source (v3.10): the index fails schema validation, or a component file does not parse as `COMPONENT` blocks / declares a different component than the index promises. Nothing is installed (§13.12). |
+| KL4082 | error    | registry | Unknown component name in the chosen registry (v3.10) (§13.12). |
+| KL4083 | error    | templates | Template problem (v3.10): unknown template name, or `kelik new` target directory is not empty without `--force` (§13.12). |
 
 Diagnostic *codes* are locale-independent; diagnostic *messages* may be
 localised with `--lang` (§13.1). Localisation replaces only the message
@@ -2075,6 +2174,7 @@ working directory) for its `plugins` and `budget` defaults.
 | `outDir`  | string   | no       | Output directory, relative to the project root. Default `"dist"`. |
 | `target`  | string   | no       | `"html"` or `"canvas"`. Overrides the entry page's `HEAD TARGET` in builds (§7.3). Unset: the page's `TARGET`, then `html`. |
 | `budget`  | string/number | no  | Default page-weight budget, e.g. `"20KB"` (§6.7). A page `BUDGET` overrides it. |
+| `requestBudget` | string/number | no | Default request budget (v3.10), e.g. `"2"` or `2` (§6.7). A page `REQUESTS` overrides it. |
 | `plugins` | string[] | no       | Plugin module paths, relative to the project root (§13). |
 | `data`    | object   | no       | Kelik Data connection (§13.5), written by `kelik db create`: `{ "repo": "owner/repo", "tables": { "<table>": { "visibility": "private", "submit": "pr" } } }`. Never contains secrets. Recorded visibility overrides the source `REPO` prop for KL3033. |
 | `supabase` | object  | no       | Supabase connection (§13.7), written by `kelik db create --backend supabase`: `{ "url": "https://your-ref.supabase.co", "anonKey": "eyJ…" }`. The anon key is public by design (row-level security is the boundary); a service-role key here is rejected (KL3030/KL4002). Source `SUPABASE`/`ANONKEY` props win over this entry. |
@@ -2083,11 +2183,23 @@ working directory) for its `plugins` and `budget` defaults.
 | `styles`  | string   | no       | Project STYLES file (class library, §6.9), merged under page classes. |
 | `pages`   | array    | no       | Multi-page build list (§10.3): `{ "file", "path", "label", "nav"? }`. `kelik build` compiles every entry; `PAGES` nav is generated from it. |
 | `forms`   | object   | no       | Form delivery defaults (§10.4): `{ "web3formsKey": "…" }`. The Web3Forms access key is public by design (it routes mail; it is not a secret). |
+| `components` | object | no     | Installed registry components (§13.12), written by `kelik add`: `{ "<slug>": { "version", "component", "file", "registry"? } }`. The compiler loads each recorded file from `components/` into every page's COMPONENT map. |
+| `registry` | string  | no       | Component registry index URL (§13.12) used by `kelik add` without `--registry`. Must be https (http only for localhost). Unset: the registry built into the kelik package. |
 
 Invalid JSON is KL4001; an invalid field value is KL4002. Links
 between pages use ordinary relative URLs (`URL "about.html"`),
 validated by the URL policy (§6.3); the compiler does not rewrite
-URLs between targets.
+URLs between targets. Since v3.10 the compiler also checks that a
+local page link names a page the project actually builds: in
+project builds (and single-file commands inside a project) the
+known page set is the `pages` list — including entries with
+`"nav": false` — and a link to a page outside it is **KL3094**
+(error, with a did-you-mean fix). In a bare single-file compile
+only the file's own page is known, so sibling links warn
+**KL3095** (could not be verified) instead of erroring; external
+URLs, `mailto:`/`tel:` and `#anchors` are never existence-checked,
+and asset paths (images, scripts) are not page-checked. See
+docs/GUARANTEES.md for the severity rules.
 
 ### 10.3 Multi-page projects: INCLUDE, LAYOUT, PAGES, tokens (3.5)
 
@@ -2170,6 +2282,59 @@ form carries the same endpoint attributes, honeypot and status
 line, so Reader-view submissions deliver too. The proof record
 claims each form's endpoint hosts, configured count and honeypot
 field; `kelik verify` checks them (`form-endpoint` claim).
+
+**Declared destinations and field routing (v3.10).** A form may
+declare named destinations and route each field to them:
+
+```kelik
+FORM "Enquiry"
+    DESTINATION "crm" "https://hooks.example.com/crm"
+    DESTINATION "email" "web3forms"
+    KEY "…"
+    INPUT
+        TYPE "EMAIL"
+        NAME "Email"
+        SEND "crm,email"
+    END
+    INPUT
+        TYPE "TEL"
+        NAME "Phone"
+        SEND "crm"
+    END
+END
+```
+
+`DESTINATION "name" "endpoint"` names an endpoint: `"web3forms"`
+(the preset, using the form `KEY`) or an https URL (`http://`
+loopback allowed). Names are lowercase slugs; `"action"` is
+reserved. `SEND "a,b"` on an `INPUT` routes that field to the
+named destinations. Declaring any `DESTINATION` (or any `SEND`)
+puts the form in **checked-routing mode**, and the compiler then
+rejects, with coded diagnostics: a field with no `SEND` (**KL3089**
+— collected data must flow somewhere declared), a `SEND` naming
+no declared destination (**KL3090**), and a malformed
+`DESTINATION` (**KL3091**); a destination receiving no fields
+warns (**KL3092**). A form that also sets `ACTION` gains an
+implicit destination named `"action"` for that endpoint. Forms
+without `DESTINATION`/`SEND` keep the legacy behaviour above
+unchanged.
+
+At runtime each destination receives a POST containing **only**
+its routed fields (the Web3Forms access key and subject are added
+only for `web3forms` destinations); success is shown only when
+every destination confirms 2xx. The honeypot behaviour is
+unchanged. Routing needs the JavaScript runtime: a checked-routing
+form emits no native `action` attribute (a native post would send
+every field to one endpoint, breaking the checked routing), so
+without JavaScript the form cannot deliver — Reader-view canvas
+mirror forms carry the routing data but no field names, so they
+cannot leak fields either. The proof record claims the routed
+destinations (`forms.destinations`: name, endpoint host, field
+names); `kelik verify` re-derives them from the emitted document
+(`form-destinations` claim). What is tracked is exactly this:
+form fields → declared destinations. There is no general dataflow
+analysis beyond forms, and nothing about what an endpoint does
+after receiving a submission is checked (docs/GUARANTEES.md).
 
 ### 10.5 Integrations: ANALYTICS and BUSINESS (3.5)
 
@@ -2818,11 +2983,80 @@ END BODY
   hyphens (KL3031).
 - `FIELD "<name>" <TYPE> [PRIVATE] [REQUIRED]` declares a column.
   `TYPE` is one of the input types (`TEXT EMAIL PASSWORD NUMBER
-  TEL DATE`). Field names become JSON keys: lowercase letters,
-  digits and underscores; `id`, `created`, `updated`, `rev`,
-  `deleted` and prototype keys (`__proto__`, `constructor`,
-  `prototype`) are reserved (KL3037). A table needs at least one
-  field (KL3031).
+  TEL DATE`) or a data type (`MONEY BOOL CHOICE ENUM URL IMAGE
+  RELATION OWNER`, §13.7–13.8). `CHOICE`/`ENUM` declare their
+  values inline: `FIELD "kind" ENUM "starter,main,dessert"`.
+  Field names become JSON keys: lowercase letters, digits and
+  underscores; `id`, `created`, `updated`, `rev`, `deleted` and
+  prototype keys (`__proto__`, `constructor`, `prototype`) are
+  reserved (KL3037). A table needs at least one field or at least
+  one `RECORD` (KL3031).
+
+#### Typed DATA and seed records (v3.10)
+
+`FIELD` declarations are the table's schema, and since v3.10 the
+compiler checks the data against them. A `RECORD` block inside
+`DATA` declares a **seed record** — initial data the compiler
+validates and `kelik db create`/`db migrate` write into the
+backend:
+
+```kelik
+DATA "menu" GITHUB "owner/repo"
+    FIELD "name" TEXT REQUIRED
+    FIELD "price" MONEY REQUIRED
+    FIELD "available" BOOL
+    FIELD "photo" IMAGE
+    FIELD "link" URL
+    FIELD "kind" ENUM "starter,main,dessert" REQUIRED
+
+    RECORD
+        "name" "Soup of the day"
+        "price" "4.50"
+        "available" TRUE
+        "kind" "starter"
+    END RECORD
+END DATA
+```
+
+Every record value is type-checked at compile time: `NUMBER`
+must be a finite number, `MONEY` an amount with at most two
+decimals (optional `£`/`$`/`€`), `BOOL` true/false, `DATE` a real
+`YYYY-MM-DD` date, `EMAIL`/`TEL` well-formed, `URL` a scheme or
+relative URL without whitespace, `IMAGE` a path ending in an
+image extension, `CHOICE`/`ENUM` one of the declared values,
+`RELATION` non-empty. Violations are coded errors with
+machine-applicable fixes: type mismatch **KL3077**, missing or
+empty required field **KL3078**, undeclared field **KL3079**,
+value outside the declared `CHOICE`/`ENUM` set **KL3081**, the
+same field set twice **KL3082**. `OWNER` fields are set by the
+backend and `PRIVATE`/`ENCRYPTED` values must never be plaintext
+in source, so seeding any of them is KL3077. Field *uses* are
+checked against the schema too: `DATATABLE FILTER` values must
+fit the declared type (**KL3083**; a `status` filter must be
+`pending`/`approved`/`rejected`/`paid`), and unknown fields in
+`FILTER`/`SEARCH`/`SORT`/`JOIN`/`DATASTATS SUM` carry
+did-you-mean fixes (KL3034/KL3066/KL3063/KL3075). A table with
+`RECORD`s but no `FIELD`s still compiles — untyped DATA is
+backwards compatible — but warns **KL3080** suggesting `FIELD`
+declarations, since its records cannot be type-checked.
+
+Seeding: `kelik db create` and `db migrate` validate every seed
+again before writing and refuse to proceed on an invalid one.
+On the GitHub backend a new table's `data/<table>.json` is
+written with its seeds (ids `seed-1`, `seed-2`, …, revision 1;
+existing files are never overwritten). On SQL backends the
+generated schema gains idempotent seed INSERTs (queue tables
+seed as `approved`); on Supabase, seed ids become deterministic
+UUIDs, and a `RELATION` seed value of the form `seed-N` resolves
+to that seed's UUID (other relation values pass through and may
+fail the foreign key — seed relations by `seed-N`). Runtime
+record validation mirrors the compile-time rules, so records
+written through the page are held to the same schema. What is
+not checked: whether a `RELATION` target record exists (only
+`seed-N` references are resolvable at compile time), and
+per-record template rendering — Kelik has no per-record custom
+row-template syntax, so field-use checking covers the query
+props above, not free-form templates (docs/GUARANTEES.md).
 - `SEALKEY "<base64>"` (optional DATA prop) pins the owner's seal
   public key into the compiled page. The runtime refuses to seal
   when `schema.json` publishes a different key, so a swapped key
@@ -3782,3 +4016,198 @@ only on explicit request. Invalid arguments return MCP
 per process; there is no hosted/remote MCP endpoint in 3.9.
 Deploy remains a CLI concern (`kelik deploy`), deliberately not
 an MCP tool: publishing is a human-approved step.
+
+### 13.11 Developer experience: formatter, LSP, fix diffs (v3.10)
+
+Editor tooling is a transport over the same compiler tables, not
+a language change: no new commands, props or KL codes.
+
+**Formatter (`kelik fmt`).** Rewrites a `.kelik` file into
+canonical form, in place, or stdin→stdout with `-`. `--check`
+writes nothing, prints a diff summary (lines that would change,
+first differing lines) and exits 1 when any file is unformatted;
+`--json` reports per-file verdicts. Exit codes: 0 formatted, 1
+check failed / read error / parse errors in a formatted file
+(the file is still formatted best-effort), 2 usage errors.
+Formatting is **idempotent** (`fmt(fmt(x)) == fmt(x)`) and
+**comment-preserving**. Canonical form:
+
+- 4 spaces of indentation per nesting level. `PAGE` and
+  `LAYOUT` are transparent: their direct children (`HEAD`,
+  `BODY`, …) sit at column 0, matching `examples/`.
+- One space between tokens; language words in UPPERCASE
+  (keywords, commands, property names, enum words). Identifiers
+  that are not language words — `USE` prop names,
+  `plugin:NAME` commands — keep the author's case. String
+  contents are never touched.
+- Named END lines (`END HEAD`, `END SECTION`, `END TAB`, …).
+  Plugin blocks keep the bare `END` the parser expects.
+- Property lines are reordered into the **canonical property
+  order** of their block: the order the properties are declared
+  in the grammar tables (`src/grammar.ts`). `HEAD` uses
+  `HEAD_PROPS` order (TITLE, DESCRIPTION, LANGUAGE, AUTHOR,
+  BUDGET, BADGE, TARGET, EDIT, ANALYTICS, CANONICAL, OGIMAGE);
+  `BUSINESS` uses `BUSINESS_PROPS`; `FORM` uses `FORM_PROPS`
+  followed by `STYLE_PROPS`; style contexts (`STYLE`, element
+  rules, `CLASS` blocks and variants, container instance props,
+  heading block props) use `STYLE_PROPS`; every other prop
+  block uses its command's prop table (e.g. `IMAGE`: SOURCE,
+  ALT, WIDTH, …). Properties absent from the table keep their
+  relative order after the known ones. Reordering applies to
+  runs of consecutive property lines within one block; a
+  comment line directly above a property travels with it, and a
+  blank line ends a run. `USE` values, `COMPONENT` `PROP`
+  declarations, plugin props and block order are never
+  reordered.
+- Blank lines collapse to at most one (placement otherwise
+  preserved); no trailing whitespace; LF endings; exactly one
+  trailing newline; a leading BOM is dropped. `SCRIPT` block
+  contents are re-indented but otherwise untouched.
+
+Structure (nesting depth, END labels, property groups) comes
+from the parsed AST — page, layout, styles-file and partial
+(INCLUDE) files all format. Files with parse errors format
+best-effort from a tolerant line scanner, and their diagnostics
+are reported. The printer (§AST round-trip) remains the
+AST→source renderer for generated code; the formatter works
+over the author's source so comments and layout survive.
+Programmatic API: `formatSource()`, `checkFormatted()`,
+`canonicalPropOrder()`.
+
+**Fix diffs.** Human diagnostics from `kelik check` /
+`kelik compile` now show a compact "yours → fixed" snippet
+under every diagnostic that carries a machine fix: the
+offending lines (`-`) and the lines the fix produces (`+`),
+capped at six lines per side. The explain report carries the
+same snippet per diagnostic (`diff` field; rendered in text
+output), so MCP `kelik_explain` source walkthroughs show it
+too. One shared helper (`src/diff.ts`: `fixDiff`,
+`renderFixDiff`, `formatDiagnosticsWithDiffs`) renders all
+three surfaces; JSON diagnostic output is unchanged.
+
+**Language server (`kelik lsp`).** LSP over stdio (JSON-RPC 2.0,
+Content-Length framing, zero runtime dependencies), also as
+the `kelik-lsp` bin. Full-document sync; diagnostics compiled
+with the document's nearest `kelik.json` project context so
+the editor matches `kelik check` (diagnostics inside INCLUDE
+partials / LAYOUT files publish against those files); hover
+and completion from the grammar tables (block-aware commands,
+properties, enum values); formatting via the formatter above;
+quick-fix code actions applying diagnostic fixes. The VS Code
+extension in `editors/vscode` is the reference client
+(vscode-languageclient, with a check-on-save fallback). Full
+guide: docs/LSP.md.
+
+**Honest limits.** The LSP server speaks full-document sync
+only and offers no rename/references/document symbols yet.
+Completion context is a tolerant line scan, so plugin-command
+properties complete generically. The formatter canonicalises
+presentation only: it never reorders blocks, never rewrites
+string contents, and leaves lines the lexer would reject
+(KL1002) untouched apart from indentation.
+### 13.12 Ecosystem: component registry, templates, share links (v3.10)
+
+**Component registry.** A registry is an index JSON
+(`registryVersion: 1`) plus one `.kelik` file per component;
+the full format, publishing guide and security rules are
+normative in docs/REGISTRY.md. The CLI surface:
+
+- `kelik registry list [--registry <url>] [--json]` and
+  `kelik registry search <term>` enumerate a registry: the
+  built-in registry shipped in the package (`registry/`:
+  navbar, hero, pricing, reviews, gallery, faq, contact-form,
+  footer), a `--registry` URL, or the project's `kelik.json`
+  `"registry"` URL, in that precedence.
+- `kelik add <name> [--registry <url>] [--dir <project>]
+  [--json]` installs a component: its source is written to
+  `components/<name>.kelik` in the project and recorded in
+  `kelik.json` `"components"` as `{ version, component, file,
+  registry }`. Re-adding reports the version change.
+- Remote registries and component files must be https; plain
+  http is refused (KL4080) except for localhost. The index
+  is schema-validated and the component source must parse as
+  `COMPONENT` blocks declaring the component the index
+  promises, or nothing installs (KL4081). An unknown name is
+  KL4082.
+- At compile time the expansion phase loads every recorded
+  component file into the page's COMPONENT map (§13.9):
+  `USE` resolves installed components exactly like page
+  components, diagnostics inside a template name the
+  component file, a page `COMPONENT` of the same name
+  overrides the installed one (KL3070 warning), and installed
+  components never warn when unused. Builds stay offline and
+  deterministic — the network is touched only by `kelik add`.
+- Component files contain bare `COMPONENT` blocks (no `PAGE`
+  wrapper); content outside a `COMPONENT` block is KL3070.
+
+**Templates.** `kelik new <template> [dir] [--force] [--json]`
+scaffolds a complete project from `templates/` in the package
+(business, restaurant, portfolio, landing); `kelik new
+--list` enumerates them. A scaffold refuses a non-empty
+target without `--force` (KL4083). Every template compiles
+and passes `kelik verify` out of the box, uses installed
+registry components for its sections, carries honest
+placeholder copy instead of invented facts (prices and
+reviews are props/placeholders the owner replaces), and
+ships a README with the next steps. The token
+`{{project-name}}` in template text files is replaced with a
+humanised form of the target directory name.
+
+**Playground share links.** A `PLAYGROUND` (§13.9) emits a
+*Copy share link* button. Clicking it encodes the editor
+source into the URL hash — `#k1.<base64url>` over the
+deflated UTF-8 source (CompressionStream `"deflate"`), with
+a `#k0.<base64url>` raw fallback where compression is
+unavailable — copies the link, and updates the address bar.
+Opening a link whose hash carries a share payload loads that
+source into the first playground on the page and compiles
+it; any malformed, oversized (>256 KB decoded) or
+non-share hash is ignored and the default preset loads.
+Choosing a preset clears the hash. Share links are an HTML
+target feature; the canvas fallback is unchanged.
+### 13.13 Guarantees (v3.10, Track A)
+
+Version 3.10 promotes four compile-time guarantees from
+conventions to checked claims, and closes three validator gaps
+found by the seeded-error benchmark trial. Everything is
+backwards compatible: untyped DATA, forms without destinations,
+and projects without budgets compile exactly as before (with new
+warnings where a guarantee could apply but was not declared).
+docs/GUARANTEES.md is the honest companion: what each check
+covers, what it does not, and where the models stop.
+
+1. **Typed DATA** (§13.5): `FIELD` types now include `ENUM`,
+   `URL` and `IMAGE`; `RECORD` seed blocks are type-checked
+   against the schema (KL3077–KL3082), field uses in
+   `FILTER`/`SEARCH`/`SORT`/`JOIN`/`SUM` are checked against the
+   declared types (KL3083), untyped DATA warns (KL3080), and
+   `kelik db create`/`migrate` seed the backends from validated
+   records.
+2. **Accessibility proof** (§7.5, §7.6, §7.8): the proof record
+   carries tap-target and form-label measurements taken from the
+   emitted document plus a per-check summary; `kelik verify`
+   recomputes them, and a missing or tampered a11y section
+   fails. KL3084 warns on unusable form labels at compile time.
+3. **Budget enforcement** (§6.7): byte and request budgets are
+   hard errors when exceeded (KL3022/KL3085). The only opt-out
+   is `RELAXED "reason"`, recorded in the proof and honoured by
+   verify (KL3086); `REQUESTS` sets a request budget per page,
+   `requestBudget` in kelik.json sets the project default.
+4. **Form destination routing** (§10.4): forms declare
+   `DESTINATION`s and route fields with `SEND`; a collected
+   field that flows nowhere (KL3089) or to an undeclared
+   destination (KL3090) fails the build. The proof claims the
+   routing and verify re-derives it. Scope is deliberately
+   narrow: form fields → declared destinations, nothing more.
+5. **Strict value validation**: colours are validated wherever
+   a colour is accepted (KL3093 — `"#0B6E4"` no longer passes
+   through to CSS), lengths require supported units (KL3026 —
+   `"17pixels"` errors with a `17px` fix), and local page links
+   are checked against the known page set (KL3094 in project
+   builds, KL3095 when the page set is only partly known).
+
+The seeded-error benchmark trial (ten seeded defects in a
+reference page) caught 7/10 before these fixes — missing the
+malformed colour, the bad size unit and the broken link — and
+10/10 after; `tests/seeded-errors.test.ts` regression-protects
+the trial.

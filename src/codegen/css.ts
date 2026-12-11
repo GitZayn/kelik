@@ -640,16 +640,29 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(wrap, "box-sizing", "border-box");
   }
   if (spacing !== null) {
-    const blocks = rule("h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form");
+    const blocks = rule("h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form,.cols,a.k-link");
     addDecl(blocks, "margin-top", "0");
     addDecl(blocks, "margin-bottom", `${spacing}px`);
     // Flow spacing separates siblings; the last block in a container
     // adds no trailing space, so padded cards/sections stay symmetric
     // (spec 3.9 spacing audit).
     const lastBlocks = rule(
-      ":where(h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form):last-child",
+      ":is(h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form,.cols,a.k-link):last-child",
     );
     addDecl(lastBlocks, "margin-bottom", "0");
+    // Heading rhythm: a heading that follows content gets extra air
+    // above it (2x / 1.5x the flow step); a first-child heading sits
+    // flush with its container's padding (spec 3.9 spacing audit).
+    const h2Flow = rule("h2:not(:first-child)");
+    addDecl(h2Flow, "margin-top", `${spacing * 2}px`);
+    const h3Flow = rule("h3:not(:first-child)");
+    addDecl(h3Flow, "margin-top", `${Math.round(spacing * 1.5)}px`);
+    // List items breathe at half the flow step instead of relying on
+    // line-height alone.
+    const liFlow = rule("li");
+    addDecl(liFlow, "margin-bottom", `${Math.max(4, Math.round(spacing / 2))}px`);
+    const liLast = rule("li:last-child");
+    addDecl(liLast, "margin-bottom", "0");
   }
   if (used.has("COLUMNS")) {
     const cols = rule(".cols");
@@ -689,10 +702,31 @@ export function generateCss(ast: ProgramNode): string {
       );
     }
     // Non-header nav strips scroll horizontally on mobile
-    // instead of wrapping raggedly (spec 3.1).
+    // instead of wrapping raggedly (spec 3.1). Footer navs are
+    // excluded: they wrap (see footer nav rule below) so no link
+    // is ever clipped off-screen (spec 3.9 spacing audit). The
+    // footer rules emit only when a footer actually holds a nav.
+    let footerNavUsed = false;
+    walkBody(bodyChildren, (node) => {
+      if (node.kind === "Container" && node.tag === "FOOTER") {
+        walkBody(node.children, (inner) => {
+          if (inner.kind === "Container" && inner.tag === "NAV") footerNavUsed = true;
+        });
+      }
+    });
     rawRules.push(
-      `@media(max-width:759px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}}`,
+      `@media(max-width:759px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}${footerNavUsed ? "footer nav:not(.k-mnav):not(.callbar){flex-wrap:wrap}" : ""}}`,
     );
+    if (footerNavUsed) {
+      // Footer nav: a wrapping flex row with even gaps, never a
+      // ragged inline wrap with 48px-tall rows (spec 3.9 spacing).
+      const footerNav = rule("footer nav");
+      addDecl(footerNav, "display", "flex");
+      addDecl(footerNav, "flex-wrap", "wrap");
+      addDecl(footerNav, "gap", "2px 20px");
+      const footerNavA = rule("footer nav a");
+      addDecl(footerNavA, "margin-right", "0");
+    }
   }
   if (used.has("CALLBAR")) {
     const cb = rule(".callbar");
@@ -700,8 +734,19 @@ export function generateCss(ast: ProgramNode): string {
     const cbRadius = ruleValue("CALLBAR", "RADIUS") ?? "14px";
     const cbSize = ruleValue("CALLBAR", "SIZE");
     const cbBp = headerExact ? 900 : 760;
+    // Callbar labels stay on one line (spec 3.9 spacing audit):
+    // a wrapped "Call …" label made the bar taller than the body
+    // padding reserved for it, covering page content. Three-link
+    // bars get a smaller clamp so nowrap labels still fit 390px.
+    let cbLinks = 0;
+    walkBody(bodyChildren, (node) => {
+      if (node.kind === "Container" && node.tag === "CALLBAR") {
+        cbLinks += node.children.filter((c) => c.kind === "Link" || c.kind === "Button").length;
+      }
+    });
+    const cbFont = cbLinks >= 3 ? "clamp(12px,3.4vw,15px)" : "clamp(13px,4.2vw,17px)";
     rawRules.push(
-      `@media(max-width:${cbBp}px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : ""}}body{padding-bottom:86px}}`,
+      `@media(max-width:${cbBp}px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : `;font-size:${cbFont}`}}body{padding-bottom:96px}}`,
     );
   }
   if (used.has("CAROUSEL")) {
@@ -795,6 +840,12 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(pill, "line-height", "1.6");
     const pillIc = rule("a.pill img.k-ic,button img.k-ic");
     addDecl(pillIc, "flex", "none");
+    // Adjacent pill buttons must never touch or overlap (spec 3.9
+    // spacing audit): body pills carry a 12px gutter right and
+    // below, so wrapped rows keep clear separation. Header/callbar
+    // pills are laid out by their own flex containers.
+    const mainPill = rule("main a.pill");
+    addDecl(mainPill, "margin", "0 12px 12px 0");
   }
   if (bgImage) {
     const bgsec = rule(".k-bgsec");
@@ -1045,11 +1096,13 @@ export function generateCss(ast: ProgramNode): string {
   if (used.has("FORM") || used.has("INPUT")) {
     const label = rule("form label");
     addDecl(label, "display", "block");
-    addDecl(label, "margin", "12px 0 4px");
+    // 8-point rhythm (spec 3.9 spacing audit): 16px above each
+    // label, 8px between label and field.
+    addDecl(label, "margin", "16px 0 8px");
     const input = rule("form input");
     addDecl(input, "width", "100%");
     addDecl(input, "max-width", "420px");
-    addDecl(input, "padding", "10px");
+    addDecl(input, "padding", "12px");
     addDecl(input, "border", "1px solid #ccc");
     addDecl(input, "border-radius", "6px");
     // Tap targets (spec 3.6 QA): fields are at least 48px tall.
@@ -1061,7 +1114,7 @@ export function generateCss(ast: ProgramNode): string {
     const textarea = rule("form textarea");
     addDecl(textarea, "width", "100%");
     addDecl(textarea, "max-width", "420px");
-    addDecl(textarea, "padding", "10px");
+    addDecl(textarea, "padding", "12px");
     addDecl(textarea, "border", "1px solid #ccc");
     addDecl(textarea, "border-radius", "6px");
     addDecl(textarea, "min-height", "96px");
@@ -1088,6 +1141,11 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(badge, "font-size", "13px");
     const badgeLink = rule(".kelik-badge a");
     addDecl(badgeLink, "color", "inherit");
+    // No stray body-coloured strip between footer and badge
+    // (spec 3.9 spacing audit): the footer's last block must not
+    // collapse its bottom margin through the footer edge.
+    const footerLast = rule("footer>:last-child,footer .wrap>:last-child");
+    addDecl(footerLast, "margin-bottom", "0");
   }
 
   // User styles: global props land on body, rules merge into the
@@ -1311,6 +1369,7 @@ const PLAYGROUND_CSS =
   ".k-pg-bar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:16px;font-size:14px}" +
   ".k-pg-status{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;opacity:.85}" +
   ".k-pg-download{margin-left:auto;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:10px 16px;min-height:44px;cursor:pointer;font:inherit;font-size:14px}" +
+  ".k-pg-share{border:1px solid rgba(4,170,109,.55);background:rgba(4,170,109,.12);color:inherit;border-radius:999px;padding:10px 16px;min-height:44px;cursor:pointer;font:inherit;font-size:14px}" +
   ".k-pg-bar select,.k-pg-bar input{min-height:44px;padding:8px 12px;font:inherit;border-radius:10px}" +
   ".k-pg-diags{margin-top:10px;display:grid;gap:6px}" +
   ".k-pg-diag{font-size:13.5px;border:1px solid rgba(127,127,127,.3);border-radius:9px;padding:8px 11px}" +

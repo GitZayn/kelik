@@ -53,6 +53,8 @@ export interface BenchOptions {
   plugins?: KelikPlugin[];
   /** Project default budget in bytes; a page BUDGET overrides it. */
   defaultBudget?: number | null;
+  /** Project default request budget; a page REQUESTS overrides it (spec 3.10). */
+  defaultRequestBudget?: number | null;
 }
 
 /**
@@ -70,6 +72,7 @@ export function runBench(entries: BenchEntry[], options: BenchOptions = {}): Ben
       target,
       plugins: options.plugins,
       defaultBudget: options.defaultBudget,
+      defaultRequestBudget: options.defaultRequestBudget,
     });
     const compileMs = performance.now() - started;
     const budget = result.stats.budgetLimit;

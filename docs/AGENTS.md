@@ -67,7 +67,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.9`. Keywords are
+   them). Start the file with `// kelik: 3.10`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -179,8 +179,13 @@ result = compile(source);
 | `kelik deploy --target <t> [dir] --json` | Engine: `{ ok, steps, writtenFiles, output }` — build + publish |
 | `kelik tools` | MCP-style tool manifest JSON for the engine loop |
 | `kelik mcp` / `kelik-mcp` | Kelik MCP server over stdio (v3.9): tools kelik_grammar / kelik_compile / kelik_verify / kelik_explain / kelik_generate / kelik_repair / kelik_qa; resources kelik://card, kelik://grammar. See docs/MCP.md |
+| `kelik fmt <files...> [--check] [--json]` | Canonical formatter (3.10): 4-space indent, uppercase keywords, named ENDs, grammar-table property order; comments preserved, idempotent. `--check` exits 1 with a diff summary; `-` formats stdin→stdout. API: `formatSource()`, `checkFormatted()` |
+| `kelik lsp` / `kelik-lsp` | Language Server Protocol over stdio (3.10): diagnostics (project-context aware), hover, completion, formatting, quick fixes. See docs/LSP.md |
 | `kelik a11y <file> --json` | Accessibility report (3.7): `{ ok, file, checks, errors, warnings, issues }` — alt text, heading order, contrast, tap targets, landmarks, names; exit 1 on errors (warnings too with `--strict`) |
 | `kelik assets [dir\|files...] --json` | Asset pipeline (3.7): responsive webp+jpg variants + `kelik-assets.json` manifest; compile auto-loads it (or `--assets <path>`) for srcset/canvas variant picking; typical-variant bytes count toward BUDGET |
+| `kelik registry list\|search <term> --json` | Component registry (3.10): `{ ok, source, components }` — built-in registry (navbar, hero, pricing, reviews, gallery, faq, contact-form, footer) or a remote https index (`--registry <url>` / kelik.json `"registry"`). See docs/REGISTRY.md |
+| `kelik add <name> [--registry <url>] [--dir <project>] --json` | Install a component into `components/` and record `{version, component, file, registry}` in kelik.json; result reports `previousVersion`/`changed`. Pages then `USE "<Component>"`. Index + source are validated before install (KL4080–4082); http registries are refused except localhost |
+| `kelik new <template> [dir] [--force] --json` | Scaffold a complete project (business, restaurant, portfolio, landing) that builds + verifies out of the box; `kelik new --list --json` lists templates. Placeholders are honest ("Your price") — fill real facts, never leave invented ones |
 
 A diagnostic in JSON:
 
@@ -258,7 +263,11 @@ Fixes the compiler currently generates:
 | KL3037 invalid FIELD name | Rename to a valid JSON key (`id` → `id_value`, etc.) |
 
 After applying a fix, always recompile: positions in later
-diagnostics refer to the pre-fix source.
+diagnostics refer to the pre-fix source. Human `check`/`compile`
+output and `kelik explain` show a compact "yours → fixed" diff
+for every fixable diagnostic (3.10), so you can see what a fix
+does before applying it; programmatically, `fixDiff()` /
+`renderFixDiff()` from the API render the same snippet.
 
 ## AST manipulation and the printer
 
@@ -411,7 +420,7 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.9 — line-oriented; one command per line; blocks close with
+Kelik 3.10 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
@@ -534,6 +543,19 @@ sources. `#edit=<boxid>` opens a box's editor.
 **Plugins:** `plugin:NAME` commands (inline `plugin:NAME "text"`
 or block form until END), discovered via `grammar.json`.
 
+**Ecosystem (3.10):** `kelik add <name>` installs a registry
+COMPONENT into `components/` (recorded in kelik.json
+`"components"`); pages `USE "<Component>"` it like a local
+component, page declarations win on name clashes. Built-in:
+navbar, hero, pricing, reviews, gallery, faq, contact-form,
+footer. Remote registries are https index URLs
+(`--registry`/kelik.json `"registry"`), validated before install.
+`kelik new <template>` scaffolds business/restaurant/portfolio/
+landing projects that build + verify out of the box. PLAYGROUND
+share links: the Copy share link button encodes the editor
+source into the URL hash (`#k1.…` deflate+base64url); opening
+such a link loads that source. See docs/REGISTRY.md.
+
 **Minimal example:**
 
 ```kelik
@@ -650,7 +672,8 @@ See docs/ENGINE.md.
 
 **Agent commands:** `kelik grammar` (language definition) ·
 `kelik check <file> --json` (diagnostics; budgets measured against
-the resolved target) · `kelik compile <file> --json`
+the resolved target) · `kelik fmt <file>` (canonical formatting;
+`--check` for CI) · `kelik compile <file> --json`
 (build + stats + proof + parts) · `kelik explain <file> --json`
 (measured page review + fix snippets) · `kelik verify <file.html>
 --json` (recompute proof claims) · `kelik ast <file>` ·
