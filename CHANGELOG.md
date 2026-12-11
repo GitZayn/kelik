@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.16.0] — Figma import (2026-12-11)
+
+- `kelik figma <file-url>` imports a Figma design via the REST API
+  and generates a complete Kelik project that builds and verifies:
+  frames → pages, auto-layout → columns/stacks, text → headings,
+  fills → theme tokens, image fills exported at 2x, button frames →
+  pill links. Unsupported effects (vectors, blur, blends) become
+  named TODOs in the import report — never silently dropped.
+- Per-user tokens: each user saves their own Figma token once
+  (`kelik figma --save-token`, stored 0600 in ~/.kelik, never in
+  project files). No shared token ships with Kelik.
+- Includes the 3.15.1 fixes: underscore placeholders (`{date_label}`)
+  substitute everywhere, blog Read more is a pill button, bind rows
+  get a 20px gap, themes remap link colour, new QA check
+  `live-placeholders`.
+
+
 ## [3.15.1] — Placeholder & polish fixes (2026-12-11)
 
 - Fixed: live-binding placeholders with underscores (`{date_label}`,

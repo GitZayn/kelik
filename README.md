@@ -11,7 +11,7 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.15.1 implements spec 3.15. New in 3.14: Studio
+Compiler 3.16.0 implements spec 3.16. New in 3.14: Studio
 Database Choice — the owner picks GitHub, Supabase, MySQL,
 Postgres or Local per site; MySQL/Postgres use Kelik's
 5-minute database setup (Database name, Username, Password,
