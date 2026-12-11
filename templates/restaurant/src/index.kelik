@@ -1,4 +1,4 @@
-// kelik: 3.10
+// kelik: 3.12
 PAGE "Home"
 HEAD
     TITLE "{{project-name}} — Restaurant"
@@ -7,26 +7,42 @@ END HEAD
 LAYOUT "main"
 BODY
     USE "Hero"
+        eyebrow "Now serving"
         heading "{{project-name}}"
         subtext "Replace this with one line about your kitchen — what you cook and what makes it yours."
         ctaText "See the menu"
         ctaUrl "menu.html"
         background "#C2410C"
+        gradientFrom "#C2410C"
+        gradientTo "#571F04"
+        photo "images/photo-1.svg"
+        photoAlt "Replace with a photo of your food and describe it here"
     END USE
     SECTION
+        CLASS "section"
+        EFFECT REVEAL STAGGER "90"
+        P
+            TEXT "Our story"
+            CLASS "eyebrow"
+        END
         H2 "About our kitchen"
         P "Tell your story here: who cooks, where the recipes come from, and what a first visit feels like. Real details make people hungry; slogans do not."
     END
-    USE "Gallery"
-        heading "From our kitchen"
-        img1 "images/photo-1.svg"
-        img1Alt "Replace with a photo of your food and describe it here"
-        img2 "images/photo-2.svg"
-        img2Alt "Replace with a photo of your food and describe it here"
-        img3 "images/photo-3.svg"
-        img3Alt "Replace with a photo of your dining room and describe it here"
-    END USE
     SECTION
+        CLASS "section-alt"
+        USE "Gallery"
+            heading "From our kitchen"
+            img1 "images/photo-1.svg"
+            img1Alt "Replace with a photo of your food and describe it here"
+            img2 "images/photo-2.svg"
+            img2Alt "Replace with a photo of your food and describe it here"
+            img3 "images/photo-3.svg"
+            img3Alt "Replace with a photo of your dining room and describe it here"
+        END USE
+    END
+    SECTION
+        CLASS "section"
+        EFFECT REVEAL STAGGER "90"
         H2 "Opening hours"
         P "Replace this with your real opening hours, day by day."
         LINK
@@ -34,6 +50,8 @@ BODY
             URL "contact.html"
             BACKGROUND "#C2410C"
             COLOR "#FFFFFF"
+            RADIUS "999px"
+            PADDING "14px 28px"
         END
     END
 END BODY

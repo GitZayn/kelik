@@ -1,4 +1,8 @@
 // Shared layout: header, navigation, footer and theme live here.
+// Pages declare LAYOUT "main" and fill the content SLOT.
+// Design (spec 3.11): strong type hierarchy, pill buttons,
+// sticky header, rich footer — edit tokens in kelik.json to
+// rebrand everything at once.
 LAYOUT "main"
 HEAD
     TARGET "html"
@@ -7,10 +11,15 @@ STYLE
     BACKGROUND TOKEN "paper"
     COLOR TOKEN "ink"
     FONT "Arial"
+    SIZE "17px"
+    LINEHEIGHT "1.65"
+    WIDTH "1120px"
+    SPACING "16px"
     BUTTON
         BACKGROUND TOKEN "brand"
         COLOR "#FFFFFF"
-        RADIUS "8px"
+        RADIUS "999px"
+        SHADOW "soft"
     END
     LINK
         COLOR TOKEN "brand"
@@ -18,6 +27,27 @@ STYLE
     HEADER
         BACKGROUND TOKEN "ink"
         COLOR "#FFFFFF"
+        STICKY "true"
+    END
+    H1
+        SIZE "48px"
+        WEIGHT "800"
+        LINEHEIGHT "1.12"
+    END
+    H2
+        SIZE "34px"
+        WEIGHT "800"
+        LINEHEIGHT "1.2"
+    END
+    H3
+        SIZE "20px"
+        WEIGHT "700"
+        LINEHEIGHT "1.3"
+    END
+    FOOTER
+        BACKGROUND TOKEN "ink"
+        COLOR "#FFFFFF"
+        PADDING "48px 0 32px"
     END
 END STYLE
 BODY
@@ -27,6 +57,7 @@ BODY
             URL "index.html"
         END
         NAV
+            ARIA "Primary"
             PAGES
         END
     END
@@ -34,7 +65,23 @@ BODY
         SLOT "content"
     END
     FOOTER
-        P "{{project-name}} — replace this with your email and where you are based."
+        COLUMNS
+            DIV
+                H2 "{{project-name}}"
+                P "Replace this line with one sentence about your business."
+            END
+            DIV
+                H3 "Explore"
+                NAV
+                    ARIA "Footer"
+                    PAGES
+                END
+            END
+            DIV
+                H3 "Contact"
+                P "Replace with your address, phone number and opening hours."
+            END
+        END
         P "© {{project-name}}. All rights reserved."
     END
 END BODY

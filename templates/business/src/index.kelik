@@ -1,4 +1,4 @@
-// kelik: 3.10
+// kelik: 3.12
 PAGE "Home"
 HEAD
     TITLE "{{project-name}} — Home"
@@ -7,36 +7,63 @@ END HEAD
 LAYOUT "main"
 BODY
     USE "Hero"
+        eyebrow "Welcome to {{project-name}}"
         heading "{{project-name}}"
         subtext "Replace this with one clear sentence about what you do and who it is for."
         ctaText "Send an enquiry"
         ctaUrl "contact.html"
     END USE
     SECTION
-        H2 "What we do"
+        CLASS "section"
+        EFFECT REVEAL STAGGER "90"
+        P
+            TEXT "What we do"
+            CLASS "eyebrow"
+        END
+        H2 "Services that solve real problems"
         P "Describe your main services here in plain words a customer would use. Two or three short paragraphs beat one long one."
         COLUMNS
             DIV
+                CLASS "card"
                 H3 "Service one"
                 P "Describe this service: who it helps and what they get."
             END
             DIV
+                CLASS "card"
                 H3 "Service two"
                 P "Describe this service: who it helps and what they get."
             END
             DIV
+                CLASS "card"
                 H3 "Service three"
                 P "Describe this service: who it helps and what they get."
             END
         END
     END
-    USE "Pricing"
-        plan1Name "Service one"
-        plan2Name "Service two"
-        plan3Name "Service three"
-    END USE
+    SECTION
+        CLASS "section-alt"
+        USE "Pricing"
+            plan1Name "Service one"
+            plan2Name "Service two"
+            plan3Name "Service three"
+        END USE
+    END
     USE "Reviews"
         heading "What customers say"
     END USE
+    SECTION
+        CLASS "section-alt"
+        EFFECT REVEAL STAGGER "90"
+        H2 "Ready when you are"
+        P "Tell us what you need and we will reply with honest advice and a clear next step."
+        LINK
+            TEXT "Send an enquiry"
+            URL "contact.html"
+            BACKGROUND TOKEN "brand"
+            COLOR "#FFFFFF"
+            RADIUS "999px"
+            PADDING "14px 28px"
+        END
+    END
 END BODY
 END PAGE

@@ -1,0 +1,33 @@
+// kelik: 3.12
+// Project class library: section rhythm, elevated cards and
+// alternating bands. Edit colours via tokens in kelik.json.
+STYLES
+    CLASS "section"
+        PADDING "56px 0"
+        MOBILE
+            PADDING "36px 0"
+        END
+    END
+    CLASS "section-alt" EXTENDS "section"
+        BACKGROUND TOKEN "mist"
+    END
+    CLASS "card"
+        BACKGROUND "#FFFFFF"
+        BORDER "1px solid #E3EAF2"
+        RADIUS "18px"
+        PADDING "26px"
+        SHADOW "soft"
+        HOVER
+            LIFT "3px"
+        END
+        MOBILE
+            PADDING "18px"
+        END
+    END
+    CLASS "eyebrow"
+        COLOR TOKEN "brand"
+        WEIGHT "700"
+        SIZE "14px"
+        LETTERSPACING "0.14em"
+    END
+END STYLES

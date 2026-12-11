@@ -1,4 +1,4 @@
-// kelik: 3.10
+// kelik: 3.12
 PAGE "Home"
 HEAD
     TITLE "{{project-name}} — Portfolio"
@@ -7,26 +7,42 @@ END HEAD
 LAYOUT "main"
 BODY
     USE "Hero"
+        eyebrow "Portfolio"
         heading "Hi, I am {{project-name}}"
         subtext "Replace this with one line about what you make and who you make it for."
         ctaText "See my work"
         ctaUrl "projects.html"
         background "#1B5FD9"
+        gradientFrom "#1B5FD9"
+        gradientTo "#0A2A66"
+        photo "images/photo-1.svg"
+        photoAlt "Replace with a screenshot of your work and describe it here"
     END USE
     SECTION
+        CLASS "section"
+        EFFECT REVEAL STAGGER "90"
+        P
+            TEXT "About"
+            CLASS "eyebrow"
+        END
         H2 "About me"
         P "A short, honest paragraph about your background, your craft and the kind of work you want more of. Specifics beat adjectives."
     END
-    USE "Gallery"
-        heading "Selected work"
-        img1 "images/photo-1.svg"
-        img1Alt "Replace with a screenshot of your work and describe it here"
-        img2 "images/photo-2.svg"
-        img2Alt "Replace with a screenshot of your work and describe it here"
-        img3 "images/photo-3.svg"
-        img3Alt "Replace with a screenshot of your work and describe it here"
-    END USE
     SECTION
+        CLASS "section-alt"
+        USE "Gallery"
+            heading "Selected work"
+            img1 "images/photo-1.svg"
+            img1Alt "Replace with a screenshot of your work and describe it here"
+            img2 "images/photo-2.svg"
+            img2Alt "Replace with a screenshot of your work and describe it here"
+            img3 "images/photo-3.svg"
+            img3Alt "Replace with a screenshot of your work and describe it here"
+        END USE
+    END
+    SECTION
+        CLASS "section"
+        EFFECT REVEAL STAGGER "90"
         H2 "Have a project in mind?"
         P "Replace this with the kind of project you are looking for and how quickly you usually reply."
         LINK
@@ -34,6 +50,8 @@ BODY
             URL "contact.html"
             BACKGROUND "#1B5FD9"
             COLOR "#FFFFFF"
+            RADIUS "999px"
+            PADDING "14px 28px"
         END
     END
 END BODY

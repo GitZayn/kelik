@@ -1,4 +1,4 @@
-// kelik: 3.10
+// kelik: 3.12
 PAGE "Thanks"
 HEAD
     TITLE "Thanks | {{project-name}}"

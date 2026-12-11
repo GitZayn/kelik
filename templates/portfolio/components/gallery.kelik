@@ -1,7 +1,7 @@
-// Kelik registry component: gallery (spec 3.10).
-// A three-photo gallery: side by side on wide screens, stacked
-// on phones. Point the img props at your own photos and write
-// alt text that describes each one.
+// Kelik registry component: gallery (spec 3.11 design bar).
+// A three-photo gallery with rounded, elevated frames: side by
+// side on wide screens, stacked on phones. Point the img props
+// at your own photos and write alt text that describes each one.
 COMPONENT "Gallery"
     PROP "heading" TEXT "Gallery"
     PROP "img1" TEXT "images/photo-1.jpg"
@@ -11,27 +11,31 @@ COMPONENT "Gallery"
     PROP "img3" TEXT "images/photo-3.jpg"
     PROP "img3Alt" TEXT "Describe this photo"
     SECTION
+        EFFECT REVEAL STAGGER "90"
         H2 "{{heading}}"
         COLUMNS
             DIV
                 IMAGE
                     SOURCE "{{img1}}"
                     ALT "{{img1Alt}}"
-                    RADIUS "12px"
+                    HEIGHT "260px"
+                    RADIUS "16px"
                 END
             END
             DIV
                 IMAGE
                     SOURCE "{{img2}}"
                     ALT "{{img2Alt}}"
-                    RADIUS "12px"
+                    HEIGHT "260px"
+                    RADIUS "16px"
                 END
             END
             DIV
                 IMAGE
                     SOURCE "{{img3}}"
                     ALT "{{img3Alt}}"
-                    RADIUS "12px"
+                    HEIGHT "260px"
+                    RADIUS "16px"
                 END
             END
         END

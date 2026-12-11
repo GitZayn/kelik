@@ -1,28 +1,57 @@
-// Kelik registry component: hero (spec 3.10).
-// A full-bleed opening band: one H1 (use once per page), a
-// supporting line and a call-to-action pill. Extra content can
-// follow the button through the SLOT.
+// Kelik registry component: hero (spec 3.11 design bar).
+// A premium opening band: animated gradient + particles +
+// parallax behind a two-column layout (words left, photo right),
+// word-by-word reveal, and a pill call-to-action. The default
+// image is an honest gradient placeholder — point the image
+// prop at a real photo when you have one. Effects respect
+// prefers-reduced-motion and the particle budget.
 //
 //   USE "Hero"
 //       heading "Plumbing you can rely on"
+//       image "assets/hero.jpg"
 //   END USE
 COMPONENT "Hero"
     PROP "heading" TEXT REQUIRED
+    PROP "eyebrow" TEXT "Welcome"
     PROP "subtext" TEXT "Replace this with one clear sentence about what you do and who it is for."
     PROP "ctaText" TEXT "Get in touch"
     PROP "ctaUrl" TEXT "contact.html"
     PROP "background" TEXT "#0B6E4F"
+    PROP "gradientFrom" TEXT "#0B6E4F"
+    PROP "gradientTo" TEXT "#06281C"
+    PROP "photo" TEXT "images/hero-placeholder.svg"
+    PROP "photoAlt" TEXT "Placeholder image — replace with a real photo of your business"
     SECTION
         BACKGROUND "{{background}}"
         COLOR "#FFFFFF"
-        H1 "{{heading}}"
-        P "{{subtext}}"
-        LINK
-            TEXT "{{ctaText}}"
-            URL "{{ctaUrl}}"
-            BACKGROUND "#FFFFFF"
-            COLOR "#14213D"
+        PADDING "72px 0"
+        EFFECT PARTICLES COUNT "50" COLOR "#FFFFFF" SPEED slow LINKED
+        EFFECT GRADIENT FROM "{{gradientFrom}}" TO "{{gradientTo}}" ANGLE "135"
+        EFFECT PARALLAX DEPTH "0.3"
+        COLUMNS
+            DIV
+                EFFECT REVEAL WORDS STAGGER "70"
+                P "{{eyebrow}}"
+                H1 "{{heading}}"
+                P "{{subtext}}"
+                LINK
+                    TEXT "{{ctaText}}"
+                    URL "{{ctaUrl}}"
+                    BACKGROUND "#FFFFFF"
+                    COLOR "#14213D"
+                    RADIUS "999px"
+                    PADDING "14px 28px"
+                END
+                SLOT "content"
+            END
+            DIV
+                IMAGE
+                    SOURCE "{{photo}}"
+                    ALT "{{photoAlt}}"
+                    HEIGHT "360px"
+                    RADIUS "20px"
+                END
+            END
         END
-        SLOT "content"
     END
 END COMPONENT

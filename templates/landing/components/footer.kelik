@@ -1,14 +1,24 @@
-// Kelik registry component: footer (spec 3.10).
-// A site footer: your name, a line about the business, your
-// footer links (the SLOT) and a copyright line.
+// Kelik registry component: footer (spec 3.11 design bar).
+// A rich site footer: brand column, your footer links (the
+// SLOT) and a copyright line, on a dark band.
 COMPONENT "Footer"
     PROP "brand" TEXT "Your brand"
     PROP "tagline" TEXT "Replace this with one line about your business."
     PROP "copyright" TEXT "© Your business. All rights reserved."
     FOOTER
-        H2 "{{brand}}"
-        P "{{tagline}}"
-        SLOT "links"
+        BACKGROUND "#101828"
+        COLOR "#FFFFFF"
+        PADDING "48px 0 32px"
+        COLUMNS
+            DIV
+                H2 "{{brand}}"
+                P "{{tagline}}"
+            END
+            DIV
+                H3 "Explore"
+                SLOT "links"
+            END
+        END
         P "{{copyright}}"
     END
 END COMPONENT

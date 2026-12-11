@@ -1,7 +1,8 @@
-// Kelik registry component: reviews (spec 3.10).
-// Three customer-review cards. The defaults are honest
-// placeholders — replace them with real words from real
-// customers; never publish a review nobody gave you.
+// Kelik registry component: reviews (spec 3.11 design bar).
+// Three elevated customer-review cards with star rows. The
+// defaults are honest placeholders — replace them with real
+// words from real customers; never publish a review nobody
+// gave you.
 COMPONENT "Reviews"
     PROP "heading" TEXT "What customers say"
     PROP "review1" TEXT "Replace with your first review."
@@ -11,28 +12,59 @@ COMPONENT "Reviews"
     PROP "review3" TEXT "Replace with your third review."
     PROP "review3By" TEXT "Customer name"
     SECTION
+        EFFECT REVEAL STAGGER "90"
         H2 "{{heading}}"
         COLUMNS
             DIV
-                BACKGROUND "#F7FAFC"
-                RADIUS "12px"
-                PADDING "20px"
+                BACKGROUND "#FFFFFF"
+                BORDER "1px solid #E3EAF2"
+                RADIUS "18px"
+                SHADOW "soft"
+                PADDING "26px"
+                P
+                    TEXT "★★★★★"
+                    COLOR "#B45309"
+                    SIZE "18px"
+                END
                 P "{{review1}}"
-                P "{{review1By}}"
+                P
+                    TEXT "{{review1By}}"
+                    WEIGHT "700"
+                END
             END
             DIV
-                BACKGROUND "#F7FAFC"
-                RADIUS "12px"
-                PADDING "20px"
+                BACKGROUND "#FFFFFF"
+                BORDER "1px solid #E3EAF2"
+                RADIUS "18px"
+                SHADOW "soft"
+                PADDING "26px"
+                P
+                    TEXT "★★★★★"
+                    COLOR "#B45309"
+                    SIZE "18px"
+                END
                 P "{{review2}}"
-                P "{{review2By}}"
+                P
+                    TEXT "{{review2By}}"
+                    WEIGHT "700"
+                END
             END
             DIV
-                BACKGROUND "#F7FAFC"
-                RADIUS "12px"
-                PADDING "20px"
+                BACKGROUND "#FFFFFF"
+                BORDER "1px solid #E3EAF2"
+                RADIUS "18px"
+                SHADOW "soft"
+                PADDING "26px"
+                P
+                    TEXT "★★★★★"
+                    COLOR "#B45309"
+                    SIZE "18px"
+                END
                 P "{{review3}}"
-                P "{{review3By}}"
+                P
+                    TEXT "{{review3By}}"
+                    WEIGHT "700"
+                END
             END
         END
     END

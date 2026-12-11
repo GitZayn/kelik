@@ -1,41 +1,71 @@
-// kelik: 3.10
+// kelik: 3.12
 PAGE "{{project-name}}"
 HEAD
     TITLE "{{project-name}} — replace with your headline offer"
     DESCRIPTION "Replace this with one sentence about your offer for search engines."
 END HEAD
 STYLE
-    BACKGROUND "#FFFFFF"
-    COLOR "#14213D"
+    BACKGROUND TOKEN "paper"
+    COLOR TOKEN "ink"
     FONT "Arial"
+    SIZE "17px"
+    LINEHEIGHT "1.65"
+    WIDTH "1120px"
+    SPACING "16px"
     BUTTON
-        BACKGROUND "#0B6E4F"
+        BACKGROUND TOKEN "brand"
         COLOR "#FFFFFF"
-        RADIUS "8px"
+        RADIUS "999px"
+        SHADOW "soft"
     END
     LINK
-        COLOR "#0B6E4F"
+        COLOR TOKEN "brand"
+    END
+    H1
+        SIZE "48px"
+        WEIGHT "800"
+        LINEHEIGHT "1.12"
+    END
+    H2
+        SIZE "34px"
+        WEIGHT "800"
+        LINEHEIGHT "1.2"
+    END
+    H3
+        SIZE "20px"
+        WEIGHT "700"
+        LINEHEIGHT "1.3"
     END
 END STYLE
 BODY
     USE "Hero"
+        eyebrow "Limited places — replace with your hook"
         heading "Replace with your headline offer"
         subtext "One clear sentence: who this is for and what they get. Replace this placeholder with your real offer."
         ctaText "Send an enquiry"
         ctaUrl "#enquiry"
     END USE
     SECTION
+        CLASS "section"
+        EFFECT REVEAL STAGGER "90"
+        P
+            TEXT "Why it works"
+            CLASS "eyebrow"
+        END
         H2 "Why it works"
         COLUMNS
             DIV
+                CLASS "card"
                 H3 "Benefit one"
                 P "Describe the first benefit in the customer's words, not yours."
             END
             DIV
+                CLASS "card"
                 H3 "Benefit two"
                 P "Describe the second benefit: what problem disappears?"
             END
             DIV
+                CLASS "card"
                 H3 "Benefit three"
                 P "Describe the third benefit: what can they do now that they could not before?"
             END
