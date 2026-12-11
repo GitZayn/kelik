@@ -476,3 +476,13 @@ describe("kelik live serve endpoint", () => {
     }
   });
 });
+
+describe("placeholder field names with underscores (3.15.1 regression)", () => {
+  it("substitutes {date_label} and {cover_alt} in snapshot rows", async () => {
+    const { substitutePlaceholders } = await import("../src/live/model.js");
+    const row = { date_label: "11 December 2026", cover_alt: "Clinic photo", title: "Hi" } as never;
+    expect(substitutePlaceholders("{date_label}", row)).toBe("11 December 2026");
+    expect(substitutePlaceholders("{cover_alt}", row)).toBe("Clinic photo");
+    expect(substitutePlaceholders("{title} — {date_label}", row)).toBe("Hi — 11 December 2026");
+  });
+});
