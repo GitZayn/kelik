@@ -1,0 +1,1325 @@
+{
+  "ranAt": "2026-12-10T17:10:39.116Z",
+  "results": [
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "hero heading in mirror DOM",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "nav links present",
+      "status": "PASS",
+      "detail": "10 nav link(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "form present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "form fields present",
+      "status": "PASS",
+      "detail": "7 field(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "submit button present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "form endpoint detected",
+      "status": "PASS",
+      "detail": "https://api.web3forms.com/submit (data-configured=0: no access key yet)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit fires no POST",
+      "status": "PASS",
+      "detail": "0 POST(s) observed"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit shows a 'not sent' message",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "submit attempt produces no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (200 → success message)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0) — activates when an access key is set"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (500 → error, no success)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200 → success)",
+      "status": "PASS",
+      "detail": "successText=true statusState=ok"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500 → error, no success)",
+      "status": "PASS",
+      "detail": "errorText=true successText=false statusState=error"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "1 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "heading present",
+      "status": "PASS",
+      "detail": "KELIK"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "expected text \"Build websites without HTML\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "1 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "heading present",
+      "status": "PASS",
+      "detail": "KELIK"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "expected text \"Kelik Introduction\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "hero heading in mirror DOM",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "nav links present",
+      "status": "PASS",
+      "detail": "10 nav link(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "no horizontal overflow",
+      "status": "PASS",
+      "detail": "scrollWidth-innerWidth=0"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "hamburger tap opens menu (canvas pixels change)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "form present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "form fields present",
+      "status": "PASS",
+      "detail": "7 field(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "submit button present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "form endpoint detected",
+      "status": "PASS",
+      "detail": "https://api.web3forms.com/submit (data-configured=0: no access key yet)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit fires no POST",
+      "status": "PASS",
+      "detail": "0 POST(s) observed"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit shows a 'not sent' message",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "submit attempt produces no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (200 → success message)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0) — activates when an access key is set"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (500 → error, no success)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200 → success)",
+      "status": "PASS",
+      "detail": "successText=true statusState=ok"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500 → error, no success)",
+      "status": "PASS",
+      "detail": "errorText=true successText=false statusState=error"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "1 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "heading present",
+      "status": "PASS",
+      "detail": "KELIK"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "expected text \"Build websites without HTML\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "1 canvas element(s)"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "heading present",
+      "status": "PASS",
+      "detail": "KELIK"
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "expected text \"Kelik Introduction\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "chromium",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "hero heading in mirror DOM",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "nav links present",
+      "status": "PASS",
+      "detail": "10 nav link(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "form present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "form fields present",
+      "status": "PASS",
+      "detail": "7 field(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "submit button present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "form endpoint detected",
+      "status": "PASS",
+      "detail": "https://api.web3forms.com/submit (data-configured=0: no access key yet)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit fires no POST",
+      "status": "PASS",
+      "detail": "0 POST(s) observed"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit shows a 'not sent' message",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "submit attempt produces no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (200 → success message)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0) — activates when an access key is set"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (500 → error, no success)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "wh/contact.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200 → success)",
+      "status": "PASS",
+      "detail": "successText=true statusState=ok"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500 → error, no success)",
+      "status": "PASS",
+      "detail": "errorText=true successText=false statusState=error"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "1 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "heading present",
+      "status": "PASS",
+      "detail": "KELIK"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "expected text \"Build websites without HTML\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "1 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "heading present",
+      "status": "PASS",
+      "detail": "KELIK"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "expected text \"Kelik Introduction\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "desktop",
+      "page": "kelik/intro.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "hero heading in mirror DOM",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "nav links present",
+      "status": "PASS",
+      "detail": "10 nav link(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "no horizontal overflow",
+      "status": "PASS",
+      "detail": "scrollWidth-innerWidth=0"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "hamburger tap opens menu (canvas pixels change)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "canvas element present",
+      "status": "PASS",
+      "detail": "2 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "Reader toggle present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "form present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "form fields present",
+      "status": "PASS",
+      "detail": "7 field(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "submit button present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "form endpoint detected",
+      "status": "PASS",
+      "detail": "https://api.web3forms.com/submit (data-configured=0: no access key yet)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit fires no POST",
+      "status": "PASS",
+      "detail": "0 POST(s) observed"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "unconfigured submit shows a 'not sent' message",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "submit attempt produces no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (200 → success message)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0) — activates when an access key is set"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "mocked-endpoint submit (500 → error, no success)",
+      "status": "SKIP",
+      "detail": "endpoint present but form unconfigured (data-configured=0)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "wh/contact.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (200 → success)",
+      "status": "PASS",
+      "detail": "successText=true statusState=ok"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: POST reaches endpoint)",
+      "status": "PASS",
+      "detail": "1 POST(s) intercepted"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500: payload carries key, honeypot, fields)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "mocked submit (500 → error, no success)",
+      "status": "PASS",
+      "detail": "errorText=true successText=false statusState=error"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "fixture/form.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "canvas element present",
+      "status": "FAIL",
+      "detail": "0 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "Reader toggle present",
+      "status": "FAIL",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "heading present",
+      "status": "FAIL",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "expected text \"Build websites without HTML\"",
+      "status": "FAIL",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/index.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "loads (HTTP 200)",
+      "status": "PASS",
+      "detail": "status 200"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "canvas element present",
+      "status": "FAIL",
+      "detail": "0 canvas element(s)"
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "Reader toggle present",
+      "status": "FAIL",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "heading present",
+      "status": "FAIL",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "expected text \"Kelik Introduction\"",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "firefox",
+      "viewport": "mobile",
+      "page": "kelik/intro.html",
+      "check": "no console errors",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "engine": "webkit",
+      "viewport": "-",
+      "page": "-",
+      "check": "browser launches",
+      "status": "SKIP",
+      "detail": "browserType.launch: Target page, context or browser has been closed"
+    }
+  ]
+}
