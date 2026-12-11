@@ -37,7 +37,7 @@ export interface BriefSectionMeta {
     fields: BriefFieldMeta[];
 }
 export declare const BRIEF_SECTIONS: BriefSectionMeta[];
-export declare const BRIEF_SECTION_IDS: ("business" | "services" | "photos-reviews" | "look-create")[];
+export declare const BRIEF_SECTION_IDS: ("services" | "business" | "photos-reviews" | "look-create")[];
 /** Draft state the progress model reads (a loose view of the form). */
 export interface BriefDraftState {
     name?: string;

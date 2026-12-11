@@ -22,6 +22,8 @@
  * Compilation is deterministic: same input -> byte-identical output.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -49,6 +51,9 @@ import { installComponent, loadInstalledComponents, resolveRegistry, searchRegis
 import { listTemplates, scaffoldTemplate, TemplateError } from "./templates.js";
 import { scaffoldExtension } from "./plugins-sdk/scaffold.js";
 import { loadPackage, writeZip } from "./plugins-sdk/package.js";
+import { FigmaError, figmaTokenFilePath } from "./figma/client.js";
+import { importFigma, writeFigmaProject } from "./figma/import.js";
+import { buildProject } from "./engine/project-io.js";
 import { testExtension } from "./plugins-sdk/gauntlet.js";
 import { permissionLines } from "./plugins-sdk/manifest.js";
 import { checkFormatted, formatSource } from "./fmt.js";
@@ -118,6 +123,9 @@ const USAGE = `Usage:
                                                    Search registry components by name, description or tag
   kelik new <template> [dir] [--force] [--json]    Scaffold a project from a template (business, restaurant, portfolio, landing)
   kelik new --list [--json]                        List the project templates
+  kelik figma <file-url-or-key> [--token <t>] [--out <dir>] [--force] [--json]
+                                                   Import a Figma design as a Kelik project (your own Figma token; spec 3.16, docs/FIGMA.md)
+  kelik figma --save-token                         Save your Figma token to ~/.kelik/figma-token (prompted, mode 0600)
   kelik create-extension <name> [--dir <parent>] [--force] [--json]
                                                    Scaffold a community extension that passes kelik extension test (spec 3.15)
   kelik extension test [dir|zip] [--json]          Run the extension gauntlet: manifest, permission audit, compiled test page, proof, budgets, XSS fuzz (spec 3.15)
@@ -3975,6 +3983,138 @@ async function commandTools(args) {
     return 0;
 }
 /**
+ * `kelik figma` (spec 3.16): import a Figma design as a Kelik
+ * project. Every user uses their OWN Figma token (flag, env,
+ * or ~/.kelik/figma-token saved via --save-token). The token
+ * never enters project files.
+ */
+async function saveFigmaTokenInteractive() {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    const token = await new Promise((resolve) => {
+        rl.question("Paste your Figma personal access token (Figma → Settings → Security → Personal access tokens): ", (answer) => {
+            rl.close();
+            resolve(answer.trim());
+        });
+    });
+    if (token === "") {
+        process.stderr.write("Error: no token entered — nothing saved.\n");
+        return 1;
+    }
+    const file = figmaTokenFilePath();
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${token}\n`, { mode: 0o600 });
+    try {
+        chmodSync(file, 0o600);
+    }
+    catch {
+        // Best effort on filesystems without POSIX modes.
+    }
+    process.stdout.write(`Saved your Figma token to ${file} (readable only by you). Now run: kelik figma <file-url>\n`);
+    return 0;
+}
+async function commandFigma(args) {
+    let input = null;
+    let token;
+    let outDir = null;
+    let force = false;
+    let json = false;
+    let saveToken = false;
+    for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i];
+        if (arg === "--json")
+            json = true;
+        else if (arg === "--force")
+            force = true;
+        else if (arg === "--save-token")
+            saveToken = true;
+        else if (arg === "--token") {
+            token = args[i + 1];
+            if (token === undefined)
+                return usageError("--token needs a value");
+            i += 1;
+        }
+        else if (arg.startsWith("--token="))
+            token = arg.slice("--token=".length);
+        else if (arg === "--out" || arg === "-o") {
+            outDir = args[i + 1] ?? null;
+            if (outDir === null)
+                return usageError("--out needs a directory");
+            i += 1;
+        }
+        else if (arg.startsWith("--out="))
+            outDir = arg.slice("--out=".length);
+        else if (arg.startsWith("-"))
+            return usageError(`unknown flag: ${arg}`);
+        else if (input === null)
+            input = arg;
+        else
+            return usageError(`unexpected argument: ${arg}`);
+    }
+    if (saveToken)
+        return saveFigmaTokenInteractive();
+    if (input === null)
+        return usageError("figma needs a Figma file URL or file key (or --save-token)");
+    try {
+        const result = await importFigma(input, { token });
+        const dir = outDir ?? `${result.map.siteName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "figma"}-site`;
+        const existing = existsSync(dir) ? readdirSync(dir) : [];
+        if (existing.length > 0 && !force) {
+            process.stderr.write(`Error: ${dir} is not empty (${existing.length} entr${existing.length === 1 ? "y" : "ies"}). Pass --force to overwrite imported files.\n`);
+            return 1;
+        }
+        const written = writeFigmaProject(dir, result);
+        const build = buildProject(result.map.files);
+        const errors = build.pages.flatMap((p) => p.result.diagnostics.filter((d) => d.severity === "error"));
+        if (json) {
+            process.stdout.write(`${JSON.stringify({
+                ok: build.ok,
+                outDir: dir,
+                fileKey: result.fileKey,
+                pages: result.map.pages.map((p) => p.path),
+                files: written,
+                images: result.assets.map((a) => a.path),
+                tokens: result.map.tokens,
+                todos: result.map.todos,
+                buildErrors: errors.map((d) => ({ code: d.code, message: d.message })),
+            }, null, 2)}\n`);
+            return build.ok ? 0 : 1;
+        }
+        process.stdout.write(`Imported "${result.map.siteName}" from Figma into ${dir} (${written.length} files, ${result.map.pages.length} page(s)).\n`);
+        for (const page of result.map.pages) {
+            process.stdout.write(`  ${page.path} ← frame "${page.frameName}"\n`);
+        }
+        if (result.assets.length > 0) {
+            process.stdout.write(`  ${result.assets.length} image(s) exported to images/\n`);
+        }
+        if (result.map.todos.length > 0) {
+            process.stdout.write(`  ${result.map.todos.length} approximation(s) to review — see FIGMA-IMPORT.md:\n`);
+            for (const item of result.map.todos.slice(0, 10)) {
+                process.stdout.write(`    TODO (${item.kind}): ${item.message}\n`);
+            }
+            if (result.map.todos.length > 10)
+                process.stdout.write(`    …and ${result.map.todos.length - 10} more in FIGMA-IMPORT.md\n`);
+        }
+        if (build.ok) {
+            process.stdout.write(`Build check: compiles clean. Next: kelik build ${dir} && kelik verify — or polish in kelik editor ${dir}.\n`);
+            return 0;
+        }
+        process.stderr.write(`Build check: ${errors.length} error(s) — the import needs a fix before it builds:\n`);
+        for (const d of errors.slice(0, 10))
+            process.stderr.write(`  ${d.code}: ${d.message}\n`);
+        process.stderr.write(`The files are in ${dir}; run kelik repair ${dir} for machine fixes.\n`);
+        return 1;
+    }
+    catch (err) {
+        if (err instanceof FigmaError) {
+            process.stderr.write(`Error: ${err.message}\n`);
+            return 1;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`Error: ${message}\n`);
+        return 1;
+    }
+}
+/**
  * `kelik mcp` (spec 3.9): serve the Model Context Protocol over
  * stdio so MCP-capable agents can call Kelik as a tool. Stdout
  * carries protocol frames only — usage/errors go to stderr.
@@ -4550,6 +4690,8 @@ export async function main(argv) {
             return commandEditor(args);
         case "live":
             return commandLive(args);
+        case "figma":
+            return commandFigma(args);
         default:
             return usageError(`unknown command: ${command}`);
     }
