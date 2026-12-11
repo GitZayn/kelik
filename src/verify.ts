@@ -558,8 +558,13 @@ export function deriveLive(
           fields: b.fields.map((f) => f.n),
         });
         checkRows(b.id, b.fields, b.snapshot);
-        if (b.live && (b.url === null || !isLiveUrlAllowed(b.url))) {
-          problems.push(`binding "${b.id}" has a disallowed live read URL: ${b.url ?? "(none)"}`);
+        // A live binding with no read route yet (spec 3.14:
+        // Studio-chosen SQL/local backend before its API address
+        // is recorded) is snapshot-only — the runtime skips the
+        // fetch and the snapshot is the content. A recorded URL
+        // must still be allowed.
+        if (b.live && b.url !== null && b.url !== "" && !isLiveUrlAllowed(b.url)) {
+          problems.push(`binding "${b.id}" has a disallowed live read URL: ${b.url}`);
         }
         if (b.live && b.tpl.trim() === "") {
           problems.push(`binding "${b.id}" is live but carries no template HTML`);
@@ -594,8 +599,9 @@ export function deriveLive(
         });
         if (node.lv !== undefined) {
           checkRows(id, fields, rows);
-          if (!isLiveUrlAllowed(node.lv.u ?? "")) {
-            problems.push(`binding "${id}" has a disallowed live read URL: ${node.lv.u ?? "(none)"}`);
+          // Empty URL = snapshot-only live binding (spec 3.14).
+          if (node.lv.u && !isLiveUrlAllowed(node.lv.u)) {
+            problems.push(`binding "${id}" has a disallowed live read URL: ${node.lv.u}`);
           }
         }
       }

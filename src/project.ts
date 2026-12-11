@@ -131,6 +131,38 @@ export interface KelikProject {
    * record adds the extension settings surface.
    */
   extensions: Record<string, ProjectExtension>;
+  /**
+   * Studio Database Choice (spec 3.14): the backend the owner
+   * picked in Studio. Carries NO secrets — host, database name,
+   * username and table prefix are identifiers; the password
+   * lives only in the Studio credential store / API environment
+   * (a "password" key here is KL3140).
+   */
+  database: ProjectDatabase | null;
+}
+
+export interface ProjectDatabase {
+  backend: "github" | "supabase" | "mysql" | "postgres" | "local";
+  /** SQL: database host (default "localhost"). */
+  host?: string;
+  /** SQL: port (3306 / 5432). */
+  port?: number;
+  /** SQL: database name. */
+  database?: string;
+  /** SQL: database username (an identifier, not a secret). */
+  username?: string;
+  /** SQL: table prefix, e.g. "kelik_". */
+  tablePrefix?: string;
+  /** SQL: TLS on the database connection. */
+  ssl?: boolean;
+  /** GitHub: "owner/repo". */
+  repo?: string;
+  /** Supabase project URL (the anon key stays in "supabase"). */
+  url?: string;
+  /** ISO timestamp of the last successful install/switch. */
+  installedAt?: string;
+  /** ISO timestamp of the last publish sync to this backend. */
+  lastSync?: string;
 }
 
 export interface ProjectBlog {
@@ -229,6 +261,7 @@ function defaultProject(dir: string): KelikProject {
     blog: null,
     theme: null,
     extensions: {},
+    database: null,
   };
 }
 
@@ -531,9 +564,15 @@ export function parseProjectJson(raw: string, dir = "."): {
       const backend = lv.backend;
       const str = (key: string): string | undefined =>
         typeof lv[key] === "string" && (lv[key] as string).trim() !== "" ? (lv[key] as string).trim() : undefined;
-      if (backend !== "supabase" && backend !== "github") {
+      if (
+        backend !== "supabase" &&
+        backend !== "github" &&
+        backend !== "mysql" &&
+        backend !== "postgres" &&
+        backend !== "local"
+      ) {
         diagnostics.push(
-          error("KL4002", `"live.backend" in ${PROJECT_FILE} must be "supabase" or "github"`, spanAt(1, 1)),
+          error("KL4002", `"live.backend" in ${PROJECT_FILE} must be "supabase", "github", "mysql", "postgres" or "local"`, spanAt(1, 1)),
         );
       } else {
         const repo = str("repo");
@@ -567,9 +606,15 @@ export function parseProjectJson(raw: string, dir = "."): {
       }
     } else {
       diagnostics.push(
-        error("KL4002", `"live" in ${PROJECT_FILE} must be an object { backend: "supabase" | "github", ... }`, spanAt(1, 1)),
+        error("KL4002", `"live" in ${PROJECT_FILE} must be an object { backend: "supabase" | "github" | "mysql" | "postgres" | "local", ... }`, spanAt(1, 1)),
       );
     }
+  }
+
+  const database = record.database;
+  if (database !== undefined) {
+    const parsedDatabase = parseProjectDatabase(database, diagnostics);
+    if (parsedDatabase !== null) project.database = parsedDatabase;
   }
 
   const components = record.components;
@@ -767,6 +812,85 @@ function parseProjectExtensions(
     }
     out[name] = { version: version.trim(), settings };
   }
+  return out;
+}
+
+function parseProjectDatabase(
+  database: unknown,
+  diagnostics: Diagnostic[],
+): ProjectDatabase | null {
+  const fail = (code: string, message: string): null => {
+    diagnostics.push(error(code, message, spanAt(1, 1)));
+    return null;
+  };
+  if (database === null || typeof database !== "object" || Array.isArray(database)) {
+    return fail("KL4002", `"database" in ${PROJECT_FILE} must be an object { backend, ... } (spec 3.14)`);
+  }
+  const entry = database as Record<string, unknown>;
+  // A secret in kelik.json is a hard error (KL3140): the file is
+  // committed and published-adjacent; passwords live server-side.
+  for (const key of ["password", "serviceKey", "service_role", "token", "secret"]) {
+    if (key in entry) {
+      return fail(
+        "KL3140",
+        `"database.${key}" in ${PROJECT_FILE} is a secret — remove it. Database passwords live only in the Studio credential store or the API environment, never in kelik.json.`,
+      );
+    }
+  }
+  const backend = entry.backend;
+  if (
+    backend !== "github" &&
+    backend !== "supabase" &&
+    backend !== "mysql" &&
+    backend !== "postgres" &&
+    backend !== "local"
+  ) {
+    return fail("KL4002", `"database.backend" in ${PROJECT_FILE} must be "github", "supabase", "mysql", "postgres" or "local"`);
+  }
+  const str = (key: string): string | undefined =>
+    typeof entry[key] === "string" && (entry[key] as string).trim() !== ""
+      ? (entry[key] as string).trim()
+      : undefined;
+  const out: ProjectDatabase = { backend };
+  if (backend === "mysql" || backend === "postgres") {
+    const prefix = str("tablePrefix") ?? "kelik_";
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(prefix)) {
+      return fail("KL3141", `"database.tablePrefix" in ${PROJECT_FILE} may only contain letters, numbers and underscores (max 32 characters, starting with a letter or underscore)`);
+    }
+    out.tablePrefix = prefix;
+    out.host = str("host") ?? "localhost";
+    out.database = str("database");
+    out.username = str("username");
+    const port = entry.port;
+    if (port !== undefined) {
+      if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535) {
+        return fail("KL4002", `"database.port" in ${PROJECT_FILE} must be a port number between 1 and 65535`);
+      }
+      out.port = port as number;
+    }
+    if (entry.ssl !== undefined) {
+      if (typeof entry.ssl !== "boolean") {
+        return fail("KL4002", `"database.ssl" in ${PROJECT_FILE} must be true or false`);
+      }
+      out.ssl = entry.ssl;
+    }
+  }
+  if (backend === "github") {
+    const repo = str("repo");
+    if (repo !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+      return fail("KL4002", `"database.repo" in ${PROJECT_FILE} must be "owner/repo"`);
+    }
+    out.repo = repo;
+  }
+  if (backend === "supabase") {
+    const url = str("url");
+    if (url !== undefined && !isLiveUrlAllowed(url)) {
+      return fail("KL4002", `"database.url" in ${PROJECT_FILE} must be an https URL`);
+    }
+    out.url = url?.replace(/\/+$/, "");
+  }
+  out.installedAt = str("installedAt");
+  out.lastSync = str("lastSync");
   return out;
 }
 

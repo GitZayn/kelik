@@ -4967,7 +4967,13 @@ class Analyzer {
             table.span,
           );
         }
-        if ((schema.backend ?? "github") === "github" && this.liveConfig?.readUrl === undefined) {
+        if (
+          (schema.backend ?? "github") === "github" &&
+          this.liveConfig?.readUrl === undefined &&
+          this.liveConfig?.backend !== "mysql" &&
+          this.liveConfig?.backend !== "postgres" &&
+          this.liveConfig?.backend !== "local"
+        ) {
           const recorded = schema.repo !== "" ? this.dataRepos?.[schema.repo] : undefined;
           const visibility = recorded ?? schema.visibility;
           if (visibility !== "public") {
@@ -4979,11 +4985,26 @@ class Analyzer {
           }
         }
         if (resolveLiveReadUrl(schema, this.liveConfig) === null) {
-          this.reportError(
-            "KL3123",
-            `Live BIND "${node.table}" has no resolvable read URL: connect the backend (DATA … SUPABASE "https://…" with kelik.json "supabase", a GITHUB "owner/repo", or kelik.json "live": { "backend": "supabase"|"github", … }) so the runtime knows where to fetch rows`,
-            node.span,
-          );
+          if (
+            this.liveConfig?.backend === "mysql" ||
+            this.liveConfig?.backend === "postgres" ||
+            this.liveConfig?.backend === "local"
+          ) {
+            // Studio-chosen backend without a recorded read route
+            // yet (spec 3.14): the snapshot is authoritative until
+            // the API address is added — warn, never block publish.
+            this.reportWarning(
+              "KL3145",
+              `Live BIND "${node.table}" uses the ${this.liveConfig.backend} database chosen in Studio, but no read route is recorded yet: pages show the publish-time snapshot. Deploy the Kelik API and add its address in Studio → Database so browsers can refresh live.`,
+              node.span,
+            );
+          } else {
+            this.reportError(
+              "KL3123",
+              `Live BIND "${node.table}" has no resolvable read URL: connect the backend (DATA … SUPABASE "https://…" with kelik.json "supabase", a GITHUB "owner/repo", or kelik.json "live": { "backend": "supabase"|"github", … }) so the runtime knows where to fetch rows`,
+              node.span,
+            );
+          }
         }
       }
     }
