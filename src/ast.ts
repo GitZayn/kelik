@@ -273,7 +273,7 @@ export interface DataNode {
    * browsers never speak wire protocols and DB credentials live
    * only in the API's environment.
    */
-  backend: "github" | "supabase" | "mysql" | "postgres";
+  backend: "github" | "supabase" | "mysql" | "postgres" | "local";
   /** Generated-API base URL for mysql/postgres backends (spec 3.8), null when absent. */
   apiUrl: string | null;
   /** Span of the API URL string literal, when present. */

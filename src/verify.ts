@@ -1359,7 +1359,11 @@ export function verifyDocument(doc: string): VerifyReport {
     );
     const secretFound = /\bsb_secret_[A-Za-z0-9_-]{10,}\b/.test(doc) || hasServiceRoleJwt(doc);
     const encryptionProblems: string[] = [];
-    if (missingMarkers.length > 0) encryptionProblems.push(`runtime encryption markers missing: ${missingMarkers.join(", ")}`);
+    // LOCAL tables (spec 3.13) are compile-time content: no data
+    // runtime ships for them, so encryption markers are required
+    // only when a runtime-backed table is claimed.
+    const needsDataRuntime = claimed.some((t) => t.backend !== "local");
+    if (needsDataRuntime && missingMarkers.length > 0) encryptionProblems.push(`runtime encryption markers missing: ${missingMarkers.join(", ")}`);
     if (tokenFound) encryptionProblems.push("a token-like secret is embedded in the document");
     if (secretFound) encryptionProblems.push("a Supabase service-role secret is embedded in the document");
     if (innerHtmlSink) encryptionProblems.push("the data runtime assigns innerHTML (record text must render via textContent)");
@@ -1372,7 +1376,9 @@ export function verifyDocument(doc: string): VerifyReport {
       ok: encryptionProblems.length === 0,
       detail:
         encryptionProblems.length === 0
-          ? "AES-GCM + PBKDF2 (600000 iterations, format v2 with AAD) runtime present; no embedded token or service-role secret; no innerHTML record rendering; no PRIVATE fields target a public repository or PUBLIC table"
+          ? needsDataRuntime
+            ? "AES-GCM + PBKDF2 (600000 iterations, format v2 with AAD) runtime present; no embedded token or service-role secret; no innerHTML record rendering; no PRIVATE fields target a public repository or PUBLIC table"
+            : "LOCAL tables only (compile-time content, no data runtime); no embedded token or service-role secret; no PRIVATE fields"
           : encryptionProblems.join("; "),
     });
 
@@ -1495,12 +1501,42 @@ export function verifyDocument(doc: string): VerifyReport {
         problems.push(`LocalBusiness JSON-LD (${claimed.type} "${claimed.name}") is missing or altered`);
       }
     }
+    if (proof.integrations.article !== undefined) {
+      const claimed = proof.integrations.article;
+      const ldBlocks = [...doc.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(
+        (m) => m[1] as string,
+      );
+      let found = false;
+      for (const block of ldBlocks) {
+        try {
+          const parsed = JSON.parse(block.replace(/\\u003c/g, "<")) as Record<string, unknown>;
+          if (
+            parsed["@type"] === "BlogPosting" &&
+            parsed["headline"] === claimed.headline &&
+            parsed["datePublished"] === claimed.datePublished
+          ) {
+            found = true;
+          }
+        } catch {
+          problems.push("a JSON-LD block is not valid JSON");
+        }
+      }
+      if (!found) {
+        problems.push(`BlogPosting JSON-LD ("${claimed.headline}", ${claimed.datePublished}) is missing or altered`);
+      }
+      // article:published_time is emitted for every PUBLISHED page
+      // (spec 3.13: with CANONICAL it rides the social block,
+      // without it the article tag block carries it) — require it.
+      if (!doc.includes(`article:published_time" content="${claimed.datePublished}"`)) {
+        problems.push("article:published_time meta is missing or altered");
+      }
+    }
     claims.push({
       name: "integrations",
       ok: problems.length === 0,
       detail:
         problems.length === 0
-          ? "GA4 snippet and LocalBusiness JSON-LD match the proof"
+          ? "GA4 snippet and JSON-LD match the proof"
           : problems.join("; "),
     });
   }

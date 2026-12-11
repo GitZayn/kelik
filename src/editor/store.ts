@@ -66,6 +66,26 @@ export interface EditorStore {
   writeSource(relPath: string, content: string): Promise<void>;
   /** Store an uploaded image; returns its project-relative path. */
   writeUpload(filename: string, bytes: Buffer): Promise<string>;
+  /**
+   * Write a binary asset at an exact project-relative path
+   * (spec 3.13 media library: variants, crop replacements).
+   * The path must live under assets/ or images/.
+   */
+  writeAsset(relPath: string, bytes: Buffer): Promise<void>;
+  /**
+   * Delete a binary asset (spec 3.13). LocalStore moves the file
+   * to .kelik-history/trash (recoverable); GitHub-backed stores
+   * record the deletion for the next publish commit.
+   */
+  deleteAsset(relPath: string): Promise<void>;
+  /**
+   * Delete a text source file (spec 3.13: extension uninstall).
+   * Same recoverability as deleteAsset: LocalStore trashes the
+   * file; GitHub-backed stores record it for the next publish.
+   */
+  deleteSource(relPath: string): Promise<void>;
+  /** Binary asset paths under assets/ and images/ (spec 3.13). */
+  listAssets(): string[];
   /** Read a binary asset for preview serving (project-relative). */
   readAsset(relPath: string): Buffer | null;
   /** True when draft sources differ from the last publish. */
@@ -119,6 +139,11 @@ export function siteSourcePaths(project: KelikProject, list: (prefix: string) =>
   for (const partial of list("src/partials")) paths.add(partial);
   for (const layout of list("layouts")) paths.add(layout);
   if (list("").includes("kelik-assets.json")) paths.add("kelik-assets.json");
+  // Studio Power Pack (spec 3.13): the typed post store and the
+  // media library sidecar are sources — history snapshots them so
+  // rollback restores posts and library metadata with the site.
+  if (list("").includes("blog/posts.json")) paths.add("blog/posts.json");
+  if (list("").includes("assets/media.json")) paths.add("assets/media.json");
   return [...paths].filter((p) => p.endsWith(".kelik") || p.endsWith(".json"));
 }
 
@@ -223,6 +248,53 @@ export class LocalStore implements EditorStore {
     return rel;
   }
 
+  async writeAsset(relPath: string, bytes: Buffer): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
+      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    }
+    const absolute = this.resolve(rel);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, bytes);
+  }
+
+  async deleteAsset(relPath: string): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
+      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    }
+    const absolute = this.resolve(rel);
+    if (!existsSync(absolute)) return;
+    // Recoverable delete: move into .kelik-history/trash.
+    const trashDir = path.join(this.historyDir(), "trash");
+    mkdirSync(trashDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const destination = path.join(trashDir, `${stamp}-${path.basename(rel)}`);
+    copyFileSync(absolute, destination);
+    rmSync(absolute, { force: true });
+  }
+
+  async deleteSource(relPath: string): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (rel.startsWith(".kelik-history/") || rel === "kelik.json") {
+      throw new EditorError("KE-PATH", "That file cannot be deleted.");
+    }
+    const absolute = this.resolve(rel);
+    if (!existsSync(absolute)) return;
+    const trashDir = path.join(this.historyDir(), "trash");
+    mkdirSync(trashDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const destination = path.join(trashDir, `${stamp}-${path.basename(rel)}`);
+    copyFileSync(absolute, destination);
+    rmSync(absolute, { force: true });
+  }
+
+  listAssets(): string[] {
+    return this.listFiles("").filter(
+      (p) => (p.startsWith("assets/") || p.startsWith("images/")) && !p.endsWith(".json"),
+    );
+  }
+
   readAsset(relPath: string): Buffer | null {
     // Preview assets: project assets/ first, then the published
     // dist/assets (where the assets pipeline puts processed files).
@@ -301,14 +373,24 @@ export class LocalStore implements EditorStore {
       mkdirSync(path.dirname(destination), { recursive: true });
       writeFileSync(destination, content, "utf8");
     }
-    // Copy uploaded images into the published site.
-    const uploadsDir = path.join(this.root, "assets", "uploads");
-    if (existsSync(uploadsDir)) {
-      const destDir = path.join(outDir, "assets", "uploads");
-      mkdirSync(destDir, { recursive: true });
-      for (const name of readdirSync(uploadsDir)) {
-        copyFileSync(path.join(uploadsDir, name), path.join(destDir, name));
-      }
+    // Copy the asset trees into the published site (uploads,
+    // library originals and responsive variants — spec 3.13;
+    // mirrors `kelik build`).
+    for (const folder of ["assets", "images"]) {
+      const from = path.join(this.root, folder);
+      if (!existsSync(from)) continue;
+      const copyTree = (srcDir: string, rel: string): void => {
+        for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+          const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) copyTree(path.join(srcDir, entry.name), relPath);
+          else if (entry.isFile()) {
+            const destination = path.join(outDir, folder, relPath);
+            mkdirSync(path.dirname(destination), { recursive: true });
+            copyFileSync(path.join(srcDir, entry.name), destination);
+          }
+        }
+      };
+      copyTree(from, "");
     }
 
     const id = new Date().toISOString().replace(/[:.]/g, "-");

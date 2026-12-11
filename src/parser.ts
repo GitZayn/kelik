@@ -1204,7 +1204,7 @@ class Parser {
     let name = "";
     let repo: string | null = null;
     let repoSpan: SourceSpan | undefined;
-    let backend: "github" | "supabase" | "mysql" | "postgres" = "github";
+    let backend: "github" | "supabase" | "mysql" | "postgres" | "local" = "github";
     let supabaseUrl: string | null = null;
     let supabaseSpan: SourceSpan | undefined;
     let apiUrl: string | null = null;
@@ -1258,6 +1258,13 @@ class Parser {
         apiSpan = urlToken.span;
         last = urlToken;
       }
+    } else if (this.isWord(this.peek(), "LOCAL")) {
+      // Spec 3.13: DATA "posts" LOCAL — a typed collection whose
+      // RECORDs are compile-time content (no runtime backend).
+      // BIND renders the records; data views and LIVE need a
+      // real backend (KL3137).
+      backend = "local";
+      last = this.advance();
     }
     // Spec 3.12: DATA "prices" LIVE — content-live collection.
     // The LIVE keyword rides the header after any backend clause
@@ -1330,6 +1337,15 @@ class Parser {
             apiUrl = prop.value;
             apiSpan = prop.valueSpan;
           }
+          props.push(prop);
+          last = { ...token, span: prop.span };
+        }
+        continue;
+      }
+      if (word === "LOCAL") {
+        const prop = this.parsePropLine();
+        if (prop !== null) {
+          backend = "local";
           props.push(prop);
           last = { ...token, span: prop.span };
         }
@@ -1595,10 +1611,22 @@ class Parser {
     // block form opens only on a prop line (a lowercase identifier,
     // or a keyword that starts no body command, followed by a
     // value). Children therefore require at least one prop line
-    // first, or a prop-less block opened by `USE "Name"` followed
-    // by a prop line; documented in SPEC §13.9.
+    // first; documented in SPEC §13.9. An immediate END USE is
+    // unambiguous (spec 3.13), so an empty block also opens.
     const isPropLine = this.isUsePropStart(this.peekAfterNewlines());
-    if (isPropLine) {
+    const emptyBlock = ((): boolean => {
+      let i = this.pos;
+      while (i < this.tokens.length && this.tokens[i]?.kind === "Newline") i++;
+      const first = this.tokens[i];
+      const second = this.tokens[i + 1];
+      return (
+        first !== undefined &&
+        this.wordOf(first) === "END" &&
+        second !== undefined &&
+        this.wordOf(second) === "USE"
+      );
+    })();
+    if (isPropLine || emptyBlock) {
       this.blockStack.push("END USE");
       for (;;) {
         this.skipNewlines();

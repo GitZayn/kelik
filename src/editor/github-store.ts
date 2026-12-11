@@ -61,6 +61,8 @@ export class GitHubStore implements EditorStore {
   private fileCache = new Map<string, string>();
   private overlay = new Map<string, string>();
   private uploads = new Map<string, Buffer>();
+  /** Asset deletions to apply in the next publish commit (spec 3.13). */
+  private pendingDeletes = new Set<string>();
   private auditBuffer: AuditEvent[] = [];
   private projectCache: KelikProject | null = null;
   private lastTotpStep = -1;
@@ -151,17 +153,19 @@ export class GitHubStore implements EditorStore {
     return {
       read: (relPath) => {
         const rel = relPath.replace(/\\/g, "/");
+        if (this.pendingDeletes.has(rel) && !this.overlay.has(rel)) return null;
         return this.overlay.get(rel) ?? this.fileCache.get(rel) ?? null;
       },
       list: (prefix) => {
         const all = new Set<string>([...this.fileCache.keys(), ...this.overlay.keys()]);
-        const list = [...all];
+        const list = [...all].filter((p) => !this.pendingDeletes.has(p) || this.overlay.has(p));
         return prefix === "" ? list : list.filter((p) => p.startsWith(`${prefix}/`));
       },
     };
   }
 
   async writeSource(relPath: string, content: string): Promise<void> {
+    this.pendingDeletes.delete(safeRelPath(relPath));
     this.overlay.set(safeRelPath(relPath), content);
     if (relPath === "kelik.json") {
       this.projectCache = null;
@@ -173,6 +177,44 @@ export class GitHubStore implements EditorStore {
     const rel = `assets/uploads/${filename}`;
     this.uploads.set(rel, bytes);
     return rel;
+  }
+
+  async writeAsset(relPath: string, bytes: Buffer): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
+      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    }
+    this.uploads.set(rel, bytes);
+    this.pendingDeletes.delete(rel);
+  }
+
+  async deleteAsset(relPath: string): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
+      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    }
+    this.uploads.delete(rel);
+    this.pendingDeletes.add(rel);
+  }
+
+  async deleteSource(relPath: string): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (rel.startsWith(".kelik-history/") || rel === "kelik.json") {
+      throw new EditorError("KE-PATH", "That file cannot be deleted.");
+    }
+    this.overlay.delete(rel);
+    this.pendingDeletes.add(rel);
+  }
+
+  listAssets(): string[] {
+    const fromTree = (this.treeCache ?? []).map((e) => e.path);
+    const all = new Set<string>([...fromTree, ...this.uploads.keys()]);
+    return [...all].filter(
+      (p) =>
+        (p.startsWith("assets/") || p.startsWith("images/")) &&
+        !p.endsWith(".json") &&
+        !this.pendingDeletes.has(p),
+    );
   }
 
   readAsset(relPath: string): Buffer | null {
@@ -192,7 +234,7 @@ export class GitHubStore implements EditorStore {
   }
 
   async hasDraftChanges(): Promise<boolean> {
-    if (this.overlay.size > 0 || this.uploads.size > 0) return true;
+    if (this.overlay.size > 0 || this.uploads.size > 0 || this.pendingDeletes.size > 0) return true;
     return false;
   }
 
@@ -218,7 +260,11 @@ export class GitHubStore implements EditorStore {
 
     const filesToCommit = new Map<string, Buffer>();
     for (const [rel, content] of this.overlay) filesToCommit.set(rel, Buffer.from(content, "utf8"));
-    for (const [rel, bytes] of this.uploads) filesToCommit.set(rel, bytes);
+    for (const [rel, bytes] of this.uploads) {
+      filesToCommit.set(rel, bytes);
+      // The host serves dist/ — media must exist there too (spec 3.13).
+      filesToCommit.set(`${project.outDir}/${rel}`, bytes);
+    }
     const allFiles: Record<string, string> = {
       ...result.files,
       ...adminFiles(project),
@@ -243,13 +289,19 @@ export class GitHubStore implements EditorStore {
     );
 
     // Blobs → tree → commit → ref update.
-    const treeEntries: { path: string; mode: string; type: string; sha: string }[] = [];
+    const treeEntries: { path: string; mode: string; type: string; sha: string | null }[] = [];
     for (const [rel, bytes] of filesToCommit) {
       const blob = await this.api<{ sha: string }>("POST", "/git/blobs", {
         content: bytes.toString("base64"),
         encoding: "base64",
       });
       treeEntries.push({ path: rel, mode: "100644", type: "blob", sha: blob.sha });
+    }
+    // Media deletions (spec 3.13): a null sha removes the path
+    // from the tree (and its dist copy) in the same commit.
+    for (const rel of this.pendingDeletes) {
+      treeEntries.push({ path: rel, mode: "100644", type: "blob", sha: null });
+      treeEntries.push({ path: `${project.outDir}/${rel}`, mode: "100644", type: "blob", sha: null });
     }
     const ref = await this.api<{ object: { sha: string } }>(
       "GET",
@@ -271,8 +323,10 @@ export class GitHubStore implements EditorStore {
 
     // Refresh caches: overlay is now the committed state.
     for (const [rel, content] of this.overlay) this.fileCache.set(rel, content);
+    for (const rel of this.pendingDeletes) this.fileCache.delete(rel);
     this.overlay.clear();
     this.uploads.clear();
+    this.pendingDeletes.clear();
     this.auditBuffer = [];
     this.treeCache = null;
     return entry;

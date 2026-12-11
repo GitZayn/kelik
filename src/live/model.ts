@@ -78,7 +78,7 @@ export interface LiveBinding {
   table: string;
   /** True when this binding refreshes at runtime. */
   live: boolean;
-  backend: "github" | "supabase" | "mysql" | "postgres";
+  backend: "github" | "supabase" | "mysql" | "postgres" | "local";
   /** Resolved read URL for live bindings; null when unresolvable. */
   readUrl: string | null;
   /** Supabase anon key for the read headers ("" otherwise). */

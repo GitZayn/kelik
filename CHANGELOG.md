@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.13.0] - 2026-12-11
+
+### Added
+
+- **Studio Power Pack (spec 3.13, §13.17).** Kelik Studio gains
+  the four WordPress powers, rebuilt on Kelik guarantees —
+  every mutation is snapshot → apply → full build →
+  restore-on-failure, so none of them can break a site or
+  bypass proof/verify. Full guide: docs/STUDIO-POWER.md.
+  - **Themes.** Eight presets (Studio Ink, Terracotta Warm,
+    Forest Craft, Mono Minimal, Sunset Bold, Slate
+    Professional, Blush Editorial, Midnight Neon dark) with
+    live previews compiled from the actual site, plus a
+    customise panel with a live contrast readout. Applying
+    rewrites tokens, remaps layout colour roles, merges
+    themed classes and span-edits layout fonts. Six
+    foreground/background pairs must reach WCAG AA 4.5:1;
+    failing colours are auto-adjusted with a plain-language
+    note, and an unsatisfiable palette is refused (KL3135).
+    Apply is a draft, reversible via Publish → History.
+  - **Blog CMS.** Posts in Studio (title, body with safe
+    formatting, cover from the Media Library, categories,
+    tags, excerpt, per-post SEO fields), stored as typed
+    records in `blog/posts.json` (KL3132). The compiler
+    generates the index, post pages, an RSS 2.0 feed
+    (`blog.xml`) and a refreshed sitemap. Scheduled posts
+    are structurally absent from every output until their
+    date — the generated index mirrors only visible posts,
+    and a KL3136 guard fails the build on any leak. Visible
+    rows sync through `liveWrite` at publish when a live
+    backend is configured.
+  - **Media Library.** Hardened uploads (magic-byte
+    sniffing, SVG/polyglot rejection, sharp re-encode,
+    KL3133) with responsive variants (480/960/1440
+    webp+jpg) merged into `kelik-assets.json` at upload —
+    compiled pages carry srcset automatically. In-browser
+    crop/resize, alt-text editing (`assets/media.json`),
+    replace-in-place, usage-guarded delete, and
+    pick-from-library in Edit, the brief wizard and blog
+    covers. Create-site staged photos are registered with
+    variants and alt text.
+  - **Extensions.** The component registry gains an
+    extension manifest (category, minKelik, declared
+    settings naming real props). Studio installs,
+    uninstalls, settings changes and page inserts all run
+    the build gate and roll back with a plain reason on
+    failure (KL3134). The manifest format is the contract
+    for future third-party extensions; 3.13 ships
+    first-party installs only.
+  - **Menus.** Reorder, rename and show/hide `kelik.json`
+    pages, build-gated.
+- **Article SEO (spec 3.13).** `HEAD PUBLISHED "2026-12-11"`
+  (ISO date; malformed is KL3131) emits `og:type article`,
+  `article:published_time` and schema.org BlogPosting
+  JSON-LD in both targets; `kelik verify` requires all
+  three.
+- **`DATA … LOCAL` (spec 3.13).** Build-time-only tables:
+  FIELDs and RECORDs compile into the page with no backend
+  or runtime. LIVE, PRIVATE/ENCRYPTED fields and data views
+  over a LOCAL table are KL3137; BIND is its view.
+
+### Fixed
+
+- Layout-origin links, buttons and images are relativized on
+  nested pages, and `PAGES` navigation hrefs resolve
+  relative to the current page (blog post pages previously
+  linked to `blog/index.html`).
+- An empty `USE "X"` block (`USE` immediately followed by
+  `END USE`) now parses instead of failing with KL2005.
+- BIND template placeholders in URL props (`{url}`) no longer
+  trip the local-link check (KL3094).
+- `scripts/build-studio.mjs` builds the browser Studio again:
+  the MCP/LSP stdio subtrees are pruned from the browser graph
+  and `project.js` gets the fs/path shims (the browser lib had
+  not rebuilt since the MCP/LSP exports landed).
+
 ## [3.12.0] - 2026-12-11
 
 ### Added

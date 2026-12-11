@@ -625,6 +625,9 @@ export function normalizePagePath(path: string): string {
 export function localPageTarget(rawUrl: string, currentPage: string | undefined, authoritative: boolean): string | null {
   const raw = rawUrl.trim();
   if (raw === "" || raw.startsWith("#")) return null;
+  // BIND template placeholders ({url}, blog/{slug}.html) resolve
+  // per row at render time; they are not static page targets.
+  if (/\{[a-zA-Z_][a-zA-Z0-9_]*\}/.test(raw)) return null;
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return null; // http:, mailto:, tel:, …
   if (raw.startsWith("//")) return null;
   const pathOnly = raw.split(/[?#]/)[0] as string;
@@ -2632,6 +2635,21 @@ class Analyzer {
         );
       }
     }
+    // Spec 3.13: PUBLISHED must be an ISO date or datetime.
+    const published = getProp(head.props, "PUBLISHED");
+    if (published !== undefined) {
+      const value = typeof published.value === "string" ? published.value.trim() : "";
+      const isoDate = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/.test(value);
+      const parsed = isoDate || isoDateTime ? Date.parse(value) : Number.NaN;
+      if (Number.isNaN(parsed)) {
+        this.reportError(
+          "KL3131",
+          `Invalid PUBLISHED "${String(published.value)}": expected an ISO date such as "2026-12-11" or a datetime such as "2026-12-11T09:00:00Z"`,
+          published.span,
+        );
+      }
+    }
   }
 
   // ------------------------------------------------------------------
@@ -3574,7 +3592,35 @@ class Analyzer {
       }
       const isSupabase = table.backend === "supabase";
       const isSql = table.backend === "mysql" || table.backend === "postgres";
-      if (isSupabase) {
+      const isLocal = table.backend === "local";
+      if (isLocal) {
+        // Spec 3.13: LOCAL tables are compile-time content. They
+        // need no repository, but anything that needs a runtime
+        // backend (LIVE refresh, PRIVATE encryption, data views)
+        // is KL3137 — checked here and in checkDataView.
+        const liveProp = getProp(table.props, "LIVE");
+        const isLive =
+          table.live === true ||
+          (liveProp !== undefined &&
+            (liveProp.value === true ||
+              (typeof liveProp.value === "string" && liveProp.value.trim().toUpperCase() === "TRUE")));
+        if (isLive) {
+          this.reportError(
+            "KL3137",
+            `DATA "${table.name}" is LOCAL but marked LIVE: live refresh needs a public backend (GITHUB or SUPABASE). Remove LIVE, or give the table a backend`,
+            table.span,
+          );
+        }
+        for (const field of table.fields) {
+          if (field.private || field.encrypted) {
+            this.reportError(
+              "KL3137",
+              `FIELD "${field.name}" in LOCAL table "${table.name}" is ${field.private ? "PRIVATE" : "ENCRYPTED"}: encryption needs a backend to protect records at rest. LOCAL records are public compile-time content — remove the flag, or give the table a backend`,
+              field.span,
+            );
+          }
+        }
+      } else if (isSupabase) {
         this.checkSupabaseTable(table);
       } else if (isSql) {
         this.checkSqlTable(table);
@@ -3619,7 +3665,7 @@ class Analyzer {
       }
       this.checkUnknownProps(
         table.props,
-        new Set(["GITHUB", "REPO", "SUBMIT", "SEALKEY", "SUPABASE", "ANONKEY", "PUBLIC", "ROLES", "PERMIT", "MYSQL", "POSTGRES", "LIVE"]),
+        new Set(["GITHUB", "REPO", "SUBMIT", "SEALKEY", "SUPABASE", "ANONKEY", "PUBLIC", "ROLES", "PERMIT", "MYSQL", "POSTGRES", "LOCAL", "LIVE"]),
         `DATA "${table.name}"`,
       );
       // PERMIT repeats by design (one line per operation).
@@ -4055,6 +4101,15 @@ class Analyzer {
         }
       }
       const table = byName.get(view.table);
+      if (table !== undefined && table.backend === "local") {
+        // Spec 3.13: data views talk to a runtime backend; LOCAL
+        // tables are compile-time content rendered with BIND.
+        this.reportError(
+          "KL3137",
+          `${label} "${view.table}" needs a runtime backend, but DATA "${view.table}" is LOCAL (compile-time content). Render it with BIND "${view.table}", or give the table a GITHUB/SUPABASE backend`,
+          view.span,
+        );
+      }
       if (table === undefined) {
         const closest = closestMatch(view.table, [...byName.keys()]);
         this.reportError(
@@ -4885,6 +4940,9 @@ class Analyzer {
       };
       scanProps(node.template);
       if (!live) continue;
+      // LOCAL tables report KL3137 in checkData; live read checks
+      // would only duplicate it.
+      if (table.backend === "local") continue;
       // Live requirements: typed schema, public read, resolvable URL.
       if (table.fields.length === 0) {
         this.reportError(

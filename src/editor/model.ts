@@ -35,6 +35,27 @@ export interface FileProvider {
   list?(prefix: string): string[];
 }
 
+/**
+ * A provider that serves `overlay` contents first, then falls
+ * back to `base` (spec 3.13: generated blog sources, theme
+ * previews). Paths are normalised the same way stores do.
+ */
+export function overlayProvider(base: FileProvider, overlay: Record<string, string>): FileProvider {
+  return {
+    read: (relPath) => {
+      const rel = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+      return overlay[rel] ?? base.read(relPath);
+    },
+    list: (prefix) => {
+      const fromBase = base.list ? base.list(prefix) : [];
+      const fromOverlay = Object.keys(overlay).filter(
+        (p) => prefix === "" || p.startsWith(`${prefix}/`),
+      );
+      return [...new Set([...fromBase, ...fromOverlay])];
+    },
+  };
+}
+
 /** One editable text or prop value inside a page section. */
 export interface Editable {
   /** Section index among the page BODY children. */

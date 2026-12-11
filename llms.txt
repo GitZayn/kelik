@@ -71,7 +71,7 @@ Exit codes: 0 success (warnings allowed), 1 compile/read errors,
 ```ts
 import { compile, parse, print, buildGrammarJson, applyFix } from "kelik";
 
-const grammar = buildGrammarJson();        // language definition (specVersion "3.12", defaultTarget "html")
+const grammar = buildGrammarJson();        // language definition (specVersion "3.13", defaultTarget "html")
 const result = compile(source);            // target: option > HEAD TARGET > "html"
 // result: { output, html, diagnostics, ast, target, stats, bytes, proof, parts, edit, editNote, editSpans }
 // compile(source, { edit: true }) -> editable canvas page; applySpanEdit() performs the same span edits as its runtime
@@ -103,7 +103,7 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
   prop blocks IMAGE/LINK/BUTTON/INPUT/VIDEO/SLIDE; FORM; plugin
   commands as `plugin:NAME`. Containers accept leading instance
   style props (BACKGROUND/PADDING/RADIUS/…) overriding element rules.
-- Files declare their spec with a `// kelik: 3.12` header comment. 1.x/2.x files still compile under 3.10; 1.x without HEAD TARGET produces html (1.x defaulted to canvas), and 2.x background bands now bleed edge-to-edge with an 860px default column — `kelik migrate` reports the changes and remedies (TARGET "canvas"; nest a band in a DIV; STYLE WIDTH).
+- Files declare their spec with a `// kelik: 3.13` header comment. 1.x/2.x files still compile under 3.10; 1.x without HEAD TARGET produces html (1.x defaulted to canvas), and 2.x background bands now bleed edge-to-edge with an 860px default column — `kelik migrate` reports the changes and remedies (TARGET "canvas"; nest a band in a DIV; STYLE WIDTH).
 - EXPLAIN + i18n (v2.2): `kelik explain` prints a measured plain-English walkthrough (sizes per target, budget status, outline, block summaries, forms/links, contrast ratios, pass/fail checks, ≤5 suggestions with fix snippets; JSON schema in SPEC §13.2) and works best-effort on broken files with per-diagnostic guidance. `--lang en|ur` on check/compile/explain localises diagnostics + explain headings from catalogs keyed by KL code (en complete; ur stub — untranslated messages fall back to English marked `fallback: true` in JSON; unknown lang = usage error). No new commands/props/codes; output unchanged apart from proof version fields.
 - Click-to-Edit (v2.1): `--edit` or `HEAD EDIT TRUE` emits an editable canvas page (`<name>.edit.html`) embedding the source + a span map (box id → string-literal span). Clicking text opens an inline editor; commits replace one literal (escaped) and shift later spans, so Save always downloads valid Kelik. Text-only (no adding/removing blocks); edit mode selects canvas, overriding TARGET "html" with a note; budgets count the `edit-runtime` part; `kelik verify` passes unedited — recompile saved sources. `#edit=<boxid>` opens a box's editor. Non-edit output is unchanged from 2.0 apart from proof version fields.
 - Targets (v2.0): selection is --target flag / kelik.json target, then HEAD TARGET "html"|"canvas", then "html" (invalid TARGET = KL3024). Canvas pages are indexable via a semantic mirror identical to the visible content (machine-verifiable with kelik verify; not a Google ranking guarantee — ranking equivalence is under measurement, see examples/seo-test). HTML target recommended for SEO-critical pages.

@@ -186,6 +186,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "PROP",
   "MYSQL",
   "POSTGRES",
+  // Local typed collections (spec 3.13)
+  "LOCAL",
   // Booleans (lexed as Boolean tokens, listed here as reserved words)
   "TRUE",
   "FALSE",

@@ -123,6 +123,21 @@ browser code (KL3030) and emits RLS policies for DATA tables.
    can't go live, the panel explains why — your site never
    breaks."
 
+## Power Pack sections (3.13)
+
+Studio's left menu gains five sections — **Themes**
+(presets + customise with a contrast guarantee),
+**Posts** (blog CMS with draft/publish/schedule, RSS and
+article SEO), **Media** (hardened uploads, in-browser
+crop, alt text, automatic responsive sizes),
+**Extensions** (one-click registry installs behind the
+build gate) and **Menus** (page order, labels,
+visibility). Every mutation is snapshot → apply → full
+build → restore-on-failure, so none of them can break a
+site or bypass proof/verify. Full guide:
+docs/STUDIO-POWER.md; spec: SPEC §13.17
+(KL3130–KL3137).
+
 ## Limits (honest)
 
 - Header/footer text shared by all pages (the layout) is edited

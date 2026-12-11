@@ -110,6 +110,56 @@ export interface KelikProject {
     /** Base URL of the deployed admin API (e.g. https://site.example/api). */
     apiUrl?: string;
   } | null;
+  /**
+   * Blog (spec 3.13, Studio Power Pack): when enabled, the build
+   * generates a blog index page, one page per visible post and an
+   * RSS feed from the typed post store (blog/posts.json). Draft
+   * and scheduled posts never reach the output.
+   */
+  blog: ProjectBlog | null;
+  /**
+   * Applied Studio theme (spec 3.13): the preset id last applied
+   * in Studio ("custom" for owner-picked colours) plus the
+   * resolved palette, so the Themes gallery can show the current
+   * look. The live colours themselves live in `tokens`.
+   */
+  theme: ProjectTheme | null;
+  /**
+   * Installed Studio extensions (spec 3.13): registry slug →
+   * install record with owner settings. The component source
+   * itself is recorded under `components` (spec 3.10); this
+   * record adds the extension settings surface.
+   */
+  extensions: Record<string, ProjectExtension>;
+}
+
+export interface ProjectBlog {
+  /** Blog index title, e.g. "News & tips". */
+  title: string;
+  /** Blog index description (meta + RSS channel description). */
+  description?: string;
+  /** Public path of the blog index page. Default "blog.html". */
+  path: string;
+  /** Default author name for posts without one. */
+  author?: string;
+  /** Absolute site origin for RSS/canonical links, e.g. "https://example.co.uk". */
+  siteUrl?: string;
+}
+
+export interface ProjectTheme {
+  /** Preset id, or "custom". */
+  id: string;
+  /** Display name at apply time. */
+  name: string;
+  /** ISO timestamp of the apply (recorded by Studio). */
+  appliedAt?: string;
+}
+
+export interface ProjectExtension {
+  /** Installed version, e.g. "1.0.0". */
+  version: string;
+  /** Owner settings: setting name → string value. */
+  settings: Record<string, string>;
 }
 
 export interface ProjectComponent {
@@ -176,6 +226,9 @@ function defaultProject(dir: string): KelikProject {
     registry: null,
     admin: false,
     adminBackend: null,
+    blog: null,
+    theme: null,
+    extensions: {},
   };
 }
 
@@ -592,7 +645,129 @@ export function parseProjectJson(raw: string, dir = "."): {
     }
   }
 
+  const blog = record.blog;
+  if (blog !== undefined) {
+    project.blog = parseProjectBlog(blog, diagnostics);
+  }
+
+  const theme = record.theme;
+  if (theme !== undefined) {
+    project.theme = parseProjectTheme(theme, diagnostics);
+  }
+
+  const extensions = record.extensions;
+  if (extensions !== undefined) {
+    const parsedExtensions = parseProjectExtensions(extensions, diagnostics);
+    if (parsedExtensions !== null) project.extensions = parsedExtensions;
+  }
+
   return { project, diagnostics };
+}
+
+function parseProjectBlog(blog: unknown, diagnostics: Diagnostic[]): ProjectBlog | null {
+  const fail = (message: string): null => {
+    diagnostics.push(error("KL3130", message, spanAt(1, 1)));
+    return null;
+  };
+  if (blog === null || typeof blog !== "object" || Array.isArray(blog)) {
+    return fail(`"blog" in ${PROJECT_FILE} must be an object { title, description?, path?, author?, siteUrl? } (spec 3.13)`);
+  }
+  const record = blog as Record<string, unknown>;
+  const title = record.title;
+  if (typeof title !== "string" || title.trim() === "") {
+    return fail(`"blog.title" in ${PROJECT_FILE} must be a non-empty string such as "News & tips"`);
+  }
+  const str = (key: string): string | undefined | null => {
+    const value = record[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || value.trim() === "") return null;
+    return value.trim();
+  };
+  const description = str("description");
+  const pathValue = str("path");
+  const author = str("author");
+  const siteUrl = str("siteUrl");
+  if (description === null || pathValue === null || author === null || siteUrl === null) {
+    return fail(`"blog" optional fields in ${PROJECT_FILE} (description, path, author, siteUrl) must be non-empty strings when present`);
+  }
+  const blogPath = pathValue ?? "blog.html";
+  if (!/^[a-z0-9][a-z0-9\-/]*\.html$/i.test(blogPath) || blogPath.includes("..")) {
+    return fail(`"blog.path" in ${PROJECT_FILE} must be a relative .html path such as "blog.html"`);
+  }
+  if (siteUrl !== undefined && !/^https:\/\/[^\s"<>]+$/i.test(siteUrl)) {
+    return fail(`"blog.siteUrl" in ${PROJECT_FILE} must be an absolute https URL such as "https://example.co.uk"`);
+  }
+  return {
+    title: title.trim(),
+    ...(description ? { description } : {}),
+    path: blogPath,
+    ...(author ? { author } : {}),
+    ...(siteUrl ? { siteUrl: siteUrl.replace(/\/+$/, "") } : {}),
+  };
+}
+
+function parseProjectTheme(theme: unknown, diagnostics: Diagnostic[]): ProjectTheme | null {
+  const fail = (message: string): null => {
+    diagnostics.push(error("KL4002", message, spanAt(1, 1)));
+    return null;
+  };
+  if (theme === null || typeof theme !== "object" || Array.isArray(theme)) {
+    return fail(`"theme" in ${PROJECT_FILE} must be an object { id, name } written by Kelik Studio (spec 3.13)`);
+  }
+  const record = theme as Record<string, unknown>;
+  const id = record.id;
+  const name = record.name;
+  if (typeof id !== "string" || id.trim() === "" || typeof name !== "string" || name.trim() === "") {
+    return fail(`"theme" in ${PROJECT_FILE} needs non-empty string "id" and "name"`);
+  }
+  const appliedAt = record.appliedAt;
+  if (appliedAt !== undefined && typeof appliedAt !== "string") {
+    return fail(`"theme.appliedAt" in ${PROJECT_FILE} must be an ISO timestamp string when present`);
+  }
+  return {
+    id: id.trim(),
+    name: name.trim(),
+    ...(appliedAt ? { appliedAt } : {}),
+  };
+}
+
+function parseProjectExtensions(
+  extensions: unknown,
+  diagnostics: Diagnostic[],
+): Record<string, ProjectExtension> | null {
+  const fail = (message: string): null => {
+    diagnostics.push(error("KL4002", message, spanAt(1, 1)));
+    return null;
+  };
+  if (extensions === null || typeof extensions !== "object" || Array.isArray(extensions)) {
+    return fail(`"extensions" in ${PROJECT_FILE} must be an object mapping extension names to {version, settings} records (spec 3.13)`);
+  }
+  const out: Record<string, ProjectExtension> = {};
+  for (const [name, value] of Object.entries(extensions as Record<string, unknown>)) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return fail(`"extensions.${name}" in ${PROJECT_FILE} must be an object {version, settings}`);
+    }
+    const entry = value as Record<string, unknown>;
+    const version = entry.version;
+    if (typeof version !== "string" || version.trim() === "") {
+      return fail(`"extensions.${name}" in ${PROJECT_FILE} needs a non-empty string "version"`);
+    }
+    const settings: Record<string, string> = {};
+    const rawSettings = entry.settings;
+    if (rawSettings !== undefined) {
+      if (rawSettings === null || typeof rawSettings !== "object" || Array.isArray(rawSettings)) {
+        return fail(`"extensions.${name}.settings" in ${PROJECT_FILE} must be an object mapping setting names to string values`);
+      }
+      for (const [key, settingValue] of Object.entries(rawSettings as Record<string, unknown>)) {
+        if (typeof settingValue !== "string") {
+          return fail(`"extensions.${name}.settings.${key}" in ${PROJECT_FILE} must be a string`);
+        }
+        settings[key] = settingValue;
+      }
+    }
+    out[name] = { version: version.trim(), settings };
+  }
+  return out;
 }
 
 function parseProjectComponents(

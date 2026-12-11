@@ -45,8 +45,10 @@ export function canonicalTags(ast: ProgramNode, title: string, description?: str
     imageProp && typeof imageProp.value === "string" && /^https:\/\/[^\s"<>]+$/i.test(imageProp.value.trim())
       ? imageProp.value.trim()
       : null;
+  const published = publishedIso(ast);
   let out = `<link rel="canonical" href="${escapeAttr(url)}">`;
-  out += `<meta property="og:type" content="website">`;
+  out += `<meta property="og:type" content="${published ? "article" : "website"}">`;
+  if (published) out += `<meta property="article:published_time" content="${escapeAttr(published)}">`;
   out += `<meta property="og:url" content="${escapeAttr(url)}">`;
   out += `<meta property="og:title" content="${escapeAttr(title)}">`;
   if (description) out += `<meta property="og:description" content="${escapeAttr(description)}">`;
@@ -56,6 +58,21 @@ export function canonicalTags(ast: ProgramNode, title: string, description?: str
   if (description) out += `<meta name="twitter:description" content="${escapeAttr(description)}">`;
   if (image) out += `<meta name="twitter:image" content="${escapeAttr(image)}">`;
   return out;
+}
+
+/**
+ * Article meta for a PUBLISHED page without CANONICAL (spec 3.13):
+ * og:type article + article:published_time. With CANONICAL the
+ * canonical/social block above carries them instead.
+ */
+export function articleTags(ast: ProgramNode): string {
+  const head = ast.page?.head;
+  if (!head) return "";
+  const canonical = getProp(head.props, "CANONICAL");
+  if (canonical && typeof canonical.value === "string" && /^https:\/\/[^\s"<>]+$/i.test(canonical.value.trim())) return "";
+  const published = publishedIso(ast);
+  if (!published) return "";
+  return `<meta property="og:type" content="article"><meta property="article:published_time" content="${escapeAttr(published)}">`;
 }
 
 /**
@@ -131,11 +148,76 @@ export function businessJsonLd(ast: ProgramNode): BusinessLd | null {
   return { json: stableStringify(ld).replace(/</g, "\\u003c"), type, name };
 }
 
+/**
+ * The page's article publication instant (spec 3.13), normalised
+ * to a full ISO datetime, or null when HEAD PUBLISHED is absent
+ * or malformed (semantic analysis reports KL3131 for malformed).
+ */
+export function publishedIso(ast: ProgramNode): string | null {
+  const head = ast.page?.head;
+  if (!head) return null;
+  const prop = getProp(head.props, "PUBLISHED");
+  if (!prop || typeof prop.value !== "string") return null;
+  const value = prop.value.trim();
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+export interface ArticleLd {
+  /** JSON-LD payload (compact, sorted keys, `<` escaped). */
+  json: string;
+  headline: string;
+  datePublished: string;
+}
+
+/**
+ * Build the schema.org BlogPosting JSON-LD (spec 3.13) from HEAD
+ * PUBLISHED + TITLE/DESCRIPTION/AUTHOR/CANONICAL/OGIMAGE. Returns
+ * null when PUBLISHED is absent or invalid — a page only claims
+ * to be an article when it declares a real publication date.
+ */
+export function articleJsonLd(ast: ProgramNode, title: string, description?: string): ArticleLd | null {
+  const published = publishedIso(ast);
+  if (published === null) return null;
+  const head = ast.page?.head;
+  const text = (name: string): string | undefined => {
+    if (!head) return undefined;
+    const prop = getProp(head.props, name);
+    return prop && typeof prop.value === "string" && prop.value.trim() !== ""
+      ? prop.value.trim()
+      : undefined;
+  };
+  const ld: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: title,
+    datePublished: published,
+  };
+  if (description) ld.description = description;
+  const author = text("AUTHOR");
+  if (author) ld.author = { "@type": "Person", name: author };
+  const canonical = text("CANONICAL");
+  if (canonical && /^https:\/\/[^\s"<>]+$/i.test(canonical)) ld.mainEntityOfPage = canonical;
+  const image = text("OGIMAGE");
+  if (image && /^https:\/\/[^\s"<>]+$/i.test(image)) ld.image = image;
+  const business = ast.page?.business;
+  if (business) {
+    const nameProp = getProp(business.props, "NAME");
+    if (nameProp && typeof nameProp.value === "string" && nameProp.value.trim() !== "") {
+      ld.publisher = { "@type": "Organization", name: nameProp.value.trim() };
+    }
+  }
+  return { json: stableStringify(ld).replace(/</g, "\\u003c"), headline: title, datePublished: published };
+}
+
 export interface ProofIntegrationsClaim {
   /** GA4 measurement ID, when declared. */
   analytics?: string;
   /** BUSINESS schema claim, when declared. */
   business?: { type: string; name: string };
+  /** BlogPosting schema claim (spec 3.13), when PUBLISHED is declared. */
+  article?: { headline: string; datePublished: string };
 }
 
 export function proofIntegrationsClaim(ast: ProgramNode): ProofIntegrationsClaim | undefined {
@@ -144,5 +226,12 @@ export function proofIntegrationsClaim(ast: ProgramNode): ProofIntegrationsClaim
   if (id) claim.analytics = id;
   const business = businessJsonLd(ast);
   if (business) claim.business = { type: business.type, name: business.name };
-  return claim.analytics !== undefined || claim.business !== undefined ? claim : undefined;
+  const titleProp = ast.page?.head ? getProp(ast.page.head.props, "TITLE") : undefined;
+  const title = titleProp && typeof titleProp.value === "string" ? titleProp.value : "";
+  const descProp = ast.page?.head ? getProp(ast.page.head.props, "DESCRIPTION") : undefined;
+  const article = articleJsonLd(ast, title, descProp && typeof descProp.value === "string" ? descProp.value : undefined);
+  if (article) claim.article = { headline: article.headline, datePublished: article.datePublished };
+  return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined
+    ? claim
+    : undefined;
 }

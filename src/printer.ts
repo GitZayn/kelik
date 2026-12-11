@@ -447,9 +447,11 @@ function printPage(page: PageNode, out: string[]): void {
         ? ` SUPABASE${table.supabaseUrl ? ` ${quoted(table.supabaseUrl)}` : ""}`
         : table.backend === "mysql" || table.backend === "postgres"
           ? ` ${table.backend.toUpperCase()}${table.apiUrl ? ` ${quoted(table.apiUrl)}` : ""}`
-          : table.repo === null
-            ? ""
-            : ` GITHUB ${quoted(table.repo)}`;
+          : table.backend === "local"
+            ? " LOCAL"
+            : table.repo === null
+              ? ""
+              : ` GITHUB ${quoted(table.repo)}`;
     out.push(`${indent(1)}DATA ${quoted(table.name)}${backendPart}${table.live ? " LIVE" : ""}`);
     for (const field of table.fields) {
       const argPart =
@@ -467,7 +469,7 @@ function printPage(page: PageNode, out: string[]): void {
     // GITHUB/SUPABASE/MYSQL/POSTGRES prop line would only duplicate it.
     // A LIVE TRUE prop line folds into the header LIVE keyword.
     printProps(
-      table.props.filter((p) => !["GITHUB", "SUPABASE", "MYSQL", "POSTGRES", "LIVE"].includes(p.name)),
+      table.props.filter((p) => !["GITHUB", "SUPABASE", "MYSQL", "POSTGRES", "LOCAL", "LIVE"].includes(p.name)),
       2,
       out,
     );
@@ -660,6 +662,9 @@ export function canonicalize(ast: ProgramNode): unknown {
       table.props = table.props.filter((p) => p.name !== backendWord);
     }
     delete table.apiSpan;
+    // DATA (spec 3.13): a LOCAL prop folds into the backend.
+    if (table.props.some((p) => p.name === "LOCAL")) table.backend = "local";
+    table.props = table.props.filter((p) => p.name !== "LOCAL");
     // DATA (spec 3.12): a LIVE TRUE prop folds into the header flag.
     const liveProp = table.props.find((p) => p.name === "LIVE");
     if (liveProp !== undefined && (liveProp.value === true || (typeof liveProp.value === "string" && liveProp.value.trim().toUpperCase() === "TRUE"))) {

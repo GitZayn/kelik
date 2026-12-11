@@ -58,7 +58,7 @@ import {
   type LiveRow,
 } from "../live/model.js";
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
-import { analyticsId, analyticsScript, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
+import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import {
   autoWidgetId,
   clickActionAttr,
@@ -2302,6 +2302,7 @@ export function assembleHtml(
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
   // Canonical + social tags (spec 3.9).
   html += canonicalTags(ast, title, description);
+  html += articleTags(ast);
   // Proof record (spec 1.2): mirrored in a meta tag and a comment.
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
@@ -2312,6 +2313,9 @@ export function assembleHtml(
   if (gaId) html += analyticsScript(gaId, interactionInventory(ast).hasConsent);
   const business = businessJsonLd(ast);
   if (business) html += `<script type="application/ld+json">${business.json}</script>`;
+  // Article JSON-LD (spec 3.13): BlogPosting when PUBLISHED is set.
+  const article = articleJsonLd(ast, title, description);
+  if (article) html += `<script type="application/ld+json">${article.json}</script>`;
   // Fonts (spec 3.6): self-hosted @font-face + preloads, or the
   // opt-in Google Fonts stylesheet (with preconnect).
   const fontDefs = fontDefsFromAst(ast);

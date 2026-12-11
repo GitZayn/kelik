@@ -9,7 +9,7 @@
  * without a real GitHub repo/token. Production uses GitHubStore.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseProjectJson, type KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
@@ -31,6 +31,8 @@ export class MockGitHubStore implements EditorStore {
   private readonly repoDir: string;
   private overlay = new Map<string, string>();
   private uploads = new Map<string, Buffer>();
+  /** Asset deletions to apply at publish (spec 3.13). */
+  private pendingDeletes = new Set<string>();
   private projectCache: KelikProject | null = null;
 
   constructor(repoDir: string) {
@@ -90,12 +92,18 @@ export class MockGitHubStore implements EditorStore {
 
   files(): FileProvider {
     return {
-      read: (rel) => this.overlay.get(rel.replace(/\\/g, "/")) ?? this.readRepo(rel),
-      list: (prefix) => this.listRepo(prefix),
+      read: (rel) => {
+        const clean = rel.replace(/\\/g, "/");
+        if (this.pendingDeletes.has(clean) && !this.overlay.has(clean)) return null;
+        return this.overlay.get(clean) ?? this.readRepo(rel);
+      },
+      list: (prefix) =>
+        this.listRepo(prefix).filter((p) => !this.pendingDeletes.has(p) || this.overlay.has(p)),
     };
   }
 
   async writeSource(relPath: string, content: string): Promise<void> {
+    this.pendingDeletes.delete(safeRelPath(relPath));
     this.overlay.set(safeRelPath(relPath), content);
     if (relPath === "kelik.json") this.projectCache = null;
   }
@@ -104,6 +112,43 @@ export class MockGitHubStore implements EditorStore {
     const rel = `assets/uploads/${filename}`;
     this.uploads.set(rel, bytes);
     return rel;
+  }
+
+  async writeAsset(relPath: string, bytes: Buffer): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
+      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    }
+    this.uploads.set(rel, bytes);
+    this.pendingDeletes.delete(rel);
+  }
+
+  async deleteAsset(relPath: string): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
+      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    }
+    this.uploads.delete(rel);
+    this.pendingDeletes.add(rel);
+  }
+
+  async deleteSource(relPath: string): Promise<void> {
+    const rel = safeRelPath(relPath);
+    if (rel.startsWith(".kelik-history/") || rel === "kelik.json") {
+      throw new EditorError("KE-PATH", "That file cannot be deleted.");
+    }
+    this.overlay.delete(rel);
+    this.pendingDeletes.add(rel);
+  }
+
+  listAssets(): string[] {
+    const all = new Set<string>([...this.listRepo(""), ...this.uploads.keys()]);
+    return [...all].filter(
+      (p) =>
+        (p.startsWith("assets/") || p.startsWith("images/")) &&
+        !p.endsWith(".json") &&
+        !this.pendingDeletes.has(p),
+    );
   }
 
   readAsset(relPath: string): Buffer | null {
@@ -131,7 +176,7 @@ export class MockGitHubStore implements EditorStore {
   }
 
   async hasDraftChanges(): Promise<boolean> {
-    return this.overlay.size > 0 || this.uploads.size > 0;
+    return this.overlay.size > 0 || this.uploads.size > 0 || this.pendingDeletes.size > 0;
   }
 
   private writeRepo(rel: string, content: string | Buffer): void {
@@ -161,7 +206,19 @@ export class MockGitHubStore implements EditorStore {
     };
     // Commit: overlay sources + uploads + dist + meta + audit.
     for (const [rel, content] of this.overlay) this.writeRepo(rel, content);
-    for (const [rel, bytes] of this.uploads) this.writeRepo(rel, bytes);
+    for (const [rel, bytes] of this.uploads) {
+      this.writeRepo(rel, bytes);
+      this.writeRepo(`${project.outDir}/${rel}`, bytes);
+    }
+    for (const rel of this.pendingDeletes) {
+      for (const target of [rel, `${project.outDir}/${rel}`]) {
+        try {
+          rmSync(this.resolve(target), { force: true });
+        } catch {
+          /* already gone */
+        }
+      }
+    }
     const allFiles: Record<string, string> = {
       ...result.files,
       ...adminFiles(project),
@@ -181,6 +238,7 @@ export class MockGitHubStore implements EditorStore {
     }
     this.overlay.clear();
     this.uploads.clear();
+    this.pendingDeletes.clear();
     return entry;
   }
 

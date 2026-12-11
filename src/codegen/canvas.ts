@@ -88,7 +88,7 @@ import {
 import { buildSupabaseRuntime } from "../data/supabase/runtime.js";
 import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
-import { analyticsId, analyticsScript, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
+import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
 import {
@@ -4951,6 +4951,7 @@ export function assembleCanvas(
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
   // Canonical + social tags (spec 3.9).
   html += canonicalTags(ast, title, description);
+  html += articleTags(ast);
   // Proof record: mirrored in a meta tag and a comment.
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
@@ -4960,6 +4961,9 @@ export function assembleCanvas(
   if (gaId) html += analyticsScript(gaId, interactionInventory(ast).hasConsent);
   const business = businessJsonLd(ast);
   if (business) html += `<script type="application/ld+json">${business.json}</script>`;
+  // Article JSON-LD (spec 3.13): BlogPosting when PUBLISHED is set.
+  const article = articleJsonLd(ast, title, description);
+  if (article) html += `<script type="application/ld+json">${article.json}</script>`;
   // Fonts (spec 3.6): @font-face / Google Fonts + preloads in the
   // shell head; the runtime gates first paint on document.fonts.
   const fontDefs = fontDefsFromAst(ast);

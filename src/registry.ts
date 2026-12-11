@@ -45,6 +45,37 @@ export interface RegistryProp {
   default?: string;
 }
 
+/**
+ * One user-facing setting an extension declares (spec 3.13).
+ * Settings map onto the component's props: changing a setting in
+ * Studio rewrites the USE prop values across the site's pages.
+ */
+export interface ExtensionSetting {
+  /** Prop name the setting controls. */
+  name: string;
+  /** Plain-language label shown in Studio. */
+  label: string;
+  type: "TEXT" | "NUMBER" | "BOOL" | "CHOICE";
+  default?: string;
+  /** Allowed values for CHOICE settings. */
+  choices?: string[];
+}
+
+/**
+ * Extension manifest block (spec 3.13): how a registry component
+ * presents itself in Studio's Extensions section. Designed so
+ * third-party registries can ship extensions later; every field
+ * is validated here, and installing still runs the full
+ * proof/verify gate regardless of origin.
+ */
+export interface ExtensionManifest {
+  /** Gallery grouping, e.g. "Header & footer". */
+  category?: string;
+  /** Minimum Kelik version the extension needs, e.g. "3.13". */
+  minKelik?: string;
+  settings?: ExtensionSetting[];
+}
+
 export interface RegistryComponent {
   /** Registry slug used by `kelik add <name>`, e.g. "contact-form". */
   name: string;
@@ -57,6 +88,8 @@ export interface RegistryComponent {
   file: string;
   tags?: string[];
   props: RegistryProp[];
+  /** Studio Extensions manifest (spec 3.13); absent = derive from props. */
+  extension?: ExtensionManifest;
 }
 
 export interface RegistryIndex {
@@ -184,6 +217,64 @@ export function validateRegistryIndex(raw: unknown): RegistryIndex {
       }
       tags = e.tags as string[];
     }
+    let extension: ExtensionManifest | undefined;
+    if (e.extension !== undefined) {
+      if (!isRecord(e.extension)) fail(`${at}.extension must be an object`);
+      const ext = e.extension as Record<string, unknown>;
+      extension = {};
+      if (ext.category !== undefined) {
+        if (typeof ext.category !== "string" || ext.category.trim() === "") {
+          fail(`${at}.extension.category must be a non-empty string`);
+        }
+        extension.category = (ext.category as string).trim();
+      }
+      if (ext.minKelik !== undefined) {
+        if (typeof ext.minKelik !== "string" || !/^\d+\.\d+(?:\.\d+)?$/.test(ext.minKelik)) {
+          fail(`${at}.extension.minKelik must be a version like "3.13"`);
+        }
+        extension.minKelik = ext.minKelik as string;
+      }
+      if (ext.settings !== undefined) {
+        if (!Array.isArray(ext.settings)) fail(`${at}.extension.settings must be an array`);
+        const settings: ExtensionSetting[] = [];
+        const propNames = new Set(props.map((p) => p.name));
+        for (const [j, setting] of (ext.settings as unknown[]).entries()) {
+          if (!isRecord(setting)) fail(`${at}.extension.settings[${j}] must be an object`);
+          const s = setting as Record<string, unknown>;
+          if (typeof s.name !== "string" || s.name.trim() === "") {
+            fail(`${at}.extension.settings[${j}].name must be a non-empty string`);
+          }
+          if (!propNames.has(s.name as string)) {
+            fail(`${at}.extension.settings[${j}].name "${s.name}" is not one of the component's props`);
+          }
+          if (typeof s.label !== "string" || s.label.trim() === "") {
+            fail(`${at}.extension.settings[${j}].label must be a non-empty string`);
+          }
+          const type = s.type ?? "TEXT";
+          if (type !== "TEXT" && type !== "NUMBER" && type !== "BOOL" && type !== "CHOICE") {
+            fail(`${at}.extension.settings[${j}].type must be TEXT, NUMBER, BOOL or CHOICE`);
+          }
+          let choices: string[] | undefined;
+          if (type === "CHOICE") {
+            if (!Array.isArray(s.choices) || s.choices.length === 0 || !s.choices.every((c) => typeof c === "string")) {
+              fail(`${at}.extension.settings[${j}] is CHOICE but has no choices list`);
+            }
+            choices = s.choices as string[];
+          }
+          if (s.default !== undefined && typeof s.default !== "string") {
+            fail(`${at}.extension.settings[${j}].default must be a string`);
+          }
+          settings.push({
+            name: s.name as string,
+            label: (s.label as string).trim(),
+            type: type as ExtensionSetting["type"],
+            ...(typeof s.default === "string" ? { default: s.default } : {}),
+            ...(choices ? { choices } : {}),
+          });
+        }
+        extension.settings = settings;
+      }
+    }
     components.push({
       name: name as string,
       component: (component as string).trim(),
@@ -192,6 +283,7 @@ export function validateRegistryIndex(raw: unknown): RegistryIndex {
       file: (file as string).trim(),
       ...(tags ? { tags } : {}),
       props,
+      ...(extension ? { extension } : {}),
     });
   }
   return {

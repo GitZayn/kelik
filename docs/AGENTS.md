@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.12`. Keywords are
+   them). Start the file with `// kelik: 3.13`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -426,16 +426,16 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.12 — line-oriented; one command per line; blocks close with
+Kelik 3.13 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.7`. Exactly one `PAGE` per file.
+with `// kelik: 3.13`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
 TARGET `"html"`|`"canvas"` — default html, EDIT boolean, ANALYTICS
-`"G-…"` GA4 id) · `STYLE`
+`"G-…"` GA4 id, CANONICAL, OGIMAGE, PUBLISHED article date 3.13) · `STYLE`
 (global style props + element rules: element keyword line opens a
 rule, `END` closes it) · `BODY` (required) · `SCRIPT` (reserved
 raw lines, never executed) · `LAYOUT "name"` (multi-page, below) ·
@@ -643,6 +643,30 @@ live-freshness/fallback/cls/xss/schema checks. Not DATATABLE LIVE
 (3.7 realtime panels) — this is content freshness. Demo:
 `kelik live serve examples/live-gym`. Full rules: SPEC §13.16,
 docs/LIVE-DATA.md.
+
+**Studio Power Pack (3.13):** `HEAD PUBLISHED "2026-12-11"` (ISO date;
+malformed = KL3131) marks an article: both targets emit `og:type
+article`, `article:published_time` and schema.org BlogPosting JSON-LD
+(from TITLE/DESCRIPTION/AUTHOR/CANONICAL/OGIMAGE + BUSINESS name);
+verify requires all three. `DATA "posts" LOCAL` is a build-time-only
+table (FIELDs + RECORDs, no backend/runtime; LIVE, PRIVATE/ENCRYPTED
+fields and DATATABLE/DATAFORM over it are KL3137; BIND is its view).
+Studio gains Themes (8 presets + customise; apply rewrites tokens,
+remaps layout colour roles, merges themed classes, span-edits FONT;
+six contrast pairs auto-adjusted to ≥4.5:1 with notes, KL3135 when
+unsatisfiable), a Blog CMS (`kelik.json` `"blog"`, posts in
+`blog/posts.json` validated KL3132; compiler generates index + post
+pages + RSS `blog.xml`; scheduled posts are structurally absent from
+every output — KL3136 guard fails the build on any leak; visible rows
+sync via liveWrite at publish when a live backend exists), a Media
+Library (hardened upload KL3133, variants+srcset automatic, alt in
+`assets/media.json`, usage-guarded delete, in-browser crop),
+Extensions (registry components with an `extension` manifest —
+category/minKelik/settings naming real props; install/settings/insert
+run the build gate and roll back on failure, KL3134) and a Menus
+editor (kelik.json `pages` order/label/nav, build-gated). Every
+mutation: snapshot → apply → full build → restore on failure.
+Full guide: docs/STUDIO-POWER.md; SPEC §13.17 (KL3130–KL3137).
 
 **Safe interactions (3.7):** no author JavaScript ever runs.
 Elements take `ID "name"` (+ `HIDDEN "true"`, `OPEN "true"`,

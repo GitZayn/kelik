@@ -1342,8 +1342,8 @@ export interface ProofDataClaim {
     /** Number of PRIVATE (encrypted) fields. */
     priv: number;
     submit: "direct" | "pr" | "queue";
-    /** Storage backend when not GitHub (spec 3.7). */
-    backend?: "supabase" | "mysql" | "postgres";
+    /** Storage backend when not GitHub (spec 3.7; local spec 3.13). */
+    backend?: "supabase" | "mysql" | "postgres" | "local";
   }[];
   /** ACTION names compiled to Supabase RPCs (spec 3.7). */
   actions?: string[];

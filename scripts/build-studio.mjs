@@ -65,11 +65,21 @@ function importsOf(file) {
   return found;
 }
 
+// Node-only subtrees the browser Studio never calls (the MCP and
+// LSP servers speak stdio). They are pruned from the graph; the
+// index.js patch below drops their re-export lines so the browser
+// module still links.
+const PRUNED_PREFIXES = ["mcp/", "lsp/"];
+function isPruned(file) {
+  const rel = relative(distDir, file).split("\\").join("/");
+  return PRUNED_PREFIXES.some((prefix) => rel.startsWith(prefix));
+}
+
 const reachable = new Set();
 const queue = ENTRIES.map((entry) => join(distDir, entry));
 while (queue.length > 0) {
   const file = queue.pop();
-  if (reachable.has(file)) continue;
+  if (reachable.has(file) || isPruned(file)) continue;
   reachable.add(file);
   for (const specifier of importsOf(file)) {
     if (!specifier.startsWith(".")) continue;
@@ -219,7 +229,11 @@ const __kelikPath = (() => {
     const parts = [...Array(fromParts.length - shared).fill(".."), ...toParts.slice(shared)];
     return parts.length === 0 ? "." : parts.join("/");
   };
-  const posix = { sep, normalize, join, dirname, basename, extname, relative };
+  const resolve = (...parts) => {
+    const joined = parts.filter((part) => part !== "").join("/");
+    return normalize(joined.startsWith("/") ? joined : "/" + joined);
+  };
+  const posix = { sep, normalize, join, dirname, basename, extname, relative, resolve };
   return { ...posix, posix };
 })();
 const path = __kelikPath;`;
@@ -247,6 +261,26 @@ function replaceImport(source, specifier, replacement) {
 }
 
 const PATCHES = {
+  "index.js": (source) =>
+    source
+      .split("\n")
+      .filter((line) => !/from\s+"\.\/(mcp|lsp)\//.test(line))
+      .join("\n"),
+  "project.js": (source) => {
+    let out = replaceImport(
+      source,
+      "node:fs",
+      [
+        "// Kelik Studio browser shim: kelik.json disk loading is CLI-only;",
+        "// parseProjectJson (pure) is what the browser graph uses.",
+        "const existsSync = () => false;",
+        `const readFileSync = ${FS_UNAVAILABLE("readFileSync")};`,
+        `const writeFileSync = ${FS_UNAVAILABLE("writeFileSync")};`,
+      ].join("\n"),
+    );
+    out = replaceImport(out, "node:path", PATH_SHIM);
+    return out;
+  },
   "compiler.js": (source) => replaceImport(source, "node:zlib", GZIP_STUB),
   "proof.js": (source) => {
     let out = replaceImport(source, "node:zlib", GZIP_STUB);

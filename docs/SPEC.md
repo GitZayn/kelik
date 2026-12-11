@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.12
-**Status:** Stable for the v3.12 compiler (spec 3.12). 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.13
+**Status:** Stable for the v3.13 compiler (spec 3.13). 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -1976,6 +1976,14 @@ reused or renumbered within a major version (§12).
 | KL3127 | error | semantic | Invalid LIVE value, or REFRESH outside 0 / 15–3600 seconds (v3.12). |
 | KL3128 | error/warning | semantic | Live table without a FIELD schema (error); live table without a RECORD snapshot or never bound (warning) (v3.12). |
 | KL3129 | error | semantic | BIND inside FORM (v3.12). |
+| KL3130 | error | project | Invalid blog configuration in kelik.json (v3.13, §13.17). |
+| KL3131 | error | semantic | Invalid PUBLISHED date: HEAD PUBLISHED is not an ISO date/datetime (v3.13). |
+| KL3132 | error | blog | Invalid blog post: missing/duplicate slug, cover without alt text, over-length field, or unknown field (v3.13). |
+| KL3133 | error | media | Media problem: rejected upload, missing file, or delete refused because the image is in use (v3.13). |
+| KL3134 | error | extensions | Extension install/settings/insert refused: the change failed the build gate and was rolled back (v3.13). |
+| KL3135 | error | themes | Theme palette cannot reach WCAG AA contrast on every pair; nothing was applied (v3.13). |
+| KL3136 | error | blog | Unpublished-post leak guard: a draft or scheduled post appears in published output (v3.13). |
+| KL3137 | error | semantic | DATA LOCAL misuse: LIVE, PRIVATE/ENCRYPTED fields, or a data view on a LOCAL table (v3.13). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -4076,7 +4084,8 @@ Formatting is **idempotent** (`fmt(fmt(x)) == fmt(x)`) and
   order** of their block: the order the properties are declared
   in the grammar tables (`src/grammar.ts`). `HEAD` uses
   `HEAD_PROPS` order (TITLE, DESCRIPTION, LANGUAGE, AUTHOR,
-  BUDGET, BADGE, TARGET, EDIT, ANALYTICS, CANONICAL, OGIMAGE);
+  BUDGET, BADGE, TARGET, EDIT, ANALYTICS, CANONICAL, OGIMAGE,
+  PUBLISHED — spec 3.13 article date, §13.17);
   `BUSINESS` uses `BUSINESS_PROPS`; `FORM` uses `FORM_PROPS`
   followed by `STYLE_PROPS`; style contexts (`STYLE`, element
   rules, `CLASS` blocks and variants, container instance props,
@@ -4459,3 +4468,104 @@ docs/LIVE-DATA.md; demo: examples/live-gym.
    snapshot; runtime content is the same fields with fresher
    values — never different claims. A rebuild re-syncs the
    mirror.
+
+### 13.17 Studio Power Pack: themes, blog, media, extensions (v3.13)
+
+Kelik Studio gains the four WordPress powers — themes,
+posts, media, plugins — rebuilt on Kelik guarantees: every
+mutation is a draft behind the same proof/verify gate, and
+nothing ships that fails it. Diagnostics are KL3130–KL3137.
+Full guide: docs/STUDIO-POWER.md.
+
+1. **Themes.** A theme is a design preset (palette, font
+   pairing, radius/shadow/spacing personality) plus a
+   contrast guarantee. Applying one rewrites the project
+   tokens (`brand`, `accent`, `paper`, `ink`, `surface`,
+   `muted`, `onbrand`), remaps layout colour roles onto
+   those tokens, merges themed classes into the styles
+   file, and span-edits layout `FONT` props — the site's
+   own classes and content are preserved. The palette is
+   resolved deterministically: six foreground/background
+   pairs (button text on brand, body text on paper and
+   surface, secondary text on paper, accent on paper,
+   brand on paper) must each reach WCAG AA 4.5:1; a pair
+   that fails is auto-adjusted (lightened/darkened, or the
+   button text colour re-picked) with a plain-language
+   note — never silently broken. A palette no adjustment
+   can save is KL3135 and nothing is applied. Theme
+   previews compile the real site with the candidate
+   palette; apply is gated by a full build and reversible
+   through Publish → History. The customise panel edits
+   brand/accent/paper/ink with a live contrast readout
+   over the same resolver.
+2. **Blog CMS.** `kelik.json` gains `"blog": { "path",
+   "title", "siteUrl"?, "author"? }` (KL3130 on a malformed
+   config). Posts live in `blog/posts.json` as typed
+   records (title, slug, body, excerpt, cover + coverAlt,
+   categories, tags, status, publishAt, SEO title/
+   description, author) validated like DATA (KL3132).
+   The compiler generates the blog index and one page per
+   visible post, an RSS 2.0 feed (`blog.xml`), and — when
+   the project already emits one — a refreshed sitemap.
+   Post pages carry HEAD `PUBLISHED` (an ISO date;
+   malformed is KL3131), which emits `og:type article`,
+   `article:published_time` and a schema.org `BlogPosting`
+   JSON-LD block in both targets; `kelik verify` requires
+   all three. **Scheduling is enforced by construction:**
+   the generated index mirrors only visible posts
+   (published and due) into its DATA `RECORD`s and live
+   rows, post pages are generated only for visible posts,
+   and a KL3136 guard fails the build if an unpublished
+   post's title, slug or excerpt appears in any output
+   file (index, pages, RSS, sitemap, live rows). Bodies
+   use a small safe formatting set (paragraphs, `##`/`###`
+   headings, `-` lists, `>` quotes, code fences,
+   `![alt](src)` images, `[text](url)` links); body text
+   is data — it compiles to Kelik leaves, so markup in a
+   body is inert text, never HTML. When the project has a
+   live backend (§13.16) the visible rows sync through
+   `liveWrite` at publish, so the index stays fresh
+   without a rebuild; with no backend the blog binds a
+   `DATA "posts" LOCAL` table (below).
+3. **`DATA … LOCAL`.** A build-time-only table: `FIELD`s
+   and `RECORD` seeds compile into the page like any
+   snapshot, but no backend, runtime or read URL exists.
+   `LIVE` on a LOCAL table, `PRIVATE`/`ENCRYPTED` fields
+   on one, and data views (`DATATABLE`/`DATAFORM`) over
+   one are KL3137; `BIND` is the intended view. A LOCAL
+   table ships no data runtime, and verify requires
+   runtime markers only when a runtime-backed table is
+   claimed.
+4. **Media Library.** Uploads pass the editor's hardened
+   pipeline (8 MB cap, magic-byte sniffing, SVG and
+   polyglot rejection, sharp re-encode with metadata
+   stripped — KL3133 on any problem) and immediately get
+   responsive variants (480/960/1440 webp+jpg) merged
+   into `kelik-assets.json`, so compiled pages carry
+   srcset/sizes/width/height with no separate assets
+   step. Alt text lives in `assets/media.json`; a missing
+   alt is flagged in the library and fails the build the
+   moment the image is used (KL3014). Replace keeps the
+   same path (variants regenerate); delete is refused
+   while the image is used anywhere (pages, layouts,
+   components, posts) unless forced. The image picker is
+   available in Edit, in the brief wizard's photo steps,
+   and for blog covers.
+5. **Extensions.** The component registry (§13.12) gains
+   an extension manifest per component: `category`,
+   `minKelik`, and declared `settings` (each naming a real
+   `USE` prop: TEXT, NUMBER, CHOICE with choices, or
+   BOOLEAN). Studio's Extensions gallery installs with
+   one click — install, uninstall, settings changes and
+   page inserts all run the full build gate and roll back
+   with a plain reason on failure (KL3134), so an
+   extension can never break a site or bypass proof.
+   Uninstall is refused while a page uses the component
+   (force removes the `USE` blocks). The manifest format
+   is the contract for future third-party extensions;
+   3.13 ships first-party registry installs only.
+6. **Menus.** The Menus editor reorders, renames and
+   shows/hides `kelik.json` `pages` entries (the same
+   list `PAGES` expands from) — gated by the same build
+   check, so a menu change that breaks a link is refused
+   with the reason.

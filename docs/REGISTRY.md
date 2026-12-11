@@ -110,6 +110,7 @@ my-registry/
 | `components[].file` | Path relative to the index URL, or an absolute https URL. |
 | `components[].tags` | Optional strings, searched by `registry search`. |
 | `components[].props` | Optional metadata: `name`, `type` (default `TEXT`), `required`, `default`. Documentation for humans and agents; the compiler reads the real `PROP` lines from the source. |
+| `components[].extension` | Optional (3.13): the Studio Extensions manifest — `category`, `minKelik` (`major.minor`), and `settings` (each `{prop, label, kind, choices?}`; `prop` must name a real prop above, `kind` is TEXT/NUMBER/BOOLEAN/CHOICE, CHOICE requires `choices`). Validated with the index; see docs/STUDIO-POWER.md. |
 
 ### Component files
 

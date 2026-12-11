@@ -11,7 +11,11 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.12.0 implements spec 3.12.
+Compiler 3.13.0 implements spec 3.13. New in 3.13: the Studio Power
+Pack — themes with a contrast guarantee, a blog CMS with scheduled
+posts that cannot leak early, a media library with automatic
+responsive sizes, one-click extensions behind the build gate, and a
+menus editor (docs/STUDIO-POWER.md).
 
 ## The engine loop
 

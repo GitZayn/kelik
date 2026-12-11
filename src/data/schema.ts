@@ -58,8 +58,8 @@ export interface DataTableSchema {
   visibility: "private" | "public";
   submit: "direct" | "pr" | "queue";
   fields: DataFieldSchema[];
-  /** Storage backend (spec 3.7; mysql/postgres spec 3.8). Absent = "github" (pre-3.7 configs). */
-  backend?: "github" | "supabase" | "mysql" | "postgres";
+  /** Storage backend (spec 3.7; mysql/postgres spec 3.8; local spec 3.13). Absent = "github" (pre-3.7 configs). */
+  backend?: "github" | "supabase" | "mysql" | "postgres" | "local";
   /** Supabase project connection (spec 3.7). The anon key is public by design; RLS is the security boundary. */
   supabase?: { url: string; anonKey: string };
   /** Generated-API connection for mysql/postgres (spec 3.8). Only the public API base URL; DB credentials never reach the page. */
@@ -597,6 +597,7 @@ export function extractDataSchema(page: PageNode): DataTableSchema[] {
     const anonProp = getProp(table.props, "ANONKEY");
     const isSupabase = table.backend === "supabase";
     const isSql = table.backend === "mysql" || table.backend === "postgres";
+    const isLocal = table.backend === "local";
     const isPublic =
       publicProp !== undefined &&
       (publicProp.value === true || String(publicProp.value).toLowerCase() === "true");
@@ -666,7 +667,9 @@ export function extractDataSchema(page: PageNode): DataTableSchema[] {
               permits: effectivePermits({ public: isPublic, fields, permitProps }),
               ...(indexFields.size > 0 ? { indexFields: [...indexFields].sort() } : {}),
             }
-          : {}),
+          : isLocal
+            ? { backend: "local" as const }
+            : {}),
       fields,
     };
   });
@@ -759,7 +762,7 @@ export function proofDataClaim(
     apis?: ApiSchema[];
   },
 ): {
-  tables: { name: string; repo: string; schema: string; priv: number; submit: "direct" | "pr" | "queue"; backend?: "supabase" | "mysql" | "postgres" }[];
+  tables: { name: string; repo: string; schema: string; priv: number; submit: "direct" | "pr" | "queue"; backend?: "supabase" | "mysql" | "postgres" | "local" }[];
   actions?: string[];
   payments?: { links: string[] };
   functions?: string[];
@@ -774,7 +777,7 @@ export function proofDataClaim(
       schema: tableSchemaHash(t),
       priv: t.fields.filter((f) => f.private).length,
       submit: t.submit,
-      ...(t.backend === "supabase" || t.backend === "mysql" || t.backend === "postgres"
+      ...(t.backend === "supabase" || t.backend === "mysql" || t.backend === "postgres" || t.backend === "local"
         ? { backend: t.backend }
         : {}),
     })),

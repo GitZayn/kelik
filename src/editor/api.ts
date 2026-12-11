@@ -58,6 +58,42 @@ import { BREACHED_MESSAGE, checkBreachedPassword } from "./breach.js";
 import { processUpload, UploadError } from "./uploads.js";
 import { generateSite } from "../engine/generate.js";
 import { PACKS } from "../engine/packs.js";
+import {
+  THEME_PRESETS,
+  planTheme,
+  resolveThemePalette,
+  themeCandidate,
+  type ThemePlan,
+  type ThemePreset,
+} from "../studio/themes.js";
+import {
+  POSTS_FILE,
+  displayStatus,
+  parsePostsFile,
+  postPath,
+  prepareBlog,
+  serialisePosts,
+  validatePostForSave,
+  type Post,
+} from "../studio/blog.js";
+import {
+  deleteMedia,
+  listMedia,
+  replaceMedia,
+  setMediaAlt,
+  uploadMedia,
+} from "../studio/media.js";
+import {
+  applyExtensionSettings,
+  insertExtension,
+  installExtension,
+  listExtensions,
+  uninstallExtension,
+} from "../studio/extensions.js";
+import { applyMenus, getMenus, type MenuUpdate } from "../studio/menus.js";
+import { liveWrite, type LiveWriteTarget } from "../live/write.js";
+import { extractDataSchema } from "../data/schema.js";
+import { parse } from "../parser.js";
 
 export interface ApiRequest {
   method: string;
@@ -574,9 +610,20 @@ export class EditorApi {
     if (action === "preview" && req.method === "GET") {
       const pagePath = decodeURIComponent(rest.slice(1).join("/"));
       const project = store.project();
+      // Blog pages are generated (spec 3.13): resolve against the
+      // augmented page list so blog + post previews work.
+      let effectivePages = project.pages;
+      if (project.blog !== null) {
+        try {
+          const prepared = prepareBlog(project, store.files(), new Date());
+          if (prepared) effectivePages = prepared.project.pages;
+        } catch {
+          /* the leak guard surfaces through compilePage diagnostics */
+        }
+      }
       const entry =
-        project.pages.find((p) => p.path === pagePath) ??
-        project.pages[0] ??
+        effectivePages.find((p) => p.path === pagePath) ??
+        effectivePages[0] ??
         { file: project.entry, path: pagePath, label: "Home" };
       const compiled = compilePage(project, store.files(), entry.file, entry.path, "html");
       const model = buildSiteModel(project, store.files());
@@ -724,6 +771,19 @@ export class EditorApi {
         };
       }
       const entry = await store.publish(result, session.username, summary);
+      // Blog live-data sync (spec 3.13): push the visible-post
+      // rows to the live backend so the blog index refreshes
+      // without a rebuild. Best-effort: the published snapshot
+      // is already correct, so a failed sync warns, never fails
+      // the publish. Drafts/scheduled posts are never in the
+      // payload (KL3136 guard in prepareBlog).
+      let blogWarning: string | undefined;
+      if (result.blog && store.project().live !== null) {
+        blogWarning = await this.syncBlogLive(store, result.blog.liveRows);
+        if (blogWarning) {
+          await this.audit(session.username, "blog-live-sync", blogWarning);
+        }
+      }
       await this.audit(
         session.username,
         "publish",
@@ -739,6 +799,8 @@ export class EditorApi {
           claimsPassed: result.claimsPassed,
           claimsTotal: result.claimsTotal,
           pages: result.pages.map((p) => ({ path: p.path, bytes: p.bytes, claimsPassed: p.claimsPassed, claimsTotal: p.claimsTotal })),
+          ...(result.blog ? { blog: { visibleCount: result.blog.visibleCount, rssPath: result.blog.rssPath } } : {}),
+          ...(blogWarning ? { warning: blogWarning } : {}),
         },
       };
     }
@@ -767,7 +829,363 @@ export class EditorApi {
       return { status: 200, json: { ok: true, audit: await store.auditLog(100) } };
     }
 
+    /* ---------- Studio Power Pack (spec 3.13) ---------- */
+
+    if (action === "themes" && rest[1] === undefined && req.method === "GET") {
+      const project = store.project();
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          current: project.theme,
+          presets: THEME_PRESETS.map((p) => ({
+            id: p.id,
+            name: p.name,
+            description: p.description,
+            dark: p.dark === true,
+            palette: p.palette,
+            fonts: p.fonts,
+          })),
+        },
+      };
+    }
+
+    if (action === "themes" && rest[1] === "preview" && req.method === "GET") {
+      const presetId = decodeURIComponent(rest[2] ?? "");
+      const preset = THEME_PRESETS.find((p) => p.id === presetId);
+      if (!preset) throw new EditorError("KE-NOTFOUND", "That theme was not found.");
+      const project = store.project();
+      const plan = planTheme(project, store.files(), preset);
+      const candidate = themeCandidate(project, store.files(), plan);
+      const entry = candidate.project.pages[0] ?? {
+        file: candidate.project.entry,
+        path: candidate.project.entry.replace(/\.kelik$/i, ".html"),
+        label: "Home",
+      };
+      const compiled = compilePage(candidate.project, candidate.files, entry.file, entry.path, "html");
+      return {
+        status: 200,
+        html: rewritePreviewAssets(compiled.html ?? "<p>Preview unavailable.</p>", siteId),
+        headers: { "content-type": "text/html; charset=utf-8" },
+      };
+    }
+
+    if (action === "themes" && rest[1] === "contrast" && req.method === "POST") {
+      const body = this.bodyObject(req, ["brand", "accent", "paper", "ink"]);
+      const palette = {
+        brand: this.str(body.brand, "brand", 40),
+        accent: this.str(body.accent, "accent", 40),
+        paper: this.str(body.paper, "paper", 40),
+        ink: this.str(body.ink, "ink", 40),
+      };
+      const base = THEME_PRESETS[0] as ThemePreset;
+      const resolved = resolveThemePalette({
+        ...palette,
+        surface: base.palette.surface,
+        muted: base.palette.muted,
+      });
+      return {
+        status: 200,
+        json: { ok: true, palette: resolved.palette, pairs: resolved.pairs, notes: resolved.notes },
+      };
+    }
+
+    if (action === "themes" && rest[1] === "apply" && req.method === "POST") {
+      const body = this.bodyObject(req, ["presetId", "custom"]);
+      const project = store.project();
+      let plan: ThemePlan;
+      if (body.custom !== undefined) {
+        const custom = body.custom as Record<string, unknown>;
+        if (custom === null || typeof custom !== "object" || Array.isArray(custom)) {
+          throw new EditorError("KE-REQUEST", "The custom colours were not understood.");
+        }
+        const presetId = this.str(body.presetId ?? "studio-ink", "presetId", 80);
+        const preset = THEME_PRESETS.find((p) => p.id === presetId) ?? (THEME_PRESETS[0] as ThemePreset);
+        plan = planTheme(project, store.files(), preset, {
+          brand: this.str(custom.brand, "brand", 40),
+          accent: this.str(custom.accent, "accent", 40),
+          paper: this.str(custom.paper, "paper", 40),
+          ink: this.str(custom.ink, "ink", 40),
+        });
+      } else {
+        const presetId = this.str(body.presetId, "presetId", 80);
+        const preset = THEME_PRESETS.find((p) => p.id === presetId);
+        if (!preset) throw new EditorError("KE-NOTFOUND", "That theme was not found.");
+        plan = planTheme(project, store.files(), preset);
+      }
+      const touched = ["kelik.json", plan.stylesPath, ...Object.keys(plan.layoutSources)];
+      const snapshot = new Map<string, string | null>();
+      for (const rel of touched) snapshot.set(rel, store.files().read(rel));
+      const rawConfig = store.files().read("kelik.json");
+      if (rawConfig === null) throw new EditorError("KE-PROJECT", "kelik.json not found.");
+      const config = JSON.parse(rawConfig) as Record<string, unknown>;
+      config.tokens = { ...((config.tokens ?? {}) as Record<string, unknown>), ...plan.tokens };
+      if (plan.setStylesPath) config.styles = plan.stylesPath;
+      config.theme = { id: plan.presetId, name: plan.presetName, appliedAt: new Date().toISOString() };
+      await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+      if (plan.stylesSource !== null) await store.writeSource(plan.stylesPath, plan.stylesSource);
+      for (const [rel, content] of Object.entries(plan.layoutSources)) {
+        await store.writeSource(rel, content);
+      }
+      const result = buildSite(store.project(), store.files());
+      if (!result.ok) {
+        for (const [rel, content] of snapshot) {
+          if (content === null) await store.deleteSource(rel).catch(() => undefined);
+          else await store.writeSource(rel, content);
+        }
+        const reasons = result.problems
+          .filter((p) => p.severity === "error")
+          .map((p) => p.plain)
+          .slice(0, 3);
+        throw new EditorError(
+          "KE-THEME",
+          `The "${plan.presetName}" theme was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your current design is unchanged.`,
+        );
+      }
+      await this.audit(session.username, "theme-apply", `Applied theme "${plan.presetName}"`);
+      return {
+        status: 200,
+        json: { ok: true, draft: true, theme: plan.presetName, notes: plan.notes, pairs: plan.pairs },
+      };
+    }
+
+    if (action === "posts" && rest[1] === undefined && req.method === "GET") {
+      const project = store.project();
+      const now = new Date();
+      const { posts, problems } = parsePostsFile(store.files().read(POSTS_FILE));
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          blog: project.blog,
+          problems,
+          posts: posts.map((p) => ({ ...p, displayStatus: displayStatus(p, now), path: postPath(p) })),
+        },
+      };
+    }
+
+    if (action === "blog" && rest[1] === "enable" && req.method === "POST") {
+      const body = this.bodyObject(req, ["title", "description", "author", "siteUrl"]);
+      const title = this.str(body.title ?? "News & tips", "title", 120).trim();
+      if (title === "") throw new EditorError("KE-BLOG", "Give the blog a title.");
+      const rawConfig = store.files().read("kelik.json");
+      if (rawConfig === null) throw new EditorError("KE-PROJECT", "kelik.json not found.");
+      const config = JSON.parse(rawConfig) as Record<string, unknown>;
+      const blog: Record<string, unknown> = { title, path: "blog.html" };
+      const description = typeof body.description === "string" ? body.description.trim() : "";
+      const author = typeof body.author === "string" ? body.author.trim() : "";
+      const siteUrl = typeof body.siteUrl === "string" ? body.siteUrl.trim() : "";
+      if (description) blog.description = this.str(description, "description", 300);
+      if (author) blog.author = this.str(author, "author", 120);
+      if (siteUrl) {
+        if (!/^https:\/\/[^\s"<>]+$/i.test(siteUrl)) {
+          throw new EditorError("KE-BLOG", "The site address must start with https:// (for example https://example.co.uk).");
+        }
+        blog.siteUrl = siteUrl.replace(/\/+$/, "");
+      }
+      config.blog = blog;
+      await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+      if (store.files().read(POSTS_FILE) === null) {
+        await store.writeSource(POSTS_FILE, serialisePosts([]));
+      }
+      await this.audit(session.username, "blog-enable", `Blog enabled ("${title}")`);
+      return { status: 200, json: { ok: true, draft: true, blog } };
+    }
+
+    if (action === "posts" && rest[1] === "save" && req.method === "POST") {
+      const body = this.bodyObject(req, [
+        "originalSlug", "slug", "title", "body", "excerpt", "cover", "coverAlt",
+        "categories", "tags", "author", "status", "publishAt", "seoTitle", "seoDescription",
+      ]);
+      if (store.project().blog === null) {
+        throw new EditorError("KE-BLOG", "Turn the blog on first (Posts → Start your blog).");
+      }
+      const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+      const post = validatePostForSave(body, posts, new Date());
+      const originalSlug = typeof body.originalSlug === "string" ? body.originalSlug.trim() : "";
+      const next = posts.filter((p) => p.slug !== post.slug && p.slug !== originalSlug);
+      next.push(post);
+      await store.writeSource(POSTS_FILE, serialisePosts(next));
+      await this.audit(
+        session.username,
+        "post-save",
+        `Saved post "${post.title}" (${displayStatus(post, new Date())})`,
+      );
+      return {
+        status: 200,
+        json: { ok: true, draft: true, post: { ...post, displayStatus: displayStatus(post, new Date()), path: postPath(post) } },
+      };
+    }
+
+    if (action === "posts" && rest[1] === "delete" && req.method === "POST") {
+      const body = this.bodyObject(req, ["slug"]);
+      const slug = this.str(body.slug, "slug", 120);
+      const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+      const target = posts.find((p) => p.slug === slug);
+      if (!target) throw new EditorError("KE-NOTFOUND", "That post was not found.");
+      await store.writeSource(POSTS_FILE, serialisePosts(posts.filter((p) => p.slug !== slug)));
+      await this.audit(session.username, "post-delete", `Deleted post "${target.title}"`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (action === "media" && rest[1] === undefined && req.method === "GET") {
+      return { status: 200, json: { ok: true, media: listMedia(store) } };
+    }
+
+    if (action === "media" && rest[1] === "upload" && req.method === "POST") {
+      if (!req.rawBody || req.rawBody.length === 0) {
+        throw new EditorError("KE-MEDIA", "No image was received.");
+      }
+      const alt = typeof req.headers["x-kelik-alt"] === "string" ? req.headers["x-kelik-alt"].slice(0, 500) : "";
+      const entry = await uploadMedia(store, req.rawBody, alt);
+      await this.audit(session.username, "media-upload", `Uploaded ${entry.path} (${entry.width}×${entry.height})`);
+      return { status: 200, json: { ok: true, draft: true, media: entry } };
+    }
+
+    if (action === "media" && rest[1] === "replace" && req.method === "POST") {
+      if (!req.rawBody || req.rawBody.length === 0) {
+        throw new EditorError("KE-MEDIA", "No image was received.");
+      }
+      const relPath = safeRelPath(
+        typeof req.headers["x-kelik-path"] === "string" ? req.headers["x-kelik-path"] : "",
+      );
+      const entry = await replaceMedia(store, relPath, req.rawBody);
+      await this.audit(session.username, "media-replace", `Replaced ${entry.path} (${entry.width}×${entry.height})`);
+      return { status: 200, json: { ok: true, draft: true, media: entry } };
+    }
+
+    if (action === "media" && rest[1] === "alt" && req.method === "POST") {
+      const body = this.bodyObject(req, ["path", "alt"]);
+      const relPath = safeRelPath(this.str(body.path, "path", 300));
+      await setMediaAlt(store, relPath, this.str(body.alt, "alt", 500));
+      await this.audit(session.username, "media-alt", `Set alt text for ${relPath}`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (action === "media" && rest[1] === "delete" && req.method === "POST") {
+      const body = this.bodyObject(req, ["path", "force"]);
+      const relPath = safeRelPath(this.str(body.path, "path", 300));
+      const force = body.force === true;
+      const { deleted } = await deleteMedia(store, relPath, force);
+      await this.audit(session.username, "media-delete", `Deleted ${relPath} (${deleted.length} file(s))`);
+      return { status: 200, json: { ok: true, draft: true, deleted } };
+    }
+
+    if (action === "extensions" && rest[1] === undefined && req.method === "GET") {
+      return { status: 200, json: { ok: true, extensions: listExtensions(store) } };
+    }
+
+    if (action === "extensions" && rest[1] === "install" && req.method === "POST") {
+      const body = this.bodyObject(req, ["name"]);
+      const info = await installExtension(store, this.str(body.name, "name", 80));
+      await this.audit(session.username, "extension-install", `Installed "${info.name}" v${info.version}`);
+      return { status: 200, json: { ok: true, draft: true, extension: info } };
+    }
+
+    if (action === "extensions" && rest[1] === "uninstall" && req.method === "POST") {
+      const body = this.bodyObject(req, ["name", "force"]);
+      const name = this.str(body.name, "name", 80);
+      await uninstallExtension(store, name, body.force === true);
+      await this.audit(session.username, "extension-uninstall", `Uninstalled "${name}"`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (action === "extensions" && rest[1] === "settings" && req.method === "POST") {
+      const body = this.bodyObject(req, ["name", "values"]);
+      const name = this.str(body.name, "name", 80);
+      const rawValues = body.values;
+      if (rawValues === null || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+        throw new EditorError("KE-REQUEST", "The settings were not understood.");
+      }
+      const values: Record<string, string> = {};
+      for (const [key, value] of Object.entries(rawValues as Record<string, unknown>)) {
+        values[key] = this.str(value, key, 1000);
+      }
+      const info = await applyExtensionSettings(store, name, values);
+      await this.audit(session.username, "extension-settings", `Updated settings for "${name}"`);
+      return { status: 200, json: { ok: true, draft: true, extension: info } };
+    }
+
+    if (action === "extensions" && rest[1] === "insert" && req.method === "POST") {
+      const body = this.bodyObject(req, ["name", "file"]);
+      const name = this.str(body.name, "name", 80);
+      const file = safeRelPath(this.str(body.file, "file", 300));
+      await insertExtension(store, name, file);
+      await this.audit(session.username, "extension-insert", `Added "${name}" to ${file}`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (action === "menus" && rest[1] === undefined && req.method === "GET") {
+      return { status: 200, json: { ok: true, menus: getMenus(store) } };
+    }
+
+    if (action === "menus" && rest[1] === "apply" && req.method === "POST") {
+      const body = this.bodyObject(req, ["items"]);
+      if (!Array.isArray(body.items) || body.items.length > 100) {
+        throw new EditorError("KE-REQUEST", "The menu was not understood.");
+      }
+      const items: MenuUpdate[] = body.items.map((raw) => {
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+          throw new EditorError("KE-REQUEST", "The menu was not understood.");
+        }
+        const r = raw as Record<string, unknown>;
+        return {
+          file: safeRelPath(this.str(r.file, "file", 300)),
+          label: this.str(r.label, "label", 60),
+          inMenu: r.inMenu !== false,
+        };
+      });
+      const menus = await applyMenus(store, items);
+      await this.audit(session.username, "menu-apply", `Menu updated (${items.length} page(s))`);
+      return { status: 200, json: { ok: true, draft: true, menus } };
+    }
+
     throw new EditorError("KE-NOTFOUND", "Not found.");
+  }
+
+  /**
+   * Push visible blog rows to the live backend after publish
+   * (spec 3.13). Returns a plain warning when the sync could
+   * not run; the published static snapshot is correct either
+   * way, so this never fails the publish.
+   */
+  private async syncBlogLive(
+    store: EditorStore,
+    liveRows: import("../live/model.js").LiveRow[],
+  ): Promise<string | undefined> {
+    try {
+      const project = store.project();
+      const live = project.live;
+      if (live === null) return undefined;
+      let target: LiveWriteTarget | null = null;
+      if (live.backend === "github" && live.repo) {
+        const token = process.env.KELIK_GITHUB_TOKEN;
+        if (!token) {
+          return "Blog live sync skipped: no GitHub token is set on this server (KELIK_GITHUB_TOKEN). The published pages already show the latest posts.";
+        }
+        target = { kind: "github", repo: live.repo, token };
+      } else if (live.backend === "supabase" && (live.url ?? project.supabase?.url)) {
+        const serviceKey = process.env.KELIK_SUPABASE_SERVICE_KEY;
+        if (!serviceKey) {
+          return "Blog live sync skipped: no Supabase service key is set on this server (KELIK_SUPABASE_SERVICE_KEY). The published pages already show the latest posts.";
+        }
+        target = { kind: "supabase", url: live.url ?? (project.supabase?.url as string), serviceKey };
+      }
+      if (target === null) return undefined;
+      const prepared = prepareBlog(project, store.files(), new Date());
+      const indexSource = prepared?.files.read("src/blog.kelik");
+      if (!indexSource) return "Blog live sync skipped: the blog index could not be prepared.";
+      const parsed = parse(indexSource);
+      const table = parsed.ast?.page ? extractDataSchema(parsed.ast.page).find((t) => t.name === "posts") : undefined;
+      if (!table) return "Blog live sync skipped: the posts table schema could not be read.";
+      const result = await liveWrite(table, liveRows, target);
+      if (!result.ok) {
+        return `Blog live sync did not complete (${(result.errors ?? []).join("; ") || "unknown error"}). The published pages already show the latest posts.`;
+      }
+      return undefined;
+    } catch (err) {
+      return `Blog live sync did not complete (${err instanceof Error ? err.message : "unknown error"}). The published pages already show the latest posts.`;
+    }
   }
 }
 

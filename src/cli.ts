@@ -1073,12 +1073,75 @@ async function commandBuild(args: string[]): Promise<number> {
     return 1;
   }
 
+  // Blog (spec 3.13): generate the blog index + visible post
+  // pages from blog/posts.json. Drafts and future-scheduled
+  // posts never enter the build; blog errors stop it.
+  let effectiveProject = project;
+  let blogSources: Record<string, string> = {};
+  let blogExtraFiles: Record<string, string> = {};
+  if (project.blog !== null) {
+    const { prepareBlog } = await import("./studio/blog.js");
+    const fsProvider = {
+      read: (relPath: string): string | null => {
+        try {
+          return readFileSync(path.join(dir, relPath.replace(/^\.\//, "")), "utf8");
+        } catch {
+          return null;
+        }
+      },
+      list: (prefix: string): string[] => {
+        const base = prefix ? path.join(dir, prefix) : dir;
+        const out: string[] = [];
+        const walk = (at: string, rel: string): void => {
+          let entries;
+          try {
+            entries = readdirSync(at, { withFileTypes: true });
+          } catch {
+            return;
+          }
+          for (const entry of entries) {
+            const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+            if (entry.isDirectory()) walk(path.join(at, entry.name), relPath);
+            else if (entry.isFile()) out.push(prefix ? `${prefix}/${relPath}` : relPath);
+          }
+        };
+        walk(base, "");
+        return out;
+      },
+    };
+    let prepared;
+    try {
+      prepared = prepareBlog(project, fsProvider, new Date());
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : "blog preparation failed"}\n`);
+      return 1;
+    }
+    if (prepared !== null) {
+      const blogErrors = prepared.problems.filter((p) => p.severity === "error");
+      for (const problem of prepared.problems) {
+        process.stderr.write(`${problem.severity === "error" ? "Error" : "Warning"} ${problem.code}: ${problem.plain}\n`);
+      }
+      if (blogErrors.length > 0) return 1;
+      effectiveProject = prepared.project;
+      blogExtraFiles = prepared.extraFiles;
+      for (const page of prepared.project.pages) {
+        const generated = prepared.files.read(page.file);
+        if (generated !== null && fsProvider.read(page.file) === null) {
+          blogSources[page.file] = generated;
+        }
+      }
+      process.stdout.write(
+        `Blog: ${prepared.visible.length} live post(s), RSS -> ${prepared.rssPath}\n`,
+      );
+    }
+  }
+
   // Multi-page projects (spec 3.5): kelik.json "pages" builds every
   // page with its public path (for nav ACTIVE marking + PAGES).
   const buildList =
-    project.pages.length > 0
-      ? project.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: htmlName(page.path) }))
-      : [{ file: project.entry, pagePath: undefined as string | undefined, outName: htmlName(project.entry) }];
+    effectiveProject.pages.length > 0
+      ? effectiveProject.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: htmlName(page.path) }))
+      : [{ file: effectiveProject.entry, pagePath: undefined as string | undefined, outName: htmlName(effectiveProject.entry) }];
 
   let failures = 0;
   const buildAssets = loadAssetManifest(undefined, dir);
@@ -1088,24 +1151,32 @@ async function commandBuild(args: string[]): Promise<number> {
   }
   for (const item of buildList) {
     const entryPath = path.join(dir, item.file);
-    const { source, exitCode } = readInput(entryPath);
+    const generated = blogSources[item.file];
+    const { source, exitCode } =
+      generated !== undefined ? { source: generated, exitCode: 0 } : readInput(entryPath);
     if (source === null) return exitCode;
 
-    const liveSnapshots = project.live ? await fetchBuildSnapshots(source, project.live) : undefined;
+    // The blog index keeps its build-time RECORD snapshot (the
+    // visible set at build time); live refresh happens in the
+    // browser from the backend the publish wrote.
+    const liveSnapshots =
+      project.live && generated === undefined
+        ? await fetchBuildSnapshots(source, project.live)
+        : undefined;
     const result = runCompile(
       source,
-      targetOverride ?? project.target ?? undefined,
+      targetOverride ?? effectiveProject.target ?? undefined,
       loaded.plugins,
-      project.budget,
+      effectiveProject.budget,
       undefined,
       path.basename(item.file),
       undefined,
-      projectDataRepos(project),
-      expandOptionsFor(project, dir, entryPath, item.pagePath),
+      projectDataRepos(effectiveProject),
+      expandOptionsFor(effectiveProject, dir, entryPath, item.pagePath),
       buildAssets.manifest,
-      project.supabase ?? undefined, project.sql ?? undefined,
-      project.requestBudget, knownPagesFor(project, entryPath, item.pagePath),
-      project.live, liveSnapshots,
+      effectiveProject.supabase ?? undefined, effectiveProject.sql ?? undefined,
+      effectiveProject.requestBudget, knownPagesFor(effectiveProject, entryPath, item.pagePath),
+      effectiveProject.live, liveSnapshots,
     );
     if (result === null) return 1;
 
@@ -1127,6 +1198,14 @@ async function commandBuild(args: string[]): Promise<number> {
     );
   }
   if (failures === 0) {
+    // Blog extras (spec 3.13): RSS feed, placeholder cover and
+    // the regenerated sitemap.
+    const blogOutDir = path.join(dir, outOverride ?? project.outDir);
+    for (const [rel, content] of Object.entries(blogExtraFiles)) {
+      const destination = path.join(blogOutDir, rel);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      writeFileSync(destination, content, "utf8");
+    }
     // Copy static asset folders (images/, assets/) into the
     // output so templates and generated sites serve their photos
     // without a manual step.
@@ -1863,12 +1942,22 @@ function loadDbContext(args: string[]): { ctx: DbContext; rest: string[] } | { e
     printDiagnosticsHuman(parseDiagnostics, source, entry);
     return { error: 1 };
   }
-  const tables = extractDataSchema(ast.page);
+  const allTables = extractDataSchema(ast.page);
+  // LOCAL tables (spec 3.13) are compile-time content: kelik db
+  // has nothing to create or manage for them.
+  const tables = allTables.filter((t) => t.backend !== "local");
   if (tables.length === 0) {
     process.stderr.write(
-      `Error: ${entry} declares no DATA tables. Add a DATA "table" GITHUB "owner/repo" block first.\n`,
+      allTables.length > 0
+        ? `Error: ${entry} declares only LOCAL tables (compile-time content). kelik db manages backend tables — declare DATA "table" GITHUB "owner/repo" for a database table.\n`
+        : `Error: ${entry} declares no DATA tables. Add a DATA "table" GITHUB "owner/repo" block first.\n`,
     );
     return { error: 1 };
+  }
+  if (tables.length < allTables.length) {
+    process.stderr.write(
+      `Note: skipping LOCAL table(s) ${allTables.filter((t) => t.backend === "local").map((t) => `"${t.name}"`).join(", ")} — compile-time content needs no database.\n`,
+    );
   }
   return {
     ctx: {

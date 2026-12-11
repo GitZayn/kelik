@@ -810,6 +810,22 @@ export function normalizePagePath(path: string): string {
   return p;
 }
 
+/**
+ * Page-relative href from one site path to another (spec 3.13):
+ * "blog/post.html" → "index.html" becomes "../index.html", so
+ * PAGES menus and generated links work from nested pages.
+ */
+export function relativePageHref(fromPath: string, toPath: string): string {
+  const fromDir = fromPath.split("/").slice(0, -1).filter((s) => s !== "");
+  const toParts = toPath.replace(/^\/+/, "").split("/").filter((s) => s !== "");
+  let common = 0;
+  while (common < fromDir.length && common < toParts.length - 1 && fromDir[common] === toParts[common]) {
+    common += 1;
+  }
+  const ups = fromDir.length - common;
+  return [...Array.from({ length: ups }, () => ".."), ...toParts.slice(common)].join("/");
+}
+
 function makeLink(label: string, url: string, active: boolean, span: SourceSpan): PropBlockNode {
   const props: Prop[] = [
     { name: "TEXT", value: label, span },
@@ -840,8 +856,11 @@ function expandPagesNodes(
       }
       const current = options.pagePath ? normalizePagePath(options.pagePath) : null;
       for (const page of pages) {
+        // Hrefs are page-relative: a nested page (blog/post.html)
+        // links back with ../ so menus work from any depth.
+        const href = current !== null ? relativePageHref(current, normalizePagePath(page.path)) : page.path;
         out.push(
-          makeLink(page.label, page.path, current !== null && normalizePagePath(page.path) === current, node.span),
+          makeLink(page.label, href, current !== null && normalizePagePath(page.path) === current, node.span),
         );
       }
       continue;
@@ -852,6 +871,55 @@ function expandPagesNodes(
     out.push(node);
   }
   return out;
+}
+
+/**
+ * Relativize layout-origin link/image targets for nested pages
+ * (spec 3.13): a layout is shared by pages at every depth, so
+ * its site-root-style targets ("index.html", "assets/logo.png")
+ * are rewritten page-relative when the current page lives in a
+ * folder (blog posts). Root pages are untouched, and a target
+ * is rewritten only when the root-relative reading names a
+ * known page (links) or a site asset path (images) — authored
+ * page links keep their exact meaning.
+ */
+function relativizeLayoutTargets(
+  nodes: BodyNode[],
+  layoutFile: string | null,
+  options: ExpandOptions,
+): void {
+  if (layoutFile === null || options.pagePath === undefined) return;
+  const current = normalizePagePath(options.pagePath);
+  if (!current.includes("/")) return;
+  const known = new Set((options.pages ?? []).map((p) => normalizePagePath(p.path)));
+  const rewrite = (value: string, kind: "page" | "asset"): string => {
+    const trimmed = value.trim();
+    if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("../") || trimmed.startsWith("./")) return value;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) return value;
+    const rootRelative = trimmed.replace(/^\//, "");
+    if (kind === "page") {
+      if (!known.has(normalizePagePath(rootRelative))) return value;
+      return relativePageHref(current, normalizePagePath(rootRelative));
+    }
+    if (!/^(assets|images)\//.test(rootRelative)) return value;
+    return relativePageHref(current, rootRelative);
+  };
+  const visit = (list: BodyNode[]): void => {
+    for (const node of list) {
+      if ((node.kind === "Link" || node.kind === "Button") && node.span.file === layoutFile) {
+        const url = getProp(node.props, "URL");
+        if (url && typeof url.value === "string") url.value = rewrite(url.value, "page");
+      }
+      if (node.kind === "Image" && node.span.file === layoutFile) {
+        const source = getProp(node.props, "SOURCE");
+        if (source && typeof source.value === "string") source.value = rewrite(source.value, "asset");
+      }
+      if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Use") {
+        visit(node.children);
+      }
+    }
+  };
+  visit(nodes);
 }
 
 /**
@@ -1200,6 +1268,7 @@ export function expandProgram(
       [],
     );
     page.body.children = expandPagesNodes(page.body.children, options, diagnostics);
+    relativizeLayoutTargets(page.body.children, layoutFile, options);
     markLayoutNavActive(page.body.children, layoutFile, options.pagePath);
   }
 

@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.12";
+export const SPEC_VERSION = "3.13";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.12.0";
+export const COMPILER_VERSION = "3.13.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -98,6 +98,7 @@ export const HEAD_PROPS: PropSpec[] = [
   { name: "ANALYTICS", type: "string", required: false, description: "Spec 3.5. Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\". Emits the standard gtag.js snippet in both targets and records an analytics proof claim. Anything not matching G-<letters/digits> is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it." },
   { name: "CANONICAL", type: "string", required: false, description: "Spec 3.9. The page's canonical absolute https URL, e.g. \"https://kelik.zee-developers.co.uk/forms.html\". Emits <link rel=\"canonical\"> plus Open Graph and Twitter tags derived from TITLE, DESCRIPTION and OGIMAGE, in both targets. Anything that is not an absolute https URL is KL3042." },
   { name: "OGIMAGE", type: "string", required: false, description: "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042." },
+  { name: "PUBLISHED", type: "string", required: false, description: "Spec 3.13. Article publication date as an ISO date or datetime (\\\"2026-12-11\\\" or \\\"2026-12-11T09:00:00Z\\\"). Emits article:published_time (with og:type article) and a schema.org BlogPosting JSON-LD block built from TITLE, DESCRIPTION, AUTHOR, CANONICAL and OGIMAGE, in both targets. A malformed date is KL3131. Kelik Studio's blog writes this on every post page." },
 ];
 
 /** Values allowed for BUSINESS TYPE (spec 3.5): schema.org types. */
@@ -849,6 +850,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "POSTGRES", type: "string", required: false, description: "PostgreSQL backend (spec 3.8): base URL of the generated API, e.g. \"https://api.example.com\". May be written on the DATA line (DATA \"orders\" POSTGRES \"https://...\") or as a POSTGRES prop line; a kelik.json \"sql\" entry can supply it instead. Invalid or missing API URL is KL3073." },
       { name: "ANONKEY", type: "string", required: false, description: "Supabase anon (public) key. Safe to publish — row-level security is the security boundary. Required for Supabase tables (KL3057); a service_role/secret key here is a hard error (KL3030)." },
       { name: "PUBLIC", type: "boolean", required: false, description: "Supabase backend: TRUE allows anonymous reads (RLS public-select policy), e.g. a public menu. A table with PRIVATE fields may not be PUBLIC (KL3058)." },
+      { name: "LOCAL", type: "boolean", required: false, description: "Spec 3.13. TRUE (or the LOCAL header keyword: DATA \"posts\" LOCAL) makes the table a local typed collection: its RECORDs are compile-time content with no runtime backend. BIND renders the records; DATATABLE/DATAFORM/DATASTATS, LIVE refresh and PRIVATE/ENCRYPTED fields need a real backend and are KL3137 on a LOCAL table. Kelik Studio's blog stores posts this way." },
       { name: "LIVE", type: "boolean", required: false, description: "Spec 3.12. TRUE (or the LIVE header keyword: DATA \"prices\" GITHUB \"owner/repo\" LIVE) marks the collection live-bound: BIND templates render its rows, the build bakes a snapshot, and the page runtime refreshes rows from the backend with no rebuild. Live tables must be publicly readable (KL3125) and carry a FIELD schema (KL3128). Not the DATATABLE LIVE prop (spec 3.7 realtime panels) — this is content freshness." },
       { name: "REPO", type: "string", required: false, values: [...REPO_VISIBILITIES], description: "Repository visibility: \"private\" (default) or \"public\". A table with PRIVATE fields in a public repository fails compilation (KL3033) — private client data never goes to a public repo, not even encrypted. A kelik.json \"data\" entry written by kelik db create records the real visibility and overrides this declaration." },
       { name: "SUBMIT", type: "string", required: false, values: [...SUBMIT_MODES], description: "Default write mode for forms bound to this table: \"direct\" (signed-in writes land immediately), \"pr\" (GitHub backend: submissions open a branch + Pull Request for the owner to merge; signed-out visitors get a prefilled GitHub issue link) or \"queue\" (Supabase backend: submissions insert as status=pending for the owner to approve). \"pr\" on Supabase / \"queue\" on GitHub is KL3036. Default \"direct\"." },
@@ -1144,6 +1146,14 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3127", meaning: "Invalid live value (spec 3.12): a LIVE prop that is not TRUE/FALSE, or a REFRESH interval outside 0 or 15–3600 seconds (error, with a fix)." },
   { code: "KL3128", meaning: "Live binding without a schema or snapshot (spec 3.12): a live table with no FIELD schema cannot be validated (error); a live table with no RECORD snapshot (warning) or never bound (warning)." },
   { code: "KL3129", meaning: "BIND inside FORM (spec 3.12): live content bindings render outside forms (error)." },
+  { code: "KL3130", meaning: "Invalid blog config (spec 3.13): kelik.json \"blog\" is malformed — missing title, a bad path, or a non-https siteUrl (error)." },
+  { code: "KL3131", meaning: "Invalid PUBLISHED date (spec 3.13): HEAD PUBLISHED is not an ISO date/datetime such as \"2026-12-11\" (error)." },
+  { code: "KL3132", meaning: "Invalid blog post (spec 3.13): a post in blog/posts.json fails the typed post schema — missing title, an invalid or duplicate slug, a bad status or date, or an unknown field (error at build/publish; the post is excluded and named)." },
+  { code: "KL3133", meaning: "Media library problem (spec 3.13): an image referenced by a page or post is missing from the library, or a library image has no alt text (warning; compile still enforces ALT with KL3014)." },
+  { code: "KL3134", meaning: "Extension refused by the safety check (spec 3.13): installing, configuring or inserting a Studio extension would make a page fail compile or proof verification, so nothing was changed (error)." },
+  { code: "KL3135", meaning: "Theme contrast unfixable (spec 3.13): no adjustment of a theme colour pair can reach WCAG AA against the site's other colours; the theme was not applied (error)." },
+  { code: "KL3136", meaning: "Unpublished post leak guard (spec 3.13): a draft or future-scheduled post was found in a publish payload (live rows or RSS) and was withheld (error; internal guard — report it as a Kelik bug if seen)." },
+  { code: "KL3137", meaning: "LOCAL table misuse (spec 3.13): a LOCAL table (compile-time content, no backend) is used with DATATABLE/DATAFORM/DATASTATS, LIVE refresh, or PRIVATE/ENCRYPTED fields — all of which need a runtime backend. Render LOCAL tables with BIND, or give the table a GITHUB/SUPABASE backend (error)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
   { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

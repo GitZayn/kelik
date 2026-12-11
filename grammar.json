@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.12",
-  "compilerVersion": "3.12.0",
+  "specVersion": "3.13",
+  "compilerVersion": "3.13.0",
   "language": "Kelik",
   "commands": [
     {
@@ -108,6 +108,12 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042."
+        },
+        {
+          "name": "PUBLISHED",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.13. Article publication date as an ISO date or datetime (\\\"2026-12-11\\\" or \\\"2026-12-11T09:00:00Z\\\"). Emits article:published_time (with og:type article) and a schema.org BlogPosting JSON-LD block built from TITLE, DESCRIPTION, AUTHOR, CANONICAL and OGIMAGE, in both targets. A malformed date is KL3131. Kelik Studio's blog writes this on every post page."
         }
       ],
       "example": "HEAD\n    TITLE \"Home\"\nEND HEAD",
@@ -4024,6 +4030,12 @@
           "description": "Supabase backend: TRUE allows anonymous reads (RLS public-select policy), e.g. a public menu. A table with PRIVATE fields may not be PUBLIC (KL3058)."
         },
         {
+          "name": "LOCAL",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.13. TRUE (or the LOCAL header keyword: DATA \"posts\" LOCAL) makes the table a local typed collection: its RECORDs are compile-time content with no runtime backend. BIND renders the records; DATATABLE/DATAFORM/DATASTATS, LIVE refresh and PRIVATE/ENCRYPTED fields need a real backend and are KL3137 on a LOCAL table. Kelik Studio's blog stores posts this way."
+        },
+        {
           "name": "LIVE",
           "type": "boolean",
           "required": false,
@@ -5262,6 +5274,12 @@
       "type": "string",
       "required": false,
       "description": "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042."
+    },
+    {
+      "name": "PUBLISHED",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.13. Article publication date as an ISO date or datetime (\\\"2026-12-11\\\" or \\\"2026-12-11T09:00:00Z\\\"). Emits article:published_time (with og:type article) and a schema.org BlogPosting JSON-LD block built from TITLE, DESCRIPTION, AUTHOR, CANONICAL and OGIMAGE, in both targets. A malformed date is KL3131. Kelik Studio's blog writes this on every post page."
     }
   ],
   "actions": [
@@ -5994,6 +6012,38 @@
     {
       "code": "KL3129",
       "meaning": "BIND inside FORM (spec 3.12): live content bindings render outside forms (error)."
+    },
+    {
+      "code": "KL3130",
+      "meaning": "Invalid blog config (spec 3.13): kelik.json \"blog\" is malformed — missing title, a bad path, or a non-https siteUrl (error)."
+    },
+    {
+      "code": "KL3131",
+      "meaning": "Invalid PUBLISHED date (spec 3.13): HEAD PUBLISHED is not an ISO date/datetime such as \"2026-12-11\" (error)."
+    },
+    {
+      "code": "KL3132",
+      "meaning": "Invalid blog post (spec 3.13): a post in blog/posts.json fails the typed post schema — missing title, an invalid or duplicate slug, a bad status or date, or an unknown field (error at build/publish; the post is excluded and named)."
+    },
+    {
+      "code": "KL3133",
+      "meaning": "Media library problem (spec 3.13): an image referenced by a page or post is missing from the library, or a library image has no alt text (warning; compile still enforces ALT with KL3014)."
+    },
+    {
+      "code": "KL3134",
+      "meaning": "Extension refused by the safety check (spec 3.13): installing, configuring or inserting a Studio extension would make a page fail compile or proof verification, so nothing was changed (error)."
+    },
+    {
+      "code": "KL3135",
+      "meaning": "Theme contrast unfixable (spec 3.13): no adjustment of a theme colour pair can reach WCAG AA against the site's other colours; the theme was not applied (error)."
+    },
+    {
+      "code": "KL3136",
+      "meaning": "Unpublished post leak guard (spec 3.13): a draft or future-scheduled post was found in a publish payload (live rows or RSS) and was withheld (error; internal guard — report it as a Kelik bug if seen)."
+    },
+    {
+      "code": "KL3137",
+      "meaning": "LOCAL table misuse (spec 3.13): a LOCAL table (compile-time content, no backend) is used with DATATABLE/DATAFORM/DATASTATS, LIVE refresh, or PRIVATE/ENCRYPTED fields — all of which need a runtime backend. Render LOCAL tables with BIND, or give the table a GITHUB/SUPABASE backend (error)."
     },
     {
       "code": "KL4001",

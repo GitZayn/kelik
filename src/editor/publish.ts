@@ -26,6 +26,8 @@ import type { FileProvider } from "./model.js";
 import { plainDiagnostics, type PlainDiagnostic } from "./plain.js";
 import { parseManifest } from "../assets/manifest.js";
 import { projectDataRepos } from "../project.js";
+import { prepareBlog, type PreparedBlog } from "../studio/blog.js";
+import type { LiveRow } from "../live/model.js";
 
 export interface PageBuild {
   file: string;
@@ -48,6 +50,12 @@ export interface PublishResult {
   totalBytes: number;
   claimsPassed: number;
   claimsTotal: number;
+  /**
+   * Blog publish payload (spec 3.13): visible-post rows for the
+   * live-data write after a successful publish, and the RSS path.
+   * Present only when the blog is enabled.
+   */
+  blog?: { visibleCount: number; liveRows: LiveRow[]; rssPath: string };
 }
 
 function resolveFrom(files: FileProvider, relPath: string): ResolvedFile | null {
@@ -146,6 +154,33 @@ export interface CompilePageResult {
   hasErrors: boolean;
 }
 
+/**
+ * Blog-aware compile context (spec 3.13): when the blog is
+ * enabled, generated blog sources overlay the provider and the
+ * augmented page list makes blog paths known to link checks and
+ * PAGES navigation. A leak-guard failure becomes an error
+ * diagnostic, never a crash.
+ */
+function blogContext(
+  project: KelikProject,
+  files: FileProvider,
+  now: Date,
+): { project: KelikProject; files: FileProvider; prepared: PreparedBlog | null; guardError: string | null } {
+  if (project.blog === null) return { project, files, prepared: null, guardError: null };
+  try {
+    const prepared = prepareBlog(project, files, now);
+    if (prepared === null) return { project, files, prepared: null, guardError: null };
+    return { project: prepared.project, files: prepared.files, prepared, guardError: null };
+  } catch (err) {
+    return {
+      project,
+      files,
+      prepared: null,
+      guardError: err instanceof Error ? err.message : "The blog safety check failed.",
+    };
+  }
+}
+
 /** Compile one page (preview or publish) from the provider. */
 export function compilePage(
   project: KelikProject,
@@ -153,7 +188,11 @@ export function compilePage(
   pageFile: string,
   pagePath: string,
   targetOverride?: "html" | "canvas",
+  now: Date = new Date(),
 ): CompilePageResult {
+  const ctx = blogContext(project, files, now);
+  project = ctx.project;
+  files = ctx.files;
   const source = files.read(pageFile);
   if (source === null) {
     return {
@@ -187,11 +226,33 @@ export function compilePage(
     supabase: project.supabase ?? undefined,
     sql: project.sql ?? undefined,
   });
-  const hasErrors = result.diagnostics.some((d) => d.severity === "error");
+  const diagnostics = plainDiagnostics(result.diagnostics, pageFile);
+  // Blog problems surface on blog pages; the leak guard surfaces
+  // everywhere (it means the publish payload itself is unsafe).
+  if (ctx.guardError !== null) {
+    diagnostics.push({
+      code: "KL3136",
+      severity: "error",
+      plain: ctx.guardError,
+      technical: ctx.guardError,
+      file: "blog/posts.json",
+    });
+  } else if (ctx.prepared !== null && (pageFile === "src/blog.kelik" || pageFile.startsWith("src/blog/"))) {
+    for (const problem of ctx.prepared.problems) {
+      diagnostics.push({
+        code: problem.code,
+        severity: problem.severity,
+        plain: problem.plain,
+        technical: problem.plain,
+        file: "blog/posts.json",
+      });
+    }
+  }
+  const hasErrors = diagnostics.some((d) => d.severity === "error");
   return {
     html: result.html,
     bytes: result.bytes,
-    diagnostics: plainDiagnostics(result.diagnostics, pageFile),
+    diagnostics,
     hasErrors,
   };
 }
@@ -200,11 +261,14 @@ export function compilePage(
  * Build + verify the whole site. Returns output files only when
  * every page compiles clean and every proof verifies.
  */
-export function buildSite(project: KelikProject, files: FileProvider): PublishResult {
+export function buildSite(project: KelikProject, files: FileProvider, now: Date = new Date()): PublishResult {
+  const ctx = blogContext(project, files, now);
+  const effectiveProject = ctx.project;
+  const effectiveFiles = ctx.files;
   const pageEntries =
-    project.pages.length > 0
-      ? project.pages
-      : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+    effectiveProject.pages.length > 0
+      ? effectiveProject.pages
+      : [{ file: effectiveProject.entry, path: effectiveProject.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
 
   const outFiles: Record<string, string> = {};
   const pages: PageBuild[] = [];
@@ -213,8 +277,31 @@ export function buildSite(project: KelikProject, files: FileProvider): PublishRe
   let claimsPassed = 0;
   let claimsTotal = 0;
 
+  if (ctx.guardError !== null) {
+    problems.push({
+      code: "KL3136",
+      severity: "error",
+      plain: ctx.guardError,
+      technical: ctx.guardError,
+      file: "blog/posts.json",
+    });
+  }
+  if (ctx.prepared !== null) {
+    for (const problem of ctx.prepared.problems) {
+      if (problem.severity === "error") {
+        problems.push({
+          code: problem.code,
+          severity: "error",
+          plain: problem.plain,
+          technical: problem.plain,
+          file: "blog/posts.json",
+        });
+      }
+    }
+  }
+
   for (const entry of pageEntries) {
-    const compiled = compilePage(project, files, entry.file, entry.path);
+    const compiled = compilePage(effectiveProject, effectiveFiles, entry.file, entry.path, undefined, now);
     const pageProblems = compiled.diagnostics.filter((d) => d.severity === "error");
     let passed = 0;
     let total = 0;
@@ -258,7 +345,25 @@ export function buildSite(project: KelikProject, files: FileProvider): PublishRe
     });
   }
 
-  const ok = pages.every((p) => p.ok);
+  // Blog problems surface both site-wide and on the blog page;
+  // report each once.
+  const seenProblems = new Set<string>();
+  const dedupedProblems = problems.filter((p) => {
+    const key = `${p.code}|${p.plain}`;
+    if (seenProblems.has(key)) return false;
+    seenProblems.add(key);
+    return true;
+  });
+  problems.length = 0;
+  problems.push(...dedupedProblems);
+
+  const ok = pages.every((p) => p.ok) && !problems.some((p) => p.severity === "error");
+  if (ok && ctx.prepared !== null) {
+    for (const [path, contents] of Object.entries(ctx.prepared.extraFiles)) {
+      outFiles[path] = contents;
+      totalBytes += Buffer.byteLength(contents, "utf8");
+    }
+  }
   return {
     ok,
     files: ok ? outFiles : {},
@@ -267,5 +372,14 @@ export function buildSite(project: KelikProject, files: FileProvider): PublishRe
     totalBytes: ok ? totalBytes : 0,
     claimsPassed,
     claimsTotal,
+    ...(ctx.prepared !== null
+      ? {
+          blog: {
+            visibleCount: ctx.prepared.visible.length,
+            liveRows: ctx.prepared.liveRows,
+            rssPath: ctx.prepared.rssPath,
+          },
+        }
+      : {}),
   };
 }

@@ -73,6 +73,7 @@
       init.body = JSON.stringify(opts.body);
       headers["content-type"] = "application/json";
     }
+    if (opts.headers) Object.assign(headers, opts.headers);
     if (state.csrf && init.method !== "GET") headers["x-kelik-csrf"] = state.csrf;
     return fetch(apiBase() + path, init).then(function (res) {
       return res.json().catch(function () { return { ok: false, error: "Unexpected response." }; }).then(function (data) {
@@ -208,6 +209,11 @@
     { id: "sites", label: "My Sites", icon: "▦" },
     { id: "create", label: "Create Website", icon: "+" },
     { id: "edit", label: "Edit", icon: "✎" },
+    { id: "themes", label: "Themes", icon: "◑" },
+    { id: "posts", label: "Posts", icon: "✒" },
+    { id: "media", label: "Media", icon: "▣" },
+    { id: "extensions", label: "Extensions", icon: "⬡" },
+    { id: "menus", label: "Menus", icon: "≣" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
     { id: "settings", label: "Settings", icon: "☰" },
@@ -282,6 +288,11 @@
     if (state.view === "sites") return renderSites(main);
     if (state.view === "create") return renderCreate(main);
     if (state.view === "edit") return renderEdit(main);
+    if (state.view === "themes") return renderThemes(main);
+    if (state.view === "posts") return renderPosts(main);
+    if (state.view === "media") return renderMedia(main);
+    if (state.view === "extensions") return renderExtensions(main);
+    if (state.view === "menus") return renderMenus(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
     if (state.view === "settings") return renderSettings(main);
@@ -713,6 +724,16 @@
             });
           });
           card.appendChild(field("New photo", fileInput, "Checked and resized automatically. SVG files are not accepted."));
+          card.appendChild(h("button", {
+            class: "btn btn-small btn-ghost", type: "button", text: "Choose from Media library",
+            onclick: function () {
+              mediaPicker(function (m) {
+                uploadedPath = m.path;
+                if (m.alt) altInput.value = m.alt;
+                err.appendChild(alertBox("ok", "Library photo chosen — press Save to use it."));
+              });
+            },
+          }));
           card.appendChild(field("Photo description (alt text)", altInput, "Helps visitors who cannot see the photo, and helps Google."));
           card.appendChild(h("button", {
             class: "btn", type: "button", text: "Save photo",
@@ -1116,6 +1137,786 @@
         return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: t })]);
       })),
     ]));
+  }
+
+  /* ---------- Studio Power Pack (spec 3.13) ---------- */
+
+  function mediaThumbUrl(entry) {
+    var variant = (entry.variants || []).filter(function (v) { return v.width === 480; })[0];
+    var rel = variant ? variant.src : entry.path;
+    if (state.config.mode === "site") return "../" + rel;
+    return apiBase() + "/preview-assets/" + encodeURIComponent(state.siteId) + "/" + rel;
+  }
+
+  function openModal(title, bodyNodes) {
+    var overlay = h("div", { class: "modal-overlay" });
+    var box = h("div", { class: "modal-box" }, [
+      h("div", { class: "spread" }, [
+        h("h3", { text: title }),
+        h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Close", onclick: function () { overlay.remove(); } }),
+      ]),
+    ].concat(bodyNodes));
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    return overlay;
+  }
+
+  function mediaPicker(onPick) {
+    var holder = h("div", {}, [alertBox("info", "Loading your photos…")]);
+    var overlay = openModal("Choose a photo", [holder]);
+    siteApi("/media").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      if (!data.media.length) {
+        holder.appendChild(h("p", { class: "sub", text: "No photos yet — upload some in the Media section first." }));
+        return;
+      }
+      var grid = h("div", { class: "media-grid" });
+      data.media.forEach(function (m) {
+        grid.appendChild(h("button", {
+          class: "media-pick", type: "button",
+          onclick: function () { overlay.remove(); onPick(m); },
+        }, [
+          h("img", { src: mediaThumbUrl(m), alt: m.alt || "" }),
+          h("span", { text: m.path.split("/").pop() }),
+        ]));
+      });
+      holder.appendChild(grid);
+    });
+  }
+
+  /* ---------- Themes ---------- */
+  function renderThemes(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Themes" }));
+    main.appendChild(h("p", { class: "sub", text: "One click restyles your whole website. Every theme is checked for readable colours on your content — anything too faint is adjusted automatically and explained. Applying a theme is a draft until you publish, and you can go back any time from Publish & History." }));
+    var holder = h("div", {}, [alertBox("info", "Loading themes…")]);
+    main.appendChild(holder);
+    siteApi("/themes").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      if (state.flash) {
+        msg.appendChild(alertBox("ok", state.flash));
+        (state.flashNotes || []).forEach(function (n) { msg.appendChild(alertBox("info", n)); });
+        state.flash = null;
+        state.flashNotes = null;
+      }
+
+      var grid = h("div", { class: "theme-grid" });
+      data.presets.forEach(function (preset) {
+        var isCurrent = data.current && data.current.id === preset.id;
+        var frame = h("iframe", {
+          class: "theme-frame",
+          sandbox: "allow-scripts",
+          title: preset.name + " preview",
+          loading: "lazy",
+        });
+        frame.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) + "/themes/preview/" + encodeURIComponent(preset.id);
+        var card = h("div", { class: "card theme-card" }, [
+          h("div", { class: "theme-preview" }, [frame]),
+          h("div", { class: "spread" }, [
+            h("h3", { text: preset.name }),
+            isCurrent ? h("span", { class: "badge badge-live", text: "Current theme" }) : null,
+          ]),
+          h("p", { class: "sub", text: preset.description }),
+          h("div", { class: "swatches" }, ["brand", "accent", "paper", "ink"].map(function (key) {
+            var sw = h("span", { class: "swatch", title: key + " " + preset.palette[key] });
+            sw.style.background = preset.palette[key];
+            return sw;
+          })),
+          h("button", {
+            class: "btn", type: "button", text: isCurrent ? "Re-apply theme" : "Apply theme",
+            onclick: function () {
+              clear(msg);
+              msg.appendChild(alertBox("info", "Applying " + preset.name + " and running the safety check…"));
+              siteApi("/themes/apply", { method: "POST", body: { presetId: preset.id } }).then(function (r) {
+                clear(msg);
+                if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
+                state.flash = "Theme applied as a draft. Preview it in Edit, then publish when you are happy.";
+                state.flashNotes = r.notes || [];
+                renderShell();
+              });
+            },
+          }),
+        ]);
+        grid.appendChild(card);
+      });
+      holder.appendChild(grid);
+
+      /* Customise panel */
+      var customCard = h("div", { class: "card" }, [
+        h("h3", { text: "Customise colours" }),
+        h("p", { class: "sub", text: "Pick your own colours. The readout shows whether text stays readable (4.5:1 or better); colours that fail are adjusted for you when you apply." }),
+      ]);
+      var base = data.presets[0];
+      var inputs = {};
+      var readout = h("div", { class: "contrast-readout" });
+      var timer = null;
+      function checkContrast() {
+        var payload = {
+          brand: inputs.brand.value,
+          accent: inputs.accent.value,
+          paper: inputs.paper.value,
+          ink: inputs.ink.value,
+        };
+        siteApi("/themes/contrast", { method: "POST", body: payload }).then(function (r) {
+          clear(readout);
+          if (!r.ok) { readout.appendChild(alertBox("bad", r.error)); return; }
+          r.pairs.forEach(function (p) {
+            readout.appendChild(h("div", { class: "contrast-row" }, [
+              h("span", { text: p.label }),
+              h("span", { class: "badge " + (p.ratio >= 4.5 ? "badge-live" : "badge-draft"), text: p.ratio.toFixed(2) + ":1" }),
+            ]));
+          });
+          (r.notes || []).forEach(function (n) { readout.appendChild(alertBox("info", n)); });
+        });
+      }
+      ["brand", "accent", "paper", "ink"].forEach(function (key) {
+        var labels = { brand: "Main colour", accent: "Accent colour", paper: "Background", ink: "Text colour" };
+        var input = h("input", { class: "input color-input", type: "color" });
+        input.value = base.palette[key];
+        inputs[key] = input;
+        input.addEventListener("input", function () {
+          clearTimeout(timer);
+          timer = setTimeout(checkContrast, 250);
+        });
+        customCard.appendChild(field(labels[key], input));
+      });
+      customCard.appendChild(readout);
+      customCard.appendChild(h("button", {
+        class: "btn", type: "button", text: "Apply custom colours",
+        onclick: function () {
+          clear(msg);
+          msg.appendChild(alertBox("info", "Applying your colours and running the safety check…"));
+          siteApi("/themes/apply", {
+            method: "POST",
+            body: {
+              presetId: base.id,
+              custom: { brand: inputs.brand.value, accent: inputs.accent.value, paper: inputs.paper.value, ink: inputs.ink.value },
+            },
+          }).then(function (r) {
+            clear(msg);
+            if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
+            state.flash = "Custom colours applied as a draft. Preview in Edit, then publish.";
+            state.flashNotes = r.notes || [];
+            renderShell();
+          });
+        },
+      }));
+      holder.appendChild(customCard);
+      checkContrast();
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load themes."));
+    });
+  }
+
+  /* ---------- Posts (Blog) ---------- */
+  function renderPosts(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Posts" }));
+    main.appendChild(h("p", { class: "sub", text: "Write news and articles for your website. Drafts stay private, scheduled posts appear on their date, and every published post gets its own page plus a spot in your RSS feed." }));
+    var holder = h("div", {}, [alertBox("info", "Loading posts…")]);
+    main.appendChild(holder);
+    siteApi("/posts").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      (data.problems || []).forEach(function (p) {
+        msg.appendChild(alertBox(p.severity === "error" ? "bad" : "info", p.plain));
+      });
+
+      if (!data.blog) {
+        var title = textInput("News & tips");
+        var description = textInput("");
+        var author = textInput("");
+        var siteUrl = textInput("", { placeholder: "https://example.co.uk" });
+        holder.appendChild(h("div", { class: "card" }, [
+          h("h3", { text: "Start your blog" }),
+          h("p", { class: "sub", text: "Your blog gets its own page (blog.html), a page per post, and an RSS feed readers can subscribe to." }),
+          field("Blog title", title),
+          field("Short description", description),
+          field("Your name (shown as the author)", author),
+          field("Website address", siteUrl, "Used for share links and the RSS feed. Leave empty if you do not have a domain yet."),
+          h("button", {
+            class: "btn", type: "button", text: "Turn on the blog",
+            onclick: function () {
+              siteApi("/blog/enable", {
+                method: "POST",
+                body: { title: title.value, description: description.value, author: author.value, siteUrl: siteUrl.value },
+              }).then(function (r) {
+                if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+                renderShell();
+              });
+            },
+          }),
+        ]));
+        return;
+      }
+
+      var editorHolder = h("div", {});
+      var listHolder = h("div", {});
+      var search = textInput("", { placeholder: "Search posts…" });
+      var filter = h("select", { class: "input" }, [
+        h("option", { value: "all", text: "All posts" }),
+        h("option", { value: "live", text: "Live" }),
+        h("option", { value: "scheduled", text: "Scheduled" }),
+        h("option", { value: "draft", text: "Drafts" }),
+      ]);
+
+      function statusBadge(post) {
+        var labels = { live: "Live", scheduled: "Scheduled", draft: "Draft" };
+        return h("span", { class: "badge " + (post.displayStatus === "live" ? "badge-live" : "badge-draft"), text: labels[post.displayStatus] || post.displayStatus });
+      }
+
+      function drawList() {
+        clear(listHolder);
+        var needle = search.value.toLowerCase();
+        var wanted = filter.value;
+        var shown = data.posts.filter(function (p) {
+          if (wanted !== "all" && p.displayStatus !== wanted) return false;
+          if (needle && (p.title + " " + p.slug + " " + (p.categories || []).join(" ")).toLowerCase().indexOf(needle) === -1) return false;
+          return true;
+        });
+        if (!shown.length) {
+          listHolder.appendChild(h("p", { class: "sub", text: data.posts.length ? "No posts match." : "No posts yet — write your first one." }));
+          return;
+        }
+        shown.forEach(function (post) {
+          listHolder.appendChild(h("div", { class: "card post-row" }, [
+            h("div", { class: "spread" }, [
+              h("div", {}, [
+                h("h3", { text: post.title }),
+                h("div", { class: "sub", text: post.path + (post.publishAt ? " · " + new Date(post.publishAt).toLocaleString() : "") }),
+              ]),
+              statusBadge(post),
+            ]),
+            h("div", { class: "row" }, [
+              h("button", { class: "btn btn-small", type: "button", text: "Edit", onclick: function () { drawEditor(post); } }),
+              h("button", {
+                class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+                onclick: function () {
+                  if (!window.confirm("Delete \"" + post.title + "\"? This removes the post from your draft; publishing makes it official.")) return;
+                  siteApi("/posts/delete", { method: "POST", body: { slug: post.slug } }).then(function (r) {
+                    if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+                    renderShell();
+                  });
+                },
+              }),
+            ]),
+          ]));
+        });
+      }
+
+      function drawEditor(post) {
+        clear(editorHolder);
+        var isNew = !post;
+        post = post || { slug: "", title: "", body: "", excerpt: "", cover: "", coverAlt: "", categories: [], tags: [], author: "", status: "draft", publishAt: null, seoTitle: "", seoDescription: "" };
+        var title = textInput(post.title);
+        var slug = textInput(post.slug, { placeholder: "auto from the title" });
+        var bodyArea = h("textarea", { class: "input post-body-input", rows: "14" });
+        bodyArea.value = post.body || "";
+        var excerpt = h("textarea", { class: "input", rows: "3" });
+        excerpt.value = post.excerpt || "";
+        var coverAlt = textInput(post.coverAlt || "");
+        var coverState = { path: post.cover || "" };
+        var coverLabel = h("div", { class: "sub", text: coverState.path ? "Cover: " + coverState.path : "No cover photo (a branded placeholder is used)." });
+        var categories = textInput((post.categories || []).join(", "));
+        var tags = textInput((post.tags || []).join(", "));
+        var author = textInput(post.author || "");
+        var status = h("select", { class: "input" }, [
+          h("option", { value: "draft", text: "Draft (private)" }),
+          h("option", { value: "published", text: "Published" }),
+        ]);
+        status.value = post.status || "draft";
+        var publishAt = h("input", { class: "input", type: "datetime-local" });
+        if (post.publishAt) publishAt.value = post.publishAt.slice(0, 16);
+        var seoTitle = textInput(post.seoTitle || "");
+        var seoDescription = h("textarea", { class: "input", rows: "2" });
+        seoDescription.value = post.seoDescription || "";
+        var err = h("div", {});
+
+        var card = h("div", { class: "card" }, [
+          h("h3", { text: isNew ? "Write a post" : "Edit post" }),
+          err,
+          field("Title", title),
+          field("Web address (slug)", slug, "Lowercase letters, numbers and hyphens. Leave empty to use the title."),
+          field("Post text", bodyArea, "Blank line = new paragraph. ## Heading · - list item · > quote · [link text](page.html) · ![photo description](assets/photo.jpg)"),
+          field("Summary (shown in the blog list)", excerpt, "Leave empty to use the first paragraph."),
+          coverLabel,
+          h("div", { class: "row" }, [
+            h("button", {
+              class: "btn btn-small", type: "button", text: "Choose cover from Media",
+              onclick: function () {
+                mediaPicker(function (m) {
+                  coverState.path = m.path;
+                  coverLabel.textContent = "Cover: " + m.path;
+                  if (!coverAlt.value && m.alt) coverAlt.value = m.alt;
+                });
+              },
+            }),
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "No cover",
+              onclick: function () { coverState.path = ""; coverLabel.textContent = "No cover photo (a branded placeholder is used)."; },
+            }),
+          ]),
+          field("Cover photo description", coverAlt),
+          field("Categories (comma separated)", categories),
+          field("Tags (comma separated)", tags),
+          field("Author", author),
+          field("Status", status),
+          field("Publish on (leave empty to go live straight away)", publishAt, "A future date keeps the post hidden everywhere until then — pages, RSS and live data included."),
+          field("Search title (optional)", seoTitle),
+          field("Search description (optional)", seoDescription),
+          h("div", { class: "row" }, [
+            h("button", {
+              class: "btn", type: "button", text: "Save post",
+              onclick: function () {
+                var splitList = function (v) { return v.split(",").map(function (s) { return s.trim(); }).filter(Boolean); };
+                siteApi("/posts/save", {
+                  method: "POST",
+                  body: {
+                    originalSlug: isNew ? "" : post.slug,
+                    slug: slug.value.trim(),
+                    title: title.value,
+                    body: bodyArea.value,
+                    excerpt: excerpt.value,
+                    cover: coverState.path,
+                    coverAlt: coverAlt.value,
+                    categories: splitList(categories.value),
+                    tags: splitList(tags.value),
+                    author: author.value,
+                    status: status.value,
+                    publishAt: publishAt.value ? new Date(publishAt.value).toISOString() : null,
+                    seoTitle: seoTitle.value,
+                    seoDescription: seoDescription.value,
+                  },
+                }).then(function (r) {
+                  if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
+                  renderShell();
+                });
+              },
+            }),
+            h("button", { class: "btn btn-ghost", type: "button", text: "Cancel", onclick: function () { clear(editorHolder); } }),
+          ]),
+        ]);
+        editorHolder.appendChild(card);
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+
+      holder.appendChild(h("div", { class: "card" }, [
+        h("div", { class: "spread" }, [
+          h("div", { style: "min-width:220px;flex:1" }, [field("Search", search)]),
+          h("div", { style: "min-width:180px" }, [field("Show", filter)]),
+          h("button", { class: "btn", type: "button", text: "Write a post", onclick: function () { drawEditor(null); } }),
+        ]),
+      ]));
+      holder.appendChild(editorHolder);
+      holder.appendChild(listHolder);
+      search.addEventListener("input", drawList);
+      filter.addEventListener("change", drawList);
+      drawList();
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load posts."));
+    });
+  }
+
+  /* ---------- Media ---------- */
+  function renderMedia(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Media" }));
+    main.appendChild(h("p", { class: "sub", text: "All your website photos in one place. Uploads are checked, resized for phones automatically, and ready to use anywhere. Photos without a description are flagged — descriptions help screen-reader visitors and Google." }));
+    var holder = h("div", {}, [alertBox("info", "Loading your photos…")]);
+    main.appendChild(holder);
+    siteApi("/media").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+
+      var fileInput = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", multiple: "multiple" });
+      var altInput = textInput("", { placeholder: "Describe the photo(s)" });
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Upload photos" }),
+        field("Photos", fileInput, "PNG, JPG, WebP or GIF, under 8 MB each. SVG files are refused because they can contain code."),
+        field("Description (alt text)", altInput),
+        h("button", {
+          class: "btn", type: "button", text: "Upload",
+          onclick: function () {
+            var files = Array.prototype.slice.call(fileInput.files || []);
+            if (!files.length) { clear(msg); msg.appendChild(alertBox("bad", "Choose at least one photo first.")); return; }
+            clear(msg);
+            msg.appendChild(alertBox("info", "Uploading " + files.length + " photo(s)…"));
+            var chain = Promise.resolve();
+            files.forEach(function (file) {
+              chain = chain.then(function () {
+                return file.arrayBuffer().then(function (buf) {
+                  return siteApi("/media/upload", { method: "POST", raw: buf, headers: { "x-kelik-alt": altInput.value } });
+                }).then(function (r) {
+                  if (!r.ok) throw new Error(r.error);
+                });
+              });
+            });
+            chain.then(function () { renderShell(); }).catch(function (e) {
+              clear(msg);
+              msg.appendChild(alertBox("bad", e.message));
+            });
+          },
+        }),
+      ]));
+
+      var search = textInput("", { placeholder: "Search photos…" });
+      var gridHolder = h("div", {});
+      holder.appendChild(h("div", { class: "card" }, [field("Search", search)]));
+      holder.appendChild(gridHolder);
+
+      function drawGrid() {
+        clear(gridHolder);
+        var needle = search.value.toLowerCase();
+        var shown = data.media.filter(function (m) {
+          return !needle || (m.path + " " + m.alt).toLowerCase().indexOf(needle) !== -1;
+        });
+        if (!shown.length) {
+          gridHolder.appendChild(h("p", { class: "sub", text: data.media.length ? "No photos match." : "No photos yet — upload your first one above." }));
+          return;
+        }
+        var grid = h("div", { class: "media-grid" });
+        shown.forEach(function (m) {
+          var altEdit = textInput(m.alt, { placeholder: "Describe this photo" });
+          var cardMsg = h("div", {});
+          var card = h("div", { class: "card media-card" }, [
+            h("img", { class: "media-thumb", src: mediaThumbUrl(m), alt: m.alt || "" }),
+            h("div", { class: "sub", text: m.path }),
+            h("div", { class: "sub", text: (m.width && m.height ? m.width + "×" + m.height + " · " : "") + Math.max(1, Math.round(m.bytes / 1024)) + " KB" + (m.variants.length ? " · phone sizes ready" : "") }),
+            m.missingAlt ? h("span", { class: "badge badge-draft", text: "Needs a description" }) : null,
+            m.usedIn.length ? h("div", { class: "sub", text: "Used in: " + m.usedIn.join(", ") }) : h("div", { class: "sub", text: "Not used yet" }),
+            cardMsg,
+            field("Description", altEdit),
+            h("div", { class: "row" }, [
+              h("button", {
+                class: "btn btn-small", type: "button", text: "Save description",
+                onclick: function () {
+                  siteApi("/media/alt", { method: "POST", body: { path: m.path, alt: altEdit.value } }).then(function (r) {
+                    clear(cardMsg);
+                    cardMsg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Description saved." : r.error));
+                  });
+                },
+              }),
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Crop / resize", onclick: function () { openCropper(m); } }),
+              h("button", {
+                class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+                onclick: function () {
+                  function attempt(force) {
+                    siteApi("/media/delete", { method: "POST", body: { path: m.path, force: force } }).then(function (r) {
+                      if (r.ok) { renderShell(); return; }
+                      clear(cardMsg);
+                      cardMsg.appendChild(alertBox("bad", r.error));
+                      if (!force && m.usedIn.length) {
+                        cardMsg.appendChild(h("button", {
+                          class: "btn btn-small", type: "button", text: "Delete anyway",
+                          onclick: function () { attempt(true); },
+                        }));
+                      }
+                    });
+                  }
+                  if (window.confirm("Delete this photo? The file moves to your history trash, so it can be recovered.")) attempt(false);
+                },
+              }),
+            ]),
+          ]);
+          grid.appendChild(card);
+        });
+        gridHolder.appendChild(grid);
+      }
+      search.addEventListener("input", drawGrid);
+      drawGrid();
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load media."));
+    });
+  }
+
+  function openCropper(m) {
+    var img = new Image();
+    var canvas = h("canvas", { class: "crop-canvas" });
+    var widthInput = h("input", { class: "input", type: "number", min: "100", max: "1600" });
+    widthInput.value = String(m.width || 1200);
+    var err = h("div", {});
+    var sel = null;
+    var dragStart = null;
+    var overlay = openModal("Crop / resize — " + m.path.split("/").pop(), [
+      h("p", { class: "sub", text: "Drag on the photo to choose the part to keep, then set the final width. The photo keeps the same file name, so every page using it updates." }),
+      canvas,
+      field("Final width (pixels)", widthInput),
+      err,
+      h("div", { class: "row" }, [
+        h("button", {
+          class: "btn", type: "button", text: "Apply crop",
+          onclick: function () {
+            var targetW = Math.max(100, Math.min(1600, Number(widthInput.value) || img.naturalWidth));
+            var sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+            if (sel && sel.w > 8 && sel.h > 8) {
+              var scale = img.naturalWidth / canvas.width;
+              sx = Math.round(sel.x * scale);
+              sy = Math.round(sel.y * scale);
+              sw = Math.round(sel.w * scale);
+              sh = Math.round(sel.h * scale);
+            }
+            var out = document.createElement("canvas");
+            out.width = Math.min(targetW, sw);
+            out.height = Math.max(1, Math.round((sh * out.width) / sw));
+            out.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, out.width, out.height);
+            out.toBlob(function (blob) {
+              if (!blob) { err.appendChild(alertBox("bad", "The crop could not be created.")); return; }
+              blob.arrayBuffer().then(function (buf) {
+                return siteApi("/media/replace", { method: "POST", raw: buf, headers: { "x-kelik-path": m.path } });
+              }).then(function (r) {
+                if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
+                overlay.remove();
+                renderShell();
+              });
+            }, "image/jpeg", 0.88);
+          },
+        }),
+        h("button", { class: "btn btn-ghost", type: "button", text: "Cancel", onclick: function () { overlay.remove(); } }),
+      ]),
+    ]);
+    img.onload = function () {
+      var maxW = 640;
+      var scale = Math.min(1, maxW / img.naturalWidth);
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    };
+    img.src = mediaThumbUrl(m);
+    function pos(ev) {
+      var rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(canvas.width, ((ev.clientX - rect.left) / rect.width) * canvas.width)),
+        y: Math.max(0, Math.min(canvas.height, ((ev.clientY - rect.top) / rect.height) * canvas.height)),
+      };
+    }
+    canvas.addEventListener("pointerdown", function (ev) { dragStart = pos(ev); sel = null; });
+    canvas.addEventListener("pointermove", function (ev) {
+      if (!dragStart) return;
+      var p = pos(ev);
+      sel = {
+        x: Math.min(dragStart.x, p.x), y: Math.min(dragStart.y, p.y),
+        w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y),
+      };
+      var ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "#0b57d0";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sel.x, sel.y, sel.w, sel.h);
+    });
+    canvas.addEventListener("pointerup", function () { dragStart = null; });
+  }
+
+  /* ---------- Extensions ---------- */
+  function renderExtensions(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Extensions" }));
+    main.appendChild(h("p", { class: "sub", text: "Add ready-made sections — headers, pricing, reviews, forms and more. Every install runs the full safety check: an extension that would break your site cannot be installed, and you are told why in plain words." }));
+    var holder = h("div", {}, [alertBox("info", "Loading extensions…")]);
+    main.appendChild(holder);
+    loadModel().then(function () {
+      return siteApi("/extensions");
+    }).then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      var categories = {};
+      data.extensions.forEach(function (ext) {
+        (categories[ext.category] = categories[ext.category] || []).push(ext);
+      });
+      Object.keys(categories).sort().forEach(function (category) {
+        holder.appendChild(h("h2", { text: category }));
+        var grid = h("div", { class: "ext-grid" });
+        categories[category].forEach(function (ext) {
+          var cardMsg = h("div", {});
+          var children = [
+            h("div", { class: "spread" }, [
+              h("h3", { text: ext.name }),
+              ext.installed
+                ? h("span", { class: "badge badge-live", text: "Installed v" + ext.installedVersion })
+                : h("span", { class: "badge badge-draft", text: "v" + ext.version }),
+            ]),
+            h("p", { class: "sub", text: ext.description }),
+            cardMsg,
+          ];
+          if (ext.needsNewerKelik) {
+            children.push(alertBox("info", "Needs Kelik " + ext.minKelik + " or newer — update Kelik to install this."));
+          }
+          if (!ext.installed) {
+            children.push(h("button", {
+              class: "btn", type: "button", text: "Install",
+              onclick: function () {
+                clear(cardMsg);
+                cardMsg.appendChild(alertBox("info", "Installing and running the safety check…"));
+                siteApi("/extensions/install", { method: "POST", body: { name: ext.name } }).then(function (r) {
+                  if (!r.ok) { clear(cardMsg); cardMsg.appendChild(alertBox("bad", r.error)); return; }
+                  renderShell();
+                });
+              },
+            }));
+          } else {
+            if (ext.usedIn.length) {
+              children.push(h("div", { class: "sub", text: "On your pages: " + ext.usedIn.join(", ") }));
+            }
+            var settingInputs = {};
+            ext.settings.forEach(function (setting) {
+              var input;
+              if (setting.type === "CHOICE") {
+                input = h("select", { class: "input" }, (setting.choices || []).map(function (c) {
+                  return h("option", { value: c, text: c });
+                }));
+                input.value = ext.settingValues[setting.name] || "";
+              } else if (setting.type === "BOOL") {
+                input = h("select", { class: "input" }, [
+                  h("option", { value: "TRUE", text: "Yes" }),
+                  h("option", { value: "FALSE", text: "No" }),
+                ]);
+                input.value = ext.settingValues[setting.name] || "FALSE";
+              } else {
+                input = textInput(ext.settingValues[setting.name] || "");
+              }
+              settingInputs[setting.name] = input;
+              children.push(field(setting.label, input));
+            });
+            children.push(h("div", { class: "row" }, [
+              h("button", {
+                class: "btn btn-small", type: "button", text: "Save settings",
+                onclick: function () {
+                  var values = {};
+                  Object.keys(settingInputs).forEach(function (k) { values[k] = settingInputs[k].value; });
+                  siteApi("/extensions/settings", { method: "POST", body: { name: ext.name, values: values } }).then(function (r) {
+                    clear(cardMsg);
+                    cardMsg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Settings saved as a draft." : r.error));
+                  });
+                },
+              }),
+            ]));
+            var pageSelect = h("select", { class: "input" }, (state.model ? state.model.pages : []).map(function (p) {
+              return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
+            }));
+            children.push(field("Add to page", pageSelect));
+            children.push(h("div", { class: "row" }, [
+              h("button", {
+                class: "btn btn-small", type: "button", text: "Add to page",
+                onclick: function () {
+                  siteApi("/extensions/insert", { method: "POST", body: { name: ext.name, file: pageSelect.value } }).then(function (r) {
+                    clear(cardMsg);
+                    cardMsg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Added as a draft — preview it in Edit." : r.error));
+                  });
+                },
+              }),
+              h("button", {
+                class: "btn btn-small btn-ghost", type: "button", text: "Uninstall",
+                onclick: function () {
+                  function attempt(force) {
+                    siteApi("/extensions/uninstall", { method: "POST", body: { name: ext.name, force: force } }).then(function (r) {
+                      if (r.ok) { renderShell(); return; }
+                      clear(cardMsg);
+                      cardMsg.appendChild(alertBox("bad", r.error));
+                      if (!force && ext.usedIn.length) {
+                        cardMsg.appendChild(h("button", {
+                          class: "btn btn-small", type: "button", text: "Uninstall and remove from pages",
+                          onclick: function () { attempt(true); },
+                        }));
+                      }
+                    });
+                  }
+                  attempt(false);
+                },
+              }),
+            ]));
+          }
+          grid.appendChild(h("div", { class: "card" }, children));
+        });
+        holder.appendChild(grid);
+      });
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load extensions."));
+    });
+  }
+
+  /* ---------- Menus ---------- */
+  function renderMenus(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Menus" }));
+    main.appendChild(h("p", { class: "sub", text: "Choose which pages appear in your website menus and in what order. The change applies everywhere your menus appear, and the safety check makes sure no link breaks." }));
+    var holder = h("div", {}, [alertBox("info", "Loading your menu…")]);
+    main.appendChild(holder);
+    siteApi("/menus").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      var items = data.menus.map(function (m) { return { file: m.file, path: m.path, label: m.label, inMenu: m.inMenu, isHome: m.isHome }; });
+      var listHolder = h("div", {});
+      function draw() {
+        clear(listHolder);
+        items.forEach(function (item, index) {
+          var label = textInput(item.label);
+          label.addEventListener("input", function () { item.label = label.value; });
+          var checkbox = h("input", { type: "checkbox" });
+          checkbox.checked = item.inMenu;
+          checkbox.addEventListener("change", function () { item.inMenu = checkbox.checked; });
+          listHolder.appendChild(h("div", { class: "card menu-row" }, [
+            h("div", { class: "spread" }, [
+              h("div", {}, [
+                h("strong", { text: item.path }),
+                item.isHome ? h("span", { class: "badge badge-live", text: "Home page" }) : null,
+              ]),
+              h("div", { class: "row" }, [
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "↑",
+                  onclick: function () {
+                    if (index === 0) return;
+                    var tmp = items[index - 1]; items[index - 1] = items[index]; items[index] = tmp;
+                    draw();
+                  },
+                }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "↓",
+                  onclick: function () {
+                    if (index === items.length - 1) return;
+                    var tmp = items[index + 1]; items[index + 1] = items[index]; items[index] = tmp;
+                    draw();
+                  },
+                }),
+              ]),
+            ]),
+            field("Menu label", label),
+            h("label", { class: "check-line" }, [checkbox, " Show in menus"]),
+          ]));
+        });
+      }
+      holder.appendChild(listHolder);
+      draw();
+      holder.appendChild(h("button", {
+        class: "btn", type: "button", text: "Save menu",
+        onclick: function () {
+          siteApi("/menus/apply", {
+            method: "POST",
+            body: { items: items.map(function (i) { return { file: i.file, label: i.label, inMenu: i.inMenu }; }) },
+          }).then(function (r) {
+            clear(msg);
+            msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Menu saved as a draft. Publish to make it live." : r.error));
+          });
+        },
+      }));
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load the menu."));
+    });
   }
 
   boot();

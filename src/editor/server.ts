@@ -222,6 +222,29 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
         mkdirSync(path.dirname(destination), { recursive: true });
         writeFileSync(destination, file.bytes);
       }
+      // Register the photos in the new site's media library
+      // (spec 3.13): responsive variants + kelik-assets.json, so
+      // the first publish already serves phone-sized images.
+      if (staged.length > 0) {
+        try {
+          const { LocalStore } = await import("./store.js");
+          const { registerExistingUpload } = await import("../studio/media.js");
+          const store = new LocalStore(dir);
+          const altByPath = new Map<string, string>();
+          for (const photo of photos) {
+            const src = typeof photo.src === "string" ? photo.src : "";
+            const alt = typeof photo.alt === "string" ? photo.alt : "";
+            if (src) altByPath.set(src, alt);
+          }
+          for (const file of staged) {
+            const rel = `assets/${file.filename}`;
+            await registerExistingUpload(store, rel, file.bytes, altByPath.get(rel) ?? "");
+          }
+        } catch {
+          // Variants are an optimisation; the site still works
+          // with the originals if image processing is unavailable.
+        }
+      }
       return { id, todos: result.todos };
     },
     authStore: new WorkspaceAuth(root),
@@ -243,7 +266,7 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
     const pathname = url.pathname;
 
     if (pathname.startsWith("/api/")) {
-      const isUpload = pathname.endsWith("/upload");
+      const isUpload = pathname.endsWith("/upload") || pathname.endsWith("/media/replace");
       const cap = isUpload ? UPLOAD_CAP : JSON_CAP;
       const raw = await readBody(req, cap);
       if (raw === null) {
