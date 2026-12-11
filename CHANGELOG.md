@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.15.1] — Placeholder & polish fixes (2026-12-11)
+
+- Fixed: live-binding placeholders with underscores (`{date_label}`,
+  `{cover_alt}`) now substitute in baked snapshot rows, the runtime
+  and the canvas renderer (the placeholder pattern missed `_`).
+- QA: new `live-placeholders` check fails generation if any
+  `{field}` survives unsubstituted in baked rows.
+- Blog "Read more" is now a proper pill button in the brand colour.
+- Bind rows get a 20px grid gap by default (cards no longer touch).
+- Themes now remap the LINK colour to the brand colour.
+
+
 All notable changes to Kelik are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
