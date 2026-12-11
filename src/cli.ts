@@ -103,6 +103,10 @@ import {
   RegistryError,
 } from "./registry.js";
 import { listTemplates, scaffoldTemplate, TemplateError } from "./templates.js";
+import { scaffoldExtension } from "./plugins-sdk/scaffold.js";
+import { loadPackage, writeZip } from "./plugins-sdk/package.js";
+import { testExtension } from "./plugins-sdk/gauntlet.js";
+import { permissionLines } from "./plugins-sdk/manifest.js";
 import { checkFormatted, formatSource } from "./fmt.js";
 import { getSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
@@ -182,6 +186,13 @@ const USAGE = `Usage:
                                                    Search registry components by name, description or tag
   kelik new <template> [dir] [--force] [--json]    Scaffold a project from a template (business, restaurant, portfolio, landing)
   kelik new --list [--json]                        List the project templates
+  kelik create-extension <name> [--dir <parent>] [--force] [--json]
+                                                   Scaffold a community extension that passes kelik extension test (spec 3.15)
+  kelik extension test [dir|zip] [--json]          Run the extension gauntlet: manifest, permission audit, compiled test page, proof, budgets, XSS fuzz (spec 3.15)
+  kelik extension pack [dir] [--out <file.zip>] [--json]
+                                                   Test and pack an extension folder into a distributable .zip (spec 3.15)
+  kelik extension install <dir|zip> [--dir <project>] [--yes] [--json]
+                                                   Install an extension after printing its permissions (--yes approves them; spec 3.15)
   kelik fmt <files...> [--check] [--json]         Rewrite .kelik files into canonical form (spec 3.10); --check exits 1 if unformatted; - formats stdin
   kelik lsp                                       Serve the Language Server Protocol over stdio for editors (spec 3.10; see docs/LSP.md)
   kelik tools                                     Print the MCP-style agent tool manifest (JSON)
@@ -1793,6 +1804,8 @@ interface DbContext {
   projectSupabase: { url: string; anonKey: string } | null;
   /** Generated-API connection recorded in kelik.json, if any. */
   projectSql: { apiUrl: string } | null;
+  /** Studio Database Choice (spec 3.14): table prefix from kelik.json. */
+  tablePrefix: string;
   /** sealkey: print the private key for owner backup. */
   exportSeal?: boolean;
   /** sealkey: base64 private key to store. */
@@ -1982,6 +1995,10 @@ function loadDbContext(args: string[]): { ctx: DbContext; rest: string[] } | { e
       apis: extractApis(ast.page),
       projectSupabase: project.supabase,
       projectSql: project.sql,
+      tablePrefix:
+        project.database && (project.database.backend === "mysql" || project.database.backend === "postgres")
+          ? (project.database.tablePrefix ?? "kelik_")
+          : "",
       exportSeal,
       importSeal,
       regenSeal,
@@ -2185,11 +2202,11 @@ function commandDbCreateSql(ctx: DbContext, migrate = false): number {
   const schemaPath = path.join(outRoot, "schema.sql");
   writeFileSync(
     schemaPath,
-    generateSqlSchema(tables, dialect) + generateSeedSql(tables, seedResult.seeds, dialect),
+    generateSqlSchema(tables, dialect, ctx.tablePrefix) + generateSeedSql(tables, seedResult.seeds, dialect, ctx.tablePrefix),
     "utf8",
   );
   const written: string[] = [];
-  for (const [rel, content] of Object.entries(generateSqlApiFiles(tables, dialect, target))) {
+  for (const [rel, content] of Object.entries(generateSqlApiFiles(tables, dialect, target, ctx.tablePrefix))) {
     const dest = path.join(outRoot, rel);
     mkdirSync(path.dirname(dest), { recursive: true });
     writeFileSync(dest, content, "utf8");
@@ -4589,6 +4606,153 @@ async function commandNew(args: string[]): Promise<number> {
 }
 
 /**
+ * `kelik create-extension <name>` (spec 3.15): scaffold a
+ * community extension that passes the gauntlet out of the box.
+ */
+async function commandCreateExtension(args: string[]): Promise<number> {
+  let name: string | null = null;
+  let dir = ".";
+  let force = false;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--force") force = true;
+    else if (arg === "--dir") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--dir needs a parent directory");
+      dir = value;
+      i += 1;
+    } else if (arg.startsWith("--dir=")) dir = arg.slice("--dir=".length);
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (name === null) name = arg;
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (name === null) return usageError("create-extension needs a name (a lowercase slug such as my-plugin)");
+  try {
+    const result = scaffoldExtension(name, dir, { force });
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, ...result }, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(`Created extension "${result.name}" in ${result.dir} (${result.files.length} files)\n`);
+    process.stdout.write(`Next: cd ${result.dir} && kelik extension test . — it passes out of the box; make it yours, then pack it.\n`);
+    return 0;
+  } catch (err) {
+    return registryErrorExit(err);
+  }
+}
+
+/**
+ * `kelik extension test|pack|install` (spec 3.15): the Plugin
+ * SDK gauntlet, packaging, and gated install.
+ */
+async function commandExtension(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub !== "test" && sub !== "pack" && sub !== "install") {
+    return usageError("extension needs a subcommand: test, pack, or install");
+  }
+  let source = ".";
+  let dir = ".";
+  let out: string | null = null;
+  let yes = false;
+  let json = false;
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] as string;
+    if (arg === "--json") json = true;
+    else if (arg === "--yes") yes = true;
+    else if (arg === "--dir") {
+      const value = rest[i + 1];
+      if (value === undefined) return usageError("--dir needs a project directory");
+      dir = value;
+      i += 1;
+    } else if (arg.startsWith("--dir=")) dir = arg.slice("--dir=".length);
+    else if (arg === "--out") {
+      const value = rest[i + 1];
+      if (value === undefined) return usageError("--out needs a zip file path");
+      out = value;
+      i += 1;
+    } else if (arg.startsWith("--out=")) out = arg.slice("--out=".length);
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else positional.push(arg);
+  }
+  if (positional.length > 1) return usageError(`unexpected argument: ${positional[1]}`);
+  if (positional.length === 1) source = positional[0] as string;
+
+  if (sub === "test") {
+    const report = testExtension(source);
+    if (json) {
+      const { testPageOutput: _omit, ok: _ok, ...rest2 } = report;
+      process.stdout.write(`${JSON.stringify({ ok: report.ok, ...rest2 }, null, 2)}\n`);
+      return report.ok ? 0 : 1;
+    }
+    process.stdout.write(`Extension test: ${report.name} ${report.version} (hash ${report.hash.slice(0, 12)}…)\n`);
+    for (const check of report.checks) {
+      process.stdout.write(`  ${check.ok ? "PASS" : "FAIL"} ${check.name} — ${check.detail}\n`);
+    }
+    for (const d of report.diagnostics) {
+      process.stdout.write(`  ${d.severity === "error" ? "Error" : "Warning"} ${d.code}: ${d.message}\n`);
+      if (d.fix) process.stdout.write(`      Fix: ${d.fix}\n`);
+    }
+    process.stdout.write(report.ok ? "All checks passed — this extension is safe to install.\n" : "Checks failed — fix the problems above and run again.\n");
+    return report.ok ? 0 : 1;
+  }
+
+  const loaded = loadPackage(source);
+  if (loaded.pkg === null) {
+    for (const d of loaded.diagnostics) process.stderr.write(`Error: ${d.code} ${d.message}\n`);
+    return 1;
+  }
+  const pkg = loaded.pkg;
+
+  if (sub === "pack") {
+    const report = testExtension(source);
+    if (!report.ok) {
+      process.stderr.write("Error: the extension does not pass kelik extension test — fix it before packing.\n");
+      for (const d of report.diagnostics.filter((x) => x.severity === "error")) {
+        process.stderr.write(`  ${d.code} ${d.message}\n`);
+      }
+      return 1;
+    }
+    const zipPath = out ?? `${pkg.manifest.name}-${pkg.manifest.version}.zip`;
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(zipPath, writeZip(pkg.files));
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, zip: zipPath, hash: pkg.hash, name: pkg.manifest.name, version: pkg.manifest.version }, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(`Packed ${pkg.manifest.name} ${pkg.manifest.version} -> ${zipPath} (hash ${pkg.hash.slice(0, 12)}…)\n`);
+    process.stdout.write("Install it from Studio (Extensions → Community plugins → upload) or submit it to the registry.\n");
+    return 0;
+  }
+
+  // install
+  process.stdout.write(`"${pkg.manifest.name}" ${pkg.manifest.version} by ${pkg.manifest.author} can:\n`);
+  for (const line of permissionLines(pkg.manifest)) process.stdout.write(`  - ${line}\n`);
+  if (!yes) {
+    process.stderr.write("Re-run with --yes to approve these permissions and install.\n");
+    return 1;
+  }
+  try {
+    const { LocalStore } = await import("./editor/store.js");
+    const { installPlugin } = await import("./studio/plugins.js");
+    const store = new LocalStore(dir);
+    const info = await installPlugin(store, pkg, { badge: "local", source, approved: true });
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, extension: info }, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(`Installed ${info.name} ${info.version} (hash ${info.hash.slice(0, 12)}…) — add it to a page from Studio, or with USE "${info.components[0]?.name ?? ""}".\n`);
+    return 0;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: ${message}\n`);
+    return 1;
+  }
+}
+
+/**
  * `kelik mcp` (spec 3.9): serve the Model Context Protocol over
  * stdio so MCP-capable agents can call Kelik as a tool. Stdout
  * carries protocol frames only — usage/errors go to stderr.
@@ -4669,6 +4833,10 @@ export async function main(argv: string[]): Promise<number> {
       return commandRegistry(args);
     case "new":
       return commandNew(args);
+    case "create-extension":
+      return commandCreateExtension(args);
+    case "extension":
+      return commandExtension(args);
     case "mcp":
       return commandMcp(args);
     case "editor":

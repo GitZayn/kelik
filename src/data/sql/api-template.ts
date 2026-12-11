@@ -56,16 +56,19 @@ export interface SqlApiTableConfig {
 
 export interface SqlApiConfig {
   tables: SqlApiTableConfig[];
+  /** Physical users table name (prefix-aware, spec 3.14). */
+  usersTable: string;
 }
 
 /** Build the allowlist config embedded in the generated API. */
-export function sqlApiConfig(tables: DataTableSchema[]): SqlApiConfig {
+export function sqlApiConfig(tables: DataTableSchema[], prefix = ""): SqlApiConfig {
   return {
+    usersTable: `${prefix === "" ? "kelik_" : prefix}users`,
     tables: tables.map((table) => {
       const owner = table.fields.find((f) => f.owner);
       return {
         name: table.name,
-        sqlName: sqlIdent(table.name),
+        sqlName: `${prefix}${sqlIdent(table.name)}`,
         submit: table.submit,
         public: table.public === true,
         ownerField: owner?.name ?? null,
@@ -499,7 +502,7 @@ function createKelikSqlApi(options: any): any {
     const params = makeParams();
     const rows = await run(
       "SELECT " + qid("id") + ", " + qid("email") + ", " + qid("password_hash") + ", " + qid("role") +
-        " FROM " + qid("kelik_users") + " WHERE " + qid("email") + " = " + params.add(email),
+        " FROM " + qid(CONFIG.usersTable || "kelik_users") + " WHERE " + qid("email") + " = " + params.add(email),
       params.list,
     );
     const user = rows[0];
@@ -509,6 +512,37 @@ function createKelikSqlApi(options: any): any {
     loginAttempts.delete(key);
     const token = await signToken(user);
     return json(request, 200, { token, user: { id: String(user.id), email: String(user.email), role: String(user.role) } });
+  }
+
+  async function handleLive(request: any, table: any): Promise<any> {
+    // Live-Data read (spec 3.14): the public envelope the page
+    // runtime fetches. Only PUBLIC tables are served, and only
+    // their public projection — PRIVATE/ENCRYPTED/OWNER/PASSWORD
+    // fields never leave the API here.
+    if (!table.public) return fail(request, 404, "not_found", "Unknown table");
+    const rows = await run(
+      "SELECT " + selectList(table) + " FROM " + qid(table.sqlName) +
+        " ORDER BY " + qid("created_at") + " ASC, " + qid("id") + " ASC LIMIT 500",
+      [],
+    );
+    const shaped = rows.map((row: any) => {
+      const out: any = { id: row.id };
+      for (const f of table.fields) {
+        if (f.private || f.encrypted || f.owner || f.type === "PASSWORD") continue;
+        const value = row[f.sqlName];
+        out[f.name] = value === undefined || value === null ? "" : String(value);
+      }
+      return out;
+    });
+    const versionRows = await run(
+      "SELECT COUNT(*) AS " + qid("kelik_count") + " FROM " + qid(table.sqlName),
+      [],
+    );
+    return json(request, 200, {
+      table: table.name,
+      version: Number(versionRows[0]?.kelik_count || shaped.length),
+      rows: shaped,
+    });
   }
 
   async function handleList(request: any, table: any, user: any, url: any): Promise<any> {
@@ -712,6 +746,11 @@ function createKelikSqlApi(options: any): any {
         if (!user) return fail(request, 401, "forbidden", "Sign in first");
         return json(request, 200, { user });
       }
+      if (segments[0] === "live" && segments[1] && request.method === "GET") {
+        const liveTable = tables[segments[1] as string];
+        if (!liveTable) return fail(request, 404, "not_found", "Unknown table");
+        return handleLive(request, liveTable);
+      }
       if (segments[0] !== "tables" || !segments[1]) return fail(request, 404, "not_found", "Unknown route");
       const table = tables[segments[1] as string];
       if (!table) return fail(request, 404, "not_found", "Unknown table");
@@ -742,8 +781,8 @@ function createKelikSqlApi(options: any): any {
 }
 
 /** The platform-neutral API core as an ES module source string. */
-export function generateSqlApiCore(tables: DataTableSchema[], dialect: SqlDialect): string {
-  const config = sqlApiConfig(tables);
+export function generateSqlApiCore(tables: DataTableSchema[], dialect: SqlDialect, prefix = ""): string {
+  const config = sqlApiConfig(tables, prefix);
   return [
     "// Kelik Data (spec 3.8): generated MySQL/PostgreSQL API core.",
     "// Regenerate with: kelik db create --backend " + dialect,
@@ -891,10 +930,11 @@ export function generateSqlApiFiles(
   tables: DataTableSchema[],
   dialect: SqlDialect,
   target: SqlApiTarget,
+  prefix = "",
 ): Record<string, string> {
   const dependency = dialect === "postgres" ? '"pg": "^8.13.0"' : '"mysql2": "^3.11.0"';
   const files: Record<string, string> = {
-    "api/core.mjs": generateSqlApiCore(tables, dialect),
+    "api/core.mjs": generateSqlApiCore(tables, dialect, prefix),
   };
   if (target === "vercel") {
     files["api/kelik.mjs"] = vercelWrapper(dialect);
