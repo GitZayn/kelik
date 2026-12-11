@@ -1,6 +1,6 @@
 {
   "specVersion": "3.10",
-  "compilerVersion": "3.10.0",
+  "compilerVersion": "3.10.1",
   "language": "Kelik",
   "commands": [
     {
@@ -1372,7 +1372,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "BODY\n    H1 \"Hello\"\nEND BODY",
       "description": "Page content. Required (KL3012 when missing); closed by END BODY."
@@ -1634,7 +1635,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "HEADER\n    H1 \"Site name\"\nEND",
       "description": "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."
@@ -1686,7 +1688,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND",
       "description": "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."
@@ -1738,7 +1741,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND",
       "description": "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."
@@ -1790,7 +1794,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "SECTION\n    H2 \"Services\"\nEND",
       "description": "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."
@@ -1842,7 +1847,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "FOOTER\n    P \"Copyright 2026\"\nEND",
       "description": "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."
@@ -1894,7 +1900,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "DIV\n    P \"Grouped content\"\nEND",
       "description": "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."
@@ -1978,7 +1985,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND",
       "description": "List container; ITEM children render as list items."
@@ -2820,7 +2828,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "FORM \"Contact Form\"\n    ACTION \"web3forms\"\n    SUBJECT \"Website enquiry\"\n    INPUT\n        TYPE \"TEXT\"\n        NAME \"Full Name\"\n    END\n    BUTTON\n        TEXT \"Send\"\n        ACTION \"SUBMIT_FORM\"\n    END\nEND",
       "description": "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it. Leading prop lines (spec 3.5) configure delivery: ACTION \"web3forms\" or an https endpoint makes the generated page POST the fields as JSON (honeypot included, success shown only on a confirmed 2xx response); without ACTION the form does not deliver and warns KL3041. Instance style props (COLUMNS/GAP) may also lead the block."
@@ -2934,7 +2943,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "TAB \"Manual\"\n    P \"Manual lessons.\"\nEND",
       "description": "One tab panel (spec 3.7): TAB \"Label\" plus panel content. Only inside TABS (KL3048 elsewhere)."
@@ -3085,7 +3095,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "MODAL \"book\"\n    TITLE \"Book a lesson\"\n    P \"Call 07729 820644 or send the form.\"\nEND",
       "description": "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror."
@@ -3135,6 +3146,79 @@
       ],
       "example": "OPENHOURS\n    HOURS \"Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed\"\n    OPEN \"Open now — call us\"\n    CLOSED \"Closed — opens {next}\"\nEND",
       "description": "Live open/closed badge (spec 3.7) computed from HOURS in the visitor's local time, refreshed every minute. Without JavaScript it shows the opening hours text."
+    },
+    {
+      "name": "EFFECT",
+      "kind": "leaf",
+      "props": [
+        {
+          "name": "COUNT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. PARTICLES only: particle count, a whole number such as \"90\" (default 90). The particle budget caps one effect at 160 and the page at 320; exceeding either is KL3102 unless RELAXED records a reason (KL3103). Counts auto-scale down on narrow screens at runtime."
+        },
+        {
+          "name": "COLOR",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. PARTICLES only: particle colour, e.g. \"#FFFFFF\" (default \"#6E9BFF\"). Particles draw at capped alpha behind the content, so the section's contrast proof is unchanged. Invalid colours are KL3101."
+        },
+        {
+          "name": "SPEED",
+          "type": "string",
+          "required": false,
+          "values": [
+            "slow",
+            "normal",
+            "fast"
+          ],
+          "description": "Spec 3.11. PARTICLES only: drift speed — \"slow\", \"normal\" (default) or \"fast\". Anything else is KL3101."
+        },
+        {
+          "name": "LINKED",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.11. PARTICLES only: TRUE (or bare LINKED) draws faint lines between nearby particles. Default FALSE."
+        },
+        {
+          "name": "RELAXED",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. PARTICLES only: RELAXED \"reason\" downgrades a particle-budget exceedance (KL3102) to warning KL3103 and records the reason in the proof record. RELAXED without a reason is KL3104."
+        },
+        {
+          "name": "STAGGER",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. REVEAL only: per-child reveal delay in milliseconds, \"0\" to \"2000\" (default \"90\"). Children reveal in order as the container scrolls into view."
+        },
+        {
+          "name": "DEPTH",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. PARALLAX only: lag strength from \"0\" (none) to \"1\" (strongest), e.g. \"0.3\" (default). Applies to the container's decorative layer (background image, gradient or particles)."
+        },
+        {
+          "name": "FROM",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. GRADIENT only: first gradient stop colour (default \"#E8F0FE\"). Both stops must keep the container's text at WCAG AA contrast (KL3108)."
+        },
+        {
+          "name": "TO",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. GRADIENT only: second gradient stop colour (default \"#F3E8FD\"). Both stops must keep the container's text at WCAG AA contrast (KL3108)."
+        },
+        {
+          "name": "ANGLE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. GRADIENT only: gradient angle in degrees, \"-360\" to \"360\" (default \"135\", CSS linear-gradient convention)."
+        }
+      ],
+      "example": "SECTION\n    EFFECT PARTICLES COUNT \"90\" COLOR \"#FFFFFF\" SPEED \"slow\" LINKED\n    EFFECT REVEAL STAGGER \"120\"\n    H1 \"Welcome\"\nEND",
+      "description": "Declarative visual effect (spec 3.11) decorating its parent SECTION, HEADER, FOOTER or DIV (KL3105 elsewhere). EFFECT PARTICLES draws drifting dots (optionally LINKED) on a decorative canvas behind the content; EFFECT REVEAL fades/rises the container's children in with a STAGGER as they scroll into view; EFFECT PARALLAX lags the decorative layer (background image, gradient or particles) by DEPTH; EFFECT GRADIENT animates a two-stop gradient behind the content. One EFFECT line per kind per container (KL3106). Effects are decorative by contract: pointer-events none, aria-hidden, transform/opacity only (zero layout shift), the effects runtime ships only when effects are used, and every effect is disabled under prefers-reduced-motion with content fully visible (no-JS visitors always see everything). Unknown kinds/options are KL3100, invalid values KL3101, particle-budget exceedances KL3102 (RELAXED \"reason\" downgrades to KL3103, recorded in the proof), effects with nothing to act on warn KL3107, and gradient stops that would drop text below AA contrast are KL3108. The proof record lists the effects and particle budget; `kelik verify` recomputes them from the document markers."
     },
     {
       "name": "FONT",
@@ -3546,7 +3630,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "COMPONENT \"PriceCard\"\n    PROP \"title\" TEXT REQUIRED\n    PROP \"price\" TEXT \"Ask for a quote\"\n    DIV\n        H3 \"{{title}}\"\n        P \"{{price}}\"\n        SLOT \"content\"\n    END DIV\nEND COMPONENT",
       "description": "A reusable, parameterised body template (spec 3.8). Page-level block (direct child of PAGE). PROP lines declare parameters (PROP \"name\" TYPE [\"default\"] [REQUIRED]); the remaining body commands form the template. {{name}} placeholders in leaf text and string prop values are substituted when the component is instantiated with USE; the single SLOT \"content\" is replaced by the USE block's children. Expansion happens at compile time (like INCLUDE), so both targets render identical output and diagnostics inside a template point at the template. Duplicate components are KL3070; prop problems KL3071; cycles/multiple SLOTs KL3072."
@@ -3598,7 +3683,8 @@
         "COUNTDOWN",
         "OPENHOURS",
         "PLAYGROUND",
-        "PRESET"
+        "PRESET",
+        "EFFECT"
       ],
       "example": "USE \"PriceCard\"\n    title \"Manual lessons\"\n    price \"£38/hr\"\n    P \"First lesson half price.\"\nEND USE",
       "description": "Instantiate a COMPONENT (spec 3.8): USE \"PriceCard\" followed by lowercase prop lines (title \"…\") and optional slot children, closed by END USE. A bare USE \"Name\" line works when every prop has a default. Unknown components are KL3070 (with a did-you-mean fix); unknown/missing props are KL3071; providing slot children to a component without a SLOT is KL3072. Components may USE other components (depth 16, cycles refused)."
@@ -5027,6 +5113,42 @@
     {
       "code": "KL3095",
       "meaning": "Local link could not be verified (spec 3.10): a LINK or ACCENT link targets a local page, but this compile has no authoritative project page list (single-file compile), so the target's existence cannot be confirmed. Compile the project (kelik build) to verify local links as errors (KL3094) (warning)."
+    },
+    {
+      "code": "KL3100",
+      "meaning": "Unknown effect or effect option (spec 3.11): the EFFECT kind is not PARTICLES, REVEAL, PARALLAX or GRADIENT, an option does not belong to the kind (e.g. DEPTH on PARTICLES), or an option is set twice (error, with a did-you-mean or remove fix)."
+    },
+    {
+      "code": "KL3101",
+      "meaning": "Invalid effect option value (spec 3.11): PARTICLES COUNT is not a positive whole number, COLOR/FROM/TO is not a valid colour, SPEED is not slow/normal/fast, LINKED is not TRUE/FALSE, REVEAL STAGGER is outside 0-2000ms, PARALLAX DEPTH is outside 0-1, or GRADIENT ANGLE is outside -360..360 (error, with a fix)."
+    },
+    {
+      "code": "KL3102",
+      "meaning": "Particle budget exceeded (spec 3.11): one PARTICLES effect exceeds 160 particles, or the page total exceeds 320. Lower COUNT, or record an explicit RELAXED \"reason\" on the effect (error)."
+    },
+    {
+      "code": "KL3103",
+      "meaning": "Particle budget exceeded but relaxed (spec 3.11): the page is over its particle budget, but the effect carries RELAXED \"reason\", so compilation succeeds and the reason is recorded in the proof record (warning)."
+    },
+    {
+      "code": "KL3104",
+      "meaning": "PARTICLES RELAXED without a reason (spec 3.11): RELAXED must carry a non-empty reason string, which is recorded in the proof record (error, with a fix)."
+    },
+    {
+      "code": "KL3105",
+      "meaning": "Misplaced EFFECT (spec 3.11): EFFECT lines decorate a SECTION, HEADER, FOOTER or DIV; anywhere else (BODY level, FORM, LIST, …) the effect has no host (error, with a fix)."
+    },
+    {
+      "code": "KL3106",
+      "meaning": "Duplicate effect (spec 3.11): one container carries two EFFECT lines of the same kind. Keep one line per kind and merge the options (error, with a fix)."
+    },
+    {
+      "code": "KL3107",
+      "meaning": "Effect has nothing to act on (spec 3.11): PARALLAX on a container with no background image, gradient or particles layer; GRADIENT hidden behind a BACKGROUNDIMAGE; or REVEAL on a container with no revealable children (warning; the effect is skipped)."
+    },
+    {
+      "code": "KL3108",
+      "meaning": "Gradient contrast (spec 3.11): a GRADIENT stop would drop the container's text below WCAG AA contrast (4.5:1). Pick stops that keep the text readable — the fix suggests the nearest passing shade (error)."
     },
     {
       "code": "KL4001",

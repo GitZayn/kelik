@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.10.1] - 2026-12-11
+
+### Fixed
+
+- **Footer text defects in generated sites.** Contrast checks
+  (KL3051) and the proof's contrast pairs were measured against
+  the page background only, so a footer link colour that passed
+  on white shipped unreadable on a dark footer band (measured
+  1.79:1 in the wild), and the header brand colour was rewritten
+  grey by repair for the same reason. Contrast is now
+  band-aware: element-rule, class and inline backgrounds of
+  ancestor bands seed the measurement. Footer links inherit the
+  footer band colour by construction (`footer a{color:inherit}`
+  with 48px tap targets, on both targets), the proof records a
+  `footer` contrast pair recomputed by `kelik verify`
+  (pre-3.10.1 documents still verify), and the proof badge sits
+  on the footer background instead of a body-colour seam. The
+  engine no longer emits a duplicate "Website built with Kelik."
+  line above the badge — the badge is the single credit, and its
+  size figure is derived from the proof record at emit time.
+  Engine QA gains five checks: footer-contrast, credit-single,
+  badge-bytes, badge-seam and a browser footer-render probe.
+  The badge link now points at kelik.zee-developers.co.uk.
+  Regenerated grammar.json/TextMate (the `EFFECT` command was
+  missing from both).
+
 ## [3.10.0] - 2026-12-11
 
 ### Added

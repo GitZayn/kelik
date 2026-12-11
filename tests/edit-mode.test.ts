@@ -448,9 +448,13 @@ END PAGE
     // tap-targets:false); output outside the proof is
     // byte-identical apart from the badge size text (63.0 →
     // 63.2 KB).
+    // Recaptured for 3.10.1: the badge link now points at
+    // kelik.zee-developers.co.uk (was kelik-theta.vercel.app)
+    // and the proof records compilerVersion 3.10.1; scene and
+    // mirror otherwise unchanged.
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "30c9361476b0a23ed112447835d3c626b554834fbd75829dd847ea03291516ee",
+      "8726908462e8827e60f0c9e259fcd8a627d20d02ca2c1a5b3bd37cd94f58cfa2",
     );
   });
 });

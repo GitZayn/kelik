@@ -11,7 +11,7 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.10.0 implements spec 3.10.
+Compiler 3.10.1 implements spec 3.10.
 
 ## The engine loop
 
@@ -64,7 +64,7 @@ Why that matters, in order:
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 3.10); the compiler is version 3.10.0.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 3.10); the compiler is version 3.10.1.
 
 ## Quick start
 

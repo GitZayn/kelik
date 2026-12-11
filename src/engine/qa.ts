@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { verifyDocument } from "../verify.js";
+import { contrastRatio, formatSize } from "../proof.js";
 import { buildProject, type ProjectBuild, type ProjectFiles } from "./project-io.js";
 
 export type QaStatus = "pass" | "fail" | "warn" | "skip";
@@ -201,6 +202,72 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
       if (proof.forms && proof.forms.configured > 0) formDeliverable = true;
     }
 
+    // Footer text discipline (spec 3.10.1): footer links must be
+    // readable on the footer band, the Kelik credit appears once
+    // (the proof badge), the badge figure matches the proof byte
+    // count, and the badge extends the footer band with no seam.
+    const styleCss = /<style>([\s\S]*?)<\/style>/i.exec(html)?.[1] ?? "";
+    const cssDecl = (selector: string, prop: string): string | undefined => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const body = new RegExp(`(?:^|})${escaped}\\{([^}]*)\\}`).exec(styleCss)?.[1];
+      if (body === undefined) return undefined;
+      return new RegExp(`(?:^|;)${prop}:([^;}]+)`).exec(body)?.[1]?.trim();
+    };
+    const footerBg = cssDecl("footer", "background");
+    const footerLinkDecl = cssDecl("footer a", "color");
+    const footerFg =
+      footerLinkDecl !== undefined && footerLinkDecl.toLowerCase() !== "inherit"
+        ? footerLinkDecl
+        : footerLinkDecl !== undefined
+          ? (cssDecl("footer", "color") ?? cssDecl("body", "color") ?? "#000000")
+          : (cssDecl("a", "color") ?? "#0000ee");
+    const footerRatio = footerBg !== undefined ? contrastRatio(footerFg, footerBg) : null;
+    add(
+      "footer-contrast",
+      "Footer links readable on the footer band (≥ 4.5:1)",
+      footerBg === undefined || (footerRatio !== null && footerRatio >= 4.5) ? "pass" : "fail",
+      footerBg === undefined
+        ? "no footer background band"
+        : `footer links ${footerFg} on ${footerBg} = ${footerRatio === null ? "unknown" : `${footerRatio.toFixed(2)}:1`}`,
+      page.path,
+    );
+    const creditCount = (stripTags(html).match(/built with kelik/gi) ?? []).length;
+    add(
+      "credit-single",
+      "Single Kelik credit (proof badge only)",
+      creditCount <= 1 ? "pass" : "fail",
+      creditCount <= 1 ? `${creditCount} credit line(s)` : `${creditCount} credit lines — footer text duplicates the proof badge`,
+      page.path,
+    );
+    const badgeFigure = /Built with Kelik · ([^·]+) · verified/.exec(html)?.[1]?.trim();
+    const expectedFigure = proof ? formatSize(proof.bytes) : undefined;
+    add(
+      "badge-bytes",
+      "Badge size figure matches proof bytes",
+      badgeFigure !== undefined && expectedFigure !== undefined && badgeFigure === expectedFigure
+        ? "pass"
+        : "fail",
+      badgeFigure === undefined
+        ? "no proof badge found"
+        : `badge says ${badgeFigure}, proof bytes say ${expectedFigure ?? "unknown"}`,
+      page.path,
+    );
+    const badgeBg = cssDecl(".kelik-badge", "background");
+    const normColor = (c: string | undefined): string => (c ?? "").trim().toLowerCase();
+    add(
+      "badge-seam",
+      "Badge extends the footer band (no colour seam)",
+      footerBg === undefined || (badgeBg !== undefined && normColor(badgeBg) === normColor(footerBg))
+        ? "pass"
+        : "fail",
+      footerBg === undefined
+        ? "no footer background band"
+        : badgeBg === undefined
+          ? `badge has no background — body colour strip below the ${footerBg} footer`
+          : `badge background ${badgeBg} vs footer ${footerBg}`,
+      page.path,
+    );
+
     if (/<form\b/i.test(html)) formFound = true;
   }
 
@@ -352,6 +419,7 @@ interface PageProbe {
   brokenImages: string[];
   emptySections: number;
   spacingIssues: string[];
+  footerIssues: string[];
 }
 
 async function browserChecks(
@@ -488,7 +556,58 @@ async function browserChecks(
               const n = nav as unknown as { scrollWidth: number; clientWidth: number };
               if (n.scrollWidth > n.clientWidth + 1) spacingIssues.push("footer nav clips links horizontally");
             }
-            return { overflowPx, smallTargets, brokenImages, emptySections, spacingIssues };
+            // Footer text discipline (spec 3.10.1): rendered footer
+            // links must contrast with the footer band, and the
+            // proof badge must share the band background (no seam).
+            const footerIssues: string[] = [];
+            const parseRgb = (value: string): [number, number, number] | null => {
+              const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(value);
+              return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+            };
+            const luminance = (rgb: [number, number, number]): number => {
+              const f = (v: number): number => {
+                const s = v / 255;
+                return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+              };
+              return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+            };
+            const ratioOf = (a: [number, number, number], b: [number, number, number]): number => {
+              const la = luminance(a);
+              const lb = luminance(b);
+              return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+            };
+            const footers = [...g.document.querySelectorAll("footer:not(.kelik-badge)")];
+            for (const footer of footers) {
+              const fStyle = g.getComputedStyle(footer) as unknown as { backgroundColor: string };
+              const fBg = parseRgb(fStyle.backgroundColor);
+              if (!fBg || fStyle.backgroundColor === "rgba(0, 0, 0, 0)") continue;
+              const links = (footer as unknown as { querySelectorAll: (s: string) => Iterable<Record<string, unknown>> }).querySelectorAll("a[href]");
+              for (const link of links) {
+                const rect = rectOf(link);
+                if (rect.width === 0 || rect.height === 0) continue;
+                const lStyle = g.getComputedStyle(link) as unknown as { color: string; backgroundColor: string };
+                if (lStyle.backgroundColor !== "rgba(0, 0, 0, 0)") continue; // pill links carry their own bg
+                const fg = parseRgb(lStyle.color);
+                if (!fg) continue;
+                const ratio = ratioOf(fg, fBg);
+                if (ratio < 4.5) {
+                  footerIssues.push(
+                    `footer link "${String(link.textContent ?? "").trim().slice(0, 30)}" contrast ${ratio.toFixed(2)}:1 < 4.5:1`,
+                  );
+                  break;
+                }
+              }
+              const badge = [...g.document.querySelectorAll(".kelik-badge")][0] as Record<string, unknown> | undefined;
+              if (badge) {
+                const bStyle = g.getComputedStyle(badge) as unknown as { backgroundColor: string };
+                if (bStyle.backgroundColor !== fStyle.backgroundColor) {
+                  footerIssues.push(
+                    `badge background ${bStyle.backgroundColor} seams against footer ${fStyle.backgroundColor}`,
+                  );
+                }
+              }
+            }
+            return { overflowPx, smallTargets, brokenImages, emptySections, spacingIssues, footerIssues };
           },
           { tapMin: TAP_TARGET_MIN },
         )) as PageProbe;
@@ -544,6 +663,17 @@ async function browserChecks(
             probe.spacingIssues.length === 0
               ? "section padding, button gaps, card symmetry and footer nav all within the spacing scale"
               : probe.spacingIssues.slice(0, 4).join("; "),
+          page: page.path,
+          viewport: viewport.id,
+        });
+        checks.push({
+          id: "footer-render",
+          label: "Footer text readable, badge seam-free (rendered)",
+          status: probe.footerIssues.length === 0 ? "pass" : "fail",
+          detail:
+            probe.footerIssues.length === 0
+              ? "footer links contrast with the band and the badge extends it"
+              : probe.footerIssues.slice(0, 4).join("; "),
           page: page.path,
           viewport: viewport.id,
         });

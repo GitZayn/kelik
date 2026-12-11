@@ -660,7 +660,8 @@ function layoutFile(ctx: Ctx): string {
       block("FOOTER", null, [
         ...block("COLUMNS", null, footerCols),
         `P ${q(`Copyright ${brief.name}. All rights reserved.`)}`,
-        `P "Website built with Kelik."`,
+        // No "Website built with Kelik." line (spec 3.10.1): the
+        // proof badge (BADGE TRUE) is the single credit treatment.
       ]),
       1,
     ),

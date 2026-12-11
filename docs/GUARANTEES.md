@@ -62,6 +62,18 @@ file. Nothing here is a runtime monitor.
   (KL3052), landmarks (KL3053), accessible names (KL3054), and
   unusable form labels — `INPUT NAME` present but empty, blank
   or symbol-only (KL3084). A wholly missing `NAME` is KL3002.
+  Contrast is **band-aware** (3.10.1): text and links are
+  measured against the background they actually sit on —
+  element-rule, class and inline backgrounds of ancestor bands
+  (header/footer) seed the measurement, so a link colour that
+  passes on the page background but fails inside a dark footer
+  warns KL3051 instead of shipping unreadable. Footer links
+  inherit the footer band colour by construction, the proof
+  badge sits on the footer background with no seam, and the
+  badge's size figure is derived from the proof record itself
+  (verify recomputes it). Engine QA adds footer-contrast,
+  credit-single, badge-bytes, badge-seam and a browser
+  footer-render check.
 
 **Checked (proof record, recomputed by `kelik verify`)**
 

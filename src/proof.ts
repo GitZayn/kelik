@@ -160,7 +160,7 @@ export function pageBadge(ast: ProgramNode): boolean {
   return typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE";
 }
 
-export const BADGE_URL = "https://kelik-theta.vercel.app/commands.html";
+export const BADGE_URL = "https://kelik.zee-developers.co.uk/commands.html";
 
 /** The badge's visible text for a document of `bytes` bytes. */
 export function badgeTextFor(bytes: number): string {
@@ -403,6 +403,9 @@ export interface CanvasThemeLike {
   codeFg: string;
   hdrBg: string;
   hdrFg: string;
+  /** Footer band colours (spec 3.10.1); absent in pre-3.10.1 themes. */
+  ftrBg?: string;
+  ftrFg?: string;
   sbBg: string;
   sbFg: string;
 }
@@ -414,6 +417,8 @@ export interface ContrastFlags {
   darkButton: boolean;
   code: boolean;
   headerBand: boolean;
+  /** Footer band present (spec 3.10.1); absent in pre-3.10.1 flags. */
+  footerBand?: boolean;
   sidebar: boolean;
 }
 
@@ -426,6 +431,13 @@ export function contrastPairsCanvas(theme: CanvasThemeLike, flags: ContrastFlags
   if (flags.darkButton) pairs.push(contrastPair("button-dark", "#ffffff", theme.btnDark));
   if (flags.code) pairs.push(contrastPair("code", theme.codeFg, theme.codeBg));
   if (flags.headerBand) pairs.push(contrastPair("header", theme.hdrFg, theme.hdrBg));
+  // Footer links inherit the band text colour (spec 3.10.1), so
+  // the footer pair is band text on band background. Gated on the
+  // theme carrying footer colours so pre-3.10.1 documents (whose
+  // themes lack them) recompute to their recorded pairs.
+  if (flags.footerBand && theme.ftrBg) {
+    pairs.push(contrastPair("footer", theme.ftrFg ?? theme.fg, theme.ftrBg));
+  }
   if (flags.sidebar) pairs.push(contrastPair("sidebar", theme.sbFg, theme.sbBg));
   return pairs;
 }
@@ -497,6 +509,24 @@ export function contrastPairsHtml(css: string, bodyHtml: string): ContrastPair[]
   const headerBg = get("header", "background");
   if (headerBg !== undefined && /<header[\s>]/.test(bodyHtml)) {
     pairs.push(contrastPair("header", get("header", "color") ?? bodyFg, headerBg));
+  }
+  // Footer band (spec 3.10.1): footer links inherit the band text
+  // colour (`footer a{color:inherit}`), so the pair is the footer
+  // link colour resolved against the footer background. Gated on
+  // the `footer a` colour declaration so pre-3.10.1 documents
+  // recompute to their recorded pairs under verify.
+  const footerBg = get("footer", "background");
+  const footerLinkColor = get("footer a", "color");
+  if (
+    footerBg !== undefined &&
+    footerLinkColor !== undefined &&
+    /<footer(?![^>]*kelik-badge)[\s>]/.test(bodyHtml)
+  ) {
+    const footerFg =
+      footerLinkColor.trim().toLowerCase() === "inherit"
+        ? (get("footer", "color") ?? bodyFg)
+        : footerLinkColor;
+    pairs.push(contrastPair("footer", footerFg, footerBg));
   }
   if (/<aside[\s>]/.test(bodyHtml)) {
     pairs.push(contrastPair("sidebar", get("aside", "color") ?? bodyFg, get("aside", "background") ?? "#E7E9EB"));
@@ -1233,12 +1263,32 @@ export interface ProofRecord {
    */
   interactions?: ProofInteractionsClaim;
   /**
+   * Effects claims (spec 3.11), present when the page uses
+   * EFFECT lines: the sorted effect kinds, the EFFECT instance
+   * count, particle budget usage [total, largest] and any
+   * RELAXED reasons. `kelik verify` re-derives kinds/count/
+   * particle usage from the document's effect markers and
+   * checks the budget (over-budget usage must carry reasons).
+   */
+  effects?: ProofEffectsClaim;
+  /**
    * Asset claims (spec 3.6), present when the page was compiled
    * with an asset manifest: how many images carry responsive
    * variants and their typical-variant byte total, which counts
    * toward the BUDGET contract.
    */
   assets?: ProofAssetsClaim;
+}
+
+export interface ProofEffectsClaim {
+  /** Sorted effect kinds: gradient, parallax, particles, reveal. */
+  kinds: string[];
+  /** EFFECT instances (one per kind per container). */
+  count: number;
+  /** Particle budget usage: [page total, largest single effect]. */
+  particles?: [number, number];
+  /** RELAXED reasons recorded when a particle budget is exceeded. */
+  particleRelaxed?: string[];
 }
 
 export interface ProofInteractionsClaim {
@@ -1398,6 +1448,8 @@ export interface ProofBuild {
   integrations?: ProofIntegrationsClaim;
   /** Safe Interactions claims (spec 3.6), when the page uses interactions. */
   interactions?: ProofInteractionsClaim;
+  /** Effects claims (spec 3.11), when the page uses EFFECT lines. */
+  effects?: ProofEffectsClaim;
   /** Asset claims (spec 3.6), when compiled with an asset manifest. */
   assets?: ProofAssetsClaim;
 }
@@ -1500,6 +1552,7 @@ export function assembleWithProof(options: {
       ...(built.forms ? { forms: built.forms } : {}),
       ...(built.integrations ? { integrations: built.integrations } : {}),
       ...(built.interactions ? { interactions: built.interactions } : {}),
+      ...(built.effects ? { effects: built.effects } : {}),
       ...(built.assets ? { assets: built.assets } : {}),
     };
     proof.build = buildHashOf(built.doc, proof);

@@ -4188,6 +4188,15 @@ covers, what it does not, and where the models stop.
    emitted document plus a per-check summary; `kelik verify`
    recomputes them, and a missing or tampered a11y section
    fails. KL3084 warns on unusable form labels at compile time.
+   Contrast pairs in the proof include the footer band
+   (compiler 3.10.1): when the emitted document declares footer
+   link inheritance and carries a footer band, the pair
+   `footer` (footer foreground on footer background) is
+   recorded and recomputed by verify; documents emitted before
+   3.10.1 recompute to their recorded pairs unchanged. Compile
+   -time contrast (KL3051) is band-aware: ancestor band
+   backgrounds from element rules, classes and inline props
+   seed the measurement.
 3. **Budget enforcement** (§6.7): byte and request budgets are
    hard errors when exceeded (KL3022/KL3085). The only opt-out
    is `RELAXED "reason"`, recorded in the proof and honoured by

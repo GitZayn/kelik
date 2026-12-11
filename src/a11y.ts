@@ -479,14 +479,30 @@ function collect(page: PageNode, pageBg: string): Collected {
             findProp(node.props, "BACKGROUND") !== undefined ||
             findProp(own, "COLOR") !== undefined ||
             findProp(own, "BACKGROUND") !== undefined;
-          if (!contributes && ctx.bgOwner !== null) collected.plainLinkBgs.add(ctx.bgOwner.bg);
+          if (!contributes && ctx.bgOwner !== null) {
+            if (ctx.bgOwner.colorProp !== undefined) {
+              // Band link inheritance (spec 3.10.1): codegen emits
+              // `footer a{color:inherit}` / `header a{color:inherit}`,
+              // so a plain link inside a band that sets its own
+              // COLOR takes the band text colour — check that pair
+              // (the container check covers it, fix edits the band
+              // COLOR) instead of blaming the LINK rule colour.
+              registerContainerCheck(ctx, "body", ctx.fg, ctx.fgProp);
+            } else {
+              collected.plainLinkBgs.add(ctx.bgOwner.bg);
+            }
+          }
           break;
         }
         case "Container": {
           if (node.tag === "NAV") collected.navs.push(node);
           if (node.tag === "MAIN") collected.mains.push(node);
           const classProps = classPropsFor(page, node.props);
-          const layers = [node.props, classProps];
+          // Spec 3.10.1: element STYLE rules (FOOTER/HEADER/SECTION…)
+          // paint real backgrounds — seed the band from them too, or
+          // contrast checks measure footer/header text against the
+          // page background and "fix" readable colours into grey.
+          const layers = [node.props, classProps, ruleProps(page, node.tag)];
           const bgProp = effectiveProp(layers, "BACKGROUND");
           const colorProp = effectiveProp(layers, "COLOR");
           const sizeProp = effectiveProp(layers, "SIZE");
@@ -506,8 +522,9 @@ function collect(page: PageNode, pageBg: string): Collected {
         }
         case "Form": {
           const props = node.props ?? [];
-          const bgProp = findProp(props, "BACKGROUND");
-          const colorProp = findProp(props, "COLOR");
+          const formLayers = [props, ruleProps(page, "FORM")];
+          const bgProp = effectiveProp(formLayers, "BACKGROUND");
+          const colorProp = effectiveProp(formLayers, "COLOR");
           const next: WalkCtx = {
             bgOwner:
               bgProp !== undefined && typeof bgProp.value === "string"
@@ -862,7 +879,7 @@ function checkContrast(page: PageNode, collected: Collected, issues: Diagnostic[
     let worstBg = bgs[0] as string;
     let worstRatio = Number.POSITIVE_INFINITY;
     for (const bg of bgs) {
-      const ratio = contrastRatio(ruleLinkColor.value, bg);
+      const ratio = contrastRatio(ruleLinkColor.value, effectiveBg(bg, pageBg));
       if (ratio !== null && ratio < worstRatio) {
         worstRatio = ratio;
         worstBg = bg;

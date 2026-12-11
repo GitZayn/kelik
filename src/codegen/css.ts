@@ -10,7 +10,10 @@
 import type { BodyNode, ClassDefNode, ProgramNode, Prop } from "../ast.js";
 import { walkBody } from "../ast.js";
 import { DATA_CSS } from "../data/runtime.js";
-import { BASE_A11Y_CSS, INTERACTIONS_CSS } from "../interactions/runtime.js";
+import { contrastRatio } from "../proof.js";
+import { BASE_A11Y_CSS, FITLAB_CSS, INTERACTIONS_CSS } from "../interactions/runtime.js";
+import { effectsInventory } from "../effects/model.js";
+import { EFFECTS_CSS } from "../effects/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
@@ -1127,6 +1130,59 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(fieldFocus, "outline-offset", "0");
   }
 
+  // Footer band colours (spec 3.10.1): the FOOTER element rule,
+  // the footer container's own props and its classes all paint the
+  // band; resolve them once so the badge and footer links can
+  // follow the band instead of the page background.
+  const footerBand = ((): { bg?: string; fg?: string } => {
+    let footerNode: BodyNode | undefined;
+    walkBody(bodyChildren, (node) => {
+      if (footerNode === undefined && node.kind === "Container" && node.tag === "FOOTER") footerNode = node;
+    });
+    const classValue = (name: string): string | undefined => {
+      if (footerNode === undefined || footerNode.kind !== "Container") return undefined;
+      const classProp = (footerNode.props ?? []).find((p) => p.name.toUpperCase() === "CLASS");
+      if (!classProp || typeof classProp.value !== "string") return undefined;
+      const defs = page?.styles?.classes ?? [];
+      const byName = new Map(defs.map((d) => [d.name, d]));
+      const merged = new Map<string, string>();
+      const apply = (cls: string, seen: Set<string>): void => {
+        if (seen.has(cls)) return;
+        seen.add(cls);
+        const def = byName.get(cls);
+        if (!def) return;
+        if (def.extends) apply(def.extends, seen);
+        for (const p of def.props) {
+          if (typeof p.value === "string") merged.set(p.name.toUpperCase(), p.value);
+        }
+      };
+      for (const cls of classProp.value.split(/\s+/).filter(Boolean)) apply(cls, new Set());
+      return merged.get(name);
+    };
+    const nodeValue = (name: string): string | undefined =>
+      footerNode !== undefined && footerNode.kind === "Container"
+        ? propVal(footerNode.props, name)
+        : undefined;
+    return {
+      bg: nodeValue("BACKGROUND") ?? classValue("BACKGROUND") ?? ruleValue("FOOTER", "BACKGROUND"),
+      fg: nodeValue("COLOR") ?? classValue("COLOR") ?? ruleValue("FOOTER", "COLOR"),
+    };
+  })();
+
+  // Footer links (spec 3.10.1): like header links, footer links
+  // inherit the band text colour — the LINK rule colour is tuned
+  // for the page background and is unreadable on a dark footer.
+  // Tap targets (spec 3.6 QA): footer links are controls too;
+  // give them the 44px target height so they stay tappable on
+  // phones regardless of font metrics.
+  if (used.has("FOOTER")) {
+    const footerA = rule("footer a");
+    addDecl(footerA, "color", "inherit");
+    addDecl(footerA, "display", "inline-flex");
+    addDecl(footerA, "align-items", "center");
+    addDecl(footerA, "min-height", "48px");
+  }
+
   // Proof badge (HEAD BADGE TRUE): one small footer rule, emitted
   // only when the badge is rendered — zero cost otherwise.
   const badgeProp = page?.head?.props.find((p) => p.name.toUpperCase() === "BADGE");
@@ -1139,6 +1195,19 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(badge, "text-align", "center");
     addDecl(badge, "padding", "18px");
     addDecl(badge, "font-size", "13px");
+    // Spec 3.10.1: the badge extends the footer band — same
+    // background, readable text — instead of sitting on a
+    // body-coloured strip below a dark footer.
+    if (footerBand.bg !== undefined && isSafeValue(footerBand.bg)) {
+      addDecl(badge, "background", minifyValue(footerBand.bg));
+      const fg =
+        footerBand.fg !== undefined && isSafeValue(footerBand.fg)
+          ? minifyValue(footerBand.fg)
+          : (contrastRatio("#ffffff", footerBand.bg) ?? 0) >= (contrastRatio("#000000", footerBand.bg) ?? 0)
+            ? "#ffffff"
+            : "#000000";
+      addDecl(badge, "color", fg);
+    }
     const badgeLink = rule(".kelik-badge a");
     addDecl(badgeLink, "color", "inherit");
     // No stray body-coloured strip between footer and badge
@@ -1216,13 +1285,6 @@ export function generateCss(ast: ProgramNode): string {
       const headerBrand = rule("header .wrap>a");
       addDecl(headerBrand, "padding", "10px 4px");
       addDecl(headerBrand, "display", "inline-block");
-      // Tap targets (spec 3.6 QA): footer links are controls too;
-      // give them the 44px target height so they stay tappable on
-      // phones regardless of font metrics.
-      const footerA = rule("footer a");
-      addDecl(footerA, "display", "inline-flex");
-      addDecl(footerA, "align-items", "center");
-      addDecl(footerA, "min-height", "48px");
       const headerActive = rule("header nav a.active");
       const activeBg = ruleValue("LINK", "ACTIVEBACKGROUND");
       addDecl(headerActive, "background", activeBg && isSafeValue(activeBg) ? minifyValue(activeBg) : "rgba(43,127,255,0.18)");
@@ -1351,7 +1413,21 @@ export function generateCss(ast: ProgramNode): string {
   // Spec 3.6: accessibility baseline (skip link, focus ring) on
   // every page; widget CSS only when interactions are used.
   css += BASE_A11Y_CSS;
-  if (interactionInventory(ast).kinds.length > 0) css += INTERACTIONS_CSS;
+  const ixInv = interactionInventory(ast);
+  if (ixInv.kinds.length > 0) css += INTERACTIONS_CSS;
+  // FitLab pack (spec 3.11): component CSS only when used.
+  if (
+    ixInv.hasCounter || ixInv.hasWizard || ixInv.hasMega || ixInv.hasConsent ||
+    ixInv.hasBackToTop || ixInv.hasSteps || ixInv.hasMosaic || ixInv.hasHoverReveal ||
+    ixInv.hasVideoHero || ixInv.hasVideoLightbox || ixInv.hasAutoTabs ||
+    ixInv.hasPeek || ixInv.hasStickySplit || ixInv.hasWordReveal
+  ) {
+    css += FITLAB_CSS;
+  }
+  // Effects (spec 3.11): layer CSS only when a layered effect is
+  // used (reveal-only pages ride INTERACTIONS_CSS).
+  const fxInv = effectsInventory(ast);
+  if (fxInv.hasParticles || fxInv.hasParallax || fxInv.hasGradient) css += EFFECTS_CSS;
   // PLAYGROUND (spec 3.9): editor/preview chrome, gated on use.
   if (used.has("PLAYGROUND")) css += PLAYGROUND_CSS;
   return css;
