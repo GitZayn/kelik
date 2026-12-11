@@ -399,9 +399,12 @@ END PAGE
     // reset + tap-highlight removal in the a11y baseline CSS.
     // Recaptured again for the 3.8 builder pass: block-link
     // 44px tap-target minimum height.
+    // Recaptured for 3.10 (Track A): the proof record gained the
+    // measured a11y.tapTargets claim (+48 bytes across both
+    // proof copies; output outside the proof is byte-identical).
     const result = compile(HTML_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "78bdd525f29c4561f72568d58ee5ba8cbf57c6667c438f4cace89c88b80f8843",
+      "f9dcd2759872b80e4f91f2e8ff34ae4b6b6dee81cdc1e4234babe77d0a9647ef",
     );
   });
 
@@ -439,9 +442,15 @@ END PAGE
     // Recaptured for CODE style overrides: canvas code layout
     // reads per-node sz/szS (class/instance SIZE) instead of only
     // the theme code size, changing the runtime bytes.
+    // Recaptured for 3.10 (Track A): the proof record gained the
+    // measured a11y.tapTargets claim and the a11y.checks summary
+    // (this fixture truthfully records headings:false and
+    // tap-targets:false); output outside the proof is
+    // byte-identical apart from the badge size text (63.0 →
+    // 63.2 KB).
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "412d0506fde54fcf555dfe81868f4052e5f14aa7d68b9cdf4e27bab3e3030246",
+      "30c9361476b0a23ed112447835d3c626b554834fbd75829dd847ea03291516ee",
     );
   });
 });

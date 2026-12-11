@@ -1,0 +1,78 @@
+// kelik: 3.10
+PAGE "Menu"
+HEAD
+    TITLE "Menu | {{project-name}}"
+    DESCRIPTION "Replace this with one sentence about your menu for search engines."
+END HEAD
+LAYOUT "main"
+BODY
+    H1 "Our menu"
+    P "Prices change with the seasons — replace every dish and price below with your real menu."
+    SECTION
+        H2 "Starters"
+        COLUMNS
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+        END
+    END
+    SECTION
+        H2 "Mains"
+        COLUMNS
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+        END
+    END
+    SECTION
+        H2 "Desserts"
+        COLUMNS
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+            DIV
+                H3 "Dish name"
+                P "Describe the dish in one tasty line."
+                P "Your price"
+            END
+        END
+    END
+    LINK
+        TEXT "Book a table"
+        URL "contact.html"
+        BACKGROUND "#C2410C"
+        COLOR "#FFFFFF"
+    END
+END BODY
+END PAGE

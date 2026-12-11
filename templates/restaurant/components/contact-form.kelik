@@ -1,0 +1,43 @@
+// Kelik registry component: contact-form (spec 3.10).
+// A working enquiry form. Delivery runs through Web3Forms:
+// set forms.web3formsKey in kelik.json and enquiries land in
+// your inbox. Until a key is set the form honestly reports
+// that it is not connected — it never fakes a success.
+COMPONENT "ContactForm"
+    PROP "heading" TEXT "Send an enquiry"
+    PROP "subject" TEXT "Website enquiry"
+    PROP "buttonText" TEXT "Send enquiry"
+    SECTION
+        H2 "{{heading}}"
+        FORM
+            ACTION "web3forms"
+            SUBJECT "{{subject}}"
+            INPUT
+                TYPE "TEXT"
+                NAME "Your name"
+                PLACEHOLDER "Your name"
+                REQUIRED TRUE
+            END
+            INPUT
+                TYPE "EMAIL"
+                NAME "Your email"
+                PLACEHOLDER "you@example.co.uk"
+                REQUIRED TRUE
+            END
+            INPUT
+                TYPE "TEL"
+                NAME "Phone (optional)"
+                PLACEHOLDER "Your phone number"
+            END
+            INPUT
+                TYPE "TEXTAREA"
+                NAME "How can we help?"
+                PLACEHOLDER "Tell us what you need"
+            END
+            BUTTON
+                TEXT "{{buttonText}}"
+                ACTION "SUBMIT_FORM"
+            END
+        END
+    END
+END COMPONENT

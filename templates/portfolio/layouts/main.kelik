@@ -1,0 +1,41 @@
+// Shared layout: header, navigation, footer and theme live here.
+LAYOUT "main"
+HEAD
+    TARGET "html"
+END HEAD
+STYLE
+    BACKGROUND TOKEN "paper"
+    COLOR TOKEN "ink"
+    FONT "Arial"
+    BUTTON
+        BACKGROUND TOKEN "brand"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+    LINK
+        COLOR TOKEN "brand"
+    END
+    HEADER
+        BACKGROUND TOKEN "ink"
+        COLOR "#FFFFFF"
+    END
+END STYLE
+BODY
+    HEADER
+        LINK
+            TEXT "{{project-name}}"
+            URL "index.html"
+        END
+        NAV
+            PAGES
+        END
+    END
+    MAIN
+        SLOT "content"
+    END
+    FOOTER
+        P "{{project-name}} — replace this with your email and where you are based."
+        P "© {{project-name}}. All rights reserved."
+    END
+END BODY
+END LAYOUT

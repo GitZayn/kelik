@@ -46,7 +46,9 @@ import { startMockGitHub, type MockGitHub } from "./mock-github.js";
 
 const REPO = "GitZayn/kelik-demo-orders";
 const SECRET_NAME = "TOPSECRET-NAME-12345";
-const SECRET_PHONE = "07700900123-SECRET";
+// Distinctive canary for plaintext-leak greps; valid TEL format
+// since 3.10 runtime validation rejects letters in phone fields.
+const SECRET_PHONE = "+44 7700 900123";
 
 const TABLE: DataTableSchema = {
   name: "orders",

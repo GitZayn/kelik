@@ -27,10 +27,32 @@ function normalisedText(html: string): string {
 }
 
 describe("showcase driving-school site", () => {
+  // Spec 3.10: compile with the project's authoritative page set
+  // so local links between the four pages are verified (KL3094),
+  // not merely unverifiable (KL3095).
+  const showcasePages = ["index", "prices", "passes", "contact"].map((page) => ({
+    file: `${page}.kelik`,
+    path: `${page}.html`,
+    label: page,
+  }));
+  const showcaseExpand = (page: string) => ({
+    resolveInclude: () => null,
+    resolveLayout: () => null,
+    tokens: {},
+    projectStyles: null,
+    pages: showcasePages,
+    pagePath: `${page}.html`,
+  });
   for (const page of ["index", "prices", "passes", "contact"]) {
     it(`${page}.kelik compiles clean on the default html target and verifies`, () => {
-      const result = compile(readShowcase(`${page}.kelik`));
-      expect(result.diagnostics.filter((d) => d.code !== "KL3053")).toEqual([]);
+      const result = compile(readShowcase(`${page}.kelik`), {
+        sourceName: `${page}.kelik`,
+        expand: showcaseExpand(page),
+      });
+      // KL3053: informational. KL3023: near-budget warning — the
+      // spacing-system CSS (spec 3.9 audit) grew output ~3%; the
+      // hard budget still passes (budgetOk asserted below).
+      expect(result.diagnostics.filter((d) => d.code !== "KL3053" && d.code !== "KL3023")).toEqual([]);
       expect(result.target).toBe("html");
       expect(result.html).not.toContain("<canvas");
       expect(result.stats.budgetOk).toBe(true);

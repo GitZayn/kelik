@@ -1,0 +1,40 @@
+// kelik: 3.10
+PAGE "Projects"
+HEAD
+    TITLE "Projects | {{project-name}}"
+    DESCRIPTION "Replace this with one sentence about your projects for search engines."
+END HEAD
+LAYOUT "main"
+BODY
+    H1 "Projects"
+    P "Each card below is a placeholder — replace it with a real project: what it was, what you did, and what changed because of it."
+    SECTION
+        H2 "Recent work"
+        COLUMNS
+            DIV
+                H3 "Project name"
+                P "What the project was and your role in it."
+                P "Result: replace with a real outcome."
+            END
+            DIV
+                H3 "Project name"
+                P "What the project was and your role in it."
+                P "Result: replace with a real outcome."
+            END
+            DIV
+                H3 "Project name"
+                P "What the project was and your role in it."
+                P "Result: replace with a real outcome."
+            END
+        END
+    END
+    SECTION
+        H2 "Skills"
+        LIST
+            ITEM "Replace with a real skill"
+            ITEM "Replace with a real skill"
+            ITEM "Replace with a real skill"
+        END
+    END
+END BODY
+END PAGE

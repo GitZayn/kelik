@@ -530,8 +530,9 @@ describe("a11y: report and clean pages", () => {
     const report = a11yReport(astOf(source));
     expect(report.summary.errors).toBe(1); // KL3014
     expect(report.summary.warnings).toBeGreaterThanOrEqual(2); // KL3050 + KL3053
-    expect(report.summary.checks).toHaveLength(6);
+    expect(report.summary.checks).toHaveLength(7);
     expect(report.summary.checks.join(" ")).toContain("KL3051");
+    expect(report.summary.checks.join(" ")).toContain("KL3084");
     expect(report.issues).toEqual(a11yIssues(astOf(source)));
   });
 

@@ -22,6 +22,15 @@ describe("version consistency", () => {
     expect(pkg.version).toBe(COMPILER_VERSION);
   });
 
+  it("package-lock.json version equals package.json version", () => {
+    const lock = JSON.parse(read("../package-lock.json")) as {
+      version?: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages?.[""]?.version).toBe(pkg.version);
+  });
+
   it("grammar.json carries the same compiler + spec versions", () => {
     const grammar = buildGrammarJson();
     expect(grammar.compilerVersion).toBe(pkg.version);

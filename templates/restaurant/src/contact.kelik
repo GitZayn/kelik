@@ -1,0 +1,17 @@
+// kelik: 3.10
+PAGE "Book a table"
+HEAD
+    TITLE "Book a table | {{project-name}}"
+    DESCRIPTION "Book a table — replace this with your own booking description."
+END HEAD
+LAYOUT "main"
+BODY
+    H1 "Book a table"
+    P "Tell us the date, time and party size in the message. Prefer to call? Add your phone number here."
+    USE "ContactForm"
+        heading "Booking enquiry"
+        subject "Table booking — {{project-name}}"
+        buttonText "Send booking enquiry"
+    END USE
+END BODY
+END PAGE

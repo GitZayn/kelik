@@ -86,7 +86,7 @@ describe("grammar.json", () => {
     expect(grammar.styleProps.map((p) => p.name)).toContain("BACKGROUND");
     expect(grammar.styleProps.every((p) => !p.required && p.type === "string")).toBe(true);
     expect(grammar.headProps.map((p) => p.name)).toEqual([
-      "TITLE", "DESCRIPTION", "LANGUAGE", "AUTHOR", "BUDGET", "BADGE", "TARGET", "EDIT", "ANALYTICS", "CANONICAL", "OGIMAGE",
+      "TITLE", "DESCRIPTION", "LANGUAGE", "AUTHOR", "BUDGET", "REQUESTS", "BADGE", "TARGET", "EDIT", "ANALYTICS", "CANONICAL", "OGIMAGE",
     ]);
     expect(grammar.headProps.find((p) => p.name === "TARGET")?.values).toEqual(["html", "canvas"]);
     expect(grammar.headProps.find((p) => p.name === "EDIT")?.type).toBe("boolean");
