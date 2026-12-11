@@ -1,0 +1,113 @@
+{
+  "assets": {
+    "assets/gym-floor-1.jpg": {
+      "bytes": 29046,
+      "height": 800,
+      "src": "assets/gym-floor-1.jpg",
+      "variants": [
+        {
+          "bytes": 3640,
+          "format": "webp",
+          "height": 320,
+          "src": "assets/gym-floor-1-480.webp",
+          "width": 480
+        },
+        {
+          "bytes": 6642,
+          "format": "jpg",
+          "height": 320,
+          "src": "assets/gym-floor-1-480.jpg",
+          "width": 480
+        },
+        {
+          "bytes": 8218,
+          "format": "webp",
+          "height": 640,
+          "src": "assets/gym-floor-1-960.webp",
+          "width": 960
+        },
+        {
+          "bytes": 15775,
+          "format": "jpg",
+          "height": 640,
+          "src": "assets/gym-floor-1-960.jpg",
+          "width": 960
+        }
+      ],
+      "width": 1200
+    },
+    "assets/spin-class-3.jpg": {
+      "bytes": 28826,
+      "height": 800,
+      "src": "assets/spin-class-3.jpg",
+      "variants": [
+        {
+          "bytes": 3888,
+          "format": "webp",
+          "height": 320,
+          "src": "assets/spin-class-3-480.webp",
+          "width": 480
+        },
+        {
+          "bytes": 6585,
+          "format": "jpg",
+          "height": 320,
+          "src": "assets/spin-class-3-480.jpg",
+          "width": 480
+        },
+        {
+          "bytes": 9244,
+          "format": "webp",
+          "height": 640,
+          "src": "assets/spin-class-3-960.webp",
+          "width": 960
+        },
+        {
+          "bytes": 15869,
+          "format": "jpg",
+          "height": 640,
+          "src": "assets/spin-class-3-960.jpg",
+          "width": 960
+        }
+      ],
+      "width": 1200
+    },
+    "assets/weights-area-2.jpg": {
+      "bytes": 25479,
+      "height": 800,
+      "src": "assets/weights-area-2.jpg",
+      "variants": [
+        {
+          "bytes": 3284,
+          "format": "webp",
+          "height": 320,
+          "src": "assets/weights-area-2-480.webp",
+          "width": 480
+        },
+        {
+          "bytes": 5596,
+          "format": "jpg",
+          "height": 320,
+          "src": "assets/weights-area-2-480.jpg",
+          "width": 480
+        },
+        {
+          "bytes": 8012,
+          "format": "webp",
+          "height": 640,
+          "src": "assets/weights-area-2-960.webp",
+          "width": 960
+        },
+        {
+          "bytes": 13386,
+          "format": "jpg",
+          "height": 640,
+          "src": "assets/weights-area-2-960.jpg",
+          "width": 960
+        }
+      ],
+      "width": 1200
+    }
+  },
+  "version": 1
+}

@@ -31,6 +31,11 @@ disagree, the spec wins.
    with real prices, hours, photos (src + alt), real reviews,
    brand colours, form endpoint, domain. **Never invent prices,
    reviews or facts** — missing data becomes a TODO for the owner.
+   Briefs are never collected in a terminal (images cannot be
+   submitted there): owners use the Create Website wizard
+   (`kelik brief`, Studio onboarding steps 2–5) and agents map
+   chat answers + attachments onto the same fields — both
+   produce the identical `brief.json` (docs/BRIEF.md).
 2. **Validate:** `kelik brief validate brief.json --json` →
    structured `KB####` diagnostics by JSON path. Fix every error.
 3. **Generate:** `kelik generate --brief brief.json --out site
@@ -67,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.10`. Keywords are
+   them). Start the file with `// kelik: 3.12`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -186,6 +191,7 @@ result = compile(source);
 | `kelik registry list\|search <term> --json` | Component registry (3.10): `{ ok, source, components }` — built-in registry (navbar, hero, pricing, reviews, gallery, faq, contact-form, footer) or a remote https index (`--registry <url>` / kelik.json `"registry"`). See docs/REGISTRY.md |
 | `kelik add <name> [--registry <url>] [--dir <project>] --json` | Install a component into `components/` and record `{version, component, file, registry}` in kelik.json; result reports `previousVersion`/`changed`. Pages then `USE "<Component>"`. Index + source are validated before install (KL4080–4082); http registries are refused except localhost |
 | `kelik new <template> [dir] [--force] --json` | Scaffold a complete project (business, restaurant, portfolio, landing) that builds + verifies out of the box; `kelik new --list --json` lists templates. Placeholders are honest ("Your price") — fill real facts, never leave invented ones |
+| `kelik live serve [dir] [--port 4319]` | Live-Data demo (3.12): build the project against the local live endpoint, seed the store from RECORD snapshots, serve dist + `/api/live/:table` (public reads with ETag; token-gated, schema-validated writes) so an admin edit goes live with no rebuild. See docs/LIVE-DATA.md |
 
 A diagnostic in JSON:
 
@@ -420,7 +426,7 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.10 — line-oriented; one command per line; blocks close with
+Kelik 3.12 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
@@ -611,6 +617,32 @@ Proof gains
 `data` claims; verify checks `data-schema` + `data-encryption`.
 Never put a token in source, kelik.json or compiled output.
 Threat model: SECURITY.md.
+
+**Live-Data (3.12):** `DATA "prices" GITHUB "owner/repo" LIVE` (or
+`BIND "prices" LIVE`) marks a typed collection live-bound. `BIND
+"prices"` renders one `TEMPLATE` row per record with `{field}`
+placeholders (`{{` = literal brace; template nodes: leaves,
+containers, IMAGE/LINK/BUTTON, USE, EFFECT — no forms or nested
+BIND). The build bakes a snapshot (RECORD seeds, refreshed by
+`kelik build` when kelik.json has `"live": {backend, repo/url,
+readUrl?}`) so SEO/no-JS/first paint show real content; the live
+runtime (shipped only when a live binding exists) fetches the
+collection JSON, validates it whole against the FIELD schema, and
+swaps rows in place with no layout shift — any failure keeps the
+last good snapshot, no error UI. Backend values render as inert
+text (never HTML); PRIVATE/ENCRYPTED/OWNER/PASSWORD fields cannot
+be bound (KL3124); live tables must be publicly readable (KL3125:
+public GitHub repo or Supabase PUBLIC TRUE) with a resolvable read
+URL (KL3123). Writes go through server-side `liveWrite()` (schema
+validation, then Supabase upsert / GitHub rev-checked commit /
+local store; secrets from env only) behind the REST shape
+`GET|PUT /api/live/:table`, `POST /api/live/:table/rows`,
+`DELETE /api/live/:table/rows/:id`. Proof carries `live` claims
+(snapshot hash per binding); verify recomputes them; QA adds
+live-freshness/fallback/cls/xss/schema checks. Not DATATABLE LIVE
+(3.7 realtime panels) — this is content freshness. Demo:
+`kelik live serve examples/live-gym`. Full rules: SPEC §13.16,
+docs/LIVE-DATA.md.
 
 **Safe interactions (3.7):** no author JavaScript ever runs.
 Elements take `ID "name"` (+ `HIDDEN "true"`, `OPEN "true"`,

@@ -1,0 +1,43 @@
+{
+  "entry": "index.kelik",
+  "layouts": {
+    "main": "layouts/main.kelik"
+  },
+  "name": "pulse-fitness",
+  "outDir": "dist",
+  "pages": [
+    {
+      "file": "index.kelik",
+      "label": "Home",
+      "path": "index.html"
+    },
+    {
+      "file": "services.kelik",
+      "label": "Services",
+      "path": "services.html"
+    },
+    {
+      "file": "prices.kelik",
+      "label": "Prices",
+      "path": "prices.html"
+    },
+    {
+      "file": "about.kelik",
+      "label": "About",
+      "path": "about.html"
+    },
+    {
+      "file": "contact.kelik",
+      "label": "Contact",
+      "path": "contact.html"
+    }
+  ],
+  "styles": "styles.kelik",
+  "target": "html",
+  "tokens": {
+    "accent": "#B45309",
+    "brand": "#0B57D0",
+    "ink": "#14213D",
+    "paper": "#FFFFFF"
+  }
+}

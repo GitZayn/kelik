@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.10
-**Status:** Stable for the v3.10 compiler (spec 3.10). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.12
+**Status:** Stable for the v3.12 compiler (spec 3.12). 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -1946,6 +1946,36 @@ reused or renumbered within a major version (§12).
 | KL3092 | warning | semantic | Unused `DESTINATION` (v3.10): a declared destination receives no fields (§10.4). |
 | KL3093 | error | semantic | Invalid colour value (v3.10): a colour property (or gradient stop, border or shadow colour) is not a valid `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`, `rgb()`/`rgba()`/`hsl()`/`hsla()`, or named colour — `"#0B6E4"` is an error, never passed through (§6.4). Carries a repair fix. |
 | KL3094 | error | semantic | Broken local link (v3.10): a `LINK`/`ACCENT` target names a local page that is not in the project's known page set (§6.3). Carries a did-you-mean fix. |
+| KL3100 | error | semantic | Unknown EFFECT kind or option (v3.11, §13.14). Carries a did-you-mean fix. |
+| KL3101 | error | semantic | Invalid EFFECT option value: COUNT, COLOR, SPEED, STAGGER, DEPTH, ANGLE or gradient stops out of range/malformed (v3.11). |
+| KL3102 | error | semantic | Particle budget exceeded: COUNT over 160 per effect or 320 per page without RELAXED (v3.11). |
+| KL3103 | warning | semantic | Particle budget relaxed with a stated reason; the reason is recorded in the proof (v3.11). |
+| KL3104 | error | semantic | RELAXED without a reason on an over-budget EFFECT PARTICLES (v3.11). |
+| KL3105 | error | semantic | EFFECT outside a host container (SECTION/HEADER/FOOTER/DIV) (v3.11). |
+| KL3106 | error | semantic | Duplicate EFFECT kind on one container (v3.11). |
+| KL3107 | warning | semantic | Dead effect: nothing for the effect to animate (v3.11). |
+| KL3108 | error | semantic | Gradient stop fails contrast against the host text colour; carries a passing-shade fix (v3.11). |
+| KL3109 | error | semantic | Invalid COUNTER: non-numeric value, DURATION outside 0–10000 or DECIMALS outside 0–3 (v3.11, §13.15). |
+| KL3110 | error | semantic | Invalid video option: LIGHTBOX/ONVIEW not boolean, BYTES/VIDEOBYTES not an integer, VIDEOBG misplaced or VIDEOPOSTER without VIDEOBG (v3.11). |
+| KL3111 | warning | semantic | Declared video size over the 6 MB budget (v3.11). |
+| KL3112 | error | semantic | TABS AUTO outside 2000–60000 ms (v3.11). |
+| KL3113 | error | semantic | Wizard structure invalid: STEPS needs ≥2 STEPs, fields outside STEPs, submit outside the last STEP, STEP outside a wizard form, or PILLS with fewer than two options (v3.11). |
+| KL3114 | error | semantic | MEGA off NAV, mega nav without links, or FEATURED outside a mega nav (v3.11). |
+| KL3115 | error | semantic | Sticky-split invalid: STICKY "split"/SPLIT off SECTION, or fewer than two children (v3.11). |
+| KL3116 | error | semantic | CONSENT/BACKTOTOP invalid: duplicates, or PRIVACYURL not a valid URL (v3.11). |
+| KL3117 | error | semantic | STEPS/MOSAIC invalid: empty, untitled step, or non-IMAGE mosaic child (v3.11). |
+| KL3118 | error | semantic | HOVERREVEAL without exactly one CARDOVERLAY child, or CARDOVERLAY outside a hover card (v3.11). |
+| KL3119 | error | semantic | PEEK off CAROUSEL (v3.11). |
+| KL3120 | error | semantic | REVEAL WORDS host has no leaf text child to reveal (v3.11). |
+| KL3121 | error | semantic | BIND names an undeclared DATA table (v3.12, §13.16). |
+| KL3122 | error | semantic | BIND TEMPLATE placeholder names no FIELD on the bound table (v3.12). |
+| KL3123 | error | semantic | Live binding has no resolvable public read URL (v3.12). |
+| KL3124 | error | semantic | BIND placeholder references a PRIVATE/ENCRYPTED/OWNER/PASSWORD field (v3.12). |
+| KL3125 | error | semantic | Live read is not public: GitHub repository not recorded public, or Supabase/SQL table without PUBLIC TRUE (v3.12). |
+| KL3126 | error | semantic/parser | Invalid BIND template: empty, disallowed node, placeholder in a non-placeholder prop, or TEMPLATE outside BIND (v3.12). |
+| KL3127 | error | semantic | Invalid LIVE value, or REFRESH outside 0 / 15–3600 seconds (v3.12). |
+| KL3128 | error/warning | semantic | Live table without a FIELD schema (error); live table without a RECORD snapshot or never bound (warning) (v3.12). |
+| KL3129 | error | semantic | BIND inside FORM (v3.12). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -4220,3 +4250,212 @@ reference page) caught 7/10 before these fixes — missing the
 malformed colour, the bad size unit and the broken link — and
 10/10 after; `tests/seeded-errors.test.ts` regression-protects
 the trial.
+
+### 13.14 Effects (v3.11)
+
+`EFFECT` lines decorate a host container (`SECTION`, `HEADER`,
+`FOOTER` or `DIV`) behind its content. Effects are decorative
+by construction: layers are `aria-hidden`, `pointer-events:
+none`, absolutely positioned, and animate `transform`/`opacity`
+only, so they never shift layout, cover text, or enter the
+accessibility tree. The effects runtime is emitted only when a
+page uses an effect (the lightweight rule).
+
+```kelik
+SECTION
+    EFFECT PARTICLES COUNT "80" COLOR "#6E9BFF" SPEED slow LINKED
+    EFFECT GRADIENT FROM "#E8F0FE" TO "#F3E8FD" ANGLE "135"
+    EFFECT PARALLAX DEPTH "0.3"
+    EFFECT REVEAL WORDS STAGGER "80"
+    H1 "Welcome"
+END
+```
+
+- **PARTICLES** — a seeded particle field on a decorative
+  canvas (HTML) or in the canvas render loop (canvas target).
+  `COUNT` defaults to 90; the hard budget is 160 per effect and
+  320 per page (KL3102), scaled down automatically on small
+  screens. Over-budget requires `RELAXED "reason"` (KL3103
+  warning; bare `RELAXED` is KL3104). `SPEED` is `slow`,
+  `normal` or `fast`; `LINKED` draws connecting lines between
+  near particles. A frame guard measures frame time: sustained
+  slow frames reduce the active particle count automatically
+  (documented behaviour, not a silent failure).
+- **REVEAL** — children fade/translate in as they enter the
+  viewport, staggered by `STAGGER` ms. `WORDS` reveals leaf
+  text word by word (per-word spans on HTML, per-word alpha on
+  canvas); the full text is always in the document and mirror.
+  Hiding is gated on the JS-enabled class, so no-JS renders
+  everything immediately.
+- **PARALLAX** — the decorative layer (background image,
+  gradient or particles, in that priority) moves at `DEPTH`
+  (0..1) of the scroll delta, clamped to ±12% of the host
+  height with overscan so edges never show.
+- **GRADIENT** — an animated `FROM`→`TO` background gradient at
+  `ANGLE` degrees. Both stops are contrast-checked against the
+  host's effective text colour (KL3108, with a passing-shade
+  fix), so a gradient can never make text unreadable.
+
+**Guarantees.** Under `prefers-reduced-motion` every effect is
+disabled and content is fully visible immediately. Unknown
+kinds/options are KL3100 (with a fix), invalid values KL3101,
+misplaced effects KL3105, duplicate kinds KL3106, and effects
+with nothing to animate warn as KL3107. The proof record lists
+the effect kinds, the particle totals and any RELAXED reasons;
+`kelik verify` recomputes them from the document. Engine
+briefs accept `effects: { particles, reveal, parallax,
+gradient }` — the engine applies particles + gradient +
+parallax to the hero and reveal to sections, with gradient
+stops lightened until body text passes WCAG AA.
+
+### 13.15 FitLab interaction pack (v3.11)
+
+Thirteen interaction features modelled on production
+marketing sites (the FitLab pattern), each declarative, each
+with a no-JS fallback, reduced-motion behaviour, proof claim
+and verify recomputation. Diagnostics are KL3109–KL3120.
+
+1. **Video hero** — container props `VIDEOBG "file.mp4"`,
+   `VIDEOPOSTER`, `VIDEOBYTES`, `VIDEOBGALT`: a muted looping
+   autoplay background video behind the hero content. The
+   poster shows under reduced-motion and without JS; a
+   declared size over 6 MB warns (KL3111). The canvas target
+   draws the poster (canvas cannot play video — a documented
+   limit).
+2. **Counters** — `COUNTER "9.7" SUFFIX "/10" LABEL "…"`
+   counts up on view with ease-out easing; the final formatted
+   value is in the HTML and mirror (SEO sees the real number).
+3. **Word reveal** — `EFFECT REVEAL WORDS` (§13.14).
+4. **Modals from cards** — `DIV ONCLICK "OPEN id"` makes a
+   whole card open a `MODAL` (focus trap, Esc, aria). Without
+   JS the modal content is visible inline.
+5. **Multi-step wizard** — `FORM STEPS` with `STEP "Label"`
+   groups, a "Step n of m" progress indicator, per-step
+   validation and Previous/Next (`NEXTLABEL`/`PREVLABEL`).
+   `INPUT TYPE "PILLS" OPTIONS "A|B|C"` is a pill
+   multi-select (required means at least one chosen). The
+   submit button lives in the last STEP; DESTINATION/SEND
+   taint rules are unchanged; no-JS renders one long form.
+   Structural errors are KL3113.
+6. **Auto tabs** — `TABS AUTO "5000"` advances with a progress
+   line, pausing on hover, focus and reduced-motion
+   (KL3112 outside 2000–60000 ms).
+7. **Peek carousel** — `CAROUSEL PEEK`: the next slide peeks
+   from the edge (82% slide width by default), finite, arrows
+   disable at the ends (KL3119 off CAROUSEL).
+8. **Mega menu** — `NAV MEGA`: a Menu button opens a
+   full-screen overlay; DIV children are columns, `FEATURED`
+   marks the featured card. Esc closes, focus is trapped and
+   returned; no-JS renders a normal nav (KL3114).
+9. **Video lightbox / on-view** — `VIDEO … LIGHTBOX` renders
+   a poster button opening a dialog player; `ONVIEW`
+   autoplays muted in view, never under reduced-motion
+   (KL3110).
+10. **Sticky split** — `SECTION STICKY` (or `SPLIT "true"`):
+    the first column sticks while the rest scrolls (the
+    locations pattern); stacks on narrow screens (KL3115).
+11. **Consent + back-to-top** — `CONSENT` renders a cookie
+    banner (Accept/Refuse, optional `PRIVACYURL`); the choice
+    is stored and `ANALYTICS` loads only after Accept.
+    `BACKTOTOP "label"` shows after 600px of scroll (KL3116).
+12. **Steps + mosaic** — `STEPS`/`STEP` numbered process
+    steps; `MOSAIC` asymmetric image grid (first tile 2×2,
+    every fourth spans two columns) with overlay captions
+    (KL3117). Both ship as registry components
+    (`process-steps`, `mosaic-gallery`, plus `stat-counters`
+    and `consent-banner`).
+13. **Hover-reveal cards** — `DIV HOVERREVEAL` with a
+    `CARDOVERLAY` child reveals overlay content on
+    hover/focus; touch devices show it statically (KL3118).
+
+Engine briefs accept `features: { videoHero, counters,
+peekCarousel, modals, autoTabs, wizard, stickyLocations,
+consent, backToTop, steps, mosaic, hoverCards, megaMenu,
+videoLightbox }`. Counter values and video files come only
+from the brief — the engine never invents statistics. Engine
+QA adds checks for reduced-motion safety, the particle
+budget, no-JS visibility, transform/opacity-only motion,
+counter final values, wizard rendering, consent-gated
+analytics and video posters.
+
+### 13.16 Live-Data Mode (v3.12)
+
+Content bound to a backend updates on the live site when
+edited in the admin — no rebuild — while the page shell stays
+static. Diagnostics are KL3121–KL3129. Full guide:
+docs/LIVE-DATA.md; demo: examples/live-gym.
+
+1. **Marking live.** `DATA "prices" GITHUB "owner/repo" LIVE`
+   (header keyword, or a `LIVE TRUE` prop line) marks a typed
+   collection live-bound; `BIND "prices" LIVE` marks one
+   binding. This is content freshness, distinct from
+   `DATATABLE LIVE` (§13.7 realtime panels).
+2. **BIND + TEMPLATE.** `BIND "table"` renders one `TEMPLATE`
+   row per record. `{field}` placeholders substitute row
+   values (`{{` is a literal brace) in leaf text and in the
+   `URL`/`SOURCE`/`SRC`/`ALT`/`CAPTION`/`TEXT`/`LABEL`/`TITLE`
+   props. Template nodes: leaves, containers, `IMAGE`,
+   `LINK`, `BUTTON`, `USE`, `EFFECT` — forms, inputs, data
+   views and nested `BIND` are KL3126; `BIND` inside `FORM`
+   is KL3129. Binding props: `EMPTY` (no-rows note),
+   `REFRESH` (seconds; 0 = once, else 15–3600, KL3127),
+   `CLASS`, `ID`. Unknown tables are KL3121, unknown
+   placeholder fields KL3122 (both with fixes).
+3. **Public projection.** Only public fields are exposed:
+   `PRIVATE`, `ENCRYPTED`, `OWNER` and `PASSWORD` fields are
+   excluded, and binding one is KL3124. A live table without
+   a `FIELD` schema is KL3128 (fetched rows could not be
+   validated); without `RECORD` seeds it warns KL3128.
+4. **Snapshot + runtime.** The build bakes the snapshot rows
+   into the document as real content (SEO, no-JS, first
+   paint). `kelik build` refreshes the snapshot from the
+   backend when kelik.json `"live"` is configured; any fetch
+   failure falls back to the `RECORD` seeds with a warning.
+   The live runtime ships only when a live binding exists. It
+   fetches the collection JSON, validates the whole payload
+   against the typed schema (any invalid row rejects the
+   payload), and swaps rows in one frame with the container
+   height held — no layout shift. Fetch failure keeps the
+   last good snapshot; there is no error UI. Backend values
+   are untrusted input: they render through text nodes and a
+   URL allowlist, never as HTML. Caching is
+   stale-while-revalidate with `ETag`/`If-None-Match` and an
+   optional payload `version`. `window.KelikLive.refresh()`
+   forces a re-fetch; `data-kelik-live-state` reports
+   `snapshot`/`fresh`.
+5. **Read URLs.** GitHub: `raw.githubusercontent.com/<repo>/
+   <branch>/data/<table>.json` (repository must be public,
+   KL3125). Supabase: PostgREST with the anon key under RLS
+   (`PUBLIC TRUE` required, KL3125). SQL: `<apiUrl>/live/
+   <table>`. kelik.json `"live"` may override with `readUrl`
+   (`<readUrl>/<table>.json`, https or localhost). No
+   resolvable URL is KL3123.
+6. **Writes.** `liveWrite(table, rows, target)` validates the
+   full replacement row set server-side (unknown fields and
+   bad types rejected) before writing: Supabase PostgREST
+   upsert with the service key (JSON bodies —
+   parameterised by construction), GitHub Contents API
+   commit with a rev check (stale rev = conflict), or a local
+   JSON store. Secrets come from the environment only. The
+   Editor admin REST shape is `GET|PUT /api/live/:table`,
+   `POST /api/live/:table/rows`, `DELETE
+   /api/live/:table/rows/:id` (422 schema errors, 409 rev
+   conflicts, ETag on reads); `kelik live serve` implements
+   it locally for demos.
+7. **Proof + QA.** The proof record carries `live.bindings`
+   (id, table, live, backend, rows, snapshot SHA-256,
+   fields) and `live.runtime`; `kelik verify` re-derives
+   bindings from the document (embedded config on HTML, bind
+   scene nodes on canvas), recomputes snapshot hashes,
+   validates snapshot rows, and checks runtime presence
+   matches live bindings. Engine QA adds `live-snapshot`,
+   `live-runtime`, `live-urls` (static) and
+   `live-freshness`, `live-fallback`, `live-cls`, `live-xss`,
+   `live-schema` (browser, mock-backend interception).
+8. **Canvas.** Bind scenes carry snapshot rows plus the
+   template; the canvas runtime rebuilds the scene from
+   fresh rows and redraws. The mirror keeps the snapshot
+   text. Freshness contract: the mirror is the last build
+   snapshot; runtime content is the same fields with fresher
+   values — never different claims. A rebuild re-syncs the
+   mirror.

@@ -1,0 +1,67 @@
+{
+  "brand": {
+    "accent": "#B45309",
+    "background": "#FFFFFF",
+    "ink": "#14213D",
+    "logo": "assets/logo.png",
+    "primary": "#0B57D0"
+  },
+  "contact": {
+    "email": "hello@pulsefitness.example",
+    "phone": "07700 900456",
+    "whatsapp": "07700 900456"
+  },
+  "effects": {
+    "reveal": true
+  },
+  "hoursText": "Monday to Saturday, 6am to 10pm",
+  "location": {
+    "areas": [
+      "Headingley",
+      "Roundhay",
+      "Morley"
+    ],
+    "city": "Leeds"
+  },
+  "name": "Pulse Fitness",
+  "photos": [
+    {
+      "alt": "Gym floor",
+      "src": "assets/gym-floor-1.jpg"
+    },
+    {
+      "alt": "Weights area",
+      "src": "assets/weights-area-2.jpg"
+    },
+    {
+      "alt": "Spin class",
+      "src": "assets/spin-class-3.jpg"
+    }
+  ],
+  "reviews": [
+    {
+      "author": "Sarah, Leeds",
+      "rating": 5,
+      "text": "Brilliant gym — the coaches actually care and I have stuck with it for a year."
+    }
+  ],
+  "services": [
+    {
+      "description": "Full gym access, no contract",
+      "name": "Monthly membership",
+      "price": "£30 per month"
+    },
+    {
+      "description": "One-to-one coaching and a plan that fits your life",
+      "name": "Personal training",
+      "price": "£35 per session"
+    },
+    {
+      "name": "Spin classes",
+      "price": "£8 per class"
+    }
+  ],
+  "tagline": "Stronger every week — friendly coaching for every level",
+  "tone": "friendly",
+  "type": "generic-business"
+}

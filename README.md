@@ -11,7 +11,7 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.10.1 implements spec 3.10.
+Compiler 3.12.0 implements spec 3.12.
 
 ## The engine loop
 
@@ -778,8 +778,24 @@ kelik lsp
 kelik add <name> [--registry <url>] [--dir <project>] [--json]
 kelik registry list|search <term> [--registry <url>] [--json]
 kelik new <template> [dir] [--force] [--json]
+kelik live serve [dir] [--port 4319]
 kelik --version | --help
 ```
+
+### Live-Data Mode (v3.12)
+
+Content bound to a backend updates on the live site when edited
+in the admin — no rebuild — while the page shell stays static.
+`DATA "prices" GITHUB "owner/repo" LIVE` marks a typed
+collection live-bound; `BIND "prices"` renders one `TEMPLATE`
+row per record with `{field}` placeholders. The build bakes a
+snapshot into the HTML (SEO, no-JS, first paint); the live
+runtime fetches fresh rows, validates them against the typed
+schema, and swaps them in place with no layout shift. Any
+failure keeps the last good snapshot. Writes go through a
+schema-validated server API; `kelik live serve` runs the whole
+flow locally (demo: `examples/live-gym`). See
+[`docs/LIVE-DATA.md`](docs/LIVE-DATA.md).
 
 ### Kelik MCP server (v3.9)
 

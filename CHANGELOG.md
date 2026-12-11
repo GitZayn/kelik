@@ -7,6 +7,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.12.0] - 2026-12-11
+
+### Added
+
+- **Live-Data Mode (spec 3.12, §13.16).** Content bound to a
+  backend updates on the live site when edited in the admin —
+  no rebuild — while the page shell stays static and SEO-safe.
+  `DATA "prices" GITHUB "owner/repo" LIVE` marks a typed
+  collection live-bound; `BIND "prices"` renders one
+  `TEMPLATE` row per record with `{field}` placeholders. The
+  build bakes a snapshot (RECORD seeds, refreshed by
+  `kelik build` from the backend when kelik.json `"live"` is
+  configured; fetch failure falls back to the seeds with a
+  warning), and the live runtime — shipped only when a live
+  binding exists — fetches the collection JSON, validates it
+  whole against the typed schema, and swaps rows in place
+  with no layout shift. Any failure keeps the last good
+  snapshot; backend values render as inert text through a URL
+  allowlist, never as HTML. Reads: GitHub raw TableFile,
+  Supabase PostgREST under RLS, generated-API `/live/<table>`,
+  or a `readUrl` override; ETag/`version` revalidation;
+  `REFRESH` intervals 15–3600s. Writes go through
+  server-side `liveWrite()` (schema validation first, then
+  Supabase upsert / GitHub rev-checked commit / local store;
+  secrets from the environment only) behind the Editor REST
+  shape `GET|PUT /api/live/:table`, `POST
+  /api/live/:table/rows`, `DELETE /api/live/:table/rows/:id`.
+  `kelik live serve` runs the whole flow locally. Proof
+  records per-binding snapshot hashes; `kelik verify`
+  recomputes them; QA adds live-freshness/fallback/cls/xss/
+  schema browser checks. Canvas binds refresh the scene the
+  same way; the mirror keeps the snapshot (freshness
+  contract: same fields, fresher values). Diagnostics
+  KL3121–KL3129. Demo: examples/live-gym; guide:
+  docs/LIVE-DATA.md.
+
+## [3.11.0] - 2026-12-11
+
+### Added
+
+- **Kelik Studio + per-site admin (spec 3.11).** `kelik editor`
+  starts the unified Studio on localhost (My Sites, Create
+  Website brief wizard, click-to-edit, per-site Admin lists /
+  colours / settings, Publish & History) with a first-run setup
+  guide and checklist. Every site built with `"admin": true`
+  ships its own admin panel at `dist/admin/`, working on
+  localhost and live via a small backend (GitHub-as-database
+  route included in `editor/api/`; Supabase documented as the
+  alternate). Publishing is build → `kelik verify` → deploy;
+  a failed proof leaves the live site untouched. Security:
+  mandatory TOTP MFA, breached-password screening, lockout,
+  step-up publish, CSRF + Origin checks, sandboxed preview,
+  magic-byte upload re-encoding, security headers +
+  security.txt in every build. See docs/EDITOR.md and
+  docs/EDITOR-SECURITY.md (37 editor tests incl. the P0
+  attack suite). Also fixed: the source printer now strips
+  C0 control characters so editor/API values always round-trip.
+- **Brief Builder / Create Website wizard.** `kelik brief` opens
+  a localhost web form (photo upload included) that produces the
+  same `brief.json` an AI agent would: business facts, services
+  and prices, photos and reviews, colours and tone. Missing facts
+  stay missing — no invented prices or statistics — and the same
+  engine pipeline generates, repairs, QA-checks and verifies the
+  site. The wizard is also the Create Website section inside
+  Kelik Studio. See docs/BRIEF.md.
+- **Design bar for templates and generated sites.** The built-in
+  business/restaurant/portfolio/landing templates and the engine
+  packs now ship a premium default design system: image-led
+  heroes with gradient/particle treatments, elevated cards with
+  borders/shadows/radius, stronger type hierarchy, alternating
+  section bands, richer footers and honest photo placeholders.
+  Generated heroes enable effects by default unless the brief
+  opts out. `kelik build` now copies `images/` and `assets/`
+  into the output so template photos serve without a manual step.
+- **Effects (spec 3.11, §13.14).** `EFFECT PARTICLES|REVEAL|PARALLAX|GRADIENT`
+  decorate SECTION/HEADER/FOOTER/DIV hosts behind their content:
+  seeded particles with a hard budget (90 default, 160 per effect,
+  320 per page; `RELAXED "reason"` opt-out recorded in the proof),
+  a frame guard that reduces particle count under sustained slow
+  frames, scroll reveal with a `WORDS` word-by-word mode,
+  clamped parallax with overscan, and animated gradients whose
+  stops are contrast-checked against the host text (KL3108).
+  Effects are disabled under `prefers-reduced-motion`, content is
+  fully visible without JavaScript, layers are `aria-hidden` and
+  animate transform/opacity only, and the proof record lists
+  kinds + budgets for `kelik verify` to recompute (KL3100–KL3108).
+  Both targets: canvas draws particles in its render loop,
+  reveals on viewport entry and offsets backgrounds by scroll.
+- **FitLab interaction pack (spec 3.11, §13.15).** Video hero
+  (`VIDEOBG`/`VIDEOPOSTER`/`VIDEOBYTES`, 6 MB budget warning),
+  animated `COUNTER`s with final values in HTML, card-opened
+  modals (`DIV ONCLICK "OPEN …"`), multi-step form wizards
+  (`FORM STEPS` + `STEP` + pill multi-select fields, same
+  DESTINATION/SEND taint rules, no-JS single long form),
+  auto-advancing tabs with a progress line, peek carousels,
+  mega-menu overlays, video lightbox + autoplay-on-view,
+  sticky-split sections, cookie consent that gates analytics
+  until accepted, back-to-top, numbered `STEPS`, `MOSAIC`
+  image grids and hover-reveal cards — each with no-JS and
+  reduced-motion fallbacks, proof claims and verify
+  recomputation (KL3109–KL3120). Four new registry components:
+  `process-steps`, `mosaic-gallery`, `stat-counters`,
+  `consent-banner`.
+- **Engine brief `effects` + `features`.** Briefs can request
+  hero particles/gradient/parallax and section reveal
+  (`effects`, KB1019) and the FitLab pack (`features`, KB1020:
+  video hero, counters, peek carousel, modals, auto tabs,
+  wizard, sticky locations, consent, back-to-top, steps,
+  mosaic, hover cards, mega menu, video lightbox). Counter
+  values and video files come only from the brief. QA gains
+  eight checks: effects-reduced-motion,
+  effects-particle-budget, effects-nojs-visible, effects-layout
+  (animated layout properties only), fitlab-counter-final,
+  fitlab-wizard, fitlab-consent-analytics, fitlab-video-poster.
+  The MCP `kelik_generate` tool and language card document both
+  fields.
+- **3.10.1 footer-contrast fix ships in 3.11.0** (the 3.10.1
+  publish was skipped): band-aware contrast, footer link
+  inheritance, single proof-badge credit. See the 3.10.1 entry
+  below for details.
+
 ## [3.10.1] - 2026-12-11
 
 ### Fixed
