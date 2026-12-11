@@ -67,7 +67,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.8`. Keywords are
+   them). Start the file with `// kelik: 3.9`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -178,6 +178,7 @@ result = compile(source);
 | `kelik qa [dir] --json` | Engine: `{ ok, checks, screenshots, summary }` — static + visual QA (writes qa/qa-report.html) |
 | `kelik deploy --target <t> [dir] --json` | Engine: `{ ok, steps, writtenFiles, output }` — build + publish |
 | `kelik tools` | MCP-style tool manifest JSON for the engine loop |
+| `kelik mcp` / `kelik-mcp` | Kelik MCP server over stdio (v3.9): tools kelik_grammar / kelik_compile / kelik_verify / kelik_explain / kelik_generate / kelik_repair / kelik_qa; resources kelik://card, kelik://grammar. See docs/MCP.md |
 | `kelik a11y <file> --json` | Accessibility report (3.7): `{ ok, file, checks, errors, warnings, issues }` — alt text, heading order, contrast, tap targets, landmarks, names; exit 1 on errors (warnings too with `--strict`) |
 | `kelik assets [dir\|files...] --json` | Asset pipeline (3.7): responsive webp+jpg variants + `kelik-assets.json` manifest; compile auto-loads it (or `--assets <path>`) for srcset/canvas variant picking; typical-variant bytes count toward BUDGET |
 
@@ -410,7 +411,7 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.8 — line-oriented; one command per line; blocks close with
+Kelik 3.9 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files

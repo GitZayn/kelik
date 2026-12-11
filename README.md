@@ -11,7 +11,7 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.8.1 implements spec 3.8.
+Compiler 3.9.0 implements spec 3.9.
 
 ## The engine loop
 
@@ -22,6 +22,7 @@ kelik repair my-site                   # apply compiler machine fixes
 kelik qa my-site                       # static + visual QA, screenshots
 kelik deploy --target vercel my-site   # or --target github-pages
 kelik tools                            # MCP-style manifest for AI agents
+kelik mcp                              # MCP server (stdio) — agents call Kelik as a tool
 ```
 
 Generation is templates + rules over the brief (industry packs for
@@ -63,7 +64,7 @@ Why that matters, in order:
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 3.8); the compiler is version 3.8.1.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 3.9); the compiler is version 3.9.0.
 
 ## Quick start
 
@@ -771,8 +772,31 @@ kelik repair [dir] [--max-iterations N] [--dry-run] [--json]
 kelik qa [dir] [--out <qa-dir>] [--no-browser] [--json]
 kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
 kelik tools
+kelik mcp
 kelik --version | --help
 ```
+
+### Kelik MCP server (v3.9)
+
+Any Model Context Protocol client — Claude Code, Cursor, or another
+MCP host — can call Kelik as a tool with guarantees. `kelik mcp`
+(or the standalone `kelik-mcp` bin) serves MCP over stdio:
+
+```json
+{
+  "mcpServers": {
+    "kelik": { "command": "npx", "args": ["-y", "kelik-mcp"] }
+  }
+}
+```
+
+Tools: `kelik_grammar` (the language card), `kelik_compile`
+(source or project files → proof + structured diagnostics with
+fixes; never partial success), `kelik_verify` (proof PASS/FAIL),
+`kelik_explain`, `kelik_generate` (brief → generate → repair →
+QA), `kelik_repair`, `kelik_qa`. The server is fully local: no
+network calls, no file access beyond the inputs it is given.
+Full guide: [`docs/MCP.md`](docs/MCP.md).
 
 Exit codes: `0` success (warnings allowed), `1` compile/read errors,
 `2` usage errors. (`voice` exits 0 when every command was understood

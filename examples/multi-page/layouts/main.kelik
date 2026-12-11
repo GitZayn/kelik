@@ -1,4 +1,4 @@
-// kelik: 3.8
+// kelik: 3.9
 // Shared layout: header, footer and theme are defined once here.
 // Pages declare LAYOUT "main" and fill the content SLOT.
 LAYOUT "main"

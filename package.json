@@ -1,6 +1,7 @@
 {
   "bin": {
-    "kelik": "dist/cli.js"
+    "kelik": "dist/cli.js",
+    "kelik-mcp": "dist/mcp/bin.js"
   },
   "description": "Kelik — an AI Website Generation Engine built on an agent-safe programming language. Brief → generate → repair → QA → deploy: deterministic output, structured diagnostics with machine-applicable fixes, verifiable proof records. Compiler: Lexer → Parser → AST → Semantic Analysis → HTML/CSS or canvas.",
   "devDependencies": {
@@ -18,6 +19,8 @@
     "programming-language",
     "website",
     "ai-agents",
+    "mcp",
+    "model-context-protocol",
     "static-site",
     "canvas",
     "seo"
@@ -36,7 +39,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.8.1",
+  "version": "3.9.0",
   "homepage": "https://kelik-theta.vercel.app",
   "repository": {
     "type": "git",
@@ -50,6 +53,7 @@
     "grammar.json",
     "llms.txt",
     "docs/SPEC.md",
+    "docs/MCP.md",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"

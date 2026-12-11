@@ -153,6 +153,7 @@ const USAGE = `Usage:
   kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
                                                    Build and deploy (Vercel CLI when available; GitHub Pages workflow otherwise)
   kelik tools                                     Print the MCP-style agent tool manifest (JSON)
+  kelik mcp                                       Serve the Model Context Protocol over stdio for AI agents (spec 3.9; see docs/MCP.md)
   kelik --version                                 Print the version
   kelik --help                                    Print this help
 
@@ -3737,6 +3738,20 @@ async function commandTools(args: string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * `kelik mcp` (spec 3.9): serve the Model Context Protocol over
+ * stdio so MCP-capable agents can call Kelik as a tool. Stdout
+ * carries protocol frames only — usage/errors go to stderr.
+ */
+async function commandMcp(args: string[]): Promise<number> {
+  if (args.length > 0) {
+    return usageError("mcp takes no arguments (it serves MCP over stdin/stdout)");
+  }
+  const { runStdioServer } = await import("./mcp/server.js");
+  await runStdioServer();
+  return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
@@ -3794,6 +3809,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandA11y(args);
     case "assets":
       return commandAssets(args);
+    case "mcp":
+      return commandMcp(args);
     default:
       return usageError(`unknown command: ${command}`);
   }

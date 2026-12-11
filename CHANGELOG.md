@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.9.0] - 2026-12-11
+
+### Added
+
+- **Kelik MCP server** (spec 3.9, §13.10): `kelik mcp` and the
+  standalone `kelik-mcp` bin serve the Model Context Protocol
+  over stdio (JSON-RPC 2.0, hand-rolled — zero new runtime
+  dependencies; protocol revisions 2024-11-05 / 2025-03-26 /
+  2025-06-18 negotiated). Tools: `kelik_grammar` (language card
+  generated from the compiler's grammar tables), `kelik_compile`
+  (source or project file map → proof summary + structured
+  diagnostics with machine-applicable fixes; never partial
+  success), `kelik_verify`, `kelik_explain`, `kelik_generate`
+  (brief → generate → repair → QA), `kelik_repair`, `kelik_qa`.
+  Resources: `kelik://card`, `kelik://grammar`. The server is
+  fully local — no network calls, no file access beyond given
+  inputs; QA browser checks only on explicit request. Guide:
+  `docs/MCP.md`. No language changes; grammar.json changes only
+  in `specVersion`/`compilerVersion`.
+
 ## [3.8.1] - 2026-12-11
 
 ### Fixed
@@ -15,8 +35,6 @@ The language spec version (`// kelik: X.Y`) is tracked separately in
   were silent because the entry-point guard compared
   `import.meta.url` with the unresolved symlink path in
   `process.argv[1]`. The guard now resolves the real path first.
-
-## [Unreleased]
 
 ### Added
 

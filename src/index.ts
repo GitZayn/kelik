@@ -185,3 +185,8 @@ export {
   type StudioSnippet,
 } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
+
+// MCP server (spec 3.9) — Model Context Protocol over stdio for agents.
+export { handleMessage, handleLine, runStdioServer, SUPPORTED_PROTOCOLS, DEFAULT_PROTOCOL, type JsonRpcRequest, type JsonRpcResponse } from "./mcp/server.js";
+export { MCP_TOOLS, callTool, type McpToolDefinition, type McpToolResult } from "./mcp/tools.js";
+export { buildLanguageCard, LANGUAGE_RULES } from "./mcp/language-card.js";

@@ -1,7 +1,11 @@
 # Kelik Language Specification
 
-**Version:** 3.8
-**Status:** Stable for the v3.8 compiler (spec 3.8). 3.8 adds the
+**Version:** 3.9
+**Status:** Stable for the v3.9 compiler (spec 3.9). 3.9 adds the
+MCP server (§13.10): any Model Context Protocol client can call
+Kelik as a tool — grammar, compile, verify, explain, generate,
+repair, QA — over stdio with structured, deterministic results.
+3.8 added the
 Website Builder ecosystem (§13.9): `COMPONENT`/`USE` reusable
 templates, `DATASTATS`, MySQL/PostgreSQL backends behind a
 generated API, the `kelik admin` dashboard generator and Kelik
@@ -3720,3 +3724,61 @@ and round-trip stability is tested (`tests/studio.test.ts`).
   simulator previews visibility; it does not authenticate.
 - Admin dashboards inherit each backend's honest limits
   (GitHub write volume, Supabase RLS scope, SQL API hosting).
+
+### 13.10 MCP server (v3.9)
+
+The Kelik MCP server exposes the compiler and the Generation
+Engine to any Model Context Protocol client (Claude Code, Cursor,
+and other MCP hosts) as tools with compile-time guarantees. It is
+a transport, not a language change: no new commands, props or KL
+codes; grammar.json changes only in `specVersion` /
+`compilerVersion`.
+
+**Transport.** JSON-RPC 2.0 over stdio (newline-delimited), the
+MCP stdio transport. Entry points: `kelik mcp` and the standalone
+`kelik-mcp` bin. Protocol revisions 2024-11-05, 2025-03-26 and
+2025-06-18 are supported; the server negotiates the client's
+requested revision when supported and otherwise answers
+2025-03-26. Methods: `initialize`, `notifications/initialized`,
+`ping`, `tools/list`, `tools/call`, `resources/list`,
+`resources/read`. Malformed lines answer JSON-RPC parse errors;
+unknown methods answer -32601; notifications never receive
+responses. Nothing but protocol frames is written to stdout.
+
+**Tools.** Each tool declares a JSON-Schema input and returns a
+structured result (text content + `structuredContent`):
+
+- `kelik_grammar` — the language card (or full grammar JSON):
+  every command, prop, rule and error code, generated from the
+  same tables the semantic analyzer uses.
+- `kelik_compile` — single `source` or project `files` map →
+  ok, byte/gzip/request stats, proof summary, structured
+  diagnostics with machine-applicable fixes. Any error means
+  `ok: false` and no output; partial success is never returned.
+  `output: "full"` adds the HTML.
+- `kelik_verify` — recompute a document's embedded proof record;
+  PASS/FAIL per claim.
+- `kelik_explain` — a diagnostic code, a construct, or a source
+  walkthrough.
+- `kelik_generate` — brief → validate → generate → repair → QA
+  → compiled summary; missing business data becomes owner TODOs,
+  prices are never invented.
+- `kelik_repair` — apply compiler-issued fixes until clean;
+  returns repaired source and what changed.
+- `kelik_qa` — structured QA report (static checks always;
+  headless-browser viewport checks only when `browser: true`).
+
+**Resources.** `kelik://card` (language card, markdown) and
+`kelik://grammar` (grammar.json).
+
+**Determinism and safety.** Tool results are deterministic: same
+inputs, byte-identical outputs. The server is fully local — it
+makes no network calls and reads or writes no files; tools
+operate only on the inputs they are given. QA browser checks run
+only on explicit request. Invalid arguments return MCP
+`isError` results; tool failures never crash the server.
+
+**Honest limits.** The stdio transport serves one local client
+per process; there is no hosted/remote MCP endpoint in 3.9.
+Deploy remains a CLI concern (`kelik deploy`), deliberately not
+an MCP tool: publishing is a human-approved step.

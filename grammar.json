@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.8",
-  "compilerVersion": "3.8.1",
+  "specVersion": "3.9",
+  "compilerVersion": "3.9.0",
   "language": "Kelik",
   "commands": [
     {
