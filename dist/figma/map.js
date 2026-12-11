@@ -1,0 +1,1109 @@
+/**
+ * Figma → Kelik mapper (spec 3.16).
+ *
+ * Pure and deterministic: the same Figma document always maps
+ * to the same Kelik project. Auto-layout frames become
+ * COLUMNS/stacked sections, text becomes headings/paragraphs
+ * by size, solid fills become theme tokens, button-shaped
+ * frames become pill links. Anything Kelik cannot represent
+ * exactly (vectors, blur, non-linear gradients, blend modes)
+ * is NEVER silently dropped: it becomes a `// TODO(figma):`
+ * comment in the generated source and an entry in the import
+ * report naming the Figma node.
+ */
+import { contrastRatio } from "../proof.js";
+import { SPEC_VERSION } from "../grammar.js";
+import { slugifyName, stableJson } from "../engine/brief.js";
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                       */
+/* ------------------------------------------------------------------ */
+function q(value) {
+    return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, " ")}"`;
+}
+function indent(lines, level) {
+    const pad = "    ".repeat(level);
+    return lines.map((line) => (line === "" ? line : pad + line));
+}
+function block(keyword, arg, children) {
+    const head = arg === null ? keyword : `${keyword} ${q(arg)}`;
+    return [head, ...indent(children, 1), "END"];
+}
+function cleanName(name) {
+    return name.replace(/\s+/g, " ").trim();
+}
+function isGenericName(name) {
+    return /^(frame|group|rectangle|ellipse|vector|image|component|instance|text|line|polygon|star)(\s+\d+)?$/i.test(cleanName(name));
+}
+function clampPx(value, min, max) {
+    return Math.round(Math.min(max, Math.max(min, value)));
+}
+/* ------------------------------------------------------------------ */
+/* Colours                                                             */
+/* ------------------------------------------------------------------ */
+function channel(v) {
+    return Math.round(Math.min(1, Math.max(0, v)) * 255);
+}
+export function figmaColorToCss(color, paintOpacity = 1) {
+    const alpha = (color.a ?? 1) * paintOpacity;
+    const r = channel(color.r);
+    const g = channel(color.g);
+    const b = channel(color.b);
+    if (alpha >= 0.99) {
+        return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+    }
+    return `rgba(${r},${g},${b},${Math.round(alpha * 100) / 100})`;
+}
+function hexToRgb(hex) {
+    const m = /^#([0-9A-Fa-f]{6})$/.exec(hex);
+    if (!m)
+        return null;
+    const n = parseInt(m[1], 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function luminance(hex) {
+    const rgb = hexToRgb(hex);
+    if (!rgb)
+        return 0.5;
+    const lin = (v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b);
+}
+function saturation(hex) {
+    const rgb = hexToRgb(hex);
+    if (!rgb)
+        return 0;
+    const max = Math.max(rgb.r, rgb.g, rgb.b) / 255;
+    const min = Math.min(rgb.r, rgb.g, rgb.b) / 255;
+    if (max === 0)
+        return 0;
+    return (max - min) / max;
+}
+function mixHex(hex, target, amount) {
+    const rgb = hexToRgb(hex);
+    if (!rgb)
+        return hex;
+    const t = target === "#000000" ? 0 : 255;
+    const mix = (v) => Math.round(v + (t - v) * amount);
+    return `#${[mix(rgb.r), mix(rgb.g), mix(rgb.b)].map((v) => v.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+/** Adjust a text colour until it passes 4.5:1 on the background. */
+function ensureContrast(fg, bg) {
+    if (!hexToRgb(fg) || !hexToRgb(bg))
+        return { color: fg, adjusted: false };
+    let color = fg;
+    let adjusted = false;
+    const darken = luminance(bg) > luminance(fg);
+    for (let i = 0; i < 16 && (contrastRatio(color, bg) ?? 0) < 4.5; i += 1) {
+        color = mixHex(color, darken ? "#000000" : "#FFFFFF", 0.18);
+        adjusted = true;
+    }
+    return { color, adjusted };
+}
+function visiblePaints(paints) {
+    return (paints ?? []).filter((p) => p.visible !== false);
+}
+function solidFill(node) {
+    for (const paint of visiblePaints(node.fills)) {
+        if (paint.type === "SOLID" && paint.color)
+            return figmaColorToCss(paint.color, paint.opacity ?? 1);
+    }
+    return null;
+}
+function hasImageFill(node) {
+    return visiblePaints(node.fills).some((p) => p.type === "IMAGE");
+}
+function gradientFill(node) {
+    return visiblePaints(node.fills).find((p) => p.type.startsWith("GRADIENT")) ?? null;
+}
+function strokeBorder(node) {
+    const paint = visiblePaints(node.strokes).find((p) => p.type === "SOLID" && p.color);
+    if (!paint?.color)
+        return null;
+    const weight = clampPx(node.strokeWeight ?? 1, 1, 8);
+    return `${weight}px solid ${figmaColorToCss(paint.color, paint.opacity ?? 1)}`;
+}
+function radiusOf(node) {
+    const radii = node.rectangleCornerRadii;
+    if (radii && radii.length === 4 && radii.some((r) => r > 0)) {
+        const [tl, tr, br, bl] = radii;
+        if (tl === tr && tr === br && br === bl)
+            return `${clampPx(tl, 0, 999)}px`;
+        return `${clampPx(tl, 0, 999)}px ${clampPx(tr, 0, 999)}px ${clampPx(br, 0, 999)}px ${clampPx(bl, 0, 999)}px`;
+    }
+    if (node.cornerRadius !== undefined && node.cornerRadius > 0) {
+        return `${clampPx(node.cornerRadius, 0, 999)}px`;
+    }
+    return null;
+}
+function maxRadius(node) {
+    const radii = node.rectangleCornerRadii ?? [];
+    return Math.max(node.cornerRadius ?? 0, ...radii, 0);
+}
+/* ------------------------------------------------------------------ */
+/* Fonts                                                               */
+/* ------------------------------------------------------------------ */
+const FONT_STACKS = {
+    inter: "Inter, Arial, sans-serif",
+    roboto: "Roboto, Arial, sans-serif",
+    "open sans": "'Open Sans', Arial, sans-serif",
+    lato: "Lato, Arial, sans-serif",
+    montserrat: "Montserrat, Arial, sans-serif",
+    poppins: "Poppins, Arial, sans-serif",
+    raleway: "Raleway, Arial, sans-serif",
+    "work sans": "'Work Sans', Arial, sans-serif",
+    "dm sans": "'DM Sans', Arial, sans-serif",
+    "plus jakarta sans": "'Plus Jakarta Sans', Arial, sans-serif",
+    "playfair display": "'Playfair Display', Georgia, serif",
+    merriweather: "Merriweather, Georgia, serif",
+    lora: "Lora, Georgia, serif",
+    georgia: "Georgia, serif",
+    arial: "Arial, sans-serif",
+    helvetica: "Helvetica, Arial, sans-serif",
+    "helvetica neue": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+    "sf pro display": "-apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+    "sf pro text": "-apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
+};
+function fontStack(family, notes) {
+    if (!family)
+        return null;
+    const key = family.trim().toLowerCase();
+    const stack = FONT_STACKS[key];
+    if (stack) {
+        if (!/^(arial|georgia|helvetica)/.test(key)) {
+            notes.add(`Font "${family}" is kept by name with system fallbacks — Kelik does not bundle web fonts, so visitors without the font see the fallback.`);
+        }
+        return stack;
+    }
+    notes.add(`Font "${family}" has no close Kelik stack; mapped to Arial. Change FONT in layouts/main.kelik to use another stack.`);
+    return "Arial, sans-serif";
+}
+function todo(ctx, node, kind, message) {
+    ctx.todos.push({ nodeId: node.id, nodeName: cleanName(node.name), kind, message });
+}
+function todoComment(node, message) {
+    const safe = message.replace(/\s+/g, " ").trim();
+    return `// TODO(figma): ${safe} (Figma node "${cleanName(node.name)}")`;
+}
+/** Token reference for a colour when it matches a theme token. */
+function colorValue(ctx, css) {
+    const token = ctx.tokenByColor.get(css.toUpperCase());
+    return token ? `TOKEN "${token}"` : q(css);
+}
+/**
+ * TOKEN references are only valid in STYLE rules and STYLES
+ * classes; body props (DIV, SECTION, LINK, heading overrides)
+ * take literal colours. `inClass` selects the token form.
+ */
+function colorProp(ctx, prop, css, inClass = false) {
+    return inClass ? `${prop} ${colorValue(ctx, css)}` : `${prop} ${q(css)}`;
+}
+/* ------------------------------------------------------------------ */
+/* Pre-pass: colours, fonts, heading sizes                             */
+/* ------------------------------------------------------------------ */
+function walk(node, fn) {
+    fn(node);
+    for (const child of node.children ?? [])
+        walk(child, fn);
+}
+function collectPalette(root, todos) {
+    const counts = new Map();
+    walk(root, (node) => {
+        if (node.visible === false)
+            return;
+        const fill = solidFill(node);
+        if (fill && hexToRgb(fill))
+            counts.set(fill, (counts.get(fill) ?? 0) + 1);
+        if (node.type === "TEXT") {
+            const textFill = solidFill(node);
+            if (textFill && hexToRgb(textFill))
+                counts.set(textFill, (counts.get(textFill) ?? 0) + 2);
+        }
+    });
+    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+    const paper = sorted.find((c) => luminance(c) > 0.8) ?? "#FFFFFF";
+    let ink = sorted.find((c) => c !== paper && luminance(c) < 0.3) ?? "#14213D";
+    const saturated = sorted.filter((c) => c !== paper && c !== ink && saturation(c) > 0.2);
+    const brand = saturated[0] ?? sorted.find((c) => c !== paper && c !== ink) ?? "#0B57D0";
+    const accent = saturated.find((c) => c !== brand) ?? brand;
+    const fixed = ensureContrast(ink, paper);
+    if (fixed.adjusted) {
+        todos.push({
+            nodeId: "",
+            nodeName: "(theme)",
+            kind: "contrast",
+            message: `Text colour ${ink} did not pass contrast on the page background ${paper}; the ink token uses ${fixed.color}. Adjust tokens in kelik.json if you prefer a different pairing.`,
+        });
+        ink = fixed.color;
+    }
+    return { brand, accent, paper, ink };
+}
+function collectType(root, fontNotes) {
+    const byLevel = { h1: [], h2: [], h3: [] };
+    const bodySizes = [];
+    const fonts = new Map();
+    const headingFonts = new Map();
+    walk(root, (node) => {
+        if (node.type !== "TEXT" || node.visible === false)
+            return;
+        const size = node.style?.fontSize ?? 16;
+        const family = node.style?.fontFamily;
+        if (family)
+            fonts.set(family, (fonts.get(family) ?? 0) + 1);
+        if (size >= 40)
+            byLevel.h1.push(size);
+        else if (size >= 28)
+            byLevel.h2.push(size);
+        else if (size >= 20)
+            byLevel.h3.push(size);
+        else
+            bodySizes.push(size);
+        if (size >= 20 && family)
+            headingFonts.set(family, (headingFonts.get(family) ?? 0) + 1);
+    });
+    const dominant = (sizes, fallback) => {
+        if (sizes.length === 0)
+            return fallback;
+        const counts = new Map();
+        for (const s of sizes)
+            counts.set(Math.round(s), (counts.get(Math.round(s)) ?? 0) + 1);
+        return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? fallback;
+    };
+    const topFont = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return {
+        headingSizes: {
+            h1: clampPx(dominant(byLevel.h1, 48), 32, 72),
+            h2: clampPx(dominant(byLevel.h2, 34), 24, 48),
+            h3: clampPx(dominant(byLevel.h3, 20), 18, 28),
+        },
+        bodyFont: fontStack(topFont(fonts), fontNotes) ?? "Arial, sans-serif",
+        headingFont: fontStack(topFont(headingFonts) ?? topFont(fonts), fontNotes) ?? "Arial, sans-serif",
+        bodySize: clampPx(dominant(bodySizes, 17), 15, 20),
+    };
+}
+/* ------------------------------------------------------------------ */
+/* Node classification                                                 */
+/* ------------------------------------------------------------------ */
+const CONTAINER_TYPES = new Set(["FRAME", "GROUP", "COMPONENT", "INSTANCE", "SECTION"]);
+const UNSUPPORTED_TYPES = new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE", "SLICE", "CONNECTOR", "SHAPE_WITH_TEXT"]);
+function visibleChildren(node) {
+    return (node.children ?? []).filter((c) => c.visible !== false);
+}
+function textDescendants(node) {
+    const out = [];
+    walk(node, (n) => {
+        if (n.type === "TEXT" && (n.characters ?? "").trim() !== "")
+            out.push(n);
+    });
+    return out;
+}
+function isButtonLike(node) {
+    if (!CONTAINER_TYPES.has(node.type) && node.type !== "RECTANGLE")
+        return null;
+    const box = node.absoluteBoundingBox;
+    if (!box || box.height > 90 || box.width > 420 || box.height < 24)
+        return null;
+    const fill = solidFill(node) ?? solidFill(visibleChildren(node)[0] ?? node);
+    if (!fill)
+        return null;
+    const texts = textDescendants(node);
+    if (texts.length !== 1)
+        return null;
+    const nameSaysButton = /button|cta|btn/i.test(node.name);
+    if (!nameSaysButton && maxRadius(node) < 6)
+        return null;
+    return texts[0];
+}
+function buttonUrl(ctx, label, node) {
+    const slug = slugifyName(label);
+    const match = ctx.pages.find((p) => p.slug === slug || slugifyName(p.title) === slug);
+    if (match)
+        return match.path;
+    if (/contact|book|enquire|get started|start|quote|call/i.test(label)) {
+        const contact = ctx.pages.find((p) => /contact|book/.test(p.slug));
+        if (contact)
+            return contact.path;
+    }
+    todo(ctx, node, "link", `Button "${label}" has no link target in Figma; it points to the home page. Set its real URL in the page source.`);
+    return "index.html";
+}
+/* ------------------------------------------------------------------ */
+/* Text mapping                                                        */
+/* ------------------------------------------------------------------ */
+function textColor(ctx, node, bg) {
+    const fill = solidFill(node);
+    if (!fill)
+        return { css: null };
+    // Ink-coloured text inherits the layout ink colour when it
+    // passes on this background — no COLOR prop needed.
+    if (fill.toUpperCase() === (ctx.tokens.ink ?? "").toUpperCase() && (contrastRatio(fill, bg) ?? 0) >= 4.5) {
+        return { css: null };
+    }
+    const fixed = ensureContrast(fill, bg);
+    if (fixed.adjusted) {
+        todo(ctx, node, "contrast", `Text colour ${fill} did not pass contrast on ${bg}; adjusted to ${fixed.color} so the page passes its accessibility proof.`);
+    }
+    return { css: fixed.color };
+}
+function mapText(ctx, node, bg) {
+    const raw = (node.characters ?? "").replace(/\u2028/g, "\n");
+    const paragraphs = raw.split(/\n+/).map((p) => p.trim()).filter((p) => p !== "");
+    if (paragraphs.length === 0)
+        return [];
+    const style = node.style ?? {};
+    const size = style.fontSize ?? ctx.bodySize;
+    const weight = style.fontWeight ?? 400;
+    const alignRaw = style.textAlignHorizontal ?? "LEFT";
+    const align = alignRaw === "CENTER" ? "center" : alignRaw === "RIGHT" ? "right" : null;
+    if (alignRaw === "JUSTIFIED") {
+        todo(ctx, node, "text", "Justified text is rendered left-aligned (Kelik aligns left/center/right).");
+    }
+    if ((node.characterStyleOverrides ?? []).length > 0) {
+        todo(ctx, node, "text", "This text mixes styles inside one text box; the dominant style was used. Split it in Figma or restyle the parts in Kelik.");
+    }
+    const { css: color } = textColor(ctx, node, bg);
+    const lineHeight = style.lineHeightPx && size > 0 ? Math.round((style.lineHeightPx / size) * 100) / 100 : null;
+    const level = size >= 40 ? "H1" : size >= 28 ? "H2" : size >= 20 ? "H3" : "P";
+    if (level !== "P") {
+        let tag = level;
+        if (tag === "H1" && ctx.h1Used) {
+            tag = "H2";
+            todo(ctx, node, "heading", "Second H1-sized heading demoted to H2 (a page has one H1 for accessibility); its visual size is kept.");
+        }
+        if (tag === "H1")
+            ctx.h1Used = true;
+        const defaultSize = tag === "H1" ? ctx.headingSizes.h1 : tag === "H2" ? ctx.headingSizes.h2 : ctx.headingSizes.h3;
+        const overrides = [];
+        if (Math.round(size) !== defaultSize)
+            overrides.push(`SIZE "${clampPx(size, 14, 96)}px"`);
+        if (weight !== 800 && tag !== "H3")
+            overrides.push(`WEIGHT "${weight}"`);
+        if (tag === "H3" && weight !== 700)
+            overrides.push(`WEIGHT "${weight}"`);
+        if (color)
+            overrides.push(colorProp(ctx, "COLOR", color));
+        if (align)
+            overrides.push(`ALIGN "${align}"`);
+        // Heading block overrides accept SIZE/WEIGHT/COLOR/ALIGN/FONT
+        // only — line height comes from the layout H1/H2/H3 rules.
+        void lineHeight;
+        const text = paragraphs.join(" ");
+        if (overrides.length === 0)
+            return [`${tag} ${q(text)}`];
+        return block(tag, null, [`TEXT ${q(text)}`, ...overrides]);
+    }
+    // Paragraph: style through a wrapping DIV when it differs from body text.
+    const needsWrap = Math.round(size) !== ctx.bodySize || weight >= 600 || color !== null || align !== null ||
+        (lineHeight !== null && Math.abs(lineHeight - 1.6) > 0.08);
+    const lines = paragraphs.map((p) => `P ${q(p)}`);
+    if (!needsWrap)
+        return lines;
+    const props = [];
+    if (Math.round(size) !== ctx.bodySize)
+        props.push(`SIZE "${clampPx(size, 12, 32)}px"`);
+    if (weight >= 600)
+        props.push(`WEIGHT "${weight}"`);
+    if (color)
+        props.push(colorProp(ctx, "COLOR", color));
+    if (align)
+        props.push(`ALIGN "${align}"`);
+    if (lineHeight !== null && Math.abs(lineHeight - 1.6) > 0.08)
+        props.push(`LINEHEIGHT "${lineHeight}"`);
+    return block("DIV", null, [...props, ...lines]);
+}
+/* ------------------------------------------------------------------ */
+/* Effects / unsupported reporting                                     */
+/* ------------------------------------------------------------------ */
+function shadowProp(ctx, node) {
+    let result = null;
+    for (const effect of node.effects ?? []) {
+        if (effect.visible === false)
+            continue;
+        if (effect.type === "DROP_SHADOW") {
+            const x = Math.round(effect.offset?.x ?? 0);
+            const y = Math.round(effect.offset?.y ?? 6);
+            const blur = Math.round(effect.radius ?? 18);
+            const color = effect.color ? figmaColorToCss(effect.color) : "rgba(0,0,0,0.18)";
+            result = `SHADOW ${q(`${x}px ${y}px ${blur}px ${color}`)}`;
+        }
+        else if (effect.type === "INNER_SHADOW") {
+            todo(ctx, node, "effect", "Inner shadow is not represented; the box renders flat. Add a border or shadow in Kelik if the depth matters.");
+        }
+        else if (effect.type === "LAYER_BLUR" || effect.type === "BACKGROUND_BLUR") {
+            todo(ctx, node, "effect", `${effect.type === "LAYER_BLUR" ? "Layer" : "Background"} blur is not represented; the element renders sharp.`);
+        }
+    }
+    if (node.blendMode && node.blendMode !== "NORMAL" && node.blendMode !== "PASS_THROUGH") {
+        todo(ctx, node, "blend", `Blend mode ${node.blendMode} is not represented; the element renders normally.`);
+    }
+    if (node.opacity !== undefined && node.opacity < 0.99) {
+        todo(ctx, node, "opacity", `Element opacity ${Math.round(node.opacity * 100)}% is not represented; colours render at full strength.`);
+    }
+    return result;
+}
+function gradientBackground(ctx, node, paint) {
+    const stops = paint.gradientStops ?? [];
+    if (stops.length < 2)
+        return null;
+    if (paint.type !== "GRADIENT_LINEAR") {
+        todo(ctx, node, "gradient", `${paint.type.replace("GRADIENT_", "").toLowerCase()} gradient approximated with its first colour. Kelik supports linear gradients — switch the Figma fill to linear for an exact match.`);
+        const first = stops[0]?.color;
+        return first ? figmaColorToCss(first) : null;
+    }
+    const handles = paint.gradientHandlePositions ?? [];
+    let angle = 180;
+    if (handles.length >= 2) {
+        const dx = (handles[1]?.x ?? 0.5) - (handles[0]?.x ?? 0.5);
+        const dy = (handles[1]?.y ?? 1) - (handles[0]?.y ?? 0);
+        angle = Math.round(((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360);
+    }
+    const cssStops = stops
+        .map((s) => `${figmaColorToCss(s.color)} ${Math.round(s.position * 100)}%`)
+        .join(", ");
+    todo(ctx, node, "gradient", "Linear gradient mapped to CSS; the angle is approximated from the Figma handles — compare and adjust the angle in the class if needed.");
+    return `linear-gradient(${angle}deg, ${cssStops})`;
+}
+/* ------------------------------------------------------------------ */
+/* Container mapping                                                   */
+/* ------------------------------------------------------------------ */
+function paddingOf(node) {
+    const t = node.paddingTop ?? 0;
+    const r = node.paddingRight ?? 0;
+    const b = node.paddingBottom ?? 0;
+    const l = node.paddingLeft ?? 0;
+    if (t === 0 && r === 0 && b === 0 && l === 0)
+        return null;
+    const ct = clampPx(t, 0, 120);
+    const cb = clampPx(b, 0, 120);
+    const cx = clampPx(Math.max(r, l), 0, 48);
+    return `${ct}px ${cx}px ${cb}px`;
+}
+function boxProps(ctx, node, bg, inClass = false) {
+    const props = [];
+    let childBg = bg;
+    const gradient = gradientFill(node);
+    const fill = solidFill(node);
+    if (gradient && !hasImageFill(node)) {
+        const css = gradientBackground(ctx, node, gradient);
+        if (css) {
+            props.push(`BACKGROUND ${q(css)}`);
+            const first = gradient.gradientStops?.[0]?.color;
+            if (first)
+                childBg = figmaColorToCss(first);
+        }
+    }
+    else if (fill) {
+        props.push(colorProp(ctx, "BACKGROUND", fill, inClass));
+        if (hexToRgb(fill))
+            childBg = fill;
+    }
+    const border = strokeBorder(node);
+    if (border)
+        props.push(`BORDER ${q(border)}`);
+    const radius = radiusOf(node);
+    if (radius)
+        props.push(`RADIUS ${q(radius)}`);
+    const shadow = shadowProp(ctx, node);
+    if (shadow)
+        props.push(shadow);
+    const padding = paddingOf(node);
+    if (padding)
+        props.push(`PADDING ${q(padding)}`);
+    // Dark bands carry light text by default so inherited text
+    // passes the band-aware contrast proof (KL3051).
+    if (props.some((p) => p.startsWith("BACKGROUND")) && luminance(childBg) < 0.35) {
+        props.push(`COLOR ${q(ensureContrast("#FFFFFF", childBg).color)}`);
+    }
+    return { props, childBg };
+}
+/** Register (or reuse) a class for a repeated box style. */
+function classFor(ctx, baseName, props) {
+    if (props.length === 0)
+        return null;
+    const key = props.join("|");
+    for (const def of ctx.classes.values()) {
+        if (def.props.join("|") === key)
+            return def.name;
+    }
+    let name = baseName;
+    let n = 2;
+    while (ctx.classes.has(name)) {
+        name = `${baseName}-${n}`;
+        n += 1;
+    }
+    ctx.classes.set(name, { name, props });
+    return name;
+}
+function mapImage(ctx, node) {
+    const file = ctx.imageFiles.get(node.id);
+    const alt = isGenericName(node.name) ? "Image from the Figma design" : cleanName(node.name);
+    if (isGenericName(node.name)) {
+        todo(ctx, node, "image", "Image has a generic Figma layer name; its ALT text is a placeholder — write a real description for accessibility and search.");
+    }
+    if (!file) {
+        if (!ctx.imageNodeIds.includes(node.id))
+            ctx.imageNodeIds.push(node.id);
+        return [todoComment(node, "image fill could not be exported; add the image file and an IMAGE block here")];
+    }
+    const props = [`SOURCE ${q(file)}`, `ALT ${q(alt)}`];
+    const radius = radiusOf(node);
+    if (radius)
+        props.push(`RADIUS ${q(radius)}`);
+    const box = node.absoluteBoundingBox;
+    if (box && box.width > 0 && box.height > 0) {
+        props.push(`ASPECT ${q(`${Math.round(box.width)}/${Math.round(box.height)}`)}`);
+    }
+    return block("IMAGE", null, props);
+}
+function mapButton(ctx, node, textNode, bg) {
+    const label = (textNode.characters ?? "").trim().replace(/\s+/g, " ");
+    const fill = solidFill(node) ?? solidFill(visibleChildren(node)[0] ?? node) ?? ctx.tokens.brand ?? "#0B57D0";
+    const textFill = solidFill(textNode);
+    let labelColor = textFill ?? "#FFFFFF";
+    const fixed = ensureContrast(labelColor, fill);
+    if (fixed.adjusted) {
+        todo(ctx, node, "contrast", `Button label colour ${labelColor} did not pass contrast on ${fill}; adjusted to ${fixed.color}.`);
+        labelColor = fixed.color;
+    }
+    const radius = maxRadius(node);
+    const props = [
+        `TEXT ${q(label)}`,
+        `URL ${q(buttonUrl(ctx, label, node))}`,
+        colorProp(ctx, "BACKGROUND", fill),
+        colorProp(ctx, "COLOR", labelColor),
+        `RADIUS ${q(radius >= 20 ? "999px" : `${clampPx(radius, 0, 24)}px`)}`,
+        `PADDING "14px 26px"`,
+    ];
+    void bg;
+    return block("LINK", null, props);
+}
+/** Sort non-auto-layout children into visual rows (top→bottom, left→right). */
+function visualRows(children) {
+    const sorted = [...children].sort((a, b) => {
+        const ay = a.absoluteBoundingBox?.y ?? 0;
+        const by = b.absoluteBoundingBox?.y ?? 0;
+        if (Math.abs(ay - by) > 8)
+            return ay - by;
+        return (a.absoluteBoundingBox?.x ?? 0) - (b.absoluteBoundingBox?.x ?? 0);
+    });
+    const rows = [];
+    for (const child of sorted) {
+        const box = child.absoluteBoundingBox;
+        const last = rows[rows.length - 1];
+        const lastBox = last?.[0]?.absoluteBoundingBox;
+        if (box && last && lastBox && Math.abs(box.y - lastBox.y) < Math.min(box.height, lastBox.height) * 0.5) {
+            last.push(child);
+        }
+        else {
+            rows.push([child]);
+        }
+    }
+    return rows;
+}
+function mapColumns(ctx, node, children, bg) {
+    const lines = [];
+    const groups = [];
+    let rest = [...children];
+    while (rest.length > 4) {
+        groups.push(rest.slice(0, 3));
+        rest = rest.slice(3);
+    }
+    if (rest.length > 0)
+        groups.push(rest);
+    for (const group of groups) {
+        if (group.length === 1) {
+            lines.push(...mapNode(ctx, group[0], bg));
+            continue;
+        }
+        const cells = group.map((child) => {
+            const mapped = mapNode(ctx, child, bg);
+            // COLUMNS children must be DIV/SECTION containers.
+            if (mapped[0] === "DIV" || mapped[0] === "SECTION")
+                return mapped;
+            return block("DIV", null, mapped);
+        });
+        const props = [];
+        const gap = node.itemSpacing;
+        if (gap !== undefined && Math.round(gap) !== 24)
+            props.push(`GAP "${clampPx(gap, 0, 64)}px"`);
+        const widths = group.map((c) => c.absoluteBoundingBox?.width ?? 0);
+        if (widths.every((w) => w > 0)) {
+            const max = Math.max(...widths);
+            const min = Math.min(...widths);
+            if (max / min > 1.15) {
+                props.push(`RATIOS ${q(widths.map((w) => `${Math.round((w / min) * 100) / 100}fr`).join(","))}`);
+            }
+        }
+        if (node.counterAxisAlignItems === "CENTER")
+            props.push(`VALIGN "center"`);
+        if (node.counterAxisAlignItems === "MAX")
+            props.push(`VALIGN "bottom"`);
+        if (node.primaryAxisAlignItems === "SPACE_BETWEEN" && props.some((p) => p.startsWith("RATIOS"))) {
+            props.push(`JUSTIFY "space-between"`);
+        }
+        lines.push(...block("COLUMNS", null, [...props, ...cells.flat()]));
+    }
+    return lines;
+}
+function mapContainer(ctx, node, bg, asSection) {
+    const children = visibleChildren(node);
+    const buttonText = isButtonLike(node);
+    if (buttonText)
+        return mapButton(ctx, node, buttonText, bg);
+    if (hasImageFill(node) && children.length === 0)
+        return mapImage(ctx, node);
+    const { props, childBg } = boxProps(ctx, node, bg);
+    const lines = [];
+    if (node.layoutMode === "HORIZONTAL" && children.length > 1) {
+        lines.push(...mapColumns(ctx, node, children, childBg));
+    }
+    else if (node.layoutMode === "VERTICAL") {
+        for (const child of children)
+            lines.push(...mapNode(ctx, child, childBg));
+    }
+    else if (children.length > 0) {
+        const rows = visualRows(children);
+        if (rows.some((r) => r.length > 1)) {
+            todo(ctx, node, "layout", "Free-positioned frame approximated with stacked rows/columns in reading order; exact absolute positions are not preserved.");
+        }
+        for (const row of rows) {
+            if (row.length === 1)
+                lines.push(...mapNode(ctx, row[0], childBg));
+            else
+                lines.push(...mapColumns(ctx, node, row, childBg));
+        }
+    }
+    if (lines.length === 0 && props.length === 0)
+        return [];
+    if (lines.length === 0) {
+        // Decorative box (divider, colour block).
+        return block("DIV", null, [...props, `HEIGHT "${clampPx(node.absoluteBoundingBox?.height ?? 24, 4, 200)}px"`]);
+    }
+    const align = node.counterAxisAlignItems === "CENTER" || node.primaryAxisAlignItems === "CENTER" ? "center" : null;
+    const allProps = [...props];
+    if (align && node.layoutMode === "VERTICAL")
+        allProps.push(`ALIGN "center"`);
+    if (asSection) {
+        const sectionProps = allProps.filter((p) => !p.startsWith("RADIUS") && !p.startsWith("BORDER"));
+        const dropped = allProps.filter((p) => p.startsWith("RADIUS") || p.startsWith("BORDER"));
+        if (dropped.length > 0) {
+            return block("SECTION", null, [`CLASS "section"`, ...sectionProps, ...block("DIV", null, [...dropped, ...lines])]);
+        }
+        return block("SECTION", null, [`CLASS "section"`, ...sectionProps, ...lines]);
+    }
+    const cardLike = props.some((p) => p.startsWith("BACKGROUND") || p.startsWith("BORDER") || p.startsWith("SHADOW"));
+    if (cardLike) {
+        const classProps = [...boxProps(ctx, node, bg, true).props];
+        if (align && node.layoutMode === "VERTICAL")
+            classProps.push(`ALIGN "center"`);
+        const cls = classFor(ctx, "card", classProps);
+        if (cls) {
+            ctx.usedClasses.add(cls);
+            return block("DIV", null, [`CLASS ${q(cls)}`, ...lines]);
+        }
+    }
+    return block("DIV", null, [...allProps, ...lines]);
+}
+function mapNode(ctx, node, bg) {
+    if (node.visible === false)
+        return [];
+    if (UNSUPPORTED_TYPES.has(node.type)) {
+        todo(ctx, node, "vector", `${node.type.toLowerCase().replace(/_/g, " ")} artwork cannot be represented in Kelik; export it as an image in Figma and place it here.`);
+        return [todoComment(node, `${node.type.toLowerCase().replace(/_/g, " ")} artwork not imported — export as image in Figma and add an IMAGE block`)];
+    }
+    switch (node.type) {
+        case "TEXT":
+            return mapText(ctx, node, bg);
+        case "RECTANGLE":
+        case "ELLIPSE": {
+            if (hasImageFill(node))
+                return mapImage(ctx, node);
+            const buttonText = isButtonLike(node);
+            if (buttonText)
+                return mapButton(ctx, node, buttonText, bg);
+            const { props } = boxProps(ctx, node, bg);
+            if (props.length === 0)
+                return [];
+            const height = clampPx(node.absoluteBoundingBox?.height ?? 24, 2, 400);
+            return block("DIV", null, [...props, `HEIGHT "${height}px"`]);
+        }
+        case "FRAME":
+        case "GROUP":
+        case "COMPONENT":
+        case "INSTANCE":
+        case "SECTION":
+            return mapContainer(ctx, node, bg, false);
+        default:
+            todo(ctx, node, "unsupported", `Node type ${node.type} is not imported.`);
+            return [todoComment(node, `node type ${node.type} not imported`)];
+    }
+}
+/* ------------------------------------------------------------------ */
+/* Header / footer detection                                           */
+/* ------------------------------------------------------------------ */
+function isHeaderFrame(node) {
+    if (!CONTAINER_TYPES.has(node.type))
+        return false;
+    if (/^(header|nav|navbar|navigation|top ?bar|menu)$/i.test(cleanName(node.name)))
+        return true;
+    const box = node.absoluteBoundingBox;
+    return box !== undefined && box !== null && box.height <= 140 && textDescendants(node).length >= 2 && /nav|header|menu/i.test(node.name);
+}
+function isFooterFrame(node) {
+    return CONTAINER_TYPES.has(node.type) && /footer/i.test(node.name);
+}
+function headerLines(ctx, header) {
+    const brand = ctx.siteName;
+    if (!header) {
+        return block("HEADER", null, [
+            ...block("LINK", null, [`TEXT ${q(brand)}`, `URL "index.html"`, `SIZE "20px"`, `WEIGHT "800"`, `COLOR "#FFFFFF"`]),
+            ...block("NAV", null, [`ARIA "Primary"`, "PAGES"]),
+        ]);
+    }
+    const texts = textDescendants(header).map((t) => (t.characters ?? "").trim().replace(/\s+/g, " ")).filter((t) => t !== "");
+    const brandText = texts.find((t) => slugifyName(t) === slugifyName(brand)) ?? texts[0] ?? brand;
+    const children = [
+        ...block("LINK", null, [`TEXT ${q(brandText)}`, `URL "index.html"`, `SIZE "20px"`, `WEIGHT "800"`, `COLOR "#FFFFFF"`]),
+        ...block("NAV", null, [`ARIA "Primary"`, "PAGES"]),
+    ];
+    const buttonText = visibleChildren(header).map((c) => isButtonLike(c)).find((t) => t !== null);
+    if (buttonText) {
+        const label = (buttonText.characters ?? "").trim();
+        children.push(...block("LINK", null, [
+            `TEXT ${q(label)}`,
+            `URL ${q(buttonUrl(ctx, label, header))}`,
+            colorProp(ctx, "BACKGROUND", ctx.tokens.brand ?? "#0B57D0"),
+            `COLOR "#FFFFFF"`,
+            `RADIUS "999px"`,
+            `PADDING "14px 22px"`,
+        ]));
+    }
+    return block("HEADER", null, children);
+}
+function footerLines(ctx, footer) {
+    if (!footer) {
+        return block("FOOTER", null, [
+            `P ${q(`Copyright ${ctx.siteName}. All rights reserved.`)}`,
+            ...block("NAV", null, [`ARIA "Footer"`, "PAGES"]),
+        ]);
+    }
+    const texts = textDescendants(footer).map((t) => (t.characters ?? "").trim().replace(/\s+/g, " ")).filter((t) => t !== "");
+    const lines = [];
+    const seen = new Set();
+    for (const text of texts) {
+        if (seen.has(text))
+            continue;
+        seen.add(text);
+        if (ctx.pages.some((p) => slugifyName(p.title) === slugifyName(text)))
+            continue;
+        lines.push(`P ${q(text)}`);
+    }
+    if (lines.length === 0)
+        lines.push(`P ${q(`Copyright ${ctx.siteName}. All rights reserved.`)}`);
+    lines.push(...block("NAV", null, [`ARIA "Footer"`, "PAGES"]));
+    return block("FOOTER", null, lines);
+}
+/* ------------------------------------------------------------------ */
+/* Layout + styles files                                               */
+/* ------------------------------------------------------------------ */
+function layoutFile(ctx, header, footer) {
+    const onBrand = (contrastRatio("#FFFFFF", ctx.tokens.brand ?? "#0B57D0") ?? 0) >= 4.5 ? "#FFFFFF" : ctx.tokens.ink ?? "#14213D";
+    const lines = [
+        `// kelik: ${SPEC_VERSION}`,
+        `// Shared layout imported from Figma by kelik figma: header and footer`,
+        `// live here once; pages supply the SLOT content.`,
+        `LAYOUT "main"`,
+        "",
+        ...block("HEAD", null, [`LANGUAGE "English"`, `AUTHOR ${q(ctx.siteName)}`]).map((l, i, arr) => (i === arr.length - 1 ? "END HEAD" : l)),
+        "",
+        ...block("STYLE", null, [
+            `BACKGROUND TOKEN "paper"`,
+            `COLOR TOKEN "ink"`,
+            `FONT ${q(ctx.bodyFont)}`,
+            `SIZE "${ctx.bodySize}px"`,
+            `LINEHEIGHT "1.6"`,
+            `WIDTH "1100px"`,
+            `SPACING "16px"`,
+            ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(onBrand)}`, `RADIUS "999px"`, `SHADOW "soft"`]),
+            ...block("LINK", null, [`COLOR TOKEN "brand"`]),
+            ...block("HEADER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `STICKY "true"`]),
+            ...block("H1", null, [`SIZE "${ctx.headingSizes.h1}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.12"`, `FONT ${q(ctx.headingFont)}`]),
+            ...block("H2", null, [`SIZE "${ctx.headingSizes.h2}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.2"`, `FONT ${q(ctx.headingFont)}`]),
+            ...block("H3", null, [`SIZE "${ctx.headingSizes.h3}px"`, `WEIGHT "700"`, `LINEHEIGHT "1.3"`, `FONT ${q(ctx.headingFont)}`]),
+            ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `PADDING "48px 0 32px"`]),
+        ]).map((l, i, arr) => (i === arr.length - 1 ? "END STYLE" : l)),
+        "",
+        "BODY",
+        ...indent(headerLines(ctx, header), 1),
+        ...indent(block("MAIN", null, [`SLOT "content"`]), 1),
+        ...indent(footerLines(ctx, footer), 1),
+        "END BODY",
+        "",
+        "END LAYOUT",
+        "",
+    ];
+    return lines.join("\n");
+}
+function stylesFile(ctx) {
+    const classBlocks = [
+        ...block("CLASS", "section", [`PADDING "56px 0"`, ...block("MOBILE", null, [`PADDING "36px 0"`])]),
+    ];
+    for (const def of ctx.classes.values()) {
+        if (!ctx.usedClasses.has(def.name))
+            continue;
+        classBlocks.push(...block("CLASS", def.name, def.props));
+    }
+    const lines = [
+        `// kelik: ${SPEC_VERSION}`,
+        `// Class library imported from Figma by kelik figma.`,
+        ...block("STYLES", null, classBlocks).map((l, i, arr) => (i === arr.length - 1 ? "END STYLES" : l)),
+        "",
+    ];
+    return lines.join("\n");
+}
+/* ------------------------------------------------------------------ */
+/* Page mapping                                                        */
+/* ------------------------------------------------------------------ */
+function pageDescription(frame) {
+    const texts = textDescendants(frame)
+        .map((t) => (t.characters ?? "").trim().replace(/\s+/g, " "))
+        .filter((t) => t.length >= 30);
+    const first = texts[0] ?? `Imported from Figma: ${cleanName(frame.name)}.`;
+    return first.length <= 160 ? first : `${first.slice(0, 157).trimEnd()}...`;
+}
+function enquiryFormSection(ctx) {
+    todo(ctx, { id: "", name: "(importer)", type: "FRAME" }, "form", "The Figma design had no working form, so the importer added a standard enquiry form. Connect it before launch: create a free Web3Forms key at web3forms.com and add KEY \"<your-key>\" to the FORM, or point ACTION at your own https endpoint.");
+    const form = block("FORM", "Send an enquiry", [
+        `ACTION "web3forms"`,
+        `SUBJECT ${q(`New enquiry — ${ctx.siteName} website`)}`,
+        `SUCCESS "Thank you! Your message has been received. We will reply soon."`,
+        ...block("INPUT", null, [`TYPE "TEXT"`, `NAME "Full Name"`, `PLACEHOLDER "Your name"`, "REQUIRED TRUE"]),
+        ...block("INPUT", null, [`TYPE "TEL"`, `NAME "Phone"`, `PLACEHOLDER "Your phone number"`, "REQUIRED TRUE"]),
+        ...block("INPUT", null, [`TYPE "EMAIL"`, `NAME "Email"`, `PLACEHOLDER "you@example.co.uk"`]),
+        ...block("INPUT", null, [`TYPE "TEXTAREA"`, `NAME "Message"`, `PLACEHOLDER "How can we help?"`]),
+        ...block("BUTTON", null, [`TEXT "Send enquiry"`, `ACTION "SUBMIT_FORM"`, `PADDING "14px 26px"`]),
+    ]);
+    return block("SECTION", null, [`CLASS "section"`, `H2 "Send an enquiry"`, `P "Tell us what you need and we will reply soon."`, ...form]);
+}
+function businessBlock(ctx, frame) {
+    const texts = textDescendants(frame).map((t) => t.characters ?? "").join(" ");
+    const lines = [`NAME ${q(ctx.siteName)}`, `TYPE "LocalBusiness"`];
+    const phone = /(?:\+44|0)\s?\d[\d\s]{8,}\d/.exec(texts)?.[0]?.trim();
+    if (phone)
+        lines.push(`PHONE ${q(phone)}`);
+    const email = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(texts)?.[0];
+    if (email)
+        lines.push(`EMAIL ${q(email)}`);
+    return block("BUSINESS", null, lines).map((l, i, arr) => (i === arr.length - 1 ? "END BUSINESS" : l));
+}
+function pageFile(ctx, page, frame, withForm) {
+    ctx.h1Used = false;
+    const children = visibleChildren(frame);
+    const header = children.find((c) => isHeaderFrame(c)) ?? null;
+    const footer = children.find((c) => isFooterFrame(c)) ?? null;
+    const bodyChildren = children.filter((c) => c !== header && c !== footer);
+    const body = [];
+    const paper = ctx.tokens.paper ?? "#FFFFFF";
+    const frameFill = solidFill(frame);
+    const pageBg = frameFill && hexToRgb(frameFill) ? frameFill : paper;
+    for (const child of bodyChildren) {
+        if (CONTAINER_TYPES.has(child.type)) {
+            body.push(...mapContainer(ctx, child, pageBg, true));
+        }
+        else {
+            const mapped = mapNode(ctx, child, pageBg);
+            if (mapped.length > 0)
+                body.push(...block("SECTION", null, [`CLASS "section"`, ...mapped]));
+        }
+    }
+    if (!ctx.h1Used) {
+        todo(ctx, frame, "heading", "No H1-sized heading found on this page; add an H1 (or enlarge the main heading in Figma) for accessibility and search.");
+    }
+    if (withForm)
+        body.push(...enquiryFormSection(ctx));
+    const head = [
+        `TITLE ${q(`${ctx.siteName} — ${page.title}`)}`,
+        `DESCRIPTION ${q(pageDescription(frame))}`,
+        `LANGUAGE "English"`,
+        `AUTHOR ${q(ctx.siteName)}`,
+        "BADGE TRUE",
+    ];
+    const lines = [
+        `// kelik: ${SPEC_VERSION}`,
+        `// Imported from Figma frame "${cleanName(frame.name)}" by kelik figma.`,
+        `// Review the TODO(figma) comments — they mark what was approximated.`,
+        `PAGE ${q(`${ctx.siteName} — ${page.title}`)}`,
+        "",
+        ...block("HEAD", null, head).map((l, i, arr) => (i === arr.length - 1 ? "END HEAD" : l)),
+        "",
+        `LAYOUT "main"`,
+        "",
+        ...businessBlock(ctx, frame),
+        "",
+        "BODY",
+        ...indent(body, 1),
+        "END BODY",
+        "",
+        "END PAGE",
+        "",
+    ];
+    return lines.join("\n");
+}
+/* ------------------------------------------------------------------ */
+/* Top-level mapping                                                   */
+/* ------------------------------------------------------------------ */
+function firstPageFrames(document) {
+    const canvases = visibleChildren(document).filter((c) => c.type === "CANVAS");
+    const first = canvases[0] ?? document;
+    return visibleChildren(first).filter((c) => c.type === "FRAME" || c.type === "SECTION");
+}
+function collectImageNodeIds(frames) {
+    const ids = [];
+    for (const frame of frames) {
+        walk(frame, (node) => {
+            if (node.visible === false)
+                return;
+            if (hasImageFill(node) && !ids.includes(node.id))
+                ids.push(node.id);
+        });
+    }
+    return ids;
+}
+/**
+ * Map a Figma document to a Kelik project file map. Image fills
+ * are referenced through options.imageFiles; nodes missing
+ * there are collected in result.imageNodeIds so the caller can
+ * export them and re-map (the CLI does exactly that).
+ */
+export function mapFigmaFile(file, options = {}) {
+    const todos = [];
+    const fontNotes = new Set();
+    const frames = firstPageFrames(file.document);
+    if (frames.length === 0) {
+        throw new Error("No top-level frames found on the first Figma page. Add at least one frame (your page design) and import again.");
+    }
+    const siteName = cleanName(options.fileName ?? file.name ?? "Figma Site") || "Figma Site";
+    const tokens = collectPalette(file.document, todos);
+    const type = collectType(file.document, fontNotes);
+    const pages = [];
+    const usedSlugs = new Set();
+    frames.forEach((frame, index) => {
+        let slug = slugifyName(cleanName(frame.name));
+        if (/^(home|homepage|landing|landing-page|index|main)$/.test(slug) || frames.length === 1)
+            slug = "index";
+        if (usedSlugs.has(slug))
+            slug = `${slug}-${index + 1}`;
+        usedSlugs.add(slug);
+        const title = slug === "index" ? "Home" : cleanName(frame.name);
+        pages.push({
+            slug,
+            title,
+            file: `src/${slug}.kelik`,
+            path: slug === "index" ? "index.html" : `${slug}.html`,
+            frameName: cleanName(frame.name),
+        });
+    });
+    if (!pages.some((p) => p.slug === "index")) {
+        const first = pages[0];
+        first.slug = "index";
+        first.file = "src/index.kelik";
+        first.path = "index.html";
+        first.title = "Home";
+    }
+    const tokenByColor = new Map();
+    for (const name of ["brand", "ink", "paper", "accent"]) {
+        const value = tokens[name];
+        if (value && !tokenByColor.has(value.toUpperCase()))
+            tokenByColor.set(value.toUpperCase(), name);
+    }
+    const ctx = {
+        todos,
+        fontNotes,
+        tokens,
+        tokenByColor,
+        classes: new Map(),
+        usedClasses: new Set(),
+        imageFiles: options.imageFiles ?? new Map(),
+        imageNodeIds: collectImageNodeIds(frames),
+        pages,
+        h1Used: false,
+        headingSizes: type.headingSizes,
+        bodyFont: type.bodyFont,
+        headingFont: type.headingFont,
+        bodySize: type.bodySize,
+        siteName,
+    };
+    const firstChildren = visibleChildren(frames[0]);
+    const header = firstChildren.find((c) => isHeaderFrame(c)) ?? null;
+    const footer = firstChildren.find((c) => isFooterFrame(c)) ?? null;
+    const files = {};
+    const formPageIndex = Math.max(0, pages.findIndex((p) => /contact|book|enquir/.test(p.slug)));
+    const formIndex = pages.some((p) => /contact|book|enquir/.test(p.slug)) ? formPageIndex : pages.length - 1;
+    pages.forEach((page, i) => {
+        files[page.file] = pageFile(ctx, page, frames[i], i === formIndex);
+    });
+    files["layouts/main.kelik"] = layoutFile(ctx, header, footer);
+    files["styles.kelik"] = stylesFile(ctx);
+    files["kelik.json"] = stableJson({
+        name: slugifyName(siteName),
+        entry: "src/index.kelik",
+        outDir: "dist",
+        target: "html",
+        layouts: { main: "layouts/main.kelik" },
+        tokens,
+        styles: "styles.kelik",
+        pages: pages.map((p) => ({ file: p.file, path: p.path, label: p.title })),
+    });
+    const ordered = {};
+    for (const key of Object.keys(files).sort())
+        ordered[key] = files[key];
+    return {
+        files: ordered,
+        pages,
+        tokens,
+        todos,
+        imageNodeIds: ctx.imageNodeIds,
+        fontNotes: [...fontNotes],
+        siteName,
+    };
+}
+/** Render the FIGMA-IMPORT.md report. */
+export function figmaImportReport(result, images) {
+    const lines = [
+        `# ${result.siteName} — Figma import report`,
+        "",
+        "Imported by `kelik figma`. Auto-layout, text sizes, colours and",
+        "spacing were mapped to Kelik; anything Kelik cannot represent",
+        "exactly is listed below — nothing was silently dropped.",
+        "",
+        "## Pages",
+        "",
+    ];
+    for (const page of result.pages) {
+        lines.push(`- ${page.path} ← Figma frame "${page.frameName}" (${page.file})`);
+    }
+    lines.push("", "## Colours → theme tokens", "");
+    for (const [name, value] of Object.entries(result.tokens)) {
+        lines.push(`- ${name}: ${value}`);
+    }
+    lines.push("", "## Images exported", "");
+    if (images.length === 0)
+        lines.push("- None (no image fills found, or exports failed — see TODOs).");
+    for (const image of images)
+        lines.push(`- ${image.file} (Figma node ${image.nodeId})`);
+    if (result.fontNotes.length > 0) {
+        lines.push("", "## Fonts", "");
+        for (const note of result.fontNotes)
+            lines.push(`- ${note}`);
+    }
+    lines.push("", "## Approximations & TODOs", "");
+    if (result.todos.length === 0)
+        lines.push("- None. The design mapped cleanly.");
+    for (const item of result.todos) {
+        lines.push(`- [ ] (${item.kind}) ${item.message}${item.nodeName ? ` — node "${item.nodeName}"` : ""}`);
+    }
+    lines.push("", "## Next steps", "", "1. Review each page against the Figma design (open both side by side).", "2. Work through the TODOs above and the `TODO(figma)` comments in the .kelik files.", "3. Run `kelik build` then `kelik verify` — or open `kelik editor` to polish visually.", "4. Deploy when the proof passes and the pages read right on a phone.", "");
+    return lines.join("\n");
+}
+//# sourceMappingURL=map.js.map

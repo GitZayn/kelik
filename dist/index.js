@@ -47,4 +47,6 @@ export { formatSource, checkFormatted, canonicalPropOrder, scanBlocks, scanLineT
 export { fixDiff, renderFixDiff, formatDiagnosticsWithDiffs, MAX_DIFF_LINES, MAX_DIFF_LINE_LENGTH } from "./diff.js";
 export { LspServer, FrameParser, encodeFrame, runLspStdioServer } from "./lsp/server.js";
 export { computeDiagnostics, hoverAt, completionsAt, formattingEdits, codeActionsFor, loadProjectContext, toLspDiagnostic, uriToPath, pathToUri } from "./lsp/features.js";
+// Figma import (spec 3.16) — design file → Kelik project via the Figma REST API.
+export { FigmaClient, FigmaError, MISSING_TOKEN_MESSAGE, figmaTokenFilePath, parseFigmaFileKey, readSavedFigmaToken, resolveFigmaToken, figmaColorToCss, figmaImportReport, mapFigmaFile, importFigma, writeFigmaProject, } from "./figma/index.js";
 //# sourceMappingURL=index.js.map
