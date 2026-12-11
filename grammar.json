@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.13",
-  "compilerVersion": "3.13.0",
+  "specVersion": "3.14",
+  "compilerVersion": "3.14.0",
   "language": "Kelik",
   "commands": [
     {
@@ -6044,6 +6044,70 @@
     {
       "code": "KL3137",
       "meaning": "LOCAL table misuse (spec 3.13): a LOCAL table (compile-time content, no backend) is used with DATATABLE/DATAFORM/DATASTATS, LIVE refresh, or PRIVATE/ENCRYPTED fields — all of which need a runtime backend. Render LOCAL tables with BIND, or give the table a GITHUB/SUPABASE backend (error)."
+    },
+    {
+      "code": "KL3140",
+      "meaning": "Database secret in kelik.json (spec 3.14): the kelik.json \"database\" block carries a password/service key/token. Secrets live only in the Studio credential store or the API environment — remove the key (error)."
+    },
+    {
+      "code": "KL3141",
+      "meaning": "Invalid table prefix (spec 3.14): database.tablePrefix may only contain letters, numbers and underscores, 1–32 characters, starting with a letter or underscore (error)."
+    },
+    {
+      "code": "KL3142",
+      "meaning": "Database connection refused (spec 3.14): the chosen MySQL/Postgres server could not be reached or refused the credentials; the plain-language reason names the fix (error at install/test time)."
+    },
+    {
+      "code": "KL3143",
+      "meaning": "Destructive database change refused (spec 3.14): Kelik's installer and migrations are additive only — they create tables and add columns, never drop or retype. A plan asking for more is refused (error; internal guard)."
+    },
+    {
+      "code": "KL3144",
+      "meaning": "Backend switch verification failed (spec 3.14): after copying rows to the new database, counts or content hashes did not match the original, so the site stays on the old backend, untouched (error)."
+    },
+    {
+      "code": "KL3145",
+      "meaning": "Database not configured (spec 3.14): a live table needs the chosen backend's connection (credentials, repo or read route) and it is missing; run the Database installation in Studio (error)."
+    },
+    {
+      "code": "KL3150",
+      "meaning": "Invalid extension manifest (spec 3.15): kelik-extension.json is missing, not JSON, not an object, has the wrong manifestVersion, or contains a forbidden __proto__/constructor/prototype key (error, with a fix)."
+    },
+    {
+      "code": "KL3151",
+      "meaning": "Invalid extension identity (spec 3.15): name is not a lowercase slug, version is not MAJOR.MINOR.PATCH, author/description/category/minKelik/license is malformed (error, with a fix)."
+    },
+    {
+      "code": "KL3152",
+      "meaning": "Invalid extension components (spec 3.15): the components list is empty/duplicated, a component file is missing or unparsable, the declared COMPONENT name does not match the file, or an undeclared .kelik file ships in the package (error, with a fix)."
+    },
+    {
+      "code": "KL3153",
+      "meaning": "Invalid extension setting (spec 3.15): a setting names an unknown component/prop, has a bad type, a CHOICE without choices, an invalid default, or a component uses a {{prop}} placeholder it does not declare (error, with a fix)."
+    },
+    {
+      "code": "KL3154",
+      "meaning": "Invalid extension data schema (spec 3.15): a declared table/field name or type is invalid, CHOICE fields lack choices, or seed rows use undeclared fields (error, with a fix)."
+    },
+    {
+      "code": "KL3155",
+      "meaning": "Unsafe extension package (spec 3.15): forbidden file types (extensions ship no code), path traversal, symlinks, duplicate entries, or size/count limits exceeded (error, with a fix)."
+    },
+    {
+      "code": "KL3156",
+      "meaning": "Forbidden construct in an extension (spec 3.15): plugin: commands, INCLUDE, PLAYGROUND, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes — extensions are declarative and cannot execute code, read files, take payments or relax budgets (error, with a fix)."
+    },
+    {
+      "code": "KL3157",
+      "meaning": "Extension permission audit failure (spec 3.15): a component touches data, form destinations, external hosts, live refresh or particle budgets its manifest does not declare — including a manifest that declares read-only while a component writes (error, with a fix; declared-but-unused permissions warn)."
+    },
+    {
+      "code": "KL3158",
+      "meaning": "Extensions registry problem (spec 3.15): the marketplace index is invalid, a package URL is not https, a download fails, or the downloaded bytes do not match the registry's pinned sha256 hash (error)."
+    },
+    {
+      "code": "KL3159",
+      "meaning": "Extension install refused (spec 3.15): permissions not approved, a community package not acknowledged, the gauntlet or site build gate failed, a downgrade was attempted, or the same version arrived with different bytes than the pinned hash — the site is unchanged (error)."
     },
     {
       "code": "KL4001",

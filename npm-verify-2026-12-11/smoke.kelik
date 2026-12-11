@@ -1,0 +1,11 @@
+PAGE "smoke"
+HEAD
+TITLE "Smoke"
+END HEAD
+BODY
+MAIN
+H1 "Hello Kelik"
+P "npm install test"
+END MAIN
+END BODY
+END PAGE
