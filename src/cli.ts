@@ -19,7 +19,7 @@
  * Compilation is deterministic: same input -> byte-identical output.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -3800,7 +3800,15 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 const invokedPath = process.argv[1];
-if (invokedPath && import.meta.url === pathToFileURL(invokedPath).href) {
+// Resolve symlinks (npm bin shims link to this file) so `npx kelik`
+// and globally installed bins are recognised as direct invocations.
+let invokedRealPath = invokedPath;
+try {
+  if (invokedPath) invokedRealPath = realpathSync(invokedPath);
+} catch {
+  invokedRealPath = invokedPath;
+}
+if (invokedRealPath && import.meta.url === pathToFileURL(invokedRealPath).href) {
   main(process.argv.slice(2)).then(
     (code) => {
       process.exitCode = code;

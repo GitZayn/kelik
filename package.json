@@ -36,7 +36,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.8.0",
+  "version": "3.8.1",
   "homepage": "https://kelik-theta.vercel.app",
   "repository": {
     "type": "git",

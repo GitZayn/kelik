@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [3.8.1] - 2026-12-11
+
+### Fixed
+
+- **CLI bin invocation**: `npx kelik` and globally installed bins
+  were silent because the entry-point guard compared
+  `import.meta.url` with the unresolved symlink path in
+  `process.argv[1]`. The guard now resolves the real path first.
+
 ## [Unreleased]
 
 ### Added

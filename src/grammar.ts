@@ -20,7 +20,7 @@
 export const SPEC_VERSION = "3.8";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.8.0";
+export const COMPILER_VERSION = "3.8.1";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
