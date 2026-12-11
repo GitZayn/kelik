@@ -674,7 +674,7 @@ function blogIndexSource(
     `H2 "{title}"`,
     ...classedLeaf("P", "{date_label}", "post-meta"),
     `P "{excerpt}"`,
-    ...block("LINK", null, [`TEXT "Read more"`, `URL "{url}"`]),
+    ...block("LINK", null, [`TEXT "Read more"`, `URL "{url}"`, `BACKGROUND TOKEN "brand"`, `COLOR "#FFFFFF"`]),
   ]);
 
   const bindLines = [

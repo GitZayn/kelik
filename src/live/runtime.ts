@@ -108,7 +108,7 @@ function rowsValid(fields,rows){
   return true;
 }
 function subst(text,row){
-  return String(text).replace(/\\{\\{|\\{([a-z][a-z0-9-]*)\\}/g,function(whole,name){
+  return String(text).replace(/\\{\\{|\\{([a-z][a-z0-9_-]*)\\}/g,function(whole,name){
     if(whole==='{{')return '{';
     return row[name]!==undefined?row[name]:'';
   });
@@ -203,7 +203,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  * reduced-motion needs no special case.
  */
 export const LIVE_CSS = [
-  ".k-bind-rows{display:block}",
-  ".k-bind-row{display:block}",
+  ".k-bind-rows{display:grid;gap:20px}",
+  ".k-bind-row{display:block;min-width:0}",
   ".k-bind-empty{margin:0}",
 ].join("");

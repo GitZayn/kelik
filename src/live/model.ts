@@ -140,7 +140,7 @@ export function bindingIsLive(node: BindNode, table: DataNode | undefined): bool
 /* Placeholders                                                        */
 /* ------------------------------------------------------------------ */
 
-const PLACEHOLDER_RE = /\{\{|\{([a-z][a-z0-9-]*)\}/g;
+const PLACEHOLDER_RE = /\{\{|\{([a-z][a-z0-9_-]*)\}/g;
 
 /** Placeholder field names referenced by a template string, in order. */
 export function extractPlaceholders(text: string): string[] {

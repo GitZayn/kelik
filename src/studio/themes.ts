@@ -666,6 +666,9 @@ export function planTheme(
           remap(rule.props, "BACKGROUND", palette.brand, "button");
           remap(rule.props, "COLOR", palette.onBrand, "button text");
         }
+        if (rule.selector.toUpperCase() === "LINK") {
+          remap(rule.props, "COLOR", palette.brand, "link");
+        }
       }
     }
     const themed = themedLayoutSource(source, preset.fonts, classDefs);
