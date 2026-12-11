@@ -8,14 +8,16 @@
 import { getProp, walkBody } from "../ast.js";
 import { DATA_STRINGS, callLabel, dataFormButton, dataSchemaByName, dataViewEditable, dataViewLabels, dataViewTitle, effectiveSubmitMode, extractActions, extractApis, extractDataSchema, extractFunctions, extractPayments, extractSchedules, extractTriggers, joinHeaderLabel, labelFor, payLabel, proofDataClaim, rowCallLabel, } from "../data/schema.js";
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
-import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
-import { analyticsId, analyticsScript, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
-import { autoWidgetId, clickActionAttr, countdownFallbackDate, fieldSlug, interactionInventory, parseClickAction, parseCountdownTarget, parseShowIf, proofInteractionsClaim, } from "../interactions/model.js";
+import { collectBindings, liveConfigScript, proofLiveClaim, substituteTemplate, } from "../live/model.js";
+import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
+import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
+import { autoWidgetId, clickActionAttr, counterDecimals, counterFinalText, countdownFallbackDate, fieldSlug, interactionInventory, parseClickAction, parseCountdownTarget, parseShowIf, proofInteractionsClaim, } from "../interactions/model.js";
 import { fontFaceCss, fontPreloads, googleFontsUrl, } from "../assets/fonts.js";
 import { manifestBytesFor, srcsetFor, } from "../assets/manifest.js";
 import { sizesAttr } from "../assets/plan.js";
 import { generatedClasses, styleDecls } from "./css.js";
-import { BADGE_URL, assembleWithProof, byteLen, contrastPairsHtml, extractResourceUrls, extractTokens, pageBadge, pageBudgetBytes, proofCommentTag, proofMetaTag, } from "../proof.js";
+import { EFFECT_HOST_TAGS, PARTICLE_SPEEDS, containerEffectKinds, containerEffects, effectsInventory, proofEffectsClaim, revealTargets, } from "../effects/model.js";
+import { BADGE_URL, assembleWithProof, byteLen, contrastPairsHtml, extractResourceUrls, extractTokens, pageBadge, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget, tapTargetsHtml, proofCommentTag, proofMetaTag, } from "../proof.js";
 export const pluginHelpers = { escapeHtml, escapeAttr, getProp };
 /** Resolve a plugin command by its full or bare name. */
 export function pluginCommand(registry, node) {
@@ -276,6 +278,23 @@ function ixAttrs(props, ctx, includeShowIf = true) {
         out += ` aria-label="${escapeAttr(aria)}"`;
     return out;
 }
+/**
+ * Card click attributes (spec 3.11): a DIV carrying ONCLICK renders
+ * as a keyboard-focusable button-role card wired to the same
+ * fixed runtime as BUTTON ONCLICK.
+ */
+function cardClickAttrs(props) {
+    const raw = propString(props, "ONCLICK");
+    if (raw === undefined)
+        return "";
+    const parsed = parseClickAction(raw);
+    if (!parsed)
+        return "";
+    let out = ` data-kelik-onclick="${escapeAttr(clickActionAttr(parsed))}" role="button" tabindex="0"`;
+    if (parsed.verb === "OPEN")
+        out += ` aria-haspopup="dialog" aria-controls="${escapeAttr(parsed.arg)}"`;
+    return out;
+}
 /** Font definitions declared on the page (spec 3.6), in source order. */
 export function fontDefsFromAst(ast) {
     return (ast.page?.fonts ?? []).map((font) => {
@@ -495,6 +514,34 @@ function renderPropBlock(node, inForm, ctx) {
             const controlDecls = instanceDecls(props, "INPUT").filter((d) => !d.startsWith("font-size:") || propString(props, "SIZE") !== undefined);
             const controlStyle = controlDecls.length > 0 ? ` style="${escapeAttr(controlDecls.join(";"))}"` : "";
             const controlClass = classAttr(node, props, ctx);
+            // Spec 3.11 PILLS: a multi-select pill group. Without JS the
+            // checkboxes still submit; the runtime enforces REQUIRED
+            // (at least one pill) via setCustomValidity.
+            if (typeRaw === "PILLS") {
+                const opts = (propString(props, "OPTIONS") ?? "")
+                    .split("|")
+                    .map((o) => o.trim())
+                    .filter(Boolean);
+                const req = propTruthy(props, "REQUIRED") ? ` data-required="1"` : "";
+                const pills = opts
+                    .map((opt) => `<label class="k-pill"><input type="checkbox" name="${escapeAttr(name)}" value="${escapeAttr(opt)}" data-kelik-field="${escapeAttr(fieldSlug(name))}"${disabled ? " disabled" : ""}>${escapeHtml(opt)}</label>`)
+                    .join("");
+                let pillsHtml = `<fieldset class="k-pills"${req}${controlClass}${controlStyle}><legend${labelStyle}>${escapeHtml(name)}</legend>${pills}</fieldset>`;
+                if (ctx.formCols === 2) {
+                    const full = (propString(props, "FULL") ?? "").trim().toLowerCase() === "true";
+                    pillsHtml = `<div class="k-field${full ? " k-full" : ""}">${pillsHtml}</div>`;
+                }
+                const pillsShowif = propString(props, "SHOWIF");
+                if (pillsShowif) {
+                    const cond = parseShowIf(pillsShowif);
+                    if (cond) {
+                        const json = JSON.stringify({ field: fieldSlug(cond.field), op: cond.op, value: cond.value });
+                        const initiallyHidden = cond.op === "NOTEMPTY" || cond.op === "EQUALS" ? " hidden" : "";
+                        return `<div data-showif="${escapeAttr(json)}"${initiallyHidden}>${pillsHtml}</div>`;
+                    }
+                }
+                return pillsHtml;
+            }
             let html = `<label for="${escapeAttr(id)}"${labelStyle}>${escapeHtml(name)}</label>`;
             if (typeRaw === "SELECT") {
                 const opts = (propString(props, "OPTIONS") ?? "")
@@ -558,8 +605,30 @@ function renderPropBlock(node, inForm, ctx) {
             return html;
         }
         case "Video": {
+            // Spec 3.11: POSTER/TITLE/LIGHTBOX/ONVIEW. The plain form is
+            // a native controls player; ONVIEW autoplays muted in view;
+            // LIGHTBOX is a poster link (no-JS opens the file) plus a
+            // dialog the runtime opens.
             const src = safeUrl(propString(props, "SOURCE") ?? propString(props, "SRC") ?? "");
-            return `<video controls src="${escapeAttr(src)}"${ixAttrs(props, ctx)}></video>`;
+            const posterRaw = propString(props, "POSTER");
+            const poster = posterRaw ? ` poster="${escapeAttr(safeUrl(posterRaw))}"` : "";
+            const title = propString(props, "TITLE") ?? "Video";
+            const label = ` aria-label="${escapeAttr(title)}"`;
+            const style = instanceStyle(props, "VIDEO");
+            const cls = classAttr(node, props, ctx);
+            if (propTruthy(props, "LIGHTBOX")) {
+                ctx.vlightCount = (ctx.vlightCount ?? 0) + 1;
+                const id = `k-vlight-${ctx.vlightCount}`;
+                const posterImg = posterRaw
+                    ? `<img src="${escapeAttr(safeUrl(posterRaw))}" alt="" loading="lazy" decoding="async">`
+                    : "";
+                return (`<a href="${escapeAttr(src)}" class="k-vlight-open" data-kelik-lightbox-open="${id}"${cls}${style}${ixAttrs(props, ctx)}>${posterImg}<span>Play video: ${escapeHtml(title)}</span></a>` +
+                    `<dialog data-kelik-lightbox id="${id}" aria-label="${escapeAttr(title)}"><video controls preload="none" playsinline src="${escapeAttr(src)}"${poster}${label}></video><button type="button" class="k-vlight-close">Close</button></dialog>`);
+            }
+            if (propTruthy(props, "ONVIEW")) {
+                return `<video muted loop playsinline preload="metadata" data-kelik-onview src="${escapeAttr(src)}"${poster}${label}${cls}${style}${ixAttrs(props, ctx)}></video>`;
+            }
+            return `<video controls preload="metadata" playsinline src="${escapeAttr(src)}"${poster}${label}${cls}${style}${ixAttrs(props, ctx)}></video>`;
         }
     }
 }
@@ -576,6 +645,43 @@ function renderPropBlock(node, inForm, ctx) {
  * loading line (table) — so the AST/mirror token streams agree and
  * dynamic records are never claimed as static content.
  */
+/**
+ * Render a BIND content binding (spec 3.12): snapshot rows are
+ * baked in as real HTML (SEO/no-JS/first paint), each row a
+ * `.k-bind-row` rendered from the template. Live bindings also
+ * record their template HTML (placeholders intact) for the
+ * embedded live config the runtime re-renders from. The empty
+ * note renders only when the snapshot is empty; the runtime
+ * fills/toggles it from the config as rows come and go.
+ */
+function renderBind(node, ctx) {
+    const binding = ctx.liveBindings.get(node);
+    if (binding === undefined)
+        return "";
+    const renderRow = (row) => substituteTemplate(node.template, row)
+        .map((child) => renderNode(child, false, ctx, false))
+        .join("");
+    const rows = binding.snapshot.map((row) => `<div class="k-bind-row">${renderRow(row)}</div>`).join("");
+    if (binding.live && !ctx.liveTpl.has(binding.id)) {
+        // Template HTML for the runtime: render the unsubstituted
+        // template (placeholders intact) with a cloned context so
+        // generated ids/classes match the first snapshot row's.
+        const tplCtx = { ...ctx, usedIds: new Set(ctx.usedIds) };
+        const tpl = structuredClone(node.template);
+        ctx.liveTpl.set(binding.id, `<div class="k-bind-row">${tpl.map((child) => renderNode(child, false, tplCtx, false)).join("")}</div>`);
+    }
+    const classProp = propString(node.props, "CLASS");
+    const idProp = propString(node.props, "ID");
+    const cls = classProp ? ` class="k-bind ${escapeAttr(classProp)}"` : ` class="k-bind"`;
+    const idAttr = idProp ? ` id="${escapeAttr(idProp)}"` : "";
+    const liveAttrs = binding.live
+        ? ` data-kelik-live="true" data-kelik-live-state="snapshot" data-kelik-live-rows="${binding.snapshot.length}"`
+        : "";
+    const empty = binding.snapshot.length === 0
+        ? `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
+        : `<p class="k-bind-empty" data-kelik-bind-empty hidden></p>`;
+    return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
+}
 function renderDataView(node, ctx) {
     const table = ctx.data.get(node.table);
     const title = dataViewTitle(node);
@@ -691,7 +797,9 @@ function renderDataView(node, ctx) {
                         ? "date"
                         : f.type === "PASSWORD"
                             ? "password"
-                            : "text";
+                            : f.type === "URL" || f.type === "IMAGE"
+                                ? "url"
+                                : "text";
         const step = f.type === "MONEY" ? ` step="0.01"` : "";
         return (`<div class="kd-field">${label}` +
             `<input id="${escapeAttr(id)}" name="${escapeAttr(f.name)}" data-field="${escapeAttr(f.name)}" type="${type}"${step}${required}></div>`);
@@ -800,27 +908,204 @@ function accentHtml(node) {
     return out.replace(/\n/g, "<br>");
 }
 const BURGER_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+/* ------------------------------------------------------------------ */
+/* Effects (spec 3.11)                                                 */
+/* ------------------------------------------------------------------ */
+/** Escape a JSON payload for a single-quoted attribute value. */
+function escapeSingleQuoted(json) {
+    return json
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/'/g, "&#39;");
+}
+/** A colour safe to embed in an inline style (semantic analysis already validated it). */
+function fxColour(value) {
+    const v = value.trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(v))
+        return v;
+    if (/^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/.test(v))
+        return v;
+    if (/^[a-zA-Z]+$/.test(v))
+        return v;
+    return null;
+}
+/**
+ * Attach EFFECT REVEAL attributes to a child's rendered HTML:
+ * data-reveal (the interactions runtime animates it) plus the
+ * data-fx-reveal marker `kelik verify` counts, and the stagger
+ * delay as a transition-delay. The child's own REVEAL prop wins
+ * (such children are excluded from revealTargets upstream).
+ */
+function injectReveal(html, delayMs) {
+    if (!html.startsWith("<"))
+        return html;
+    const tagEnd = html.indexOf(">");
+    if (tagEnd < 0)
+        return html;
+    const firstTag = html.slice(0, tagEnd);
+    if (firstTag.includes("data-reveal="))
+        return html;
+    let insert = ` data-reveal="slide" data-fx-reveal="1"`;
+    if (delayMs > 0) {
+        const styleAt = firstTag.indexOf('style="');
+        if (styleAt >= 0) {
+            const styleEnd = firstTag.indexOf('"', styleAt + 7);
+            return `${html.slice(0, styleEnd)};transition-delay:${delayMs}ms${html.slice(styleEnd, tagEnd)}${insert}${html.slice(tagEnd)}`;
+        }
+        insert += ` style="transition-delay:${delayMs}ms"`;
+    }
+    return `${html.slice(0, tagEnd)}${insert}${html.slice(tagEnd)}`;
+}
+/**
+ * Word-by-word reveal (spec 3.11): wrap each word of a plain-text
+ * leaf in a staggered span. The full text stays in the DOM (and
+ * the mirror joins the spans back into one token). Leaves with
+ * ACCENT markup keep the whole-element reveal instead.
+ */
+function injectWordReveal(child, html, staggerMs) {
+    if (child.kind !== "Leaf")
+        return injectReveal(html, 0);
+    if ((child.accents ?? []).length > 0)
+        return injectReveal(html, 0);
+    const openEnd = html.indexOf(">");
+    const closeStart = html.lastIndexOf("</");
+    if (openEnd < 0 || closeStart <= openEnd)
+        return injectReveal(html, 0);
+    const inner = html.slice(openEnd + 1, closeStart);
+    if (inner.includes("<"))
+        return injectReveal(html, 0);
+    const words = child.text.split(/\s+/).filter(Boolean);
+    if (words.length < 2)
+        return injectReveal(html, 0);
+    const wrapped = words
+        .map((word, i) => `<span class="k-word" style="transition-delay:${i * staggerMs}ms">${escapeHtml(word)}</span>`)
+        .join(" ");
+    const firstTag = html.slice(0, openEnd);
+    if (firstTag.includes("data-reveal="))
+        return html;
+    return `${html.slice(0, openEnd)} data-reveal="words" data-fx-reveal="1" data-fx-words="1">${wrapped}${html.slice(closeStart)}`;
+}
+/**
+ * Prepare a container's effects for rendering (spec 3.11).
+ * Layer order behind content: gradient, background image (the
+ * caller's bgLayer), particles canvas. Exactly one layer carries
+ * .k-fx-layer for parallax (background image first, then
+ * gradient, then particles).
+ */
+function fxRender(node, hasBgImage, ctx) {
+    const fx = EFFECT_HOST_TAGS.has(node.tag) ? containerEffects(node) : {};
+    const kinds = EFFECT_HOST_TAGS.has(node.tag) ? containerEffectKinds(node) : [];
+    // Spec 3.11 video hero: VIDEOBG is the top decorative layer.
+    const props = node.props ?? [];
+    const videoBgRaw = EFFECT_HOST_TAGS.has(node.tag)
+        ? (propString(props, "VIDEOBG") ?? (ctx ? ruleProp(ctx, node.tag, "VIDEOBG") : undefined))
+        : undefined;
+    const hasVideoBg = videoBgRaw !== undefined && videoBgRaw.trim() !== "";
+    const parallaxLayer = fx.parallax
+        ? hasVideoBg
+            ? "videobg"
+            : hasBgImage
+                ? "bg"
+                : fx.gradient
+                    ? "gradient"
+                    : fx.particles
+                        ? "particles"
+                        : null
+        : null;
+    let layers = "";
+    // Paint order: gradient (base wash) → video/background → particles.
+    // The gradient div must precede the video layer or it covers it.
+    if (fx.gradient) {
+        const from = fxColour(fx.gradient.from);
+        const to = fxColour(fx.gradient.to);
+        if (from !== null && to !== null) {
+            layers += `<div class="k-fx-grad${parallaxLayer === "gradient" ? " k-fx-layer" : ""}" aria-hidden="true" style="background-image:linear-gradient(${fx.gradient.angle}deg,${from},${to})"></div>`;
+        }
+    }
+    if (hasVideoBg) {
+        const src = safeUrl(videoBgRaw);
+        const posterRaw = propString(props, "VIDEOPOSTER") ?? (ctx ? ruleProp(ctx, node.tag, "VIDEOPOSTER") : undefined);
+        const alt = propString(props, "VIDEOBGALT") ?? (ctx ? ruleProp(ctx, node.tag, "VIDEOBGALT") : undefined) ?? "";
+        const overlay = overlayCss(propString(props, "OVERLAY") ?? (ctx ? ruleProp(ctx, node.tag, "OVERLAY") : undefined));
+        const poster = posterRaw
+            ? `<img class="k-vbg-poster" src="${escapeAttr(safeUrl(posterRaw))}" alt="${escapeAttr(alt)}">`
+            : "";
+        layers +=
+            `<div class="k-vbg${parallaxLayer === "videobg" ? " k-fx-layer" : ""}" data-kelik-videobg aria-hidden="true">${poster}` +
+                `<video class="k-vbg-video" autoplay muted loop playsinline preload="metadata" tabindex="-1" src="${escapeAttr(src)}"${posterRaw ? ` poster="${escapeAttr(safeUrl(posterRaw))}"` : ""}></video>` +
+                (overlay ? `<span class="k-ov" style="background:${escapeAttr(overlay)}"></span>` : "") +
+                `</div>` +
+                `<noscript><style>.k-vbg-video{display:none}</style></noscript>`;
+    }
+    if (fx.particles) {
+        const json = JSON.stringify({
+            n: fx.particles.count,
+            c: fxColour(fx.particles.color) ?? "#6E9BFF",
+            s: PARTICLE_SPEEDS[fx.particles.speed],
+            ...(fx.particles.linked ? { l: 1 } : {}),
+        });
+        layers += `<canvas class="k-fx-canvas${parallaxLayer === "particles" ? " k-fx-layer" : ""}" aria-hidden="true" data-fx-particles='${escapeSingleQuoted(json)}'></canvas>`;
+    }
+    const targets = fx.reveal ? new Set(revealTargets(node)) : null;
+    let revealIndex = 0;
+    return {
+        attrs: (kinds.length > 0 ? ` data-kelik-fx="${kinds.join(" ")}"` : "") +
+            (fx.parallax ? ` data-kelik-parallax="${fx.parallax.depth}"` : ""),
+        layers,
+        host: Boolean(fx.particles || fx.gradient || fx.parallax || hasVideoBg),
+        bgParallax: parallaxLayer === "bg",
+        child: (c, html) => {
+            if (targets === null || !targets.has(c))
+                return html;
+            if (fx.reveal?.words && c.kind === "Leaf" && (c.tag === "H1" || c.tag === "H2" || c.tag === "H3" || c.tag === "P" || c.tag === "TEXT" || c.tag === "ITEM")) {
+                return injectWordReveal(c, html, fx.reveal.stagger);
+            }
+            const delay = (fx.reveal?.stagger ?? 0) * revealIndex;
+            revealIndex += 1;
+            return injectReveal(html, delay);
+        },
+    };
+}
 /**
  * Header children with the spec 3.1 mobile menu: when the header
  * holds a NAV, a checkbox + hamburger label precede it. Desktop
  * CSS always shows the nav; mobile CSS hides it until the box is
  * checked. The pill CTA stays in the header row beside the button.
+ * `wrapChild` post-processes each child's HTML (spec 3.11
+ * EFFECT REVEAL stagger); for the NAV composite it wraps the
+ * <nav> element itself.
  */
-function renderHeaderChildren(node, inForm, ctx) {
+function renderHeaderChildren(node, inForm, ctx, wrapChild) {
+    const renderChild = (c) => {
+        if (c.kind === "Effect")
+            return "";
+        const html = renderNode(c, inForm, ctx, false);
+        return wrapChild ? wrapChild(c, html) : html;
+    };
     const hasNav = node.children.some((c) => c.kind === "Container" && c.tag === "NAV");
     if (!hasNav)
-        return node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+        return node.children.map(renderChild).join("");
     ctx.toggle = (ctx.toggle ?? 0) + 1;
     const id = `k-mnav-${ctx.toggle}`;
     return node.children
         .map((c) => {
         if (c.kind === "Container" && c.tag === "NAV") {
+            if (propTruthy(c.props ?? [], "MEGA")) {
+                let megaHtml = renderMegaNav(c, inForm, ctx);
+                if (wrapChild)
+                    megaHtml = wrapChild(c, megaHtml);
+                return megaHtml;
+            }
             const navStyle = instanceStyle(c.props ?? [], c.tag);
             const navAria = propString(c.props ?? [], "ARIA");
             const links = c.children.map((x) => renderNode(x, inForm, ctx, false)).join("");
-            return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label><nav class="k-mnav"${navAria ? ` aria-label="${escapeAttr(navAria)}"` : ""}${navStyle}>${links}</nav>`;
+            let navHtml = `<nav class="k-mnav"${navAria ? ` aria-label="${escapeAttr(navAria)}"` : ""}${navStyle}>${links}</nav>`;
+            if (wrapChild)
+                navHtml = wrapChild(c, navHtml);
+            return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label>${navHtml}`;
         }
-        return renderNode(c, inForm, ctx, false);
+        return renderChild(c);
     })
         .join("");
 }
@@ -855,10 +1140,14 @@ function renderNode(node, inForm, ctx, flow = false) {
         case "Leaf": {
             if (node.tag === "CODE") {
                 const body = node.highlight ? highlightKelik(node.text) : escapeHtml(node.text);
+                const codeProps = node.props ?? [];
+                const codeStyle = instanceStyle(codeProps, node.tag);
+                const codeClass = classAttr(node, codeProps, ctx);
                 if (node.codeTitle !== undefined) {
-                    return `<div class="codewin"><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
+                    const winClass = classAttr(node, codeProps, ctx, ["codewin"]);
+                    return `<div${winClass}${codeStyle}><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
                 }
-                return `<pre><code>${body}</code></pre>`;
+                return `<pre${codeClass}${codeStyle}><code>${body}</code></pre>`;
             }
             const tag = LEAF_TAGS[node.tag];
             // Spec 3.7 heading style overrides: CLASS + SIZE/WEIGHT/…
@@ -963,7 +1252,12 @@ function renderNode(node, inForm, ctx, flow = false) {
                     .join("");
                 const extra = style ? style.slice(8, -1) : "";
                 const combined = ` style="--pv:${pv}${extra ? `;${extra}` : ""}"`;
-                return `<div${classAttr(node, props, ctx, ["car"])} data-car${combined}${ix}><div class="car-track">${figures}</div><div class="car-ctl"><button type="button" class="car-prev" aria-label="Previous slides"><span aria-hidden="true">‹</span></button><div class="car-dots">${dots}</div><button type="button" class="car-next" aria-label="Next slides"><span aria-hidden="true">›</span></button></div></div>`;
+                // Spec 3.11 PEEK: finite peek carousel — the next slide
+                // peeks from the edge and arrows disable at the ends.
+                const peek = propTruthy(props, "PEEK");
+                const peekAttrs = peek ? ` data-kelik-peek="1" data-wrap="0"` : "";
+                const carClasses = peek ? ["car", "car-peek"] : ["car"];
+                return `<div${classAttr(node, props, ctx, carClasses)} data-car${peekAttrs}${combined}${ix}><div class="car-track">${figures}</div><div class="car-ctl"><button type="button" class="car-prev" aria-label="Previous slides"><span aria-hidden="true">‹</span></button><div class="car-dots">${dots}</div><button type="button" class="car-next" aria-label="Next slides"><span aria-hidden="true">›</span></button></div></div>`;
             }
             if (node.tag === "MAIN") {
                 // Spec 3.6: MAIN is the skip-to-content target.
@@ -981,28 +1275,67 @@ function renderNode(node, inForm, ctx, flow = false) {
                 const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
                 return `<aside${style}${ix}><input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-sb-b" aria-label="Chapters"><span aria-hidden="true">Chapters ▾</span></label><div class="sb-links">${inner}</div></aside>`;
             }
+            if (node.tag === "NAV" && propTruthy(props, "MEGA")) {
+                return renderMegaNav(node, inForm, ctx);
+            }
             const tag = CONTAINER_TAGS[node.tag];
             const bg = bgImageProps(ctx, node.tag, props);
             const hasBg = bg !== null ||
                 propString(props, "BACKGROUND") !== undefined ||
                 ruleProp(ctx, node.tag, "BACKGROUND") !== undefined;
             const isBandTag = node.tag === "HEADER" || node.tag === "SECTION" || node.tag === "FOOTER";
+            // Effects (spec 3.11): decorative layers behind content.
+            const fxr = fxRender(node, bg !== null, ctx);
+            const bgImgClass = fxr.bgParallax ? "k-bg k-fx-layer" : "k-bg";
             if (flow && isBandTag) {
                 // Full-bleed band (spec 3.0): the element spans the
                 // viewport; its content sits in the .wrap column.
-                const structural = [hasBg ? "band" : "", bg ? "k-bgsec" : ""].filter(Boolean);
+                const bandSplit = node.tag === "SECTION" &&
+                    (propTruthy(props, "SPLIT") || (propString(props, "STICKY") ?? "").trim().toLowerCase() === "split");
+                const structural = [hasBg ? "band" : "", bg ? "k-bgsec" : "", fxr.host ? "k-fx-host" : "", bandSplit ? "k-split" : ""].filter(Boolean);
                 const bgLayer = bg
-                    ? `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`
+                    ? `<img class="${bgImgClass}" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`
                     : "";
-                const inner = renderHeaderChildren(node, inForm, ctx);
-                return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}>${bgLayer}<div class="wrap">${inner}</div></${tag}>`;
+                const bandChildren = node.children.filter((c) => c.kind !== "Effect");
+                const inner = bandSplit && bandChildren.length >= 2
+                    ? `<div class="k-split-grid"><div class="k-split-sticky">${fxr.child(bandChildren[0], renderNode(bandChildren[0], inForm, ctx, false))}</div><div class="k-split-flow">${bandChildren
+                        .slice(1)
+                        .map((c) => fxr.child(c, renderNode(c, inForm, ctx, false)))
+                        .join("")}</div></div>`
+                    : renderHeaderChildren(node, inForm, ctx, fxr.child);
+                return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}${fxr.attrs}${bandSplit ? ` data-kelik-split="1"` : ""}>${fxr.layers}${bgLayer}<div class="wrap">${inner}</div></${tag}>`;
             }
+            // Spec 3.11 sticky-split: first element sticks, rest scroll.
+            const splitOn = node.tag === "SECTION" &&
+                (propTruthy(props, "SPLIT") || (propString(props, "STICKY") ?? "").trim().toLowerCase() === "split");
+            const elementChildren = node.children.filter((c) => c.kind !== "Effect");
             const inner = node.tag === "HEADER"
-                ? renderHeaderChildren(node, inForm, ctx)
-                : node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+                ? renderHeaderChildren(node, inForm, ctx, fxr.child)
+                : splitOn && elementChildren.length >= 2
+                    ? `<div class="k-split-grid"><div class="k-split-sticky">${fxr.child(elementChildren[0], renderNode(elementChildren[0], inForm, ctx, false))}</div><div class="k-split-flow">${elementChildren
+                        .slice(1)
+                        .map((c) => fxr.child(c, renderNode(c, inForm, ctx, false)))
+                        .join("")}</div></div>`
+                    : node.children
+                        .map((c) => (c.kind === "Effect" ? "" : fxr.child(c, renderNode(c, inForm, ctx, false))))
+                        .join("");
+            const splitAttrs = splitOn ? ` data-kelik-split="1"` : "";
+            const splitClass = splitOn ? ["k-split"] : [];
+            // Spec 3.11 hover-reveal cards + card click actions.
+            const hoverOn = propTruthy(props, "HOVERREVEAL");
+            const overlayOn = propTruthy(props, "CARDOVERLAY");
+            const hoverAttrs = hoverOn ? ` data-kelik-hover="1" tabindex="0"` : "";
+            const hoverClass = [
+                ...(hoverOn ? ["k-hovercard"] : []),
+                ...(overlayOn ? ["k-hover-overlay"] : []),
+            ];
+            const clickAttrs = node.tag === "DIV" ? cardClickAttrs(props) : "";
             if (bg) {
-                const bgLayer = `<img class="k-bg" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`;
-                return `<${tag}${classAttr(node, props, ctx, ["k-bgsec"])}${style}${ix}>${bgLayer}<div style="position:relative">${inner}</div></${tag}>`;
+                const bgLayer = `<img class="${bgImgClass}" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`;
+                return `<${tag}${classAttr(node, props, ctx, [...(fxr.host ? ["k-bgsec", "k-fx-host"] : ["k-bgsec"]), ...splitClass, ...hoverClass])}${style}${ix}${fxr.attrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${fxr.layers}${bgLayer}<div style="position:relative">${inner}</div></${tag}>`;
+            }
+            if (fxr.host) {
+                return `<${tag}${classAttr(node, props, ctx, ["k-fx-host", ...splitClass, ...hoverClass])}${style}${ix}${fxr.attrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${fxr.layers}<div style="position:relative">${inner}</div></${tag}>`;
             }
             // Anchored children (hero card) need a positioned parent.
             const hasAnchor = node.children.some((c) => "props" in c && propString(c.props ?? [], "ANCHOR") !== undefined);
@@ -1011,13 +1344,43 @@ function renderNode(node, inForm, ctx, flow = false) {
                     ? ` style="${escapeAttr(`${style.slice(8, -1)};position:relative`)}"`
                     : ` style="position:relative"`
                 : style;
-            return `<${tag}${classAttr(node, props, ctx)}${finalStyle}${ix}>${inner}</${tag}>`;
+            return `<${tag}${classAttr(node, props, ctx, [...splitClass, ...hoverClass])}${finalStyle}${ix}${fxr.attrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${inner}</${tag}>`;
         }
         case "Form": {
             const title = node.title ? `<h2>${escapeHtml(node.title)}</h2>` : "";
             const prevFormCols = ctx.formCols;
             ctx.formCols = (propString(node.props ?? [], "COLUMNS") ?? "").trim() === "2" ? 2 : 1;
-            const inner = node.children.map((c) => renderNode(c, true, ctx, false)).join("");
+            // Spec 3.11 wizard: STEP fieldsets with a progress line and
+            // prev/next buttons (hidden without JS — the no-JS form is
+            // one long form with every step visible).
+            const wizard = propTruthy(node.props ?? [], "STEPS");
+            let inner;
+            if (wizard) {
+                const steps = node.children.filter((c) => c.kind === "FormStep");
+                const others = node.children.filter((c) => c.kind !== "FormStep");
+                const total = steps.length;
+                const fieldsets = steps
+                    .map((step, i) => {
+                    const stepInner = step.kind === "FormStep"
+                        ? step.children.map((c) => renderNode(c, true, ctx, false)).join("")
+                        : "";
+                    const label = step.kind === "FormStep" ? step.label : "";
+                    return `<fieldset class="k-step" data-step="${i}"><legend>${escapeHtml(label)}</legend>${stepInner}</fieldset>`;
+                })
+                    .join("");
+                const othersHtml = others.map((c) => renderNode(c, true, ctx, false)).join("");
+                const nextLabel = propString(node.props ?? [], "NEXTLABEL") ?? "Next";
+                const prevLabel = propString(node.props ?? [], "PREVLABEL") ?? "Previous";
+                inner =
+                    `<p class="k-wiz-progress" data-kelik-wiz-progress>Step 1 of ${total}</p>` +
+                        `<div class="k-wiz-bar" aria-hidden="true"><span style="width:${total > 0 ? Math.round(100 / total) : 100}%"></span></div>` +
+                        fieldsets +
+                        othersHtml +
+                        `<div class="k-wiz-nav"><button type="button" class="k-wiz-prev">${escapeHtml(prevLabel)}</button><button type="button" class="k-wiz-next">${escapeHtml(nextLabel)}</button></div>`;
+            }
+            else {
+                inner = node.children.map((c) => renderNode(c, true, ctx, false)).join("");
+            }
             ctx.formCols = prevFormCols;
             ctx.formCount = (ctx.formCount ?? 0) + 1;
             const formId = ctx.formCount === 1 ? "contact" : `contact-${ctx.formCount}`;
@@ -1028,7 +1391,22 @@ function renderNode(node, inForm, ctx, flow = false) {
             const config = formConfig(node);
             const genName = ctx.genClasses?.get(node)?.name;
             let attrs = ` class="kelik-form${genName ? ` ${genName}` : ""}" id="${formId}" data-kelik-form`;
-            if (config.endpoint) {
+            if (propTruthy(node.props ?? [], "STEPS"))
+                attrs += ` data-kelik-wizard="1"`;
+            if (config.taintMode) {
+                // Spec 3.10 routed delivery is performed by the runtime
+                // (per-destination field subsets); there is no native
+                // action, because a native post would send every field to
+                // one endpoint and break the routing the compiler checked.
+                const first = config.destinations[0]?.endpoint ?? config.endpoint;
+                attrs += ` method="post"`;
+                if (first)
+                    attrs += ` data-endpoint="${escapeAttr(first)}"`;
+                const dstAttr = destinationsAttr(config);
+                if (dstAttr)
+                    attrs += ` data-destinations="${escapeAttr(dstAttr)}"`;
+            }
+            else if (config.endpoint) {
                 attrs += ` method="post" action="${escapeAttr(config.endpoint)}" data-endpoint="${escapeAttr(config.endpoint)}"`;
             }
             attrs += ` data-configured="${config.configured ? "1" : "0"}"`;
@@ -1062,6 +1440,8 @@ function renderNode(node, inForm, ctx, flow = false) {
         case "DataForm":
         case "DataStats":
             return renderDataView(node, ctx);
+        case "Bind":
+            return renderBind(node, ctx);
         case "Call":
             return renderCall(node, ctx);
         case "PayButton":
@@ -1078,10 +1458,29 @@ function renderNode(node, inForm, ctx, flow = false) {
             return renderCountdown(node, ctx);
         case "OpenHours":
             return renderOpenHours(node, ctx);
+        case "Counter":
+            return renderCounter(node, ctx);
+        case "Steps":
+            return renderSteps(node, inForm, ctx);
+        case "Mosaic":
+            return renderMosaic(node, ctx);
+        case "Consent":
+            return renderConsent(node, inForm, ctx);
+        case "BackToTop":
+            return renderBackToTop(node, ctx);
+        case "FormStep": {
+            // Outside a wizard form (semantic KL3113 upstream): render
+            // the children plainly so codegen never drops content.
+            return node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+        }
         case "Include":
         case "Slot":
         case "Pages":
             // Expansion removes these before codegen (KL3038/KL3039 upstream).
+            return "";
+        case "Effect":
+            // Spec 3.11: effects render as their host container's
+            // decorative layers (see fxRender), never as content.
             return "";
         default:
             // Interaction constructs (audit milestone) render nothing
@@ -1096,6 +1495,107 @@ function renderNode(node, inForm, ctx, flow = false) {
             }
             return "";
     }
+}
+/**
+ * MEGA nav (spec 3.11): a Menu button opening a full-screen
+ * overlay (columns + a featured card). Without JavaScript the
+ * overlay is a normal visible nav (CSS gates the overlay state
+ * on .k-js); the runtime adds Esc, focus trap and focus return.
+ * Visible-text order: "Menu", "Close menu", then the columns —
+ * matching astVisibleTokens.
+ */
+function renderMegaNav(node, inForm, ctx) {
+    const props = node.props ?? [];
+    const navAria = propString(props, "ARIA");
+    const style = instanceStyle(props, "NAV");
+    const columns = [];
+    let loose = "";
+    for (const child of node.children) {
+        if (child.kind === "Effect")
+            continue;
+        if (child.kind === "Container" && child.tag === "DIV") {
+            const featured = propTruthy(child.props ?? [], "FEATURED");
+            const inner = child.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+            columns.push(`<div class="${featured ? "k-mega-featured" : "k-mega-col"}">${inner}</div>`);
+        }
+        else {
+            loose += renderNode(child, inForm, ctx, false);
+        }
+    }
+    if (loose)
+        columns.unshift(`<div class="k-mega-col">${loose}</div>`);
+    return (`<button type="button" class="k-mega-open" data-kelik-mega-open aria-expanded="false">Menu</button>` +
+        `<nav class="k-mega" data-kelik-mega${navAria ? ` aria-label="${escapeAttr(navAria)}"` : ""}${style}>` +
+        `<button type="button" class="k-mega-close" data-kelik-mega-close>Close menu</button>` +
+        `<div class="k-mega-grid">${columns.join("")}</div></nav>`);
+}
+/** COUNTER (spec 3.11): final value in HTML; runtime counts up on view. */
+function renderCounter(node, ctx) {
+    const decimals = counterDecimals(node);
+    const finalText = counterFinalText(node.value, decimals);
+    const prefix = propString(node.props, "PREFIX") ?? "";
+    const suffix = propString(node.props, "SUFFIX") ?? "";
+    const label = propString(node.props, "LABEL") ?? "";
+    const duration = propString(node.props, "DURATION") ?? "1600";
+    const style = instanceStyle(node.props, "COUNTER");
+    return (`<div${classAttr(node, node.props, ctx, ["k-counter"])} data-kelik-counter data-value="${escapeAttr(node.value)}" data-decimals="${decimals}" data-prefix="${escapeAttr(prefix)}" data-suffix="${escapeAttr(suffix)}" data-duration="${escapeAttr(duration)}"${style}${ixAttrs(node.props, ctx)}>` +
+        `<p class="k-counter-num">${escapeHtml(prefix + finalText + suffix)}</p>` +
+        (label ? `<p class="k-counter-label">${escapeHtml(label)}</p>` : "") +
+        `</div>`);
+}
+/** STEPS (spec 3.11): numbered process steps; numbers are CSS counters. */
+function renderSteps(node, inForm, ctx) {
+    const style = instanceStyle(node.props, "STEPS");
+    const items = node.items
+        .map((item) => {
+        const inner = item.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+        return `<li><div><h3>${escapeHtml(item.title)}</h3>${inner}</div></li>`;
+    })
+        .join("");
+    return `<ol${classAttr(node, node.props, ctx, ["k-steps"])} data-kelik-steps${style}${ixAttrs(node.props, ctx)}>${items}</ol>`;
+}
+/** MOSAIC (spec 3.11): asymmetric image grid with overlay captions. */
+function renderMosaic(node, ctx) {
+    const style = instanceStyle(node.props, "MOSAIC");
+    const tiles = node.tiles
+        .map((tile) => {
+        const src = safeUrl(propString(tile.props, "SOURCE") ?? propString(tile.props, "SRC") ?? "");
+        const alt = propString(tile.props, "ALT") ?? "";
+        const caption = propString(tile.props, "CAPTION") ?? "";
+        ctx.imgCount = (ctx.imgCount ?? 0) + 1;
+        const eager = ctx.imgCount === 1;
+        return (`<figure class="k-tile"><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="${eager ? "eager" : "lazy"}" decoding="${eager ? "sync" : "async"}"${srcsetAttrs(ctx, src)}>` +
+            (caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : "") +
+            `</figure>`);
+    })
+        .join("");
+    return `<div${classAttr(node, node.props, ctx, ["k-mosaic"])} data-kelik-mosaic${style}${ixAttrs(node.props, ctx)}>${tiles}</div>`;
+}
+/**
+ * CONSENT (spec 3.11): cookie banner. Visible without JS; the
+ * runtime hides it when a stored choice exists and only loads
+ * analytics after Accept (see integrations.analyticsScript).
+ */
+function renderConsent(node, inForm, ctx) {
+    const text = propString(node.props, "TEXT") ??
+        "We use cookies to improve this website and measure visits. You can accept or refuse analytics cookies.";
+    const accept = propString(node.props, "ACCEPT") ?? "Accept";
+    const refuse = propString(node.props, "REFUSE") ?? "Refuse";
+    const privacy = propString(node.props, "PRIVACYURL");
+    const style = instanceStyle(node.props, "CONSENT");
+    const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
+    return (`<aside${classAttr(node, node.props, ctx, ["k-consent"])} data-kelik-consent role="region" aria-label="Cookie consent"${style}${ixAttrs(node.props, ctx)}>` +
+        `<p>${escapeHtml(text)}</p>${inner}` +
+        `<div class="k-consent-btns"><button type="button" data-kelik-consent-accept>${escapeHtml(accept)}</button>` +
+        `<button type="button" data-kelik-consent-refuse>${escapeHtml(refuse)}</button>` +
+        (privacy ? `<a href="${escapeAttr(safeUrl(privacy))}">Privacy policy</a>` : "") +
+        `</div></aside>`);
+}
+/** BACKTOTOP (spec 3.11): anchor to #top; runtime reveals it after scrolling. */
+function renderBackToTop(node, ctx) {
+    const label = propString(node.props, "LABEL") ?? "Back to top";
+    const style = instanceStyle(node.props, "BACKTOTOP");
+    return `<a href="#top"${classAttr(node, node.props, ctx, ["k-top"])} data-kelik-top${style}${ixAttrs(node.props, ctx)}>${escapeHtml(label)}</a>`;
 }
 /**
  * TABS (spec 3.6): WAI-ARIA tabs pattern. The tablist comes first
@@ -1122,7 +1622,13 @@ function renderTabs(node, inForm, ctx) {
         return `<div role="tabpanel" id="${escapeAttr(id)}-panel-${i}" aria-labelledby="${escapeAttr(id)}-tab-${i}" tabindex="0"${i === active ? "" : " hidden"}>${inner}</div>`;
     })
         .join("");
-    return `<div data-kelik-tabs id="${escapeAttr(id)}"${style}${ixAttrs(node.props.filter((p) => p.name.toUpperCase() !== "ID"), ctx)}><div class="k-tablist" role="tablist">${tabButtons}</div>${panels}</div>`;
+    // Spec 3.11 AUTO: auto-advancing tabs with a progress line
+    // (pauses on hover/focus/manual select/reduced-motion).
+    const autoRaw = propString(node.props, "AUTO");
+    const autoMs = autoRaw !== undefined && /^\d+$/.test(autoRaw.trim()) ? autoRaw.trim() : null;
+    const autoAttrs = autoMs ? ` data-auto="${escapeAttr(autoMs)}"` : "";
+    const progress = autoMs ? `<div class="k-tab-progress" aria-hidden="true"><span></span></div>` : "";
+    return `<div data-kelik-tabs id="${escapeAttr(id)}"${autoAttrs}${style}${ixAttrs(node.props.filter((p) => p.name.toUpperCase() !== "ID"), ctx)}><div class="k-tablist" role="tablist">${tabButtons}</div>${progress}${panels}</div>`;
 }
 /**
  * PLAYGROUND (spec 3.9): preset buttons, a Kelik source editor and a
@@ -1157,7 +1663,8 @@ function renderPlayground(node, ctx) {
         `</div>` +
         `<div class="k-pg-bar"><label>Target <select class="k-pg-target"><option value="html">HTML target</option><option value="canvas">Canvas target</option></select></label>` +
         `<span class="k-pg-status" role="status" aria-live="polite">Loading the Kelik compiler…</span>` +
-        `<button type="button" class="k-pg-download">Download .kelik</button></div>` +
+        `<button type="button" class="k-pg-download">Download .kelik</button>` +
+        `<button type="button" class="k-pg-share">Copy share link</button></div>` +
         `<div class="k-pg-diags" aria-live="polite"></div>` +
         `<script type="application/json" class="k-pg-data">${presetsJson}</script>` +
         `<script src="${escapeAttr(compiler)}" defer></script>` +
@@ -1196,7 +1703,14 @@ function renderModal(node, inForm, ctx) {
     const closeText = propString(node.props, "CLOSE") ?? "Close";
     const style = instanceStyle(node.props, "MODAL");
     const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
-    return (`<dialog data-kelik-modal id="${escapeAttr(node.id)}" aria-label="${escapeAttr(title)}"${style}>` +
+    // Spec 3.11 no-JS fallback: without JavaScript the dialog
+    // content shows inline instead of staying unreachable.
+    ctx.modalCount = (ctx.modalCount ?? 0) + 1;
+    const noscript = ctx.modalCount === 1
+        ? `<noscript><style>dialog[data-kelik-modal]{display:block;position:static;max-width:100%;box-shadow:none}</style></noscript>`
+        : "";
+    return (noscript +
+        `<dialog data-kelik-modal id="${escapeAttr(node.id)}" aria-label="${escapeAttr(title)}"${style}>` +
         `<h2>${escapeHtml(title)}</h2>${inner}` +
         `<button type="button" class="k-modal-close" data-kelik-onclick="CLOSE:${escapeAttr(node.id)}">${escapeHtml(closeText)}</button>` +
         `</dialog>`);
@@ -1231,8 +1745,9 @@ function renderOpenHours(node, ctx) {
  * renderNode's semantics exactly (same fallbacks, same table
  * handling), for the proof record's mirror-equivalence hash.
  */
-export function astVisibleTokens(ast, registry, badgeText) {
+export function astVisibleTokens(ast, registry, badgeText, live) {
     const tokens = [];
+    const liveByNode = new Map((ast.page ? collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map((b) => [b.node, b]));
     const rules = new Map();
     for (const rule of ast.page?.style?.rules ?? []) {
         rules.set(rule.selector.toUpperCase(), rule.props);
@@ -1252,6 +1767,23 @@ export function astVisibleTokens(ast, registry, badgeText) {
                     propString(rules.get(node.tag) ?? [], "BACKGROUNDIMAGE");
                 if (bgSrc) {
                     tokens.push(propString(props, "BGALT") ?? propString(rules.get(node.tag) ?? [], "BGALT") ?? "");
+                }
+                // Video hero poster (spec 3.11) sits inside the aria-hidden
+                // decorative layer, so its alt is not a visible token
+                // (verify's extractor skips aria-hidden subtrees).
+                // Mega nav (spec 3.11): "Menu", "Close menu", then the
+                // columns (loose links first, then DIV columns in order).
+                if (node.tag === "NAV" && propTruthy(props, "MEGA")) {
+                    tokens.push("Menu");
+                    tokens.push("Close menu");
+                    const loose = node.children.filter((c) => !(c.kind === "Container" && c.tag === "DIV"));
+                    for (const child of loose)
+                        walk(child);
+                    for (const child of node.children) {
+                        if (child.kind === "Container" && child.tag === "DIV")
+                            walk(child);
+                    }
+                    return;
                 }
                 if (node.tag === "CAROUSEL") {
                     // Structured captions (spec 3.4): when any slide carries
@@ -1290,11 +1822,64 @@ export function astVisibleTokens(ast, registry, badgeText) {
                     walk(child);
                 return;
             }
-            case "Form":
+            case "Form": {
                 if (node.title)
                     tokens.push(node.title);
+                if (propTruthy(node.props ?? [], "STEPS")) {
+                    const steps = node.children.filter((c) => c.kind === "FormStep");
+                    tokens.push(`Step 1 of ${steps.length}`);
+                    for (const child of node.children)
+                        walk(child);
+                    tokens.push(propString(node.props ?? [], "PREVLABEL") ?? "Previous");
+                    tokens.push(propString(node.props ?? [], "NEXTLABEL") ?? "Next");
+                }
+                else {
+                    for (const child of node.children)
+                        walk(child);
+                }
+                return;
+            }
+            case "FormStep":
+                tokens.push(node.label);
                 for (const child of node.children)
                     walk(child);
+                return;
+            case "Counter": {
+                const decimals = counterDecimals(node);
+                tokens.push(`${propString(node.props, "PREFIX") ?? ""}${counterFinalText(node.value, decimals)}${propString(node.props, "SUFFIX") ?? ""}`);
+                const label = propString(node.props, "LABEL");
+                if (label)
+                    tokens.push(label);
+                return;
+            }
+            case "Steps":
+                for (const item of node.items) {
+                    tokens.push(item.title);
+                    for (const child of item.children)
+                        walk(child);
+                }
+                return;
+            case "Mosaic":
+                for (const tile of node.tiles) {
+                    tokens.push(propString(tile.props, "ALT") ?? "");
+                    const caption = propString(tile.props, "CAPTION");
+                    if (caption)
+                        tokens.push(caption);
+                }
+                return;
+            case "Consent": {
+                tokens.push(propString(node.props, "TEXT") ??
+                    "We use cookies to improve this website and measure visits. You can accept or refuse analytics cookies.");
+                for (const child of node.children)
+                    walk(child);
+                tokens.push(propString(node.props, "ACCEPT") ?? "Accept");
+                tokens.push(propString(node.props, "REFUSE") ?? "Refuse");
+                if (propString(node.props, "PRIVACYURL"))
+                    tokens.push("Privacy policy");
+                return;
+            }
+            case "BackToTop":
+                tokens.push(propString(node.props, "LABEL") ?? "Back to top");
                 return;
             case "Plugin": {
                 const command = pluginCommand(registry, node);
@@ -1326,11 +1911,14 @@ export function astVisibleTokens(ast, registry, badgeText) {
             case "Input": {
                 tokens.push(propString(node.props, "NAME") ?? "field");
                 // A SELECT's prompt + options are body text (mirrors the
-                // canvas scene-token rule).
-                if ((propString(node.props, "TYPE") ?? "").trim().toUpperCase() === "SELECT") {
-                    const ph = propString(node.props, "PLACEHOLDER");
-                    if (ph)
-                        tokens.push(ph);
+                // canvas scene-token rule). PILLS options are body text too.
+                const inputType = (propString(node.props, "TYPE") ?? "").trim().toUpperCase();
+                if (inputType === "SELECT" || inputType === "PILLS") {
+                    if (inputType === "SELECT") {
+                        const ph = propString(node.props, "PLACEHOLDER");
+                        if (ph)
+                            tokens.push(ph);
+                    }
                     for (const opt of (propString(node.props, "OPTIONS") ?? "")
                         .split("|")
                         .map((o) => o.trim())
@@ -1341,12 +1929,37 @@ export function astVisibleTokens(ast, registry, badgeText) {
                 return;
             }
             case "Video":
+                // Spec 3.11 lightbox: poster <img alt=""> token, then the
+                // link + dialog close body text.
+                if (propTruthy(node.props, "LIGHTBOX")) {
+                    if (propString(node.props, "POSTER"))
+                        tokens.push("");
+                    tokens.push(`Play video: ${propString(node.props, "TITLE") ?? "Video"}`);
+                    tokens.push("Close");
+                }
                 return;
             case "DataTable":
             case "DataForm":
             case "DataStats": {
                 const tables = dataSchemaByName(ast.page ? extractDataSchema(ast.page) : []);
                 tokens.push(...dataViewLabels(node, tables.get(node.table)));
+                return;
+            }
+            case "Bind": {
+                // Spec 3.12: visible tokens are the snapshot rows rendered
+                // through the template — exactly what the body carries.
+                const binding = liveByNode.get(node);
+                if (binding !== undefined) {
+                    if (binding.snapshot.length === 0) {
+                        tokens.push(binding.emptyText);
+                    }
+                    else {
+                        for (const row of binding.snapshot) {
+                            for (const child of substituteTemplate(node.template, row))
+                                walk(child);
+                        }
+                    }
+                }
                 return;
             }
             case "Call":
@@ -1376,6 +1989,7 @@ export function astVisibleTokens(ast, registry, badgeText) {
                 tokens.push("Canvas target");
                 tokens.push("Loading the Kelik compiler…");
                 tokens.push("Download .kelik");
+                tokens.push("Copy share link");
                 return;
             }
             case "Accordion": {
@@ -1431,16 +2045,23 @@ export function assembleHtml(ast, css, js, registry, options = {}) {
         html += `<meta name="author" content="${escapeAttr(author)}">`;
     // Canonical + social tags (spec 3.9).
     html += canonicalTags(ast, title, description);
+    html += articleTags(ast);
     // Proof record (spec 1.2): mirrored in a meta tag and a comment.
     html += proofMetaTag(options.proofJson ?? "");
     html += proofCommentTag(options.proofJson ?? "");
-    // Integrations (spec 3.5): GA4 + LocalBusiness JSON-LD.
+    // Integrations (spec 3.5): GA4 + LocalBusiness JSON-LD. With a
+    // CONSENT banner (spec 3.11) analytics stays gated until the
+    // visitor accepts.
     const gaId = analyticsId(ast);
     if (gaId)
-        html += analyticsScript(gaId);
+        html += analyticsScript(gaId, interactionInventory(ast).hasConsent);
     const business = businessJsonLd(ast);
     if (business)
         html += `<script type="application/ld+json">${business.json}</script>`;
+    // Article JSON-LD (spec 3.13): BlogPosting when PUBLISHED is set.
+    const article = articleJsonLd(ast, title, description);
+    if (article)
+        html += `<script type="application/ld+json">${article.json}</script>`;
     // Fonts (spec 3.6): self-hosted @font-face + preloads, or the
     // opt-in Google Fonts stylesheet (with preconnect).
     const fontDefs = fontDefsFromAst(ast);
@@ -1455,7 +2076,8 @@ export function assembleHtml(ast, css, js, registry, options = {}) {
     const fullCss = fontCss ? fontCss + css : css;
     if (fullCss)
         html += `<style>${fullCss}</style>`;
-    html += "</head><body>";
+    // Spec 3.11: BACKTOTOP anchors to #top on the body.
+    html += interactionInventory(ast).hasBackToTop ? `</head><body id="top">` : "</head><body>";
     const rules = new Map();
     for (const rule of page?.style?.rules ?? []) {
         rules.set(rule.selector.toUpperCase(), rule.props);
@@ -1465,6 +2087,8 @@ export function assembleHtml(ast, css, js, registry, options = {}) {
         registry,
         rules,
         data: dataSchemaByName(page ? extractDataSchema(page) : []),
+        liveBindings: new Map((page ? collectBindings(page, extractDataSchema(page), options.live, options.liveSnapshots) : []).map((b) => [b.node, b])),
+        liveTpl: new Map(),
         payments: page ? extractPayments(page) : [],
         ix: interactionInventory(ast),
         assets: options.assets,
@@ -1515,6 +2139,33 @@ export function assembleHtml(ast, css, js, registry, options = {}) {
     const dataConfig = page ? dataConfigFromAst(page) : null;
     if (dataConfig)
         html += dataConfigScript(dataConfig);
+    // Live-Data (spec 3.12): the binding config (template HTML,
+    // field specs, snapshot rows, read URLs) the live runtime
+    // re-renders from. Emitted whenever the page carries a BIND;
+    // the runtime script itself ships only for live bindings.
+    if (ctx.liveBindings.size > 0) {
+        const liveConfig = {
+            v: 1,
+            bindings: [...ctx.liveBindings.values()].map((b) => ({
+                id: b.id,
+                table: b.table,
+                live: b.live,
+                url: b.readUrl,
+                ...(b.anonKey ? { key: b.anonKey } : {}),
+                fields: b.fields.map((f) => ({
+                    n: f.name,
+                    ty: f.type,
+                    rq: f.required,
+                    ...(f.choices ? { ch: f.choices } : {}),
+                })),
+                tpl: ctx.liveTpl.get(b.id) ?? "",
+                snapshot: b.snapshot,
+                refresh: b.refreshSec,
+                empty: b.emptyText,
+            })),
+        };
+        html += liveConfigScript(liveConfig);
+    }
     // The runtime is a fixed compiler-owned string (see js.ts); it
     // never contains user text, so it is emitted verbatim.
     if (js)
@@ -1549,18 +2200,29 @@ export function proofAssetsClaim(ast, manifest) {
     return { images, bytes: manifestBytesFor(manifest, unique) };
 }
 /** Full HTML-target generation: document + proof record + byte parts. */
-export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets) {
+export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, requestBudgetLimit, live) {
+    const relaxed = pageBudgetRelaxed(ast);
     return assembleWithProof({
         target: "html",
         budgetBytes: budgetBytes !== undefined ? budgetBytes : pageBudgetBytes(ast),
+        requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
+        budgetRelaxed: relaxed.bytes,
+        requestBudgetRelaxed: relaxed.requests,
         badge: pageBadge(ast),
         build: (badgeText, proofJson) => {
-            const { doc, body } = assembleHtml(ast, css, js, registry, { badgeText, proofJson, assets });
+            const { doc, body } = assembleHtml(ast, css, js, registry, {
+                badgeText,
+                proofJson,
+                assets,
+                live: live?.config,
+                liveSnapshots: live?.snapshots,
+            });
             return {
                 doc,
-                visibleTokens: astVisibleTokens(ast, registry, badgeText),
+                visibleTokens: astVisibleTokens(ast, registry, badgeText, live),
                 mirrorTokens: extractTokens(body),
                 contrast: contrastPairsHtml(css, body),
+                tapTargets: tapTargetsHtml(css, body),
                 a11yFragment: body,
                 resourceUrls: extractResourceUrls(body),
                 data: ast.page && (ast.page.data.length > 0 || ast.page.payments.length > 0)
@@ -1576,13 +2238,20 @@ export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets) {
                 forms: proofFormsClaim(ast),
                 integrations: proofIntegrationsClaim(ast),
                 interactions: proofInteractionsClaim(interactionInventory(ast)),
+                effects: proofEffectsClaim(effectsInventory(ast)),
                 assets: assets ? proofAssetsClaim(ast, assets) : undefined,
+                live: ast.page
+                    ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
+                    : undefined,
                 parts: {
                     css: css ? byteLen(`<style>${css}</style>`) : 0,
                     js: js ? byteLen(`<script>${js}</script>`) : 0,
                     body: byteLen(body),
                     ...(ast.page && dataConfigFromAst(ast.page)
                         ? { data: byteLen(dataConfigScript(dataConfigFromAst(ast.page))) }
+                        : {}),
+                    ...(doc.includes('id="kelik-live-config"')
+                        ? { live: byteLen(/<script type="application\/json" id="kelik-live-config">[\s\S]*?<\/script>/.exec(doc)?.[0] ?? "") }
                         : {}),
                 },
             };

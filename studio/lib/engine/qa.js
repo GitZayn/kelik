@@ -67,12 +67,18 @@ const __kelikPath = (() => {
     const parts = [...Array(fromParts.length - shared).fill(".."), ...toParts.slice(shared)];
     return parts.length === 0 ? "." : parts.join("/");
   };
-  const posix = { sep, normalize, join, dirname, basename, extname, relative };
+  const resolve = (...parts) => {
+    const joined = parts.filter((part) => part !== "").join("/");
+    return normalize(joined.startsWith("/") ? joined : "/" + joined);
+  };
+  const posix = { sep, normalize, join, dirname, basename, extname, relative, resolve };
   return { ...posix, posix };
 })();
 const path = __kelikPath;
 import { verifyDocument } from "../verify.js";
+import { contrastRatio, formatSize } from "../proof.js";
 import { buildProject } from "./project-io.js";
+import { extractLiveConfig, isLiveUrlAllowed } from "../live/model.js";
 export const QA_VIEWPORTS = [
     { id: "desktop-1300", width: 1300, height: 900 },
     { id: "mobile-390", width: 390, height: 844 },
@@ -103,8 +109,18 @@ function staticChecks(files, build) {
     };
     const errorCount = build.pages.reduce((n, p) => n + p.result.diagnostics.filter((d) => d.severity === "error").length, 0);
     add("compile", "Project compiles without errors", build.ok ? "pass" : "fail", build.ok ? `${build.pages.length} page(s) compiled` : `${errorCount} compile error(s) — run kelik repair`);
-    if (!build.ok)
+    if (!build.ok) {
+        // A contrast compile error (KL3051/KL3108) means a page never
+        // built — surface it as a contrast failure too, not just a
+        // compile failure.
+        for (const page of build.pages) {
+            const contrastErrors = page.result.diagnostics.filter((d) => d.severity === "error" && (d.code === "KL3051" || d.code === "KL3108"));
+            if (contrastErrors.length > 0) {
+                add("contrast", "Text contrast ≥ 4.5:1 (WCAG AA)", "fail", contrastErrors.map((d) => d.code).join(", "), page.path);
+            }
+        }
         return checks;
+    }
     const pagePaths = new Set(build.pages.map((p) => p.path));
     let formFound = false;
     let formDeliverable = false;
@@ -157,6 +173,47 @@ function staticChecks(files, build) {
             if (proof.forms && proof.forms.configured > 0)
                 formDeliverable = true;
         }
+        // Footer text discipline (spec 3.10.1): footer links must be
+        // readable on the footer band, the Kelik credit appears once
+        // (the proof badge), the badge figure matches the proof byte
+        // count, and the badge extends the footer band with no seam.
+        const styleCss = /<style>([\s\S]*?)<\/style>/i.exec(html)?.[1] ?? "";
+        const cssDecl = (selector, prop) => {
+            const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const body = new RegExp(`(?:^|})${escaped}\\{([^}]*)\\}`).exec(styleCss)?.[1];
+            if (body === undefined)
+                return undefined;
+            return new RegExp(`(?:^|;)${prop}:([^;}]+)`).exec(body)?.[1]?.trim();
+        };
+        const footerBg = cssDecl("footer", "background");
+        const footerLinkDecl = cssDecl("footer a", "color");
+        const footerFg = footerLinkDecl !== undefined && footerLinkDecl.toLowerCase() !== "inherit"
+            ? footerLinkDecl
+            : footerLinkDecl !== undefined
+                ? (cssDecl("footer", "color") ?? cssDecl("body", "color") ?? "#000000")
+                : (cssDecl("a", "color") ?? "#0000ee");
+        const footerRatio = footerBg !== undefined ? contrastRatio(footerFg, footerBg) : null;
+        add("footer-contrast", "Footer links readable on the footer band (≥ 4.5:1)", footerBg === undefined || (footerRatio !== null && footerRatio >= 4.5) ? "pass" : "fail", footerBg === undefined
+            ? "no footer background band"
+            : `footer links ${footerFg} on ${footerBg} = ${footerRatio === null ? "unknown" : `${footerRatio.toFixed(2)}:1`}`, page.path);
+        const creditCount = (stripTags(html).match(/built with kelik/gi) ?? []).length;
+        add("credit-single", "Single Kelik credit (proof badge only)", creditCount <= 1 ? "pass" : "fail", creditCount <= 1 ? `${creditCount} credit line(s)` : `${creditCount} credit lines — footer text duplicates the proof badge`, page.path);
+        const badgeFigure = /Built with Kelik · ([^·]+) · verified/.exec(html)?.[1]?.trim();
+        const expectedFigure = proof ? formatSize(proof.bytes) : undefined;
+        add("badge-bytes", "Badge size figure matches proof bytes", badgeFigure !== undefined && expectedFigure !== undefined && badgeFigure === expectedFigure
+            ? "pass"
+            : "fail", badgeFigure === undefined
+            ? "no proof badge found"
+            : `badge says ${badgeFigure}, proof bytes say ${expectedFigure ?? "unknown"}`, page.path);
+        const badgeBg = cssDecl(".kelik-badge", "background");
+        const normColor = (c) => (c ?? "").trim().toLowerCase();
+        add("badge-seam", "Badge extends the footer band (no colour seam)", footerBg === undefined || (badgeBg !== undefined && normColor(badgeBg) === normColor(footerBg))
+            ? "pass"
+            : "fail", footerBg === undefined
+            ? "no footer background band"
+            : badgeBg === undefined
+                ? `badge has no background — body colour strip below the ${footerBg} footer`
+                : `badge background ${badgeBg} vs footer ${footerBg}`, page.path);
         if (/<form\b/i.test(html))
             formFound = true;
     }
@@ -166,6 +223,110 @@ function staticChecks(files, build) {
             : "form exists but cannot deliver yet (missing/placeholder endpoint key — see TODO.md)"
         : "no <form> on any page");
     add("schema", "LocalBusiness structured data present", schemaFound ? "pass" : "warn", schemaFound ? "schema.org JSON-LD emitted from BUSINESS" : "no BUSINESS block — add one for local search");
+    // Spacing discipline (spec 3.9 spacing audit): generated sites
+    // must carry their spacing system in source + compiled CSS, so
+    // cramped output fails QA instead of shipping.
+    const allSources = Object.entries(files)
+        .filter(([path]) => path.endsWith(".kelik"))
+        .map(([, content]) => content)
+        .join("\n");
+    const pxOf = (raw) => {
+        const m = raw ? /([\d.]+)px/.exec(raw) : null;
+        return m ? parseFloat(m[1]) : NaN;
+    };
+    const spacingVal = pxOf(/SPACING\s+"([^"]+)"/.exec(allSources)?.[1]);
+    add("spacing-flow", "Flow spacing set (SPACING ≥ 12px)", Number.isFinite(spacingVal) && spacingVal >= 12 ? "pass" : "fail", Number.isFinite(spacingVal)
+        ? `SPACING ${spacingVal}px`
+        : "no SPACING in generated STYLE — page would fall back to UA margins");
+    const sectionClass = /CLASS\s+"section"\s*\n\s*PADDING\s+"([^"]+)"/.exec(allSources);
+    const sectionPad = pxOf(sectionClass?.[1]);
+    // Every SECTION block must open with the section class.
+    const sectionHeads = [...allSources.matchAll(/^\s*SECTION\s*\n([^\n]*)/gm)].map((m) => m[1]);
+    const sectionsWithClass = sectionHeads.filter((line) => /CLASS\s+"section(-alt)?"/.test(line)).length;
+    add("spacing-section", "Section padding ≥ 32px on every section", Number.isFinite(sectionPad) && sectionPad >= 32 && sectionsWithClass >= sectionHeads.length ? "pass" : "fail", `section padding ${Number.isFinite(sectionPad) ? `${sectionPad}px` : "unset"}; ${sectionsWithClass}/${sectionHeads.length} sections carry the section class`);
+    const cardPad = pxOf(/CLASS\s+"card"\s*\n(?:[^\n]*\n){0,6}?\s*PADDING\s+"([^"]+)"/.exec(allSources)?.[1]);
+    add("spacing-card", "Card padding ≥ 16px", Number.isFinite(cardPad) && cardPad >= 16 ? "pass" : "fail", Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found");
+    const allHtml = build.pages.map((p) => p.result.html).join("\n");
+    const colGaps = [...allHtml.matchAll(/grid-template-columns:[^;"}]*;gap:([\d.]+)px/g)].map((m) => parseFloat(m[1]));
+    add("spacing-cols-gap", "Column gaps ≥ 16px", colGaps.length === 0 || colGaps.every((g) => g >= 16) ? "pass" : "fail", colGaps.length === 0 ? "no column grids" : `gaps: ${[...new Set(colGaps)].join(", ")}px`);
+    add("spacing-pill", "Pill buttons carry separation margins", /main a\.pill\{[^}]*margin:/.test(allHtml) ? "pass" : "fail", /main a\.pill\{[^}]*margin:/.test(allHtml) ? "compiler pill gutter present" : "pill margin rule missing — adjacent buttons would touch");
+    if (/class="callbar"/.test(allHtml)) {
+        add("spacing-callbar", "Callbar labels stay on one line", /\.callbar a[^{]*\{[^}]*white-space:nowrap/.test(allHtml) ? "pass" : "fail", /\.callbar a[^{]*\{[^}]*white-space:nowrap/.test(allHtml)
+            ? "callbar nowrap + reserved body padding"
+            : "callbar labels can wrap and outgrow the reserved padding");
+    }
+    add("spacing-footer-nav", "Footer nav wraps instead of clipping", /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail", /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing");
+    // Spec 3.11 Effects guarantees: reduced-motion safety, particle
+    // budget, no-JS visibility and transform/opacity-only motion.
+    const fxUsed = /data-kelik-fx=|data-fx-reveal=|data-fx-words=/.test(allHtml);
+    if (fxUsed) {
+        add("effects-reduced-motion", "Effects fully disabled under prefers-reduced-motion", /prefers-reduced-motion/.test(allHtml) ? "pass" : "fail", /prefers-reduced-motion/.test(allHtml)
+            ? "reduced-motion rules present; content visible immediately"
+            : "effects emitted without a prefers-reduced-motion guard");
+        const particleCounts = [...allHtml.matchAll(/data-fx-particles='(\{[^']*\})'/g)].map((m) => {
+            try {
+                return JSON.parse(m[1].replace(/&quot;/g, '"')).n ?? 0;
+            }
+            catch {
+                return 0;
+            }
+        });
+        const particleTotal = particleCounts.reduce((a, b) => a + b, 0);
+        const relaxed = /RELAXED/.test(allSources);
+        add("effects-particle-budget", "Particle count within budget (≤160 per effect, ≤320 per page)", (particleCounts.every((n) => n <= 160) && particleTotal <= 320) || relaxed ? "pass" : "fail", `${particleCounts.length} particle layer(s), ${particleTotal} particles total${relaxed ? " (RELAXED with reason)" : ""}`);
+        add("effects-nojs-visible", "Reveal content visible without JavaScript", !/\[data-reveal\]\{opacity:0/.test(allHtml.replace(/\.k-js \[data-reveal\]/g, "")) ? "pass" : "fail", "reveal hiding is gated on the .k-js class, so no-JS renders everything");
+        const fxCss = (/<style>([\s\S]*?)<\/style>/i.exec(allHtml)?.[1] ?? "")
+            .split("}")
+            .filter((rule) => rule.includes("k-fx") || rule.includes("data-reveal"))
+            .join("}");
+        // The guarantee is about ANIMATION: layout properties must
+        // never be animated (they would shift layout). Static
+        // positioning of the decorative layers themselves
+        // (position:absolute; inset:0; width/height:100%) is how the
+        // layers sit behind content and is not motion. So only
+        // @keyframes bodies and transition property lists are checked.
+        const keyframes = [...fxCss.matchAll(/@keyframes[^{]*\{([\s\S]*?)\}\s*(?=@|\.|$)/g)].map((m) => m[1]).join(" ");
+        const transitions = [...fxCss.matchAll(/transition:\s*([^;}]+)/g)].map((m) => m[1]).join(" ");
+        const layoutProps = /(width|height|top|left|right|bottom|margin|padding)\s*:/.test(keyframes)
+            || /\b(width|height|top|left|right|bottom|margin|padding|all)\b/.test(transitions);
+        add("effects-layout", "Effects animate transform/opacity only (no layout shift)", !layoutProps ? "pass" : "fail", !layoutProps ? "effect layers are absolutely positioned; motion is transform/opacity" : "effect CSS touches layout properties");
+    }
+    // Spec 3.12 Live-Data guarantees (static): snapshot rows are
+    // baked into the body, the runtime ships exactly when a live
+    // binding exists, and fetch URLs are https/localhost.
+    for (const page of build.pages) {
+        const html = page.result.html;
+        const config = extractLiveConfig(html);
+        if (config === null)
+            continue;
+        const bakedRows = (html.match(/class="k-bind-row"/g) ?? []).length;
+        const snapshotRows = config.bindings.reduce((n, b) => n + b.snapshot.length, 0);
+        add("live-snapshot", "Live snapshot baked into the page (SEO/no-JS content)", bakedRows >= snapshotRows ? "pass" : "fail", `${snapshotRows} snapshot row(s) across ${config.bindings.length} binding(s); ${bakedRows} row element(s) in the body`, page.path);
+        const anyLive = config.bindings.some((b) => b.live);
+        const runtime = html.includes("window.KelikLive");
+        add("live-runtime", "Live runtime present exactly when a live binding exists", runtime === anyLive ? "pass" : "fail", anyLive ? "live runtime emitted for live bindings" : "no live bindings; runtime correctly absent", page.path);
+        const badUrls = config.bindings.filter((b) => b.live && (b.url === null || !isLiveUrlAllowed(b.url)));
+        add("live-urls", "Live read URLs are https (or localhost)", badUrls.length === 0 ? "pass" : "fail", badUrls.length === 0 ? "all live read URLs allowed" : `disallowed: ${badUrls.map((b) => b.url ?? "(none)").join(", ")}`, page.path);
+    }
+    // Spec 3.11 FitLab pack guarantees.
+    if (/data-kelik-counter/.test(allHtml)) {
+        const finals = [...allHtml.matchAll(/class="k-counter-num">([^<]+)</g)].map((m) => m[1]);
+        add("fitlab-counter-final", "Counters show their final value without JavaScript", finals.length > 0 && finals.every((f) => f.trim() !== "") ? "pass" : "fail", `${finals.length} counter(s) with final values in HTML: ${finals.join(", ")}`);
+    }
+    if (/data-kelik-wizard=/.test(allHtml)) {
+        const stepCount = (allHtml.match(/class="k-step"/g) ?? []).length;
+        add("fitlab-wizard", "Multi-step form renders all steps (no-JS = one long form)", stepCount >= 2 ? "pass" : "fail", `${stepCount} step fieldset(s) in the document`);
+    }
+    if (/data-kelik-consent/.test(allHtml)) {
+        add("fitlab-consent-analytics", "Analytics stays off until consent is accepted", /kelikLoadAnalytics/.test(allHtml) || !/gtag\(/.test(allHtml) ? "pass" : "fail", /kelikLoadAnalytics/.test(allHtml)
+            ? "gtag loads only via kelikLoadAnalytics() after Accept"
+            : "no analytics configured on this site");
+    }
+    if (/data-kelik-videobg/.test(allHtml)) {
+        add("fitlab-video-poster", "Video hero carries a poster fallback", /k-vbg-poster/.test(allHtml) ? "pass" : "fail", /k-vbg-poster/.test(allHtml)
+            ? "poster image present; reduced-motion shows the poster only"
+            : "video hero without a poster — reduced-motion/no-JS visitors get no image");
+    }
     return checks;
 }
 /* ------------------------------------------------------------------ */
@@ -283,7 +444,9 @@ async function browserChecks(files, build, options) {
                         const isPill = tagName === "A" && (style.display !== "inline" || style.backgroundColor !== "rgba(0, 0, 0, 0)");
                         if (!isControl && !isPill)
                             continue;
-                        if (rect.height < tapMin || rect.width < tapMin) {
+                        // Compare rounded CSS pixels: sub-pixel layout can put an
+                        // exactly-44px target at 43.98, which is a 44px target.
+                        if (Math.round(rect.height) < tapMin || Math.round(rect.width) < tapMin) {
                             smallTargets.push({
                                 label: String(el.textContent ?? tagName).trim().slice(0, 40) || tagName,
                                 width: Math.round(rect.width),
@@ -304,7 +467,97 @@ async function browserChecks(files, build, options) {
                         if (text === "" && !hasImg)
                             emptySections += 1;
                     }
-                    return { overflowPx, smallTargets, brokenImages, emptySections };
+                    // Spacing discipline (spec 3.9 spacing audit): sections
+                    // breathe, pill buttons never touch, card padding is
+                    // symmetric, footer nav never clips.
+                    const spacingIssues = [];
+                    const rectOf = (el) => el.getBoundingClientRect();
+                    const styleOf = (el) => g.getComputedStyle(el);
+                    for (const section of g.document.querySelectorAll("main section")) {
+                        const st = styleOf(section);
+                        if (parseFloat(st.paddingTop) < 24 || parseFloat(st.paddingBottom) < 24) {
+                            spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
+                            break;
+                        }
+                    }
+                    const pills = [...g.document.querySelectorAll("main a.pill")];
+                    for (let i = 0; i + 1 < pills.length; i += 1) {
+                        const a = rectOf(pills[i]);
+                        const b = rectOf(pills[i + 1]);
+                        const sameRow = Math.abs(a.top - b.top) < 4;
+                        const gap = sameRow ? b.left - a.right : b.top - a.bottom;
+                        if (gap < 8)
+                            spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+                    }
+                    for (const card of g.document.querySelectorAll(".card,.review-card")) {
+                        const c = card;
+                        const first = c.firstElementChild;
+                        if (!first)
+                            continue;
+                        const padTop = parseFloat(styleOf(card).paddingTop);
+                        const topGap = rectOf(first).top - rectOf(c).top;
+                        if (Math.abs(topGap - padTop) > 6) {
+                            spacingIssues.push(`card top gap ${Math.round(topGap)}px vs padding ${Math.round(padTop)}px (asymmetric)`);
+                            break;
+                        }
+                    }
+                    for (const nav of g.document.querySelectorAll("footer nav")) {
+                        const n = nav;
+                        if (n.scrollWidth > n.clientWidth + 1)
+                            spacingIssues.push("footer nav clips links horizontally");
+                    }
+                    // Footer text discipline (spec 3.10.1): rendered footer
+                    // links must contrast with the footer band, and the
+                    // proof badge must share the band background (no seam).
+                    const footerIssues = [];
+                    const parseRgb = (value) => {
+                        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(value);
+                        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+                    };
+                    const luminance = (rgb) => {
+                        const f = (v) => {
+                            const s = v / 255;
+                            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                        };
+                        return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+                    };
+                    const ratioOf = (a, b) => {
+                        const la = luminance(a);
+                        const lb = luminance(b);
+                        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+                    };
+                    const footers = [...g.document.querySelectorAll("footer:not(.kelik-badge)")];
+                    for (const footer of footers) {
+                        const fStyle = g.getComputedStyle(footer);
+                        const fBg = parseRgb(fStyle.backgroundColor);
+                        if (!fBg || fStyle.backgroundColor === "rgba(0, 0, 0, 0)")
+                            continue;
+                        const links = footer.querySelectorAll("a[href]");
+                        for (const link of links) {
+                            const rect = rectOf(link);
+                            if (rect.width === 0 || rect.height === 0)
+                                continue;
+                            const lStyle = g.getComputedStyle(link);
+                            if (lStyle.backgroundColor !== "rgba(0, 0, 0, 0)")
+                                continue; // pill links carry their own bg
+                            const fg = parseRgb(lStyle.color);
+                            if (!fg)
+                                continue;
+                            const ratio = ratioOf(fg, fBg);
+                            if (ratio < 4.5) {
+                                footerIssues.push(`footer link "${String(link.textContent ?? "").trim().slice(0, 30)}" contrast ${ratio.toFixed(2)}:1 < 4.5:1`);
+                                break;
+                            }
+                        }
+                        const badge = [...g.document.querySelectorAll(".kelik-badge")][0];
+                        if (badge) {
+                            const bStyle = g.getComputedStyle(badge);
+                            if (bStyle.backgroundColor !== fStyle.backgroundColor) {
+                                footerIssues.push(`badge background ${bStyle.backgroundColor} seams against footer ${fStyle.backgroundColor}`);
+                            }
+                        }
+                    }
+                    return { overflowPx, smallTargets, brokenImages, emptySections, spacingIssues, footerIssues };
                 }, { tapMin: TAP_TARGET_MIN }));
                 checks.push({
                     id: "overflow",
@@ -348,6 +601,26 @@ async function browserChecks(files, build, options) {
                     page: page.path,
                     viewport: viewport.id,
                 });
+                checks.push({
+                    id: "spacing",
+                    label: "Spacing discipline (sections, buttons, cards, footer nav)",
+                    status: probe.spacingIssues.length === 0 ? "pass" : "fail",
+                    detail: probe.spacingIssues.length === 0
+                        ? "section padding, button gaps, card symmetry and footer nav all within the spacing scale"
+                        : probe.spacingIssues.slice(0, 4).join("; "),
+                    page: page.path,
+                    viewport: viewport.id,
+                });
+                checks.push({
+                    id: "footer-render",
+                    label: "Footer text readable, badge seam-free (rendered)",
+                    status: probe.footerIssues.length === 0 ? "pass" : "fail",
+                    detail: probe.footerIssues.length === 0
+                        ? "footer links contrast with the band and the badge extends it"
+                        : probe.footerIssues.slice(0, 4).join("; "),
+                    page: page.path,
+                    viewport: viewport.id,
+                });
                 if (options.outDir) {
                     const shotName = `${page.path.replace(/\.html$/, "")}-${viewport.id}.png`;
                     const shotPath = path.join(options.outDir, "screenshots", shotName);
@@ -359,6 +632,10 @@ async function browserChecks(files, build, options) {
             }
             await context.close();
         }
+        // Live-Data scenarios (spec 3.12): intercept each live
+        // binding's read URL and prove freshness, fallback, XSS
+        // inertness, schema rejection and zero layout shift.
+        checks.push(...(await liveBrowserChecks(browser, origin, build)));
     }
     finally {
         if (browser)
@@ -366,6 +643,110 @@ async function browserChecks(files, build, options) {
         server.close();
     }
     return { checks, screenshots };
+}
+/** Clone snapshot rows with one field replaced (scenario payloads). */
+function mutatedRows(binding, field, value) {
+    const rows = binding.snapshot.map((row) => ({ ...row }));
+    if (rows.length === 0) {
+        const row = {};
+        for (const f of binding.fields)
+            row[f.n] = f.ty === "MONEY" || f.ty === "NUMBER" ? "1" : f.ty === "BOOLEAN" ? "true" : "x";
+        rows.push(row);
+    }
+    rows[0][field] = value;
+    return rows;
+}
+async function liveBrowserChecks(browser, origin, build) {
+    const checks = [];
+    const add = (id, label, status, detail, page) => {
+        checks.push({ id, label, status, detail, page, viewport: "desktop-1300" });
+    };
+    for (const page of build.pages) {
+        const html = page.result.html;
+        const config = extractLiveConfig(html);
+        const liveBindings = (config?.bindings ?? []).filter((b) => b.live && b.url !== null);
+        if (liveBindings.length === 0)
+            continue;
+        const binding = liveBindings[0];
+        const readUrl = binding.url;
+        const textField = binding.fields.find((f) => f.ty === "TEXT" || f.ty === "LONGTEXT")?.n;
+        const numericField = binding.fields.find((f) => f.ty === "MONEY" || f.ty === "NUMBER")?.n;
+        const snapshotText = binding.snapshot
+            .flatMap((row) => Object.values(row).map(String))
+            .find((v) => v.length >= 3);
+        const runScenario = async (fulfill) => {
+            const context = await browser.newContext({ viewport: { width: 1300, height: 900 } });
+            await context.addInitScript(() => {
+                const g = globalThis;
+                g.__kelikCls = 0;
+                try {
+                    const observer = new g.PerformanceObserver((list) => {
+                        for (const raw of list.getEntries()) {
+                            const entry = raw;
+                            if (!entry.hadRecentInput)
+                                g.__kelikCls += entry.value;
+                        }
+                    });
+                    observer.observe({ type: "layout-shift", buffered: true });
+                }
+                catch {
+                    // CLS stays 0 when the API is unavailable.
+                }
+            });
+            if (fulfill !== null) {
+                await context.route(readUrl, async (route) => {
+                    await fulfill(route);
+                });
+            }
+            const tab = await context.newPage();
+            await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+            await tab.waitForTimeout(600);
+            const result = (await tab.evaluate((bindId) => {
+                const g = globalThis;
+                const host = g.document.querySelector(`[data-kelik-bind="${bindId}"]`);
+                return {
+                    bindText: host?.textContent ?? "",
+                    state: host?.getAttribute("data-kelik-live-state") ?? "",
+                    imgs: host ? host.querySelectorAll("img").length : 0,
+                    xssFired: g.__kelikXss === true,
+                    cls: g.__kelikCls ?? 0,
+                };
+            }, binding.id));
+            await context.close();
+            return result;
+        };
+        const jsonRoute = (rows) => async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({ table: binding.table, version: 99, rows }),
+            });
+        };
+        // Freshness + CLS: a changed value appears with no layout shift.
+        if (textField !== undefined) {
+            const fresh = await runScenario(jsonRoute(mutatedRows(binding, textField, "QA-FRESH-12345")));
+            add("live-freshness", "Live edit appears without a rebuild", fresh.bindText.includes("QA-FRESH-12345") && fresh.state === "fresh" ? "pass" : "fail", fresh.bindText.includes("QA-FRESH-12345")
+                ? `mock backend change rendered in place (state: ${fresh.state})`
+                : `fresh value not rendered (state: ${fresh.state})`, page.path);
+            add("live-cls", "No layout shift on live swap (CLS ≤ 0.01)", fresh.cls <= 0.01 ? "pass" : "fail", `cumulative layout shift ${fresh.cls.toFixed(4)} during the swap`, page.path);
+            // XSS: hostile backend text renders inert.
+            const hostile = await runScenario(jsonRoute(mutatedRows(binding, textField, '<img src=x onerror="window.__kelikXss=true">')));
+            add("live-xss", "Hostile backend values render inert", !hostile.xssFired && hostile.bindText.includes("<img") ? "pass" : "fail", hostile.xssFired
+                ? "backend payload executed — live rendering is not inert"
+                : `payload shown as literal text, no script ran (${hostile.imgs} img element(s) from template only)`, page.path);
+        }
+        // Fallback: backend down → snapshot intact, no error UI.
+        const down = await runScenario(async (route) => {
+            await route.abort();
+        });
+        add("live-fallback", "Backend down keeps the baked snapshot", snapshotText === undefined || down.bindText.includes(snapshotText) ? "pass" : "fail", `snapshot content ${snapshotText !== undefined && down.bindText.includes(snapshotText) ? "intact" : "missing"} after fetch failure (state: ${down.state})`, page.path);
+        // Schema: invalid rows are rejected whole; last good stays.
+        if (numericField !== undefined) {
+            const invalid = await runScenario(jsonRoute(mutatedRows(binding, numericField, "not-a-number")));
+            add("live-schema", "Schema-invalid rows rejected, last good snapshot kept", snapshotText === undefined || invalid.bindText.includes(snapshotText) ? "pass" : "fail", `invalid payload ${snapshotText !== undefined && invalid.bindText.includes(snapshotText) ? "rejected; snapshot kept" : "was rendered"} (state: ${invalid.state})`, page.path);
+        }
+    }
+    return checks;
 }
 /* ------------------------------------------------------------------ */
 /* Report rendering                                                    */

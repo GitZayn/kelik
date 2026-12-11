@@ -18,6 +18,9 @@
  *           duplicated top-level HEADER/FOOTER
  *   KL3054  LINK/BUTTON accessible names: missing, or
  *           non-descriptive link text ("click here")
+ *   KL3084  form labels: an INPUT whose NAME is present but
+ *           unusable as a label (empty, blank, or symbol-only);
+ *           a wholly missing NAME stays KL3002
  *
  * Contrast maths reuses proof.ts (parseColor/contrastRatio), so
  * the ratios reported here are exactly the ones the proof record
@@ -35,6 +38,7 @@ const CHECKS = [
     "tap-target (KL3052)",
     "landmarks (KL3053)",
     "accessible-name (KL3054)",
+    "form-labels (KL3084)",
 ];
 /* ------------------------------------------------------------------ */
 /* Colour helpers                                                      */
@@ -320,6 +324,7 @@ function collect(page, pageBg) {
         plainLinkBgs: new Set(),
         navs: [],
         mains: [],
+        inputs: [],
     };
     const containerCheckByKey = new Map();
     const pageProps = page.style?.props;
@@ -378,6 +383,9 @@ function collect(page, pageBg) {
                 case "Button":
                     collected.buttons.push({ node, bg: ctx.bgOwner?.bg ?? pageBg });
                     break;
+                case "Input":
+                    collected.inputs.push(node);
+                    break;
                 case "Link": {
                     collected.links.push({ node, bg: ctx.bgOwner?.bg ?? pageBg });
                     const own = classPropsFor(page, node.props);
@@ -385,8 +393,20 @@ function collect(page, pageBg) {
                         findProp(node.props, "BACKGROUND") !== undefined ||
                         findProp(own, "COLOR") !== undefined ||
                         findProp(own, "BACKGROUND") !== undefined;
-                    if (!contributes && ctx.bgOwner !== null)
-                        collected.plainLinkBgs.add(ctx.bgOwner.bg);
+                    if (!contributes && ctx.bgOwner !== null) {
+                        if (ctx.bgOwner.colorProp !== undefined) {
+                            // Band link inheritance (spec 3.10.1): codegen emits
+                            // `footer a{color:inherit}` / `header a{color:inherit}`,
+                            // so a plain link inside a band that sets its own
+                            // COLOR takes the band text colour — check that pair
+                            // (the container check covers it, fix edits the band
+                            // COLOR) instead of blaming the LINK rule colour.
+                            registerContainerCheck(ctx, "body", ctx.fg, ctx.fgProp);
+                        }
+                        else {
+                            collected.plainLinkBgs.add(ctx.bgOwner.bg);
+                        }
+                    }
                     break;
                 }
                 case "Container": {
@@ -395,7 +415,11 @@ function collect(page, pageBg) {
                     if (node.tag === "MAIN")
                         collected.mains.push(node);
                     const classProps = classPropsFor(page, node.props);
-                    const layers = [node.props, classProps];
+                    // Spec 3.10.1: element STYLE rules (FOOTER/HEADER/SECTION…)
+                    // paint real backgrounds — seed the band from them too, or
+                    // contrast checks measure footer/header text against the
+                    // page background and "fix" readable colours into grey.
+                    const layers = [node.props, classProps, ruleProps(page, node.tag)];
                     const bgProp = effectiveProp(layers, "BACKGROUND");
                     const colorProp = effectiveProp(layers, "COLOR");
                     const sizeProp = effectiveProp(layers, "SIZE");
@@ -414,8 +438,9 @@ function collect(page, pageBg) {
                 }
                 case "Form": {
                     const props = node.props ?? [];
-                    const bgProp = findProp(props, "BACKGROUND");
-                    const colorProp = findProp(props, "COLOR");
+                    const formLayers = [props, ruleProps(page, "FORM")];
+                    const bgProp = effectiveProp(formLayers, "BACKGROUND");
+                    const colorProp = effectiveProp(formLayers, "COLOR");
                     const next = {
                         bgOwner: bgProp !== undefined && typeof bgProp.value === "string"
                             ? { label: "FORM", span: node.span, bg: bgProp.value, bgProp, colorProp }
@@ -699,7 +724,7 @@ function checkContrast(page, collected, issues) {
         let worstBg = bgs[0];
         let worstRatio = Number.POSITIVE_INFINITY;
         for (const bg of bgs) {
-            const ratio = contrastRatio(ruleLinkColor.value, bg);
+            const ratio = contrastRatio(ruleLinkColor.value, effectiveBg(bg, pageBg));
             if (ratio !== null && ratio < worstRatio) {
                 worstRatio = ratio;
                 worstBg = bg;
@@ -983,12 +1008,47 @@ function checkNames(collected, issues) {
     }
 }
 /* ------------------------------------------------------------------ */
+/* KL3084: form labels                                                 */
+/* ------------------------------------------------------------------ */
+/**
+ * An INPUT renders its NAME as the visible <label>, so a NAME
+ * that is empty, blank, or symbol-only leaves the field without
+ * an accessible label (the proof's form-labels check counts it
+ * unlabelled too). A wholly missing NAME is KL3002 (required
+ * prop) and is not duplicated here.
+ */
+function checkFormLabels(collected, issues) {
+    const typeLabels = {
+        EMAIL: "Email",
+        TEL: "Phone",
+        TEXTAREA: "Message",
+        SELECT: "Choose an option",
+        DATE: "Date",
+        NUMBER: "Number",
+        PASSWORD: "Password",
+        URL: "Website",
+    };
+    for (const node of collected.inputs) {
+        const nameProp = findProp(node.props, "NAME");
+        if (nameProp === undefined)
+            continue;
+        const name = typeof nameProp.value === "string" ? nameProp.value : "";
+        if (name.trim() !== "" && /[a-zA-Z0-9]/.test(name))
+            continue;
+        const type = (propString(node.props, "TYPE") ?? "TEXT").trim().toUpperCase();
+        const suggestion = typeLabels[type] ?? "Field";
+        const diagnostic = warning("KL3084", `INPUT NAME ${name.trim() === "" ? "is empty" : `"${name}" contains no letters or digits`}: NAME becomes the field's visible label, so this field has no accessible label. Give it a descriptive NAME such as "${suggestion}"`, nameProp.span);
+        diagnostic.fix = replacePropValueFix(nameProp, suggestion, `Set NAME to "${suggestion}" (replace it with the field's real label)`);
+        issues.push(diagnostic);
+    }
+}
+/* ------------------------------------------------------------------ */
 /* Entry points                                                        */
 /* ------------------------------------------------------------------ */
 /**
  * Run every accessibility check over a parsed program and return
- * the issues as Diagnostics (KL3014 errors, KL3050–KL3054
- * warnings), in check order.
+ * the issues as Diagnostics (KL3014 errors, KL3050–KL3054 and
+ * KL3084 warnings), in check order.
  */
 export function a11yIssues(ast) {
     const page = ast.page;
@@ -1004,6 +1064,7 @@ export function a11yIssues(ast) {
     checkTapTargets(page, collected, issues);
     checkLandmarks(page, collected, issues);
     checkNames(collected, issues);
+    checkFormLabels(collected, issues);
     return issues;
 }
 /** Accessibility issues plus a summary (counts + checks run). */

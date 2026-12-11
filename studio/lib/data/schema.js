@@ -416,6 +416,7 @@ export function extractDataSchema(page) {
         const anonProp = getProp(table.props, "ANONKEY");
         const isSupabase = table.backend === "supabase";
         const isSql = table.backend === "mysql" || table.backend === "postgres";
+        const isLocal = table.backend === "local";
         const isPublic = publicProp !== undefined &&
             (publicProp.value === true || String(publicProp.value).toLowerCase() === "true");
         // ROLES / PERMIT (spec 3.8). PERMIT may repeat (one per op).
@@ -429,7 +430,10 @@ export function extractDataSchema(page) {
             .filter((p) => p !== null);
         const fields = table.fields.map((f) => ({
             name: f.name,
-            type: f.type.toUpperCase(),
+            // Spec 3.10: ENUM is the typed-DATA spelling of CHOICE; the
+            // stored/rendered type stays CHOICE so existing runtimes,
+            // SQL generators and schema hashes see one canonical form.
+            type: f.type.toUpperCase() === "ENUM" ? "CHOICE" : f.type.toUpperCase(),
             private: f.private,
             required: f.required,
             ...(f.encrypted ? { encrypted: true } : {}),
@@ -480,7 +484,9 @@ export function extractDataSchema(page) {
                         permits: effectivePermits({ public: isPublic, fields, permitProps }),
                         ...(indexFields.size > 0 ? { indexFields: [...indexFields].sort() } : {}),
                     }
-                    : {}),
+                    : isLocal
+                        ? { backend: "local" }
+                        : {}),
             fields,
         };
     });
@@ -573,7 +579,7 @@ export function proofDataClaim(tables, extras) {
             schema: tableSchemaHash(t),
             priv: t.fields.filter((f) => f.private).length,
             submit: t.submit,
-            ...(t.backend === "supabase" || t.backend === "mysql" || t.backend === "postgres"
+            ...(t.backend === "supabase" || t.backend === "mysql" || t.backend === "postgres" || t.backend === "local"
                 ? { backend: t.backend }
                 : {}),
         })),
@@ -915,14 +921,87 @@ export function validateRecordValues(table, values) {
         if (field.type === "EMAIL" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) {
             errors.push(`${labelFor(field.name)} must be an email address`);
         }
-        if (field.type === "NUMBER" && Number.isNaN(Number(text))) {
+        if (field.type === "NUMBER" && !/^[+-]?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(text)) {
             errors.push(`${labelFor(field.name)} must be a number`);
         }
-        if (field.type === "DATE" && !/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-            errors.push(`${labelFor(field.name)} must be a date (YYYY-MM-DD)`);
+        if (field.type === "DATE") {
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+            const real = m !== null &&
+                (() => {
+                    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+                    return (d.getUTCFullYear() === Number(m[1]) &&
+                        d.getUTCMonth() === Number(m[2]) - 1 &&
+                        d.getUTCDate() === Number(m[3]));
+                })();
+            if (!real)
+                errors.push(`${labelFor(field.name)} must be a date (YYYY-MM-DD)`);
+        }
+        // Spec 3.10 typed fields, mirroring the compile-time RECORD
+        // checks so runtime submissions obey the same schema.
+        if (field.type === "TEL" && !/^\+?[0-9][0-9\s().-]{5,19}$/.test(text)) {
+            errors.push(`${labelFor(field.name)} must be a phone number`);
+        }
+        if (field.type === "MONEY" && !/^[£$€]?\d+(\.\d{1,2})?$/.test(text)) {
+            errors.push(`${labelFor(field.name)} must be an amount like 4.50`);
+        }
+        if (field.type === "BOOL" && !/^(true|false)$/i.test(text)) {
+            errors.push(`${labelFor(field.name)} must be true or false`);
+        }
+        if ((field.type === "CHOICE" || field.type === "ENUM") &&
+            field.choices !== undefined &&
+            field.choices.length > 0 &&
+            !field.choices.includes(text)) {
+            errors.push(`${labelFor(field.name)} must be one of: ${field.choices.join(", ")}`);
+        }
+        if (field.type === "URL" && !isRecordUrlValue(text)) {
+            errors.push(`${labelFor(field.name)} must be a URL or path without spaces`);
+        }
+        if (field.type === "IMAGE" && !isRecordImageValue(text)) {
+            errors.push(`${labelFor(field.name)} must be an image URL or path (.png, .jpg, .jpeg, .gif, .webp, .svg, .avif)`);
         }
     }
     return errors;
+}
+/** URL field value: http(s) URL with a host, or a spaceless relative/root path. */
+function isRecordUrlValue(text) {
+    if (/\s/.test(text))
+        return false;
+    if (/^https?:\/\//i.test(text)) {
+        try {
+            return new URL(text).hostname !== "";
+        }
+        catch {
+            return false;
+        }
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(text))
+        return false;
+    return text !== "";
+}
+/** IMAGE field value: a URL/path whose path part ends in an image extension. */
+function isRecordImageValue(text) {
+    if (!isRecordUrlValue(text))
+        return false;
+    const path = text.split(/[?#]/)[0];
+    return /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(path);
+}
+/**
+ * Build the seed records declared with RECORD blocks (spec
+ * 3.10). Compile-time validation has already checked every value
+ * against the FIELD schema; seeding stores BOOLs as the runtime's
+ * "true"/"false" strings and never touches OWNER/PRIVATE/
+ * ENCRYPTED fields (the compiler rejects seeding those).
+ * Deterministic ids (seed-1, seed-2, …) make re-running
+ * `kelik db create` idempotent for a fresh table file.
+ */
+export function seedRecords(table, now) {
+    return table.records.map((record, index) => {
+        const fields = {};
+        for (const entry of record.values) {
+            fields[entry.name] = typeof entry.value === "boolean" ? String(entry.value) : entry.value;
+        }
+        return { id: `seed-${index + 1}`, created: now, updated: now, rev: 1, fields };
+    });
 }
 /**
  * Records holding plaintext PRIVATE values. Sealed submissions do

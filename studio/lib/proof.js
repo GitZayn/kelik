@@ -173,6 +173,45 @@ export function pageBudgetBytes(ast) {
         return null;
     return parseBudget(prop.value);
 }
+/** Parse a REQUESTS value to a count (whole number ≥ 0), or null when invalid (spec 3.10). */
+export function parseRequestBudget(raw) {
+    const match = /^\s*(\d+)\s*$/.exec(raw);
+    if (match === null)
+        return null;
+    const n = Number(match[1]);
+    return Number.isSafeInteger(n) ? n : null;
+}
+/** The page's own REQUESTS budget, or null when absent/invalid (spec 3.10). */
+export function pageRequestBudget(ast) {
+    const prop = ast.page?.head ? getProp(ast.page.head.props, "REQUESTS") : undefined;
+    if (prop === undefined || typeof prop.value !== "string")
+        return null;
+    return parseRequestBudget(prop.value);
+}
+/**
+ * Budget relaxation reasons declared on the page (spec 3.10):
+ * the non-empty RELAXED reason of the BUDGET / REQUESTS prop, or
+ * undefined when that budget is enforced normally. A BUDGET
+ * RELAXED with no cap of its own relaxes the project default.
+ */
+export function pageBudgetRelaxed(ast) {
+    const head = ast.page?.head;
+    if (!head)
+        return {};
+    const reasonOf = (name) => {
+        const prop = getProp(head.props, name);
+        if (prop === undefined || prop.relaxed === undefined)
+            return undefined;
+        const reason = prop.relaxed.trim();
+        return reason === "" ? undefined : reason;
+    };
+    const bytes = reasonOf("BUDGET");
+    const requests = reasonOf("REQUESTS");
+    return {
+        ...(bytes !== undefined ? { bytes } : {}),
+        ...(requests !== undefined ? { requests } : {}),
+    };
+}
 /** True when the page asks for the footer badge (HEAD BADGE TRUE). */
 export function pageBadge(ast) {
     const prop = ast.page?.head ? getProp(ast.page.head.props, "BADGE") : undefined;
@@ -182,30 +221,70 @@ export function pageBadge(ast) {
         return true;
     return typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE";
 }
-export const BADGE_URL = "https://kelik-theta.vercel.app/commands.html";
+export const BADGE_URL = "https://kelik.zee-developers.co.uk/commands.html";
 /** The badge's visible text for a document of `bytes` bytes. */
 export function badgeTextFor(bytes) {
     return `Built with Kelik · ${formatSize(bytes)} · verified`;
 }
-/** CSS named colours (basic + common extended). */
+/**
+ * CSS named colours (the full CSS Color 4 keyword list, spec
+ * 3.10: semantic colour validation accepts exactly these names,
+ * so the validator and the contrast maths share one table).
+ */
 const NAMED_COLORS = {
-    black: "#000000", silver: "#c0c0c0", gray: "#808080", grey: "#808080",
-    white: "#ffffff", maroon: "#800000", red: "#ff0000", purple: "#800080",
-    fuchsia: "#ff00ff", green: "#008000", lime: "#00ff00", olive: "#808000",
-    yellow: "#ffff00", navy: "#000080", blue: "#0000ff", teal: "#008080",
-    aqua: "#00ffff", orange: "#ffa500", pink: "#ffc0cb", brown: "#a52a2a",
-    gold: "#ffd700", coral: "#ff7f50", crimson: "#dc143c", indigo: "#4b0082",
-    ivory: "#fffff0", khaki: "#f0e68c", lavender: "#e6e6fa", magenta: "#ff00ff",
-    salmon: "#fa8072", skyblue: "#87ceeb", slateblue: "#6a5acd",
-    slategray: "#708090", slategrey: "#708090", steelblue: "#4682b4",
-    tomato: "#ff6347", turquoise: "#40e0d0", violet: "#ee82ee",
-    darkblue: "#00008b", darkgray: "#a9a9a9", darkgrey: "#a9a9a9",
-    darkgreen: "#006400", darkred: "#8b0000", lightblue: "#add8e6",
-    lightgray: "#d3d3d3", lightgrey: "#d3d3d3", lightgreen: "#90ee90",
-    midnightblue: "#191970", royalblue: "#4169e1", seagreen: "#2e8b57",
-    forestgreen: "#228b22", hotpink: "#ff69b4", deeppink: "#ff1493",
-    mediumblue: "#0000cd", rebeccapurple: "#663399", transparent: "#00000000",
+    aliceblue: "#f0f8ff", antiquewhite: "#faebd7", aqua: "#00ffff",
+    aquamarine: "#7fffd4", azure: "#f0ffff", beige: "#f5f5dc",
+    bisque: "#ffe4c4", black: "#000000", blanchedalmond: "#ffebcd",
+    blue: "#0000ff", blueviolet: "#8a2be2", brown: "#a52a2a",
+    burlywood: "#deb887", cadetblue: "#5f9ea0", chartreuse: "#7fff00",
+    chocolate: "#d2691e", coral: "#ff7f50", cornflowerblue: "#6495ed",
+    cornsilk: "#fff8dc", crimson: "#dc143c", cyan: "#00ffff",
+    darkblue: "#00008b", darkcyan: "#008b8b", darkgoldenrod: "#b8860b",
+    darkgray: "#a9a9a9", darkgreen: "#006400", darkgrey: "#a9a9a9",
+    darkkhaki: "#bdb76b", darkmagenta: "#8b008b", darkolivegreen: "#556b2f",
+    darkorange: "#ff8c00", darkorchid: "#9932cc", darkred: "#8b0000",
+    darksalmon: "#e9967a", darkseagreen: "#8fbc8f", darkslateblue: "#483d8b",
+    darkslategray: "#2f4f4f", darkslategrey: "#2f4f4f", darkturquoise: "#00ced1",
+    darkviolet: "#9400d3", deeppink: "#ff1493", deepskyblue: "#00bfff",
+    dimgray: "#696969", dimgrey: "#696969", dodgerblue: "#1e90ff",
+    firebrick: "#b22222", floralwhite: "#fffaf0", forestgreen: "#228b22",
+    fuchsia: "#ff00ff", gainsboro: "#dcdcdc", ghostwhite: "#f8f8ff",
+    gold: "#ffd700", goldenrod: "#daa520", gray: "#808080",
+    green: "#008000", greenyellow: "#adff2f", grey: "#808080",
+    honeydew: "#f0fff0", hotpink: "#ff69b4", indianred: "#cd5c5c",
+    indigo: "#4b0082", ivory: "#fffff0", khaki: "#f0e68c",
+    lavender: "#e6e6fa", lavenderblush: "#fff0f5", lawngreen: "#7cfc00",
+    lemonchiffon: "#fffacd", lightblue: "#add8e6", lightcoral: "#f08080",
+    lightcyan: "#e0ffff", lightgoldenrodyellow: "#fafad2", lightgray: "#d3d3d3",
+    lightgreen: "#90ee90", lightgrey: "#d3d3d3", lightpink: "#ffb6c1",
+    lightsalmon: "#ffa07a", lightseagreen: "#20b2aa", lightskyblue: "#87cefa",
+    lightslategray: "#778899", lightslategrey: "#778899", lightsteelblue: "#b0c4de",
+    lightyellow: "#ffffe0", lime: "#00ff00", limegreen: "#32cd32",
+    linen: "#faf0e6", magenta: "#ff00ff", maroon: "#800000",
+    mediumaquamarine: "#66cdaa", mediumblue: "#0000cd", mediumorchid: "#ba55d3",
+    mediumpurple: "#9370db", mediumseagreen: "#3cb371", mediumslateblue: "#7b68ee",
+    mediumspringgreen: "#00fa9a", mediumturquoise: "#48d1cc", mediumvioletred: "#c71585",
+    midnightblue: "#191970", mintcream: "#f5fffa", mistyrose: "#ffe4e1",
+    moccasin: "#ffe4b5", navajowhite: "#ffdead", navy: "#000080",
+    oldlace: "#fdf5e6", olive: "#808000", olivedrab: "#6b8e23",
+    orange: "#ffa500", orangered: "#ff4500", orchid: "#da70d6",
+    palegoldenrod: "#eee8aa", palegreen: "#98fb98", paleturquoise: "#afeeee",
+    palevioletred: "#db7093", papayawhip: "#ffefd5", peachpuff: "#ffdab9",
+    peru: "#cd853f", pink: "#ffc0cb", plum: "#dda0dd",
+    powderblue: "#b0e0e6", purple: "#800080", rebeccapurple: "#663399",
+    red: "#ff0000", rosybrown: "#bc8f8f", royalblue: "#4169e1",
+    saddlebrown: "#8b4513", salmon: "#fa8072", sandybrown: "#f4a460",
+    seagreen: "#2e8b57", seashell: "#fff5ee", sienna: "#a0522d",
+    silver: "#c0c0c0", skyblue: "#87ceeb", slateblue: "#6a5acd",
+    slategray: "#708090", slategrey: "#708090", snow: "#fffafa",
+    springgreen: "#00ff7f", steelblue: "#4682b4", tan: "#d2b48c",
+    teal: "#008080", thistle: "#d8bfd8", tomato: "#ff6347",
+    turquoise: "#40e0d0", violet: "#ee82ee", wheat: "#f5deb3",
+    white: "#ffffff", whitesmoke: "#f5f5f5", yellow: "#ffff00",
+    yellowgreen: "#9acd32", transparent: "#00000000",
 };
+/** The CSS named colours Kelik accepts (spec 3.10), lowercase. */
+export const NAMED_COLOR_NAMES = Object.keys(NAMED_COLORS).sort();
 function hexToRgba(hex) {
     const h = hex.slice(1);
     if (/^[0-9a-f]{3}$/i.test(h)) {
@@ -377,6 +456,13 @@ export function contrastPairsCanvas(theme, flags) {
         pairs.push(contrastPair("code", theme.codeFg, theme.codeBg));
     if (flags.headerBand)
         pairs.push(contrastPair("header", theme.hdrFg, theme.hdrBg));
+    // Footer links inherit the band text colour (spec 3.10.1), so
+    // the footer pair is band text on band background. Gated on the
+    // theme carrying footer colours so pre-3.10.1 documents (whose
+    // themes lack them) recompute to their recorded pairs.
+    if (flags.footerBand && theme.ftrBg) {
+        pairs.push(contrastPair("footer", theme.ftrFg ?? theme.fg, theme.ftrBg));
+    }
     if (flags.sidebar)
         pairs.push(contrastPair("sidebar", theme.sbFg, theme.sbBg));
     return pairs;
@@ -453,6 +539,21 @@ export function contrastPairsHtml(css, bodyHtml) {
     const headerBg = get("header", "background");
     if (headerBg !== undefined && /<header[\s>]/.test(bodyHtml)) {
         pairs.push(contrastPair("header", get("header", "color") ?? bodyFg, headerBg));
+    }
+    // Footer band (spec 3.10.1): footer links inherit the band text
+    // colour (`footer a{color:inherit}`), so the pair is the footer
+    // link colour resolved against the footer background. Gated on
+    // the `footer a` colour declaration so pre-3.10.1 documents
+    // recompute to their recorded pairs under verify.
+    const footerBg = get("footer", "background");
+    const footerLinkColor = get("footer a", "color");
+    if (footerBg !== undefined &&
+        footerLinkColor !== undefined &&
+        /<footer(?![^>]*kelik-badge)[\s>]/.test(bodyHtml)) {
+        const footerFg = footerLinkColor.trim().toLowerCase() === "inherit"
+            ? (get("footer", "color") ?? bodyFg)
+            : footerLinkColor;
+        pairs.push(contrastPair("footer", footerFg, footerBg));
     }
     if (/<aside[\s>]/.test(bodyHtml)) {
         pairs.push(contrastPair("sidebar", get("aside", "color") ?? bodyFg, get("aside", "background") ?? "#E7E9EB"));
@@ -544,7 +645,7 @@ export function extractTokens(fragment) {
             // text node and join on open and close; every other tag —
             // including TEXT-element spans, which are whole text nodes —
             // splits.
-            if (tag === "span" && !closing && (piece.includes("font-size:inherit") || /class="tk-/.test(piece))) {
+            if (tag === "span" && !closing && (piece.includes("font-size:inherit") || /class="tk-/.test(piece) || /class="k-word"/.test(piece))) {
                 fragDepth++;
                 continue;
             }
@@ -646,6 +747,411 @@ export function extractAlt(fragment) {
             withAlt += 1;
     }
     return [images, withAlt, images === withAlt];
+}
+/* ------------------------------------------------------------------ */
+/* Accessibility proof derivations (spec 3.10)                         */
+/* ------------------------------------------------------------------ */
+/** Attribute value of an HTML tag string (double-quoted), or undefined. */
+function attrOf(tag, name) {
+    const match = new RegExp(`\\b${name}="([^"]*)"`, "i").exec(tag);
+    return match === null ? undefined : decodeEntities(match[1]);
+}
+const VOID_TAGS = new Set([
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+]);
+/**
+ * Form-label coverage of an HTML fragment (spec 3.10):
+ * [fields, labelledFields, ok]. A field is an input/select/
+ * textarea that a visitor can fill: hidden inputs, the honeypot
+ * (name="botcheck", aria-hidden) and the nav/sidebar toggle
+ * checkboxes (class k-tgl) are not fields. A field is labelled
+ * when it carries a non-empty aria-label/aria-labelledby, an id
+ * referenced by a <label for>, or sits inside a <label> element.
+ */
+export function extractFormLabels(fragment) {
+    const labelledIds = new Set();
+    for (const match of fragment.matchAll(/<label\b[^>]*\bfor="([^"]*)"/gi)) {
+        labelledIds.add(decodeEntities(match[1]));
+    }
+    let fields = 0;
+    let labelled = 0;
+    const stack = [];
+    const pattern = /<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi;
+    let match;
+    while ((match = pattern.exec(fragment)) !== null) {
+        const piece = match[0];
+        const tagMatch = /^<\s*(\/)?\s*([a-zA-Z][\w:-]*)/.exec(piece);
+        if (tagMatch === null)
+            continue;
+        const tag = tagMatch[2].toLowerCase();
+        const closing = tagMatch[1] === "/";
+        if (closing) {
+            const index = stack.lastIndexOf(tag);
+            if (index >= 0)
+                stack.length = index;
+            continue;
+        }
+        if (tag === "input" || tag === "select" || tag === "textarea") {
+            const type = (attrOf(piece, "type") ?? "").toLowerCase();
+            const classes = (attrOf(piece, "class") ?? "").split(/\s+/);
+            const skipped = type === "hidden" ||
+                attrOf(piece, "name") === "botcheck" ||
+                classes.includes("k-tgl") ||
+                (attrOf(piece, "aria-hidden") ?? "").toLowerCase() === "true";
+            if (!skipped) {
+                fields += 1;
+                const id = attrOf(piece, "id");
+                const ariaLabel = attrOf(piece, "aria-label");
+                const ariaLabelledby = attrOf(piece, "aria-labelledby");
+                const isLabelled = (ariaLabel !== undefined && ariaLabel.trim() !== "") ||
+                    (ariaLabelledby !== undefined && ariaLabelledby.trim() !== "") ||
+                    (id !== undefined && labelledIds.has(id)) ||
+                    stack.includes("label");
+                if (isLabelled)
+                    labelled += 1;
+            }
+        }
+        if (!VOID_TAGS.has(tag) && !/\/\s*>$/.test(piece))
+            stack.push(tag);
+    }
+    return [fields, labelled, fields === labelled];
+}
+/** Parse a CSS length to px (px/rem/em/ch/vw/vh at 16px root, % unknown → null). */
+function cssLengthPx(value) {
+    if (value === undefined)
+        return null;
+    const v = value.trim().toLowerCase();
+    if (v === "0")
+        return 0;
+    const clamp = /^clamp\(\s*([0-9.]+)(px|rem|em)/.exec(v);
+    if (clamp !== null) {
+        const n = Number(clamp[1]);
+        return clamp[2] === "px" ? n : n * 16;
+    }
+    const match = /^(-?[0-9.]+)(px|rem|em|ch|vw|vh|%)$/.exec(v);
+    if (match === null)
+        return null;
+    const n = Number(match[1]);
+    if (!Number.isFinite(n))
+        return null;
+    switch (match[2]) {
+        case "px":
+            return n;
+        case "rem":
+        case "em":
+        case "ch":
+            return n * 16;
+        case "vw":
+        case "vh":
+            return (n / 100) * 1280;
+        default:
+            return null;
+    }
+}
+/** Vertical padding (top+bottom px) from a decls map. */
+function verticalPaddingPx(decls) {
+    let top = null;
+    let bottom = null;
+    const shorthand = decls.get("padding");
+    if (shorthand !== undefined) {
+        const parts = shorthand.trim().split(/\s+/).map((p) => cssLengthPx(p));
+        if (parts.length >= 1 && parts.length <= 4 && parts.every((p) => p !== null)) {
+            const [a, b, c] = parts;
+            top = a;
+            bottom = parts.length >= 3 ? c : a;
+            void b;
+        }
+    }
+    const topDecl = cssLengthPx(decls.get("padding-top"));
+    const bottomDecl = cssLengthPx(decls.get("padding-bottom"));
+    if (topDecl !== null)
+        top = topDecl;
+    if (bottomDecl !== null)
+        bottom = bottomDecl;
+    return (top ?? 0) + (bottom ?? 0);
+}
+/** Total vertical border width (top+bottom px) from a decls map. */
+function verticalBorderPx(decls) {
+    const widthOf = (value) => {
+        if (value === undefined)
+            return 0;
+        const v = value.trim().toLowerCase();
+        if (v === "0" || v === "none")
+            return 0;
+        const px = cssLengthPx(v);
+        if (px !== null)
+            return px;
+        const token = /(-?[0-9.]+)px/.exec(v);
+        return token === null ? 0 : Number(token[1]);
+    };
+    let top = widthOf(decls.get("border-top-width") ?? decls.get("border-top") ?? decls.get("border-width") ?? decls.get("border"));
+    let bottom = widthOf(decls.get("border-bottom-width") ?? decls.get("border-bottom") ?? decls.get("border-width") ?? decls.get("border"));
+    if (decls.has("border-top") || decls.has("border-top-width"))
+        top = widthOf(decls.get("border-top-width") ?? decls.get("border-top"));
+    if (decls.has("border-bottom") || decls.has("border-bottom-width"))
+        bottom = widthOf(decls.get("border-bottom-width") ?? decls.get("border-bottom"));
+    return top + bottom;
+}
+/** One compound selector (tag + classes); null when it uses unsupported syntax. */
+function parseCompound(text) {
+    if (/[:[\]>+~*]/.test(text))
+        return null;
+    const parts = text.split(".");
+    const tag = parts[0].toLowerCase();
+    const classes = parts.slice(1).filter((c) => c !== "");
+    if (tag === "" && classes.length === 0)
+        return null;
+    return { tag, classes };
+}
+function compoundMatches(compound, element) {
+    if (compound.tag !== "" && compound.tag !== element.tag)
+        return false;
+    return compound.classes.every((c) => element.classes.includes(c));
+}
+/**
+ * Effective declarations for an element: matching stylesheet
+ * rules in specificity order (class count, then tag count),
+ * then the inline style. Descendant selectors match against the
+ * ancestor chain; pseudo/attribute/combinator selectors are
+ * skipped (the generated stylesheet's sizing rules use none).
+ */
+function effectiveDecls(rules, element, ancestors, inlineStyle) {
+    const matched = [];
+    let order = 0;
+    for (const [selector, decls] of rules) {
+        order += 1;
+        const compounds = selector.trim().split(/\s+/).map(parseCompound);
+        if (compounds.some((c) => c === null))
+            continue;
+        const list = compounds;
+        const last = list[list.length - 1];
+        if (!compoundMatches(last, element))
+            continue;
+        let ai = ancestors.length - 1;
+        let ok = true;
+        for (let ci = list.length - 2; ci >= 0; ci -= 1) {
+            const compound = list[ci];
+            let found = false;
+            while (ai >= 0) {
+                if (compoundMatches(compound, ancestors[ai])) {
+                    found = true;
+                    ai -= 1;
+                    break;
+                }
+                ai -= 1;
+            }
+            if (!found) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok)
+            continue;
+        const classCount = list.reduce((sum, c) => sum + c.classes.length, 0);
+        const tagCount = list.filter((c) => c.tag !== "").length;
+        matched.push({ specificity: [classCount, tagCount], order, decls });
+    }
+    matched.sort((a, b) => a.specificity[0] !== b.specificity[0]
+        ? a.specificity[0] - b.specificity[0]
+        : a.specificity[1] !== b.specificity[1]
+            ? a.specificity[1] - b.specificity[1]
+            : a.order - b.order);
+    const out = new Map();
+    for (const m of matched)
+        for (const [k, v] of m.decls)
+            out.set(k, v);
+    if (inlineStyle !== undefined) {
+        for (const decl of inlineStyle.split(";")) {
+            const colon = decl.indexOf(":");
+            if (colon === -1)
+                continue;
+            out.set(decl.slice(0, colon).trim().toLowerCase(), decl.slice(colon + 1).trim());
+        }
+    }
+    return out;
+}
+/** Estimated rendered height (px) of a control from its declarations. */
+function estimatedHeightPx(decls) {
+    const fontSize = cssLengthPx(decls.get("font-size")) ?? 16;
+    const lineHeightRaw = decls.get("line-height");
+    let content;
+    const lineHeightPx = cssLengthPx(lineHeightRaw);
+    if (lineHeightPx !== null) {
+        content = lineHeightPx;
+    }
+    else {
+        const factor = lineHeightRaw !== undefined && /^[0-9.]+$/.test(lineHeightRaw.trim())
+            ? Number(lineHeightRaw.trim())
+            : 1.6;
+        content = fontSize * factor;
+    }
+    const boxSizing = (decls.get("box-sizing") ?? "").toLowerCase();
+    const padding = verticalPaddingPx(decls);
+    const border = verticalBorderPx(decls);
+    const height = cssLengthPx(decls.get("height"));
+    const minHeight = cssLengthPx(decls.get("min-height"));
+    const natural = boxSizing === "border-box" ? content : content + padding + border;
+    let total = natural;
+    if (height !== null)
+        total = boxSizing === "border-box" ? height : height + padding + border;
+    if (minHeight !== null)
+        total = Math.max(total, boxSizing === "border-box" ? minHeight : minHeight + padding + border);
+    return total;
+}
+const TAP_TEXT_BLOCKS = new Set([
+    "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th",
+    "blockquote", "figcaption", "summary", "dt", "dd", "caption",
+]);
+const TAP_CHROME_CLASSES = new Set([
+    "car-dot", "car-prev", "car-next", "k-modal-close",
+]);
+/**
+ * Tap-target coverage for the HTML target (spec 3.10):
+ * [targets, targetsAtLeast44px, ok]. Targets are author
+ * controls: buttons (excluding compiler widget chrome —
+ * carousel controls, modal close, tab buttons, playground
+ * chrome) and links outside text blocks (links inside
+ * sentences are exempt from minimum target size under WCAG
+ * 2.5.8; the proof badge link is compiler chrome). Heights
+ * are estimated from the emitted CSS the same way the
+ * verifier recomputes them.
+ */
+export function tapTargetsHtml(css, bodyHtml) {
+    const rules = parseCss(css);
+    let targets = 0;
+    let passing = 0;
+    const stack = [];
+    const pattern = /<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi;
+    let match;
+    while ((match = pattern.exec(bodyHtml)) !== null) {
+        const piece = match[0];
+        const tagMatch = /^<\s*(\/)?\s*([a-zA-Z][\w:-]*)/.exec(piece);
+        if (tagMatch === null)
+            continue;
+        const tag = tagMatch[2].toLowerCase();
+        const closing = tagMatch[1] === "/";
+        if (closing) {
+            const index = stack.map((e) => e.tag).lastIndexOf(tag);
+            if (index >= 0)
+                stack.length = index;
+            continue;
+        }
+        const classes = (attrOf(piece, "class") ?? "").split(/\s+/).filter(Boolean);
+        const element = { tag, classes };
+        const inTextBlock = stack.some((e) => TAP_TEXT_BLOCKS.has(e.tag));
+        const inBadge = stack.some((e) => e.tag === "footer" && e.classes.includes("kelik-badge"));
+        const isChromeButton = classes.some((c) => TAP_CHROME_CLASSES.has(c) || c.startsWith("k-pg-")) ||
+            (attrOf(piece, "role") ?? "").toLowerCase() === "tab";
+        const counted = (tag === "button" && !isChromeButton) ||
+            (tag === "a" && !inTextBlock && !inBadge);
+        if (counted) {
+            targets += 1;
+            const decls = effectiveDecls(rules, element, stack, attrOf(piece, "style"));
+            if (estimatedHeightPx(decls) >= 43.95)
+                passing += 1;
+        }
+        if (!VOID_TAGS.has(tag) && !/\/\s*>$/.test(piece))
+            stack.push(element);
+    }
+    return [targets, passing, targets === passing];
+}
+/**
+ * Tap-target coverage for the canvas target (spec 3.10):
+ * [targets, targetsAtLeast44px, ok]. Heights mirror the
+ * canvas runtime's own metrics (btnMetrics/pillMetrics in
+ * codegen/canvas.ts): buttons and pill links from their scene
+ * metrics; plain links from their layout context (header nav
+ * hit height, sidebar rows, otherwise the 48px flow hit
+ * height). Widget chrome (tabs, accordion headers, carousel
+ * controls, modal close) and data-panel DOM controls are not
+ * counted — they are sized by the compiler, not the author.
+ */
+export function tapTargetsCanvas(scene, baseFontPx) {
+    let targets = 0;
+    let passing = 0;
+    const borderWidth = (bd) => {
+        if (bd === undefined)
+            return 0;
+        const m = /([0-9.]+)px/.exec(bd);
+        return m === null ? 0 : Number(m[1]);
+    };
+    const metricsHeight = (node, lineFactor) => {
+        const fs = node.sz ?? baseFontPx;
+        if (node.pad || node.sz || node.ic || node.minw) {
+            const pad = node.pad ?? [14, 26, 14, 26];
+            const h = fs * (node.lh ?? lineFactor) + pad[0] + pad[2] + 2 * borderWidth(node.bd);
+            return node.minh !== undefined ? Math.max(h, node.minh) : h;
+        }
+        return Math.max(48, baseFontPx + 30, node.minh ?? 0);
+    };
+    const walk = (nodes, inHeader, inSidebar) => {
+        for (const node of nodes) {
+            if (node.t === "btn") {
+                targets += 1;
+                if (metricsHeight(node, 1.6) >= 43.95)
+                    passing += 1;
+            }
+            else if (node.t === "a") {
+                if (node.href !== BADGE_URL) {
+                    targets += 1;
+                    const height = node.bg
+                        ? metricsHeight(node, 1.6)
+                        : inHeader
+                            ? baseFontPx + 4
+                            : inSidebar
+                                ? 44
+                                : 48;
+                    if (height >= 43.95)
+                        passing += 1;
+                }
+            }
+            const header = inHeader || node.k === "header";
+            const sidebar = inSidebar || node.k === "sidebar";
+            if (node.c)
+                walk(node.c, header, sidebar);
+            if (node.ops)
+                walk(node.ops, header, sidebar);
+            if (node.tabs)
+                for (const tab of node.tabs)
+                    walk(tab.c, header, sidebar);
+            if (node.items)
+                for (const item of node.items)
+                    walk(item.c, header, sidebar);
+        }
+    };
+    walk(scene, false, false);
+    return [targets, passing, targets === passing];
+}
+/** The per-check a11y summary recorded in the proof (spec 3.10). */
+export function a11yChecks(alt, headings, contrast, tapTargets, formLabels) {
+    return [
+        { name: "alt", ok: alt[2] },
+        { name: "headings", ok: headings[1] },
+        { name: "contrast", ok: contrast.every((pair) => pair[4] !== false) },
+        { name: "tap-targets", ok: tapTargets[2] },
+        { name: "form-labels", ok: formLabels[2] },
+    ];
+}
+/**
+ * The proof's compact checks encoding (spec 3.10): a name→ok map
+ * present only when at least one check fails. Absence is the
+ * canonical "all five checks pass" claim — verify recomputes the
+ * checks from the document and compares, and the build hash
+ * covers the field either way, so the omission cannot hide a
+ * failure. (The proof is embedded twice per document; the
+ * omission keeps all-pass pages at their pre-3.10 size.)
+ */
+export function a11yChecksClaim(checks) {
+    if (checks.every((c) => c.ok))
+        return undefined;
+    return Object.fromEntries(checks.map((c) => [c.name, c.ok]));
+}
+/** Expand a proof a11y section's checks claim to the named list. */
+export function expandA11yChecks(claim) {
+    return ["alt", "headings", "contrast", "tap-targets", "form-labels"].map((name) => ({
+        name,
+        ok: claim === undefined ? true : claim[name] === true,
+    }));
 }
 /** src URLs of resource-loading elements (img, video) in a fragment. */
 export function extractResourceUrls(fragment) {
@@ -763,6 +1269,10 @@ export function assembleWithProof(options) {
         const visible = hashTokens(built.visibleTokens);
         const mirror = hashTokens(built.mirrorTokens);
         const levels = extractHeadings(built.a11yFragment);
+        const alt = extractAlt(built.a11yFragment);
+        const headings = [levels, headingsOk(levels)];
+        const formLabels = extractFormLabels(built.a11yFragment);
+        const requests = externalRequestCount(built.resourceUrls);
         const proof = {
             v: 1,
             kelik: COMPILER_VERSION,
@@ -774,22 +1284,40 @@ export function assembleWithProof(options) {
             visible,
             mirror,
             mirrorOk: visible === mirror,
-            requests: externalRequestCount(built.resourceUrls),
+            requests,
             budget: options.budgetBytes === null
                 ? null
                 : [options.budgetBytes, bytes + (built.assets?.bytes ?? 0) <= options.budgetBytes],
+            ...(options.requestBudgetLimit === null || options.requestBudgetLimit === undefined
+                ? {}
+                : {
+                    requestBudget: [options.requestBudgetLimit, requests <= options.requestBudgetLimit],
+                }),
+            ...(options.budgetRelaxed ? { budgetRelaxed: options.budgetRelaxed } : {}),
+            ...(options.requestBudgetRelaxed ? { requestBudgetRelaxed: options.requestBudgetRelaxed } : {}),
             badge: options.badge,
             ...(padLen > 0 ? { pad: "0".repeat(padLen) } : {}),
             a11y: {
-                alt: extractAlt(built.a11yFragment),
-                headings: [levels, headingsOk(levels)],
+                alt,
+                headings,
                 contrast: built.contrast,
+                // Canonical omissions (spec 3.10): [0, 0, true] tuples and
+                // an all-pass checks map are absent; verify recomputes
+                // every value, so absence is itself the claim.
+                ...(built.tapTargets[0] === 0 ? {} : { tapTargets: built.tapTargets }),
+                ...(formLabels[0] === 0 ? {} : { formLabels }),
+                ...(() => {
+                    const claim = a11yChecksClaim(a11yChecks(alt, headings, built.contrast, built.tapTargets, formLabels));
+                    return claim === undefined ? {} : { checks: claim };
+                })(),
             },
             ...(built.data ? { data: built.data } : {}),
             ...(built.forms ? { forms: built.forms } : {}),
             ...(built.integrations ? { integrations: built.integrations } : {}),
             ...(built.interactions ? { interactions: built.interactions } : {}),
+            ...(built.effects ? { effects: built.effects } : {}),
             ...(built.assets ? { assets: built.assets } : {}),
+            ...(built.live ? { live: built.live } : {}),
         };
         proof.build = buildHashOf(built.doc, proof);
         const proofBytes = byteLen(proofCommentTag(proofJson)) + byteLen(proofMetaTag(proofJson));

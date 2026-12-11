@@ -18,7 +18,9 @@ export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEF
 export { buildScene, buildSceneWithEdit, focusOrder } from "./codegen/canvas.js";
 export { applySpanEdit, escapeKelikString, kelikLiteral, makeEditSpan, pageEditEnabled, shiftSpansAfterEdit, spanOffsets, unescapeKelikLiteral, EDIT_JS_HELPERS, } from "./edit.js";
 export { verifyDocument } from "./verify.js";
-export { parseBudget, formatSize, badgeTextFor, contrastRatio, extractProof, BADGE_URL, } from "./proof.js";
+export { parseBudget, parseRequestBudget, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget, formatSize, badgeTextFor, contrastRatio, extractProof, extractFormLabels, tapTargetsCanvas, tapTargetsHtml, a11yChecks, a11yChecksClaim, expandA11yChecks, NAMED_COLOR_NAMES, BADGE_URL, } from "./proof.js";
+export { seedRecords, validateRecordValues } from "./data/schema.js";
+export { formConfig, proofFormsClaim, destinationsAttr } from "./forms.js";
 export { applyEdits, applyFix } from "./fixes.js";
 export { createRegistry, } from "./plugins.js";
 export { runBench } from "./bench.js";
@@ -32,4 +34,7 @@ export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
 export { SNIPPETS, blankPageSource, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, setSectionProp, setSectionText, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
-//# sourceMappingURL=index.js.map
+// MCP server (spec 3.9) — Model Context Protocol over stdio for agents.
+// Developer experience (spec 3.10) — formatter, fix diffs, LSP server.
+export { formatSource, checkFormatted, canonicalPropOrder, scanBlocks, scanLineText } from "./fmt.js";
+export { fixDiff, renderFixDiff, formatDiagnosticsWithDiffs, MAX_DIFF_LINES, MAX_DIFF_LINE_LENGTH } from "./diff.js";

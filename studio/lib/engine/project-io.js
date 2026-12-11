@@ -65,12 +65,18 @@ const __kelikPath = (() => {
     const parts = [...Array(fromParts.length - shared).fill(".."), ...toParts.slice(shared)];
     return parts.length === 0 ? "." : parts.join("/");
   };
-  const posix = { sep, normalize, join, dirname, basename, extname, relative };
+  const resolve = (...parts) => {
+    const joined = parts.filter((part) => part !== "").join("/");
+    return normalize(joined.startsWith("/") ? joined : "/" + joined);
+  };
+  const posix = { sep, normalize, join, dirname, basename, extname, relative, resolve };
   return { ...posix, posix };
 })();
 const path = __kelikPath;
 import { compile } from "../compiler.js";
 import { parseStylesFile } from "../parser.js";
+import { parseBudget, parseRequestBudget } from "../proof.js";
+import { parseProjectJson, projectDataRepos } from "../project.js";
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "qa"]);
 /** Read a project directory into a file map (text files only). */
 export function readProjectFiles(dir) {
@@ -114,6 +120,10 @@ export function projectConfig(files) {
         tokens: {},
         styles: null,
         pages: [],
+        budget: null,
+        requestBudget: null,
+        live: null,
+        dataRepos: {},
     };
     const raw = files["kelik.json"];
     if (raw === undefined)
@@ -156,6 +166,21 @@ export function projectConfig(files) {
         const key = record.forms.web3formsKey;
         if (typeof key === "string" && key.trim() !== "")
             config.web3formsKey = key.trim();
+    }
+    if (typeof record.budget === "string")
+        config.budget = parseBudget(record.budget);
+    else if (typeof record.budget === "number" && Number.isFinite(record.budget) && record.budget >= 0) {
+        config.budget = Math.floor(record.budget);
+    }
+    const parsedProject = parseProjectJson(raw).project;
+    config.live = parsedProject.live;
+    config.dataRepos = projectDataRepos(parsedProject);
+    if (typeof record.requestBudget === "string")
+        config.requestBudget = parseRequestBudget(record.requestBudget);
+    else if (typeof record.requestBudget === "number" &&
+        Number.isFinite(record.requestBudget) &&
+        record.requestBudget >= 0) {
+        config.requestBudget = Math.floor(record.requestBudget);
     }
     return config;
 }
@@ -213,7 +238,11 @@ export function buildProject(files) {
         const result = compile(source, {
             target: config.target ?? undefined,
             sourceName: path.posix.basename(page.file),
+            defaultBudget: config.budget,
+            defaultRequestBudget: config.requestBudget,
             expand: expandOptionsFromFiles(files, config, page.path),
+            live: config.live,
+            dataRepos: config.dataRepos,
         });
         pages.push({ file: page.file, path: page.path, result });
     }

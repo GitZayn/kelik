@@ -15,10 +15,13 @@ import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, BUSINESS_TYPES, BUTTON_
 import { closestMatch } from "./fixes.js";
 import { getProp, walkBody } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
-import { parseBudget } from "./proof.js";
+import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
+import { EFFECT_HOST_TAGS, EFFECT_KINDS, EFFECT_OPTIONS, PARTICLE_MAX_COUNT, PARTICLE_PAGE_MAX, containerEffects, effectChildren, resolveEffect, revealTargets, } from "./effects/model.js";
 import { ID_VERBS, REVEAL_KINDS, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseHours, parseShowIf, } from "./interactions/model.js";
 import { validateFontDef } from "./assets/fonts.js";
 import { a11yIssues } from "./a11y.js";
+import { LIVE_PROP_BLOCK_KINDS, LIVE_REFRESH_MAX, LIVE_REFRESH_MIN, LIVE_TEMPLATE_KINDS, bindingIsLive, extractPlaceholders, isLiveExposedField, resolveLiveReadUrl, tableIsLive, templatePlaceholders, } from "./live/model.js";
+import { extractDataSchema } from "./data/schema.js";
 // Kelik Studio browser shim: base64url → UTF-8 without Buffer.
 const __kelikB64Utf8 = (value) => {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -66,14 +69,22 @@ const REQUIRED_PROPS = {
     Video: requiredPropNamesOf(propBlockSpec("Video")),
     Slide: requiredPropNamesOf(propBlockSpec("Slide")),
 };
-/* Spec 3.0 size validation (KL3026). */
-const SIZE_RE = /^-?\d+(?:\.\d+)?(px|em|rem|%)$/;
-const SIZE_NONNEG_RE = /^\d+(?:\.\d+)?(px|em|rem|%)$/;
+/* Spec 3.0 size validation (KL3026), extended spec 3.10. */
+const LENGTH_UNITS = ["px", "%", "em", "rem", "vw", "vh", "ch"];
+const LENGTH_NUMBER = String.raw `(?:\d+(?:\.\d+)?|\.\d+)`;
+const SIZE_RE = new RegExp(`^-?${LENGTH_NUMBER}(?:px|em|rem|vw|vh|ch|%)$`);
+const SIZE_NONNEG_RE = new RegExp(`^${LENGTH_NUMBER}(?:px|em|rem|vw|vh|ch|%)$`);
 /** IMAGE sizes also accept a bare number (legacy px spelling, e.g. WIDTH "800"). */
-const IMAGE_SIZE_RE = /^\d+(?:\.\d+)?(px|em|rem|%)?$/;
+const IMAGE_SIZE_RE = new RegExp(`^${LENGTH_NUMBER}(?:px|em|rem|vw|vh|ch|%)?$`);
+const PX_ONLY_RE = new RegExp(`^${LENGTH_NUMBER}px$`);
+function isBareZero(value) {
+    return /^-?0(?:\.0+)?$/.test(value.trim());
+}
 function isSize(value, opts = {}) {
     const v = value.trim().toLowerCase();
     if (opts.auto && v === "auto")
+        return true;
+    if (isBareZero(v))
         return true;
     return (opts.negative ? SIZE_RE : SIZE_NONNEG_RE).test(v);
 }
@@ -82,6 +93,83 @@ function isImageSize(value, auto = false) {
     if (auto && v === "auto")
         return true;
     return IMAGE_SIZE_RE.test(v);
+}
+/** Split on top-level commas (commas inside parentheses stay). */
+function splitTopLevel(value) {
+    const parts = [];
+    let depth = 0;
+    let current = "";
+    for (const ch of value) {
+        if (ch === "(")
+            depth += 1;
+        else if (ch === ")")
+            depth -= 1;
+        if (ch === "," && depth === 0) {
+            parts.push(current);
+            current = "";
+        }
+        else {
+            current += ch;
+        }
+    }
+    parts.push(current);
+    return parts;
+}
+function isClampLength(value, opts = {}) {
+    const match = /^clamp\((.*)\)$/i.exec(value.trim());
+    if (match === null)
+        return false;
+    const parts = splitTopLevel(match[1]).map((p) => p.trim());
+    return parts.length === 3 && parts.every((p) => isSize(p, opts));
+}
+const UNIT_ALIASES = {
+    pixel: "px",
+    pixels: "px",
+    pxs: "px",
+    percent: "%",
+    percentage: "%",
+    pc: "%",
+    ems: "em",
+    rems: "rem",
+    vws: "vw",
+    vhs: "vh",
+    chs: "ch",
+    frs: "fr",
+};
+/**
+ * Suggest a corrected length for an invalid one: "17pixels" →
+ * "17px", "50percent" → "50%", a bare nonzero number gains "px".
+ * Returns null when no mechanical correction is sensible.
+ */
+function suggestLength(value, allowedUnits = LENGTH_UNITS) {
+    const v = value.trim();
+    const match = new RegExp(`^(-?${LENGTH_NUMBER})([a-z%]*)$`, "i").exec(v);
+    if (match === null)
+        return null;
+    const number = match[1];
+    const unitRaw = match[2].toLowerCase();
+    if (unitRaw === "") {
+        return allowedUnits.includes("px") ? `${number}px` : null;
+    }
+    const alias = UNIT_ALIASES[unitRaw];
+    if (alias !== undefined && allowedUnits.includes(alias))
+        return `${number}${alias}`;
+    const closest = closestMatch(unitRaw, allowedUnits, 2);
+    return closest === null ? null : `${number}${closest}`;
+}
+/** Suggest corrected text for a whitespace-separated length list. */
+function suggestLengthList(value, allowedUnits = LENGTH_UNITS) {
+    const parts = value.trim().split(/\s+/);
+    let changed = false;
+    const fixed = parts.map((part) => {
+        if (isSize(part, { negative: true }) || part.toLowerCase() === "auto")
+            return part;
+        const suggestion = suggestLength(part, allowedUnits);
+        if (suggestion !== null)
+            changed = true;
+        return suggestion ?? part;
+    });
+    return changed ? fixed.join(" ") : null;
 }
 /** Page-level STYLE WIDTH: a px content-column width, 480–1600 (spec 3.0). */
 export function parseContentWidth(value) {
@@ -105,41 +193,231 @@ const REQUIRED_PROP_PLACEHOLDERS = {
     NAME: '"Field"',
     TYPE: '"TEXT"',
 };
-/** CSS colour check for ACCENT colours (spec 3.1): hex, rgb()/rgba()/hsl()/hsla(), or a bare colour keyword. */
+const NAMED_COLOR_SET = new Set(NAMED_COLOR_NAMES);
+const COLOR_NUMBER = String.raw `[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
+/** One rgb() channel: a number or a percentage (CSS clamps out-of-range values). */
+function isColorChannel(part) {
+    return new RegExp(`^${COLOR_NUMBER}%?$`).test(part.trim());
+}
+/** One hsl() saturation/lightness component: a percentage. */
+function isColorPercent(part) {
+    return new RegExp(`^${COLOR_NUMBER}%$`).test(part.trim());
+}
+/** One hsl() hue: a number, optionally with an angle unit. */
+function isColorHue(part) {
+    return new RegExp(`^${COLOR_NUMBER}(?:deg|grad|rad|turn)?$`, "i").test(part.trim());
+}
+/** An alpha component: a number or a percentage. */
+function isColorAlpha(part) {
+    return isColorChannel(part);
+}
+/**
+ * Strict CSS colour check (spec 3.10): #RGB/#RGBA/#RRGGBB/
+ * #RRGGBBAA, rgb()/rgba()/hsl()/hsla() with valid components
+ * (comma or space/slash syntax), or a CSS named colour. Anything
+ * else — a 5-digit hex, an unknown word, a malformed function —
+ * is invalid and must never pass silently into CSS.
+ */
 function isValidColorValue(value) {
     const v = value.trim();
-    if (/^#[0-9a-fA-F]{3,8}$/.test(v))
+    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(v))
         return true;
-    if (/^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/.test(v))
+    if (NAMED_COLOR_SET.has(v.toLowerCase()))
         return true;
-    if (/^[a-zA-Z]+$/.test(v))
-        return true;
-    return false;
+    const fn = /^(rgb|rgba|hsl|hsla)\((.*)\)$/is.exec(v);
+    if (fn === null)
+        return false;
+    const name = fn[1].toLowerCase();
+    const inner = fn[2].trim();
+    let components;
+    let alpha;
+    if (inner.includes(",")) {
+        const parts = inner.split(",").map((p) => p.trim());
+        const expected = name === "rgb" || name === "hsl" ? 3 : 4;
+        if (parts.length !== expected)
+            return false;
+        components = parts.slice(0, 3);
+        alpha = parts[3];
+    }
+    else {
+        const slash = inner.split("/");
+        if (slash.length > 2)
+            return false;
+        components = slash[0].trim().split(/\s+/).filter((p) => p !== "");
+        if (components.length !== 3)
+            return false;
+        alpha = slash[1]?.trim();
+        if (alpha !== undefined && alpha === "")
+            return false;
+    }
+    if (alpha !== undefined && !isColorAlpha(alpha))
+        return false;
+    if (name.startsWith("rgb"))
+        return components.every(isColorChannel);
+    return (isColorHue(components[0]) &&
+        isColorPercent(components[1]) &&
+        isColorPercent(components[2]));
+}
+/**
+ * Suggest the nearest valid colour for an invalid one: a 5-digit
+ * hex gains its last digit repeated ("#0B6E4" → "#0B6E44"), a
+ * 7-digit hex drops its last digit, a misspelled named colour
+ * snaps to the closest CSS keyword, and a few mechanical
+ * function fixes (rgb with 4 comma parts → rgba, hsl percents
+ * missing "%"). Returns null when nothing sensible applies.
+ */
+function suggestColor(value) {
+    const v = value.trim();
+    if (v.startsWith("#")) {
+        const digits = v.slice(1).replace(/[^0-9a-fA-F]/g, "");
+        if (digits.length === 0)
+            return null;
+        if (digits.length === 1)
+            return `#${digits.repeat(3)}`;
+        if (digits.length === 2)
+            return `#${digits.repeat(3)}`;
+        if (digits.length === 3 || digits.length === 4 || digits.length === 6 || digits.length === 8) {
+            return `#${digits}`;
+        }
+        if (digits.length === 5)
+            return `#${digits}${digits.charAt(4)}`;
+        if (digits.length === 7)
+            return `#${digits.slice(0, 6)}`;
+        return `#${digits.slice(0, 8)}`;
+    }
+    if (/^[a-zA-Z]+$/.test(v)) {
+        return closestMatch(v.toLowerCase(), NAMED_COLOR_NAMES);
+    }
+    const fn = /^(rgb|rgba|hsl|hsla)\((.*)\)$/is.exec(v);
+    if (fn !== null) {
+        const name = fn[1].toLowerCase();
+        const inner = fn[2].trim();
+        if (inner.includes(",")) {
+            const parts = inner.split(",").map((p) => p.trim());
+            if (name === "rgb" && parts.length === 4) {
+                const fixed = `rgba(${parts.join(",")})`;
+                return isValidColorValue(fixed) ? fixed : null;
+            }
+            if (name === "rgba" && parts.length === 3) {
+                const fixed = `rgb(${parts.join(",")})`;
+                return isValidColorValue(fixed) ? fixed : null;
+            }
+            if ((name === "hsl" || name === "hsla") && parts.length >= 3) {
+                const fixedParts = parts.map((p, i) => (i === 1 || i === 2) && new RegExp(`^${COLOR_NUMBER}$`).test(p) ? `${p}%` : p);
+                const fixed = `${name}(${fixedParts.join(",")})`;
+                return isValidColorValue(fixed) ? fixed : null;
+            }
+        }
+    }
+    return null;
+}
+/** The first colour token of a gradient stop, plus the rest of the stop. */
+function gradientStopColor(stop) {
+    const s = stop.trim();
+    if (s === "")
+        return null;
+    if (s.startsWith("#")) {
+        const match = /^#[^\s]+/.exec(s);
+        if (match === null)
+            return null;
+        return { color: match[0], rest: s.slice(match[0].length).trim() };
+    }
+    const fn = /^(rgba?|hsla?)\(/i.exec(s);
+    if (fn !== null) {
+        let depth = 0;
+        for (let i = fn[0].length - 1; i < s.length; i += 1) {
+            if (s.charAt(i) === "(")
+                depth += 1;
+            else if (s.charAt(i) === ")") {
+                depth -= 1;
+                if (depth === 0)
+                    return { color: s.slice(0, i + 1), rest: s.slice(i + 1).trim() };
+            }
+        }
+        return null;
+    }
+    const word = /^[a-zA-Z]+/.exec(s);
+    if (word === null)
+        return null;
+    return { color: word[0], rest: s.slice(word[0].length).trim() };
+}
+/** A gradient stop position: a length or percentage (up to two per stop). */
+function isGradientPosition(part) {
+    return isSize(part, { negative: true });
+}
+/**
+ * Strict gradient check (spec 3.10): one or more linear/radial
+ * gradient layers whose colour stops are all valid colours.
+ * Returns the first invalid stop colour, or null when valid.
+ */
+function invalidGradientColor(value) {
+    const v = value.trim();
+    if (!/^[0-9a-zA-Z#.,%\s()/-]+$/.test(v))
+        return v;
+    const layers = splitTopLevel(v).map((l) => l.trim()).filter((l) => l !== "");
+    if (layers.length === 0)
+        return v;
+    for (const layer of layers) {
+        const match = /^(linear|radial)-gradient\((.*)\)$/is.exec(layer);
+        if (match === null)
+            return layer;
+        const kind = match[1].toLowerCase();
+        const parts = splitTopLevel(match[2]).map((p) => p.trim()).filter((p) => p !== "");
+        if (parts.length === 0)
+            return layer;
+        let start = 0;
+        const first = parts[0].toLowerCase();
+        if (kind === "linear") {
+            if (/^-?[0-9.]+(deg|grad|rad|turn)$/.test(first) || /^to\s+/.test(first))
+                start = 1;
+        }
+        else if (/^(circle|ellipse)\b/.test(first) ||
+            /\bat\b/.test(first) ||
+            /^[0-9.]+(px|%|em|rem|vw|vh|ch)(\s+[0-9.]+(px|%|em|rem|vw|vh|ch))?$/.test(first) ||
+            /^(closest|farthest)-(side|corner)$/.test(first)) {
+            start = 1;
+        }
+        const stops = parts.slice(start);
+        if (stops.length < 2)
+            return layer;
+        for (const stop of stops) {
+            const parsed = gradientStopColor(stop);
+            if (parsed === null)
+                return stop;
+            if (!isValidColorValue(parsed.color))
+                return parsed.color;
+            if (parsed.rest !== "") {
+                const positions = parsed.rest.split(/\s+/).filter((p) => p !== "");
+                if (positions.length > 2 || !positions.every(isGradientPosition))
+                    return stop;
+            }
+        }
+    }
+    return null;
+}
+function isValidGradient(value) {
+    return invalidGradientColor(value) === null;
+}
+/** Suggest a corrected gradient by fixing its first invalid stop colour. */
+function suggestGradient(value) {
+    const bad = invalidGradientColor(value);
+    if (bad === null)
+        return null;
+    const fixed = suggestColor(bad);
+    if (fixed === null)
+        return null;
+    const replaced = value.replace(bad, fixed);
+    return isValidGradient(replaced) ? replaced : null;
 }
 /**
  * Spec 3.9: an ACCENT colour may be a linear gradient for gradient
- * text. Tight character set (like canvas safeBackground), balanced
- * parentheses, and at least two colour stops.
+ * text. Spec 3.10: every stop must be a valid colour.
  */
 export function isValidAccentGradient(value) {
     const v = value.trim();
     if (!/^linear-gradient\(/i.test(v))
         return false;
-    if (!/^[0-9a-zA-Z#.,%\s()/-]+$/.test(v))
-        return false;
-    let depth = 0;
-    for (const ch of v) {
-        if (ch === "(")
-            depth++;
-        else if (ch === ")")
-            depth--;
-        if (depth < 0)
-            return false;
-    }
-    if (depth !== 0)
-        return false;
-    const stops = v.match(/#[0-9a-fA-F]{3,8}|rgba?\([0-9.,\s%]+\)/g) ?? [];
-    return stops.length >= 2;
+    return isValidGradient(v);
 }
 /** Fix for KL3002: insert the missing property as the block's first line. */
 function missingPropFix(nodeSpan, propName, label) {
@@ -216,7 +494,9 @@ export function isValidCron(expr) {
 }
 /** Canonical FIELD line text preserving every flag (for fix edits). */
 function fieldLineText(field) {
-    const arg = field.type.toUpperCase() === "CHOICE" && field.choices && field.choices.length > 0
+    const arg = (field.type.toUpperCase() === "CHOICE" || field.type.toUpperCase() === "ENUM") &&
+        field.choices &&
+        field.choices.length > 0
         ? ` "${field.choices.join(",")}"`
         : field.type.toUpperCase() === "RELATION" && field.relation !== undefined
             ? ` "${field.relation}"`
@@ -242,11 +522,70 @@ function isValidUrl(raw) {
     const scheme = schemeMatch[1].toLowerCase();
     return ALLOWED_URL_SCHEMES.has(scheme);
 }
+/** Normalise a public page path: no leading ./ or /, forward slashes. */
+export function normalizePagePath(path) {
+    return path.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/^\//, "");
+}
+/**
+ * Resolve a link target to a local page path, or null when the
+ * target is not a checkable local page (external URL, mailto/tel,
+ * same-page anchor, asset path). `.html`/`.htm` targets are
+ * always pages; extensionless targets count as pages only in
+ * authoritative project mode.
+ */
+export function localPageTarget(rawUrl, currentPage, authoritative) {
+    const raw = rawUrl.trim();
+    if (raw === "" || raw.startsWith("#"))
+        return null;
+    // BIND template placeholders ({url}, blog/{slug}.html) resolve
+    // per row at render time; they are not static page targets.
+    if (/\{[a-zA-Z_][a-zA-Z0-9_]*\}/.test(raw))
+        return null;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw))
+        return null; // http:, mailto:, tel:, …
+    if (raw.startsWith("//"))
+        return null;
+    const pathOnly = raw.split(/[?#]/)[0];
+    if (pathOnly === "")
+        return null;
+    const lastSegment = pathOnly.split("/").pop() ?? "";
+    const isHtml = /\.html?$/i.test(lastSegment);
+    const extensionless = !lastSegment.includes(".");
+    if (!isHtml && !(authoritative && extensionless))
+        return null;
+    // Resolve against the current page's directory.
+    const segments = [];
+    if (!pathOnly.startsWith("/")) {
+        const dir = (currentPage ?? "").split("/").slice(0, -1);
+        segments.push(...dir);
+    }
+    for (const segment of pathOnly.split("/")) {
+        if (segment === "" || segment === ".")
+            continue;
+        if (segment === "..")
+            segments.pop();
+        else
+            segments.push(segment);
+    }
+    let resolved = segments.join("/");
+    if (authoritative && extensionless && !/\.html?$/i.test(resolved)) {
+        // Extensionless page links resolve to "<path>.html" in project mode;
+        // the caller also accepts the bare form via its page set.
+        return resolved;
+    }
+    return resolved;
+}
 class Analyzer {
     diagnostics = [];
     registry;
     /** Repository visibility recorded by `kelik db create` (kelik.json "data"). */
     dataRepos;
+    /** Known project pages for local-link checking (spec 3.10). */
+    knownPages;
+    /** Live-Data project configuration (kelik.json "live", spec 3.12). */
+    liveConfig;
+    /** Spans already diagnosed by the central colour/length checks. */
+    colourLengthSpans = new Set();
     pageHasForm = false;
     page = null;
     /** A STYLE rule property for an element tag, when the page has one. */
@@ -257,6 +596,8 @@ class Analyzer {
     constructor(registry, options = {}) {
         this.registry = registry;
         this.dataRepos = options.dataRepos;
+        this.knownPages = options.knownPages;
+        this.liveConfig = options.live;
         // Registry validation problems (KL3017: bad plugin shapes,
         // duplicate commands) are compile diagnostics too.
         if (registry)
@@ -271,6 +612,369 @@ class Analyzer {
     reportWarning(code, message, span) {
         this.diagnostics.push(warning(code, message, span));
     }
+    /** Fix replacing a whole prop line with `NAME "value"`. */
+    replacePropFix(prop, newValue, description) {
+        return {
+            description,
+            edits: [
+                {
+                    line: prop.span.line,
+                    column: prop.span.column,
+                    endLine: prop.span.endLine,
+                    endColumn: prop.span.endColumn,
+                    newText: `${prop.name} "${newValue}"`,
+                },
+            ],
+        };
+    }
+    /** True when this prop+code was already diagnosed centrally. */
+    colourLengthSeen(code, prop) {
+        const key = `${code}:${prop.span.line}:${prop.span.column}:${prop.span.endLine}:${prop.span.endColumn}`;
+        if (this.colourLengthSpans.has(key))
+            return true;
+        this.colourLengthSpans.add(key);
+        return false;
+    }
+    /** KL3093 for a plain colour prop (BACKGROUND also allows gradients). */
+    checkColourProp(prop, context) {
+        if (typeof prop.value !== "string")
+            return;
+        if (prop.token !== undefined && prop.value === "")
+            return; // KL3056 covers unresolved tokens
+        const value = prop.value.trim();
+        if (prop.name === "BACKGROUND") {
+            if (isValidColorValue(value) || isValidGradient(value))
+                return;
+            if (this.colourLengthSeen("KL3093", prop))
+                return;
+            const suggestion = /gradient\(/i.test(value) ? suggestGradient(value) : suggestColor(value);
+            this.reportError("KL3093", `Invalid BACKGROUND "${prop.value}" in ${context}: expected a CSS colour such as "#0B6E4F" or a gradient whose stops are valid colours, e.g. "linear-gradient(170deg,#102F63,#0D2B5C)"`, prop.span, suggestion === null
+                ? undefined
+                : this.replacePropFix(prop, suggestion, `Change BACKGROUND to "${suggestion}"`));
+            return;
+        }
+        if (isValidColorValue(value))
+            return;
+        if (this.colourLengthSeen("KL3093", prop))
+            return;
+        const suggestion = suggestColor(value) ?? "#1B5FD9";
+        this.reportError("KL3093", `Invalid ${prop.name} colour "${prop.value}" in ${context}: expected #RGB, #RGBA, #RRGGBB, #RRGGBBAA, rgb()/rgba()/hsl()/hsla() with valid components, or a CSS named colour such as "navy"`, prop.span, this.replacePropFix(prop, suggestion, `Change ${prop.name} to "${suggestion}"`));
+    }
+    /** Border shorthands: KL3026 for the width, KL3093 for the colour, KL3010 for the shape. */
+    checkBorderProp(prop, context) {
+        if (typeof prop.value !== "string")
+            return;
+        if (prop.token !== undefined && prop.value === "")
+            return;
+        const value = prop.value.trim();
+        const match = /^(\S+)\s+(\S+)\s+(.+)$/s.exec(value);
+        if (match === null) {
+            if (!this.colourLengthSeen("KL3010", prop)) {
+                this.reportError("KL3010", `Invalid ${prop.name} "${prop.value}" in ${context}: expected "1px solid #DDDDDD" (width, style solid | dashed | dotted, colour)`, prop.span);
+            }
+            return;
+        }
+        const width = match[1];
+        const style = match[2].toLowerCase();
+        const colour = match[3].trim();
+        if (!["solid", "dashed", "dotted"].includes(style)) {
+            if (!this.colourLengthSeen("KL3010", prop)) {
+                const closest = closestMatch(style, ["solid", "dashed", "dotted"]);
+                this.reportError("KL3010", `Invalid ${prop.name} "${prop.value}" in ${context}: border style must be solid, dashed or dotted`, prop.span, closest === null
+                    ? undefined
+                    : this.replacePropFix(prop, `${width} ${closest} ${colour}`, `Change the border style to "${closest}"`));
+            }
+            return;
+        }
+        if (!PX_ONLY_RE.test(width) && !isBareZero(width)) {
+            if (!this.colourLengthSeen("KL3026", prop)) {
+                const suggestedWidth = suggestLength(width, ["px"]) ?? "1px";
+                this.reportError("KL3026", `Invalid ${prop.name} width "${width}" in ${context}: expected a px width such as "1px"`, prop.span, this.replacePropFix(prop, `${suggestedWidth} ${style} ${colour}`, `Change the border width to "${suggestedWidth}"`));
+            }
+        }
+        if (!isValidColorValue(colour)) {
+            if (!this.colourLengthSeen("KL3093", prop)) {
+                const suggestion = suggestColor(colour) ?? "#DDDDDD";
+                this.reportError("KL3093", `Invalid ${prop.name} colour "${colour}" in ${context}: expected a CSS colour such as "#DDDDDD" or "rgba(0,0,0,0.2)"`, prop.span, this.replacePropFix(prop, `${width} ${style} ${suggestion}`, `Change the border colour to "${suggestion}"`));
+            }
+        }
+    }
+    /** SHADOW: preset, or "x y blur [spread] colour" (KL3026 lengths, KL3093 colour, KL3010 shape). */
+    checkShadowProp(prop, context) {
+        if (typeof prop.value !== "string")
+            return;
+        if (prop.token !== undefined && prop.value === "")
+            return;
+        const value = prop.value.trim();
+        if (SHADOW_PRESETS.includes(value.toLowerCase()))
+            return;
+        const tokens = value.split(/\s+/).filter((t) => t !== "");
+        const lengthLike = (t) => new RegExp(`^-?${LENGTH_NUMBER}[a-z%]*$`, "i").test(t);
+        let count = 0;
+        while (count < tokens.length && count < 4 && lengthLike(tokens[count]))
+            count += 1;
+        if (count < 3 || count >= tokens.length) {
+            if (!this.colourLengthSeen("KL3010", prop)) {
+                this.reportError("KL3010", `Invalid SHADOW "${prop.value}" in ${context}: expected "none", "card", "soft" or an explicit shadow such as "0 10px 28px rgba(0,0,0,0.35)"`, prop.span);
+            }
+            return;
+        }
+        const lengths = tokens.slice(0, count);
+        const colour = tokens.slice(count).join(" ");
+        const badLength = lengths.find((t) => !isBareZero(t) && !new RegExp(`^-?${LENGTH_NUMBER}(?:px)?$`).test(t));
+        if (badLength !== undefined) {
+            if (!this.colourLengthSeen("KL3026", prop)) {
+                const fixedLengths = lengths.map((t) => isBareZero(t) || new RegExp(`^-?${LENGTH_NUMBER}(?:px)?$`).test(t) ? t : (suggestLength(t, ["px"]) ?? t));
+                this.reportError("KL3026", `Invalid SHADOW length "${badLength}" in ${context}: shadow offsets use px, e.g. "0 10px 28px rgba(0,0,0,0.35)"`, prop.span, this.replacePropFix(prop, `${fixedLengths.join(" ")} ${colour}`, "Use px shadow offsets"));
+            }
+        }
+        if (!isValidColorValue(colour)) {
+            if (!this.colourLengthSeen("KL3093", prop)) {
+                const suggestion = suggestColor(colour) ?? "rgba(0,0,0,0.35)";
+                this.reportError("KL3093", `Invalid SHADOW colour "${colour}" in ${context}: expected a CSS colour such as "rgba(0,0,0,0.35)"`, prop.span, this.replacePropFix(prop, `${lengths.join(" ")} ${suggestion}`, `Change the shadow colour to "${suggestion}"`));
+            }
+        }
+    }
+    /** OVERLAY: "dark", "light", or a colour (KL3093 otherwise). */
+    checkOverlayProp(prop, context) {
+        if (typeof prop.value !== "string")
+            return;
+        if (prop.token !== undefined && prop.value === "")
+            return;
+        const value = prop.value.trim();
+        if (/^(dark|light)$/i.test(value) || isValidColorValue(value))
+            return;
+        if (this.colourLengthSeen("KL3093", prop))
+            return;
+        const suggestion = suggestColor(value) ?? closestMatch(value.toLowerCase(), ["dark", "light", ...NAMED_COLOR_NAMES]) ?? "dark";
+        this.reportError("KL3093", `Invalid OVERLAY "${prop.value}" in ${context}: expected "dark", "light" or a CSS colour such as "rgba(1,10,30,0.6)"`, prop.span, this.replacePropFix(prop, suggestion, `Change OVERLAY to "${suggestion}"`));
+    }
+    /** STROKE: "<length> <colour>" (KL3026 length, KL3093 colour). */
+    checkStrokeProp(prop, context) {
+        if (typeof prop.value !== "string")
+            return;
+        if (prop.token !== undefined && prop.value === "")
+            return;
+        const value = prop.value.trim();
+        const match = /^(\S+)\s+(.+)$/s.exec(value);
+        if (match === null) {
+            if (!this.colourLengthSeen("KL3093", prop)) {
+                this.reportError("KL3093", `Invalid STROKE "${prop.value}" in ${context}: expected a width and colour such as "2px #0B4FC0"`, prop.span);
+            }
+            return;
+        }
+        const width = match[1];
+        const colour = match[2].trim();
+        const widthOk = !width.endsWith("%") && isSize(width);
+        if (!widthOk) {
+            if (!this.colourLengthSeen("KL3026", prop)) {
+                const suggestedWidth = suggestLength(width, ["px", "em", "rem", "vw", "vh", "ch"]) ?? "2px";
+                this.reportError("KL3026", `Invalid STROKE width "${width}" in ${context}: expected a length such as "2px"`, prop.span, this.replacePropFix(prop, `${suggestedWidth} ${colour}`, `Change the stroke width to "${suggestedWidth}"`));
+            }
+        }
+        if (!isValidColorValue(colour)) {
+            if (!this.colourLengthSeen("KL3093", prop)) {
+                const suggestion = suggestColor(colour) ?? "#0B4FC0";
+                this.reportError("KL3093", `Invalid STROKE colour "${colour}" in ${context}: expected a CSS colour such as "#0B4FC0"`, prop.span, this.replacePropFix(prop, `${width} ${suggestion}`, `Change the stroke colour to "${suggestion}"`));
+            }
+        }
+    }
+    /** KL3026 for every length-typed prop (spec 3.10). */
+    checkLengthProp(prop, context) {
+        if (typeof prop.value !== "string")
+            return;
+        if (prop.token !== undefined && prop.value === "")
+            return;
+        const name = prop.name;
+        const value = prop.value.trim();
+        const lower = value.toLowerCase();
+        const parts = value.split(/\s+/).filter((p) => p !== "");
+        const pxOnly = [
+            "GUTTER", "SPACING", "SLIDEWIDTH", "ICONSIZE", "MINWIDTH", "ANCHOROFFSET", "INSET",
+            "BLUR", "TRACKPAD", "LABELSIZE", "LIFT", "MINHEIGHT", "SIZESMALL", "WIDTHSMALL",
+            "HEIGHTSMALL", "ICONGAP",
+        ].includes(name);
+        let ok = true;
+        let expected = "";
+        let fallback = "16px";
+        if (pxOnly) {
+            ok = PX_ONLY_RE.test(value) || isBareZero(value);
+            expected = `a px value such as "20px"`;
+            fallback = "20px";
+        }
+        else if (name === "SIZE") {
+            ok = isSize(value) || isClampLength(value);
+            expected = `a size such as "17px", "1.1em" or "clamp(30px,5vw,44px)" (units: px, %, em, rem, vw, vh, ch)`;
+            fallback = "16px";
+        }
+        else if (name === "WIDTH") {
+            ok = lower === "auto" || lower === "fit" || isSize(value) || isClampLength(value);
+            expected = `a width such as "600px", "100%", "62ch", "fit" or "auto"`;
+            fallback = "600px";
+        }
+        else if (name === "HEIGHT") {
+            ok = lower === "auto" || isSize(value) || isClampLength(value);
+            expected = `a height such as "340px" or "auto"`;
+            fallback = "340px";
+        }
+        else if (name === "PADDING" || name === "PADDINGSMALL") {
+            ok = parts.length >= 1 && parts.length <= 4 && parts.every((p) => isSize(p));
+            expected = `1-4 sizes such as "14px" or "10px 20px"`;
+            fallback = "12px";
+        }
+        else if (name === "MARGIN") {
+            ok =
+                parts.length >= 1 &&
+                    parts.length <= 4 &&
+                    parts.every((p) => p.toLowerCase() === "auto" || isSize(p, { negative: true }));
+            expected = `1-4 sizes such as "8px" or "0px auto"`;
+            fallback = "8px";
+        }
+        else if (["MARGINTOP", "MARGINBOTTOM", "MARGINLEFT", "MARGINRIGHT"].includes(name)) {
+            ok = lower === "auto" || isSize(value, { negative: true });
+            expected = `a size such as "24px" (negative values overlap, e.g. "-70px")`;
+            fallback = "0px";
+        }
+        else if (name === "RADIUS") {
+            ok = (parts.length === 1 || parts.length === 4) && parts.every((p) => isSize(p));
+            expected = `one size such as "16px" or four per-corner sizes such as "24px 24px 0px 0px"`;
+            fallback = "12px";
+        }
+        else if (name === "GAP") {
+            ok = parts.length >= 1 && parts.length <= 2 && parts.every((p) => isSize(p));
+            expected = `a gap such as "16px"`;
+            fallback = "16px";
+        }
+        else if (name === "LINEHEIGHT") {
+            ok = new RegExp(`^${LENGTH_NUMBER}$`).test(value) || isSize(value) || isClampLength(value);
+            expected = `a line height such as "1.5", "24px" or "150%"`;
+            fallback = "1.5";
+        }
+        else if (name === "LETTERSPACING") {
+            ok = isSize(value);
+            expected = `a size such as "2px" or "0.18em"`;
+            fallback = "0px";
+        }
+        else if (name === "RATIOS") {
+            const ratioParts = value.split(",").map((p) => p.trim()).filter((p) => p !== "");
+            ok =
+                ratioParts.length > 0 &&
+                    ratioParts.every((p) => p.toLowerCase() === "auto" || new RegExp(`^${LENGTH_NUMBER}(?:fr|px)$`).test(p));
+            expected = `comma-separated fr shares, px widths or "auto", e.g. "1.05fr,0.95fr" or "700px,412px"`;
+            fallback = "1fr,1fr";
+        }
+        else {
+            return;
+        }
+        if (ok)
+            return;
+        if (this.colourLengthSeen("KL3026", prop))
+            return;
+        let suggestion = null;
+        if (name === "RATIOS") {
+            const fixed = value
+                .split(",")
+                .map((p) => p.trim())
+                .map((p) => p.toLowerCase() === "auto" || new RegExp(`^${LENGTH_NUMBER}(?:fr|px)$`).test(p)
+                ? p
+                : (suggestLength(p, ["px", "fr"]) ?? p));
+            const joined = fixed.join(",");
+            suggestion = joined !== value ? joined : null;
+        }
+        else if (/^clamp\(/i.test(value)) {
+            const inner = /^clamp\((.*)\)$/is.exec(value);
+            if (inner !== null) {
+                const fixedParts = splitTopLevel(inner[1]).map((p) => {
+                    const part = p.trim();
+                    return isSize(part, { negative: true }) ? part : (suggestLength(part) ?? part);
+                });
+                const joined = `clamp(${fixedParts.join(",")})`;
+                suggestion = isClampLength(joined) ? joined : null;
+            }
+        }
+        else if (parts.length > 1) {
+            suggestion = suggestLengthList(value, pxOnly ? ["px"] : LENGTH_UNITS);
+        }
+        else {
+            suggestion = suggestLength(value, pxOnly ? ["px"] : LENGTH_UNITS);
+        }
+        const fixed = suggestion ?? fallback;
+        this.reportError("KL3026", `Invalid ${name} "${prop.value}" in ${context}: expected ${expected}`, prop.span, this.replacePropFix(prop, fixed, `Change ${name} to "${fixed}"`));
+    }
+    /**
+     * Spec 3.10 central colour/length validation for a prop list:
+     * KL3093 colours, KL3026 lengths. `skip` names props another
+     * check already owns in this context (page-level STYLE WIDTH,
+     * IMAGE sizes, BUTTON/LINK WIDTH).
+     */
+    checkColourAndLengthProps(props, context, skip = new Set()) {
+        const colourProps = new Set([
+            "COLOR", "BACKGROUND", "FOCUSCOLOR", "DOTCOLOR", "DOTACTIVECOLOR", "RESULTCOLOR",
+            "METACOLOR", "TAGCOLOR", "TAGBACKGROUND", "BTNBACKGROUND", "GLOW", "ACTIVEBACKGROUND",
+        ]);
+        const borderProps = new Set([
+            "BORDER", "BORDERLEFT", "BORDERRIGHT", "BORDERTOP", "BORDERBOTTOM", "BTNBORDER", "TAGBORDER",
+        ]);
+        const lengthProps = new Set([
+            "SIZE", "WIDTH", "HEIGHT", "PADDING", "PADDINGSMALL", "MARGIN", "MARGINTOP", "MARGINBOTTOM",
+            "MARGINLEFT", "MARGINRIGHT", "RADIUS", "GAP", "LINEHEIGHT", "LETTERSPACING", "RATIOS",
+            "GUTTER", "SPACING", "SLIDEWIDTH", "ICONSIZE", "MINWIDTH", "ANCHOROFFSET", "INSET", "BLUR",
+            "TRACKPAD", "LABELSIZE", "LIFT", "MINHEIGHT", "SIZESMALL", "WIDTHSMALL", "HEIGHTSMALL", "ICONGAP",
+        ]);
+        for (const prop of props) {
+            if (skip.has(prop.name))
+                continue;
+            if (colourProps.has(prop.name))
+                this.checkColourProp(prop, context);
+            else if (borderProps.has(prop.name))
+                this.checkBorderProp(prop, context);
+            else if (prop.name === "SHADOW")
+                this.checkShadowProp(prop, context);
+            else if (prop.name === "OVERLAY")
+                this.checkOverlayProp(prop, context);
+            else if (prop.name === "STROKE")
+                this.checkStrokeProp(prop, context);
+            else if (lengthProps.has(prop.name))
+                this.checkLengthProp(prop, context);
+        }
+    }
+    /**
+     * Spec 3.10 local-link checking: a LINK/ACCENT target naming a
+     * local page must exist among the project's known pages
+     * (KL3094, error, when the page set is authoritative) or is
+     * reported as unverifiable (KL3095, warning) in partial
+     * compiles. External URLs and #anchors are not checked.
+     */
+    checkLocalLink(rawUrl, span, context, fixFor) {
+        const known = this.knownPages;
+        if (known === undefined)
+            return;
+        const target = localPageTarget(rawUrl, known.currentPage, known.authoritative);
+        if (target === null)
+            return;
+        const pages = new Set(known.paths.map((p) => normalizePagePath(p)));
+        if (pages.has(target) || pages.has(`${target}.html`))
+            return;
+        const closestPage = closestMatch(target, [...pages], 4) ?? closestMatch(`${target}.html`, [...pages], 4);
+        // Write the fix relative to the current page's directory.
+        const closest = (() => {
+            if (closestPage === null)
+                return null;
+            const fromDir = (known.currentPage ?? "").split("/").slice(0, -1).filter((s) => s !== "");
+            const toParts = closestPage.split("/");
+            let common = 0;
+            while (common < fromDir.length && common < toParts.length - 1 && fromDir[common] === toParts[common])
+                common += 1;
+            const ups = fromDir.length - common;
+            return [...Array.from({ length: ups }, () => ".."), ...toParts.slice(common)].join("/");
+        })();
+        if (known.authoritative) {
+            this.reportError("KL3094", `Broken local link "${rawUrl}" in ${context}: "${target}" is not one of the project's pages (${[...pages].join(", ") || "none"}). Fix the path or add the page to kelik.json "pages".`, span, closest !== null && fixFor !== undefined ? fixFor(closest) : undefined);
+        }
+        else {
+            this.reportWarning("KL3095", `Local link "${rawUrl}" in ${context} could not be verified: "${target}" is not in the known page set for this compile. Compile the project (kelik build) to verify local links.`, span);
+        }
+    }
     analyzePage(page) {
         this.page = page;
         this.usedClasses = new Set();
@@ -280,8 +984,11 @@ class Analyzer {
         this.checkBody(page);
         this.checkUnusedClasses(page);
         this.checkData(page);
+        this.checkLive(page);
         this.checkBusiness(page);
         this.checkInteractions(page);
+        this.checkEffects(page);
+        this.checkFitLab(page);
         this.checkFonts(page);
         this.checkAccessibility(page);
         this.checkUnresolvedTokens(page);
@@ -487,8 +1194,11 @@ class Analyzer {
                     : [];
             const onclick = getProp(props, "ONCLICK");
             if (onclick !== undefined) {
-                if (node.kind !== "Button") {
-                    this.reportError("KL3048", `ONCLICK belongs on a BUTTON, not ${node.kind.toUpperCase()}: use a BUTTON for interactions (links navigate)`, onclick.span);
+                // Spec 3.11: a card DIV may carry ONCLICK (it renders as a
+                // keyboard-focusable button-role card, e.g. opening a MODAL).
+                const cardDiv = node.kind === "Container" && node.tag === "DIV";
+                if (node.kind !== "Button" && !cardDiv) {
+                    this.reportError("KL3048", `ONCLICK belongs on a BUTTON (or a card DIV, spec 3.11), not ${node.kind.toUpperCase()}: use a BUTTON for interactions (links navigate)`, onclick.span);
                 }
                 else {
                     const actionProp = getProp(props, "ACTION");
@@ -703,7 +1413,7 @@ class Analyzer {
                     continue;
                 }
                 checkNode(node, inForm, formFields);
-                if (node.kind === "Container" || node.kind === "Plugin" || node.kind === "Modal") {
+                if (node.kind === "Container" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "FormStep" || node.kind === "Consent") {
                     visit(node.children, inForm, formFields);
                 }
                 else if (node.kind === "Tabs") {
@@ -711,6 +1421,10 @@ class Analyzer {
                         visit(tab.children, inForm, formFields);
                 }
                 else if (node.kind === "Accordion") {
+                    for (const item of node.items)
+                        visit(item.children, inForm, formFields);
+                }
+                else if (node.kind === "Steps") {
                     for (const item of node.items)
                         visit(item.children, inForm, formFields);
                 }
@@ -724,6 +1438,641 @@ class Analyzer {
                     : `Element ID "${decl.id}" is never referenced: no ONCLICK or anchor link uses it`, decl.span);
             }
         }
+    }
+    /**
+     * FitLab interactions pack (spec 3.11, KL3109–KL3120): counters,
+     * video hero/lightbox budgets, auto tabs, form wizards, mega
+     * menus, sticky-splits, consent/back-to-top, steps/mosaic,
+     * hover cards, peek carousels and word reveal.
+     */
+    checkFitLab(page) {
+        const VIDEO_BUDGET = 6_000_000;
+        const truthy = (props, name) => {
+            const p = props ? getProp(props, name) : undefined;
+            if (p === undefined)
+                return false;
+            return p.value === true || (typeof p.value === "string" && p.value.trim().toLowerCase() === "true");
+        };
+        const boolProp = (props, name, code, what) => {
+            const p = getProp(props, name);
+            if (p === undefined)
+                return false;
+            if (p.value === true)
+                return true;
+            if (p.value === false)
+                return false;
+            if (typeof p.value === "string" && /^(true|false)$/i.test(p.value.trim())) {
+                return p.value.trim().toLowerCase() === "true";
+            }
+            this.reportError(code, `Invalid ${what} "${String(p.value)}": expected "true" or "false"`, p.valueSpan ?? p.span, {
+                description: `Change ${name} to "true"`,
+                edits: [
+                    {
+                        line: (p.valueSpan ?? p.span).line,
+                        column: (p.valueSpan ?? p.span).column,
+                        endLine: (p.valueSpan ?? p.span).endLine,
+                        endColumn: (p.valueSpan ?? p.span).endColumn,
+                        newText: '"true"',
+                    },
+                ],
+            });
+            return false;
+        };
+        const bytesProp = (props, name, span) => {
+            const p = getProp(props, name);
+            if (p === undefined)
+                return null;
+            const raw = typeof p.value === "string" ? p.value.trim() : "";
+            if (!/^\d+$/.test(raw)) {
+                this.reportError("KL3110", `Invalid ${name} "${String(p.value)}": expected a byte count such as "2400000"`, p.valueSpan ?? p.span);
+                return null;
+            }
+            const n = Number(raw);
+            if (n > VIDEO_BUDGET) {
+                this.reportWarning("KL3111", `Video budget: declared ${name} is ${(n / 1_000_000).toFixed(1)} MB, over the 6 MB hero/autoplay budget — compress the video (short, muted, low bitrate) so the page stays fast`, p.valueSpan ?? span);
+            }
+            return n;
+        };
+        let consentCount = 0;
+        let topCount = 0;
+        const visit = (nodes, parent) => {
+            for (const node of nodes) {
+                if (node.kind === "Counter") {
+                    this.checkUnknownProps(node.props, new Set(["PREFIX", "SUFFIX", "LABEL", "DURATION", "DECIMALS", "CLASS", "ID", "REVEAL"]), "COUNTER");
+                    if (!/^-?\d+(\.\d+)?$/.test(node.value.trim())) {
+                        this.reportError("KL3109", `Invalid COUNTER value "${node.value}": expected a number such as "9.7" or "12500" (the final value the counter counts up to)`, node.valueSpan ?? node.span, {
+                            description: 'Use a numeric value such as "100"',
+                            edits: [
+                                {
+                                    line: (node.valueSpan ?? node.span).line,
+                                    column: (node.valueSpan ?? node.span).column,
+                                    endLine: (node.valueSpan ?? node.span).endLine,
+                                    endColumn: (node.valueSpan ?? node.span).endColumn,
+                                    newText: '"100"',
+                                },
+                            ],
+                        });
+                    }
+                    const dur = getProp(node.props, "DURATION");
+                    if (dur !== undefined) {
+                        const n = typeof dur.value === "string" && /^\d+$/.test(dur.value.trim()) ? Number(dur.value.trim()) : NaN;
+                        if (!Number.isInteger(n) || n < 0 || n > 10000) {
+                            this.reportError("KL3109", `Invalid COUNTER DURATION "${String(dur.value)}": expected milliseconds from "0" to "10000"`, dur.valueSpan ?? dur.span);
+                        }
+                    }
+                    const dec = getProp(node.props, "DECIMALS");
+                    if (dec !== undefined) {
+                        const n = typeof dec.value === "string" && /^\d+$/.test(dec.value.trim()) ? Number(dec.value.trim()) : NaN;
+                        if (!Number.isInteger(n) || n < 0 || n > 3) {
+                            this.reportError("KL3109", `Invalid COUNTER DECIMALS "${String(dec.value)}": expected "0" to "3"`, dec.valueSpan ?? dec.span);
+                        }
+                    }
+                }
+                if (node.kind === "Video") {
+                    boolProp(node.props, "LIGHTBOX", "KL3110", "VIDEO LIGHTBOX");
+                    boolProp(node.props, "ONVIEW", "KL3110", "VIDEO ONVIEW");
+                    bytesProp(node.props, "BYTES", node.span);
+                }
+                if (node.kind === "Tabs") {
+                    const auto = getProp(node.props, "AUTO");
+                    if (auto !== undefined) {
+                        const n = typeof auto.value === "string" && /^\d+$/.test(auto.value.trim()) ? Number(auto.value.trim()) : NaN;
+                        if (!Number.isInteger(n) || n < 2000 || n > 60000) {
+                            this.reportError("KL3112", `Invalid TABS AUTO "${String(auto.value)}": expected an interval in milliseconds from "2000" to "60000", e.g. "5000"`, auto.valueSpan ?? auto.span, {
+                                description: 'Change AUTO to "5000"',
+                                edits: [
+                                    {
+                                        line: (auto.valueSpan ?? auto.span).line,
+                                        column: (auto.valueSpan ?? auto.span).column,
+                                        endLine: (auto.valueSpan ?? auto.span).endLine,
+                                        endColumn: (auto.valueSpan ?? auto.span).endColumn,
+                                        newText: '"5000"',
+                                    },
+                                ],
+                            });
+                        }
+                    }
+                }
+                if (node.kind === "Form") {
+                    const props = node.props ?? [];
+                    const stepsOn = boolProp(props, "STEPS", "KL3113", "FORM STEPS");
+                    const steps = node.children.filter((c) => c.kind === "FormStep");
+                    if (stepsOn) {
+                        if (steps.length < 2) {
+                            this.reportError("KL3113", `FORM STEPS needs at least two STEP blocks: group the fields into STEP "Label" blocks (found ${steps.length})`, node.span);
+                        }
+                        for (const child of node.children) {
+                            if (child.kind === "Input") {
+                                this.reportError("KL3113", `Wizard field outside a STEP: move this INPUT into one of the STEP blocks so per-step validation can check it`, child.span);
+                            }
+                        }
+                        const last = steps[steps.length - 1];
+                        const hasSubmit = last
+                            ? last.kind === "FormStep" &&
+                                last.children.some((c) => c.kind === "Button" && (getProp(c.props, "ACTION")?.value ?? "") === "SUBMIT_FORM")
+                            : false;
+                        if (steps.length >= 2 && !hasSubmit) {
+                            this.reportError("KL3113", `Wizard form has no submit button in its last STEP: add a BUTTON with ACTION "SUBMIT_FORM" inside the final STEP`, node.span);
+                        }
+                    }
+                    else if (steps.length > 0) {
+                        this.reportError("KL3113", `STEP blocks need FORM STEPS: add STEPS "true" to the FORM (or STEPS after the form title) to turn these STEPs into a wizard`, steps[0].span);
+                    }
+                    walkBody(node.children, (child) => {
+                        if (child.kind === "Input") {
+                            const type = getProp(child.props, "TYPE");
+                            if (type && typeof type.value === "string" && type.value.trim().toUpperCase() === "PILLS") {
+                                const opts = getProp(child.props, "OPTIONS");
+                                const list = opts && typeof opts.value === "string"
+                                    ? opts.value.split("|").map((o) => o.trim()).filter(Boolean)
+                                    : [];
+                                if (list.length < 2) {
+                                    this.reportError("KL3113", `PILLS field needs at least two OPTIONS separated by "|", e.g. OPTIONS "Strength|Fitness|Weight loss"`, (opts ?? type).span);
+                                }
+                            }
+                        }
+                    });
+                }
+                if (node.kind === "FormStep") {
+                    const inWizard = parent !== null && parent.kind === "Form";
+                    if (!inWizard) {
+                        this.reportError("KL3113", `STEP belongs inside a FORM with STEPS (wizard) or a STEPS process list — move this STEP into its FORM/STEPS block`, node.span);
+                    }
+                    else if (node.label.trim() === "") {
+                        this.reportError("KL3113", `STEP has an empty label: name the step, e.g. STEP "Your goals"`, node.labelSpan ?? node.span);
+                    }
+                    else if (!node.children.some((c) => c.kind === "Input")) {
+                        this.reportError("KL3113", `STEP "${node.label}" has no fields: every wizard step needs at least one INPUT`, node.span);
+                    }
+                }
+                if (node.kind === "Steps") {
+                    if (node.items.length === 0) {
+                        this.reportError("KL3117", `STEPS has no STEP items: add STEP "Title" blocks`, node.span);
+                    }
+                    for (const item of node.items) {
+                        if (item.title.trim() === "") {
+                            this.reportError("KL3117", `STEP has an empty title: name the step, e.g. STEP "Book"`, item.titleSpan ?? item.span);
+                        }
+                    }
+                }
+                if (node.kind === "Mosaic") {
+                    if (node.tiles.length === 0) {
+                        this.reportError("KL3117", `MOSAIC has no IMAGE tiles: add IMAGE blocks with SOURCE, ALT and CAPTION`, node.span);
+                    }
+                }
+                if (node.kind === "Consent") {
+                    consentCount += 1;
+                    if (consentCount > 1) {
+                        this.reportError("KL3116", `More than one CONSENT banner on this page: keep a single CONSENT block`, node.span);
+                    }
+                    const privacy = getProp(node.props, "PRIVACYURL");
+                    if (privacy !== undefined && (typeof privacy.value !== "string" || !isValidUrl(privacy.value.trim()))) {
+                        this.reportError("KL3116", `Invalid PRIVACYURL "${String(privacy.value)}": expected a URL such as "/privacy.html" or an https link`, privacy.valueSpan ?? privacy.span);
+                    }
+                }
+                if (node.kind === "BackToTop") {
+                    topCount += 1;
+                    if (topCount > 1) {
+                        this.reportError("KL3116", `More than one BACKTOTOP button on this page: keep a single BACKTOTOP`, node.span);
+                    }
+                }
+                if (node.kind === "Container") {
+                    const props = node.props ?? [];
+                    const videoBg = getProp(props, "VIDEOBG");
+                    const videoPoster = getProp(props, "VIDEOPOSTER");
+                    const videoBytes = getProp(props, "VIDEOBYTES");
+                    if (videoBg !== undefined || videoPoster !== undefined || videoBytes !== undefined) {
+                        if (!EFFECT_HOST_TAGS.has(node.tag)) {
+                            this.reportError("KL3110", `VIDEOBG belongs on a SECTION, HEADER, FOOTER or DIV band, not ${node.tag}`, (videoBg ?? videoPoster ?? videoBytes)?.span ?? node.span);
+                        }
+                        if (videoBg === undefined && (videoPoster !== undefined || videoBytes !== undefined)) {
+                            this.reportError("KL3110", `VIDEOPOSTER/VIDEOBYTES without VIDEOBG: add VIDEOBG "video.mp4" or remove the poster/bytes props`, (videoPoster ?? videoBytes)?.span ?? node.span);
+                        }
+                        if (videoBg !== undefined && (typeof videoBg.value !== "string" || !isValidUrl(videoBg.value.trim()))) {
+                            this.reportError("KL3110", `Invalid VIDEOBG "${String(videoBg.value)}": expected a video URL or path such as "assets/hero.mp4"`, videoBg.valueSpan ?? videoBg.span);
+                        }
+                        if (videoPoster !== undefined && (typeof videoPoster.value !== "string" || !isValidUrl(videoPoster.value.trim()))) {
+                            this.reportError("KL3110", `Invalid VIDEOPOSTER "${String(videoPoster.value)}": expected an image URL or path`, videoPoster.valueSpan ?? videoPoster.span);
+                        }
+                        bytesProp(props, "VIDEOBYTES", node.span);
+                    }
+                    if (getProp(props, "PEEK") !== undefined) {
+                        const peek = boolProp(props, "PEEK", "KL3119", "CAROUSEL PEEK");
+                        if (peek && node.tag !== "CAROUSEL") {
+                            this.reportError("KL3119", `PEEK belongs on a CAROUSEL, not ${node.tag}`, getProp(props, "PEEK")?.span ?? node.span);
+                        }
+                    }
+                    if (getProp(props, "MEGA") !== undefined) {
+                        const mega = boolProp(props, "MEGA", "KL3114", "NAV MEGA");
+                        if (mega && node.tag !== "NAV") {
+                            this.reportError("KL3114", `MEGA belongs on a NAV, not ${node.tag}`, getProp(props, "MEGA")?.span ?? node.span);
+                        }
+                        else if (mega) {
+                            let links = 0;
+                            walkBody(node.children, (c) => {
+                                if (c.kind === "Link" || c.kind === "Pages")
+                                    links += 1;
+                            });
+                            if (links === 0) {
+                                this.reportError("KL3114", `MEGA nav has no links: add LINK blocks (grouped in DIV columns) inside the NAV`, node.span);
+                            }
+                        }
+                    }
+                    if (truthy(props, "FEATURED")) {
+                        const parentMega = parent !== null &&
+                            parent.kind === "Container" &&
+                            parent.tag === "NAV" &&
+                            truthy(parent.props ?? [], "MEGA");
+                        if (!parentMega) {
+                            this.reportError("KL3114", `FEATURED belongs on a DIV inside a MEGA NAV: move this card into the mega menu`, getProp(props, "FEATURED")?.span ?? node.span);
+                        }
+                    }
+                    const splitProp = getProp(props, "SPLIT");
+                    const stickyProp = getProp(props, "STICKY");
+                    const splitOn = (splitProp !== undefined && boolProp(props, "SPLIT", "KL3115", "SECTION SPLIT")) ||
+                        (stickyProp !== undefined && typeof stickyProp.value === "string" && stickyProp.value.trim().toLowerCase() === "split");
+                    if (splitOn) {
+                        if (node.tag !== "SECTION") {
+                            this.reportError("KL3115", `Sticky-split belongs on a SECTION, not ${node.tag}`, (splitProp ?? stickyProp)?.span ?? node.span);
+                        }
+                        else {
+                            const elementChildren = node.children.filter((c) => c.kind !== "Effect");
+                            if (elementChildren.length < 2) {
+                                this.reportError("KL3115", `Sticky-split SECTION needs at least two element children: the first sticks, the rest scroll beside it`, node.span);
+                            }
+                        }
+                    }
+                    if (getProp(props, "HOVERREVEAL") !== undefined) {
+                        const hover = boolProp(props, "HOVERREVEAL", "KL3118", "HOVERREVEAL");
+                        if (hover) {
+                            const overlays = node.children.filter((c) => c.kind === "Container" && truthy(c.props ?? [], "CARDOVERLAY"));
+                            if (overlays.length === 0) {
+                                this.reportError("KL3118", `HOVERREVEAL card has no CARDOVERLAY child: add a DIV with CARDOVERLAY "true" holding the revealed content`, node.span);
+                            }
+                            else if (overlays.length > 1) {
+                                this.reportError("KL3118", `HOVERREVEAL card has ${overlays.length} CARDOVERLAY children: keep one overlay`, node.span);
+                            }
+                        }
+                    }
+                    if (truthy(props, "CARDOVERLAY")) {
+                        const parentHover = parent !== null &&
+                            parent.kind === "Container" &&
+                            truthy(parent.props ?? [], "HOVERREVEAL");
+                        if (!parentHover) {
+                            this.reportError("KL3118", `CARDOVERLAY belongs inside a HOVERREVEAL card DIV`, getProp(props, "CARDOVERLAY")?.span ?? node.span);
+                        }
+                    }
+                    const fx = containerEffects(node);
+                    if (fx.reveal?.words && EFFECT_HOST_TAGS.has(node.tag)) {
+                        const textTargets = node.children.filter((c) => c.kind === "Leaf" &&
+                            (c.tag === "H1" || c.tag === "H2" || c.tag === "H3" || c.tag === "P" || c.tag === "TEXT" || c.tag === "ITEM"));
+                        if (textTargets.length === 0) {
+                            const wordsProp = node.children
+                                .filter((c) => c.kind === "Effect")
+                                .flatMap((c) => (c.kind === "Effect" ? c.props : []))
+                                .find((p) => p.name.toUpperCase() === "WORDS");
+                            this.reportError("KL3120", `EFFECT REVEAL WORDS has no text to reveal: add an H1/H2/H3/P/TEXT child, or drop WORDS for a whole-element reveal`, wordsProp?.span ?? node.span);
+                        }
+                    }
+                }
+                // Recurse with parent context.
+                if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "FormStep" || node.kind === "Consent") {
+                    visit(node.children, node);
+                }
+                else if (node.kind === "Tabs") {
+                    for (const tab of node.tabs)
+                        visit(tab.children, node);
+                }
+                else if (node.kind === "Accordion") {
+                    for (const item of node.items)
+                        visit(item.children, node);
+                }
+                else if (node.kind === "Steps") {
+                    for (const item of node.items)
+                        visit(item.children, node);
+                }
+            }
+        };
+        visit(page.body?.children ?? [], null);
+    }
+    /**
+     * Effects (spec 3.11, KL3100–KL3108): placement, kind/option
+     * validity, the particle budget, dead effects, and gradient
+     * contrast. The particle budget is a hard error (KL3102)
+     * unless the effect records a RELAXED reason (KL3103) — the
+     * same contract as the byte/request budgets (spec 3.10).
+     */
+    checkEffects(page) {
+        // Parent-aware walk: an EFFECT's host is its direct parent.
+        const hosts = [];
+        const visit = (nodes, parent) => {
+            for (const node of nodes) {
+                if (node.kind === "Effect") {
+                    if (parent === null || parent.kind !== "Container" || !EFFECT_HOST_TAGS.has(parent.tag)) {
+                        this.reportError("KL3105", `EFFECT ${node.effect || "…"} has no host here: EFFECT lines decorate a SECTION, HEADER, FOOTER or DIV — move this line inside the container it should decorate`, node.span, {
+                            description: "Remove this EFFECT line",
+                            edits: [
+                                {
+                                    line: node.span.line,
+                                    column: 1,
+                                    endLine: node.span.endLine + 1,
+                                    endColumn: 1,
+                                    newText: "",
+                                },
+                            ],
+                        });
+                    }
+                    continue;
+                }
+                if (node.kind === "Container") {
+                    const effects = effectChildren(node);
+                    if (EFFECT_HOST_TAGS.has(node.tag) && effects.length > 0) {
+                        hosts.push({ container: node, effects });
+                    }
+                    visit(node.children, node);
+                }
+                else if (node.kind === "Form" || node.kind === "Modal" || node.kind === "Plugin" || node.kind === "Use") {
+                    visit(node.children, node);
+                }
+                else if (node.kind === "Tabs") {
+                    for (const tab of node.tabs)
+                        visit(tab.children, node);
+                }
+                else if (node.kind === "Accordion") {
+                    for (const item of node.items)
+                        visit(item.children, node);
+                }
+            }
+        };
+        visit(page.body?.children ?? [], null);
+        let pageParticles = 0;
+        let pageBudgetReported = false;
+        for (const { container, effects } of hosts) {
+            const seenKinds = new Map();
+            for (const node of effects) {
+                const kindRaw = node.effect.trim().toUpperCase();
+                if (!EFFECT_KINDS.includes(kindRaw)) {
+                    const closest = closestMatch(kindRaw.toLowerCase(), EFFECT_KINDS.map((k) => k.toLowerCase()));
+                    const fixKind = (closest ?? "particles").toUpperCase();
+                    const fix = node.effectSpan !== undefined
+                        ? {
+                            description: `Change EFFECT ${node.effect} to EFFECT ${fixKind}`,
+                            edits: [
+                                {
+                                    line: node.effectSpan.line,
+                                    column: node.effectSpan.column,
+                                    endLine: node.effectSpan.endLine,
+                                    endColumn: node.effectSpan.endColumn,
+                                    newText: fixKind,
+                                },
+                            ],
+                        }
+                        : undefined;
+                    this.reportError("KL3100", `Unknown effect "${node.effect}": EFFECT kinds are PARTICLES, REVEAL, PARALLAX and GRADIENT${closest ? ` — did you mean ${closest.toUpperCase()}?` : ""}`, node.effectSpan ?? node.span, fix);
+                    continue;
+                }
+                const kind = kindRaw;
+                const firstOfKind = seenKinds.get(kind);
+                if (firstOfKind !== undefined) {
+                    this.reportError("KL3106", `Duplicate EFFECT ${kind} on this ${container.tag}: one EFFECT line per kind per container — merge the options into the first EFFECT ${kind} line`, node.span, {
+                        description: `Remove this duplicate EFFECT ${kind} line`,
+                        edits: [
+                            {
+                                line: node.span.line,
+                                column: 1,
+                                endLine: node.span.endLine + 1,
+                                endColumn: 1,
+                                newText: "",
+                            },
+                        ],
+                    });
+                    continue;
+                }
+                seenKinds.set(kind, node);
+                const resolved = resolveEffect(node);
+                if (resolved === null)
+                    continue;
+                for (const issue of resolved.issues) {
+                    if (issue.issue === "unknown-option") {
+                        const closest = closestMatch(issue.prop.name.toLowerCase(), EFFECT_OPTIONS[kind].map((o) => o.toLowerCase()));
+                        this.reportError("KL3100", issue.message, issue.prop.span, {
+                            description: closest
+                                ? `Rename ${issue.prop.name} to ${closest.toUpperCase()}`
+                                : `Remove the ${issue.prop.name} option`,
+                            edits: [
+                                closest
+                                    ? {
+                                        line: issue.prop.span.line,
+                                        column: issue.prop.span.column,
+                                        endLine: issue.prop.span.line,
+                                        endColumn: issue.prop.span.column + issue.prop.name.length,
+                                        newText: closest.toUpperCase(),
+                                    }
+                                    : {
+                                        line: issue.prop.span.line,
+                                        column: Math.max(1, issue.prop.span.column - 1),
+                                        endLine: issue.prop.span.endLine,
+                                        endColumn: issue.prop.span.endColumn,
+                                        newText: "",
+                                    },
+                            ],
+                        });
+                    }
+                    else if (issue.issue === "duplicate-option") {
+                        this.reportError("KL3100", issue.message, issue.prop.span, {
+                            description: `Remove the duplicate ${issue.prop.name} option`,
+                            edits: [
+                                {
+                                    line: issue.prop.span.line,
+                                    column: Math.max(1, issue.prop.span.column - 1),
+                                    endLine: issue.prop.span.endLine,
+                                    endColumn: issue.prop.span.endColumn,
+                                    newText: "",
+                                },
+                            ],
+                        });
+                    }
+                    else if (issue.issue === "relaxed-without-reason") {
+                        this.reportError("KL3104", issue.message, issue.prop.span, {
+                            description: 'Add a reason: RELAXED "reason"',
+                            edits: [
+                                {
+                                    line: issue.prop.span.line,
+                                    column: issue.prop.span.column,
+                                    endLine: issue.prop.span.endLine,
+                                    endColumn: issue.prop.span.endColumn,
+                                    newText: 'RELAXED "reason"',
+                                },
+                            ],
+                        });
+                    }
+                    else {
+                        // invalid-value (KL3101); colour options get the
+                        // nearest-valid-colour fix, like KL3093.
+                        let fix;
+                        const name = issue.prop.name.toUpperCase();
+                        if ((name === "COLOR" || name === "FROM" || name === "TO") && typeof issue.prop.value === "string") {
+                            if (isValidColorValue(issue.prop.value.trim()))
+                                continue;
+                            const suggestion = suggestColor(issue.prop.value) ?? "#FFFFFF";
+                            fix = this.replacePropFix(issue.prop, suggestion, `Change ${name} to "${suggestion}"`);
+                        }
+                        else if (name === "SPEED" && typeof issue.prop.value === "string") {
+                            const closest = closestMatch(issue.prop.value.trim().toLowerCase(), ["slow", "normal", "fast"]) ?? "normal";
+                            fix = this.replacePropFix(issue.prop, closest, `Change SPEED to "${closest}"`);
+                        }
+                        else if (name === "COUNT") {
+                            fix = this.replacePropFix(issue.prop, "90", 'Change COUNT to "90"');
+                        }
+                        else if (name === "STAGGER") {
+                            fix = this.replacePropFix(issue.prop, "90", 'Change STAGGER to "90"');
+                        }
+                        else if (name === "DEPTH") {
+                            fix = this.replacePropFix(issue.prop, "0.3", 'Change DEPTH to "0.3"');
+                        }
+                        else if (name === "ANGLE") {
+                            fix = this.replacePropFix(issue.prop, "135", 'Change ANGLE to "135"');
+                        }
+                        this.reportError("KL3101", issue.message, issue.prop.span, fix);
+                    }
+                }
+                // Colour validity for options the model accepted as
+                // non-empty strings (KL3101 via the strict colour check).
+                for (const name of ["COLOR", "FROM", "TO"]) {
+                    const prop = getProp(node.props, name);
+                    if (prop === undefined || typeof prop.value !== "string" || prop.value.trim() === "")
+                        continue;
+                    if (!EFFECT_OPTIONS[kind].includes(name))
+                        continue;
+                    if (isValidColorValue(prop.value.trim()))
+                        continue;
+                    const suggestion = suggestColor(prop.value) ?? "#FFFFFF";
+                    this.reportError("KL3101", `Invalid ${kind} ${name} "${prop.value}": expected a CSS colour such as "#FFFFFF" (#RGB, #RRGGBB, rgb()/hsl() with valid components, or a named colour)`, prop.span, this.replacePropFix(prop, suggestion, `Change ${name} to "${suggestion}"`));
+                }
+                if (resolved.particles) {
+                    const spec = resolved.particles;
+                    pageParticles += spec.count;
+                    const overSingle = spec.count > PARTICLE_MAX_COUNT;
+                    const overPage = pageParticles > PARTICLE_PAGE_MAX;
+                    if (overSingle || overPage) {
+                        const detail = overSingle
+                            ? `PARTICLES COUNT "${spec.count}" exceeds the particle budget of ${PARTICLE_MAX_COUNT} per effect`
+                            : `this page's particle total (${pageParticles}) exceeds the page particle budget of ${PARTICLE_PAGE_MAX}`;
+                        if (spec.relaxed) {
+                            this.reportWarning("KL3103", `${detail}, explicitly relaxed: "${spec.relaxed}" (recorded in the proof record)`, node.span);
+                        }
+                        else if (overSingle || !pageBudgetReported) {
+                            pageBudgetReported = true;
+                            const countProp = getProp(node.props, "COUNT");
+                            this.reportError("KL3102", `${detail}: lower COUNT to "${PARTICLE_MAX_COUNT}" or record an explicit exception with RELAXED "why this page needs more particles"`, countProp?.span ?? node.span, countProp
+                                ? this.replacePropFix(countProp, String(PARTICLE_MAX_COUNT), `Change COUNT to "${PARTICLE_MAX_COUNT}"`)
+                                : undefined);
+                        }
+                    }
+                }
+            }
+            // Dead effects (KL3107) + gradient contrast (KL3108).
+            const fx = containerEffects(container);
+            const hasBgImage = getProp(container.props ?? [], "BACKGROUNDIMAGE") !== undefined ||
+                this.styleRuleProp(container.tag, "BACKGROUNDIMAGE") !== undefined;
+            if (fx.parallax && !hasBgImage && !fx.gradient && !fx.particles) {
+                const node = effects.find((e) => e.effect.toUpperCase() === "PARALLAX");
+                this.reportWarning("KL3107", `PARALLAX on this ${container.tag} has nothing to move: add a BACKGROUNDIMAGE, an EFFECT GRADIENT or an EFFECT PARTICLES layer for it to lag`, node?.span ?? container.span);
+            }
+            if (fx.gradient && hasBgImage) {
+                const node = effects.find((e) => e.effect.toUpperCase() === "GRADIENT");
+                this.reportWarning("KL3107", `GRADIENT on this ${container.tag} sits behind its BACKGROUNDIMAGE and will not be seen: remove the BACKGROUNDIMAGE or the EFFECT GRADIENT`, node?.span ?? container.span);
+            }
+            if (fx.reveal && revealTargets(container).length === 0) {
+                const node = effects.find((e) => e.effect.toUpperCase() === "REVEAL");
+                this.reportWarning("KL3107", `REVEAL on this ${container.tag} has no children to reveal: add content children, or remove the EFFECT REVEAL line`, node?.span ?? container.span);
+            }
+            if (fx.gradient) {
+                const fg = this.effectiveTextColour(page, container);
+                if (fg !== null) {
+                    const node = effects.find((e) => e.effect.toUpperCase() === "GRADIENT");
+                    for (const name of ["FROM", "TO"]) {
+                        const stop = name === "FROM" ? fx.gradient.from : fx.gradient.to;
+                        const ratio = contrastRatio(fg, stop);
+                        if (ratio !== null && ratio < 4.5) {
+                            const prop = node ? getProp(node.props, name) : undefined;
+                            const fixed = this.passingShade(stop, fg);
+                            this.reportError("KL3108", `GRADIENT ${name} "${stop}" drops this ${container.tag}'s text (${fg}) to ${ratio}:1 contrast — below the WCAG AA 4.5:1 the proof guarantees: pick a stop that keeps the text readable`, prop?.span ?? node?.span ?? container.span, prop && fixed !== null
+                                ? this.replacePropFix(prop, fixed, `Change ${name} to "${fixed}" (passes AA against ${fg})`)
+                                : undefined);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /**
+     * The container's effective text colour for the gradient
+     * contrast guarantee: instance COLOR, then class COLOR
+     * (EXTENDS-flattened, later classes win), then the STYLE rule
+     * for the tag, then the global STYLE COLOR, then the default
+     * ink. Returns null when the colour is not a plain colour
+     * (e.g. a gradient), so the check stays honest.
+     */
+    effectiveTextColour(page, container) {
+        const plain = (value) => typeof value === "string" && isValidColorValue(value.trim()) ? value.trim() : null;
+        const own = plain(getProp(container.props ?? [], "COLOR")?.value);
+        if (own !== null)
+            return own;
+        const classNames = (getProp(container.props ?? [], "CLASS")?.value ?? "")
+            .split(/\s+/)
+            .filter(Boolean);
+        if (classNames.length > 0 && page.styles) {
+            const byName = new Map(page.styles.classes.map((d) => [d.name, d]));
+            const resolveClass = (name, seen) => {
+                if (seen.has(name))
+                    return null;
+                const def = byName.get(name);
+                if (!def)
+                    return null;
+                const direct = plain(getProp(def.props, "COLOR")?.value);
+                if (direct !== null)
+                    return direct;
+                return def.extends ? resolveClass(def.extends, new Set([...seen, name])) : null;
+            };
+            for (let i = classNames.length - 1; i >= 0; i--) {
+                const found = resolveClass(classNames[i], new Set());
+                if (found !== null)
+                    return found;
+            }
+        }
+        const rule = plain(this.styleRuleProp(container.tag, "COLOR")?.value);
+        if (rule !== null)
+            return rule;
+        const global = plain(getProp(page.style?.props ?? [], "COLOR")?.value);
+        if (global !== null)
+            return global;
+        return "#1A1A1A";
+    }
+    /**
+     * Nearest shade of `stop` that reaches AA contrast against
+     * `fg`: step the colour toward black or white (whichever
+     * direction increases contrast) until it passes. Null when
+     * the stop cannot be parsed as a plain colour.
+     */
+    passingShade(stop, fg) {
+        const hex = /^#([0-9a-fA-F]{6})$/.exec(stop.trim());
+        const rgb = hex
+            ? [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16))
+            : null;
+        if (rgb === null)
+            return null;
+        const toHex = (parts) => `#${parts.map((n) => Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+        const current = contrastRatio(fg, stop) ?? 0;
+        for (const factor of [0.85, 0.7, 0.55, 0.4, 0.25, 0.12, 0]) {
+            const darker = toHex(rgb.map((n) => n * factor));
+            if ((contrastRatio(fg, darker) ?? 0) >= 4.5)
+                return darker;
+            const lighter = toHex(rgb.map((n) => n + (255 - n) * (1 - factor)));
+            if ((contrastRatio(fg, lighter) ?? 0) >= 4.5)
+                return lighter;
+        }
+        return current >= 4.5 ? stop : null;
     }
     /** FONT declarations (spec 3.6, KL3055). */
     checkFonts(page) {
@@ -841,19 +2190,61 @@ class Analyzer {
         this.checkDuplicateProps(head.props, "HEAD");
         this.checkValueKinds(head.props, HEAD_PROP_SPECS, "HEAD");
         const budget = getProp(head.props, "BUDGET");
-        if (budget !== undefined && typeof budget.value === "string" && parseBudget(budget.value) === null) {
-            this.reportError("KL3021", `Invalid BUDGET "${budget.value}": expected a size such as "20KB", "1500B" or "1.5MB" (decimal units: 1KB = 1000 bytes; KiB/MiB are binary)`, budget.span, {
-                description: 'Change BUDGET to "20KB"',
-                edits: [
-                    {
-                        line: budget.span.line,
-                        column: budget.span.column,
-                        endLine: budget.span.endLine,
-                        endColumn: budget.span.endColumn,
-                        newText: 'BUDGET "20KB"',
-                    },
-                ],
-            });
+        if (budget !== undefined && typeof budget.value === "string") {
+            const standaloneRelaxed = budget.value.trim() === "" && budget.relaxed !== undefined;
+            if (!standaloneRelaxed && parseBudget(budget.value) === null) {
+                this.reportError("KL3021", `Invalid BUDGET "${budget.value}": expected a size such as "20KB", "1500B" or "1.5MB" (decimal units: 1KB = 1000 bytes; KiB/MiB are binary)`, budget.span, {
+                    description: 'Change BUDGET to "20KB"',
+                    edits: [
+                        {
+                            line: budget.span.line,
+                            column: budget.span.column,
+                            endLine: budget.span.endLine,
+                            endColumn: budget.span.endColumn,
+                            newText: 'BUDGET "20KB"',
+                        },
+                    ],
+                });
+            }
+        }
+        // Spec 3.10: REQUESTS budget + RELAXED reasons.
+        const requests = getProp(head.props, "REQUESTS");
+        if (requests !== undefined && typeof requests.value === "string") {
+            const standaloneRelaxed = requests.value.trim() === "" && requests.relaxed !== undefined;
+            if (!standaloneRelaxed && parseRequestBudget(requests.value) === null) {
+                const numeric = /^\s*(\d+)\s*[a-zA-Z]*\s*$/.exec(requests.value);
+                const fixed = numeric !== null ? numeric[1] : "3";
+                this.reportError("KL3087", `Invalid REQUESTS "${requests.value}": expected a whole number of external requests such as "3" (distinct http(s) image/video URLs the page loads)`, requests.span, {
+                    description: `Change REQUESTS to "${fixed}"`,
+                    edits: [
+                        {
+                            line: requests.span.line,
+                            column: requests.span.column,
+                            endLine: requests.span.endLine,
+                            endColumn: requests.span.endColumn,
+                            newText: `REQUESTS "${fixed}"`,
+                        },
+                    ],
+                });
+            }
+        }
+        for (const name of ["BUDGET", "REQUESTS"]) {
+            const prop = getProp(head.props, name);
+            if (prop !== undefined && prop.relaxed !== undefined && prop.relaxed.trim() === "") {
+                const cap = typeof prop.value === "string" && prop.value.trim() !== "" ? ` "${prop.value}"` : "";
+                this.reportError("KL3088", `${name} RELAXED needs a reason: the reason is recorded in the proof record so a reviewer can see why this page may exceed its budget. Write ${name}${cap} RELAXED "why this page needs more room".`, prop.span, {
+                    description: `Add a reason: ${name}${cap} RELAXED "reason"`,
+                    edits: [
+                        {
+                            line: prop.span.line,
+                            column: prop.span.column,
+                            endLine: prop.span.endLine,
+                            endColumn: prop.span.endColumn,
+                            newText: `${name}${cap} RELAXED "reason"`,
+                        },
+                    ],
+                });
+            }
         }
         const targetProp = getProp(head.props, "TARGET");
         if (targetProp !== undefined &&
@@ -887,6 +2278,17 @@ class Analyzer {
             if (prop !== undefined &&
                 (typeof prop.value !== "string" || !/^https:\/\/[^\s"<>]+$/i.test(prop.value.trim()))) {
                 this.reportError("KL3042", `Invalid ${name} "${String(prop.value)}": expected an absolute https URL such as "https://example.com/page.html"`, prop.span);
+            }
+        }
+        // Spec 3.13: PUBLISHED must be an ISO date or datetime.
+        const published = getProp(head.props, "PUBLISHED");
+        if (published !== undefined) {
+            const value = typeof published.value === "string" ? published.value.trim() : "";
+            const isoDate = /^\d{4}-\d{2}-\d{2}$/.test(value);
+            const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/.test(value);
+            const parsed = isoDate || isoDateTime ? Date.parse(value) : Number.NaN;
+            if (Number.isNaN(parsed)) {
+                this.reportError("KL3131", `Invalid PUBLISHED "${String(published.value)}": expected an ISO date such as "2026-12-11" or a datetime such as "2026-12-11T09:00:00Z"`, published.span);
             }
         }
     }
@@ -963,19 +2365,169 @@ class Analyzer {
             ...STYLE_PROP_SPECS.map((p) => p.name),
         ]);
         this.checkUnknownProps(props, known, "FORM");
-        this.checkDuplicateProps(props, "FORM");
+        // DESTINATION repeats by design (one line per destination).
+        this.checkDuplicateProps(props.filter((p) => p.name !== "DESTINATION"), "FORM");
         this.checkValueKinds(props, FORM_PROP_SPECS, "FORM");
+        this.checkColourAndLengthProps(props, "FORM");
         const action = getProp(props, "ACTION");
         const key = getProp(props, "KEY");
-        let inputCount = 0;
+        const inputs = [];
         walkBody(node.children, (child) => {
             if (child.kind === "Input")
-                inputCount += 1;
+                inputs.push(child);
         });
+        const inputCount = inputs.length;
+        // --- Spec 3.10 taint basics: DESTINATION declarations and
+        // per-field SEND routing. Taint mode activates only when the
+        // form declares DESTINATIONs or any INPUT carries SEND;
+        // legacy ACTION-only forms keep their exact old behaviour.
+        const destinationProps = props.filter((p) => p.name === "DESTINATION");
+        const hasSend = inputs.some((input) => getProp(input.props, "SEND") !== undefined);
+        const taintMode = destinationProps.length > 0 || hasSend;
+        const endpointOk = (raw) => {
+            const v = raw.trim();
+            if (v.toLowerCase() === "web3forms")
+                return true;
+            try {
+                const url = new URL(v);
+                return (url.protocol === "https:" ||
+                    (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+            }
+            catch {
+                return false;
+            }
+        };
+        const declared = new Map();
+        for (const dest of destinationProps) {
+            const name = typeof dest.arg === "string" ? dest.arg : "";
+            const endpoint = typeof dest.value === "string" ? dest.value : "";
+            if (!/^[a-z][a-z0-9-]*$/.test(name)) {
+                const fixed = slugify(name) || "destination";
+                this.reportError("KL3091", `Invalid DESTINATION name "${name}": destination names are lowercase slugs such as "crm" or "email-inbox" (SEND refers to them by name)`, dest.span, {
+                    description: `Rename the destination to "${fixed}" (update SEND lines too)`,
+                    edits: [
+                        {
+                            line: dest.span.line,
+                            column: dest.span.column,
+                            endLine: dest.span.endLine,
+                            endColumn: dest.span.endColumn,
+                            newText: `DESTINATION "${fixed}" "${endpoint}"`,
+                        },
+                    ],
+                });
+                continue;
+            }
+            if (name === "action") {
+                this.reportError("KL3091", `DESTINATION "action" is reserved: the ACTION endpoint is already the implicit destination "action". Rename this destination, e.g. DESTINATION "main" "${endpoint}".`, dest.span, {
+                    description: 'Rename the destination to "main" (update SEND lines too)',
+                    edits: [
+                        {
+                            line: dest.span.line,
+                            column: dest.span.column,
+                            endLine: dest.span.endLine,
+                            endColumn: dest.span.endColumn,
+                            newText: `DESTINATION "main" "${endpoint}"`,
+                        },
+                    ],
+                });
+                continue;
+            }
+            if (declared.has(name)) {
+                this.reportError("KL3091", `Duplicate DESTINATION "${name}": each destination name may be declared once per FORM`, dest.span, {
+                    description: `Remove the duplicate DESTINATION "${name}" line`,
+                    edits: [{ line: dest.span.line, column: 1, endLine: dest.span.line + 1, endColumn: 1, newText: "" }],
+                });
+                continue;
+            }
+            if (!endpointOk(endpoint)) {
+                const fixedEndpoint = /^http:\/\//i.test(endpoint.trim())
+                    ? endpoint.trim().replace(/^http:\/\//i, "https://")
+                    : "web3forms";
+                this.reportError("KL3091", `Invalid DESTINATION "${name}" endpoint "${endpoint}": expected "web3forms" or an https:// endpoint URL (http://localhost is allowed for local testing)`, dest.valueSpan ?? dest.span, {
+                    description: `Change the "${name}" endpoint to "${fixedEndpoint}"`,
+                    edits: [
+                        {
+                            line: dest.span.line,
+                            column: dest.span.column,
+                            endLine: dest.span.endLine,
+                            endColumn: dest.span.endColumn,
+                            newText: `DESTINATION "${name}" "${fixedEndpoint}"`,
+                        },
+                    ],
+                });
+                continue;
+            }
+            declared.set(name, dest);
+        }
+        const declaredNames = new Set(declared.keys());
+        if (action !== undefined)
+            declaredNames.add("action");
+        if (taintMode) {
+            const firstDestination = [...declared.keys()][0] ?? (action !== undefined ? "action" : destinationProps[0]?.arg ?? "action");
+            const sentTo = new Set();
+            for (const input of inputs) {
+                const send = getProp(input.props, "SEND");
+                const nameProp = getProp(input.props, "NAME");
+                const label = nameProp !== undefined && typeof nameProp.value === "string" && nameProp.value.trim() !== ""
+                    ? nameProp.value.trim()
+                    : "field";
+                if (send === undefined || typeof send.value !== "string" || send.value.trim() === "") {
+                    this.reportError("KL3089", `INPUT "${label}" is collected but flows to no declared destination: this FORM declares DESTINATIONs, so every field must name where it goes. Add SEND "${firstDestination}" (comma-separate several, e.g. SEND "crm,email").`, send?.span ?? input.span, send === undefined
+                        ? {
+                            description: `Add SEND "${firstDestination}" to INPUT "${label}"`,
+                            edits: [
+                                {
+                                    line: input.span.line + 1,
+                                    column: 1,
+                                    endLine: input.span.line + 1,
+                                    endColumn: 1,
+                                    newText: `        SEND "${firstDestination}"\n`,
+                                },
+                            ],
+                        }
+                        : this.replacePropFix(send, firstDestination, `Send "${label}" to "${firstDestination}"`));
+                    continue;
+                }
+                const names = send.value.split(",").map((n) => n.trim()).filter((n) => n !== "");
+                if (names.length === 0) {
+                    this.reportError("KL3089", `INPUT "${label}" has an empty SEND: name at least one declared destination, e.g. SEND "${firstDestination}"`, send.span, this.replacePropFix(send, firstDestination, `Send "${label}" to "${firstDestination}"`));
+                    continue;
+                }
+                for (const name of names) {
+                    if (declaredNames.has(name)) {
+                        sentTo.add(name);
+                        continue;
+                    }
+                    const closest = closestMatch(name, [...declaredNames]) ?? firstDestination;
+                    this.reportError("KL3090", `INPUT "${label}" SENDs to "${name}", which this FORM does not declare: declared destinations are ${[...declaredNames].map((d) => `"${d}"`).join(", ") || "none"}. Declare DESTINATION "${name}" "https://…" or fix the SEND name.`, send.span, this.replacePropFix(send, names.map((n) => (n === name ? closest : n)).join(","), `Send "${label}" to "${closest}" instead`));
+                }
+            }
+            for (const [name, dest] of declared) {
+                if (!sentTo.has(name)) {
+                    this.reportWarning("KL3092", `DESTINATION "${name}" receives no fields: no INPUT SENDs to it. Add SEND "${name}" to a field, or remove the DESTINATION.`, dest.span);
+                }
+            }
+        }
+        const keyValue = typeof key?.value === "string" ? key.value.trim() : "";
+        const keyUsable = keyValue !== "" && !/^(replace|your_|placeholder|changeme)/i.test(keyValue);
+        const destinationWeb3Forms = [...declared.values()].some((d) => typeof d.value === "string" && d.value.trim().toLowerCase() === "web3forms");
         if (action === undefined) {
-            this.reportWarning("KL3041", "FORM has no ACTION: it does not deliver enquiries anywhere. Add ACTION \"web3forms\" (with a KEY) or an https endpoint so submissions reach an inbox", node.span);
-            if (key !== undefined) {
-                this.reportWarning("KL3041", "KEY without ACTION \"web3forms\" has no effect: add ACTION \"web3forms\" or remove the KEY", key.span);
+            if (destinationProps.length === 0) {
+                this.reportWarning("KL3041", "FORM has no ACTION: it does not deliver enquiries anywhere. Add ACTION \"web3forms\" (with a KEY) or an https endpoint so submissions reach an inbox", node.span);
+                if (key !== undefined) {
+                    this.reportWarning("KL3041", "KEY without ACTION \"web3forms\" has no effect: add ACTION \"web3forms\" or remove the KEY", key.span);
+                }
+                return;
+            }
+            // Declared DESTINATIONs configure delivery without ACTION.
+            if (destinationWeb3Forms && !keyUsable) {
+                this.reportWarning("KL3041", "Web3Forms form has no usable KEY: set KEY \"…\" in the FORM or \"forms.web3formsKey\" in kelik.json — until then the form refuses to send instead of pretending to deliver", (key ?? destinationProps[0]).span);
+            }
+            if (key !== undefined && !destinationWeb3Forms) {
+                this.reportWarning("KL3041", "KEY is only used with a \"web3forms\" destination: no declared destination receives the key", key.span);
+            }
+            if (inputCount === 0) {
+                this.reportWarning("KL3041", "FORM with DESTINATIONs has no INPUT fields: there is nothing to submit", node.span);
             }
             return;
         }
@@ -986,29 +2538,16 @@ class Analyzer {
         const value = action.value.trim();
         const isWeb3Forms = value.toLowerCase() === "web3forms";
         if (!isWeb3Forms) {
-            let ok = false;
-            try {
-                const url = new URL(value);
-                ok =
-                    url.protocol === "https:" ||
-                        (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
-            }
-            catch {
-                ok = false;
-            }
-            if (!ok) {
+            if (!endpointOk(value)) {
                 this.reportError("KL3041", `Invalid FORM ACTION "${value}": expected "web3forms" or an https:// endpoint URL (http://localhost is allowed for local testing)`, action.span);
                 return;
             }
-            if (key !== undefined) {
+            if (key !== undefined && !destinationWeb3Forms) {
                 this.reportWarning("KL3041", "KEY is only used with ACTION \"web3forms\": this endpoint receives no key", key.span);
             }
         }
-        else {
-            const keyValue = typeof key?.value === "string" ? key.value.trim() : "";
-            if (key === undefined || keyValue === "" || /^(replace|your_|placeholder|changeme)/i.test(keyValue)) {
-                this.reportWarning("KL3041", "Web3Forms form has no usable KEY: set KEY \"…\" in the FORM or \"forms.web3formsKey\" in kelik.json — until then the form refuses to send instead of pretending to deliver", (key ?? action).span);
-            }
+        else if (!keyUsable) {
+            this.reportWarning("KL3041", "Web3Forms form has no usable KEY: set KEY \"…\" in the FORM or \"forms.web3formsKey\" in kelik.json — until then the form refuses to send instead of pretending to deliver", (key ?? action).span);
         }
         if (inputCount === 0) {
             this.reportWarning("KL3041", "FORM with ACTION has no INPUT fields: there is nothing to submit", node.span);
@@ -1026,15 +2565,17 @@ class Analyzer {
         // Page-level WIDTH sets the content column (spec 3.0 §6.4).
         const width = getProp(style.props, "WIDTH");
         if (width !== undefined && typeof width.value === "string" && parseContentWidth(width.value) === null) {
+            const suggested = suggestLength(width.value, ["px"]);
+            const fixed = suggested !== null && parseContentWidth(suggested) !== null ? suggested : "1100px";
             this.reportError("KL3026", `Invalid STYLE WIDTH "${width.value}": the page-level WIDTH sets the content column and must be a px value between 480px and 1600px (default 860px)`, width.span, {
-                description: 'Change WIDTH to "1100px"',
+                description: `Change WIDTH to "${fixed}"`,
                 edits: [
                     {
                         line: width.span.line,
                         column: width.span.column,
                         endLine: width.span.endLine,
                         endColumn: width.span.endColumn,
-                        newText: 'WIDTH "1100px"',
+                        newText: `WIDTH "${fixed}"`,
                     },
                 ],
             });
@@ -1059,6 +2600,10 @@ class Analyzer {
      * `owner` is the rule selector or container tag, null for globals.
      */
     checkLayoutStyleProps(props, context, owner) {
+        // Spec 3.10: strict colour (KL3093) and length (KL3026)
+        // validation. Page-level STYLE WIDTH is owned by checkStyle's
+        // content-column range check, so it is skipped here.
+        this.checkColourAndLengthProps(props, context, context === "STYLE" ? new Set(["WIDTH"]) : new Set());
         const enumCheck = (name, allowed) => {
             const prop = getProp(props, name);
             if (prop === undefined || typeof prop.value !== "string")
@@ -1083,7 +2628,13 @@ class Analyzer {
             }
         };
         enumCheck("TRANSFORM", TEXT_TRANSFORMS);
-        enumCheck("STICKY", ["true", "false"]);
+        enumCheck("STICKY", ["true", "false", "split"]);
+        enumCheck("PEEK", ["true", "false"]);
+        enumCheck("MEGA", ["true", "false"]);
+        enumCheck("FEATURED", ["true", "false"]);
+        enumCheck("SPLIT", ["true", "false"]);
+        enumCheck("HOVERREVEAL", ["true", "false"]);
+        enumCheck("CARDOVERLAY", ["true", "false"]);
         enumCheck("VALIGN", ["top", "center", "bottom"]);
         enumCheck("JUSTIFY", ["start", "space-between"]);
         enumCheck("ANCHOR", ["bottom", "top"]);
@@ -1098,45 +2649,17 @@ class Analyzer {
         enumCheck("OVERFLOW", ["hidden", "visible"]);
         enumCheck("HIDE", ["small", "mid"]);
         enumCheck("BGSIZE", ["cover", "contain"]);
-        // SHADOW (spec 3.4): a preset, or an explicit CSS shadow
-        // "x y blur colour" (e.g. "0 10px 28px rgba(226,35,26,0.35)").
-        const shadowProp = getProp(props, "SHADOW");
-        if (shadowProp !== undefined && typeof shadowProp.value === "string") {
-            const sv = shadowProp.value.trim().toLowerCase();
-            const explicit = /^-?[0-9.]+(px)?\s+-?[0-9.]+(px)?\s+[0-9.]+(px)?(\s+-?[0-9.]+(px)?)?\s+(#[0-9a-f]{3,8}|rgba?\([0-9.,%\s/]+\)|hsla?\([0-9.,%\s/]+\)|[a-z]+)$/.test(sv);
-            if (!SHADOW_PRESETS.includes(sv) && !explicit) {
-                this.reportError("KL3010", `Invalid SHADOW "${shadowProp.value}" in ${context}: expected "none", "card", "soft" or an explicit shadow such as "0 10px 28px rgba(0,0,0,0.35)"`, shadowProp.span);
-            }
-        }
-        // Spec 3.4 px-valued layout props (KL3026 when malformed).
-        for (const pxName of ["GUTTER", "SPACING", "SLIDEWIDTH", "ICONSIZE", "MINWIDTH", "ANCHOROFFSET", "INSET", "BLUR", "TRACKPAD", "LABELSIZE", "LIFT", "MINHEIGHT", "SIZESMALL", "WIDTHSMALL", "HEIGHTSMALL", "ICONGAP"]) {
-            const pxProp = getProp(props, pxName);
-            if (pxProp !== undefined && typeof pxProp.value === "string") {
-                if (!/^[0-9]+(\.[0-9]+)?px$/i.test(pxProp.value.trim())) {
-                    this.reportError("KL3026", `Invalid ${pxName} "${pxProp.value}" in ${context}: expected a px value such as "20px"`, pxProp.span);
-                }
-            }
-        }
-        // Spec 3.4 fluid heading sizes: SIZE "clamp(minpx,vw,maxpx)".
-        const sizeProp = getProp(props, "SIZE");
-        if (sizeProp !== undefined && typeof sizeProp.value === "string" && /^clamp\(/i.test(sizeProp.value.trim())) {
-            if (!/^clamp\(\s*[0-9.]+px\s*,\s*[0-9.]+vw\s*,\s*[0-9.]+px\s*\)$/i.test(sizeProp.value.trim())) {
-                this.reportError("KL3026", `Invalid SIZE "${sizeProp.value}" in ${context}: expected "clamp(minpx,vw,maxpx)" such as "clamp(41.6px,7vw,76.8px)"`, sizeProp.span);
-            }
-        }
         const sticky = getProp(props, "STICKY");
         if (sticky !== undefined && owner !== null && owner !== "HEADER") {
-            this.reportWarning("KL3025", `STICKY in ${context}: only HEADER can stick to the top of the viewport; the property is ignored here`, sticky.span);
-        }
-        const overlay = getProp(props, "OVERLAY");
-        if (overlay !== undefined && typeof overlay.value === "string") {
-            const v = overlay.value.trim();
-            const ok = /^(dark|light)$/i.test(v) ||
-                /^#[0-9a-fA-F]{3,8}$/.test(v) ||
-                /^(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)$/i.test(v) ||
-                /^[a-zA-Z]+$/.test(v);
-            if (!ok) {
-                this.reportError("KL3010", `Invalid OVERLAY "${overlay.value}" in ${context}: expected "dark", "light" or a CSS colour such as "rgba(1,10,30,0.6)"`, overlay.span);
+            const value = typeof sticky.value === "string" ? sticky.value.trim().toLowerCase() : "";
+            if (value === "split") {
+                // Spec 3.11 sticky-split: SECTION only (KL3115).
+                if (owner !== "SECTION") {
+                    this.reportError("KL3115", `STICKY "split" in ${context}: sticky-split belongs on a SECTION, not ${owner}`, sticky.span);
+                }
+            }
+            else {
+                this.reportWarning("KL3025", `STICKY in ${context}: only HEADER can stick to the top of the viewport; the property is ignored here`, sticky.span);
             }
         }
         const visible = getProp(props, "VISIBLE");
@@ -1144,24 +2667,6 @@ class Analyzer {
             const n = Number(visible.value.trim());
             if (!Number.isInteger(n) || n < 1 || n > 4) {
                 this.reportError("KL3010", `Invalid VISIBLE "${visible.value}" in ${context}: expected "1", "2", "3" or "4" (slides shown at once on wide screens)`, visible.span);
-            }
-        }
-        // Spec 3.4: border shorthands "1px solid|dashed|dotted colour" (KL3010).
-        for (const bName of ["BORDER", "BORDERLEFT", "BORDERRIGHT", "BORDERTOP", "BORDERBOTTOM", "BTNBORDER", "TAGBORDER"]) {
-            const bProp = getProp(props, bName);
-            if (bProp !== undefined && typeof bProp.value === "string") {
-                const v = bProp.value.trim();
-                if (!/^[0-9.]+px\s+(solid|dashed|dotted)\s+(#[0-9a-fA-F]{3,8}|rgba?\([0-9.,%\s/]+\)|hsla?\([0-9.,%\s/]+\)|[a-zA-Z]+)$/.test(v)) {
-                    this.reportError("KL3010", `Invalid ${bName} "${bProp.value}" in ${context}: expected "1px solid #dddddd" (width, style solid | dashed | dotted, colour)`, bProp.span);
-                }
-            }
-        }
-        // Spec 3.4: per-corner RADIUS "24px 24px 0px 0px" (KL3026).
-        const radiusProp = getProp(props, "RADIUS");
-        if (radiusProp !== undefined && typeof radiusProp.value === "string" && /\s/.test(radiusProp.value.trim())) {
-            const parts = radiusProp.value.trim().split(/\s+/);
-            if (!(parts.length === 4 && parts.every((p) => isSize(p)))) {
-                this.reportError("KL3026", `Invalid RADIUS "${radiusProp.value}" in ${context}: expected one size such as "16px" or four per-corner sizes such as "24px 24px 0px 0px" (top-left top-right bottom-right bottom-left)`, radiusProp.span);
             }
         }
         for (const posName of ["POSITIONMID", "POSITIONSMALL"]) {
@@ -1178,32 +2683,13 @@ class Analyzer {
                 this.reportError("KL3026", `Invalid BGPOSITION "${bgPosProp.value}" in ${context}: expected percentages such as "50% 30%" or "top", "center", "bottom"`, bgPosProp.span);
             }
         }
-        // Spec 3.4: PADDINGSMALL spacing parts (KL3026).
-        const padSmallProp = getProp(props, "PADDINGSMALL");
-        if (padSmallProp !== undefined && typeof padSmallProp.value === "string") {
-            const parts = padSmallProp.value.trim().split(/\s+/);
-            if (!(parts.length >= 1 && parts.length <= 4 && parts.every((p) => isSize(p)))) {
-                this.reportError("KL3026", `Invalid PADDINGSMALL "${padSmallProp.value}" in ${context}: expected 1-4 sizes such as "14px" or "10px 20px"`, padSmallProp.span);
-            }
-        }
-        for (const name of ["LETTERSPACING", "MARGINTOP", "MARGINBOTTOM", "MARGINLEFT", "MARGINRIGHT"]) {
-            const prop = getProp(props, name);
-            if (prop !== undefined && typeof prop.value === "string" && !isSize(prop.value, { negative: name !== "LETTERSPACING" })) {
-                this.reportError("KL3026", `Invalid ${name} "${prop.value}" in ${context}: expected a size such as "2px" or "0.18em"`, prop.span, {
-                    description: `Change ${name} to "0px"`,
-                    edits: [
-                        {
-                            line: prop.span.line,
-                            column: prop.span.column,
-                            endLine: prop.span.endLine,
-                            endColumn: prop.span.endColumn,
-                            newText: `${name} "0px"`,
-                        },
-                    ],
-                });
-            }
-        }
         this.checkUrlProp(getProp(props, "BACKGROUNDIMAGE"), context);
+        this.checkUrlProp(getProp(props, "VIDEOBG"), context);
+        this.checkUrlProp(getProp(props, "VIDEOPOSTER"), context);
+        const videoBytes = getProp(props, "VIDEOBYTES");
+        if (videoBytes !== undefined && (typeof videoBytes.value !== "string" || !/^\d+$/.test(videoBytes.value.trim()))) {
+            this.reportError("KL3110", `Invalid VIDEOBYTES "${String(videoBytes.value)}" in ${context}: expected a byte count such as "2400000"`, videoBytes.span);
+        }
     }
     /** KL3019: style values must not break out of their declaration. */
     checkStyleValues(props) {
@@ -1224,7 +2710,13 @@ class Analyzer {
             if (spec === undefined)
                 continue;
             const isBool = typeof prop.value === "boolean";
-            if ((spec.type === "boolean") !== isBool) {
+            // Spec 3.11: string-typed boolean-valued style props (PEEK,
+            // MEGA, …) accept both TRUE and "true" spellings.
+            const stringBool = spec.type === "string" &&
+                spec.values?.includes("true") &&
+                spec.values?.includes("false") &&
+                (isBool || (typeof prop.value === "string" && /^(true|false)$/i.test(prop.value.trim())));
+            if (!stringBool && (spec.type === "boolean") !== isBool) {
                 this.reportError("KL3010", `Property ${prop.name} in ${context} expects a ${spec.type} value`, prop.span);
             }
         }
@@ -1495,22 +2987,62 @@ class Analyzer {
                 byName.set(table.name, table);
             }
             if (table.fields.length === 0) {
-                this.reportError("KL3031", `DATA "${table.name}" declares no FIELDs: a table needs at least one FIELD line`, table.span, {
-                    description: 'Add FIELD "name" TEXT to the table',
-                    edits: [
-                        {
-                            line: table.span.line + 1,
-                            column: 1,
-                            endLine: table.span.line + 1,
-                            endColumn: 1,
-                            newText: '        FIELD "name" TEXT\n',
-                        },
-                    ],
-                });
+                if (table.records.length > 0) {
+                    // Spec 3.10: RECORDs without a FIELD schema compile as an
+                    // untyped collection (warning), unchecked.
+                    const diagnostic = warning("KL3080", `DATA "${table.name}" declares RECORD seeds but no FIELD schema: the records compile unchecked. Add FIELD declarations (e.g. FIELD "name" TEXT REQUIRED) to get compile-time type checking of every record.`, table.span);
+                    diagnostic.fix = {
+                        description: 'Add FIELD "name" TEXT to the table',
+                        edits: [
+                            {
+                                line: table.span.line + 1,
+                                column: 1,
+                                endLine: table.span.line + 1,
+                                endColumn: 1,
+                                newText: '        FIELD "name" TEXT\n',
+                            },
+                        ],
+                    };
+                    this.diagnostics.push(diagnostic);
+                }
+                else {
+                    this.reportError("KL3031", `DATA "${table.name}" declares no FIELDs: a table needs at least one FIELD line`, table.span, {
+                        description: 'Add FIELD "name" TEXT to the table',
+                        edits: [
+                            {
+                                line: table.span.line + 1,
+                                column: 1,
+                                endLine: table.span.line + 1,
+                                endColumn: 1,
+                                newText: '        FIELD "name" TEXT\n',
+                            },
+                        ],
+                    });
+                }
             }
             const isSupabase = table.backend === "supabase";
             const isSql = table.backend === "mysql" || table.backend === "postgres";
-            if (isSupabase) {
+            const isLocal = table.backend === "local";
+            if (isLocal) {
+                // Spec 3.13: LOCAL tables are compile-time content. They
+                // need no repository, but anything that needs a runtime
+                // backend (LIVE refresh, PRIVATE encryption, data views)
+                // is KL3137 — checked here and in checkDataView.
+                const liveProp = getProp(table.props, "LIVE");
+                const isLive = table.live === true ||
+                    (liveProp !== undefined &&
+                        (liveProp.value === true ||
+                            (typeof liveProp.value === "string" && liveProp.value.trim().toUpperCase() === "TRUE")));
+                if (isLive) {
+                    this.reportError("KL3137", `DATA "${table.name}" is LOCAL but marked LIVE: live refresh needs a public backend (GITHUB or SUPABASE). Remove LIVE, or give the table a backend`, table.span);
+                }
+                for (const field of table.fields) {
+                    if (field.private || field.encrypted) {
+                        this.reportError("KL3137", `FIELD "${field.name}" in LOCAL table "${table.name}" is ${field.private ? "PRIVATE" : "ENCRYPTED"}: encryption needs a backend to protect records at rest. LOCAL records are public compile-time content — remove the flag, or give the table a backend`, field.span);
+                    }
+                }
+            }
+            else if (isSupabase) {
                 this.checkSupabaseTable(table);
             }
             else if (isSql) {
@@ -1546,7 +3078,7 @@ class Analyzer {
                         ],
                     });
             }
-            this.checkUnknownProps(table.props, new Set(["GITHUB", "REPO", "SUBMIT", "SEALKEY", "SUPABASE", "ANONKEY", "PUBLIC", "ROLES", "PERMIT", "MYSQL", "POSTGRES"]), `DATA "${table.name}"`);
+            this.checkUnknownProps(table.props, new Set(["GITHUB", "REPO", "SUBMIT", "SEALKEY", "SUPABASE", "ANONKEY", "PUBLIC", "ROLES", "PERMIT", "MYSQL", "POSTGRES", "LOCAL", "LIVE"]), `DATA "${table.name}"`);
             // PERMIT repeats by design (one line per operation).
             this.checkDuplicateProps(table.props.filter((p) => p.name !== "PERMIT"), `DATA "${table.name}"`);
             this.checkSubmitProp(getProp(table.props, "SUBMIT"), `DATA "${table.name}"`);
@@ -1667,8 +3199,9 @@ class Analyzer {
                             ],
                         });
                 }
-                if (field.type.toUpperCase() === "CHOICE" && (field.choices === undefined || field.choices.length === 0)) {
-                    this.reportError("KL3031", `CHOICE field "${field.name}" in DATA "${table.name}" has no options: write FIELD "${field.name}" CHOICE "Small,Medium,Large"`, field.span, {
+                if ((field.type.toUpperCase() === "CHOICE" || field.type.toUpperCase() === "ENUM") &&
+                    (field.choices === undefined || field.choices.length === 0)) {
+                    this.reportError("KL3031", `${field.type.toUpperCase()} field "${field.name}" in DATA "${table.name}" has no options: write FIELD "${field.name}" ${field.type.toUpperCase()} "Small,Medium,Large"`, field.span, {
                         description: 'Add options: CHOICE "Option 1,Option 2"',
                         edits: [
                             {
@@ -1748,6 +3281,7 @@ class Analyzer {
             if (table.fields.some((f) => f.perUser) && submitModeRaw === "queue") {
                 this.reportError("KL3064", `DATA "${table.name}" has PERUSER fields but takes anonymous queue submissions: anonymous submitters have no personal key, so their PERUSER values could never be encrypted. Use ENCRYPTED with SEALKEY for queue tables, or drop the queue so signed-in users write their own rows.`, table.span);
             }
+            this.checkRecords(table);
             this.checkPermits(table, isSupabase || isSql);
             const privateFields = table.fields.filter((f) => f.private);
             if (!isSupabase && !isSql && effectiveVisibility === "public" && privateFields.length > 0) {
@@ -1809,6 +3343,13 @@ class Analyzer {
         }
         // Views (KL3034 bindings/writes, KL3036 submit).
         const usedTables = new Set();
+        // Spec 3.12: a BIND displays its table too.
+        if (page.body) {
+            walkBody(page.body.children, (node) => {
+                if (node.kind === "Bind")
+                    usedTables.add(node.table);
+            });
+        }
         for (const view of views) {
             const label = view.kind === "DataTable" ? "DATATABLE" : view.kind === "DataStats" ? "DATASTATS" : "DATAFORM";
             this.checkUnknownProps(view.props, view.kind === "DataTable"
@@ -1840,6 +3381,11 @@ class Analyzer {
                 }
             }
             const table = byName.get(view.table);
+            if (table !== undefined && table.backend === "local") {
+                // Spec 3.13: data views talk to a runtime backend; LOCAL
+                // tables are compile-time content rendered with BIND.
+                this.reportError("KL3137", `${label} "${view.table}" needs a runtime backend, but DATA "${view.table}" is LOCAL (compile-time content). Render it with BIND "${view.table}", or give the table a GITHUB/SUPABASE backend`, view.span);
+            }
             if (table === undefined) {
                 const closest = closestMatch(view.table, [...byName.keys()]);
                 this.reportError("KL3034", `${label} "${view.table}" names a table with no DATA block: declare DATA "${view.table}" GITHUB "owner/repo" first`, view.span, closest === null
@@ -1914,9 +3460,30 @@ class Analyzer {
                     const raw = typeof filter.value === "string" ? filter.value : "";
                     const eq = raw.indexOf("=");
                     const filterField = eq > 0 ? raw.slice(0, eq).trim() : "";
-                    const known = filterField === "status" || table.fields.some((f) => f.name === filterField);
+                    const filterValue = eq > 0 ? raw.slice(eq + 1) : "";
+                    const field = table.fields.find((f) => f.name === filterField);
+                    const known = filterField === "status" || field !== undefined;
                     if (!known) {
-                        this.reportError("KL3034", `FILTER "${raw}" in DATATABLE "${view.table}" is not field=value on a declared field (or status): use e.g. FILTER "status=pending"`, filter.span);
+                        const closest = closestMatch(filterField, [...table.fields.map((f) => f.name), "status"]);
+                        this.reportError("KL3034", `FILTER "${raw}" in DATATABLE "${view.table}" is not field=value on a declared field (or status): use e.g. FILTER "status=pending"${closest ? `. Did you mean "${closest}"?` : ""}`, filter.span, closest === null
+                            ? undefined
+                            : this.replacePropFix(filter, `${closest}=${filterValue === "" ? "pending" : filterValue}`, `Filter on "${closest}" instead`));
+                    }
+                    else if (filterField === "status") {
+                        const statuses = ["pending", "approved", "rejected", "paid"];
+                        if (!statuses.includes(filterValue.trim().toLowerCase())) {
+                            const closest = closestMatch(filterValue.trim().toLowerCase(), statuses) ?? "pending";
+                            this.reportError("KL3083", `FILTER "${raw}" in DATATABLE "${view.table}" filters on status "${filterValue}", which is not a record status (${statuses.join(", ")})`, filter.span, this.replacePropFix(filter, `status=${closest}`, `Filter on status "${closest}"`));
+                        }
+                    }
+                    else if (field !== undefined) {
+                        // Spec 3.10: the FILTER value must fit the field's type.
+                        const problem = this.fieldValueProblem(field, filterValue);
+                        if (problem !== null) {
+                            this.reportError("KL3083", `FILTER "${raw}" in DATATABLE "${view.table}" compares ${field.type.toUpperCase()} field "${filterField}" with "${filterValue}", which ${problem.problem}`, filter.span, problem.fixed === undefined
+                                ? undefined
+                                : this.replacePropFix(filter, `${filterField}=${problem.fixed}`, `Filter on "${filterField}=${problem.fixed}"`));
+                        }
                     }
                 }
                 this.checkViewQuery(view, table, byName);
@@ -1961,7 +3528,7 @@ class Analyzer {
         }
         for (const table of tables) {
             if (!usedTables.has(table.name)) {
-                this.reportWarning("KL3034", `DATA "${table.name}" is never displayed: add DATATABLE "${table.name}" or DATAFORM "${table.name}" to the BODY`, table.span);
+                this.reportWarning("KL3034", `DATA "${table.name}" is never displayed: add DATATABLE "${table.name}", DATAFORM "${table.name}" or BIND "${table.name}" to the BODY`, table.span);
             }
         }
         // LOGIN must match a backend on the page (KL3057). LOGIN "api"
@@ -1978,6 +3545,546 @@ class Analyzer {
         }
         this.checkActionsAndPayments(page, byName);
         this.checkFunctionsAndApis(page, byName);
+    }
+    /** Placeholder seed value for a field type (KL3078 fix). */
+    recordPlaceholder(field) {
+        switch (field.type.toUpperCase()) {
+            case "BOOL":
+                return "TRUE";
+            case "NUMBER":
+                return '"0"';
+            case "MONEY":
+                return '"0.00"';
+            case "DATE":
+                return '"2026-01-01"';
+            case "EMAIL":
+                return '"name@example.com"';
+            case "TEL":
+                return '"+440000000000"';
+            case "URL":
+                return '"https://example.com"';
+            case "IMAGE":
+                return '"image.jpg"';
+            case "CHOICE":
+            case "ENUM":
+                return `"${field.choices?.[0] ?? "Option"}"`;
+            case "RELATION":
+                return '"record-id"';
+            default:
+                return '"value"';
+        }
+    }
+    /** A real YYYY-MM-DD calendar date? */
+    isRealDate(value) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+        if (match === null)
+            return false;
+        const y = Number(match[1]);
+        const m = Number(match[2]);
+        const d = Number(match[3]);
+        const date = new Date(Date.UTC(y, m - 1, d));
+        return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+    }
+    /** A record URL value: allowed scheme or relative, no whitespace. */
+    isRecordUrl(value) {
+        const v = value.trim();
+        if (v === "" || /[\s\u0000-\u0020\u007f]/.test(v))
+            return false;
+        if (!isValidUrl(v))
+            return false;
+        if (/^https?:\/\//i.test(v)) {
+            try {
+                return new URL(v).hostname !== "";
+            }
+            catch {
+                return false;
+            }
+        }
+        return true;
+    }
+    /** A record IMAGE value: a URL/path ending in an image extension. */
+    isRecordImage(value) {
+        if (!this.isRecordUrl(value))
+            return false;
+        const pathOnly = value.trim().split(/[?#]/)[0];
+        return /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(pathOnly);
+    }
+    /**
+     * Type-check one string value against a FIELD type (shared by
+     * RECORD seeds and FILTER values). Returns a problem
+     * description plus a corrected value when one is mechanical.
+     */
+    fieldValueProblem(field, raw) {
+        const type = field.type.toUpperCase();
+        const value = raw.trim();
+        switch (type) {
+            case "TEXT":
+            case "PASSWORD":
+                return null;
+            case "NUMBER":
+                return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)
+                    ? null
+                    : { problem: `is not a number`, fixed: "0" };
+            case "MONEY": {
+                if (/^[£$€]?\s?\d+(?:\.\d{1,2})?$/.test(value))
+                    return null;
+                const numeric = /(\d+(?:\.\d+)?)/.exec(value.replace(/,/g, ""));
+                const n = numeric !== null ? Number(numeric[1]) : Number.NaN;
+                return {
+                    problem: `is not a money amount (expected e.g. "4.50" or "£4.50")`,
+                    ...(Number.isFinite(n) && n >= 0 ? { fixed: n.toFixed(2) } : { fixed: "0.00" }),
+                };
+            }
+            case "BOOL":
+                return /^(true|false)$/i.test(value)
+                    ? null
+                    : {
+                        problem: `is not a boolean (expected TRUE or FALSE)`,
+                        fixed: /^(yes|y|1)$/i.test(value) ? "true" : /^(no|n|0)$/i.test(value) ? "false" : "true",
+                    };
+            case "DATE": {
+                if (this.isRealDate(value))
+                    return null;
+                const loose = /^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$/.exec(value);
+                const fixed = loose !== null
+                    ? `${loose[1]}-${loose[2].padStart(2, "0")}-${loose[3].padStart(2, "0")}`
+                    : "2026-01-01";
+                return { problem: `is not a real date in YYYY-MM-DD form`, fixed };
+            }
+            case "EMAIL":
+                return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+                    ? null
+                    : { problem: `is not an email address`, fixed: "name@example.com" };
+            case "TEL":
+                return /^\+?[0-9][0-9 ()-]{5,}$/.test(value)
+                    ? null
+                    : { problem: `is not a phone number`, fixed: "+440000000000" };
+            case "URL":
+                return this.isRecordUrl(value)
+                    ? null
+                    : { problem: `is not a valid URL (http:, https:, mailto:, tel: or a relative path)`, fixed: "https://example.com" };
+            case "IMAGE":
+                return this.isRecordImage(value)
+                    ? null
+                    : { problem: `is not an image URL/path (expected e.g. "photos/soup.jpg" or an https image URL)`, fixed: "image.jpg" };
+            case "CHOICE":
+            case "ENUM": {
+                const choices = field.choices ?? [];
+                if (choices.includes(value))
+                    return null;
+                const closest = closestMatch(value, choices) ?? choices[0];
+                return {
+                    problem: `is not one of the declared ${type} options (${choices.join(", ")})`,
+                    ...(closest !== undefined ? { fixed: closest } : {}),
+                };
+            }
+            case "RELATION":
+                return value !== "" ? null : { problem: `is empty (a RELATION value is the target record's id)`, fixed: "record-id" };
+            default:
+                return null;
+        }
+    }
+    /**
+     * RECORD seed validation (spec 3.10, KL3077–KL3082): every
+     * seed value is type-checked against the table's FIELD
+     * schema at compile time.
+     */
+    checkRecords(table) {
+        if (table.records.length === 0 || table.fields.length === 0)
+            return;
+        const fieldByName = new Map();
+        for (const field of table.fields) {
+            if (!fieldByName.has(field.name))
+                fieldByName.set(field.name, field);
+        }
+        const removeLineFix = (span, description) => ({
+            description,
+            edits: [{ line: span.line, column: 1, endLine: span.line + 1, endColumn: 1, newText: "" }],
+        });
+        for (const record of table.records) {
+            const seen = new Set();
+            for (const entry of record.values) {
+                if (seen.has(entry.name)) {
+                    this.reportError("KL3082", `RECORD in DATA "${table.name}" sets field "${entry.name}" twice: each field may appear once per RECORD`, entry.span, removeLineFix(entry.span, `Remove the duplicate "${entry.name}" line`));
+                    continue;
+                }
+                seen.add(entry.name);
+                const field = fieldByName.get(entry.name);
+                if (field === undefined) {
+                    const closest = closestMatch(entry.name, [...fieldByName.keys()]);
+                    this.reportError("KL3079", `RECORD in DATA "${table.name}" sets unknown field "${entry.name}": the table declares ${[...fieldByName.keys()].map((f) => `"${f}"`).join(", ")}${closest ? `. Did you mean "${closest}"?` : ""}`, entry.nameSpan, closest === null
+                        ? removeLineFix(entry.span, `Remove the unknown "${entry.name}" line`)
+                        : {
+                            description: `Rename "${entry.name}" to "${closest}"`,
+                            edits: [
+                                {
+                                    line: entry.nameSpan.line,
+                                    column: entry.nameSpan.column,
+                                    endLine: entry.nameSpan.endLine,
+                                    endColumn: entry.nameSpan.endColumn,
+                                    newText: `"${closest}"`,
+                                },
+                            ],
+                        });
+                    continue;
+                }
+                if (field.owner) {
+                    this.reportError("KL3077", `RECORD in DATA "${table.name}" sets OWNER field "${entry.name}": owner ids come from the signed-in user at runtime and cannot be seeded from source`, entry.span, removeLineFix(entry.span, `Remove the "${entry.name}" line (owners are set at runtime)`));
+                    continue;
+                }
+                if (field.private || field.encrypted) {
+                    this.reportError("KL3077", `RECORD in DATA "${table.name}" sets ${field.encrypted ? "ENCRYPTED" : "PRIVATE"} field "${entry.name}": private values must never be seeded from source (they would sit in plaintext in the repository). Seed records carry public fields only; private fields are filled by submissions.`, entry.span, removeLineFix(entry.span, `Remove the "${entry.name}" line (private fields cannot be seeded)`));
+                    continue;
+                }
+                const type = field.type.toUpperCase();
+                if (type === "CHOICE" || type === "ENUM") {
+                    if (typeof entry.value !== "string") {
+                        const fixed = field.choices?.[0] ?? "Option";
+                        this.reportError("KL3077", `RECORD value for ${type} field "${entry.name}" in DATA "${table.name}" is a boolean: ${type} values are quoted strings, one of ${(field.choices ?? []).join(", ")}`, entry.valueSpan, {
+                            description: `Change "${entry.name}" to "${fixed}"`,
+                            edits: [
+                                {
+                                    line: entry.valueSpan.line,
+                                    column: entry.valueSpan.column,
+                                    endLine: entry.valueSpan.endLine,
+                                    endColumn: entry.valueSpan.endColumn,
+                                    newText: `"${fixed}"`,
+                                },
+                            ],
+                        });
+                    }
+                    else {
+                        const problem = this.fieldValueProblem(field, entry.value);
+                        if (problem !== null) {
+                            this.reportError("KL3081", `RECORD value "${entry.value}" for ${type} field "${entry.name}" in DATA "${table.name}" ${problem.problem}`, entry.valueSpan, problem.fixed === undefined
+                                ? undefined
+                                : {
+                                    description: `Change "${entry.name}" to "${problem.fixed}"`,
+                                    edits: [
+                                        {
+                                            line: entry.valueSpan.line,
+                                            column: entry.valueSpan.column,
+                                            endLine: entry.valueSpan.endLine,
+                                            endColumn: entry.valueSpan.endColumn,
+                                            newText: `"${problem.fixed}"`,
+                                        },
+                                    ],
+                                });
+                        }
+                    }
+                    continue;
+                }
+                if (type === "BOOL") {
+                    if (typeof entry.value === "boolean")
+                        continue;
+                    const problem = this.fieldValueProblem(field, entry.value);
+                    if (problem !== null) {
+                        this.reportError("KL3077", `RECORD value "${entry.value}" for BOOL field "${entry.name}" in DATA "${table.name}" ${problem.problem}: write TRUE or FALSE`, entry.valueSpan, {
+                            description: `Change "${entry.name}" to ${(problem.fixed ?? "true").toUpperCase()}`,
+                            edits: [
+                                {
+                                    line: entry.valueSpan.line,
+                                    column: entry.valueSpan.column,
+                                    endLine: entry.valueSpan.endLine,
+                                    endColumn: entry.valueSpan.endColumn,
+                                    newText: (problem.fixed ?? "true").toUpperCase(),
+                                },
+                            ],
+                        });
+                    }
+                    continue;
+                }
+                if (typeof entry.value !== "string") {
+                    const fixed = this.recordPlaceholder(field);
+                    this.reportError("KL3077", `RECORD value for ${type} field "${entry.name}" in DATA "${table.name}" is a boolean: ${type} values are quoted strings, e.g. "${entry.name}" ${fixed}`, entry.valueSpan, {
+                        description: `Change "${entry.name}" to ${fixed}`,
+                        edits: [
+                            {
+                                line: entry.valueSpan.line,
+                                column: entry.valueSpan.column,
+                                endLine: entry.valueSpan.endLine,
+                                endColumn: entry.valueSpan.endColumn,
+                                newText: fixed,
+                            },
+                        ],
+                    });
+                    continue;
+                }
+                if (field.required && entry.value.trim() === "") {
+                    const fixed = this.recordPlaceholder(field);
+                    this.reportError("KL3078", `RECORD in DATA "${table.name}" leaves REQUIRED field "${entry.name}" empty: give it a value, e.g. "${entry.name}" ${fixed}`, entry.valueSpan, {
+                        description: `Set "${entry.name}" to ${fixed}`,
+                        edits: [
+                            {
+                                line: entry.valueSpan.line,
+                                column: entry.valueSpan.column,
+                                endLine: entry.valueSpan.endLine,
+                                endColumn: entry.valueSpan.endColumn,
+                                newText: fixed,
+                            },
+                        ],
+                    });
+                    continue;
+                }
+                const problem = this.fieldValueProblem(field, entry.value);
+                if (problem !== null) {
+                    this.reportError("KL3077", `RECORD value "${entry.value}" for ${type} field "${entry.name}" in DATA "${table.name}" ${problem.problem}`, entry.valueSpan, problem.fixed === undefined
+                        ? undefined
+                        : {
+                            description: `Change "${entry.name}" to "${problem.fixed}"`,
+                            edits: [
+                                {
+                                    line: entry.valueSpan.line,
+                                    column: entry.valueSpan.column,
+                                    endLine: entry.valueSpan.endLine,
+                                    endColumn: entry.valueSpan.endColumn,
+                                    newText: `"${problem.fixed}"`,
+                                },
+                            ],
+                        });
+                }
+            }
+            for (const field of table.fields) {
+                if (!field.required || field.owner || field.private || field.encrypted)
+                    continue;
+                if (seen.has(field.name))
+                    continue;
+                const placeholder = this.recordPlaceholder(field);
+                this.reportError("KL3078", `RECORD in DATA "${table.name}" is missing REQUIRED field "${field.name}" (${field.type.toUpperCase()}): add "${field.name}" ${placeholder} to the RECORD`, record.span, {
+                    description: `Add "${field.name}" ${placeholder} to the RECORD`,
+                    edits: [
+                        {
+                            line: record.span.line + 1,
+                            column: 1,
+                            endLine: record.span.line + 1,
+                            endColumn: 1,
+                            newText: `        "${field.name}" ${placeholder}\n`,
+                        },
+                    ],
+                });
+            }
+        }
+    }
+    /**
+     * Live-Data bindings (spec 3.12, KL3121–KL3130): BIND views
+     * rendering DATA rows as content, with a build-time snapshot
+     * and — for live bindings — runtime refresh from the backend.
+     * The checks keep the freshness contract honest: placeholders
+     * name real public fields, live reads resolve to a public
+     * backend URL, private data can never enter a snapshot, and
+     * templates stay inside the renderable vocabulary.
+     */
+    checkLive(page) {
+        // DATA LIVE prop values must be boolean (header LIVE needs none).
+        for (const table of page.data) {
+            const liveProp = getProp(table.props, "LIVE");
+            if (liveProp !== undefined &&
+                liveProp.value !== true &&
+                liveProp.value !== false &&
+                !(typeof liveProp.value === "string" && ["TRUE", "FALSE"].includes(liveProp.value.trim().toUpperCase()))) {
+                this.reportError("KL3127", `Invalid LIVE "${String(liveProp.value)}" in DATA "${table.name}": expected TRUE or FALSE`, liveProp.span, {
+                    description: "Change LIVE to TRUE",
+                    edits: [
+                        {
+                            line: liveProp.span.line,
+                            column: liveProp.span.column,
+                            endLine: liveProp.span.endLine,
+                            endColumn: liveProp.span.endColumn,
+                            newText: "LIVE TRUE",
+                        },
+                    ],
+                });
+            }
+        }
+        if (page.body === null)
+            return;
+        const byName = new Map(page.data.map((t) => [t.name, t]));
+        const schemas = new Map(extractDataSchema(page).map((s) => [s.name, s]));
+        // Collect BINDs with placement context (KL3129: not in FORM).
+        const binds = [];
+        const collect = (nodes, inForm) => {
+            for (const node of nodes) {
+                if (node.kind === "Bind")
+                    binds.push({ node, inForm });
+                if (node.kind === "Container" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "Use" || node.kind === "Consent") {
+                    collect(node.children, inForm);
+                }
+                else if (node.kind === "Form") {
+                    collect(node.children, true);
+                }
+                else if (node.kind === "FormStep") {
+                    collect(node.children, true);
+                }
+                else if (node.kind === "Tabs") {
+                    for (const tab of node.tabs)
+                        collect(tab.children, inForm);
+                }
+                else if (node.kind === "Accordion" || node.kind === "Steps") {
+                    for (const item of node.items)
+                        collect(item.children, inForm);
+                }
+            }
+        };
+        collect(page.body.children, false);
+        // LIVE tables with no BIND: snapshot machinery unused (warn).
+        const boundTables = new Set(binds.map((b) => b.node.table));
+        for (const table of page.data) {
+            if (tableIsLive(table) && !boundTables.has(table.name)) {
+                this.reportWarning("KL3128", `DATA "${table.name}" is LIVE but no BIND renders it: add BIND "${table.name}" with a TEMPLATE, or remove LIVE`, table.span);
+            }
+        }
+        for (const { node, inForm } of binds) {
+            if (inForm) {
+                this.reportError("KL3129", `BIND "${node.table}" sits inside a FORM: bindings render content rows, not form fields — move the BIND outside the FORM`, node.span);
+            }
+            this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "CLASS", "ID", "LIVE"]), `BIND "${node.table}"`);
+            this.checkDuplicateProps(node.props, `BIND "${node.table}"`);
+            const liveProp = getProp(node.props, "LIVE");
+            if (liveProp !== undefined &&
+                liveProp.value !== true &&
+                liveProp.value !== false &&
+                !(typeof liveProp.value === "string" && ["TRUE", "FALSE"].includes(liveProp.value.trim().toUpperCase()))) {
+                this.reportError("KL3127", `Invalid LIVE "${String(liveProp.value)}" in BIND "${node.table}": expected TRUE or FALSE`, liveProp.span, {
+                    description: "Change LIVE to TRUE",
+                    edits: [
+                        {
+                            line: liveProp.span.line,
+                            column: liveProp.span.column,
+                            endLine: liveProp.span.endLine,
+                            endColumn: liveProp.span.endColumn,
+                            newText: "LIVE TRUE",
+                        },
+                    ],
+                });
+            }
+            const refreshProp = getProp(node.props, "REFRESH");
+            if (refreshProp !== undefined) {
+                const raw = typeof refreshProp.value === "string" ? refreshProp.value.trim() : "";
+                const n = Number(raw);
+                if (!Number.isInteger(n) || !(n === 0 || (n >= LIVE_REFRESH_MIN && n <= LIVE_REFRESH_MAX))) {
+                    this.reportError("KL3127", `Invalid REFRESH "${String(refreshProp.value)}" in BIND "${node.table}": expected "0" (fetch once) or a whole number of seconds from ${LIVE_REFRESH_MIN} to ${LIVE_REFRESH_MAX}`, refreshProp.span, {
+                        description: 'Change REFRESH to "60"',
+                        edits: [
+                            {
+                                line: refreshProp.span.line,
+                                column: refreshProp.span.column,
+                                endLine: refreshProp.span.endLine,
+                                endColumn: refreshProp.span.endColumn,
+                                newText: 'REFRESH "60"',
+                            },
+                        ],
+                    });
+                }
+            }
+            const table = byName.get(node.table);
+            if (table === undefined) {
+                const closest = closestMatch(node.table, [...byName.keys()]);
+                this.reportError("KL3121", `BIND "${node.table}" names a table with no DATA block: declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`, node.tableSpan ?? node.span, closest === null || node.tableSpan === undefined
+                    ? undefined
+                    : {
+                        description: `Bind to DATA "${closest}"`,
+                        edits: [
+                            {
+                                line: node.tableSpan.line,
+                                column: node.tableSpan.column,
+                                endLine: node.tableSpan.endLine,
+                                endColumn: node.tableSpan.endColumn,
+                                newText: `"${closest}"`,
+                            },
+                        ],
+                    });
+                continue;
+            }
+            const live = bindingIsLive(node, table);
+            const schema = schemas.get(node.table);
+            // Template shape (KL3126).
+            if (node.template.length === 0) {
+                this.reportError("KL3126", `BIND "${node.table}" has no TEMPLATE: add a TEMPLATE block with one row's content, e.g. H3 "{${table.fields[0]?.name ?? "name"}}"`, node.span, {
+                    description: "Add a TEMPLATE block",
+                    edits: [
+                        {
+                            line: node.span.line + 1,
+                            column: 1,
+                            endLine: node.span.line + 1,
+                            endColumn: 1,
+                            newText: `    TEMPLATE\n        P "{${table.fields[0]?.name ?? "name"}}"\n    END TEMPLATE\n`,
+                        },
+                    ],
+                });
+            }
+            const checkTemplate = (nodes) => {
+                for (const child of nodes) {
+                    if (!LIVE_TEMPLATE_KINDS.has(child.kind)) {
+                        this.reportError("KL3126", `BIND "${node.table}" TEMPLATE holds a ${child.kind} node: templates render text, containers, links, images and buttons only (no forms, inputs, data views, calls or nested bindings)`, child.span);
+                        continue;
+                    }
+                    if (child.kind === "Container" || child.kind === "Use" || child.kind === "Plugin") {
+                        checkTemplate(child.children);
+                    }
+                }
+            };
+            checkTemplate(node.template);
+            // Placeholder fields (KL3122 unknown, KL3124 private exposure).
+            const fieldByName = new Map((schema?.fields ?? []).map((f) => [f.name, f]));
+            for (const { name, node: holder } of templatePlaceholders(node.template)) {
+                const field = fieldByName.get(name);
+                if (field === undefined) {
+                    const closest = closestMatch(name, [...fieldByName.keys()]);
+                    this.reportError("KL3122", `BIND "${node.table}" TEMPLATE references {${name}}, but DATA "${node.table}" declares no field "${name}"${closest ? ` — did you mean {${closest}}?` : ""}`, holder.span);
+                }
+                else if (!isLiveExposedField(field)) {
+                    this.reportError("KL3124", `BIND "${node.table}" TEMPLATE renders {${name}}, but field "${name}" is ${field.owner ? "OWNER" : field.type === "PASSWORD" ? "a PASSWORD" : "PRIVATE/ENCRYPTED"}: live bindings publish public content only — remove the placeholder or make the field public`, holder.span);
+                }
+            }
+            // Placeholders hiding in non-placeholder props (KL3126).
+            const scanProps = (nodes) => {
+                for (const child of nodes) {
+                    if (LIVE_PROP_BLOCK_KINDS.has(child.kind)) {
+                        const pb = child;
+                        for (const prop of pb.props) {
+                            if (typeof prop.value === "string" && extractPlaceholders(prop.value).length > 0) {
+                                const allowed = ["URL", "SOURCE", "SRC", "ALT", "CAPTION", "TEXT", "LABEL", "TITLE"].includes(prop.name);
+                                if (!allowed) {
+                                    this.reportError("KL3126", `BIND "${node.table}" TEMPLATE puts a {field} placeholder in ${prop.name}: placeholders belong in text or in URL/SOURCE/ALT/CAPTION/TEXT/LABEL/TITLE props`, prop.span);
+                                }
+                            }
+                        }
+                    }
+                    if (child.kind === "Container" || child.kind === "Use" || child.kind === "Plugin")
+                        scanProps(child.children);
+                }
+            };
+            scanProps(node.template);
+            if (!live)
+                continue;
+            // LOCAL tables report KL3137 in checkData; live read checks
+            // would only duplicate it.
+            if (table.backend === "local")
+                continue;
+            // Live requirements: typed schema, public read, resolvable URL.
+            if (table.fields.length === 0) {
+                this.reportError("KL3128", `BIND "${node.table}" is live but DATA "${node.table}" declares no FIELD schema: live rows are validated against the typed schema before they may replace the snapshot — add FIELD declarations`, table.span);
+            }
+            if (table.records.length === 0) {
+                this.reportWarning("KL3128", `Live BIND "${node.table}" has no RECORD snapshot: first paint and no-JS visitors see the EMPTY text until the backend answers. Add RECORD seeds to DATA "${node.table}" (kelik db create seeds the backend from the same records)`, node.span);
+            }
+            if (schema !== undefined) {
+                // Public-read requirement (KL3125).
+                if (schema.backend === "supabase" && schema.public !== true && this.liveConfig?.readUrl === undefined) {
+                    this.reportError("KL3125", `Live BIND "${node.table}" reads anonymously, but DATA "${node.table}" is not PUBLIC TRUE: row-level security would refuse the read. Add PUBLIC TRUE to the table (public content only), or point kelik.json "live.readUrl" at a public read endpoint`, table.span);
+                }
+                if ((schema.backend ?? "github") === "github" && this.liveConfig?.readUrl === undefined) {
+                    const recorded = schema.repo !== "" ? this.dataRepos?.[schema.repo] : undefined;
+                    const visibility = recorded ?? schema.visibility;
+                    if (visibility !== "public") {
+                        this.reportError("KL3125", `Live BIND "${node.table}" reads data/${node.table}.json anonymously, but repository "${schema.repo}" is not recorded public: live content must be publicly readable. Make the repository public (REPO "public"), or point kelik.json "live.readUrl" at a public read endpoint`, table.span);
+                    }
+                }
+                if (resolveLiveReadUrl(schema, this.liveConfig) === null) {
+                    this.reportError("KL3123", `Live BIND "${node.table}" has no resolvable read URL: connect the backend (DATA … SUPABASE "https://…" with kelik.json "supabase", a GITHUB "owner/repo", or kelik.json "live": { "backend": "supabase"|"github", … }) so the runtime knows where to fetch rows`, node.span);
+                }
+            }
+        }
     }
     /**
      * ROLES / PERMIT validation (KL3064, spec 3.8) plus the privacy
@@ -2068,19 +4175,37 @@ class Analyzer {
                 const entry = part.trim();
                 const dot = entry.indexOf(".");
                 if (dot <= 0) {
-                    this.reportError("KL3063", `JOIN "${entry}" in DATATABLE "${view.table}" is not table.field: write e.g. JOIN "customers.name"`, joinProp.span);
+                    const relationNames = [...relations.keys()];
+                    const suggestedTable = relations.has(entry) ? entry : closestMatch(entry, relationNames);
+                    this.reportError("KL3063", `JOIN "${entry}" in DATATABLE "${view.table}" is not table.field: write e.g. JOIN "customers.name"`, joinProp.span, suggestedTable === null
+                        ? undefined
+                        : this.replacePropFix(joinProp, raw.replace(entry, `${suggestedTable}.id`), `Join "${suggestedTable}.id" instead`));
                     continue;
                 }
                 const targetName = entry.slice(0, dot);
                 const targetField = entry.slice(dot + 1);
                 if (!relations.has(targetName)) {
-                    this.reportError("KL3063", `JOIN "${entry}" in DATATABLE "${view.table}" has no relation to follow: DATA "${view.table}" declares no RELATION field to "${targetName}". Add FIELD "${targetName.replace(/-/g, "_")}_id" RELATION "${targetName}" to DATA "${view.table}" first.`, joinProp.span);
+                    const relationFieldName = `${targetName.replace(/-/g, "_")}_id`;
+                    this.reportError("KL3063", `JOIN "${entry}" in DATATABLE "${view.table}" has no relation to follow: DATA "${view.table}" declares no RELATION field to "${targetName}". Add FIELD "${relationFieldName}" RELATION "${targetName}" to DATA "${view.table}" first.`, joinProp.span, {
+                        description: `Add FIELD "${relationFieldName}" RELATION "${targetName}" to DATA "${view.table}"`,
+                        edits: [
+                            {
+                                line: table.span.line + 1,
+                                column: 1,
+                                endLine: table.span.line + 1,
+                                endColumn: 1,
+                                newText: `        FIELD "${relationFieldName}" RELATION "${targetName}"\n`,
+                            },
+                        ],
+                    });
                     continue;
                 }
                 const target = byName.get(targetName);
                 if (target !== undefined && targetField !== "id" && !target.fields.some((f) => f.name === targetField)) {
                     const closest = closestMatch(targetField, target.fields.map((f) => f.name));
-                    this.reportError("KL3063", `JOIN "${entry}" in DATATABLE "${view.table}" names field "${targetField}", which DATA "${targetName}" does not declare${closest ? `: did you mean "${targetName}.${closest}"?` : ""}`, joinProp.span);
+                    this.reportError("KL3063", `JOIN "${entry}" in DATATABLE "${view.table}" names field "${targetField}", which DATA "${targetName}" does not declare${closest ? `: did you mean "${targetName}.${closest}"?` : ""}`, joinProp.span, closest === null
+                        ? undefined
+                        : this.replacePropFix(joinProp, raw.replace(entry, `${targetName}.${closest}`), `Join "${targetName}.${closest}" instead`));
                 }
             }
         }
@@ -2101,7 +4226,13 @@ class Analyzer {
             }
             for (const field of fields) {
                 if (!knownField(field) || field === "created" || field === "status") {
-                    this.reportError("KL3066", `SEARCH field "${field}" in DATATABLE "${view.table}" is not a declared text field of DATA "${view.table}": SEARCH matches text columns, e.g. SEARCH "name,item"`, searchProp.span);
+                    const textFields = table.fields
+                        .filter((f) => ["TEXT", "EMAIL", "TEL", "URL", "CHOICE", "ENUM", "IMAGE"].includes(f.type.toUpperCase()))
+                        .map((f) => f.name);
+                    const closest = closestMatch(field, textFields) ?? textFields[0] ?? null;
+                    this.reportError("KL3066", `SEARCH field "${field}" in DATATABLE "${view.table}" is not a declared text field of DATA "${view.table}": SEARCH matches text columns, e.g. SEARCH "name,item"${closest ? `. Did you mean "${closest}"?` : ""}`, searchProp.span, closest === null
+                        ? undefined
+                        : this.replacePropFix(searchProp, fields.map((f) => (f === field ? closest : f)).join(","), `Search "${closest}" instead`));
                 }
             }
         }
@@ -2112,10 +4243,14 @@ class Analyzer {
             const field = parts[0] ?? "";
             const dir = (parts[1] ?? "asc").toLowerCase();
             if (!knownField(field)) {
-                this.reportError("KL3066", `SORT "${raw}" in DATATABLE "${view.table}" names unknown field "${field}": sort by a declared field or "created", e.g. SORT "created desc"`, sortProp.span);
+                const closest = closestMatch(field, [...table.fields.map((f) => f.name), "created", "status"]);
+                this.reportError("KL3066", `SORT "${raw}" in DATATABLE "${view.table}" names unknown field "${field}": sort by a declared field or "created", e.g. SORT "created desc"${closest ? `. Did you mean "${closest}"?` : ""}`, sortProp.span, closest === null
+                    ? undefined
+                    : this.replacePropFix(sortProp, `${closest} ${dir === "desc" ? "desc" : "asc"}`, `Sort by "${closest}" instead`));
             }
             else if (dir !== "asc" && dir !== "desc") {
-                this.reportError("KL3066", `SORT "${raw}" in DATATABLE "${view.table}" has direction "${parts[1]}": expected "asc" or "desc", e.g. SORT "created desc"`, sortProp.span);
+                const closest = closestMatch(dir, ["asc", "desc"]) ?? "asc";
+                this.reportError("KL3066", `SORT "${raw}" in DATATABLE "${view.table}" has direction "${parts[1]}": expected "asc" or "desc", e.g. SORT "created desc"`, sortProp.span, this.replacePropFix(sortProp, `${field} ${closest}`, `Sort "${closest}" instead`));
             }
         }
     }
@@ -2359,13 +4494,18 @@ class Analyzer {
             }
             for (const name of names) {
                 const field = table.fields.find((f) => f.name === name);
+                const numeric = table.fields.filter((f) => ["NUMBER", "MONEY"].includes(f.type.toUpperCase()));
                 if (field === undefined) {
-                    const numeric = table.fields.filter((f) => ["NUMBER", "MONEY"].includes(f.type.toUpperCase()));
                     const closest = closestMatch(name, numeric.map((f) => f.name));
-                    this.reportError("KL3075", `SUM names "${name}" in DATASTATS "${view.table}", which is not a field of DATA "${view.table}"${closest ? `: did you mean "${closest}"?` : `: numeric fields are ${numeric.map((f) => f.name).join(", ") || "none — add a NUMBER or MONEY field first"}`}`, sum.span);
+                    this.reportError("KL3075", `SUM names "${name}" in DATASTATS "${view.table}", which is not a field of DATA "${view.table}"${closest ? `: did you mean "${closest}"?` : `: numeric fields are ${numeric.map((f) => f.name).join(", ") || "none — add a NUMBER or MONEY field first"}`}`, sum.span, closest === null
+                        ? undefined
+                        : this.replacePropFix(sum, names.map((n) => (n === name ? closest : n)).join(","), `Sum "${closest}" instead`));
                 }
                 else if (!["NUMBER", "MONEY"].includes(field.type.toUpperCase())) {
-                    this.reportError("KL3075", `SUM field "${name}" in DATASTATS "${view.table}" is ${field.type}: only NUMBER and MONEY fields can be summed`, sum.span);
+                    const replacement = numeric[0]?.name;
+                    this.reportError("KL3075", `SUM field "${name}" in DATASTATS "${view.table}" is ${field.type}: only NUMBER and MONEY fields can be summed`, sum.span, replacement === undefined
+                        ? undefined
+                        : this.replacePropFix(sum, names.map((n) => (n === name ? replacement : n)).join(","), `Sum "${replacement}" instead`));
                 }
             }
         }
@@ -2582,11 +4722,14 @@ class Analyzer {
                     if (!KNOWN_LEAF_TAGS.has(node.tag)) {
                         this.reportError("KL3001", `Unknown command "${node.tag}"`, node.span);
                     }
-                    // Spec 3.7 heading style overrides.
+                    // Spec 3.7 heading style overrides (CODE adds box props).
                     if (node.props && node.props.length > 0) {
-                        this.checkUnknownProps(node.props, new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS"]), node.tag);
+                        this.checkUnknownProps(node.props, node.tag === "CODE"
+                            ? new Set(["SIZE", "PADDING", "COLOR", "BACKGROUND", "RADIUS", "LINEHEIGHT", "FONT", "MARGINTOP", "MARGINBOTTOM", "CLASS"])
+                            : new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS"]), node.tag);
                         this.checkDuplicateProps(node.props, node.tag);
                         this.checkStyleValues(node.props);
+                        this.checkColourAndLengthProps(node.props, node.tag);
                         this.checkClassRefs(node.props, node.tag);
                     }
                     // Spec 3.1 heading accents: each segment must occur in
@@ -2620,19 +4763,35 @@ class Analyzer {
                             if (accent.link !== undefined && !isValidUrl(accent.link)) {
                                 this.reportError("KL3003", `Invalid ACCENT LINK "${accent.link}": use an http:, https:, mailto:, tel: or relative URL`, accent.span);
                             }
-                            if (accent.weight !== undefined && !/^(bold|normal|[1-9]00)$/i.test(accent.weight.trim())) {
-                                this.reportError("KL3010", `Invalid ACCENT WEIGHT "${accent.weight}": expected "bold", "normal" or a weight such as "700"`, accent.span);
-                            }
-                            if (!isValidColorValue(accent.color) && !isValidAccentGradient(accent.color)) {
-                                this.reportError("KL3028", `Invalid ACCENT colour "${accent.color}": use a CSS colour such as "#1B5FD9" or a linear gradient such as "linear-gradient(92deg,#2EE6A8,#7C6CFF)" (spec 3.9)`, accent.span, {
-                                    description: `Replace "${accent.color}" with a CSS colour such as "#1B5FD9"`,
+                            if (accent.link !== undefined && isValidUrl(accent.link)) {
+                                this.checkLocalLink(accent.link, accent.span, `${node.tag} ACCENT`, (target) => ({
+                                    description: `Change the ACCENT link to "${target}"`,
                                     edits: [
                                         {
                                             line: accent.span.line,
                                             column: accent.span.column,
                                             endLine: accent.span.endLine,
                                             endColumn: accent.span.endColumn,
-                                            newText: `ACCENT "${accent.text}" "#1B5FD9"`,
+                                            newText: `ACCENT "${accent.text}" "${accent.color}"${accent.weight !== undefined ? ` WEIGHT "${accent.weight}"` : ""} LINK "${target}"`,
+                                        },
+                                    ],
+                                }));
+                            }
+                            if (accent.weight !== undefined && !/^(bold|normal|[1-9]00)$/i.test(accent.weight.trim())) {
+                                this.reportError("KL3010", `Invalid ACCENT WEIGHT "${accent.weight}": expected "bold", "normal" or a weight such as "700"`, accent.span);
+                            }
+                            if (!isValidColorValue(accent.color) && !isValidAccentGradient(accent.color)) {
+                                const suggestion = (/gradient\(/i.test(accent.color) ? suggestGradient(accent.color) : suggestColor(accent.color)) ??
+                                    "#1B5FD9";
+                                this.reportError("KL3028", `Invalid ACCENT colour "${accent.color}": use a CSS colour such as "#1B5FD9" or a linear gradient such as "linear-gradient(92deg,#2EE6A8,#7C6CFF)" (spec 3.9)`, accent.span, {
+                                    description: `Replace "${accent.color}" with "${suggestion}"`,
+                                    edits: [
+                                        {
+                                            line: accent.span.line,
+                                            column: accent.span.column,
+                                            endLine: accent.span.endLine,
+                                            endColumn: accent.span.endColumn,
+                                            newText: `ACCENT "${accent.text}" "${suggestion}"${accent.weight !== undefined ? ` WEIGHT "${accent.weight}"` : ""}${accent.link !== undefined ? ` LINK "${accent.link}"` : ""}`,
                                         },
                                     ],
                                 });
@@ -2788,34 +4947,84 @@ class Analyzer {
                     break;
                 }
                 case "Tabs": {
+                    this.checkColourAndLengthProps(node.props, "TABS");
                     for (const tab of node.tabs) {
                         this.walkNodes(tab.children, { ...context, topLevel: false }, inputIds);
                     }
                     break;
                 }
                 case "Playground": {
-                    // Spec 3.9: presets hold source text only; nothing to walk.
+                    // Spec 3.9: presets hold source text only; HEIGHT is a length.
+                    this.checkColourAndLengthProps(node.props, "PLAYGROUND");
                     break;
                 }
                 case "Accordion": {
+                    this.checkColourAndLengthProps(node.props, "ACCORDION");
                     for (const item of node.items) {
                         this.walkNodes(item.children, { ...context, topLevel: false }, inputIds);
                     }
                     break;
                 }
                 case "Modal": {
+                    this.checkColourAndLengthProps(node.props, "MODAL");
                     this.walkNodes(node.children, { ...context, topLevel: false }, inputIds);
                     break;
                 }
                 case "Countdown":
                 case "OpenHours": {
                     // Leaf widgets: validated by checkInteractions (KL3047–3049).
+                    this.checkColourAndLengthProps(node.props, node.kind.toUpperCase());
                     break;
                 }
                 case "Call":
                 case "PayButton": {
                     // Spec 3.7 leaves: validated by checkActionsAndPayments
                     // (KL3059/KL3061); nothing nested to walk.
+                    break;
+                }
+                case "Effect": {
+                    // Spec 3.11: validated by checkEffects (KL3100–KL3108);
+                    // nothing nested to walk.
+                    break;
+                }
+                case "Counter":
+                case "BackToTop": {
+                    // Spec 3.11 FitLab leaves: validated by checkFitLab
+                    // (KL3109/KL3116); nothing nested to walk.
+                    this.checkColourAndLengthProps(node.props, node.kind.toUpperCase());
+                    break;
+                }
+                case "FormStep": {
+                    this.walkNodes(node.children, { ...context, topLevel: false }, inputIds);
+                    break;
+                }
+                case "Steps": {
+                    this.checkColourAndLengthProps(node.props, "STEPS");
+                    for (const item of node.items) {
+                        this.walkNodes(item.children, { ...context, topLevel: false }, inputIds);
+                    }
+                    break;
+                }
+                case "Mosaic": {
+                    this.checkColourAndLengthProps(node.props, "MOSAIC");
+                    for (const tile of node.tiles) {
+                        this.checkPropBlock(tile, context, inputIds);
+                    }
+                    break;
+                }
+                case "Consent": {
+                    this.checkColourAndLengthProps(node.props, "CONSENT");
+                    this.walkNodes(node.children, { ...context, topLevel: false }, inputIds);
+                    break;
+                }
+                case "Bind": {
+                    // Live-Data (spec 3.12): table/placeholder checks live
+                    // in checkLive; here the template children walk like
+                    // any content, and the binding props are validated.
+                    this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "LIVE", "CLASS", "ID"]), "BIND");
+                    this.checkDuplicateProps(node.props, "BIND");
+                    this.checkClassRefs(node.props, "BIND");
+                    this.walkNodes(node.template, { ...context, topLevel: false }, inputIds);
                     break;
                 }
                 default: {
@@ -2890,6 +5099,13 @@ class Analyzer {
         this.checkUnknownProps(node.props, PROP_BLOCK_PROPS[kind], label);
         this.checkDuplicateProps(node.props, label);
         this.checkValueKinds(node.props, propBlockSpec(kind).props, label);
+        // Spec 3.10 strict colour/length validation. IMAGE sizes and
+        // BUTTON/LINK WIDTH+RADIUS keep their dedicated checks below.
+        this.checkColourAndLengthProps(node.props, label, kind === "Image"
+            ? new Set(["WIDTH", "HEIGHT", "RADIUS"])
+            : kind === "Button" || kind === "Link"
+                ? new Set(["WIDTH", "RADIUS"])
+                : new Set());
         this.checkClassRefs(node.props, label);
         for (const required of REQUIRED_PROPS[kind]) {
             if (getProp(node.props, required) === undefined) {
@@ -2899,6 +5115,13 @@ class Analyzer {
         // URL safety: LINK URL, IMAGE/VIDEO SOURCE.
         this.checkUrlProp(getProp(node.props, "URL"), label);
         this.checkUrlProp(getProp(node.props, "SOURCE"), label);
+        // Spec 3.10: local LINK targets must exist among the known pages.
+        if (kind === "Link") {
+            const urlProp = getProp(node.props, "URL");
+            if (urlProp !== undefined && typeof urlProp.value === "string" && isValidUrl(urlProp.value)) {
+                this.checkLocalLink(urlProp.value, urlProp.valueSpan ?? urlProp.span, "LINK", (target) => this.replacePropFix(urlProp, target, `Change the link target to "${target}"`));
+            }
+        }
         if (kind === "Button") {
             const variant = getProp(node.props, "VARIANT");
             if (variant !== undefined) {
@@ -2957,15 +5180,16 @@ class Analyzer {
             const sizeCheck = (name, auto, example) => {
                 const prop = getProp(node.props, name);
                 if (prop !== undefined && typeof prop.value === "string" && !isImageSize(prop.value, auto)) {
-                    this.reportError("KL3026", `Invalid ${name} "${prop.value}" in IMAGE: expected a size such as "${example}" (px, em, rem or %)`, prop.span, {
-                        description: `Change ${name} to "${example}"`,
+                    const fixed = suggestLength(prop.value) ?? example;
+                    this.reportError("KL3026", `Invalid ${name} "${prop.value}" in IMAGE: expected a size such as "${example}" (px, %, em, rem, vw, vh or ch; a bare number means px)`, prop.span, {
+                        description: `Change ${name} to "${fixed}"`,
                         edits: [
                             {
                                 line: prop.span.line,
                                 column: prop.span.column,
                                 endLine: prop.span.endLine,
                                 endColumn: prop.span.endColumn,
-                                newText: `${name} "${example}"`,
+                                newText: `${name} "${fixed}"`,
                             },
                         ],
                     });
@@ -3008,29 +5232,40 @@ class Analyzer {
             const width = getProp(node.props, "WIDTH");
             if (width !== undefined && typeof width.value === "string") {
                 const value = width.value.trim().toLowerCase();
-                if (value !== "full" && !isSize(value)) {
-                    this.reportError("KL3010", `Invalid WIDTH "${width.value}" in ${label}: expected "full" or a size such as "220px"`, width.span, {
-                        description: 'Change WIDTH to "full"',
-                        edits: [
-                            {
-                                line: width.span.line,
-                                column: width.span.column,
-                                endLine: width.span.endLine,
-                                endColumn: width.span.endColumn,
-                                newText: 'WIDTH "full"',
-                            },
-                        ],
-                    });
+                if (value !== "full" && !isSize(value) && !isClampLength(value)) {
+                    const suggested = suggestLength(width.value);
+                    if (suggested !== null && /^[+-]?[0-9.]+[a-z%]*$/i.test(width.value.trim())) {
+                        this.reportError("KL3026", `Invalid WIDTH "${width.value}" in ${label}: expected "full" or a size such as "220px" (units: px, %, em, rem, vw, vh, ch)`, width.span, this.replacePropFix(width, suggested, `Change WIDTH to "${suggested}"`));
+                    }
+                    else {
+                        this.reportError("KL3010", `Invalid WIDTH "${width.value}" in ${label}: expected "full" or a size such as "220px"`, width.span, {
+                            description: 'Change WIDTH to "full"',
+                            edits: [
+                                {
+                                    line: width.span.line,
+                                    column: width.span.column,
+                                    endLine: width.span.endLine,
+                                    endColumn: width.span.endColumn,
+                                    newText: 'WIDTH "full"',
+                                },
+                            ],
+                        });
+                    }
                 }
             }
             const radius = getProp(node.props, "RADIUS");
             if (radius !== undefined && typeof radius.value === "string" && !isSize(radius.value)) {
-                this.reportError("KL3026", `Invalid RADIUS "${radius.value}" in ${label}: expected a size such as "999px"`, radius.span);
+                const fixed = suggestLength(radius.value) ?? "999px";
+                this.reportError("KL3026", `Invalid RADIUS "${radius.value}" in ${label}: expected a size such as "999px"`, radius.span, this.replacePropFix(radius, fixed, `Change RADIUS to "${fixed}"`));
             }
         }
         if (kind === "Input") {
             if (!context.inForm) {
                 this.reportWarning("KL3011", "INPUT outside FORM: inputs only submit inside a FORM", node.span);
+                const sendOutside = getProp(node.props, "SEND");
+                if (sendOutside !== undefined) {
+                    this.reportError("KL3090", `SEND "${String(sendOutside.value)}" on an INPUT outside a FORM names no destination: SEND routes a field to DESTINATIONs declared on its FORM`, sendOutside.span);
+                }
             }
             const type = getProp(node.props, "TYPE");
             if (type !== undefined) {

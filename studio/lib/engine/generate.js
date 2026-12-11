@@ -124,6 +124,114 @@ function block(keyword, arg, children) {
     const head = arg === null ? keyword : `${keyword} ${q(arg)}`;
     return [head, ...indent(children, 1), "END"];
 }
+/**
+ * Every generated section carries the shared "section" class
+ * (48px vertical padding, 32px on mobile — see stylesFile), so
+ * generated pages get consistent section rhythm by construction
+ * instead of relying on heading margins (spec 3.9 spacing audit).
+ */
+function sectionBlock(children, fx = [], extraProps = [], alt = false) {
+    return block("SECTION", null, [`CLASS "${alt ? "section-alt" : "section"}"`, ...extraProps, ...fx, ...children]);
+}
+/** Darken a hex colour toward black by `amount` (0..1). */
+function darkenBy(hex, amount) {
+    const n = parseInt(hex.slice(1), 16);
+    const mix = (v) => Math.round(v * (1 - amount));
+    const r = mix((n >> 16) & 255);
+    const g = mix((n >> 8) & 255);
+    const b = mix(n & 255);
+    return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+/** Lighten a hex colour toward white by `amount` (0..1). */
+function lighten(hex, amount) {
+    const n = parseInt(hex.slice(1), 16);
+    const mix = (v) => Math.round(v + (255 - v) * amount);
+    const r = mix((n >> 16) & 255);
+    const g = mix((n >> 8) & 255);
+    const b = mix(n & 255);
+    return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+/**
+ * Spec 3.11 Effects lines for a generated section. The hero gets
+ * particles (brand colour) + a contrast-checked light gradient +
+ * parallax; other sections get scroll reveal. Gradient stops are
+ * lightened until body ink passes WCAG AA on both (KL3108-safe).
+ */
+function fxLines(ctx, kind) {
+    // Design default (3.11 design bar): generated heroes are rich
+    // by default — particles, a contrast-checked gradient, parallax
+    // and reveal — unless the brief turns an effect off explicitly
+    // (effects: { particles: false, ... }). Reduced-motion and
+    // no-JS visitors still get the fully visible static page.
+    const effects = ctx.brief.effects ?? {};
+    const lines = [];
+    if (kind === "hero") {
+        const particles = effects.particles ?? { count: 50, linked: true };
+        if (particles) {
+            const opts = typeof particles === "object" ? particles : {};
+            const parts = ["EFFECT PARTICLES"];
+            parts.push(`COUNT "${opts.count ?? 50}"`);
+            parts.push(`COLOR ${q(opts.color ?? (ctx.brief.features?.videoHero ? "#F5C66B" : ctx.palette.brand))}`);
+            if (opts.speed)
+                parts.push(`SPEED ${opts.speed}`);
+            if (opts.linked)
+                parts.push("LINKED");
+            lines.push(parts.join(" "));
+        }
+        if (effects.gradient ?? true) {
+            if (ctx.brief.features?.videoHero) {
+                // Dark hero: gradient stops stay dark so white hero text
+                // passes KL3108 (video sits above the gradient wash).
+                lines.push('EFFECT GRADIENT FROM "#0B1220" TO "#1B2440" ANGLE "135"');
+            }
+            else {
+                let from = lighten(ctx.palette.brand, 0.9);
+                let to = lighten(ctx.palette.accent, 0.9);
+                // Move stops away from the ink luminance until both pass:
+                // lighten for dark ink, darken for light ink.
+                const inkLight = (contrastRatio(ctx.palette.ink, "#FFFFFF") ?? 21) < (contrastRatio(ctx.palette.ink, "#000000") ?? 21);
+                for (let i = 0; i < 8 && ((contrastRatio(ctx.palette.ink, from) ?? 0) < 4.5 || (contrastRatio(ctx.palette.ink, to) ?? 0) < 4.5); i += 1) {
+                    from = inkLight ? darkenBy(from, 0.35) : lighten(from, 0.35);
+                    to = inkLight ? darkenBy(to, 0.35) : lighten(to, 0.35);
+                }
+                lines.push(`EFFECT GRADIENT FROM ${q(from)} TO ${q(to)} ANGLE "135"`);
+            }
+        }
+        if (effects.parallax ?? true)
+            lines.push('EFFECT PARALLAX DEPTH "0.3"');
+        if (effects.reveal ?? true) {
+            const words = typeof effects.reveal === "object" && effects.reveal.words;
+            lines.push(words ? 'EFFECT REVEAL WORDS STAGGER "90"' : 'EFFECT REVEAL STAGGER "90"');
+        }
+    }
+    else if (effects.reveal ?? true) {
+        lines.push('EFFECT REVEAL STAGGER "90"');
+    }
+    return lines;
+}
+/** Spec 3.11: video-hero style props for the home hero section. */
+function videoHeroProps(ctx) {
+    const video = ctx.brief.features?.videoHero;
+    if (!video)
+        return [];
+    // Dark hero treatment: light text over a darkened video so the
+    // contrast proof measures white on the dark band.
+    const lines = [
+        `VIDEOBG ${q(video.src)}`,
+        `BACKGROUND "#0B1220"`,
+        `COLOR "#FFFFFF"`,
+        `OVERLAY "rgba(8,12,20,0.55)"`,
+    ];
+    const poster = video.poster ?? ctx.photoSrcs[0];
+    if (poster)
+        lines.push(`VIDEOPOSTER ${q(poster)}`);
+    if (video.bytes !== undefined)
+        lines.push(`VIDEOBYTES "${video.bytes}"`);
+    const alt = ctx.brief.photos?.[0]?.alt;
+    if (alt)
+        lines.push(`VIDEOBGALT ${q(alt)}`);
+    return lines;
+}
 function link(text, url, extra = []) {
     return block("LINK", null, [`TEXT ${q(text)}`, `URL ${q(url)}`, ...extra]);
 }
@@ -192,7 +300,7 @@ function pageShell(ctx, page, title, description, body) {
         head.push(`ANALYTICS ${q(brief.analytics)}`);
     head.push("BADGE TRUE");
     const lines = [
-        `// kelik: 3.6`,
+        `// kelik: 3.13`,
         `// Generated by the Kelik AI Website Generation Engine from brief.json.`,
         `// Edit freely — regenerate only from an updated brief (regeneration overwrites).`,
         `PAGE ${q(`${brief.name} — ${page.label}`)}`,
@@ -212,7 +320,11 @@ function pageShell(ctx, page, title, description, body) {
     ];
     return lines.join("\n");
 }
+function serviceSlug(service) {
+    return `service-${slugifyName(service.name)}`;
+}
 function serviceCard(ctx, service) {
+    const features = ctx.brief.features;
     const lines = [`H3 ${q(service.name)}`];
     lines.push(`P ${q(service.description ?? `Contact us for details about ${service.name.toLowerCase()}.`)}`);
     const facts = [];
@@ -220,10 +332,128 @@ function serviceCard(ctx, service) {
         facts.push(service.price);
     if (service.duration)
         facts.push(service.duration);
+    const detail = [];
     if (facts.length > 0)
-        lines.push(`TEXT ${q(facts.join(" · "))}`);
-    lines.push(...link(`Ask about ${service.name.toLowerCase()}`, pagePath(ctx, "contact")));
+        detail.push(`TEXT ${q(facts.join(" · "))}`);
+    if (features?.modals) {
+        detail.push(...block("BUTTON", null, [
+            `TEXT ${q(`More about ${service.name.toLowerCase()}`)}`,
+            `ONCLICK ${q(`OPEN ${serviceSlug(service)}`)}`,
+            `PADDING "10px 18px"`,
+        ]));
+    }
+    else {
+        detail.push(...link(`Ask about ${service.name.toLowerCase()}`, pagePath(ctx, "contact")));
+    }
+    if (features?.hoverCards) {
+        return block("DIV", null, [
+            `CLASS "card"`,
+            "HOVERREVEAL TRUE",
+            ...lines,
+            ...block("DIV", null, ["CARDOVERLAY TRUE", ...detail]),
+        ]);
+    }
+    lines.push(...detail);
     return block("DIV", null, [`CLASS "card"`, ...lines]);
+}
+/** Spec 3.11: per-service MODAL dialogs (brief facts only). */
+function serviceModals(ctx) {
+    if (!ctx.brief.features?.modals)
+        return [];
+    const lines = [];
+    for (const service of ctx.brief.services ?? []) {
+        const inner = [`TITLE ${q(service.name)}`];
+        inner.push(`P ${q(service.description ?? `Contact us for details about ${service.name.toLowerCase()} — we will explain exactly what is included before you book.`)}`);
+        const facts = [];
+        if (service.price)
+            facts.push(`Price: ${service.price}`);
+        if (service.duration)
+            facts.push(`Duration: ${service.duration}`);
+        if (facts.length > 0)
+            inner.push(`P ${q(facts.join(" · "))}`);
+        inner.push(...pill(ctx.pack.cta, pagePath(ctx, "contact"), ctx.palette.brand, ctx.palette.onBrand));
+        lines.push(...block("MODAL", serviceSlug(service), inner));
+    }
+    return lines;
+}
+/** Spec 3.11: animated counters row (brief-supplied values only). */
+function countersSection(ctx) {
+    const counters = ctx.brief.features?.counters ?? [];
+    if (counters.length === 0)
+        return [];
+    const cells = counters.map((counter) => {
+        const inner = [`COUNTER ${q(counter.value)}`];
+        const props = [];
+        if (counter.suffix)
+            props.push(`SUFFIX ${q(counter.suffix)}`);
+        if (counter.label)
+            props.push(`LABEL ${q(counter.label)}`);
+        if (props.length > 0) {
+            return block("DIV", null, [
+                `CLASS "card"`,
+                `COUNTER ${q(counter.value)}`,
+                ...indent(props, 1),
+                "END",
+            ]);
+        }
+        return block("DIV", null, [`CLASS "card"`, ...inner]);
+    });
+    const rows = [];
+    for (const row of chunkColumns(cells, 4)) {
+        if (row.length === 1)
+            rows.push(...row[0]);
+        else
+            rows.push(...block("COLUMNS", null, row.flat()));
+    }
+    return sectionBlock(rows, fxLines(ctx, "section"), [], true);
+}
+/** Spec 3.11: numbered process steps (honest generic process copy). */
+function stepsSection(ctx) {
+    if (!ctx.brief.features?.steps)
+        return [];
+    const steps = block("STEPS", null, [
+        ...block("STEP", "Get in touch", [
+            `P ${q(`Send the form or call us — tell us what you need and we will reply with the next step.`)}`,
+        ]),
+        ...block("STEP", "Agree the details", [
+            `P "We confirm exactly what is included, the price and the timing before anything is booked."`,
+        ]),
+        ...block("STEP", "We get it done", [
+            `P ${q(`We carry out the work as agreed and check you are happy with the result.`)}`,
+        ]),
+    ]);
+    return sectionBlock([`H2 "How it works"`, ...steps], fxLines(ctx, "section"));
+}
+/**
+ * Spec 3.11 FAQ accordion built only from brief facts (areas,
+ * hours, prices, contact routes) — answers never invent claims.
+ */
+function faqSection(ctx) {
+    const { brief, pack } = ctx;
+    const items = [];
+    const areas = brief.location?.areas ?? [];
+    if (areas.length > 0 || brief.location?.city) {
+        const where = areas.length > 0
+            ? `We cover ${brief.location?.city ? `${brief.location.city} and ` : ""}${areas.join(", ")}.`
+            : `We cover ${brief.location?.city} and the surrounding areas.`;
+        items.push(block("ITEM", "Which areas do you cover?", [`P ${q(where)}`]));
+    }
+    const priced = (brief.services ?? []).filter((s) => s.price);
+    if (priced.length > 0) {
+        const summary = priced.map((s) => `${s.name}: ${s.price}`).join("; ");
+        items.push(block("ITEM", "How much does it cost?", [`P ${q(`Our current prices — ${summary}. The price is agreed before we start.`)}`]));
+    }
+    else if ((brief.services ?? []).length > 0) {
+        items.push(block("ITEM", "How much does it cost?", [`P "Prices depend on what you need. Contact us for a clear quote before you book — no obligation."`]));
+    }
+    if (brief.hoursText) {
+        items.push(block("ITEM", "When are you open?", [`P ${q(`Our opening hours are ${brief.hoursText}.`)}`]));
+    }
+    items.push(block("ITEM", "How do I book?", [`P ${q(contactSummary(ctx))}`]));
+    if (items.length < 2)
+        return [];
+    void pack;
+    return sectionBlock([`H2 "Common questions"`, ...block("ACCORDION", null, items.flat())], fxLines(ctx, "section"), [], true);
 }
 function servicesGrid(ctx, services) {
     const lines = [];
@@ -256,7 +486,7 @@ function reviewsSection(ctx) {
         else
             grid.push(...block("COLUMNS", null, row.flat()));
     }
-    return block("SECTION", null, [`H2 "What customers say"`, ...grid]);
+    return sectionBlock([`H2 "What customers say"`, ...grid], fxLines(ctx, "section"), [], true);
 }
 function areasSection(ctx) {
     const areas = ctx.brief.location?.areas ?? [];
@@ -266,11 +496,29 @@ function areasSection(ctx) {
     const intro = areas.length > 0
         ? `We cover ${cityName ? `${cityName} and the surrounding areas` : "the local area"}, including:`
         : `We cover ${cityName} and the surrounding areas.`;
+    // Spec 3.11 sticky-split locations: the heading column sticks
+    // while the area list scrolls beside it.
+    if (ctx.brief.features?.stickyLocations && areas.length >= 2) {
+        const left = block("DIV", null, [
+            `H2 "Areas we cover"`,
+            `P ${q(intro)}`,
+            ...pill(ctx.pack.cta, pagePath(ctx, "contact"), ctx.palette.brand, ctx.palette.onBrand),
+        ]);
+        const right = block("DIV", null, [
+            ...block("LIST", null, areas.map((a) => `ITEM ${q(a)}`)),
+            `P "Not sure if we cover your street? Send the form and we will confirm."`,
+        ]);
+        return [
+            "SECTION STICKY",
+            ...indent([`CLASS "section"`, ...fxLines(ctx, "section"), ...left, ...right], 1),
+            "END",
+        ];
+    }
     const lines = [`H2 "Areas we cover"`, `P ${q(intro)}`];
     if (areas.length > 0) {
         lines.push(...block("LIST", null, areas.map((a) => `ITEM ${q(a)}`)));
     }
-    return block("SECTION", null, lines);
+    return sectionBlock(lines, fxLines(ctx, "section"));
 }
 function photoBlock(ctx, index, caption) {
     const photo = (ctx.brief.photos ?? [])[index];
@@ -291,42 +539,106 @@ function photoBlock(ctx, index, caption) {
 /* ------------------------------------------------------------------ */
 function homeBody(ctx) {
     const { brief, pack } = ctx;
+    const features = brief.features;
     const lines = [];
     const eyebrow = brief.tagline ?? `${pack.label}${brief.location?.city ? ` · ${brief.location.city}` : ""}`;
-    lines.push(...block("SECTION", null, [
-        `TEXT ${q(eyebrow)}`,
+    const heroText = [
+        ...block("P", null, [`TEXT ${q(eyebrow)}`, `CLASS "eyebrow"`]),
         `H1 ${q(pack.heroHeadline(brief))}`,
         `P ${q(pack.heroSub(brief))}`,
         ...ctaLinks(ctx, 0),
-        ...photoBlock(ctx, 0, true),
-    ]));
+    ];
+    const heroPhoto = features?.videoHero ? [] : photoBlock(ctx, 0, false);
+    const heroFx = fxLines(ctx, "hero");
+    // WORDS reveal needs leaf text children (KL3120): with a photo
+    // column the words live on the text DIV, not the SECTION.
+    const wordsLine = heroFx.find((l) => l.includes("REVEAL WORDS"));
+    const sectionFx = heroPhoto.length > 0 && wordsLine ? heroFx.filter((l) => l !== wordsLine) : heroFx;
+    lines.push(...sectionBlock(heroPhoto.length > 0
+        ? [
+            ...block("COLUMNS", null, [
+                ...block("DIV", null, [...(wordsLine ? [wordsLine] : []), ...heroText]),
+                ...block("DIV", null, [...block("DIV", null, [`CLASS "hero-photo"`, ...heroPhoto])]),
+            ]),
+        ]
+        : heroText, sectionFx, videoHeroProps(ctx)));
+    lines.push(...countersSection(ctx));
     const services = brief.services ?? [];
     if (services.length > 0) {
-        lines.push(...block("SECTION", null, [
-            `H2 ${q(pack.servicesHeading(brief))}`,
-            `P ${q(pack.servicesIntro(brief))}`,
-            ...servicesGrid(ctx, services.slice(0, 3)),
-            ...link(`See all ${pack.serviceNounPlural}`, pagePath(ctx, "services")),
-        ]));
+        if (features?.peekCarousel && (brief.photos ?? []).length >= 2) {
+            const slides = (brief.photos ?? []).map((photo, i) => block("SLIDE", null, [
+                `SOURCE ${q(ctx.photoSrcs[i])}`,
+                `ALT ${q(photo.alt)}`,
+                ...(photo.caption ? [`CAPTION ${q(photo.caption)}`] : []),
+            ]));
+            lines.push(...sectionBlock([
+                `H2 ${q(pack.servicesHeading(brief))}`,
+                `P ${q(pack.servicesIntro(brief))}`,
+                ...block("CAROUSEL", null, ["PEEK TRUE", `HEIGHT "320px"`, ...slides.flat()]),
+                ...servicesGrid(ctx, services.slice(0, 3)),
+                ...link(`See all ${pack.serviceNounPlural}`, pagePath(ctx, "services")),
+            ], fxLines(ctx, "section")));
+        }
+        else {
+            lines.push(...sectionBlock([
+                `H2 ${q(pack.servicesHeading(brief))}`,
+                `P ${q(pack.servicesIntro(brief))}`,
+                ...servicesGrid(ctx, services.slice(0, 3)),
+                ...link(`See all ${pack.serviceNounPlural}`, pagePath(ctx, "services")),
+            ], fxLines(ctx, "section")));
+        }
     }
-    lines.push(...block("SECTION", null, [
+    lines.push(...stepsSection(ctx));
+    if (features?.videoLightbox && features.videoHero) {
+        const poster = features.videoHero.poster ?? ctx.photoSrcs[0];
+        lines.push(...sectionBlock([
+            `H2 "See us in action"`,
+            ...block("VIDEO", null, [
+                `SOURCE ${q(features.videoHero.src)}`,
+                ...(poster ? [`POSTER ${q(poster)}`] : []),
+                `TITLE ${q(`${brief.name} video`)}`,
+                "LIGHTBOX TRUE",
+            ]),
+        ], fxLines(ctx, "section")));
+    }
+    lines.push(...sectionBlock([
         `H2 ${q(pack.whyHeading(brief))}`,
         ...block("LIST", null, pack.whyItems(brief).map((item) => `ITEM ${q(item)}`)),
-    ]));
+    ], fxLines(ctx, "section")));
     lines.push(...reviewsSection(ctx));
+    lines.push(...faqSection(ctx));
     lines.push(...areasSection(ctx));
+    lines.push(...serviceModals(ctx));
     lines.push(`INCLUDE "partials/cta.kelik"`);
     return lines;
 }
 function servicesBody(ctx) {
     const { brief, pack } = ctx;
     const lines = [
-        `H1 ${q(pack.servicesHeading(brief))}`,
-        `P ${q(pack.servicesIntro(brief))}`,
+        ...sectionBlock([
+            `H1 ${q(pack.servicesHeading(brief))}`,
+            `P ${q(pack.servicesIntro(brief))}`,
+        ]),
     ];
     const services = brief.services ?? [];
     if (services.length === 0) {
-        lines.push(`P "Our ${pack.serviceNounPlural} will be listed here soon. Contact us and we will be happy to help."`);
+        lines.push(...sectionBlock([`P "Our ${pack.serviceNounPlural} will be listed here soon. Contact us and we will be happy to help."`]));
+    }
+    else if (brief.features?.autoTabs && services.length >= 2) {
+        const tabs = services.map((service) => {
+            const inner = [`H2 ${q(service.name)}`];
+            inner.push(`P ${q(service.description ?? `Contact us for details about ${service.name.toLowerCase()} — we will explain exactly what is included before you book.`)}`);
+            const facts = [];
+            if (service.price)
+                facts.push(`Price: ${service.price}`);
+            if (service.duration)
+                facts.push(`Duration: ${service.duration}`);
+            if (facts.length > 0)
+                inner.push(`P ${q(facts.join(" · "))}`);
+            inner.push(...pill(pack.cta, pagePath(ctx, "contact"), ctx.palette.brand, ctx.palette.onBrand));
+            return block("TAB", service.name, inner);
+        });
+        lines.push(...sectionBlock([...block("TABS", null, ['AUTO "5000"', ...tabs.flat()])], fxLines(ctx, "section")));
     }
     else {
         for (const service of services) {
@@ -338,13 +650,21 @@ function servicesBody(ctx) {
             if (service.duration)
                 facts.push(`Duration: ${service.duration}`);
             if (facts.length > 0)
-                inner.push(`TEXT ${q(facts.join(" · "))}`);
+                inner.push(`P ${q(facts.join(" · "))}`);
             inner.push(...pill(pack.cta, pagePath(ctx, "contact"), ctx.palette.brand, ctx.palette.onBrand));
-            lines.push(...block("SECTION", null, inner));
+            lines.push(...sectionBlock(inner, fxLines(ctx, "section")));
         }
     }
     const photos = brief.photos ?? [];
-    if (photos.length > 1) {
+    if (photos.length > 1 && brief.features?.mosaic) {
+        const tiles = photos.map((photo, i) => block("IMAGE", null, [
+            `SOURCE ${q(ctx.photoSrcs[i])}`,
+            `ALT ${q(photo.alt)}`,
+            ...(photo.caption ? [`CAPTION ${q(photo.caption)}`] : []),
+        ]));
+        lines.push(...sectionBlock([`H2 "Gallery"`, ...block("MOSAIC", null, tiles.flat())], fxLines(ctx, "section")));
+    }
+    else if (photos.length > 1) {
         const gallery = [`H2 "Gallery"`];
         for (const row of chunkColumns(photos.map((_, i) => i))) {
             if (row.length === 1) {
@@ -354,20 +674,20 @@ function servicesBody(ctx) {
                 gallery.push(...block("COLUMNS", null, row.flatMap((i) => block("DIV", null, photoBlock(ctx, i, true)))));
             }
         }
-        lines.push(...block("SECTION", null, gallery));
+        lines.push(...sectionBlock(gallery, fxLines(ctx, "section")));
     }
     lines.push(`INCLUDE "partials/cta.kelik"`);
     return lines;
 }
 function pricesBody(ctx) {
     const { brief, pack } = ctx;
-    const lines = [
+    const inner = [
         `H1 "Prices"`,
         `P ${q(`Clear pricing for our ${pack.serviceNounPlural} — the price you see is the price you pay, agreed before we start.`)}`,
     ];
     const services = brief.services ?? [];
     if (services.length === 0) {
-        lines.push(`P "Prices will be listed here soon. Contact us for a quote."`);
+        inner.push(`P "Prices will be listed here soon. Contact us for a quote."`);
     }
     else {
         const rows = [
@@ -380,24 +700,26 @@ function pricesBody(ctx) {
                 `CELL ${q(service.duration ?? service.description ?? "—")}`,
             ]));
         }
-        lines.push(...block("TABLE", null, rows));
-        lines.push(`P "Not sure which option suits you? Send the form or call us and we will talk it through — no obligation."`);
+        inner.push(...block("TABLE", null, rows));
+        inner.push(`P "Not sure which option suits you? Send the form or call us and we will talk it through — no obligation."`);
     }
+    const lines = [...sectionBlock(inner)];
     lines.push(`INCLUDE "partials/cta.kelik"`);
     return lines;
 }
 function aboutBody(ctx) {
     const { brief, pack } = ctx;
-    const lines = [`H1 ${q(`About ${brief.name}`)}`];
+    const inner = [`H1 ${q(`About ${brief.name}`)}`];
     for (const paragraph of pack.aboutParagraphs(brief)) {
         if (paragraph.trim() !== "")
-            lines.push(`P ${q(paragraph)}`);
+            inner.push(`P ${q(paragraph)}`);
     }
     if (brief.established)
-        lines.push(`P ${q(`Established in ${brief.established}.`)}`);
-    lines.push(...photoBlock(ctx, brief.photos && brief.photos.length > 1 ? 1 : 0, true));
+        inner.push(`P ${q(`Established in ${brief.established}.`)}`);
+    inner.push(...photoBlock(ctx, brief.photos && brief.photos.length > 1 ? 1 : 0, true));
+    const lines = [...sectionBlock(inner)];
     if (brief.hoursText) {
-        lines.push(...block("SECTION", null, [`H2 "Opening hours"`, `P ${q(brief.hoursText)}`]));
+        lines.push(...sectionBlock([`H2 "Opening hours"`, `P ${q(brief.hoursText)}`]));
     }
     lines.push(...reviewsSection(ctx));
     lines.push(...areasSection(ctx));
@@ -418,27 +740,55 @@ function formBlock(ctx) {
     }
     props.push(`SUBJECT ${q(brief.form?.subject ?? `New enquiry — ${brief.name} website`)}`);
     props.push(`SUCCESS "Thank you! Your message has been received. We will reply soon."`);
-    const fields = [
-        ...block("INPUT", null, [`TYPE "TEXT"`, `NAME "Full Name"`, `PLACEHOLDER "Your name"`, "REQUIRED TRUE"]),
-        ...block("INPUT", null, [`TYPE "TEL"`, `NAME "Phone"`, `PLACEHOLDER "Your phone number"`, "REQUIRED TRUE"]),
-        ...block("INPUT", null, [`TYPE "EMAIL"`, `NAME "Email"`, `PLACEHOLDER "you@example.co.uk"`]),
-    ];
+    const nameField = block("INPUT", null, [`TYPE "TEXT"`, `NAME "Full Name"`, `PLACEHOLDER "Your name"`, "REQUIRED TRUE"]);
+    const phoneField = block("INPUT", null, [`TYPE "TEL"`, `NAME "Phone"`, `PLACEHOLDER "Your phone number"`, "REQUIRED TRUE"]);
+    const emailField = block("INPUT", null, [`TYPE "EMAIL"`, `NAME "Email"`, `PLACEHOLDER "you@example.co.uk"`]);
+    const extraFields = [];
     for (const extra of pack.extraFields) {
         const inner = [`TYPE ${q(extra.type)}`, `NAME ${q(extra.name)}`, `PLACEHOLDER ${q(extra.placeholder)}`];
         if (extra.required)
             inner.push("REQUIRED TRUE");
-        fields.push(...block("INPUT", null, inner));
+        extraFields.push(...block("INPUT", null, inner));
     }
-    fields.push(...block("INPUT", null, [`TYPE "TEXTAREA"`, `NAME "Message"`, `PLACEHOLDER "How can we help?"`]));
-    fields.push(...block("BUTTON", null, [`TEXT ${q(pack.cta)}`, `ACTION "SUBMIT_FORM"`, `PADDING "14px 26px"`]));
+    const messageField = block("INPUT", null, [`TYPE "TEXTAREA"`, `NAME "Message"`, `PLACEHOLDER "How can we help?"`]);
+    const submitButton = block("BUTTON", null, [`TEXT ${q(pack.cta)}`, `ACTION "SUBMIT_FORM"`, `PADDING "14px 26px"`]);
+    // Spec 3.11 multi-step wizard: goals (pill multi-select from the
+    // brief's real services) → details → message. No-JS renders one
+    // long form; the same DESTINATION/SEND taint rules apply.
+    if (brief.features?.wizard) {
+        const services = brief.services ?? [];
+        const steps = [];
+        if (services.length >= 2) {
+            steps.push(block("STEP", "What are you looking for?", [
+                ...block("INPUT", null, [
+                    `TYPE "PILLS"`,
+                    `NAME "Interested in"`,
+                    `OPTIONS ${q(services.map((s) => s.name).join("|"))}`,
+                    "REQUIRED TRUE",
+                ]),
+            ]));
+        }
+        steps.push(block("STEP", "Your details", [...nameField, ...phoneField, ...emailField, ...extraFields]));
+        steps.push(block("STEP", "Your message", [...messageField, ...submitButton]));
+        return block("FORM", pack.formTitle, [
+            ...props,
+            "STEPS TRUE",
+            `NEXTLABEL "Continue"`,
+            `PREVLABEL "Back"`,
+            ...steps.flat(),
+        ]);
+    }
+    const fields = [...nameField, ...phoneField, ...emailField, ...extraFields, ...messageField, ...submitButton];
     return block("FORM", pack.formTitle, [...props, ...fields]);
 }
 function contactBody(ctx) {
     const { brief, pack } = ctx;
     const lines = [
-        `H1 ${q(pack.cta)}`,
-        `P ${q(contactSummary(ctx))}`,
-        ...formBlock(ctx),
+        ...sectionBlock([
+            `H1 ${q(pack.cta)}`,
+            `P ${q(contactSummary(ctx))}`,
+            ...formBlock(ctx),
+        ]),
     ];
     const details = [`H2 "Contact details"`];
     if (brief.contact?.phone) {
@@ -460,7 +810,7 @@ function contactBody(ctx) {
         details.push(...link("Facebook", brief.socials.facebook));
     if (brief.socials?.instagram)
         details.push(...link("Instagram", brief.socials.instagram));
-    lines.push(...block("SECTION", null, details));
+    lines.push(...sectionBlock(details));
     lines.push(...areasSection(ctx));
     return lines;
 }
@@ -514,9 +864,31 @@ function pageBody(ctx, page) {
 /* ------------------------------------------------------------------ */
 function layoutFile(ctx) {
     const { brief, palette } = ctx;
+    const navBlock = brief.features?.megaMenu
+        ? block("NAV", null, [
+            'ARIA "Primary"',
+            "MEGA TRUE",
+            ...block("DIV", null, [
+                `H3 "Pages"`,
+                ...ctx.pages.flatMap((p) => link(p.label, p.path)),
+            ]),
+            ...block("DIV", null, [
+                `H3 "Contact"`,
+                ...(brief.contact?.phone ? link(`Call ${brief.contact.phone}`, telHref(brief.contact.phone)) : []),
+                ...(brief.contact?.email ? link(brief.contact.email, `mailto:${brief.contact.email}`) : []),
+                ...link("Send an enquiry", pagePath(ctx, "contact")),
+            ]),
+            ...block("DIV", null, [
+                "FEATURED TRUE",
+                `H3 ${q(ctx.pack.cta)}`,
+                `P ${q(contactSummary(ctx))}`,
+                ...pill(ctx.pack.cta, pagePath(ctx, "contact"), palette.brand, palette.onBrand),
+            ]),
+        ])
+        : block("NAV", null, ['ARIA "Primary"', "PAGES"]);
     const headerChildren = [
         ...link(brief.name, "index.html", [`SIZE "20px"`, `WEIGHT "800"`, `COLOR "#FFFFFF"`]),
-        ...block("NAV", null, ['ARIA "Primary"', "PAGES"]),
+        ...navBlock,
     ];
     if (brief.contact?.phone) {
         headerChildren.push(...pill(`Call ${brief.contact.phone}`, telHref(brief.contact.phone), palette.brand, palette.onBrand));
@@ -546,7 +918,7 @@ function layoutFile(ctx) {
     }
     callbar.push(...link("Enquire", pagePath(ctx, "contact"), [`BACKGROUND ${q(palette.ink)}`, `COLOR "#FFFFFF"`]));
     const lines = [
-        `// kelik: 3.6`,
+        `// kelik: 3.13`,
         `// Shared layout generated by the Kelik engine: header, footer and`,
         `// mobile call bar live here once; pages supply the SLOT content.`,
         `LAYOUT "main"`,
@@ -560,12 +932,16 @@ function layoutFile(ctx) {
             `SIZE "17px"`,
             `LINEHEIGHT "1.6"`,
             `WIDTH "1100px"`,
-            ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(palette.onBrand)}`, `RADIUS "10px"`]),
+            // Flow spacing (spec 3.9 spacing audit): generated pages
+            // never rely on UA heading/paragraph margins.
+            `SPACING "16px"`,
+            ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(palette.onBrand)}`, `RADIUS "999px"`, `SHADOW "soft"`]),
             ...block("LINK", null, [`COLOR TOKEN "brand"`]),
             ...block("HEADER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `STICKY "true"`]),
-            ...block("H1", null, [`SIZE "42px"`, `WEIGHT "800"`, `LINEHEIGHT "1.15"`]),
-            ...block("H2", null, [`SIZE "30px"`, `WEIGHT "800"`, `LINEHEIGHT "1.25"`]),
-            ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`]),
+            ...block("H1", null, [`SIZE "48px"`, `WEIGHT "800"`, `LINEHEIGHT "1.12"`]),
+            ...block("H2", null, [`SIZE "34px"`, `WEIGHT "800"`, `LINEHEIGHT "1.2"`]),
+            ...block("H3", null, [`SIZE "20px"`, `WEIGHT "700"`, `LINEHEIGHT "1.3"`]),
+            ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `PADDING "48px 0 32px"`]),
         ]).map((l, i, arr) => (i === arr.length - 1 ? "END STYLE" : l)),
         "",
         "BODY",
@@ -574,9 +950,14 @@ function layoutFile(ctx) {
         ...indent(block("FOOTER", null, [
             ...block("COLUMNS", null, footerCols),
             `P ${q(`Copyright ${brief.name}. All rights reserved.`)}`,
-            `P "Website built with Kelik."`,
+            // No "Website built with Kelik." line (spec 3.10.1): the
+            // proof badge (BADGE TRUE) is the single credit treatment.
         ]), 1),
         ...(callbar.length >= 2 ? indent(block("CALLBAR", null, callbar), 1) : []),
+        ...(brief.features?.consent
+            ? indent(block("CONSENT", null, [`TEXT "We use cookies to improve this website and measure visits. Analytics stays off until you accept."`]), 1)
+            : []),
+        ...(brief.features?.backToTop ? indent([`BACKTOTOP "Back to top"`], 1) : []),
         "END BODY",
         "",
         "END LAYOUT",
@@ -587,16 +968,39 @@ function layoutFile(ctx) {
 function stylesFile(ctx) {
     const { palette } = ctx;
     const lines = [
-        `// kelik: 3.6`,
+        `// kelik: 3.13`,
         `// Project class library generated by the Kelik engine.`,
         ...block("STYLES", null, [
+            // Section rhythm (spec 3.9 spacing audit): every generated
+            // section breathes 48px top/bottom (32px on mobile).
+            ...block("CLASS", "section", [
+                `PADDING "56px 0"`,
+                ...block("MOBILE", null, [`PADDING "36px 0"`]),
+            ]),
+            // Alternating band rhythm (3.11 design bar): every other
+            // section sits on a soft mist band so pages read designed,
+            // not wireframed.
+            `CLASS "section-alt" EXTENDS "section"`,
+            `    BACKGROUND ${q(lighten(palette.brand, 0.94))}`,
+            "END",
+            ...block("CLASS", "eyebrow", [
+                `COLOR TOKEN "brand"`,
+                `WEIGHT "700"`,
+                `SIZE "14px"`,
+                `LETTERSPACING "0.14em"`,
+            ]),
+            ...block("CLASS", "hero-photo", [
+                `RADIUS "20px"`,
+                `SHADOW "soft"`,
+                `BORDER ${q(`1px solid ${palette.cardBorder}`)}`,
+            ]),
             ...block("CLASS", "card", [
                 `BACKGROUND "#FFFFFF"`,
                 `BORDER ${q(`1px solid ${palette.cardBorder}`)}`,
-                `RADIUS "16px"`,
-                `PADDING "24px"`,
+                `RADIUS "18px"`,
+                `PADDING "26px"`,
                 `SHADOW "soft"`,
-                ...block("HOVER", null, [`LIFT "2px"`]),
+                ...block("HOVER", null, [`LIFT "3px"`]),
                 ...block("MOBILE", null, [`PADDING "18px"`]),
             ]),
             `CLASS "review-card" EXTENDS "card"`,
@@ -617,7 +1021,7 @@ function stylesFile(ctx) {
 }
 function ctaPartial(ctx) {
     const { brief, pack, palette } = ctx;
-    const lines = block("SECTION", null, [
+    const lines = sectionBlock([
         ...block("DIV", null, [
             `CLASS "cta-band"`,
             `H2 ${q(pack.cta)}`,

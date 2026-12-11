@@ -64,7 +64,11 @@ const __kelikPath = (() => {
     const parts = [...Array(fromParts.length - shared).fill(".."), ...toParts.slice(shared)];
     return parts.length === 0 ? "." : parts.join("/");
   };
-  const posix = { sep, normalize, join, dirname, basename, extname, relative };
+  const resolve = (...parts) => {
+    const joined = parts.filter((part) => part !== "").join("/");
+    return normalize(joined.startsWith("/") ? joined : "/" + joined);
+  };
+  const posix = { sep, normalize, join, dirname, basename, extname, relative, resolve };
   return { ...posix, posix };
 })();
 const path = __kelikPath;

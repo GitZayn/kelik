@@ -33,11 +33,74 @@ function usableKey(raw) {
         return null;
     return key;
 }
+/** A destination endpoint the runtime may POST to (https, localhost, or the preset). */
+function destinationEndpoint(raw) {
+    const value = raw.trim();
+    if (value.toLowerCase() === "web3forms")
+        return { endpoint: WEB3FORMS_ENDPOINT, web3forms: true };
+    try {
+        const url = new URL(value);
+        const ok = url.protocol === "https:" ||
+            (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+        return ok ? { endpoint: value, web3forms: false } : null;
+    }
+    catch {
+        return null;
+    }
+}
 export function formConfig(node) {
     const action = propText(node, "ACTION")?.trim() ?? null;
     const web3forms = action !== null && action.toLowerCase() === "web3forms";
     const endpoint = action === null ? null : web3forms ? WEB3FORMS_ENDPOINT : action;
-    const key = web3forms ? usableKey(propText(node, "KEY")) : null;
+    const rawKey = usableKey(propText(node, "KEY"));
+    // Spec 3.10 destinations: declared DESTINATIONs plus the
+    // implicit "action" destination. Fields route by SEND.
+    const inputs = [];
+    walkBody(node.children, (child) => {
+        if (child.kind !== "Input")
+            return;
+        const nameProp = getProp(child.props, "NAME");
+        const sendProp = getProp(child.props, "SEND");
+        inputs.push({
+            name: nameProp !== undefined && typeof nameProp.value === "string" ? nameProp.value : "field",
+            send: sendProp !== undefined && typeof sendProp.value === "string"
+                ? sendProp.value.split(",").map((n) => n.trim()).filter((n) => n !== "")
+                : [],
+        });
+    });
+    const destinations = [];
+    const seenNames = new Set();
+    for (const prop of node.props ?? []) {
+        if (prop.name !== "DESTINATION")
+            continue;
+        const name = typeof prop.arg === "string" ? prop.arg : "";
+        if (!/^[a-z][a-z0-9-]*$/.test(name) || name === "action" || seenNames.has(name))
+            continue;
+        const resolved = destinationEndpoint(typeof prop.value === "string" ? prop.value : "");
+        if (resolved === null)
+            continue;
+        seenNames.add(name);
+        destinations.push({
+            name,
+            endpoint: resolved.endpoint,
+            web3forms: resolved.web3forms,
+            fields: inputs.filter((i) => i.send.includes(name)).map((i) => i.name),
+        });
+    }
+    const taintMode = destinations.length > 0 || inputs.some((i) => i.send.length > 0);
+    if (taintMode && endpoint !== null) {
+        destinations.push({
+            name: "action",
+            endpoint,
+            web3forms,
+            fields: inputs.filter((i) => i.send.includes("action")).map((i) => i.name),
+        });
+    }
+    const anyWeb3Forms = web3forms || destinations.some((d) => d.web3forms);
+    const key = anyWeb3Forms ? rawKey : null;
+    const destinationsConfigured = destinations.length > 0 &&
+        destinations.every((d) => !d.web3forms || key !== null) &&
+        (endpoint === null || !web3forms || key !== null);
     return {
         endpoint,
         web3forms,
@@ -45,7 +108,11 @@ export function formConfig(node) {
         subject: propText(node, "SUBJECT"),
         success: propText(node, "SUCCESS") ?? DEFAULT_FORM_SUCCESS,
         error: propText(node, "ERROR") ?? DEFAULT_FORM_ERROR,
-        configured: endpoint !== null && (!web3forms || key !== null),
+        configured: taintMode
+            ? destinationsConfigured
+            : endpoint !== null && (!web3forms || key !== null),
+        destinations,
+        taintMode,
     };
 }
 /** Every FORM on the page with its resolved config, in source order. */
@@ -62,22 +129,52 @@ export function proofFormsClaim(ast) {
     if (forms.length === 0)
         return undefined;
     const hosts = new Set();
+    const destinations = [];
     for (const { config } of forms) {
-        if (config.endpoint === null)
-            continue;
-        try {
-            hosts.add(new URL(config.endpoint).host);
+        const endpoints = new Set();
+        if (config.endpoint !== null)
+            endpoints.add(config.endpoint);
+        for (const d of config.destinations)
+            endpoints.add(d.endpoint);
+        for (const endpoint of endpoints) {
+            try {
+                hosts.add(new URL(endpoint).host);
+            }
+            catch {
+                /* semantic analysis rejects malformed endpoints upstream */
+            }
         }
-        catch {
-            /* semantic analysis rejects malformed endpoints upstream */
+        for (const d of config.destinations) {
+            let host = "";
+            try {
+                host = new URL(d.endpoint).host;
+            }
+            catch {
+                /* semantic analysis rejects malformed endpoints upstream */
+            }
+            destinations.push({ name: d.name, host, fields: [...d.fields] });
         }
     }
+    destinations.sort((a, b) => a.name === b.name ? a.host.localeCompare(b.host) : a.name.localeCompare(b.name));
     return {
         count: forms.length,
         hosts: [...hosts].sort(),
         configured: forms.filter((f) => f.config.configured).length,
         honeypot: HONEYPOT_FIELD,
+        // Absent when no form routes fields (canonical empty claim).
+        ...(destinations.length > 0 ? { destinations } : {}),
     };
+}
+/** The data-destinations JSON the renderers emit for routed forms. */
+export function destinationsAttr(config) {
+    if (!config.taintMode || config.destinations.length === 0)
+        return null;
+    return JSON.stringify(config.destinations.map((d) => ({
+        n: d.name,
+        u: d.endpoint,
+        f: d.fields,
+        ...(d.web3forms ? { w: 1 } : {}),
+    })));
 }
 /**
  * The HTML-target form runtime (spec 3.5). Fixed compiler-owned
@@ -104,4 +201,36 @@ export const FORM_RUNTIME_JS = "document.querySelectorAll('.kelik-form').forEach
     ".then(function(res){if(btn)btn.disabled=false;if(res.ok&&(!res.j||res.j.success!==false)){say(f.getAttribute('data-success')||'',true);f.reset()}else{say(f.getAttribute('data-error')||'',false)}})" +
     ".catch(function(){if(btn)btn.disabled=false;say(f.getAttribute('data-error')||'',false)});" +
     "})});";
+/**
+ * The routed-delivery runtime (spec 3.10), emitted instead of
+ * FORM_RUNTIME_JS when any form on the page declares
+ * destinations: each destination receives only its routed
+ * fields, and success requires every destination to confirm.
+ * Legacy pages keep the smaller runtime above byte-for-byte.
+ */
+export const FORM_RUNTIME_ROUTED_JS = "document.querySelectorAll('.kelik-form').forEach(function(f){" +
+    "var st=f.querySelector('.kelik-form-status');" +
+    "function say(msg,ok){if(st){st.textContent=msg;st.setAttribute('data-kelik-state',ok?'ok':'error')}}" +
+    "f.addEventListener('submit',function(e){e.preventDefault();" +
+    "var hp=f.querySelector('[name=\"botcheck\"]');" +
+    "if(hp&&hp.checked){f.reset();say(f.getAttribute('data-success')||'',true);return}" +
+    "var ep=f.getAttribute('data-endpoint');" +
+    "var dsts=null;try{dsts=JSON.parse(f.getAttribute('data-destinations')||'null')}catch(x){}" +
+    "if(f.getAttribute('data-configured')!=='1'||(!ep&&!(dsts&&dsts.length))){say('This form is not connected to an inbox yet, so your message was not sent.',false);return}" +
+    "var btn=f.querySelector('button[type=\"submit\"]');" +
+    "if(btn)btn.disabled=true;say('Sending\\u2026',true);" +
+    "var all={};new FormData(f).forEach(function(v,k){if(k!=='botcheck')all[k]=v});" +
+    "var key=f.getAttribute('data-key');var subj=f.getAttribute('data-subject');" +
+    "function send(u,data){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})" +
+    ".then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return r.ok&&(!j||j.success!==false)})})}" +
+    "var jobs;" +
+    "if(dsts&&dsts.length){jobs=dsts.map(function(d){var data={};(d.f||[]).forEach(function(k){if(k in all)data[k]=all[k]});if(d.w){if(key)data.access_key=key;if(subj)data.subject=subj}return send(d.u,data)})}" +
+    "else{var data={};for(var k in all)data[k]=all[k];if(key)data.access_key=key;if(subj)data.subject=subj;jobs=[send(ep,data)]}" +
+    "Promise.all(jobs).then(function(oks){if(btn)btn.disabled=false;if(oks.every(function(o){return o})){say(f.getAttribute('data-success')||'',true);f.reset()}else{say(f.getAttribute('data-error')||'',false)}})" +
+    ".catch(function(){if(btn)btn.disabled=false;say(f.getAttribute('data-error')||'',false)});" +
+    "})});";
+/** True when any form on the page uses routed destinations. */
+export function pageHasRoutedForms(ast) {
+    return pageForms(ast).some(({ config }) => config.taintMode);
+}
 //# sourceMappingURL=forms.js.map

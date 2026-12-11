@@ -8,7 +8,12 @@
  */
 import { walkBody } from "../ast.js";
 import { DATA_CSS } from "../data/runtime.js";
-import { BASE_A11Y_CSS, INTERACTIONS_CSS } from "../interactions/runtime.js";
+import { contrastRatio } from "../proof.js";
+import { BASE_A11Y_CSS, FITLAB_CSS, INTERACTIONS_CSS } from "../interactions/runtime.js";
+import { effectsInventory } from "../effects/model.js";
+import { EFFECTS_CSS } from "../effects/runtime.js";
+import { programHasBinds } from "../live/model.js";
+import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS = {
@@ -640,14 +645,27 @@ export function generateCss(ast) {
         addDecl(wrap, "box-sizing", "border-box");
     }
     if (spacing !== null) {
-        const blocks = rule("h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form");
+        const blocks = rule("h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form,.cols,a.k-link");
         addDecl(blocks, "margin-top", "0");
         addDecl(blocks, "margin-bottom", `${spacing}px`);
         // Flow spacing separates siblings; the last block in a container
         // adds no trailing space, so padded cards/sections stay symmetric
         // (spec 3.9 spacing audit).
-        const lastBlocks = rule(":where(h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form):last-child");
+        const lastBlocks = rule(":is(h1,h2,h3,p,ul,ol,figure,blockquote,pre,table,form,.cols,a.k-link):last-child");
         addDecl(lastBlocks, "margin-bottom", "0");
+        // Heading rhythm: a heading that follows content gets extra air
+        // above it (2x / 1.5x the flow step); a first-child heading sits
+        // flush with its container's padding (spec 3.9 spacing audit).
+        const h2Flow = rule("h2:not(:first-child)");
+        addDecl(h2Flow, "margin-top", `${spacing * 2}px`);
+        const h3Flow = rule("h3:not(:first-child)");
+        addDecl(h3Flow, "margin-top", `${Math.round(spacing * 1.5)}px`);
+        // List items breathe at half the flow step instead of relying on
+        // line-height alone.
+        const liFlow = rule("li");
+        addDecl(liFlow, "margin-bottom", `${Math.max(4, Math.round(spacing / 2))}px`);
+        const liLast = rule("li:last-child");
+        addDecl(liLast, "margin-bottom", "0");
     }
     if (used.has("COLUMNS")) {
         const cols = rule(".cols");
@@ -681,8 +699,30 @@ export function generateCss(ast) {
             rawRules.push(`@media(max-width:900px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(255,255,255,.07);cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;border-top:1px solid rgba(255,255,255,.14);padding:8px 0 14px;margin:0}header nav.k-mnav a{display:flex;align-items:center;min-height:48px;padding:10px 6px;margin:0;border-bottom:1px solid rgba(255,255,255,.06);border-radius:0}header nav.k-mnav a.pill{width:100%;margin-top:10px;justify-content:center}header .k-tgl:checked~nav.k-mnav{display:flex}}`);
         }
         // Non-header nav strips scroll horizontally on mobile
-        // instead of wrapping raggedly (spec 3.1).
-        rawRules.push(`@media(max-width:759px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}}`);
+        // instead of wrapping raggedly (spec 3.1). Footer navs are
+        // excluded: they wrap (see footer nav rule below) so no link
+        // is ever clipped off-screen (spec 3.9 spacing audit). The
+        // footer rules emit only when a footer actually holds a nav.
+        let footerNavUsed = false;
+        walkBody(bodyChildren, (node) => {
+            if (node.kind === "Container" && node.tag === "FOOTER") {
+                walkBody(node.children, (inner) => {
+                    if (inner.kind === "Container" && inner.tag === "NAV")
+                        footerNavUsed = true;
+                });
+            }
+        });
+        rawRules.push(`@media(max-width:759px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}${footerNavUsed ? "footer nav:not(.k-mnav):not(.callbar){flex-wrap:wrap}" : ""}}`);
+        if (footerNavUsed) {
+            // Footer nav: a wrapping flex row with even gaps, never a
+            // ragged inline wrap with 48px-tall rows (spec 3.9 spacing).
+            const footerNav = rule("footer nav");
+            addDecl(footerNav, "display", "flex");
+            addDecl(footerNav, "flex-wrap", "wrap");
+            addDecl(footerNav, "gap", "2px 20px");
+            const footerNavA = rule("footer nav a");
+            addDecl(footerNavA, "margin-right", "0");
+        }
     }
     if (used.has("CALLBAR")) {
         const cb = rule(".callbar");
@@ -690,7 +730,18 @@ export function generateCss(ast) {
         const cbRadius = ruleValue("CALLBAR", "RADIUS") ?? "14px";
         const cbSize = ruleValue("CALLBAR", "SIZE");
         const cbBp = headerExact ? 900 : 760;
-        rawRules.push(`@media(max-width:${cbBp}px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : ""}}body{padding-bottom:86px}}`);
+        // Callbar labels stay on one line (spec 3.9 spacing audit):
+        // a wrapped "Call …" label made the bar taller than the body
+        // padding reserved for it, covering page content. Three-link
+        // bars get a smaller clamp so nowrap labels still fit 390px.
+        let cbLinks = 0;
+        walkBody(bodyChildren, (node) => {
+            if (node.kind === "Container" && node.tag === "CALLBAR") {
+                cbLinks += node.children.filter((c) => c.kind === "Link" || c.kind === "Button").length;
+            }
+        });
+        const cbFont = cbLinks >= 3 ? "clamp(12px,3.4vw,15px)" : "clamp(13px,4.2vw,17px)";
+        rawRules.push(`@media(max-width:${cbBp}px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : `;font-size:${cbFont}`}}body{padding-bottom:96px}}`);
     }
     if (used.has("CAROUSEL")) {
         const carTrack = rule(".car-track");
@@ -784,6 +835,12 @@ export function generateCss(ast) {
         addDecl(pill, "line-height", "1.6");
         const pillIc = rule("a.pill img.k-ic,button img.k-ic");
         addDecl(pillIc, "flex", "none");
+        // Adjacent pill buttons must never touch or overlap (spec 3.9
+        // spacing audit): body pills carry a 12px gutter right and
+        // below, so wrapped rows keep clear separation. Header/callbar
+        // pills are laid out by their own flex containers.
+        const mainPill = rule("main a.pill");
+        addDecl(mainPill, "margin", "0 12px 12px 0");
     }
     if (bgImage) {
         const bgsec = rule(".k-bgsec");
@@ -1037,11 +1094,13 @@ export function generateCss(ast) {
     if (used.has("FORM") || used.has("INPUT")) {
         const label = rule("form label");
         addDecl(label, "display", "block");
-        addDecl(label, "margin", "12px 0 4px");
+        // 8-point rhythm (spec 3.9 spacing audit): 16px above each
+        // label, 8px between label and field.
+        addDecl(label, "margin", "16px 0 8px");
         const input = rule("form input");
         addDecl(input, "width", "100%");
         addDecl(input, "max-width", "420px");
-        addDecl(input, "padding", "10px");
+        addDecl(input, "padding", "12px");
         addDecl(input, "border", "1px solid #ccc");
         addDecl(input, "border-radius", "6px");
         // Tap targets (spec 3.6 QA): fields are at least 48px tall.
@@ -1053,7 +1112,7 @@ export function generateCss(ast) {
         const textarea = rule("form textarea");
         addDecl(textarea, "width", "100%");
         addDecl(textarea, "max-width", "420px");
-        addDecl(textarea, "padding", "10px");
+        addDecl(textarea, "padding", "12px");
         addDecl(textarea, "border", "1px solid #ccc");
         addDecl(textarea, "border-radius", "6px");
         addDecl(textarea, "min-height", "96px");
@@ -1064,6 +1123,64 @@ export function generateCss(ast) {
         const fieldFocus = rule("form input:focus,form select:focus,form textarea:focus");
         addDecl(fieldFocus, "outline", "3px solid rgba(43,127,255,.55)");
         addDecl(fieldFocus, "outline-offset", "0");
+    }
+    // Footer band colours (spec 3.10.1): the FOOTER element rule,
+    // the footer container's own props and its classes all paint the
+    // band; resolve them once so the badge and footer links can
+    // follow the band instead of the page background.
+    const footerBand = (() => {
+        let footerNode;
+        walkBody(bodyChildren, (node) => {
+            if (footerNode === undefined && node.kind === "Container" && node.tag === "FOOTER")
+                footerNode = node;
+        });
+        const classValue = (name) => {
+            if (footerNode === undefined || footerNode.kind !== "Container")
+                return undefined;
+            const classProp = (footerNode.props ?? []).find((p) => p.name.toUpperCase() === "CLASS");
+            if (!classProp || typeof classProp.value !== "string")
+                return undefined;
+            const defs = page?.styles?.classes ?? [];
+            const byName = new Map(defs.map((d) => [d.name, d]));
+            const merged = new Map();
+            const apply = (cls, seen) => {
+                if (seen.has(cls))
+                    return;
+                seen.add(cls);
+                const def = byName.get(cls);
+                if (!def)
+                    return;
+                if (def.extends)
+                    apply(def.extends, seen);
+                for (const p of def.props) {
+                    if (typeof p.value === "string")
+                        merged.set(p.name.toUpperCase(), p.value);
+                }
+            };
+            for (const cls of classProp.value.split(/\s+/).filter(Boolean))
+                apply(cls, new Set());
+            return merged.get(name);
+        };
+        const nodeValue = (name) => footerNode !== undefined && footerNode.kind === "Container"
+            ? propVal(footerNode.props, name)
+            : undefined;
+        return {
+            bg: nodeValue("BACKGROUND") ?? classValue("BACKGROUND") ?? ruleValue("FOOTER", "BACKGROUND"),
+            fg: nodeValue("COLOR") ?? classValue("COLOR") ?? ruleValue("FOOTER", "COLOR"),
+        };
+    })();
+    // Footer links (spec 3.10.1): like header links, footer links
+    // inherit the band text colour — the LINK rule colour is tuned
+    // for the page background and is unreadable on a dark footer.
+    // Tap targets (spec 3.6 QA): footer links are controls too;
+    // give them the 44px target height so they stay tappable on
+    // phones regardless of font metrics.
+    if (used.has("FOOTER")) {
+        const footerA = rule("footer a");
+        addDecl(footerA, "color", "inherit");
+        addDecl(footerA, "display", "inline-flex");
+        addDecl(footerA, "align-items", "center");
+        addDecl(footerA, "min-height", "48px");
     }
     // Proof badge (HEAD BADGE TRUE): one small footer rule, emitted
     // only when the badge is rendered — zero cost otherwise.
@@ -1076,8 +1193,25 @@ export function generateCss(ast) {
         addDecl(badge, "text-align", "center");
         addDecl(badge, "padding", "18px");
         addDecl(badge, "font-size", "13px");
+        // Spec 3.10.1: the badge extends the footer band — same
+        // background, readable text — instead of sitting on a
+        // body-coloured strip below a dark footer.
+        if (footerBand.bg !== undefined && isSafeValue(footerBand.bg)) {
+            addDecl(badge, "background", minifyValue(footerBand.bg));
+            const fg = footerBand.fg !== undefined && isSafeValue(footerBand.fg)
+                ? minifyValue(footerBand.fg)
+                : (contrastRatio("#ffffff", footerBand.bg) ?? 0) >= (contrastRatio("#000000", footerBand.bg) ?? 0)
+                    ? "#ffffff"
+                    : "#000000";
+            addDecl(badge, "color", fg);
+        }
         const badgeLink = rule(".kelik-badge a");
         addDecl(badgeLink, "color", "inherit");
+        // No stray body-coloured strip between footer and badge
+        // (spec 3.9 spacing audit): the footer's last block must not
+        // collapse its bottom margin through the footer edge.
+        const footerLast = rule("footer>:last-child,footer .wrap>:last-child");
+        addDecl(footerLast, "margin-bottom", "0");
     }
     // User styles: global props land on body, rules merge into the
     // matching base rule when one exists (fewer bytes than repeating
@@ -1303,8 +1437,24 @@ export function generateCss(ast) {
     // Spec 3.6: accessibility baseline (skip link, focus ring) on
     // every page; widget CSS only when interactions are used.
     css += BASE_A11Y_CSS;
-    if (interactionInventory(ast).kinds.length > 0)
+    const ixInv = interactionInventory(ast);
+    if (ixInv.kinds.length > 0)
         css += INTERACTIONS_CSS;
+    // FitLab pack (spec 3.11): component CSS only when used.
+    if (ixInv.hasCounter || ixInv.hasWizard || ixInv.hasMega || ixInv.hasConsent ||
+        ixInv.hasBackToTop || ixInv.hasSteps || ixInv.hasMosaic || ixInv.hasHoverReveal ||
+        ixInv.hasVideoHero || ixInv.hasVideoLightbox || ixInv.hasAutoTabs ||
+        ixInv.hasPeek || ixInv.hasStickySplit || ixInv.hasWordReveal) {
+        css += FITLAB_CSS;
+    }
+    // Effects (spec 3.11): layer CSS only when a layered effect is
+    // used (reveal-only pages ride INTERACTIONS_CSS).
+    const fxInv = effectsInventory(ast);
+    if (fxInv.hasParticles || fxInv.hasParallax || fxInv.hasGradient)
+        css += EFFECTS_CSS;
+    // Live-Data (spec 3.12): binding layout CSS only when a BIND exists.
+    if (programHasBinds(ast))
+        css += LIVE_CSS;
     // PLAYGROUND (spec 3.9): editor/preview chrome, gated on use.
     if (used.has("PLAYGROUND"))
         css += PLAYGROUND_CSS;
@@ -1321,6 +1471,7 @@ const PLAYGROUND_CSS = "[data-kelik-playground]{border:1px solid rgba(127,127,12
     ".k-pg-bar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:16px;font-size:14px}" +
     ".k-pg-status{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;opacity:.85}" +
     ".k-pg-download{margin-left:auto;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:10px 16px;min-height:44px;cursor:pointer;font:inherit;font-size:14px}" +
+    ".k-pg-share{border:1px solid rgba(4,170,109,.55);background:rgba(4,170,109,.12);color:inherit;border-radius:999px;padding:10px 16px;min-height:44px;cursor:pointer;font:inherit;font-size:14px}" +
     ".k-pg-bar select,.k-pg-bar input{min-height:44px;padding:8px 12px;font:inherit;border-radius:10px}" +
     ".k-pg-diags{margin-top:10px;display:grid;gap:6px}" +
     ".k-pg-diag{font-size:13.5px;border:1px solid rgba(127,127,127,.3);border-radius:9px;padding:8px 11px}" +

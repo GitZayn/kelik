@@ -18,11 +18,12 @@
  */
 import { getProp, walkBody, } from "./ast.js";
 import { compile, pageTarget, resolveTarget, largestContributors } from "./compiler.js";
+import { renderFixDiff } from "./diff.js";
 import { pageEditEnabled } from "./edit.js";
 import { ERROR_CODES } from "./grammar.js";
 import { formConfig } from "./forms.js";
 import { DEFAULT_LANG, tr } from "./i18n/index.js";
-import { contrastPair, contrastRatio, formatBytes, headingsOk, pageBudgetBytes, } from "./proof.js";
+import { contrastPair, contrastRatio, formatBytes, headingsOk, pageBudgetBytes, pageRequestBudget, } from "./proof.js";
 import { interactionInventory } from "./interactions/model.js";
 import { a11yReport } from "./a11y.js";
 /* ------------------------------------------------------------------ */
@@ -422,6 +423,55 @@ const GUIDANCE = {
     KL3054: "Give the control a real accessible name: visible TEXT, or ARIA \"...\" describing what it does (not \"click here\").",
     KL3055: "Fix the FONT block: SOURCE is a local woff2/woff/ttf/otf file or \"google:Family:400,700\"; WEIGHT is 100-900 or \"variable\".",
     KL3062: "Run kelik assets so the image gets responsive variants in kelik-assets.json; until then the original file is served as-is.",
+    KL3077: "Make the RECORD value match its FIELD type (number, date, URL, image path, money, true/false), or change the FIELD type.",
+    KL3078: "Add the missing required field to the RECORD (the fix inserts a placeholder — replace it with the real value).",
+    KL3079: "Rename the RECORD entry to a declared FIELD name, or declare the field with FIELD.",
+    KL3080: "Add FIELD declarations to the DATA block so records and field uses are type-checked.",
+    KL3081: "Use one of the declared CHOICE/ENUM values, or add the value to the FIELD declaration.",
+    KL3082: "Remove the duplicate field line from the RECORD; each field appears once per record.",
+    KL3083: "Make the FILTER value match the field's declared type (status filters take pending, approved, rejected or paid).",
+    KL3084: "Give the INPUT a descriptive NAME — it becomes the field's visible label.",
+    KL3085: "Reduce external images/videos, or raise the REQUESTS budget (or RELAXED with a reason).",
+    KL3086: "The budget is exceeded but explicitly relaxed; the reason is recorded in the proof. Shrink the page or raise the budget to remove the warning.",
+    KL3087: "Write the request budget as a count such as \"3\".",
+    KL3088: "Add a reason: BUDGET \"100KB\" RELAXED \"why this page may exceed its budget\".",
+    KL3089: "Add SEND \"<destination>\" to the INPUT, naming a DESTINATION declared on the FORM (or \"action\" for the ACTION endpoint).",
+    KL3090: "Send the field to a declared DESTINATION (or \"action\"); declare new endpoints with DESTINATION \"name\" \"https://…\".",
+    KL3091: "Fix the DESTINATION: names are lowercase slugs (\"action\" is reserved) and endpoints are https URLs or \"web3forms\".",
+    KL3092: "Route at least one field to the destination with SEND, or remove the DESTINATION.",
+    KL3093: "Use a valid colour: #RGB, #RRGGBB, rgb()/rgba()/hsl()/hsla() with valid components, or a CSS named colour — the fix suggests the nearest valid form.",
+    KL3094: "Point the link at a page that exists in the project (the fix suggests the closest page), or add the missing page.",
+    KL3095: "The link target could not be verified from this file alone; compile the whole project (kelik build) to check local links, or fix the path.",
+    KL3100: "Use a known effect and options: EFFECT PARTICLES, REVEAL, PARALLAX or GRADIENT with the options listed in docs/EFFECTS.md.",
+    KL3101: "Fix the effect option value named in the message (count, colour, speed, stagger, depth or angle).",
+    KL3102: "Lower the particle COUNT to the budget (160 per effect, 320 per page), or record RELAXED \"reason\" on the effect.",
+    KL3103: "The particle budget is exceeded but explicitly relaxed; lower the COUNT to remove the warning.",
+    KL3104: "Add a reason: RELAXED \"why this page may exceed the particle budget\".",
+    KL3105: "Move the EFFECT line inside the SECTION, HEADER, FOOTER or DIV it decorates.",
+    KL3106: "Remove the duplicate EFFECT line; each effect kind appears once per container.",
+    KL3107: "Give the effect something to act on (children to reveal, or a background/gradient layer to move), or remove the EFFECT line.",
+    KL3108: "Pick gradient colours that keep the text above them readable (the fix suggests a passing shade).",
+    KL3109: "Write the COUNTER value as a number (\"9.7\"), DURATION in milliseconds up to 10000, DECIMALS 0-3.",
+    KL3110: "Fix the video option named in the message (a video/poster URL, BYTES as a number, LIGHTBOX/ONVIEW as true/false).",
+    KL3111: "Compress the video under 6 MB (short, muted, low bitrate) so autoplay stays fast.",
+    KL3112: "Write TABS AUTO as an interval in milliseconds between 2000 and 60000, e.g. AUTO \"5000\".",
+    KL3113: "Build the wizard with FORM STEPS and at least two STEP blocks, each with fields; the submit button goes in the last STEP; PILLS fields need 2+ OPTIONS.",
+    KL3114: "Put MEGA on a NAV with links inside (DIV columns, one FEATURED card); FEATURED only works inside a MEGA NAV.",
+    KL3115: "Put the sticky-split on a SECTION with at least two element children — the first sticks, the rest scroll.",
+    KL3116: "Keep one CONSENT and one BACKTOTOP per page; PRIVACYURL must be a valid URL.",
+    KL3117: "STEPS holds STEP \"Title\" blocks and MOSAIC holds IMAGE tiles; add at least one of each.",
+    KL3118: "Give the HOVERREVEAL card exactly one CARDOVERLAY child DIV with the revealed content.",
+    KL3119: "Put PEEK on a CAROUSEL: CAROUSEL PEEK (or PEEK \"true\").",
+    KL3120: "Add a heading or paragraph for the word-by-word reveal, or drop WORDS for a whole-element reveal.",
+    KL3121: "Bind to a table the page declares: add a DATA \"name\" block, or fix the BIND table name.",
+    KL3122: "Use a {field} placeholder that matches a FIELD on the bound table, or add the FIELD to the DATA block.",
+    KL3123: "Give the live collection a public read route: set kelik.json \"live\" (backend + repo/url), or point \"live.readUrl\" at a public endpoint serving <table>.json.",
+    KL3124: "Remove the protected field from the template: live content publishes only public fields (never PRIVATE, ENCRYPTED, OWNER or PASSWORD).",
+    KL3125: "Make the collection publicly readable: record the GitHub repository public (REPO \"public\" / kelik db create), or add PUBLIC TRUE to the Supabase/SQL table.",
+    KL3126: "Fix the TEMPLATE: give it at least one row node (heading, text, image, link, button, container), keep placeholders in text or URL/SOURCE/ALT-style props, and keep TEMPLATE inside BIND.",
+    KL3127: "Write LIVE TRUE/FALSE, and REFRESH as \"0\" or a whole number of seconds from 15 to 3600.",
+    KL3128: "Declare FIELDs on the live table so fetched rows can be validated, and add RECORD seeds so the baked snapshot shows real content before the first fetch.",
+    KL3129: "Move the BIND outside the FORM: live content renders as page content, not as a form field.",
     KL4001: "Make kelik.json valid JSON.",
     KL4002: "Correct the kelik.json field value named in the message.",
 };
@@ -437,7 +487,7 @@ function guidanceFor(diagnostic) {
         ? `Fix this problem: ${meaning}`
         : "Fix the problem at the reported line, then run kelik check again.";
 }
-function toExplainDiagnostic(diagnostic) {
+function toExplainDiagnostic(diagnostic, source) {
     const out = {
         severity: diagnostic.severity,
         code: diagnostic.code,
@@ -448,8 +498,17 @@ function toExplainDiagnostic(diagnostic) {
         endColumn: diagnostic.span.endColumn,
         guidance: guidanceFor(diagnostic),
     };
-    if (diagnostic.fix !== undefined)
+    if (diagnostic.fix !== undefined) {
         out.fix = diagnostic.fix;
+        // Spec 3.10: show the lines the fix changes ("yours → fixed").
+        // Spans into INCLUDE partials point at another source text, so
+        // their diff is skipped (renderFixDiff returns null there).
+        if (source !== undefined && diagnostic.span.file === undefined) {
+            const diff = renderFixDiff(source, diagnostic, "  ");
+            if (diff !== null)
+                out.diff = diff;
+        }
+    }
     if (diagnostic.lang !== undefined) {
         out.lang = diagnostic.lang;
         out.fallback = diagnostic.fallback ?? false;
@@ -467,6 +526,7 @@ export function explain(source, options = {}) {
         target: options.target,
         plugins,
         defaultBudget: options.defaultBudget,
+        defaultRequestBudget: options.defaultRequestBudget,
         lang,
         dataRepos: options.dataRepos,
     });
@@ -484,6 +544,15 @@ export function explain(source, options = {}) {
     const budget = budgetLimit === null
         ? null
         : { limit: budgetLimit, used, ok: used === null ? null : used <= budgetLimit };
+    const requestBudgetLimit = (ast !== null ? pageRequestBudget(ast) : null) ?? options.defaultRequestBudget ?? null;
+    const requestsUsed = resolved.proof?.requests ?? null;
+    const requestBudget = requestBudgetLimit === null
+        ? null
+        : {
+            limit: requestBudgetLimit,
+            used: requestsUsed,
+            ok: requestsUsed === null ? null : requestsUsed <= requestBudgetLimit,
+        };
     const headProps = page?.head?.props ?? [];
     const title = propString(headProps, "TITLE") ?? page?.name ?? null;
     const description = propString(headProps, "DESCRIPTION");
@@ -644,6 +713,17 @@ export function explain(source, options = {}) {
                     : budget.ok
                         ? `${formatBytes(budget.used)} of the ${formatBytes(budget.limit)} budget used (${formatBytes(budget.limit - budget.used)} to spare).`
                         : `${formatBytes(budget.used)} exceeds the ${formatBytes(budget.limit)} budget by ${formatBytes(budget.used - budget.limit)}.`,
+        },
+        {
+            id: "request-budget",
+            pass: requestBudget === null ? true : requestBudget.ok !== false,
+            detail: requestBudget === null
+                ? "No REQUESTS budget set; external requests are counted in the proof but not limited."
+                : requestBudget.used === null
+                    ? `REQUESTS budget is ${requestBudget.limit} but the page does not compile yet, so its request count is unknown.`
+                    : requestBudget.ok
+                        ? `${requestBudget.used} of ${requestBudget.limit} external requests used.`
+                        : `${requestBudget.used} external requests exceed the REQUESTS budget of ${requestBudget.limit}.`,
         },
         {
             id: "mirror",
@@ -832,6 +912,7 @@ export function explain(source, options = {}) {
         edit: pageEditEnabled(ast),
         sizes,
         budget,
+        requestBudget,
         outline: collected.outline,
         blocks,
         stats: {
@@ -875,7 +956,7 @@ export function explain(source, options = {}) {
         accessibility: { errors: a11yErrors, warnings: a11yWarnings, issues: a11yIssues },
         checks,
         suggestions,
-        diagnostics: resolved.diagnostics.map(toExplainDiagnostic),
+        diagnostics: resolved.diagnostics.map((d) => toExplainDiagnostic(d, source)),
         lang,
     };
 }
@@ -1052,6 +1133,8 @@ export function renderExplainText(report) {
         for (const diagnostic of report.diagnostics) {
             lines.push(`- ${diagnostic.severity} ${diagnostic.code} (line ${diagnostic.line}): ${diagnostic.message}`);
             lines.push(`  ${tr(lang, "explain.whatToDo")}: ${diagnostic.guidance}`);
+            if (diagnostic.diff !== undefined)
+                lines.push(diagnostic.diff);
         }
     }
     return `${lines.join("\n")}\n`;

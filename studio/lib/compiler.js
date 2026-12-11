@@ -39,7 +39,7 @@ import { generate } from "./codegen/index.js";
 import { createRegistry } from "./plugins.js";
 import { getProp } from "./ast.js";
 import { pageEditEnabled } from "./edit.js";
-import { formatBytes, pageBudgetBytes } from "./proof.js";
+import { formatBytes, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget } from "./proof.js";
 import { localizeDiagnostics } from "./i18n/index.js";
 import { expandProgram } from "./expand.js";
 import { manifestBytesFor } from "./assets/manifest.js";
@@ -69,9 +69,42 @@ const EMPTY_STATS = {
     requests: 0,
     budgetLimit: null,
     budgetOk: null,
+    externalRequests: 0,
+    requestBudgetLimit: null,
+    requestBudgetOk: null,
+    budgetRelaxed: null,
+    requestBudgetRelaxed: null,
     proofBytes: 0,
     assetBytes: 0,
 };
+/**
+ * Derive the known-page set for local-link checking (spec 3.10):
+ * an explicit option wins; an expand page list is authoritative;
+ * otherwise the compile knows only its own page (partial mode).
+ */
+function deriveKnownPages(options) {
+    if (options.knownPages !== undefined)
+        return options.knownPages;
+    const pages = options.expand?.pages;
+    const sourcePage = options.sourceName !== undefined
+        ? options.sourceName.split(/[\\/]/).pop()?.replace(/\.kelik$/i, ".html")
+        : undefined;
+    if (pages !== undefined && pages.length > 0) {
+        const matched = options.sourceName !== undefined
+            ? pages.find((p) => p.file.split(/[\\/]/).pop() === options.sourceName?.split(/[\\/]/).pop())?.path
+            : undefined;
+        return {
+            paths: pages.map((p) => p.path),
+            authoritative: true,
+            currentPage: options.expand?.pagePath ?? matched ?? sourcePage,
+        };
+    }
+    const currentPage = options.expand?.pagePath ?? sourcePage;
+    if (currentPage !== undefined && currentPage !== "") {
+        return { paths: [currentPage], authoritative: false, currentPage };
+    }
+    return undefined;
+}
 /**
  * Spec 3.7: typical-variant bytes of the images this page
  * references, plus a KL3062 warning for each local image the
@@ -173,7 +206,7 @@ function compileInner(source, options = {}) {
                     table.apiUrl = options.sql.apiUrl;
             }
         }
-        all.push(...analyze(ast, registry, { dataRepos: options.dataRepos }));
+        all.push(...analyze(ast, registry, { dataRepos: options.dataRepos, knownPages: deriveKnownPages(options), live: options.live }));
     }
     if (!ast || !ast.page || hasErrors(all)) {
         return {
@@ -192,11 +225,16 @@ function compileInner(source, options = {}) {
         };
     }
     const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;
+    const requestBudgetLimit = pageRequestBudget(ast) ?? options.defaultRequestBudget ?? null;
+    const relaxed = pageBudgetRelaxed(ast);
     // Spec 3.6: asset bytes count toward the budget contract.
     const assetBytes = options.assets ? assetBytesFor(ast, options.assets, all) : 0;
     const generated = generate(ast, target, registry, budgetLimit, {
         edit: edit ? { source, file: options.sourceName } : null,
         assets: options.assets,
+        requestBudget: requestBudgetLimit,
+        live: options.live,
+        liveSnapshots: options.liveSnapshots,
     });
     const { html, bytes, proof, parts, proofBytes, editSpans } = generated;
     const stats = {
@@ -205,33 +243,62 @@ function compileInner(source, options = {}) {
         requests: countRequests(html),
         budgetLimit,
         budgetOk: budgetLimit === null ? null : bytes + assetBytes <= budgetLimit,
+        externalRequests: proof.requests,
+        requestBudgetLimit,
+        requestBudgetOk: requestBudgetLimit === null ? null : proof.requests <= requestBudgetLimit,
+        budgetRelaxed: relaxed.bytes ?? null,
+        requestBudgetRelaxed: relaxed.requests ?? null,
         proofBytes,
         assetBytes,
     };
+    // Spec 3.10: byte and request budgets are hard errors unless
+    // the page explicitly RELAXED them with a reason (KL3086).
+    let budgetFailed = false;
     if (budgetLimit !== null) {
         const budgetProp = ast.page.head ? getProp(ast.page.head.props, "BUDGET") : undefined;
         const span = budgetProp?.span ?? ast.page.span;
         if (bytes + assetBytes > budgetLimit) {
             const overage = bytes + assetBytes - budgetLimit;
-            all.push(error("KL3022", `Budget exceeded: ${target} output is ${formatBytes(bytes)}${assetBytes > 0 ? ` plus ${formatBytes(assetBytes)} of assets` : ""}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`, span));
-            return {
-                output: null,
-                html: null,
-                diagnostics: all,
-                ast,
-                target,
-                stats,
-                bytes,
-                proof,
-                parts,
-                edit,
-                editNote,
-                editSpans,
-            };
+            const detail = `${target} output is ${formatBytes(bytes)}${assetBytes > 0 ? ` plus ${formatBytes(assetBytes)} of assets` : ""}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`;
+            if (relaxed.bytes !== undefined) {
+                all.push(warning("KL3086", `Budget exceeded but relaxed: ${detail}. RELAXED reason recorded in the proof: "${relaxed.bytes}"`, span));
+            }
+            else {
+                all.push(error("KL3022", `Budget exceeded: ${detail}`, span));
+                budgetFailed = true;
+            }
         }
-        if (bytes + assetBytes >= budgetLimit * 0.9) {
+        else if (bytes + assetBytes >= budgetLimit * 0.9) {
             all.push(warning("KL3023", `Near budget: ${target} output is ${formatBytes(bytes + assetBytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - bytes - assetBytes)} to spare)`, span));
         }
+    }
+    if (requestBudgetLimit !== null && proof.requests > requestBudgetLimit) {
+        const requestsProp = ast.page.head ? getProp(ast.page.head.props, "REQUESTS") : undefined;
+        const span = requestsProp?.span ?? ast.page.span;
+        const detail = `${target} output makes ${proof.requests} external request(s) (distinct http(s) image/video URLs), over the REQUESTS budget of ${requestBudgetLimit} by ${proof.requests - requestBudgetLimit}. Self-host the media or raise REQUESTS.`;
+        if (relaxed.requests !== undefined) {
+            all.push(warning("KL3086", `Request budget exceeded but relaxed: ${detail} RELAXED reason recorded in the proof: "${relaxed.requests}"`, span));
+        }
+        else {
+            all.push(error("KL3085", `Request budget exceeded: ${detail}`, span));
+            budgetFailed = true;
+        }
+    }
+    if (budgetFailed) {
+        return {
+            output: null,
+            html: null,
+            diagnostics: all,
+            ast,
+            target,
+            stats,
+            bytes,
+            proof,
+            parts,
+            edit,
+            editNote,
+            editSpans,
+        };
     }
     return {
         output: html,

@@ -27,6 +27,7 @@ export function runBench(entries, options = {}) {
             target,
             plugins: options.plugins,
             defaultBudget: options.defaultBudget,
+            defaultRequestBudget: options.defaultRequestBudget,
         });
         const compileMs = performance.now() - started;
         const budget = result.stats.budgetLimit;

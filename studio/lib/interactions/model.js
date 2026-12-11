@@ -14,6 +14,7 @@
  * the initial (server-rendered) text.
  */
 import { getProp, walkBody } from "../ast.js";
+import { containerEffects, revealTargets } from "../effects/model.js";
 /** ONCLICK verbs (spec 3.7). TOGGLE/SHOW/HIDE/OPEN/CLOSE take an element id. */
 export const CLICK_VERBS = ["TOGGLE", "SHOW", "HIDE", "OPEN", "CLOSE", "COPY", "SHARE"];
 /** Verbs whose argument is an element id. */
@@ -324,6 +325,33 @@ function propStringOf(props, name) {
     const prop = getProp(props, name);
     return prop && typeof prop.value === "string" ? prop.value : undefined;
 }
+export function propTruthy(props, name) {
+    if (!props)
+        return false;
+    const prop = getProp(props, name);
+    if (prop === undefined)
+        return false;
+    return prop.value === true || (typeof prop.value === "string" && prop.value.trim().toLowerCase() === "true");
+}
+/** Formatted final counter text (grouped, fixed decimals) — the no-JS value. */
+export function counterFinalText(value, decimals) {
+    const n = Number(value);
+    if (!Number.isFinite(n))
+        return value;
+    return n.toLocaleString("en-GB", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+}
+/** Counter decimals: explicit DECIMALS, else digits after the dot in the value. */
+export function counterDecimals(node) {
+    const dec = propStringOf(node.props, "DECIMALS");
+    if (dec !== undefined && /^\d+$/.test(dec.trim())) {
+        return Math.min(3, Math.max(0, Number(dec.trim())));
+    }
+    const dot = node.value.indexOf(".");
+    return dot >= 0 ? Math.min(3, node.value.length - dot - 1) : 0;
+}
 function nodeProps(node) {
     if (node.kind === "Container" || node.kind === "Form")
         return node.props ?? [];
@@ -337,7 +365,12 @@ function nodeProps(node) {
         node.kind === "Accordion" ||
         node.kind === "Modal" ||
         node.kind === "Countdown" ||
-        node.kind === "OpenHours") {
+        node.kind === "OpenHours" ||
+        node.kind === "Counter" ||
+        node.kind === "Steps" ||
+        node.kind === "Mosaic" ||
+        node.kind === "Consent" ||
+        node.kind === "BackToTop") {
         return node.props;
     }
     return [];
@@ -363,6 +396,20 @@ export function interactionInventory(ast) {
         hasToggle: false,
         hasCopy: false,
         hasShare: false,
+        hasCounter: false,
+        hasWizard: false,
+        hasMega: false,
+        hasConsent: false,
+        hasBackToTop: false,
+        hasSteps: false,
+        hasMosaic: false,
+        hasHoverReveal: false,
+        hasVideoHero: false,
+        hasVideoLightbox: false,
+        hasAutoTabs: false,
+        hasPeek: false,
+        hasStickySplit: false,
+        hasWordReveal: false,
         initiallyHidden: new Set(),
         kinds: [],
         count: 0,
@@ -400,6 +447,26 @@ export function interactionInventory(ast) {
             inv.hasOpenHours = true;
             inv.count += 1;
         }
+        else if (node.kind === "Counter") {
+            inv.hasCounter = true;
+            inv.count += 1;
+        }
+        else if (node.kind === "Steps") {
+            inv.hasSteps = true;
+            inv.count += 1;
+        }
+        else if (node.kind === "Mosaic") {
+            inv.hasMosaic = true;
+            inv.count += 1;
+        }
+        else if (node.kind === "Consent") {
+            inv.hasConsent = true;
+            inv.count += 1;
+        }
+        else if (node.kind === "BackToTop") {
+            inv.hasBackToTop = true;
+            inv.count += 1;
+        }
         else if (id) {
             ids.push({ id, kind: "element", span: getProp(props, "ID")?.span ?? node.span });
         }
@@ -416,6 +483,52 @@ export function interactionInventory(ast) {
         if (propStringOf(props, "REVEAL") !== undefined) {
             inv.hasReveal = true;
             inv.count += 1;
+        }
+        // Spec 3.11: EFFECT REVEAL staggers a container's children
+        // through the same reveal machinery — each staggered child
+        // is a reveal element (children with their own REVEAL prop
+        // are counted once, above).
+        if (node.kind === "Container" && containerEffects(node).reveal) {
+            inv.hasReveal = true;
+            inv.count += revealTargets(node).length;
+            if (containerEffects(node).reveal?.words)
+                inv.hasWordReveal = true;
+        }
+        // Spec 3.11 FitLab pack counting (kinds-only for autotabs
+        // and words: the tabs / reveal elements are already counted).
+        if (node.kind === "Tabs" && propStringOf(props, "AUTO") !== undefined) {
+            inv.hasAutoTabs = true;
+        }
+        if (node.kind === "Form" && propTruthy(props, "STEPS")) {
+            inv.hasWizard = true;
+            inv.count += 1;
+        }
+        if (node.kind === "Video" && propTruthy(props, "LIGHTBOX")) {
+            inv.hasVideoLightbox = true;
+            inv.count += 1;
+        }
+        if (node.kind === "Container") {
+            if (node.tag === "NAV" && propTruthy(props, "MEGA")) {
+                inv.hasMega = true;
+                inv.count += 1;
+            }
+            if (propTruthy(props, "HOVERREVEAL")) {
+                inv.hasHoverReveal = true;
+                inv.count += 1;
+            }
+            if (node.tag === "CAROUSEL" && propTruthy(props, "PEEK")) {
+                inv.hasPeek = true;
+                inv.count += 1;
+            }
+            const stickyValue = propStringOf(props, "STICKY")?.trim().toLowerCase();
+            if (node.tag === "SECTION" && (propTruthy(props, "SPLIT") || stickyValue === "split")) {
+                inv.hasStickySplit = true;
+                inv.count += 1;
+            }
+            if (propStringOf(props, "VIDEOBG") !== undefined) {
+                inv.hasVideoHero = true;
+                inv.count += 1;
+            }
         }
         if (propStringOf(props, "SHOWIF") !== undefined)
             inv.hasShowIf = true;
@@ -466,6 +579,34 @@ export function interactionInventory(ast) {
         kinds.push("share");
     if (inv.hasShowIf)
         kinds.push("showif");
+    if (inv.hasCounter)
+        kinds.push("counter");
+    if (inv.hasWizard)
+        kinds.push("wizard");
+    if (inv.hasMega)
+        kinds.push("mega");
+    if (inv.hasConsent)
+        kinds.push("consent");
+    if (inv.hasBackToTop)
+        kinds.push("backtotop");
+    if (inv.hasSteps)
+        kinds.push("steps");
+    if (inv.hasMosaic)
+        kinds.push("mosaic");
+    if (inv.hasHoverReveal)
+        kinds.push("hover");
+    if (inv.hasVideoHero)
+        kinds.push("videobg");
+    if (inv.hasVideoLightbox)
+        kinds.push("lightbox");
+    if (inv.hasAutoTabs)
+        kinds.push("autotabs");
+    if (inv.hasPeek)
+        kinds.push("peek");
+    if (inv.hasStickySplit)
+        kinds.push("sticky");
+    if (inv.hasWordReveal)
+        kinds.push("words");
     inv.kinds = kinds.sort();
     return inv;
 }

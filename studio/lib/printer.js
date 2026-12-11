@@ -36,7 +36,16 @@ const PROP_BLOCK_NAMES = {
 };
 /** Escape a string for inclusion in a quoted Kelik string. */
 function escapeString(value) {
-    return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+    // Normalise line endings, escape the lexer's three escapes, and
+    // drop other C0 control characters: the lexer rejects them raw,
+    // so emitting them would break the print→parse round-trip for
+    // values that arrived via editors/APIs (spec 3.11 fuzz finding).
+    return value
+        .replace(/\r\n?/g, "\n")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, "\\n")
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 }
 function quoted(value) {
     return `"${escapeString(value)}"`;
@@ -47,6 +56,16 @@ function indent(level) {
 function printProp(prop, level) {
     if (prop.token !== undefined) {
         return `${indent(level)}${prop.name} TOKEN ${quoted(prop.token)}`;
+    }
+    // Spec 3.10: DESTINATION "name" "url" (name in Prop.arg).
+    if (prop.arg !== undefined) {
+        const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
+        return `${indent(level)}${prop.name} ${quoted(prop.arg)} ${value}`;
+    }
+    // Spec 3.10: BUDGET/REQUESTS RELAXED "reason" (value "" = no cap of its own).
+    if (prop.relaxed !== undefined) {
+        const cap = typeof prop.value === "string" && prop.value !== "" ? ` ${quoted(prop.value)}` : "";
+        return `${indent(level)}${prop.name}${cap} RELAXED ${quoted(prop.relaxed)}`;
     }
     const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
     return `${indent(level)}${prop.name} ${value}`;
@@ -76,12 +95,13 @@ function printPropBlock(node, level, out) {
 function printBodyNode(node, level, out) {
     switch (node.kind) {
         case "Leaf": {
-            if (node.tag === "CODE" && (node.codeTitle !== undefined || node.highlight)) {
+            if (node.tag === "CODE" && (node.codeTitle !== undefined || node.highlight || (node.props && node.props.length > 0))) {
                 out.push(`${indent(level)}CODE`);
                 if (node.codeTitle !== undefined)
                     out.push(`${indent(level + 1)}TITLE ${quoted(node.codeTitle)}`);
                 if (node.highlight)
                     out.push(`${indent(level + 1)}HIGHLIGHT TRUE`);
+                printProps(node.props ?? [], level + 1, out);
                 out.push(`${indent(level + 1)}TEXT ${quoted(node.text)}`);
                 out.push(`${indent(level)}END CODE`);
                 return;
@@ -163,6 +183,19 @@ function printBodyNode(node, level, out) {
             out.push(`${indent(level)}${name} ${quoted(node.table)}`);
             printProps(node.props, level + 1, out);
             out.push(`${indent(level)}END ${name}`);
+            return;
+        }
+        case "Bind": {
+            // Live-Data (spec 3.12): header LIVE keyword prints when
+            // set; props (EMPTY/REFRESH) precede the TEMPLATE block,
+            // matching the parser's accepted order.
+            out.push(`${indent(level)}BIND ${quoted(node.table)}${node.live ? " LIVE" : ""}`);
+            printProps(node.props.filter((p) => p.name !== "LIVE"), level + 1, out);
+            out.push(`${indent(level + 1)}TEMPLATE`);
+            for (const child of node.template)
+                printBodyNode(child, level + 2, out);
+            out.push(`${indent(level + 1)}END TEMPLATE`);
+            out.push(`${indent(level)}END BIND`);
             return;
         }
         case "Use": {
@@ -257,6 +290,78 @@ function printBodyNode(node, level, out) {
             out.push(`${indent(level)}END OPENHOURS`);
             return;
         }
+        case "Counter": {
+            out.push(`${indent(level)}COUNTER ${quoted(node.value)}`);
+            if (node.props.length > 0) {
+                printProps(node.props, level + 1, out);
+                out.push(`${indent(level)}END COUNTER`);
+            }
+            return;
+        }
+        case "FormStep": {
+            out.push(`${indent(level)}STEP ${quoted(node.label)}`);
+            for (const child of node.children)
+                printBodyNode(child, level + 1, out);
+            out.push(`${indent(level)}END STEP`);
+            return;
+        }
+        case "Steps": {
+            out.push(`${indent(level)}STEPS`);
+            printProps(node.props, level + 1, out);
+            for (const item of node.items) {
+                out.push(`${indent(level + 1)}STEP ${quoted(item.title)}`);
+                for (const child of item.children)
+                    printBodyNode(child, level + 2, out);
+                out.push(`${indent(level + 1)}END STEP`);
+            }
+            out.push(`${indent(level)}END STEPS`);
+            return;
+        }
+        case "Mosaic": {
+            out.push(`${indent(level)}MOSAIC`);
+            printProps(node.props, level + 1, out);
+            for (const tile of node.tiles)
+                printPropBlock(tile, level + 1, out);
+            out.push(`${indent(level)}END MOSAIC`);
+            return;
+        }
+        case "Consent": {
+            out.push(`${indent(level)}CONSENT`);
+            printProps(node.props, level + 1, out);
+            for (const child of node.children)
+                printBodyNode(child, level + 1, out);
+            out.push(`${indent(level)}END CONSENT`);
+            return;
+        }
+        case "BackToTop": {
+            const label = node.props.find((p) => p.name === "LABEL");
+            if (node.props.length === 1 && label && typeof label.value === "string") {
+                out.push(`${indent(level)}BACKTOTOP ${quoted(label.value)}`);
+                return;
+            }
+            out.push(`${indent(level)}BACKTOTOP`);
+            printProps(node.props, level + 1, out);
+            out.push(`${indent(level)}END BACKTOTOP`);
+            return;
+        }
+        case "Effect": {
+            // Spec 3.11: one line — EFFECT <KIND> [KEY value]* (LINKED bare).
+            const parts = [];
+            for (const prop of node.props) {
+                if (prop.name === "LINKED" && prop.value === true) {
+                    parts.push("LINKED");
+                }
+                else if (prop.name === "RELAXED" && prop.value === "") {
+                    parts.push("RELAXED");
+                }
+                else {
+                    const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
+                    parts.push(`${prop.name} ${value}`);
+                }
+            }
+            out.push(`${indent(level)}EFFECT ${node.effect}${parts.length > 0 ? ` ${parts.join(" ")}` : ""}`);
+            return;
+        }
         default: {
             if (node.kind === "Image" ||
                 node.kind === "Link" ||
@@ -327,10 +432,12 @@ function printPage(page, out) {
             ? ` SUPABASE${table.supabaseUrl ? ` ${quoted(table.supabaseUrl)}` : ""}`
             : table.backend === "mysql" || table.backend === "postgres"
                 ? ` ${table.backend.toUpperCase()}${table.apiUrl ? ` ${quoted(table.apiUrl)}` : ""}`
-                : table.repo === null
-                    ? ""
-                    : ` GITHUB ${quoted(table.repo)}`;
-        out.push(`${indent(1)}DATA ${quoted(table.name)}${backendPart}`);
+                : table.backend === "local"
+                    ? " LOCAL"
+                    : table.repo === null
+                        ? ""
+                        : ` GITHUB ${quoted(table.repo)}`;
+        out.push(`${indent(1)}DATA ${quoted(table.name)}${backendPart}${table.live ? " LIVE" : ""}`);
         for (const field of table.fields) {
             const argPart = field.choices && field.choices.length > 0
                 ? ` ${quoted(field.choices.join(","))}`
@@ -343,7 +450,17 @@ function printPage(page, out) {
         }
         // The repository/project/API prints inline on the DATA line; a
         // GITHUB/SUPABASE/MYSQL/POSTGRES prop line would only duplicate it.
-        printProps(table.props.filter((p) => !["GITHUB", "SUPABASE", "MYSQL", "POSTGRES"].includes(p.name)), 2, out);
+        // A LIVE TRUE prop line folds into the header LIVE keyword.
+        printProps(table.props.filter((p) => !["GITHUB", "SUPABASE", "MYSQL", "POSTGRES", "LOCAL", "LIVE"].includes(p.name)), 2, out);
+        // Seed RECORDs (spec 3.10).
+        for (const record of table.records) {
+            out.push(`${indent(2)}RECORD`);
+            for (const value of record.values) {
+                const printed = typeof value.value === "boolean" ? (value.value ? "TRUE" : "FALSE") : quoted(value.value);
+                out.push(`${indent(3)}${quoted(value.name)} ${printed}`);
+            }
+            out.push(`${indent(2)}END RECORD`);
+        }
         out.push(`${indent(1)}END DATA`);
     }
     for (const action of page.actions) {
@@ -420,7 +537,7 @@ function stripSpans(value) {
     if (typeof value === "object" && value !== null) {
         const out = {};
         for (const [key, entry] of Object.entries(value)) {
-            if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan" || key === "supabaseSpan" || key === "apiSpan" || key === "labelSpan" || key === "titleSpan" || key === "idSpan" || key === "targetSpan" || key === "pathSpan" || key === "familySpan")
+            if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan" || key === "supabaseSpan" || key === "apiSpan" || key === "labelSpan" || key === "titleSpan" || key === "idSpan" || key === "targetSpan" || key === "pathSpan" || key === "familySpan" || key === "tableSpan")
                 continue;
             out[key] = stripSpans(entry);
         }
@@ -460,6 +577,15 @@ function canonicalizeBody(nodes) {
         }
         if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Use" || node.kind === "Modal") {
             canonicalizeBody(node.children);
+        }
+        if (node.kind === "Bind") {
+            // Spec 3.12: a LIVE TRUE prop folds into the header flag.
+            const liveProp = node.props.find((p) => p.name === "LIVE");
+            if (liveProp !== undefined && (liveProp.value === true || (typeof liveProp.value === "string" && liveProp.value.trim().toUpperCase() === "TRUE"))) {
+                node.live = true;
+            }
+            node.props = node.props.filter((p) => p.name !== "LIVE");
+            canonicalizeBody(node.template);
         }
     }
 }
@@ -502,6 +628,16 @@ export function canonicalize(ast) {
             table.props = table.props.filter((p) => p.name !== backendWord);
         }
         delete table.apiSpan;
+        // DATA (spec 3.13): a LOCAL prop folds into the backend.
+        if (table.props.some((p) => p.name === "LOCAL"))
+            table.backend = "local";
+        table.props = table.props.filter((p) => p.name !== "LOCAL");
+        // DATA (spec 3.12): a LIVE TRUE prop folds into the header flag.
+        const liveProp = table.props.find((p) => p.name === "LIVE");
+        if (liveProp !== undefined && (liveProp.value === true || (typeof liveProp.value === "string" && liveProp.value.trim().toUpperCase() === "TRUE"))) {
+            table.live = true;
+        }
+        table.props = table.props.filter((p) => p.name !== "LIVE");
     }
     return stripSpans(clone);
 }
