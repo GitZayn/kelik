@@ -1,7 +1,7 @@
 # Kelik Studio Power Pack (3.13)
 
-WordPress made website owners expect four powers: themes,
-posts, media and plugins. Kelik Studio 3.13 adds all four —
+Website owners expect four powers from a builder: themes,
+posts, media and extensions. Kelik Studio 3.13 adds all four —
 plus a menus editor — rebuilt on Kelik's guarantees:
 
 - **Nothing breaks your site.** Every change below is a
@@ -245,3 +245,23 @@ by the blog and do not appear here.
 - Menus manage the primary page list; header/footer
   assignment beyond the layout's `PAGES` is a layout
   edit, not a menu setting.
+
+## Database Choice (3.14)
+
+Studio's **Database** section picks where the site's data
+lives: GitHub, Supabase, MySQL, Postgres or Local. MySQL and
+Postgres use the 5-minute database setup — Database name,
+Username, Password, Database host (localhost), Table prefix
+(kelik_) — then Test connection, Preview tables, and one
+**Run the installation** button that creates prefixed tables
+from the typed DATA schemas and seeds them with current
+content. Installs are additive only; every SQL value is a
+bound parameter; credentials stay server-side
+(`.kelik-editor/database.json`, owner-only, or `KELIK_DB_*`
+env on the live API) and never reach `kelik.json` (KL3140),
+published files or proof records. Publishing pushes rows to
+the chosen backend; the Health panel shows connection, row
+counts, storage and last sync; switching backends copies
+rows with count+hash verification and leaves the old
+database untouched on any mismatch (KL3144). Full guide:
+docs/DATABASES.md; SPEC §13.18.

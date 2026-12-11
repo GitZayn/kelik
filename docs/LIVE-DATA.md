@@ -134,6 +134,7 @@ const result = await liveWrite(tableSchema, rows, target, { expectedRev });
 // target: { kind: "supabase", url, serviceKey }
 //       | { kind: "github", repo, branch?, token }
 //       | { kind: "local", file }
+//       | { kind: "mysql" | "postgres", connection }  (spec 3.14)
 ```
 
 `liveWrite` validates the full replacement row set against
@@ -147,7 +148,12 @@ rejected — the browser's validation is never trusted), then:
   a rev check, so two editors cannot silently clobber each
   other (a stale `expectedRev` is a conflict, not an
   overwrite).
-- **Local**: a JSON store file (development/demo).
+- **Local**: a JSON store file (runs on this computer).
+- **MySQL / Postgres** (spec 3.14): parameterised replace
+  (DELETE + bound-parameter INSERTs in a transaction) against
+  the prefixed tables created by Studio's database setup;
+  reads for visitors go through the generated API's
+  `GET /live/<table>` route. See docs/DATABASES.md.
 
 Secrets come from the environment (`KELIK_SUPABASE_SERVICE_KEY`,
 `KELIK_GITHUB_TOKEN`), never from source or `kelik.json`.
@@ -167,10 +173,10 @@ serve` implements it locally:
 
 Writes require authentication (the Editor's session auth in
 production; `kelik live serve` uses an `x-kelik-admin` token
-for local demos). Every write is schema-validated server-side
+for local use). Every write is schema-validated server-side
 via `liveWrite` before it reaches the backend.
 
-## Local demo
+## Try it locally
 
 ```bash
 kelik live serve examples/live-gym
@@ -222,5 +228,5 @@ KL3121` prints the fix for each.
   headroom.
 - The canvas mirror refreshes on rebuild, not at runtime
   (crawlers see the snapshot; visitors see fresh values).
-- `kelik live serve` is a local demo server (token auth, no
+- `kelik live serve` is a local development server (token auth, no
   TLS). Production writes go through the Editor admin.

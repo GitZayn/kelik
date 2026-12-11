@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.13`. Keywords are
+   them). Start the file with `// kelik: 3.14`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -191,6 +191,10 @@ result = compile(source);
 | `kelik registry list\|search <term> --json` | Component registry (3.10): `{ ok, source, components }` — built-in registry (navbar, hero, pricing, reviews, gallery, faq, contact-form, footer) or a remote https index (`--registry <url>` / kelik.json `"registry"`). See docs/REGISTRY.md |
 | `kelik add <name> [--registry <url>] [--dir <project>] --json` | Install a component into `components/` and record `{version, component, file, registry}` in kelik.json; result reports `previousVersion`/`changed`. Pages then `USE "<Component>"`. Index + source are validated before install (KL4080–4082); http registries are refused except localhost |
 | `kelik new <template> [dir] [--force] --json` | Scaffold a complete project (business, restaurant, portfolio, landing) that builds + verifies out of the box; `kelik new --list --json` lists templates. Placeholders are honest ("Your price") — fill real facts, never leave invented ones |
+| `kelik create-extension <name> [--dir <parent>] [--json]` | Plugin SDK (3.15): scaffold a community extension (manifest + testimonials component + test settings + README) that passes the gauntlet out of the box. See docs/PLUGINS.md |
+| `kelik extension test [dir\|zip] [--json]` | Plugin SDK (3.15): the gauntlet — manifest (KL3150–3154), permission audit (KL3157), forbidden constructs (KL3156), compiled test page, proof, a11y, measured budgets, XSS fuzz per setting; exit 1 on failure. JSON: `{ ok, name, version, hash, checks, diagnostics, metrics }` |
+| `kelik extension pack [dir] [--out <zip>] [--json]` | Plugin SDK (3.15): gauntlet, then a deterministic .zip + sha256 content hash for registry submission |
+| `kelik extension install <dir\|zip> [--dir <project>] [--yes] [--json]` | Plugin SDK (3.15): print the plain-language permissions, then (with `--yes`) install behind the build gate with the hash pinned in kelik.json (KL3159 on refusal) |
 | `kelik live serve [dir] [--port 4319]` | Live-Data demo (3.12): build the project against the local live endpoint, seed the store from RECORD snapshots, serve dist + `/api/live/:table` (public reads with ETag; token-gated, schema-validated writes) so an admin edit goes live with no rebuild. See docs/LIVE-DATA.md |
 
 A diagnostic in JSON:
@@ -426,11 +430,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.13 — line-oriented; one command per line; blocks close with
+Kelik 3.14 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.13`. Exactly one `PAGE` per file.
+with `// kelik: 3.14`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -644,6 +648,24 @@ live-freshness/fallback/cls/xss/schema checks. Not DATATABLE LIVE
 `kelik live serve examples/live-gym`. Full rules: SPEC §13.16,
 docs/LIVE-DATA.md.
 
+**Database Choice (3.14):** Studio's Database section picks the
+site's backend — GitHub, Supabase, MySQL, Postgres or Local.
+`kelik.json` `"database"` records identifiers only (host,
+database, username, tablePrefix, port, ssl); a secret key
+there is KL3140, a bad prefix KL3141. MySQL/Postgres installs
+are additive only (CREATE IF NOT EXISTS + ADD COLUMN; KL3143)
+with prefixed tables (`kelik_prices`, `kelik_users`) and every
+value bound as a parameter. Credentials live server-side
+(`.kelik-editor/database.json` 0600, or `KELIK_DB_*` env).
+`liveWrite` accepts `{kind:"mysql"|"postgres", connection}`
+targets; publishing with a Studio-chosen backend pushes rows
+and records `lastSync`; SQL live reads use the generated
+API's `GET /live/<table>` (PUBLIC tables only). Backend
+switches copy rows with count+hash verification (KL3144).
+A live binding whose read route is not recorded yet is
+snapshot-only with a KL3145 warning. Full guide:
+docs/DATABASES.md; SPEC §13.18.
+
 **Studio Power Pack (3.13):** `HEAD PUBLISHED "2026-12-11"` (ISO date;
 malformed = KL3131) marks an article: both targets emit `og:type
 article`, `article:published_time` and schema.org BlogPosting JSON-LD
@@ -667,6 +689,32 @@ run the build gate and roll back on failure, KL3134) and a Menus
 editor (kelik.json `pages` order/label/nav, build-gated). Every
 mutation: snapshot → apply → full build → restore on failure.
 Full guide: docs/STUDIO-POWER.md; SPEC §13.17 (KL3130–KL3137).
+
+**Plugin SDK (3.15):** third-party extensions are declarative
+packages — `kelik-extension.json` (identity, components,
+settings with types TEXT/NUMBER/BOOL/CHOICE/COLOR/URL/TEL,
+typed data schemas with seed rows, and a permissions
+declaration: data read/write, form destinations, liveData,
+external link/media hosts, particle + byte/request budgets) plus
+`.kelik` component files only. `kelik create-extension <name>`
+scaffolds a passing extension; `kelik extension test` runs the
+gauntlet (manifest KL3150–3154, permission audit KL3157,
+forbidden constructs KL3156, compiled test page + proof +
+a11y + measured budgets, XSS fuzz of every setting);
+`kelik extension pack` zips it with a sha256 content hash;
+`kelik extension install <zip> --yes` installs behind the
+build gate. Studio's Community plugins section shows the
+plain-language permissions screen before install (approval
+required; Community-badge packages need a second
+acknowledgement), pins the hash in kelik.json (same-version
+byte changes and downgrades refused, KL3159), diffs
+permissions on update, scaffolds declared tables as LOCAL
+data pages, and uninstalls keeping data unless told to
+delete. The marketplace index (registryVersion 1) pins
+package hashes (KL3158); offline gallery serves the cached
+index labelled. Extensions cannot run code, inject markup,
+or touch undeclared data/destinations/hosts. Full guide:
+docs/PLUGINS.md; SPEC §13.19 (KL3150–KL3159).
 
 **Safe interactions (3.7):** no author JavaScript ever runs.
 Elements take `ID "name"` (+ `HIDDEN "true"`, `OPEN "true"`,

@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.13
-**Status:** Stable for the v3.13 compiler (spec 3.13). 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.14
+**Status:** Stable for the v3.14 compiler (spec 3.14). 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -1984,6 +1984,22 @@ reused or renumbered within a major version (§12).
 | KL3135 | error | themes | Theme palette cannot reach WCAG AA contrast on every pair; nothing was applied (v3.13). |
 | KL3136 | error | blog | Unpublished-post leak guard: a draft or scheduled post appears in published output (v3.13). |
 | KL3137 | error | semantic | DATA LOCAL misuse: LIVE, PRIVATE/ENCRYPTED fields, or a data view on a LOCAL table (v3.13). |
+| KL3140 | error | project | Database secret in kelik.json "database" (password/service key/token) — secrets live server-side only (v3.14, §13.18). |
+| KL3141 | error | project | Invalid database table prefix: letters/numbers/underscores only, max 32, starting with a letter or underscore (v3.14). |
+| KL3142 | error | database | Database connection refused or unreachable at install/test time, with a plain-language reason (v3.14). |
+| KL3143 | error | database | Destructive database change refused: installs and migrations are additive only (v3.14; internal guard). |
+| KL3144 | error | database | Backend switch verification failed: copied rows did not match the original; the site stays on the old backend (v3.14). |
+| KL3145 | error | database | Database not configured: the chosen backend's connection is missing (v3.14). |
+| KL3150 | error | extensions | Invalid extension manifest: kelik-extension.json missing, not JSON, wrong manifestVersion, or a forbidden __proto__/constructor/prototype key (v3.15, §13.19). |
+| KL3151 | error | extensions | Invalid extension identity: name not a lowercase slug, version not MAJOR.MINOR.PATCH, or author/description/category/minKelik/license malformed (v3.15). |
+| KL3152 | error | extensions | Invalid extension components: empty/duplicate component list, missing or unparsable component file, declared name mismatch, or an undeclared .kelik file in the package (v3.15). |
+| KL3153 | error | extensions | Invalid extension setting: unknown component/prop, bad type, CHOICE without choices, invalid default, or an undeclared {{prop}} placeholder (v3.15). |
+| KL3154 | error | extensions | Invalid extension data schema: bad table/field name or type, CHOICE fields without choices, seed rows using undeclared fields (v3.15). |
+| KL3155 | error | extensions | Unsafe extension package: forbidden file types (no code ships), path traversal, symlinks, duplicate entries, or size/count limits exceeded (v3.15). |
+| KL3156 | error | extensions | Forbidden construct: plugin: commands, INCLUDE, PLAYGROUND, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes (v3.15). |
+| KL3157 | error | extensions | Permission audit failure: a component touches data, form destinations, external hosts, live refresh or particle budgets its manifest does not declare — including read-only declarations that write (v3.15; declared-but-unused permissions warn). |
+| KL3158 | error | extensions | Extensions registry problem: invalid marketplace index, non-https package URL, failed download, or bytes not matching the pinned sha256 hash (v3.15). |
+| KL3159 | error | extensions | Extension install refused: permissions not approved, community package not acknowledged, gauntlet or build-gate failure, downgrade, or same version with different bytes than the pinned hash — the site is unchanged (v3.15). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -4471,7 +4487,7 @@ docs/LIVE-DATA.md; demo: examples/live-gym.
 
 ### 13.17 Studio Power Pack: themes, blog, media, extensions (v3.13)
 
-Kelik Studio gains the four WordPress powers — themes,
+Kelik Studio gains four builder powers — themes,
 posts, media, plugins — rebuilt on Kelik guarantees: every
 mutation is a draft behind the same proof/verify gate, and
 nothing ships that fails it. Diagnostics are KL3130–KL3137.
@@ -4569,3 +4585,158 @@ Full guide: docs/STUDIO-POWER.md.
    list `PAGES` expands from) — gated by the same build
    check, so a menu change that breaks a link is refused
    with the reason.
+
+### 13.18 Studio Database Choice (v3.14)
+
+Studio gains a **Database** section: the owner chooses where the
+site's data lives — **GitHub** (free & simple), **Supabase**
+(free tier + logins), **MySQL** (existing hosting), **Postgres**
+(advanced) or **Local** (testing). The choice is recorded in
+`kelik.json` `"database"` as identifiers only (`backend`, and
+for SQL: `host`, `port`, `database`, `username`, `tablePrefix`,
+`ssl`); a secret key in that block is KL3140.
+
+1. **The 5-minute database setup.** The MySQL/Postgres form asks
+   for five familiar fields: **Database name**, **Username**,
+   **Password**, **Database host** (default `localhost`),
+   **Table prefix** (default `kelik_`), plus Port (3306/5432)
+   and an SSL toggle. "Test connection" and "Preview tables"
+   precede the single **Run the installation** button, which
+   tests, creates tables and seeds them with the site's current
+   content, then shows a success screen listing every table.
+   The prefix applies to all generated tables (`kelik_prices`,
+   `kelik_users`) and is validated: letters, numbers and
+   underscores only (KL3141).
+2. **Additive only.** Installation and later schema changes run
+   `CREATE TABLE IF NOT EXISTS` and `ADD COLUMN` for what is
+   missing (KL3143 guards the planner). Tables and columns are
+   never dropped or retyped by Kelik.
+3. **Parameterised by construction.** Every value reaches SQL
+   as a bound parameter; identifiers come only from validated
+   DATA schemas through the identifier allowlist. The test
+   suite proves a hostile value (`x'); DROP TABLE…`) travels in
+   the parameter list and never in the SQL text.
+4. **Credentials server-side.** Localhost Studio stores them in
+   `.kelik-editor/database.json` (mode 0600, excluded from
+   publish snapshots); the live API reads `KELIK_DB_*`
+   environment variables and refuses writes. Passwords never
+   appear in `kelik.json`, published files, proof records
+   (backend name only) or browser responses. Connection errors
+   are plain-language (KL3142) and scrubbed of the password.
+   Least-privilege guidance is shown in the form: a dedicated
+   user with CREATE/ALTER/SELECT/INSERT/UPDATE/DELETE on this
+   database only.
+5. **One write path.** Admin edits, blog sync and Live-Data all
+   write through `liveWrite` — now with `mysql`/`postgres`
+   targets beside supabase/github/local. Publishing with a
+   Studio-chosen backend pushes every table's current rows to
+   it and records `lastSync`. Live reads for SQL backends use
+   the generated API's `GET /live/<table>` route (PUBLIC tables
+   only, public projection — PRIVATE/ENCRYPTED/OWNER/PASSWORD
+   fields never leave the API), recorded as `live.readUrl`.
+6. **Switching backends.** "Copy data and switch" reads every
+   table from the old backend, validates it against the typed
+   schema, writes it to the new one, then reads it back and
+   compares row counts and snapshot hashes. Any mismatch is
+   KL3144: the site stays on the old backend, which is never
+   modified by a switch.
+7. **Health.** The Database section shows connection status,
+   per-table row counts, storage size (where the backend
+   reports it) and the last sync time.
+8. **Supabase discipline.** Choosing Supabase shows the RLS
+   checklist (RLS on, public SELECT only on PUBLIC tables,
+   service key server-side only) and stores the service key
+   with the credentials, never in `kelik.json` (the anon key
+   stays in `"supabase"`, public by design).
+
+Diagnostics are KL3140–KL3145. Full guide: docs/DATABASES.md.
+
+### 13.19 Plugin SDK: third-party extensions (v3.15)
+
+Anyone may build an extension other people install. The
+defining rule: **an extension is declarative**. It ships
+components in Kelik's own grammar, a manifest declaring
+exactly what those components touch, and nothing else — no
+code runs, no markup is injected, and no data is reachable
+beyond the declaration. Every claim in the manifest is
+checked before install.
+
+1. **Package.** A folder or `.zip` containing
+   `kelik-extension.json` (`manifestVersion: 1`): identity
+   (slug name, `MAJOR.MINOR.PATCH` version, author,
+   description 10–280 chars, category, `minKelik`, license),
+   `components[]` (name + package-relative `.kelik` file),
+   `settings[]` (name, component, prop, label, type
+   TEXT/NUMBER/BOOL/CHOICE/COLOR/URL/TEL, default, required,
+   choices, help), `data[]` (typed table schemas with
+   optional seed rows) and `permissions` (data read/write,
+   form destinations by name+kind, `liveData`, external
+   link/media hosts, particle budget, byte/request budgets).
+   Write implies read; declared tables and permissions must
+   agree (KL3157). Only `.kelik`, `.json`, `.md`, `.txt`
+   files may ship; caps are 64 files, 5 MB total, 1 MB per
+   file; traversal, absolute paths, symlinks, duplicates and
+   non-UTF-8 content are refused (KL3155). Manifest JSON
+   carrying `__proto__`/`constructor`/`prototype` keys is
+   refused before parsing into objects (KL3150). The package
+   hash is sha256 over the canonical manifest JSON plus
+   path-sorted file bytes.
+2. **Permission audit.** Components are parsed and walked:
+   BIND/DATATABLE/DATASTATS require read; DATAFORM and
+   editable DATATABLE require write; BIND placeholders must
+   name schema fields; LIVE bindings require `liveData`;
+   FORM ACTION/DESTINATION endpoints must exactly match
+   declared destinations and INPUT SEND names must be
+   declared; static link/media hosts must be declared (a
+   prop-only URL hides its host and is refused — the host
+   must appear literally); particle counts sum against the
+   declared budget; `{{prop}}` placeholders must name
+   declared props. Forbidden constructs (KL3156): `plugin:`
+   commands, INCLUDE, PLAYGROUND, CALL, PAYBUTTON, budget
+   RELAXED, USE of unshipped components, and URL schemes
+   other than https/mailto/tel.
+3. **The gauntlet** (`kelik extension test`). Manifest →
+   audit → a synthesized test page (DATA … LOCAL from the
+   declared schemas with seed rows, every component USEd
+   with sample settings) compiled with the package's
+   components → proof verification → accessibility errors
+   fail → measured byte/request deltas against the declared
+   budgets → XSS fuzz: hostile values through every setting
+   must be refused by type validation, refused by the
+   compiler, or render inert with the proof still verifying
+   (executable residue is detected by a tag/script scanner,
+   never by substring matching on inert text).
+4. **Install.** Studio (Community plugins) or
+   `kelik extension install`: inspect runs the gauntlet and
+   renders the plain-language permissions screen from the
+   manifest; install requires explicit approval of exactly
+   those permissions (Community-badge packages require a
+   second acknowledgement), then applies behind the §13.17
+   build gate (snapshot → write → full build → restore on
+   failure). Components land in `components/<slug>.kelik`;
+   the record in `kelik.json` `extensions[name]` pins
+   version, hash, badge, permissions and setting values.
+   Declared tables the site lacks are scaffolded as LOCAL
+   tables on a generated `src/ext-<name>-data.kelik` page
+   (not in menus); inserting a component adds the DATA
+   declaration to the page when missing. Updates re-run the
+   gauntlet, diff permissions (new grants need fresh
+   approval; numeric widenings count as grants), refuse
+   downgrades and same-version byte changes (KL3159).
+   Uninstall removes components and records, refuses while
+   components are still USEd unless forced (forced removal
+   deletes the USE blocks), and keeps data tables unless
+   the owner chooses deletion.
+5. **Marketplace.** The registry index
+   (`registryVersion: 1`) lists name, version, author,
+   description, category, `minKelik`, https `packageUrl`,
+   pinned sha256 `hash`, badge (`verified` = passed the
+   gauntlet in registry CI; `community` = not CI-verified)
+   and declared permissions. Studio caches the index under
+   `.kelik-cache/` and serves it labelled when offline;
+   downloads are hash-checked before the local gauntlet
+   runs (KL3158). The default registry is the
+   `kelik-extensions` repository; submissions are pull
+   requests gated by CI running `kelik extension test`.
+
+Diagnostics are KL3150–KL3159. Full guide: docs/PLUGINS.md.

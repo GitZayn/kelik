@@ -11,11 +11,24 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.13.0 implements spec 3.13. New in 3.13: the Studio Power
-Pack — themes with a contrast guarantee, a blog CMS with scheduled
+Compiler 3.14.0 implements spec 3.14. New in 3.14: Studio
+Database Choice — the owner picks GitHub, Supabase, MySQL,
+Postgres or Local per site; MySQL/Postgres use Kelik's
+5-minute database setup (Database name, Username, Password,
+Database host, Table prefix) with additive-only prefixed
+tables, parameterised queries throughout, credentials held
+server-side, verified backend switches, and a health panel
+(docs/DATABASES.md). 3.13 added the Studio Power Pack —
+themes with a contrast guarantee, a blog CMS with scheduled
 posts that cannot leak early, a media library with automatic
-responsive sizes, one-click extensions behind the build gate, and a
-menus editor (docs/STUDIO-POWER.md).
+responsive sizes, one-click extensions behind the build gate,
+and a menus editor (docs/STUDIO-POWER.md). The Plugin SDK
+(spec 3.15) lets anyone build and publish extensions:
+declarative packages with typed settings, data schemas and
+a permissions declaration Kelik audits before install —
+`kelik create-extension`, `kelik extension test`, Studio
+Community plugins with a plain-language permissions screen,
+and a hash-pinned marketplace (docs/PLUGINS.md).
 
 ## The engine loop
 
@@ -475,7 +488,7 @@ What that means in practice:
 - **Shops and complex applications: no.** There is no cart,
   checkout, user-account system, or arbitrary application logic,
   and the closed vocabulary deliberately excludes custom
-  JavaScript. WooCommerce/WordPress (or a real app framework)
+  JavaScript. A full e-commerce platform (or a real app framework)
   remains the right tool for e-commerce and anything needing
   payments, memberships or bespoke interactivity beyond the
   built-in safe interactions.
@@ -483,9 +496,9 @@ What that means in practice:
   static files with no CMS — a client who must edit content
   themselves needs either the engine loop (an agent edits the
   brief/source and redeploys), Click-to-Edit for text tweaks, or
-  a CMS platform. For hands-off client editing today, WordPress
-  is still the safer recommendation; Kelik fits agent-maintained
-  sites, demos, landing pages and generated microsites.
+  a CMS platform. For hands-off client editing today, a mature
+  CMS platform is still the safer recommendation; Kelik fits
+  agent-maintained sites, landing pages and generated microsites.
 
 ## What Kelik is not
 

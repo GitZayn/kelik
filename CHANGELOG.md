@@ -7,12 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The language spec version (`// kelik: X.Y`) is tracked separately in
 [docs/SPEC.md](docs/SPEC.md) §12.
 
+## [Unreleased]
+
+### Added
+
+- **Plugin SDK: third-party extensions (spec 3.15, §13.19).**
+  Anyone can build a Kelik extension: declarative packages
+  (`kelik-extension.json` + `.kelik` components only) with
+  typed settings, typed data schemas and a permissions
+  declaration Kelik audits before install. `kelik
+  create-extension` scaffolds a passing extension; `kelik
+  extension test` runs the gauntlet (manifest KL3150–3154,
+  permission audit KL3157, forbidden constructs KL3156,
+  compiled test page + proof + a11y + measured budgets, XSS
+  fuzz of every setting); `kelik extension pack` writes a
+  hash-pinned zip. Studio gains Community plugins: zip
+  upload with a plain-language permissions screen, approval
+  before install, hash pinning (same-version byte changes
+  and downgrades refused, KL3159), permission-diffed
+  updates, data scaffolding, and clean uninstall. The
+  marketplace index pins package hashes (KL3158) with
+  Verified/Community badges and an offline cache. Extensions
+  cannot run code, inject markup, or touch undeclared data,
+  destinations or hosts. Guide: docs/PLUGINS.md; registry
+  template: docs/kelik-extensions-repo/.
+
+## [3.14.0] - 2026-12-11
+
+### Added
+
+- **Studio Database Choice (spec 3.14, §13.18).** Studio gains
+  a Database section: the owner picks GitHub, Supabase, MySQL,
+  Postgres or Local per site. MySQL/Postgres use Kelik's
+  5-minute database setup — Database name, Username, Password,
+  Database host (localhost), Table prefix (kelik_) — with
+  Test connection, Preview tables and one "Run the
+  installation" button that creates prefixed tables from the
+  typed DATA schemas and seeds them with current content.
+  Installation is additive only (never DROP/retype);
+  all SQL values are bound parameters; credentials live
+  server-side only (`.kelik-editor/database.json` 0600 or
+  `KELIK_DB_*` env; a secret in kelik.json is KL3140).
+  Publishing pushes rows to the chosen backend; the generated
+  SQL API gains a PUBLIC-only `GET /live/<table>` read route;
+  backend switches copy rows with count+hash verification
+  (KL3144 keeps the old backend on any mismatch). Health
+  panel: connection, row counts, storage, last sync.
+  `liveWrite` gains mysql/postgres targets; `kelik db create`
+  honours the recorded table prefix. Diagnostics
+  KL3140–KL3145. Guide: docs/DATABASES.md.
+
 ## [3.13.0] - 2026-12-11
 
 ### Added
 
 - **Studio Power Pack (spec 3.13, §13.17).** Kelik Studio gains
-  the four WordPress powers, rebuilt on Kelik guarantees —
+  four builder powers — themes, blog, media and extensions —
+  rebuilt on Kelik guarantees —
   every mutation is snapshot → apply → full build →
   restore-on-failure, so none of them can break a site or
   bypass proof/verify. Full guide: docs/STUDIO-POWER.md.
