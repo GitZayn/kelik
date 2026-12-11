@@ -214,6 +214,7 @@
     { id: "media", label: "Media", icon: "▣" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
     { id: "menus", label: "Menus", icon: "≣" },
+    { id: "database", label: "Database", icon: "▤" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
     { id: "settings", label: "Settings", icon: "☰" },
@@ -293,6 +294,7 @@
     if (state.view === "media") return renderMedia(main);
     if (state.view === "extensions") return renderExtensions(main);
     if (state.view === "menus") return renderMenus(main);
+    if (state.view === "database") return renderDatabase(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
     if (state.view === "settings") return renderSettings(main);
@@ -537,7 +539,7 @@
     var step = 0;
     try { step = Number(localStorage.getItem("kelik-onboarding-step") || 0) || 0; } catch (e) { /* ignore */ }
     var app = document.getElementById("app");
-    var total = 5;
+    var total = 6;
     function saveStep() { try { localStorage.setItem("kelik-onboarding-step", String(step)); } catch (e) { /* ignore */ } }
     function finish() {
       try { localStorage.setItem("kelik-onboarding-done", "1"); localStorage.removeItem("kelik-onboarding-step"); } catch (e) { /* ignore */ }
@@ -546,7 +548,7 @@
     function draw() {
       clear(app);
       var wrap = h("div", { class: "wizard" });
-      var dots = h("div", { class: "steps-progress" }, [0, 1, 2, 3, 4].map(function (i) {
+      var dots = h("div", { class: "steps-progress" }, [0, 1, 2, 3, 4, 5].map(function (i) {
         return h("span", { class: "dot" + (i === step ? " on" : i < step ? " done" : "") });
       }).concat([h("span", { class: "sub", text: "Getting started — step " + (step + 1) + " of " + total })]));
       var card = h("div", { class: "card" }, [dots]);
@@ -580,12 +582,17 @@
       } else if (step === 4) {
         body.appendChild(h("h1", { text: "You are set up" }));
         body.appendChild(h("p", { class: "sub", text: "Your site is ready. Its own admin panel lives at /admin/ on the published site — hand that link and its login to the site owner. Going live on the internet takes one extra step (connecting the GitHub backend) — the Publish page explains it." }));
+        body.appendChild(h("button", { class: "btn", type: "button", text: "Choose your database", onclick: function () { state.view = "database"; finish(); } }));
+      } else if (step === 5) {
+        body.appendChild(h("h1", { text: "Choose your database" }));
+        body.appendChild(h("p", { class: "sub", text: "Your prices, reviews and posts can live in GitHub, Supabase, MySQL, Postgres — or just on this computer. The MySQL setup takes five familiar fields — database name, username, password, host, table prefix — and one button. You can skip this and decide later in the Database section." }));
+        body.appendChild(h("button", { class: "btn", type: "button", text: "Open Database setup", onclick: function () { state.view = "database"; finish(); } }));
       }
       var nav = h("div", { class: "spread" }, [
         step > 0 ? h("button", { class: "btn btn-ghost", type: "button", text: "Back", onclick: function () { step -= 1; saveStep(); draw(); } }) : h("button", { class: "btn btn-ghost", type: "button", text: "Skip guide", onclick: finish }),
         step === 0 ? h("button", { class: "btn", type: "button", text: "Start", onclick: function () { step = 1; saveStep(); draw(); } })
-          : step === 4 ? h("button", { class: "btn", type: "button", text: "Open Kelik Studio", onclick: finish })
-          : step === 2 || step === 3 ? h("button", { class: "btn btn-ghost", type: "button", text: "Continue guide", onclick: function () { step += 1; saveStep(); draw(); } })
+          : step === 5 ? h("button", { class: "btn", type: "button", text: "Open Kelik Studio", onclick: finish })
+          : step === 2 || step === 3 || step === 4 ? h("button", { class: "btn btn-ghost", type: "button", text: "Continue guide", onclick: function () { step += 1; saveStep(); draw(); } })
           : h("span", {}),
       ]);
       if (step !== 1) card.appendChild(nav);
@@ -1137,6 +1144,276 @@
         return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: t })]);
       })),
     ]));
+  }
+
+  /* ---------- Database (spec 3.14) ---------- */
+
+  function renderDatabase(main) {
+    main.appendChild(h("h1", { text: "Database" }));
+    main.appendChild(h("p", { class: "sub", text: "Choose where this website's prices, reviews and posts live. You can switch later — Kelik copies everything across and checks it matches before switching." }));
+    if (!state.siteId) { needSite(main); return; }
+    var holder = h("div", {}, [alertBox("info", "Loading database settings…")]);
+    main.appendChild(holder);
+    siteApi("/database").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      drawDatabase(holder, data);
+    });
+  }
+
+  function drawDatabase(holder, data, chosenKind, notice) {
+    clear(holder);
+    var chosen = chosenKind || data.current || "github";
+    var msg = h("div", {});
+    if (notice) {
+      msg.appendChild(alertBox("ok", notice.message));
+      if (notice.tables && notice.tables.length) {
+        msg.appendChild(h("ul", { class: "checklist" }, notice.tables.map(function (t) {
+          return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: t.sqlName + " (" + t.columns.length + " columns)" })]);
+        })));
+      }
+      if (notice.nextStep) msg.appendChild(h("p", { class: "sub", text: notice.nextStep }));
+    }
+
+    function healthCard() {
+      var card = h("div", { class: "card" }, [h("h3", { text: "Health" })]);
+      var body = h("div", {}, [h("p", { class: "sub", text: "Checking…" })]);
+      card.appendChild(body);
+      siteApi("/database/health", { method: "POST", body: {} }).then(function (r) {
+        clear(body);
+        if (!r.ok || !r.health) { body.appendChild(alertBox("bad", r.error || "Health check failed.")); return; }
+        var health = r.health;
+        body.appendChild(h("p", { text: health.message }));
+        if (health.tables && health.tables.length) {
+          body.appendChild(h("ul", { class: "checklist" }, health.tables.map(function (t) {
+            return h("li", {}, [
+              h("span", { class: "tick " + (t.rows === null ? "tick-todo" : "tick-done"), text: t.rows === null ? "!" : "✓" }),
+              h("span", { text: t.name + " — " + (t.rows === null ? "could not be read" : t.rows + " row(s)") }),
+            ]);
+          })));
+        }
+        var meta = [];
+        if (health.sizeBytes !== null && health.sizeBytes !== undefined) meta.push("Storage: " + Math.max(1, Math.round(health.sizeBytes / 1024)) + " KB");
+        if (health.lastSync) meta.push("Last sync: " + String(health.lastSync).slice(0, 16).replace("T", " "));
+        if (meta.length) body.appendChild(h("p", { class: "sub", text: meta.join(" · ") }));
+      });
+      return card;
+    }
+
+    if (data.current) holder.appendChild(healthCard());
+    holder.appendChild(msg);
+
+    var cards = h("div", { class: "grid-2" });
+    data.backends.forEach(function (b) {
+      cards.appendChild(h("button", {
+        class: "card pick-card" + (chosen === b.kind ? " pick-on" : ""), type: "button",
+        onclick: function () { drawDatabase(holder, data, b.kind); },
+      }, [
+        h("h3", { text: b.label + (data.current === b.kind ? "  (current)" : "") }),
+        h("p", { class: "sub", text: b.bestFor }),
+      ]));
+    });
+    holder.appendChild(cards);
+
+    var formHolder = h("div", {});
+    holder.appendChild(formHolder);
+
+    function withStepUp(fn) {
+      fn().then(function (r) {
+        if (r && r.code === "KE-STEPUP") stepUpModal(function () { withStepUp(fn); });
+      });
+    }
+
+    function showResult(r, successExtra) {
+      clear(msg);
+      if (!r.ok && !r.message) { msg.appendChild(alertBox("bad", r.error || "Something went wrong.")); return; }
+      msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || (r.ok ? "Done." : "That did not work.")));
+      if (r.ok && successExtra) successExtra(r);
+      if (r.ok) {
+        // Refresh the view (current backend, health) but keep the
+        // success message on screen.
+        var notice = { message: r.message || "Done.", tables: r.tables || null, nextStep: r.nextStep || null };
+        siteApi("/database").then(function (fresh) { if (fresh.ok) drawDatabase(holder, fresh, null, notice); });
+      }
+    }
+
+    if (chosen === "mysql" || chosen === "postgres") {
+      var isMysql = chosen === "mysql";
+      var dbName = textInput((data.database && data.database.database) || "");
+      var dbUser = textInput((data.database && data.database.username) || "");
+      var dbPass = textInput("", { type: "password", autocomplete: "new-password" });
+      var dbHost = textInput((data.database && data.database.host) || "localhost");
+      var dbPrefix = textInput((data.database && data.database.tablePrefix) || "kelik_");
+      var dbPort = textInput(String((data.database && data.database.port) || (isMysql ? 3306 : 5432)), { type: "number" });
+      var dbSsl = h("input", { type: "checkbox" });
+      if (data.database && data.database.ssl) dbSsl.checked = true;
+      var apiUrl = textInput("");
+      function sqlBody() {
+        return {
+          backend: chosen,
+          database: dbName.value.trim(),
+          username: dbUser.value.trim(),
+          password: dbPass.value,
+          host: dbHost.value.trim() || "localhost",
+          port: Number(dbPort.value) || (isMysql ? 3306 : 5432),
+          tablePrefix: dbPrefix.value.trim() || "kelik_",
+          ssl: !!dbSsl.checked,
+          apiUrl: apiUrl.value.trim(),
+        };
+      }
+      formHolder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: (isMysql ? "MySQL" : "Postgres") + " — database connection" }),
+        h("p", { class: "sub", text: "Five familiar fields, then one button. Create the database and a user for it in your hosting control panel first. Tip: give that user access to this database only — Kelik needs CREATE, ALTER, SELECT, INSERT, UPDATE and DELETE on it, nothing more." }),
+        field("Database name", dbName, "The name of the database you created, for example mysite_db."),
+        field("Username", dbUser, "The database user — not your hosting login."),
+        field("Password", dbPass, "Stored only on this computer (or your API server), never in your website files."),
+        field("Database host", dbHost, "localhost if the database is on the same computer/server as your hosting."),
+        field("Table prefix", dbPrefix, "Letters, numbers and underscores. Kelik's tables will be named like " + (dbPrefix.value || "kelik_") + "prices — handy when one database holds several sites."),
+        field("Port", dbPort, isMysql ? "3306 is the MySQL default." : "5432 is the Postgres default."),
+        h("label", { class: "check-line" }, [dbSsl, h("span", { text: "Use a secure (SSL) connection" })]),
+        field("API address (optional)", apiUrl, "Where your deployed Kelik API lives, so visitors' browsers can read live data. You can add this later."),
+        h("div", { class: "spread" }, [
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Test connection",
+            onclick: function () {
+              clear(msg); msg.appendChild(alertBox("info", "Testing…"));
+              siteApi("/database/test", { method: "POST", body: sqlBody() }).then(function (r) {
+                clear(msg); msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || r.error));
+              });
+            },
+          }),
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Preview tables",
+            onclick: function () {
+              clear(msg); msg.appendChild(alertBox("info", "Reading your database…"));
+              siteApi("/database/plan", { method: "POST", body: sqlBody() }).then(function (r) {
+                clear(msg);
+                if (!r.ok) { msg.appendChild(alertBox("bad", r.message || r.error)); return; }
+                msg.appendChild(alertBox("info", (r.steps.length ? r.steps.join(" · ") : "All tables already exist.") + " " + r.note));
+              });
+            },
+          }),
+          h("button", {
+            class: "btn", type: "button", text: "Run the installation",
+            onclick: function () {
+              withStepUp(function () {
+                clear(msg); msg.appendChild(alertBox("info", "Running the installation…"));
+                return siteApi("/database/install", { method: "POST", body: sqlBody() }).then(function (r) {
+                  showResult(r, function (res) {
+                    if (res.tables && res.tables.length) {
+                      msg.appendChild(h("ul", { class: "checklist" }, res.tables.map(function (t) {
+                        return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: t.sqlName + " (" + t.columns.length + " columns)" })]);
+                      })));
+                    }
+                    if (res.nextStep) msg.appendChild(h("p", { class: "sub", text: res.nextStep }));
+                  });
+                  return r;
+                });
+              });
+            },
+          }),
+        ]),
+      ]));
+    } else if (chosen === "github") {
+      var repo = textInput((data.database && data.database.repo) || "");
+      var token = textInput("", { type: "password", autocomplete: "new-password" });
+      formHolder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "GitHub database" }),
+        h("p", { class: "sub", text: "Your data lives as files in a public GitHub repository (only published content — prices and reviews). Free, with full history." }),
+        field("Repository", repo, "As owner/repo, for example yourname/website-data. Create it on GitHub first, set to Public."),
+        field("GitHub token (optional)", token, "Lets Studio write updates. Stored only on this computer. You can also set KELIK_GITHUB_TOKEN instead."),
+        h("div", { class: "spread" }, [
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Test connection",
+            onclick: function () {
+              siteApi("/database/test", { method: "POST", body: { backend: "github", repo: repo.value.trim() } }).then(function (r) {
+                clear(msg); msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || r.error));
+              });
+            },
+          }),
+          h("button", {
+            class: "btn", type: "button", text: "Use GitHub",
+            onclick: function () {
+              withStepUp(function () {
+                return siteApi("/database/install", { method: "POST", body: { backend: "github", repo: repo.value.trim(), token: token.value.trim() } }).then(function (r) { showResult(r); return r; });
+              });
+            },
+          }),
+        ]),
+      ]));
+    } else if (chosen === "supabase") {
+      var sbUrl = textInput((data.database && data.database.url) || "");
+      var sbAnon = textInput("");
+      var sbService = textInput("", { type: "password", autocomplete: "new-password" });
+      formHolder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Supabase database" }),
+        field("Project URL", sbUrl, "From Supabase → Project Settings → API, like https://yourref.supabase.co."),
+        field("Anon (public) key", sbAnon, "Safe to publish — Row Level Security is the lock."),
+        field("Service key (optional)", sbService, "Lets Studio write updates. Stored only on this computer, never in website files."),
+        h("h4", { text: "Security checklist" }),
+        h("ul", { class: "checklist" }, (data.supabaseChecklist || []).map(function (item) {
+          return h("li", {}, [h("span", { class: "tick tick-todo", text: "·" }), h("span", { text: item })]);
+        })),
+        h("div", { class: "spread" }, [
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Test connection",
+            onclick: function () {
+              siteApi("/database/test", { method: "POST", body: { backend: "supabase", url: sbUrl.value.trim(), anonKey: sbAnon.value.trim() } }).then(function (r) {
+                clear(msg); msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || r.error));
+              });
+            },
+          }),
+          h("button", {
+            class: "btn", type: "button", text: "Use Supabase",
+            onclick: function () {
+              withStepUp(function () {
+                return siteApi("/database/install", { method: "POST", body: { backend: "supabase", url: sbUrl.value.trim(), anonKey: sbAnon.value.trim(), serviceKey: sbService.value.trim() } }).then(function (r) { showResult(r); return r; });
+              });
+            },
+          }),
+        ]),
+      ]));
+    } else {
+      formHolder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Local database" }),
+        h("p", { class: "sub", text: "A full database running on this computer — no hosting account, no setup. Your content is saved here and published with the site; switch to a hosted database any time and Kelik copies everything across." }),
+        h("button", {
+          class: "btn", type: "button", text: "Use local storage",
+          onclick: function () {
+            withStepUp(function () {
+              return siteApi("/database/install", { method: "POST", body: { backend: "local" } }).then(function (r) { showResult(r); return r; });
+            });
+          },
+        }),
+      ]));
+    }
+
+    if (data.current && data.current !== chosen) {
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Switch database" }),
+        h("p", { class: "sub", text: "Move everything from " + data.current + " to " + chosen + ". Kelik copies every row, checks the copy matches the original, and only then switches. The old database is left untouched as a fallback." }),
+        h("button", {
+          class: "btn", type: "button", text: "Copy data and switch",
+          onclick: function () {
+            withStepUp(function () {
+              clear(msg); msg.appendChild(alertBox("info", "Copying and verifying…"));
+              var body = { backend: chosen };
+              if (chosen === "mysql" || chosen === "postgres") {
+                var inputs = formHolder.querySelectorAll("input");
+                body = {
+                  backend: chosen,
+                  database: inputs[0].value.trim(), username: inputs[1].value.trim(), password: inputs[2].value,
+                  host: inputs[3].value.trim() || "localhost", tablePrefix: inputs[4].value.trim() || "kelik_",
+                  port: Number(inputs[5].value) || (chosen === "mysql" ? 3306 : 5432), ssl: !!inputs[6].checked,
+                  apiUrl: inputs[7] ? inputs[7].value.trim() : "",
+                };
+              }
+              return siteApi("/database/migrate", { method: "POST", body: body }).then(function (r) { showResult(r); return r; });
+            });
+          },
+        }),
+      ]));
+    }
   }
 
   /* ---------- Studio Power Pack (spec 3.13) ---------- */
@@ -1841,9 +2118,255 @@
         });
         holder.appendChild(grid);
       });
+      renderCommunityPlugins(holder);
     }).catch(function (e) {
       clear(holder);
       holder.appendChild(alertBox("bad", e.message || "Could not load extensions."));
+    });
+  }
+
+  /* ---------- Community plugins (spec 3.15) ---------- */
+  function renderCommunityPlugins(holder) {
+    holder.appendChild(h("h2", { text: "Community plugins" }));
+    holder.appendChild(h("p", { class: "sub", text: "Extensions built by other people. Every plugin is checked before it can be installed: Kelik reads what it touches, shows you the list in plain words, and refuses anything that would break your site or reach data it did not declare. Plugins cannot run code." }));
+    var area = h("div", {}, [alertBox("info", "Loading community plugins…")]);
+    holder.appendChild(area);
+    siteApi("/plugins").then(function (data) {
+      clear(area);
+      if (!data.ok) { area.appendChild(alertBox("bad", data.error)); return; }
+      (data.problems || []).forEach(function (p) { area.appendChild(alertBox("info", p)); });
+      if (data.cached) area.appendChild(alertBox("info", "Showing the last downloaded registry list (you appear to be offline)."));
+
+      /* Installed plugins */
+      if (data.installed && data.installed.length) {
+        area.appendChild(h("h3", { text: "Installed on this site" }));
+        var grid = h("div", { class: "ext-grid" });
+        data.installed.forEach(function (plugin) {
+          var cardMsg = h("div", {});
+          var children = [
+            h("div", { class: "spread" }, [
+              h("h3", { text: plugin.name }),
+              h("span", { class: "badge badge-live", text: "v" + plugin.version + " · " + plugin.badge }),
+            ]),
+            h("p", { class: "sub", text: plugin.description + " — by " + plugin.author }),
+            cardMsg,
+          ];
+          var permList = h("ul", { class: "perm-list" }, plugin.permissionLines.map(function (line) {
+            return h("li", { text: line });
+          }));
+          children.push(h("details", {}, [h("summary", { text: "What this plugin can do" }), permList]));
+          if (plugin.usedIn.length) children.push(h("div", { class: "sub", text: "On your pages: " + plugin.usedIn.join(", ") }));
+          var inputs = {};
+          plugin.settings.forEach(function (setting) {
+            var input;
+            if (setting.type === "CHOICE") {
+              input = h("select", { class: "input" }, (setting.choices || []).map(function (c) { return h("option", { value: c, text: c }); }));
+              input.value = plugin.settingValues[setting.name] || "";
+            } else if (setting.type === "BOOL") {
+              input = h("select", { class: "input" }, [h("option", { value: "TRUE", text: "Yes" }), h("option", { value: "FALSE", text: "No" })]);
+              input.value = plugin.settingValues[setting.name] || "FALSE";
+            } else {
+              input = textInput(plugin.settingValues[setting.name] || "");
+            }
+            inputs[setting.name] = input;
+            children.push(field(setting.label, input, setting.help || ""));
+          });
+          children.push(h("div", { class: "row" }, [
+            h("button", {
+              class: "btn btn-small", type: "button", text: "Save settings",
+              onclick: function () {
+                var values = {};
+                Object.keys(inputs).forEach(function (k) { values[k] = inputs[k].value; });
+                siteApi("/plugins/settings", { method: "POST", body: { name: plugin.name, values: values } }).then(function (r) {
+                  clear(cardMsg);
+                  cardMsg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Settings saved as a draft." : r.error));
+                });
+              },
+            }),
+          ]));
+          var pageSelect = h("select", { class: "input" }, (state.model ? state.model.pages : []).map(function (p) {
+            return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
+          }));
+          var compSelect = h("select", { class: "input" }, plugin.components.map(function (c) {
+            return h("option", { value: c.name, text: c.name });
+          }));
+          children.push(field("Block", compSelect));
+          children.push(field("Add to page", pageSelect));
+          children.push(h("div", { class: "row" }, [
+            h("button", {
+              class: "btn btn-small", type: "button", text: "Add to page",
+              onclick: function () {
+                siteApi("/plugins/insert", { method: "POST", body: { name: plugin.name, component: compSelect.value, file: pageSelect.value } }).then(function (r) {
+                  clear(cardMsg);
+                  cardMsg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Added as a draft — preview it in Edit." : r.error));
+                });
+              },
+            }),
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Uninstall",
+              onclick: function () {
+                function attempt(force, deleteData) {
+                  siteApi("/plugins/uninstall", { method: "POST", body: { name: plugin.name, force: force, deleteData: deleteData } }).then(function (r) {
+                    if (r.ok) { renderShell(); return; }
+                    clear(cardMsg);
+                    cardMsg.appendChild(alertBox("bad", r.error));
+                    if (!force && plugin.usedIn.length) {
+                      cardMsg.appendChild(h("button", {
+                        class: "btn btn-small", type: "button", text: "Uninstall and remove from pages",
+                        onclick: function () { attempt(true, deleteData); },
+                      }));
+                    }
+                  });
+                }
+                clear(cardMsg);
+                cardMsg.appendChild(alertBox("info", "Uninstalling keeps the plugin's data tables on your site. Choose below only if you also want its data deleted."));
+                cardMsg.appendChild(h("div", { class: "row" }, [
+                  h("button", { class: "btn btn-small", type: "button", text: "Uninstall, keep data", onclick: function () { attempt(false, false); } }),
+                  h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Uninstall and delete data", onclick: function () { attempt(false, true); } }),
+                ]));
+              },
+            }),
+          ]));
+          grid.appendChild(h("div", { class: "card" }, children));
+        });
+        area.appendChild(grid);
+      }
+
+      /* Permissions approval panel (shared by upload + registry) */
+      function showInspection(inspection, doInstall) {
+        var panel = h("div", { class: "card perm-panel" });
+        panel.appendChild(h("h3", { text: inspection.name + " " + inspection.version + " — by " + inspection.author }));
+        panel.appendChild(h("p", { class: "sub", text: inspection.description }));
+        panel.appendChild(h("p", {}, [h("strong", { text: "Before you install — this plugin can:" })]));
+        panel.appendChild(h("ul", { class: "perm-list" }, inspection.permissionLines.map(function (line) {
+          return h("li", { text: line });
+        })));
+        if (inspection.permissionAdditions && inspection.permissionAdditions.length) {
+          panel.appendChild(alertBox("info", "This update asks for new permissions: " + inspection.permissionAdditions.join(", ") + ". Approving below covers them."));
+        }
+        var checksList = h("ul", { class: "perm-list" }, inspection.gauntlet.checks.map(function (c) {
+          return h("li", { text: (c.ok ? "✓ " : "✗ ") + c.name + " — " + c.detail });
+        }));
+        panel.appendChild(h("details", {}, [h("summary", { text: "Safety checks" }), checksList]));
+        (inspection.problems || []).forEach(function (p) { panel.appendChild(alertBox("bad", p)); });
+        var msg = h("div", {});
+        panel.appendChild(msg);
+        if (!inspection.ok) {
+          panel.appendChild(alertBox("bad", "This plugin did not pass Kelik's checks, so it cannot be installed. Your site is unchanged."));
+          return panel;
+        }
+        var approve = h("input", { type: "checkbox" });
+        panel.appendChild(h("label", { class: "check-row" }, [approve, " I have read what this plugin can do and I approve it."]));
+        var ack = null;
+        if (inspection.badge === "community") {
+          ack = h("input", { type: "checkbox" });
+          panel.appendChild(alertBox("info", "Community plugin: it has not passed the registry's automated checks. Kelik still verified it here just now, but only install it if you trust the author."));
+          panel.appendChild(h("label", { class: "check-row" }, [ack, " I understand this is a community plugin and I trust the author."]));
+        }
+        panel.appendChild(h("div", { class: "row" }, [
+          h("button", {
+            class: "btn", type: "button", text: inspection.installedVersion ? "Update plugin" : "Install plugin",
+            onclick: function () {
+              if (!approve.checked) { clear(msg); msg.appendChild(alertBox("bad", "Tick the approval box first — it is your confirmation that the list above is acceptable.")); return; }
+              if (ack && !ack.checked) { clear(msg); msg.appendChild(alertBox("bad", "Tick the community-plugin confirmation first.")); return; }
+              clear(msg);
+              msg.appendChild(alertBox("info", "Installing and running the site safety check…"));
+              doInstall(ack ? ack.checked : false).then(function (r) {
+                if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+                renderShell();
+              });
+            },
+          }),
+        ]));
+        return panel;
+      }
+
+      /* Upload a package */
+      area.appendChild(h("h3", { text: "Install from a file" }));
+      var dropMsg = h("div", {});
+      var fileInput = h("input", { type: "file", accept: ".zip" });
+      var dropZone = h("div", { class: "drop-zone" }, [
+        h("p", { text: "Drop an extension .zip here, or choose a file. Kelik checks it and shows you exactly what it can do before anything is installed." }),
+        fileInput,
+        dropMsg,
+      ]);
+      function handleFile(file) {
+        if (!file) return;
+        clear(dropMsg);
+        dropMsg.appendChild(alertBox("info", "Checking " + file.name + "…"));
+        file.arrayBuffer().then(function (buf) {
+          return siteApi("/plugins/inspect", { method: "POST", raw: buf });
+        }).then(function (r) {
+          clear(dropMsg);
+          if (!r.ok) {
+            (r.problems || [r.error]).forEach(function (p) { dropMsg.appendChild(alertBox("bad", p)); });
+            return;
+          }
+          var inspection = r.inspection;
+          dropMsg.appendChild(showInspection(inspection, function (communityAck) {
+            return file.arrayBuffer().then(function (buf) {
+              return siteApi("/plugins/install", {
+                method: "POST", raw: buf,
+                headers: { "x-kelik-approved": "true", "x-kelik-community-ack": communityAck ? "true" : "false" },
+              });
+            });
+          }));
+        }).catch(function (e) {
+          clear(dropMsg);
+          dropMsg.appendChild(alertBox("bad", e.message || "That file could not be checked."));
+        });
+      }
+      fileInput.addEventListener("change", function () { handleFile(fileInput.files && fileInput.files[0]); });
+      dropZone.addEventListener("dragover", function (ev) { ev.preventDefault(); dropZone.classList.add("drag"); });
+      dropZone.addEventListener("dragleave", function () { dropZone.classList.remove("drag"); });
+      dropZone.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        dropZone.classList.remove("drag");
+        handleFile(ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]);
+      });
+      area.appendChild(dropZone);
+
+      /* Registry gallery */
+      area.appendChild(h("h3", { text: "From the Kelik registry" }));
+      if (!data.gallery || !data.gallery.length) {
+        area.appendChild(h("p", { class: "sub", text: "No registry plugins are listed yet. Build one with kelik create-extension and submit it — see the Build a plugin chapter on the Kelik website." }));
+      } else {
+        var galleryGrid = h("div", { class: "ext-grid" });
+        data.gallery.forEach(function (entry) {
+          var cardMsg = h("div", {});
+          var children = [
+            h("div", { class: "spread" }, [
+              h("h3", { text: entry.name }),
+              h("span", { class: "badge " + (entry.badge === "verified" ? "badge-live" : "badge-draft"), text: (entry.badge === "verified" ? "Verified" : "Community") + " · v" + entry.version }),
+            ]),
+            h("p", { class: "sub", text: entry.description + " — by " + entry.author }),
+            cardMsg,
+          ];
+          if (entry.installedVersion && !entry.updateAvailable) {
+            children.push(h("div", { class: "sub", text: "Installed v" + entry.installedVersion }));
+          } else {
+            children.push(h("button", {
+              class: "btn btn-small", type: "button", text: entry.updateAvailable ? "Review update" : "Review and install",
+              onclick: function () {
+                clear(cardMsg);
+                cardMsg.appendChild(alertBox("info", "Downloading and checking…"));
+                siteApi("/plugins/inspect-registry", { method: "POST", body: { name: entry.name } }).then(function (r) {
+                  clear(cardMsg);
+                  if (!r.ok) { cardMsg.appendChild(alertBox("bad", r.error)); return; }
+                  cardMsg.appendChild(showInspection(r.inspection, function (communityAck) {
+                    return siteApi("/plugins/install-registry", { method: "POST", body: { name: entry.name, approved: true, communityAck: communityAck } });
+                  }));
+                });
+              },
+            }));
+          }
+          galleryGrid.appendChild(h("div", { class: "card" }, children));
+        });
+        area.appendChild(galleryGrid);
+      }
+    }).catch(function (e) {
+      clear(area);
+      area.appendChild(alertBox("bad", e.message || "Could not load community plugins."));
     });
   }
 

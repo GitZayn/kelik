@@ -1,0 +1,20 @@
+// OpeningHours — lists the rows of the typed "opening-hours"
+// table. The schema and read permission are declared in
+// kelik-extension.json; edit the hours in Studio and every
+// page using this block updates.
+COMPONENT "OpeningHours"
+    PROP "heading" TEXT "Opening hours"
+    PROP "note" TEXT "Walk-ins welcome. For appointments, call us or send a message."
+    SECTION
+        H2 "{{heading}}"
+        BIND "opening-hours"
+            TEMPLATE
+                DIV
+                    P "{day} — {hours}"
+                END
+            END TEMPLATE
+            EMPTY "Hours coming soon — call us for today's times."
+        END BIND
+        P "{{note}}"
+    END
+END COMPONENT

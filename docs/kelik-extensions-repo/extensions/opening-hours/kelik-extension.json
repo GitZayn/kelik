@@ -1,0 +1,88 @@
+{
+  "author": "Zee Developers",
+  "category": "Sections",
+  "components": [
+    {
+      "description": "Lists your opening hours from the opening-hours table.",
+      "file": "components/opening-hours.kelik",
+      "name": "OpeningHours"
+    }
+  ],
+  "data": [
+    {
+      "fields": [
+        {
+          "name": "day",
+          "required": true,
+          "type": "TEXT"
+        },
+        {
+          "name": "hours",
+          "required": true,
+          "type": "TEXT"
+        }
+      ],
+      "seed": [
+        {
+          "day": "Monday \u2013 Friday",
+          "hours": "9:00am \u2013 6:00pm"
+        },
+        {
+          "day": "Saturday",
+          "hours": "9:00am \u2013 4:00pm"
+        },
+        {
+          "day": "Sunday",
+          "hours": "Closed"
+        }
+      ],
+      "table": "opening-hours"
+    }
+  ],
+  "description": "Your opening hours as a clean list your visitors can scan. Edit the hours in one table and every page updates.",
+  "homepage": "https://zee-developers.co.uk",
+  "license": "MIT",
+  "manifestVersion": 1,
+  "minKelik": "3.15",
+  "name": "opening-hours",
+  "permissions": {
+    "budgets": {
+      "maxDeltaBytes": 15000,
+      "maxExternalRequests": 0
+    },
+    "data": {
+      "read": [
+        "opening-hours"
+      ],
+      "write": []
+    },
+    "effects": {
+      "particles": 0
+    },
+    "externalLinks": [],
+    "externalMedia": [],
+    "forms": {
+      "destinations": []
+    },
+    "liveData": false
+  },
+  "settings": [
+    {
+      "component": "OpeningHours",
+      "default": "Opening hours",
+      "label": "Heading",
+      "name": "heading",
+      "prop": "heading",
+      "type": "TEXT"
+    },
+    {
+      "component": "OpeningHours",
+      "default": "Walk-ins welcome. For appointments, call us or send a message.",
+      "label": "Line under the list",
+      "name": "note",
+      "prop": "note",
+      "type": "TEXT"
+    }
+  ],
+  "version": "1.0.0"
+}

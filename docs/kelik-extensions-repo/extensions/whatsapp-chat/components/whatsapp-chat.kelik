@@ -1,0 +1,16 @@
+// WhatsappChat — a WhatsApp chat button for a contact page.
+// The number comes from the site owner's settings; the link
+// host (wa.me) is declared in kelik-extension.json.
+COMPONENT "WhatsappChat"
+    PROP "phone" TEXT ""
+    PROP "label" TEXT "Chat on WhatsApp"
+    PROP "note" TEXT "Questions about appointments, prices or opening times? Message us and we will get back to you."
+    SECTION
+        H2 "Message us on WhatsApp"
+        P "{{note}}"
+        LINK
+            TEXT "{{label}}"
+            URL "https://wa.me/{{phone}}"
+        END
+    END
+END COMPONENT
