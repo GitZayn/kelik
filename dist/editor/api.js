@@ -1,0 +1,1761 @@
+/**
+ * Kelik Studio / Client Editor — API core (spec 3.11).
+ *
+ * One handler, two runtimes: the localhost server (server.ts) and
+ * the live serverless API (editor/api/) both call handleApi with
+ * an EditorStore. Security rules enforced here for every request
+ * (docs/EDITOR-SECURITY.md):
+ *
+ * - Mutations require: a valid session, the session CSRF token in
+ *   `x-kelik-csrf`, and an Origin header matching the Host when
+ *   present (cross-site POSTs fail closed).
+ * - JSON bodies are schema-checked per route: unknown fields and
+ *   `__proto__`/`constructor`/`prototype` keys are rejected;
+ *   string lengths are capped. Nothing is trusted from the panel.
+ * - Login errors are generic ("Username, password or code is
+ *   incorrect.") and rate-limited with lockout. MFA (TOTP) is
+ *   mandatory; setup is two-phase so an account without MFA can
+ *   never log in.
+ * - Publish and rollback require step-up re-authentication
+ *   (password + TOTP) within the last 5 minutes.
+ * - Sessions are bound to a site scope: a live per-site session
+ *   can only touch its own site (IDOR defence); the localhost
+ *   Studio owner session spans local sites.
+ * - Every security-relevant action is audit-logged; lockouts,
+ *   publishes and password changes are flagged as alerts.
+ */
+import { randomBytes } from "node:crypto";
+import { buildSiteModel } from "./model.js";
+import { applyBusinessEdit, applyRecordOp, applyTextEdit, EditorError, validateTokenValue, } from "./edits.js";
+import { applyFixEdits } from "./plain.js";
+import { buildSite, compilePage } from "./publish.js";
+import { safeRelPath } from "./store.js";
+import { csrfOk, hashPassword, LoginLimiter, passwordProblem, readSessionCookie, sessionCookie, SessionStore, signSessionToken, verifyPassword, verifySessionToken, } from "./auth.js";
+import { newTotpSecret, otpauthUrl, verifyTotp } from "./totp.js";
+import { BREACHED_MESSAGE, checkBreachedPassword } from "./breach.js";
+import { processUpload, UploadError } from "./uploads.js";
+import { PACKS } from "../engine/packs.js";
+import { THEME_PRESETS, planTheme, resolveThemePalette, themeCandidate, } from "../studio/themes.js";
+import { POSTS_FILE, displayStatus, parsePostsFile, postPath, prepareBlog, serialisePosts, validatePostForSave, } from "../studio/blog.js";
+import { deleteMedia, listMedia, replaceMedia, setMediaAlt, uploadMedia, } from "../studio/media.js";
+import { applyExtensionSettings, insertExtension, installExtension, listExtensions, uninstallExtension, } from "../studio/extensions.js";
+import { applyMenus, getMenus } from "../studio/menus.js";
+import { applyPluginSettings, inspectPluginFromRegistry, inspectPluginZip, installPluginFromRegistry, installPluginZip, insertPluginComponent, listPlugins, pluginGallery, uninstallPlugin, } from "../studio/plugins.js";
+import { liveWrite, readLocalTable } from "../live/write.js";
+import { snapshotRowsFor } from "../live/model.js";
+import { extractDataSchema } from "../data/schema.js";
+import { parse } from "../parser.js";
+import { DATABASE_BACKENDS, migrateBackend, normaliseSqlConnection, planSqlInstall, readSqlSchema, runSqlInstall, sqlBackendIO, sqlHealth, testSqlConnection, validateSqlConnection, openSqlExecutor, } from "../studio/database.js";
+const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
+const MAX_TEXT_LEN = 5000;
+export class EditorApi {
+    ctx;
+    sessions = new SessionStore();
+    limiter = new LoginLimiter();
+    pendingSetup = null;
+    /** session token → step-up timestamp (server-side, both modes keyed by csrf). */
+    stepUps = new Map();
+    /** Photo uploads staged during the create-site wizard (id → file). */
+    staged = new Map();
+    constructor(ctx) {
+        this.ctx = ctx;
+    }
+    now() {
+        return this.ctx.now ? this.ctx.now() : Date.now();
+    }
+    /* ---------------- session helpers ---------------- */
+    sessionFrom(req) {
+        const token = readSessionCookie(req.headers.cookie ?? null);
+        if (!token)
+            return null;
+        if (this.ctx.sessionSecret) {
+            const session = verifySessionToken(token, this.ctx.sessionSecret, this.now());
+            return session ? { session, token } : null;
+        }
+        const session = this.sessions.get(token, this.now());
+        return session ? { session, token } : null;
+    }
+    issueSession(username, secure) {
+        if (this.ctx.sessionSecret) {
+            const session = {
+                username,
+                csrf: randomBytes(24).toString("base64url"),
+                createdAt: this.now(),
+                expiresAt: this.now() + 12 * 60 * 60 * 1000,
+            };
+            const token = signSessionToken(session, this.ctx.sessionSecret);
+            this.stepUps.set(session.csrf, this.now());
+            return { cookie: sessionCookie(token, secure), csrf: session.csrf };
+        }
+        const { token, session } = this.sessions.create(username, this.now());
+        this.stepUps.set(session.csrf, this.now());
+        return { cookie: sessionCookie(token, secure), csrf: session.csrf };
+    }
+    stepUpFresh(session) {
+        const at = this.stepUps.get(session.csrf) ?? 0;
+        return this.now() - at < STEP_UP_WINDOW_MS;
+    }
+    async audit(who, action, detail, alert = false) {
+        await this.ctx.authStore.audit({
+            at: new Date(this.now()).toISOString(),
+            who,
+            action: alert ? `${action} [ALERT]` : action,
+            detail,
+        });
+    }
+    /* ---------------- validation helpers ---------------- */
+    bodyObject(req, allowed) {
+        const body = req.body;
+        if (body === null || typeof body !== "object" || Array.isArray(body)) {
+            throw new EditorError("KE-REQUEST", "The request was not understood.");
+        }
+        const record = body;
+        const checkKeys = (obj, depth) => {
+            if (depth > 6)
+                throw new EditorError("KE-REQUEST", "The request was not understood.");
+            for (const key of Object.keys(obj)) {
+                if (key === "__proto__" || key === "constructor" || key === "prototype") {
+                    throw new EditorError("KE-REQUEST", "The request was not understood.");
+                }
+                const value = obj[key];
+                if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+                    checkKeys(value, depth + 1);
+                }
+            }
+        };
+        checkKeys(record, 0);
+        for (const key of Object.keys(record)) {
+            if (!allowed.includes(key)) {
+                throw new EditorError("KE-REQUEST", `Unexpected field "${key}".`);
+            }
+        }
+        return record;
+    }
+    str(value, field, max = MAX_TEXT_LEN) {
+        if (typeof value !== "string")
+            throw new EditorError("KE-REQUEST", `"${field}" must be text.`);
+        if (value.length > max)
+            throw new EditorError("KE-REQUEST", `"${field}" is too long.`);
+        return value;
+    }
+    requireAuth(req, mutation) {
+        const found = this.sessionFrom(req);
+        if (!found)
+            throw new EditorError("KE-AUTH-REQUIRED", "Please log in again.");
+        if (mutation) {
+            if (!csrfOk(found.session, req.headers["x-kelik-csrf"] ?? null)) {
+                throw new EditorError("KE-CSRF", "The request could not be verified. Please reload the page and try again.");
+            }
+            const origin = req.headers.origin;
+            if (origin) {
+                let originHost = "";
+                try {
+                    originHost = new URL(origin).host;
+                }
+                catch {
+                    throw new EditorError("KE-CSRF", "The request could not be verified.");
+                }
+                if (originHost !== req.host) {
+                    throw new EditorError("KE-CSRF", "Cross-site requests are not allowed.");
+                }
+            }
+        }
+        return found;
+    }
+    storeForRequest(siteId) {
+        if (this.ctx.mode === "site" && siteId !== this.ctx.siteId) {
+            throw new EditorError("KE-FORBIDDEN", "This login cannot access that site.");
+        }
+        const store = this.ctx.storeFor(siteId);
+        if (!store)
+            throw new EditorError("KE-NOTFOUND", "That site does not exist.");
+        return store;
+    }
+    /* ---------------- main handler ---------------- */
+    async handle(req) {
+        try {
+            return await this.route(req);
+        }
+        catch (err) {
+            if (err instanceof EditorError) {
+                const status = err.code === "KE-AUTH-REQUIRED" ? 401 :
+                    err.code === "KE-FORBIDDEN" || err.code === "KE-CSRF" ? 403 :
+                        err.code === "KE-NOTFOUND" ? 404 :
+                            err.code === "KE-LOCKED" ? 429 :
+                                err.code === "KE-STEPUP" ? 401 : 400;
+                return { status, json: { ok: false, code: err.code, error: err.message } };
+            }
+            if (err instanceof UploadError) {
+                return { status: 400, json: { ok: false, code: err.code, error: err.message } };
+            }
+            return { status: 500, json: { ok: false, code: "KE-INTERNAL", error: "Something went wrong. Your site is unchanged." } };
+        }
+    }
+    async route(req) {
+        const parts = req.path.split("/").filter((p) => p !== "");
+        // /api/...
+        if (parts[0] !== "api")
+            throw new EditorError("KE-NOTFOUND", "Not found.");
+        const rest = parts.slice(1);
+        if (rest[0] === "auth")
+            return this.authRoutes(req, rest.slice(1));
+        if (rest[0] === "sites" && req.method === "GET")
+            return this.listSitesRoute(req);
+        if (rest[0] === "sites" && rest[1] === "create" && req.method === "POST")
+            return this.createSiteRoute(req);
+        if (rest[0] === "staging" && rest[1] === "upload" && req.method === "POST")
+            return this.stagingUploadRoute(req);
+        if (rest[0] === "packs" && req.method === "GET") {
+            this.requireAuth(req, false);
+            return {
+                status: 200,
+                json: { ok: true, packs: Object.values(PACKS).map((p) => ({ id: p.id, label: p.label })) },
+            };
+        }
+        if (rest[0] === "site" && rest[1])
+            return this.siteRoutes(req, rest[1], rest.slice(2));
+        if (rest[0] === "checklist" && req.method === "GET")
+            return this.checklistRoute(req);
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    /* ---------------- auth routes ---------------- */
+    async authRoutes(req, rest) {
+        const action = rest[0];
+        if (action === "state" && req.method === "GET") {
+            const record = await this.ctx.authStore.getAuth();
+            const found = this.sessionFrom(req);
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    setupRequired: record === null,
+                    authenticated: found !== null,
+                    username: found?.session.username ?? null,
+                    csrf: found?.session.csrf ?? null,
+                    mode: this.ctx.mode,
+                },
+            };
+        }
+        if (action === "setup" && rest[1] !== "confirm" && req.method === "POST") {
+            const existing = await this.ctx.authStore.getAuth();
+            if (existing)
+                throw new EditorError("KE-AUTH", "An admin account already exists. Please log in.");
+            const body = this.bodyObject(req, ["username", "password"]);
+            const username = this.str(body.username, "username", 60).trim();
+            const password = this.str(body.password, "password", 200);
+            if (username.length < 3)
+                throw new EditorError("KE-AUTH", "Choose a username of at least 3 characters.");
+            const problem = passwordProblem(password);
+            if (problem)
+                throw new EditorError("KE-AUTH", problem);
+            const breach = await checkBreachedPassword(password, this.ctx.fetchFn);
+            if (breach.breached)
+                throw new EditorError("KE-AUTH", BREACHED_MESSAGE);
+            const { hash, salt } = hashPassword(password);
+            const totpSecret = newTotpSecret();
+            this.pendingSetup = {
+                username,
+                hash,
+                salt,
+                totpSecret,
+                expiresAt: this.now() + 10 * 60 * 1000,
+            };
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    totpSecret,
+                    otpauth: otpauthUrl(totpSecret, username, "Kelik"),
+                    breachCheckedOnline: breach.onlineChecked,
+                },
+            };
+        }
+        if (action === "setup" && rest[1] === "confirm" && req.method === "POST") {
+            const pending = this.pendingSetup;
+            if (!pending || pending.expiresAt < this.now()) {
+                throw new EditorError("KE-AUTH", "Setup expired — please start again.");
+            }
+            const body = this.bodyObject(req, ["code"]);
+            const code = this.str(body.code, "code", 12);
+            const step = verifyTotp(pending.totpSecret, code, -1, this.now());
+            if (step === null) {
+                throw new EditorError("KE-AUTH", "That code did not match. Check your authenticator app and try again.");
+            }
+            const record = {
+                username: pending.username,
+                hash: pending.hash,
+                salt: pending.salt,
+                totpSecret: pending.totpSecret,
+                lastTotpStep: step,
+                createdAt: new Date(this.now()).toISOString(),
+                passwordChangedAt: new Date(this.now()).toISOString(),
+            };
+            await this.ctx.authStore.setAuth(record);
+            this.pendingSetup = null;
+            await this.audit(record.username, "account-created", "Admin account created with MFA", true);
+            const { cookie, csrf } = this.issueSession(record.username, req.secure);
+            return {
+                status: 200,
+                json: { ok: true, username: record.username, csrf },
+                headers: { "set-cookie": cookie },
+            };
+        }
+        if (action === "login" && req.method === "POST") {
+            const body = this.bodyObject(req, ["username", "password", "code"]);
+            const username = this.str(body.username, "username", 60).trim();
+            const password = this.str(body.password, "password", 200);
+            const code = this.str(body.code, "code", 12);
+            const lockedMs = this.limiter.lockedForMs(username, this.now());
+            if (lockedMs > 0) {
+                throw new EditorError("KE-LOCKED", `Too many failed attempts. Please wait ${Math.ceil(lockedMs / 60000)} minute(s) and try again.`);
+            }
+            const record = await this.ctx.authStore.getAuth();
+            const generic = new EditorError("KE-AUTH", "Username, password or code is incorrect.");
+            if (!record || record.username.toLowerCase() !== username.toLowerCase()) {
+                this.limiter.recordFailure(username, this.now());
+                throw generic;
+            }
+            if (!verifyPassword(password, record)) {
+                this.limiter.recordFailure(username, this.now());
+                await this.audit(username, "login-failed", "Wrong password");
+                throw generic;
+            }
+            const step = verifyTotp(record.totpSecret, code, record.lastTotpStep, this.now());
+            if (step === null) {
+                this.limiter.recordFailure(username, this.now());
+                await this.audit(username, "login-failed", "Wrong or replayed MFA code");
+                throw generic;
+            }
+            record.lastTotpStep = step;
+            await this.ctx.authStore.setAuth(record);
+            this.limiter.recordSuccess(username);
+            await this.audit(username, "login", "Successful login");
+            const { cookie, csrf } = this.issueSession(record.username, req.secure);
+            return {
+                status: 200,
+                json: { ok: true, username: record.username, csrf },
+                headers: { "set-cookie": cookie },
+            };
+        }
+        if (action === "logout" && req.method === "POST") {
+            const { token, session } = this.requireAuth(req, true);
+            this.sessions.destroy(token);
+            this.stepUps.delete(session.csrf);
+            await this.audit(session.username, "logout", "Logged out");
+            return {
+                status: 200,
+                json: { ok: true },
+                headers: { "set-cookie": "kelik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" },
+            };
+        }
+        if (action === "stepup" && req.method === "POST") {
+            const { session } = this.requireAuth(req, true);
+            const body = this.bodyObject(req, ["password", "code"]);
+            const password = this.str(body.password, "password", 200);
+            const code = this.str(body.code, "code", 12);
+            const record = await this.ctx.authStore.getAuth();
+            if (!record || !verifyPassword(password, record)) {
+                throw new EditorError("KE-AUTH", "Password or code is incorrect.");
+            }
+            const step = verifyTotp(record.totpSecret, code, record.lastTotpStep, this.now());
+            if (step === null)
+                throw new EditorError("KE-AUTH", "Password or code is incorrect.");
+            record.lastTotpStep = step;
+            await this.ctx.authStore.setAuth(record);
+            this.stepUps.set(session.csrf, this.now());
+            await this.audit(session.username, "step-up", "Re-authenticated for a sensitive action");
+            return { status: 200, json: { ok: true } };
+        }
+        if (action === "password" && req.method === "POST") {
+            const { session } = this.requireAuth(req, true);
+            if (!this.stepUpFresh(session)) {
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code first.");
+            }
+            const body = this.bodyObject(req, ["newPassword"]);
+            const newPassword = this.str(body.newPassword, "newPassword", 200);
+            const problem = passwordProblem(newPassword);
+            if (problem)
+                throw new EditorError("KE-AUTH", problem);
+            const breach = await checkBreachedPassword(newPassword, this.ctx.fetchFn);
+            if (breach.breached)
+                throw new EditorError("KE-AUTH", BREACHED_MESSAGE);
+            const record = await this.ctx.authStore.getAuth();
+            if (!record)
+                throw new EditorError("KE-AUTH", "No admin account exists.");
+            const { hash, salt } = hashPassword(newPassword);
+            record.hash = hash;
+            record.salt = salt;
+            record.passwordChangedAt = new Date(this.now()).toISOString();
+            await this.ctx.authStore.setAuth(record);
+            this.sessions.destroyAll();
+            this.stepUps.clear();
+            await this.audit(session.username, "password-changed", "Password changed; all sessions signed out", true);
+            return {
+                status: 200,
+                json: { ok: true, relogin: true },
+                headers: { "set-cookie": "kelik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" },
+            };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    /* ---------------- sites ---------------- */
+    async listSitesRoute(req) {
+        this.requireAuth(req, false);
+        const sites = [];
+        for (const site of this.ctx.listSites()) {
+            const store = this.ctx.storeFor(site.id);
+            if (!store)
+                continue;
+            const history = await store.history();
+            sites.push({
+                id: site.id,
+                name: site.name,
+                draft: await store.hasDraftChanges(),
+                lastPublish: history[0]?.at ?? null,
+                pages: store.project().pages.map((p) => ({ path: p.path, label: p.label })),
+            });
+        }
+        return { status: 200, json: { ok: true, sites } };
+    }
+    async stagingUploadRoute(req) {
+        const { session } = this.requireAuth(req, true);
+        if (!req.rawBody || req.rawBody.length === 0) {
+            throw new EditorError("KE-UPLOAD", "No image was received.");
+        }
+        const processed = await processUpload(req.rawBody);
+        const id = randomBytes(8).toString("hex");
+        this.staged.set(id, { filename: processed.filename, bytes: processed.bytes });
+        await this.audit(session.username, "staging-upload", `Staged photo ${processed.filename} for a new site`);
+        return { status: 200, json: { ok: true, id, filename: processed.filename, width: processed.width, height: processed.height } };
+    }
+    async createSiteRoute(req) {
+        const { session } = this.requireAuth(req, true);
+        if (!this.ctx.createSite)
+            throw new EditorError("KE-FORBIDDEN", "Creating sites is only available in Kelik Studio on your computer.");
+        const body = this.bodyObject(req, ["brief"]);
+        const staged = [...this.staged.entries()].map(([id, f]) => ({ id, filename: f.filename, bytes: f.bytes }));
+        const result = await this.ctx.createSite(body.brief, staged);
+        this.staged.clear();
+        await this.audit(session.username, "site-created", `Created site ${result.id}`, true);
+        return { status: 200, json: { ok: true, ...result } };
+    }
+    async checklistRoute(req) {
+        this.requireAuth(req, false);
+        const record = await this.ctx.authStore.getAuth();
+        const sites = this.ctx.listSites();
+        let firstPublish = false;
+        let rollbackTested = false;
+        for (const site of sites) {
+            const store = this.ctx.storeFor(site.id);
+            if (!store)
+                continue;
+            const history = await store.history();
+            if (history.length > 0)
+                firstPublish = true;
+            if (history.some((h) => h.rollbackOf))
+                rollbackTested = true;
+        }
+        return {
+            status: 200,
+            json: {
+                ok: true,
+                checklist: [
+                    { id: "site", label: "Create your first website", done: sites.length > 0 },
+                    { id: "mfa", label: "Secure your admin login with MFA", done: record !== null },
+                    { id: "publish", label: "Publish your site for the first time", done: firstPublish },
+                    { id: "rollback", label: "Test going back to an earlier version", done: rollbackTested },
+                ],
+            },
+        };
+    }
+    /* ---------------- per-site routes ---------------- */
+    async siteRoutes(req, siteId, rest) {
+        const mutation = req.method !== "GET";
+        const { session } = this.requireAuth(req, mutation);
+        const store = this.storeForRequest(siteId);
+        const action = rest[0];
+        if (action === "model" && req.method === "GET") {
+            const project = store.project();
+            const model = buildSiteModel(project, store.files());
+            // Compile every page so the panel can show problems (and
+            // one-tap fixes) before the client tries to publish.
+            const diagnostics = model.pages.flatMap((page) => compilePage(project, store.files(), page.file, page.path, "html").diagnostics);
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    model,
+                    diagnostics,
+                    draft: await store.hasDraftChanges(),
+                    history: await store.history(),
+                },
+            };
+        }
+        if (action === "preview" && req.method === "GET") {
+            const pagePath = decodeURIComponent(rest.slice(1).join("/"));
+            const project = store.project();
+            // Blog pages are generated (spec 3.13): resolve against the
+            // augmented page list so blog + post previews work.
+            let effectivePages = project.pages;
+            if (project.blog !== null) {
+                try {
+                    const prepared = prepareBlog(project, store.files(), new Date());
+                    if (prepared)
+                        effectivePages = prepared.project.pages;
+                }
+                catch {
+                    /* the leak guard surfaces through compilePage diagnostics */
+                }
+            }
+            const entry = effectivePages.find((p) => p.path === pagePath) ??
+                effectivePages[0] ??
+                { file: project.entry, path: pagePath, label: "Home" };
+            const compiled = compilePage(project, store.files(), entry.file, entry.path, "html");
+            const model = buildSiteModel(project, store.files());
+            const page = model.pages.find((p) => p.path === entry.path);
+            const editables = (page?.editables ?? []).map((e) => ({
+                section: e.section,
+                path: e.path,
+                kind: e.kind,
+                text: e.text,
+                isImage: e.isImage ?? false,
+                alt: e.alt ?? "",
+            }));
+            const html = injectPreviewScript(rewritePreviewAssets(compiled.html ?? "<p>Preview unavailable.</p>", siteId), editables, entry.path);
+            return { status: 200, html, headers: { "content-type": "text/html; charset=utf-8" } };
+        }
+        if (action === "edit" && req.method === "POST") {
+            const body = this.bodyObject(req, ["file", "section", "path", "value"]);
+            const file = safeRelPath(this.str(body.file, "file", 300));
+            const path = this.str(body.path, "path", 300);
+            const value = this.str(body.value, "value");
+            const section = body.section;
+            if (typeof section !== "number" || !Number.isInteger(section) || section < 0) {
+                throw new EditorError("KE-REQUEST", "Section is missing.");
+            }
+            const files = store.files();
+            const source = files.read(file);
+            if (source === null)
+                throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+            const next = applyTextEdit(source, { section, path, value });
+            await store.writeSource(file, next);
+            await this.audit(session.username, "edit", `Edited ${file} (${path})`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "fix" && req.method === "POST") {
+            const body = this.bodyObject(req, ["file", "fixEdits"]);
+            const file = safeRelPath(this.str(body.file, "file", 300));
+            const fixEdits = body.fixEdits;
+            if (!Array.isArray(fixEdits) || fixEdits.length > 20) {
+                throw new EditorError("KE-REQUEST", "The fix was not understood.");
+            }
+            const edits = fixEdits.map((e) => {
+                if (e === null || typeof e !== "object")
+                    throw new EditorError("KE-REQUEST", "The fix was not understood.");
+                const r = e;
+                const num = (v) => {
+                    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+                        throw new EditorError("KE-REQUEST", "The fix was not understood.");
+                    }
+                    return v;
+                };
+                return {
+                    line: num(r.line),
+                    column: num(r.column),
+                    endLine: num(r.endLine),
+                    endColumn: num(r.endColumn),
+                    newText: this.str(r.newText, "newText", 2000),
+                };
+            });
+            const source = store.files().read(file);
+            if (source === null)
+                throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+            await store.writeSource(file, applyFixEdits(source, edits));
+            await this.audit(session.username, "fix-applied", `Applied a compiler fix in ${file}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "record" && req.method === "POST") {
+            const body = this.bodyObject(req, ["file", "table", "op"]);
+            const file = safeRelPath(this.str(body.file, "file", 300));
+            const table = this.str(body.table, "table", 120);
+            const op = body.op;
+            if (op === null || typeof op !== "object" || !["add", "update", "remove"].includes(op.op)) {
+                throw new EditorError("KE-REQUEST", "The list change was not understood.");
+            }
+            const source = store.files().read(file);
+            if (source === null)
+                throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+            await store.writeSource(file, applyRecordOp(source, table, op));
+            await this.audit(session.username, "record-edit", `${op.op} row in "${table}"`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "business" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "value"]);
+            const name = this.str(body.name, "name", 60);
+            const value = this.str(body.value, "value", 500);
+            const model = buildSiteModel(store.project(), store.files());
+            const file = model.business.file ?? model.pages[0]?.file;
+            if (!file)
+                throw new EditorError("KE-NOTFOUND", "No page to save settings to.");
+            // Settings apply to every page carrying a BUSINESS block so
+            // schema data stays consistent site-wide.
+            for (const page of model.pages) {
+                const source = store.files().read(page.file);
+                if (source !== null && source.includes("BUSINESS")) {
+                    await store.writeSource(page.file, applyBusinessEdit(source, name, value));
+                }
+            }
+            await this.audit(session.username, "settings-edit", `Set ${name}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "token" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "value"]);
+            const name = this.str(body.name, "name", 80);
+            const value = validateTokenValue(name, this.str(body.value, "value", 300));
+            const raw = store.files().read("kelik.json");
+            if (raw === null)
+                throw new EditorError("KE-NOTFOUND", "kelik.json not found.");
+            const config = JSON.parse(raw);
+            const tokens = (config.tokens ?? {});
+            if (!(name in tokens))
+                throw new EditorError("KE-TOKEN", `The colour "${name}" does not exist on this site.`);
+            tokens[name] = value;
+            config.tokens = tokens;
+            await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+            await this.audit(session.username, "colour-edit", `Set colour ${name} to ${value}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "upload" && req.method === "POST") {
+            if (!req.rawBody || req.rawBody.length === 0) {
+                throw new EditorError("KE-UPLOAD", "No image was received.");
+            }
+            const processed = await processUpload(req.rawBody);
+            const rel = await store.writeUpload(processed.filename, processed.bytes);
+            await this.audit(session.username, "upload", `Uploaded ${processed.filename} (${processed.width}×${processed.height})`);
+            return {
+                status: 200,
+                json: { ok: true, path: rel, width: processed.width, height: processed.height },
+            };
+        }
+        if (action === "publish" && req.method === "POST") {
+            if (!this.stepUpFresh(session)) {
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code to publish.");
+            }
+            const body = this.bodyObject(req, ["summary"]);
+            const summary = this.str(body.summary ?? "Published from Kelik Studio", "summary", 200);
+            const result = buildSite(store.project(), store.files());
+            if (!result.ok) {
+                await this.audit(session.username, "publish-blocked", "Publish stopped by the safety check");
+                return {
+                    status: 422,
+                    json: { ok: false, code: "KE-VERIFY", problems: result.problems, pages: result.pages },
+                };
+            }
+            const entry = await store.publish(result, session.username, summary);
+            // Blog live-data sync (spec 3.13): push the visible-post
+            // rows to the live backend so the blog index refreshes
+            // without a rebuild. Best-effort: the published snapshot
+            // is already correct, so a failed sync warns, never fails
+            // the publish. Drafts/scheduled posts are never in the
+            // payload (KL3136 guard in prepareBlog).
+            let blogWarning;
+            if (result.blog && store.project().live !== null) {
+                blogWarning = await this.syncBlogLive(store, result.blog.liveRows);
+                if (blogWarning) {
+                    await this.audit(session.username, "blog-live-sync", blogWarning);
+                }
+            }
+            // Database Choice sync (spec 3.14): when the owner picked a
+            // backend in Studio, publishing pushes the edited content
+            // to it so admin edits go live everywhere. Best-effort like
+            // the blog sync — the published snapshot is already right.
+            if (store.project().database !== null) {
+                const dbWarning = await this.syncDatabaseOnPublish(store, result.blog?.liveRows);
+                if (dbWarning) {
+                    blogWarning = blogWarning ? `${blogWarning} ${dbWarning}` : dbWarning;
+                    await this.audit(session.username, "database-sync", dbWarning);
+                }
+            }
+            await this.audit(session.username, "publish", `Published ${result.pages.length} page(s), ${result.totalBytes} bytes, ${result.claimsPassed}/${result.claimsTotal} checks`, true);
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    entry,
+                    totalBytes: result.totalBytes,
+                    claimsPassed: result.claimsPassed,
+                    claimsTotal: result.claimsTotal,
+                    pages: result.pages.map((p) => ({ path: p.path, bytes: p.bytes, claimsPassed: p.claimsPassed, claimsTotal: p.claimsTotal })),
+                    ...(result.blog ? { blog: { visibleCount: result.blog.visibleCount, rssPath: result.blog.rssPath } } : {}),
+                    ...(blogWarning ? { warning: blogWarning } : {}),
+                },
+            };
+        }
+        if (action === "rollback" && req.method === "POST") {
+            if (!this.stepUpFresh(session)) {
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code to go back.");
+            }
+            const body = this.bodyObject(req, ["id"]);
+            const id = this.str(body.id, "id", 120);
+            await store.restoreSources(id);
+            const result = buildSite(store.project(), store.files());
+            if (!result.ok) {
+                return { status: 422, json: { ok: false, code: "KE-VERIFY", problems: result.problems } };
+            }
+            const entry = await store.publish(result, session.username, `Went back to version ${id}`, id);
+            await this.audit(session.username, "rollback", `Restored version ${id}`, true);
+            return { status: 200, json: { ok: true, entry } };
+        }
+        if (action === "history" && req.method === "GET") {
+            return { status: 200, json: { ok: true, history: await store.history() } };
+        }
+        if (action === "audit" && req.method === "GET") {
+            return { status: 200, json: { ok: true, audit: await store.auditLog(100) } };
+        }
+        /* ---------- Studio Power Pack (spec 3.13) ---------- */
+        if (action === "themes" && rest[1] === undefined && req.method === "GET") {
+            const project = store.project();
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    current: project.theme,
+                    presets: THEME_PRESETS.map((p) => ({
+                        id: p.id,
+                        name: p.name,
+                        description: p.description,
+                        dark: p.dark === true,
+                        palette: p.palette,
+                        fonts: p.fonts,
+                    })),
+                },
+            };
+        }
+        if (action === "themes" && rest[1] === "preview" && req.method === "GET") {
+            const presetId = decodeURIComponent(rest[2] ?? "");
+            const preset = THEME_PRESETS.find((p) => p.id === presetId);
+            if (!preset)
+                throw new EditorError("KE-NOTFOUND", "That theme was not found.");
+            const project = store.project();
+            const plan = planTheme(project, store.files(), preset);
+            const candidate = themeCandidate(project, store.files(), plan);
+            const entry = candidate.project.pages[0] ?? {
+                file: candidate.project.entry,
+                path: candidate.project.entry.replace(/\.kelik$/i, ".html"),
+                label: "Home",
+            };
+            const compiled = compilePage(candidate.project, candidate.files, entry.file, entry.path, "html");
+            return {
+                status: 200,
+                html: rewritePreviewAssets(compiled.html ?? "<p>Preview unavailable.</p>", siteId),
+                headers: { "content-type": "text/html; charset=utf-8" },
+            };
+        }
+        if (action === "themes" && rest[1] === "contrast" && req.method === "POST") {
+            const body = this.bodyObject(req, ["brand", "accent", "paper", "ink"]);
+            const palette = {
+                brand: this.str(body.brand, "brand", 40),
+                accent: this.str(body.accent, "accent", 40),
+                paper: this.str(body.paper, "paper", 40),
+                ink: this.str(body.ink, "ink", 40),
+            };
+            const base = THEME_PRESETS[0];
+            const resolved = resolveThemePalette({
+                ...palette,
+                surface: base.palette.surface,
+                muted: base.palette.muted,
+            });
+            return {
+                status: 200,
+                json: { ok: true, palette: resolved.palette, pairs: resolved.pairs, notes: resolved.notes },
+            };
+        }
+        if (action === "themes" && rest[1] === "apply" && req.method === "POST") {
+            const body = this.bodyObject(req, ["presetId", "custom"]);
+            const project = store.project();
+            let plan;
+            if (body.custom !== undefined) {
+                const custom = body.custom;
+                if (custom === null || typeof custom !== "object" || Array.isArray(custom)) {
+                    throw new EditorError("KE-REQUEST", "The custom colours were not understood.");
+                }
+                const presetId = this.str(body.presetId ?? "studio-ink", "presetId", 80);
+                const preset = THEME_PRESETS.find((p) => p.id === presetId) ?? THEME_PRESETS[0];
+                plan = planTheme(project, store.files(), preset, {
+                    brand: this.str(custom.brand, "brand", 40),
+                    accent: this.str(custom.accent, "accent", 40),
+                    paper: this.str(custom.paper, "paper", 40),
+                    ink: this.str(custom.ink, "ink", 40),
+                });
+            }
+            else {
+                const presetId = this.str(body.presetId, "presetId", 80);
+                const preset = THEME_PRESETS.find((p) => p.id === presetId);
+                if (!preset)
+                    throw new EditorError("KE-NOTFOUND", "That theme was not found.");
+                plan = planTheme(project, store.files(), preset);
+            }
+            const touched = ["kelik.json", plan.stylesPath, ...Object.keys(plan.layoutSources)];
+            const snapshot = new Map();
+            for (const rel of touched)
+                snapshot.set(rel, store.files().read(rel));
+            const rawConfig = store.files().read("kelik.json");
+            if (rawConfig === null)
+                throw new EditorError("KE-PROJECT", "kelik.json not found.");
+            const config = JSON.parse(rawConfig);
+            config.tokens = { ...(config.tokens ?? {}), ...plan.tokens };
+            if (plan.setStylesPath)
+                config.styles = plan.stylesPath;
+            config.theme = { id: plan.presetId, name: plan.presetName, appliedAt: new Date().toISOString() };
+            await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+            if (plan.stylesSource !== null)
+                await store.writeSource(plan.stylesPath, plan.stylesSource);
+            for (const [rel, content] of Object.entries(plan.layoutSources)) {
+                await store.writeSource(rel, content);
+            }
+            const result = buildSite(store.project(), store.files());
+            if (!result.ok) {
+                for (const [rel, content] of snapshot) {
+                    if (content === null)
+                        await store.deleteSource(rel).catch(() => undefined);
+                    else
+                        await store.writeSource(rel, content);
+                }
+                const reasons = result.problems
+                    .filter((p) => p.severity === "error")
+                    .map((p) => p.plain)
+                    .slice(0, 3);
+                throw new EditorError("KE-THEME", `The "${plan.presetName}" theme was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your current design is unchanged.`);
+            }
+            await this.audit(session.username, "theme-apply", `Applied theme "${plan.presetName}"`);
+            return {
+                status: 200,
+                json: { ok: true, draft: true, theme: plan.presetName, notes: plan.notes, pairs: plan.pairs },
+            };
+        }
+        if (action === "posts" && rest[1] === undefined && req.method === "GET") {
+            const project = store.project();
+            const now = new Date();
+            const { posts, problems } = parsePostsFile(store.files().read(POSTS_FILE));
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    blog: project.blog,
+                    problems,
+                    posts: posts.map((p) => ({ ...p, displayStatus: displayStatus(p, now), path: postPath(p) })),
+                },
+            };
+        }
+        if (action === "blog" && rest[1] === "enable" && req.method === "POST") {
+            const body = this.bodyObject(req, ["title", "description", "author", "siteUrl"]);
+            const title = this.str(body.title ?? "News & tips", "title", 120).trim();
+            if (title === "")
+                throw new EditorError("KE-BLOG", "Give the blog a title.");
+            const rawConfig = store.files().read("kelik.json");
+            if (rawConfig === null)
+                throw new EditorError("KE-PROJECT", "kelik.json not found.");
+            const config = JSON.parse(rawConfig);
+            const blog = { title, path: "blog.html" };
+            const description = typeof body.description === "string" ? body.description.trim() : "";
+            const author = typeof body.author === "string" ? body.author.trim() : "";
+            const siteUrl = typeof body.siteUrl === "string" ? body.siteUrl.trim() : "";
+            if (description)
+                blog.description = this.str(description, "description", 300);
+            if (author)
+                blog.author = this.str(author, "author", 120);
+            if (siteUrl) {
+                if (!/^https:\/\/[^\s"<>]+$/i.test(siteUrl)) {
+                    throw new EditorError("KE-BLOG", "The site address must start with https:// (for example https://example.co.uk).");
+                }
+                blog.siteUrl = siteUrl.replace(/\/+$/, "");
+            }
+            config.blog = blog;
+            await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+            if (store.files().read(POSTS_FILE) === null) {
+                await store.writeSource(POSTS_FILE, serialisePosts([]));
+            }
+            await this.audit(session.username, "blog-enable", `Blog enabled ("${title}")`);
+            return { status: 200, json: { ok: true, draft: true, blog } };
+        }
+        if (action === "posts" && rest[1] === "save" && req.method === "POST") {
+            const body = this.bodyObject(req, [
+                "originalSlug", "slug", "title", "body", "excerpt", "cover", "coverAlt",
+                "categories", "tags", "author", "status", "publishAt", "seoTitle", "seoDescription",
+            ]);
+            if (store.project().blog === null) {
+                throw new EditorError("KE-BLOG", "Turn the blog on first (Posts → Start your blog).");
+            }
+            const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+            const post = validatePostForSave(body, posts, new Date());
+            const originalSlug = typeof body.originalSlug === "string" ? body.originalSlug.trim() : "";
+            const next = posts.filter((p) => p.slug !== post.slug && p.slug !== originalSlug);
+            next.push(post);
+            await store.writeSource(POSTS_FILE, serialisePosts(next));
+            await this.audit(session.username, "post-save", `Saved post "${post.title}" (${displayStatus(post, new Date())})`);
+            return {
+                status: 200,
+                json: { ok: true, draft: true, post: { ...post, displayStatus: displayStatus(post, new Date()), path: postPath(post) } },
+            };
+        }
+        if (action === "posts" && rest[1] === "delete" && req.method === "POST") {
+            const body = this.bodyObject(req, ["slug"]);
+            const slug = this.str(body.slug, "slug", 120);
+            const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+            const target = posts.find((p) => p.slug === slug);
+            if (!target)
+                throw new EditorError("KE-NOTFOUND", "That post was not found.");
+            await store.writeSource(POSTS_FILE, serialisePosts(posts.filter((p) => p.slug !== slug)));
+            await this.audit(session.username, "post-delete", `Deleted post "${target.title}"`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "media" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, media: listMedia(store) } };
+        }
+        if (action === "media" && rest[1] === "upload" && req.method === "POST") {
+            if (!req.rawBody || req.rawBody.length === 0) {
+                throw new EditorError("KE-MEDIA", "No image was received.");
+            }
+            const alt = typeof req.headers["x-kelik-alt"] === "string" ? req.headers["x-kelik-alt"].slice(0, 500) : "";
+            const entry = await uploadMedia(store, req.rawBody, alt);
+            await this.audit(session.username, "media-upload", `Uploaded ${entry.path} (${entry.width}×${entry.height})`);
+            return { status: 200, json: { ok: true, draft: true, media: entry } };
+        }
+        if (action === "media" && rest[1] === "replace" && req.method === "POST") {
+            if (!req.rawBody || req.rawBody.length === 0) {
+                throw new EditorError("KE-MEDIA", "No image was received.");
+            }
+            const relPath = safeRelPath(typeof req.headers["x-kelik-path"] === "string" ? req.headers["x-kelik-path"] : "");
+            const entry = await replaceMedia(store, relPath, req.rawBody);
+            await this.audit(session.username, "media-replace", `Replaced ${entry.path} (${entry.width}×${entry.height})`);
+            return { status: 200, json: { ok: true, draft: true, media: entry } };
+        }
+        if (action === "media" && rest[1] === "alt" && req.method === "POST") {
+            const body = this.bodyObject(req, ["path", "alt"]);
+            const relPath = safeRelPath(this.str(body.path, "path", 300));
+            await setMediaAlt(store, relPath, this.str(body.alt, "alt", 500));
+            await this.audit(session.username, "media-alt", `Set alt text for ${relPath}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "media" && rest[1] === "delete" && req.method === "POST") {
+            const body = this.bodyObject(req, ["path", "force"]);
+            const relPath = safeRelPath(this.str(body.path, "path", 300));
+            const force = body.force === true;
+            const { deleted } = await deleteMedia(store, relPath, force);
+            await this.audit(session.username, "media-delete", `Deleted ${relPath} (${deleted.length} file(s))`);
+            return { status: 200, json: { ok: true, draft: true, deleted } };
+        }
+        if (action === "extensions" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, extensions: listExtensions(store) } };
+        }
+        if (action === "extensions" && rest[1] === "install" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name"]);
+            const info = await installExtension(store, this.str(body.name, "name", 80));
+            await this.audit(session.username, "extension-install", `Installed "${info.name}" v${info.version}`);
+            return { status: 200, json: { ok: true, draft: true, extension: info } };
+        }
+        if (action === "extensions" && rest[1] === "uninstall" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "force"]);
+            const name = this.str(body.name, "name", 80);
+            await uninstallExtension(store, name, body.force === true);
+            await this.audit(session.username, "extension-uninstall", `Uninstalled "${name}"`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "extensions" && rest[1] === "settings" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "values"]);
+            const name = this.str(body.name, "name", 80);
+            const rawValues = body.values;
+            if (rawValues === null || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+                throw new EditorError("KE-REQUEST", "The settings were not understood.");
+            }
+            const values = {};
+            for (const [key, value] of Object.entries(rawValues)) {
+                values[key] = this.str(value, key, 1000);
+            }
+            const info = await applyExtensionSettings(store, name, values);
+            await this.audit(session.username, "extension-settings", `Updated settings for "${name}"`);
+            return { status: 200, json: { ok: true, draft: true, extension: info } };
+        }
+        if (action === "extensions" && rest[1] === "insert" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "file"]);
+            const name = this.str(body.name, "name", 80);
+            const file = safeRelPath(this.str(body.file, "file", 300));
+            await insertExtension(store, name, file);
+            await this.audit(session.username, "extension-insert", `Added "${name}" to ${file}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        /* Community plugins (spec 3.15): inspect → approve → install. */
+        if (action === "plugins" && rest[1] === undefined && req.method === "GET") {
+            const gallery = await pluginGallery(store);
+            return {
+                status: 200,
+                json: { ok: true, installed: listPlugins(store), gallery: gallery.entries, cached: gallery.cached, problems: gallery.problems },
+            };
+        }
+        if (action === "plugins" && rest[1] === "inspect" && req.method === "POST") {
+            if (!req.rawBody || req.rawBody.length === 0) {
+                throw new EditorError("KE-PLUGIN", "No extension package was received. Upload the .zip from kelik extension pack.");
+            }
+            const { inspection, problems } = inspectPluginZip(store, req.rawBody);
+            if (inspection === null)
+                return { status: 200, json: { ok: false, problems } };
+            return { status: 200, json: { ok: true, inspection } };
+        }
+        if (action === "plugins" && rest[1] === "inspect-registry" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name"]);
+            const inspection = await inspectPluginFromRegistry(store, this.str(body.name, "name", 80));
+            return { status: 200, json: { ok: true, inspection } };
+        }
+        if (action === "plugins" && rest[1] === "install" && req.method === "POST") {
+            if (!req.rawBody || req.rawBody.length === 0) {
+                throw new EditorError("KE-PLUGIN", "No extension package was received. Upload the .zip from kelik extension pack.");
+            }
+            const approved = req.headers["x-kelik-approved"] === "true";
+            const communityAck = req.headers["x-kelik-community-ack"] === "true";
+            const info = await installPluginZip(store, req.rawBody, { approved, communityAck });
+            await this.audit(session.username, "plugin-install", `Installed plugin "${info.name}" v${info.version} (hash ${info.hash.slice(0, 12)})`);
+            return { status: 200, json: { ok: true, draft: true, plugin: info } };
+        }
+        if (action === "plugins" && rest[1] === "install-registry" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "approved", "communityAck"]);
+            const name = this.str(body.name, "name", 80);
+            const info = await installPluginFromRegistry(store, name, {
+                approved: body.approved === true,
+                communityAck: body.communityAck === true,
+            });
+            await this.audit(session.username, "plugin-install", `Installed plugin "${info.name}" v${info.version} from the registry (hash ${info.hash.slice(0, 12)})`);
+            return { status: 200, json: { ok: true, draft: true, plugin: info } };
+        }
+        if (action === "plugins" && rest[1] === "uninstall" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "force", "deleteData"]);
+            const name = this.str(body.name, "name", 80);
+            await uninstallPlugin(store, name, { force: body.force === true, deleteData: body.deleteData === true });
+            await this.audit(session.username, "plugin-uninstall", `Uninstalled plugin "${name}"${body.deleteData === true ? " (data deleted)" : ""}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "plugins" && rest[1] === "settings" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "values"]);
+            const name = this.str(body.name, "name", 80);
+            const rawValues = body.values;
+            if (rawValues === null || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+                throw new EditorError("KE-REQUEST", "The settings were not understood.");
+            }
+            const values = {};
+            for (const [key, value] of Object.entries(rawValues)) {
+                values[key] = this.str(value, key, 1000);
+            }
+            const info = await applyPluginSettings(store, name, values);
+            await this.audit(session.username, "plugin-settings", `Updated settings for plugin "${name}"`);
+            return { status: 200, json: { ok: true, draft: true, plugin: info } };
+        }
+        if (action === "plugins" && rest[1] === "insert" && req.method === "POST") {
+            const body = this.bodyObject(req, ["name", "component", "file"]);
+            const name = this.str(body.name, "name", 80);
+            const component = this.str(body.component, "component", 80);
+            const file = safeRelPath(this.str(body.file, "file", 300));
+            await insertPluginComponent(store, name, component, file);
+            await this.audit(session.username, "plugin-insert", `Added plugin "${name}" (${component}) to ${file}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (action === "menus" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, menus: getMenus(store) } };
+        }
+        if (action === "menus" && rest[1] === "apply" && req.method === "POST") {
+            const body = this.bodyObject(req, ["items"]);
+            if (!Array.isArray(body.items) || body.items.length > 100) {
+                throw new EditorError("KE-REQUEST", "The menu was not understood.");
+            }
+            const items = body.items.map((raw) => {
+                if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+                    throw new EditorError("KE-REQUEST", "The menu was not understood.");
+                }
+                const r = raw;
+                return {
+                    file: safeRelPath(this.str(r.file, "file", 300)),
+                    label: this.str(r.label, "label", 60),
+                    inMenu: r.inMenu !== false,
+                };
+            });
+            const menus = await applyMenus(store, items);
+            await this.audit(session.username, "menu-apply", `Menu updated (${items.length} page(s))`);
+            return { status: 200, json: { ok: true, draft: true, menus } };
+        }
+        if (action === "database") {
+            return this.databaseRoutes(req, store, session, rest.slice(1));
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    /* ---------------- database choice (spec 3.14) ---------------- */
+    /** All DATA schemas across the site's pages (+ blog posts). */
+    siteDataTables(store) {
+        const project = store.project();
+        const byName = new Map();
+        for (const page of project.pages) {
+            const source = store.files().read(page.file);
+            if (source === null)
+                continue;
+            const parsed = parse(source);
+            if (!parsed.ast?.page)
+                continue;
+            for (const table of extractDataSchema(parsed.ast.page)) {
+                if (!byName.has(table.name))
+                    byName.set(table.name, table);
+            }
+        }
+        if (project.blog) {
+            const prepared = prepareBlog(project, store.files(), new Date(this.now()));
+            const indexSource = prepared?.files.read("src/blog.kelik");
+            if (indexSource) {
+                const parsed = parse(indexSource);
+                const posts = parsed.ast?.page
+                    ? extractDataSchema(parsed.ast.page).find((t) => t.name === "posts")
+                    : undefined;
+                if (posts && !byName.has("posts"))
+                    byName.set("posts", posts);
+            }
+        }
+        return [...byName.values()].filter((t) => t.backend !== "local" || t.name === "posts");
+    }
+    /** RECORD snapshot rows for one table (the install seed). */
+    snapshotRows(store, table) {
+        for (const page of store.project().pages) {
+            const source = store.files().read(page.file);
+            if (source === null)
+                continue;
+            const parsed = parse(source);
+            const node = parsed.ast?.page?.data.find((t) => t.name === table.name);
+            if (node)
+                return snapshotRowsFor(node, table);
+        }
+        return [];
+    }
+    sqlFactory() {
+        return this.ctx.sqlExecutorFactory ?? openSqlExecutor;
+    }
+    async dbCredentials(store) {
+        return store.getDbCredentials ? store.getDbCredentials() : null;
+    }
+    /** The current backend kind: Studio choice wins, else the live config. */
+    currentBackend(store) {
+        const project = store.project();
+        if (project.database)
+            return project.database.backend;
+        if (project.live)
+            return project.live.backend;
+        return null;
+    }
+    /** Resolve the liveWrite target for the chosen backend (null = not configured). */
+    async resolveDbTarget(store, kind, sqlConn, extra) {
+        const project = store.project();
+        const backend = kind ?? this.currentBackend(store);
+        if (backend === null)
+            return null;
+        const creds = await this.dbCredentials(store);
+        if (backend === "mysql" || backend === "postgres") {
+            const conn = sqlConn ?? creds?.sql;
+            if (!conn)
+                return null;
+            return { kind: backend, connection: conn, openExecutor: this.sqlFactory() };
+        }
+        if (backend === "supabase") {
+            const url = extra?.supabaseUrl ?? project.database?.url ?? project.live?.url ?? project.supabase?.url;
+            const serviceKey = extra?.serviceKey ?? creds?.supabaseServiceKey ?? process.env.KELIK_SUPABASE_SERVICE_KEY;
+            if (!url || !serviceKey)
+                return null;
+            return { kind: "supabase", url, serviceKey };
+        }
+        if (backend === "github") {
+            const repo = extra?.repo ?? project.database?.repo ?? project.live?.repo;
+            const token = extra?.githubToken ?? creds?.githubToken ?? process.env.KELIK_GITHUB_TOKEN;
+            if (!repo || !token)
+                return null;
+            return { kind: "github", repo, token };
+        }
+        const root = store.siteRoot ? store.siteRoot() : process.cwd();
+        return { kind: "local", file: `${root}/.kelik-history/live-store.json` };
+    }
+    /** BackendIO adapter for migrations, per backend kind. */
+    async backendIO(store, kind, sqlConn, extra) {
+        const target = await this.resolveDbTarget(store, kind, sqlConn, extra);
+        if (target === null)
+            return null;
+        if (target.kind === "mysql" || target.kind === "postgres") {
+            return sqlBackendIO(target.kind, target.connection, this.sqlFactory());
+        }
+        const fetchFn = this.ctx.fetchFn ?? fetch;
+        return {
+            read: async (table) => {
+                if (target.kind === "local")
+                    return readLocalTable(target.file, table.name).rows;
+                if (target.kind === "supabase") {
+                    const res = await fetchFn(`${target.url.replace(/\/+$/, "")}/rest/v1/${encodeURIComponent(table.name)}?select=*&order=created.asc`, { headers: { apikey: target.serviceKey, Authorization: `Bearer ${target.serviceKey}` } });
+                    if (!res.ok)
+                        throw new Error(`Supabase read failed (${res.status})`);
+                    const rows = (await res.json());
+                    return rows.map((r) => {
+                        const out = {};
+                        for (const [k, v] of Object.entries(r))
+                            out[k] = v === null || v === undefined ? "" : String(v);
+                        return out;
+                    });
+                }
+                if (target.kind !== "github")
+                    throw new Error("Unsupported backend for reads.");
+                const branch = target.branch ?? "main";
+                const res = await fetchFn(`https://raw.githubusercontent.com/${target.repo}/${branch}/data/${encodeURIComponent(table.name)}.json`, { headers: { Accept: "application/json" } });
+                if (res.status === 404)
+                    return [];
+                if (!res.ok)
+                    throw new Error(`GitHub read failed (${res.status})`);
+                const payload = (await res.json());
+                return Array.isArray(payload.rows) ? payload.rows : [];
+            },
+            write: async (table, rows) => {
+                const result = await liveWrite(table, rows, target, { fetchImpl: fetchFn });
+                return { ok: result.ok, errors: result.errors };
+            },
+        };
+    }
+    /** Record the choice in kelik.json (identifiers only, never secrets). */
+    async recordDatabaseChoice(store, database, live) {
+        const raw = store.files().read("kelik.json");
+        if (raw === null)
+            throw new EditorError("KE-PROJECT", "kelik.json not found.");
+        const config = JSON.parse(raw);
+        config.database = database;
+        config.live = live;
+        await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+    }
+    parseSqlForm(body, dialect) {
+        return normaliseSqlConnection({
+            database: typeof body.database === "string" ? body.database : "",
+            username: typeof body.username === "string" ? body.username : "",
+            password: typeof body.password === "string" ? body.password : "",
+            host: typeof body.host === "string" ? body.host : undefined,
+            port: typeof body.port === "number" ? body.port : undefined,
+            tablePrefix: typeof body.tablePrefix === "string" ? body.tablePrefix : undefined,
+            ssl: body.ssl === true,
+        }, dialect);
+    }
+    async databaseRoutes(req, store, session, rest) {
+        const project = store.project();
+        const tables = this.siteDataTables(store);
+        const sub = rest[0];
+        if (sub === undefined && req.method === "GET") {
+            const creds = await this.dbCredentials(store);
+            // Prefill: after switching away from MySQL/Postgres, the
+            // recorded identifiers live in the credential store —
+            // surface them so switching back does not mean retyping.
+            const database = project.database && creds?.sql
+                ? {
+                    host: creds.sql.host, port: creds.sql.port, database: creds.sql.database,
+                    username: creds.sql.username, tablePrefix: creds.sql.tablePrefix, ssl: creds.sql.ssl,
+                    ...project.database,
+                }
+                : project.database;
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    backends: DATABASE_BACKENDS,
+                    current: this.currentBackend(store),
+                    database,
+                    live: project.live,
+                    passwordSet: creds?.sql?.password ? true : creds?.supabaseServiceKey ? true : creds?.githubToken ? true : false,
+                    tables: tables.map((t) => ({ name: t.name, fields: t.fields.map((f) => f.name), backend: t.backend ?? "github" })),
+                    supabaseChecklist: [
+                        "Create the tables (Studio shows the SQL to paste into Supabase's SQL editor).",
+                        "Turn ON Row Level Security for every table.",
+                        "Add a public SELECT policy only to tables marked PUBLIC — visitors may read those, nothing else.",
+                        "Keep the service key on this server only — it never goes into your website files.",
+                    ],
+                },
+            };
+        }
+        if (sub === "test" && req.method === "POST") {
+            const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl"]);
+            const backend = this.str(body.backend, "backend", 20);
+            if (backend === "mysql" || backend === "postgres") {
+                const conn = this.parseSqlForm(body, backend);
+                const result = await testSqlConnection(backend, conn, this.sqlFactory());
+                await this.audit(session.username, "database-test", `${backend} connection test: ${result.ok ? "ok" : "failed"}`);
+                return { status: 200, json: { ok: result.ok, message: result.message } };
+            }
+            if (backend === "local") {
+                return { status: 200, json: { ok: true, message: "Local storage is ready — data will stay on this computer." } };
+            }
+            if (backend === "github") {
+                const repo = this.str(body.repo ?? "", "repo", 120).trim();
+                if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+                    return { status: 200, json: { ok: false, message: "Enter the repository as owner/repo, for example yourname/my-website-data." } };
+                }
+                const fetchFn = this.ctx.fetchFn ?? fetch;
+                try {
+                    const res = await fetchFn(`https://api.github.com/repos/${repo}`, {
+                        headers: { Accept: "application/vnd.github+json" },
+                    });
+                    if (res.status === 404) {
+                        return { status: 200, json: { ok: false, message: "That repository was not found. Live data needs a public repository — create it on GitHub first, then test again." } };
+                    }
+                    if (!res.ok)
+                        return { status: 200, json: { ok: false, message: `GitHub answered with an error (${res.status}). Try again in a minute.` } };
+                    const info = (await res.json());
+                    if (info.private) {
+                        return { status: 200, json: { ok: false, message: "That repository is private. Live website data must be readable by visitors, so the data repository has to be public (it holds only your published prices and reviews)." } };
+                    }
+                    return { status: 200, json: { ok: true, message: `Found public repository ${repo}.` } };
+                }
+                catch {
+                    return { status: 200, json: { ok: false, message: "Kelik could not reach GitHub. Check your internet connection and try again." } };
+                }
+            }
+            if (backend === "supabase") {
+                const url = this.str(body.url ?? "", "url", 300).trim().replace(/\/+$/, "");
+                const anonKey = this.str(body.anonKey ?? "", "anonKey", 500).trim();
+                if (!/^https:\/\//.test(url) || anonKey === "") {
+                    return { status: 200, json: { ok: false, message: "Enter your Supabase project URL (https://…) and the anon (public) key from Project Settings → API." } };
+                }
+                const fetchFn = this.ctx.fetchFn ?? fetch;
+                try {
+                    const res = await fetchFn(`${url}/rest/v1/`, {
+                        headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
+                    });
+                    if (!res.ok) {
+                        return { status: 200, json: { ok: false, message: `Supabase refused the connection (${res.status}). Check the project URL and anon key.` } };
+                    }
+                    return { status: 200, json: { ok: true, message: "Connected to Supabase. Remember the RLS checklist before going live." } };
+                }
+                catch {
+                    return { status: 200, json: { ok: false, message: "Kelik could not reach Supabase. Check the URL and your internet connection." } };
+                }
+            }
+            throw new EditorError("KE-REQUEST", "That database choice was not understood.");
+        }
+        if (sub === "plan" && req.method === "POST") {
+            const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "apiUrl"]);
+            const backend = this.str(body.backend, "backend", 20);
+            if (backend !== "mysql" && backend !== "postgres") {
+                throw new EditorError("KE-REQUEST", "Table plans are for MySQL and Postgres.");
+            }
+            const conn = this.parseSqlForm(body, backend);
+            const problems = validateSqlConnection(conn, backend);
+            if (problems.length > 0)
+                return { status: 200, json: { ok: false, message: problems.join(" ") } };
+            const executor = await this.sqlFactory()(backend, conn);
+            try {
+                const existing = await readSqlSchema(executor, backend, conn);
+                const plan = planSqlInstall(tables, backend, conn.tablePrefix, existing);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true,
+                        steps: plan.steps.map((s) => s.describe),
+                        tables: plan.tables,
+                        note: "Kelik only ever adds tables and columns — it never deletes or changes your existing data.",
+                    },
+                };
+            }
+            finally {
+                await executor.close().catch(() => undefined);
+            }
+        }
+        if (sub === "install" && req.method === "POST") {
+            if (!this.stepUpFresh(session)) {
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code to run the installation.");
+            }
+            const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl"]);
+            const backend = this.str(body.backend, "backend", 20);
+            const nowIso = new Date(this.now()).toISOString();
+            if (backend === "mysql" || backend === "postgres") {
+                const conn = this.parseSqlForm(body, backend);
+                const install = await runSqlInstall(tables, backend, conn, this.sqlFactory());
+                if (!install.ok)
+                    return { status: 200, json: { ok: false, message: install.message } };
+                if (!store.setDbCredentials) {
+                    return { status: 200, json: { ok: false, message: "This Studio cannot store database credentials. Set KELIK_DB_* in the API environment instead." } };
+                }
+                await store.setDbCredentials({ backend, sql: conn, updatedAt: nowIso });
+                // Seed the tables with the site's current content so the
+                // live site and the database agree from minute one.
+                const io = sqlBackendIO(backend, conn, this.sqlFactory());
+                const seeded = [];
+                for (const table of tables) {
+                    const rows = this.snapshotRows(store, table);
+                    if (rows.length === 0)
+                        continue;
+                    const written = await io.write(table, rows);
+                    if (written.ok)
+                        seeded.push({ table: table.name, rows: rows.length });
+                }
+                const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim().replace(/\/+$/, "") : "";
+                await this.recordDatabaseChoice(store, {
+                    backend,
+                    host: conn.host,
+                    port: conn.port,
+                    database: conn.database,
+                    username: conn.username,
+                    tablePrefix: conn.tablePrefix,
+                    ssl: conn.ssl,
+                    installedAt: nowIso,
+                }, { backend, ...(apiUrl ? { readUrl: `${apiUrl}/live` } : {}) });
+                await this.audit(session.username, "database-install", `${backend} installed (prefix ${conn.tablePrefix})`, true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true,
+                        message: install.message,
+                        tables: install.plan?.tables ?? [],
+                        seeded,
+                        nextStep: apiUrl
+                            ? "Your website will read live data through your API. Publish to refresh the pages."
+                            : "Deploy the Kelik API (kelik db create --backend " + backend + ") and add its address here so visitors' browsers can read live data. Until then, publishing keeps the pages up to date from the database.",
+                    },
+                };
+            }
+            if (backend === "local") {
+                const root = store.siteRoot ? store.siteRoot() : process.cwd();
+                const target = { kind: "local", file: `${root}/.kelik-history/live-store.json` };
+                const seeded = [];
+                for (const table of tables) {
+                    const rows = this.snapshotRows(store, table);
+                    if (rows.length === 0)
+                        continue;
+                    const result = await liveWrite(table, rows, target);
+                    if (result.ok)
+                        seeded.push({ table: table.name, rows: rows.length });
+                }
+                await this.recordDatabaseChoice(store, { backend, installedAt: nowIso }, { backend });
+                await this.audit(session.username, "database-install", "local database chosen", true);
+                return { status: 200, json: { ok: true, message: "Local database is ready.", seeded } };
+            }
+            if (backend === "github") {
+                const repo = this.str(body.repo ?? "", "repo", 120).trim();
+                if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+                    return { status: 200, json: { ok: false, message: "Enter the repository as owner/repo." } };
+                }
+                const token = typeof body.token === "string" && body.token.trim() !== "" ? body.token.trim() : undefined;
+                if (token && store.setDbCredentials) {
+                    await store.setDbCredentials({ backend, githubToken: token, updatedAt: nowIso });
+                }
+                const io = await this.backendIO(store, "github", undefined, { repo, githubToken: token });
+                const seeded = [];
+                if (io) {
+                    for (const table of tables) {
+                        const rows = this.snapshotRows(store, table);
+                        if (rows.length === 0)
+                            continue;
+                        const written = await io.write(table, rows);
+                        if (written.ok)
+                            seeded.push({ table: table.name, rows: rows.length });
+                    }
+                }
+                await this.recordDatabaseChoice(store, { backend, repo, installedAt: nowIso }, { backend, repo });
+                await this.audit(session.username, "database-install", `github database chosen (${repo})`, true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true,
+                        message: io ? "GitHub database connected and seeded with your current content." : "GitHub chosen. Add a GitHub token (here or KELIK_GITHUB_TOKEN) so Studio can write updates.",
+                        seeded,
+                    },
+                };
+            }
+            if (backend === "supabase") {
+                const url = this.str(body.url ?? "", "url", 300).trim().replace(/\/+$/, "");
+                const anonKey = this.str(body.anonKey ?? "", "anonKey", 500).trim();
+                const serviceKey = typeof body.serviceKey === "string" && body.serviceKey.trim() !== "" ? body.serviceKey.trim() : undefined;
+                if (!/^https:\/\//.test(url) || anonKey === "") {
+                    return { status: 200, json: { ok: false, message: "Enter your Supabase project URL and anon key." } };
+                }
+                if (serviceKey && store.setDbCredentials) {
+                    await store.setDbCredentials({ backend, supabaseServiceKey: serviceKey, updatedAt: nowIso });
+                }
+                const raw = store.files().read("kelik.json");
+                if (raw === null)
+                    throw new EditorError("KE-PROJECT", "kelik.json not found.");
+                const config = JSON.parse(raw);
+                config.supabase = { url, anonKey };
+                config.database = { backend, url, installedAt: nowIso };
+                config.live = { backend, url, anonKey };
+                await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+                await this.audit(session.username, "database-install", "supabase database chosen", true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true,
+                        message: "Supabase connected. Create the tables with the SQL Studio shows, turn on Row Level Security, and add the public-read policy — then publish.",
+                        checklist: [
+                            "Run the generated SQL in Supabase → SQL Editor (kelik db create --backend supabase writes it).",
+                            "Row Level Security ON for every table.",
+                            "Public SELECT policy only on PUBLIC tables.",
+                            "Service key stays on this server — never in website files.",
+                        ],
+                    },
+                };
+            }
+            throw new EditorError("KE-REQUEST", "That database choice was not understood.");
+        }
+        if (sub === "health" && req.method === "POST") {
+            const backend = this.currentBackend(store);
+            if (backend === null) {
+                return { status: 200, json: { ok: true, health: { backend: null, connected: false, message: "No database chosen yet.", tables: [], sizeBytes: null, lastSync: null } } };
+            }
+            if (backend === "mysql" || backend === "postgres") {
+                const creds = await this.dbCredentials(store);
+                if (!creds?.sql) {
+                    return { status: 200, json: { ok: true, health: { backend, connected: false, message: "No saved connection. Run the installation to connect.", tables: [], sizeBytes: null, lastSync: project.database?.lastSync ?? null } } };
+                }
+                const health = await sqlHealth(tables, backend, creds.sql, this.sqlFactory());
+                return { status: 200, json: { ok: true, health: { ...health, lastSync: project.database?.lastSync ?? null } } };
+            }
+            const io = await this.backendIO(store, backend);
+            const counts = [];
+            let connected = io !== null;
+            let message = io ? `Connected (${backend}).` : "Not fully configured yet.";
+            if (io) {
+                for (const table of tables) {
+                    try {
+                        counts.push({ name: table.name, rows: (await io.read(table)).length });
+                    }
+                    catch {
+                        counts.push({ name: table.name, rows: null });
+                        connected = false;
+                        message = "Some tables could not be read. Check the connection and try again.";
+                    }
+                }
+            }
+            return {
+                status: 200,
+                json: { ok: true, health: { backend, connected, message, tables: counts, sizeBytes: null, lastSync: project.database?.lastSync ?? null } },
+            };
+        }
+        if (sub === "migrate" && req.method === "POST") {
+            if (!this.stepUpFresh(session)) {
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code to switch databases.");
+            }
+            const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl"]);
+            const toKind = this.str(body.backend, "backend", 20);
+            const fromKind = this.currentBackend(store);
+            if (fromKind === null) {
+                return { status: 200, json: { ok: false, message: "Choose and install a database first — then you can switch from it." } };
+            }
+            if (fromKind === toKind) {
+                return { status: 200, json: { ok: false, message: "That is already your database." } };
+            }
+            const fromIO = await this.backendIO(store, fromKind);
+            if (!fromIO) {
+                return { status: 200, json: { ok: false, message: "The current database is not reachable, so Kelik cannot copy from it safely. Fix its connection first." } };
+            }
+            let toConn;
+            if (toKind === "mysql" || toKind === "postgres") {
+                toConn = this.parseSqlForm(body, toKind);
+                // Switching back: an empty password field reuses the
+                // saved connection's password (identifiers prefilled).
+                if (!toConn.password) {
+                    const saved = await this.dbCredentials(store);
+                    if (saved?.sql && saved.backend === toKind)
+                        toConn = { ...toConn, password: saved.sql.password };
+                }
+                const install = await runSqlInstall(tables, toKind, toConn, this.sqlFactory());
+                if (!install.ok)
+                    return { status: 200, json: { ok: false, message: install.message } };
+            }
+            const toIO = await this.backendIO(store, toKind, toConn, {
+                repo: typeof body.repo === "string" ? body.repo.trim() : undefined,
+                supabaseUrl: typeof body.url === "string" ? body.url.trim() : undefined,
+                serviceKey: typeof body.serviceKey === "string" ? body.serviceKey.trim() : undefined,
+                githubToken: typeof body.token === "string" ? body.token.trim() : undefined,
+            });
+            if (!toIO) {
+                return { status: 200, json: { ok: false, message: "The new database is not fully configured (missing connection details or key)." } };
+            }
+            const report = await migrateBackend(tables, fromIO, toIO);
+            if (!report.ok) {
+                await this.audit(session.username, "database-migrate-failed", `${fromKind} → ${toKind}: ${report.errors.join("; ")}`, true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: false,
+                        message: "The switch did not complete, so your site still uses the old database (untouched). " + report.errors.join(" "),
+                        report,
+                    },
+                };
+            }
+            const nowIso = new Date(this.now()).toISOString();
+            if ((toKind === "mysql" || toKind === "postgres") && toConn && store.setDbCredentials) {
+                await store.setDbCredentials({ backend: toKind, sql: toConn, updatedAt: nowIso });
+                const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim().replace(/\/+$/, "") : "";
+                await this.recordDatabaseChoice(store, { backend: toKind, host: toConn.host, port: toConn.port, database: toConn.database, username: toConn.username, tablePrefix: toConn.tablePrefix, ssl: toConn.ssl, installedAt: nowIso, lastSync: nowIso }, { backend: toKind, ...(apiUrl ? { readUrl: `${apiUrl}/live` } : {}) });
+            }
+            else if (toKind === "github") {
+                const repo = typeof body.repo === "string" ? body.repo.trim() : (project.database?.repo ?? "");
+                await this.recordDatabaseChoice(store, { backend: toKind, repo, installedAt: nowIso, lastSync: nowIso }, { backend: toKind, repo });
+            }
+            else if (toKind === "supabase") {
+                const url = typeof body.url === "string" ? body.url.trim().replace(/\/+$/, "") : (project.database?.url ?? "");
+                await this.recordDatabaseChoice(store, { backend: toKind, url, installedAt: nowIso, lastSync: nowIso }, { backend: toKind, url });
+            }
+            else {
+                await this.recordDatabaseChoice(store, { backend: toKind, installedAt: nowIso, lastSync: nowIso }, { backend: toKind });
+            }
+            await this.audit(session.username, "database-migrate", `${fromKind} → ${toKind} (${report.tables.reduce((n, t) => n + t.rows, 0)} rows copied and verified)`, true);
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    message: `Switched to ${toKind}. Every row was copied and verified against the original. The old database was left untouched — keep it as a fallback until you are happy, then remove it whenever you like.`,
+                    report,
+                },
+            };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    /**
+     * Push visible blog rows to the live backend after publish
+     * (spec 3.13). Returns a plain warning when the sync could
+     * not run; the published static snapshot is correct either
+     * way, so this never fails the publish.
+     */
+    /** Push every table's current rows to the chosen backend (spec 3.14). */
+    async syncDatabaseOnPublish(store, blogLiveRows) {
+        try {
+            const target = await this.resolveDbTarget(store);
+            if (target === null) {
+                return "Database sync skipped: the chosen database is not fully configured (missing connection or key). Your published pages already show the latest content.";
+            }
+            const tables = this.siteDataTables(store);
+            const failures = [];
+            for (const table of tables) {
+                const rows = table.name === "posts" && blogLiveRows ? blogLiveRows : this.snapshotRows(store, table);
+                const result = await liveWrite(table, rows, target, { fetchImpl: this.ctx.fetchFn ?? fetch });
+                if (!result.ok)
+                    failures.push(`"${table.name}": ${(result.errors ?? []).join("; ") || "write failed"}`);
+            }
+            if (failures.length > 0) {
+                return `Database sync did not complete (${failures.join(" ")}). Your published pages already show the latest content.`;
+            }
+            // Record the sync time (identifiers only — no secrets).
+            const raw = store.files().read("kelik.json");
+            if (raw !== null) {
+                const config = JSON.parse(raw);
+                const database = (config.database ?? {});
+                database.lastSync = new Date(this.now()).toISOString();
+                config.database = database;
+                await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+            }
+            return undefined;
+        }
+        catch (err) {
+            return `Database sync did not complete (${err instanceof Error ? err.message : "unknown error"}). Your published pages already show the latest content.`;
+        }
+    }
+    async syncBlogLive(store, liveRows) {
+        try {
+            const project = store.project();
+            const live = project.live;
+            if (live === null)
+                return undefined;
+            const target = await this.resolveDbTarget(store, live.backend);
+            if (target === null) {
+                if (live.backend === "github") {
+                    return "Blog live sync skipped: no GitHub token is set on this server (KELIK_GITHUB_TOKEN). The published pages already show the latest posts.";
+                }
+                if (live.backend === "supabase") {
+                    return "Blog live sync skipped: no Supabase service key is set on this server (KELIK_SUPABASE_SERVICE_KEY). The published pages already show the latest posts.";
+                }
+                return "Blog live sync skipped: the chosen database is not fully configured. The published pages already show the latest posts.";
+            }
+            const prepared = prepareBlog(project, store.files(), new Date());
+            const indexSource = prepared?.files.read("src/blog.kelik");
+            if (!indexSource)
+                return "Blog live sync skipped: the blog index could not be prepared.";
+            const parsed = parse(indexSource);
+            const table = parsed.ast?.page ? extractDataSchema(parsed.ast.page).find((t) => t.name === "posts") : undefined;
+            if (!table)
+                return "Blog live sync skipped: the posts table schema could not be read.";
+            const result = await liveWrite(table, liveRows, target);
+            if (!result.ok) {
+                return `Blog live sync did not complete (${(result.errors ?? []).join("; ") || "unknown error"}). The published pages already show the latest posts.`;
+            }
+            return undefined;
+        }
+        catch (err) {
+            return `Blog live sync did not complete (${err instanceof Error ? err.message : "unknown error"}). The published pages already show the latest posts.`;
+        }
+    }
+}
+/* ------------------------------------------------------------------ */
+/* Preview injection                                                   */
+/* ------------------------------------------------------------------ */
+/** Point relative asset URLs at the preview-asset route. */
+export function rewritePreviewAssets(html, siteId) {
+    return html
+        .replace(/(src|href)="(assets\/)/g, `$1="/preview-assets/${siteId}/$2`)
+        .replace(/(src|href)='(assets\/)/g, `$1='/preview-assets/${siteId}/$2`)
+        .replace(/url\((assets\/)/g, `url(/preview-assets/${siteId}/$1`)
+        .replace(/url\("(assets\/)/g, `url("/preview-assets/${siteId}/$1`);
+}
+/**
+ * Inject the click-to-edit bridge into a compiled preview page.
+ * The iframe runs sandboxed (opaque origin): this script can only
+ * talk to the parent via postMessage, and the parent verifies the
+ * message source + shape. Editable JSON is escaped so a `</script>`
+ * inside client text cannot break out.
+ */
+export function injectPreviewScript(html, editables, pagePath) {
+    const data = JSON.stringify({ editables, pagePath }).replace(/</g, "\\u003c");
+    const script = `<script>
+(function(){
+var DATA=${data};
+function norm(s){return String(s||"").replace(/\\s+/g," ").trim()}
+var texts=DATA.editables.filter(function(e){return !e.isImage});
+var images=DATA.editables.filter(function(e){return e.isImage});
+var ti=0, ii=0;
+var candidates=document.querySelectorAll("h1,h2,h3,h4,p,a,button,li,td,th,span,div,figcaption,blockquote,label");
+candidates.forEach(function(el){
+  if(ti>=texts.length) return;
+  var own="";
+  el.childNodes.forEach(function(n){ if(n.nodeType===3) own+=n.textContent; });
+  var full=norm(el.textContent);
+  var want=norm(texts[ti].text);
+  if(want && (full===want || norm(own)===want)){
+    el.setAttribute("data-ke", String(ti));
+    el.style.cursor="pointer";
+    el.title="Click to edit";
+    ti++;
+  }
+});
+document.querySelectorAll("img").forEach(function(img){
+  if(ii>=images.length) return;
+  var src=img.getAttribute("src")||"";
+  var want=images[ii].text.split("/").pop();
+  if(src.indexOf(want)!==-1 || images.length===1){
+    img.setAttribute("data-ke-img", String(ii));
+    img.style.cursor="pointer";
+    img.title="Click to change this photo";
+    ii++;
+  }
+});
+document.addEventListener("click", function(ev){
+  var t=ev.target;
+  var img=t.closest ? t.closest("[data-ke-img]") : null;
+  var el=t.closest ? t.closest("[data-ke]") : null;
+  if(img){ ev.preventDefault(); var i=Number(img.getAttribute("data-ke-img")); parent.postMessage({kelikEdit:1, type:"image", editable:images[i], pagePath:DATA.pagePath}, "*"); return; }
+  if(el){ ev.preventDefault(); var j=Number(el.getAttribute("data-ke")); parent.postMessage({kelikEdit:1, type:"text", editable:texts[j], pagePath:DATA.pagePath}, "*"); }
+}, true);
+document.addEventListener("mouseover", function(ev){
+  var el=ev.target.closest ? ev.target.closest("[data-ke],[data-ke-img]") : null;
+  document.querySelectorAll(".ke-hover").forEach(function(n){n.classList.remove("ke-hover")});
+  if(el) el.classList.add("ke-hover");
+});
+var style=document.createElement("style");
+style.textContent=".ke-hover{outline:2px dashed #2563eb !important; outline-offset:2px}";
+document.head.appendChild(style);
+parent.postMessage({kelikEdit:1, type:"ready", pagePath:DATA.pagePath, matched:ti, images:ii}, "*");
+})();
+</script>`;
+    if (html.includes("</body>"))
+        return html.replace("</body>", `${script}</body>`);
+    return html + script;
+}
+//# sourceMappingURL=api.js.map
