@@ -12,23 +12,29 @@
  *
  * Overall PASS means: the proof is present and self-consistent,
  * every claim recomputes exactly, the mirror is equivalent to the
- * visible content, and the budget (when one applies) is met.
+ * visible content, and the budget (when one applies) is met — or
+ * explicitly relaxed with a recorded reason (spec 3.10).
  * Accessibility findings inside the proof (a contrast pair below
  * 4.5, a skipped heading level) are reported claims: verification
  * passes when they recompute accurately, and the report shows
  * them — `kelik verify` proves the record is truthful, it does
- * not gate on WCAG perfection.
+ * not gate on WCAG perfection. A missing or malformed a11y
+ * section, however, fails verification outright.
  */
 
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import {
   BADGE_URL,
+  a11yChecks,
   badgeTextFor,
+  expandA11yChecks,
   buildHashOf,
   byteLen,
   contrastPairsCanvas,
   contrastPairsHtml,
+  decodeEntities,
   extractAlt,
+  extractFormLabels,
   extractHeadings,
   extractProof,
   extractResourceUrls,
@@ -38,7 +44,11 @@ import {
   hashTokens,
   headingsOk,
   stableStringify,
+  tapTargetsCanvas,
+  tapTargetsHtml,
+  type ContrastPair,
   type ProofRecord,
+  type SceneLike,
 } from "./proof.js";
 import {
   sceneContrastFlags,
@@ -303,6 +313,140 @@ export function deriveInteractions(
   return { kinds: [...kinds].sort(), count };
 }
 
+/**
+ * Shape-check the proof's a11y section (spec 3.10). A missing or
+ * malformed section fails verification at any version. The
+ * extended fields use canonical omissions (absent tapTargets =
+ * [0, 0, true], absent formLabels = [0, 0, true], absent checks
+ * = all five pass); when present they must be well-formed, and
+ * the claims below compare them against recomputed values, so an
+ * omission cannot hide a failure. Returns a problem description,
+ * or null when the shape is sound.
+ */
+function a11yShapeProblem(proof: ProofRecord): string | null {
+  const a11y = (proof as { a11y?: unknown }).a11y;
+  if (a11y === null || typeof a11y !== "object" || Array.isArray(a11y)) {
+    return "the proof has no a11y section";
+  }
+  const record = a11y as Record<string, unknown>;
+  const isCountTuple = (v: unknown): boolean =>
+    Array.isArray(v) && v.length === 3 && typeof v[0] === "number" && typeof v[1] === "number" && typeof v[2] === "boolean";
+  if (!isCountTuple(record.alt)) return "a11y.alt is missing or malformed (expected [images, withAlt, ok])";
+  const headings = record.headings;
+  if (
+    !Array.isArray(headings) ||
+    headings.length !== 2 ||
+    !Array.isArray(headings[0]) ||
+    !headings[0].every((n) => typeof n === "number") ||
+    typeof headings[1] !== "boolean"
+  ) {
+    return "a11y.headings is missing or malformed (expected [levels, ok])";
+  }
+  if (!Array.isArray(record.contrast)) return "a11y.contrast is missing or malformed (expected an array of pairs)";
+  if (record.tapTargets !== undefined && !isCountTuple(record.tapTargets)) {
+    return "a11y.tapTargets is malformed (expected [targets, passing, ok])";
+  }
+  if (record.formLabels !== undefined && !isCountTuple(record.formLabels)) {
+    return "a11y.formLabels is malformed (expected [fields, labelled, ok])";
+  }
+  if (record.checks !== undefined) {
+    const checks = record.checks;
+    const names = ["alt", "headings", "contrast", "tap-targets", "form-labels"];
+    if (
+      checks === null ||
+      typeof checks !== "object" ||
+      Array.isArray(checks) ||
+      !names.every((name) => typeof (checks as Record<string, unknown>)[name] === "boolean")
+    ) {
+      return "a11y.checks is malformed (expected alt, headings, contrast, tap-targets, form-labels results)";
+    }
+  }
+  return null;
+}
+
+interface DerivedDestination {
+  name: string;
+  host: string;
+  fields: string[];
+}
+
+/**
+ * Re-derive form destinations (spec 3.10) from the document: the
+ * data-destinations attributes (both targets carry them — canvas
+ * in the mirror) and, for canvas, the scene dst lists, which must
+ * agree. Returns the destinations sorted like the proof claim.
+ */
+function deriveDestinations(
+  doc: string,
+  scene: SceneNode[] | null,
+): { destinations: DerivedDestination[]; problems: string[] } {
+  const problems: string[] = [];
+  const fromAttrs: DerivedDestination[] = [];
+  for (const match of doc.matchAll(/data-destinations="([^"]+)"/g)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(decodeEntities(match[1] as string));
+    } catch {
+      problems.push("a data-destinations attribute is not valid JSON");
+      continue;
+    }
+    if (!Array.isArray(parsed)) {
+      problems.push("a data-destinations attribute is not a list");
+      continue;
+    }
+    for (const entry of parsed as { n?: unknown; u?: unknown; f?: unknown }[]) {
+      if (typeof entry?.n !== "string" || typeof entry?.u !== "string" || !Array.isArray(entry?.f)) {
+        problems.push("a data-destinations entry is malformed");
+        continue;
+      }
+      let host = "";
+      try {
+        host = new URL(entry.u).host;
+      } catch {
+        problems.push(`destination "${entry.n}" endpoint is not a valid URL`);
+      }
+      fromAttrs.push({
+        name: entry.n,
+        host,
+        fields: (entry.f as unknown[]).map((f) => String(f)),
+      });
+    }
+  }
+  const sortDestinations = (list: DerivedDestination[]): DerivedDestination[] =>
+    [...list].sort((a, b) =>
+      a.name === b.name ? a.host.localeCompare(b.host) : a.name.localeCompare(b.name),
+    );
+  if (scene !== null) {
+    const fromScene: DerivedDestination[] = [];
+    const walk = (node: SceneNode): void => {
+      if (node.t === "form" && node.dst) {
+        for (const d of node.dst) {
+          let host = "";
+          try {
+            host = new URL(d.u).host;
+          } catch {
+            problems.push(`scene destination "${d.n}" endpoint is not a valid URL`);
+          }
+          fromScene.push({ name: d.n, host, fields: [...d.f] });
+        }
+      }
+      if (node.t === "box" || node.t === "form") node.c.forEach(walk);
+      if (node.t === "plugin") {
+        node.ops.forEach(walk);
+        node.c.forEach(walk);
+      }
+      if (node.t === "tabs") node.tabs.forEach((t) => t.c.forEach(walk));
+      if (node.t === "acc") node.items.forEach((t) => t.c.forEach(walk));
+      if (node.t === "modal") node.c.forEach(walk);
+    };
+    scene.forEach(walk);
+    if (stableStringify(sortDestinations(fromScene)) !== stableStringify(sortDestinations(fromAttrs))) {
+      problems.push("scene destinations and mirror data-destinations disagree");
+    }
+  }
+  return { destinations: sortDestinations(fromAttrs), problems };
+}
+
 /** Verify an emitted Kelik document against its embedded proof. */
 export function verifyDocument(doc: string): VerifyReport {
   const claims: VerifyClaim[] = [];
@@ -357,6 +501,24 @@ export function verifyDocument(doc: string): VerifyReport {
     actual: proof.target,
   });
 
+  // Spec 3.10: the a11y section must exist and be well-formed;
+  // its values are recomputed below. A missing or tampered
+  // section fails here before any value comparison.
+  const a11yProblem = a11yShapeProblem(proof);
+  const a11yExtended =
+    semverCompare(proof.kelik, "3.10.0") >= 0 ||
+    (proof.a11y as { tapTargets?: unknown } | undefined)?.tapTargets !== undefined ||
+    (proof.a11y as { formLabels?: unknown } | undefined)?.formLabels !== undefined ||
+    (proof.a11y as { checks?: unknown } | undefined)?.checks !== undefined;
+  claims.push({
+    name: "a11y-section",
+    ok: a11yProblem === null,
+    detail:
+      a11yProblem === null
+        ? "a11y section present and well-formed (alt, headings, contrast, tap targets, form labels, checks)"
+        : `a11y section problem: ${a11yProblem}`,
+  });
+
   claims.push({
     name: "bytes",
     ok: proof.bytes === bytes,
@@ -394,6 +556,10 @@ export function verifyDocument(doc: string): VerifyReport {
   let contrastOk: boolean;
   let contrastDetail: string;
   let badgeFound: boolean;
+  let tapTargets: [number, number, boolean];
+  let formLabels: [number, number, boolean];
+  let recomputedContrast: ContrastPair[];
+  let canvasScene: SceneNode[] | null = null;
 
   if (isCanvas) {
     const { scene, theme } = extractSceneAndTheme(doc);
@@ -419,9 +585,14 @@ export function verifyDocument(doc: string): VerifyReport {
     if (stableStringify(sceneLevels) !== stableStringify(levels)) {
       headingsDetail = ` (scene headings [${sceneLevels.join(",")}] differ from mirror [${levels.join(",")}])`;
     }
+    canvasScene = scene;
     const recomputed = contrastPairsCanvas(theme, sceneContrastFlags(scene, theme));
-    contrastOk = stableStringify(recomputed) === stableStringify(proof.a11y.contrast);
+    recomputedContrast = recomputed;
+    contrastOk =
+      a11yProblem === null && stableStringify(recomputed) === stableStringify(proof.a11y.contrast);
     contrastDetail = `${recomputed.length} contrast pairs recomputed from the embedded theme`;
+    tapTargets = tapTargetsCanvas(scene as unknown as SceneLike[], theme.base);
+    formLabels = extractFormLabels(mirror);
     badgeFound = sceneHasBadge(scene, badgeTextFor(bytes)) && mirror.includes(BADGE_URL);
   } else {
     const body = extractBody(doc);
@@ -432,8 +603,12 @@ export function verifyDocument(doc: string): VerifyReport {
     alt = extractAlt(body);
     levels = extractHeadings(body);
     const recomputed = contrastPairsHtml(extractStyle(doc), body);
-    contrastOk = stableStringify(recomputed) === stableStringify(proof.a11y.contrast);
+    recomputedContrast = recomputed;
+    contrastOk =
+      a11yProblem === null && stableStringify(recomputed) === stableStringify(proof.a11y.contrast);
     contrastDetail = `${recomputed.length} contrast pairs recomputed from the stylesheet`;
+    tapTargets = tapTargetsHtml(extractStyle(doc), body);
+    formLabels = extractFormLabels(body);
     badgeFound = body.includes(`<a href="${BADGE_URL}">${badgeTextFor(bytes)}</a>`);
   }
 
@@ -467,25 +642,29 @@ export function verifyDocument(doc: string): VerifyReport {
     actual: proof.requests,
   });
 
-  const altMatches = stableStringify(alt) === stableStringify(proof.a11y.alt) && altDetail === "";
+  const altMatches =
+    a11yProblem === null && stableStringify(alt) === stableStringify(proof.a11y.alt) && altDetail === "";
   claims.push({
     name: "a11y-alt",
     ok: altMatches,
     detail: `${alt[1]}/${alt[0]} images carry alt text${altDetail}`,
     expected: alt,
-    actual: proof.a11y.alt,
+    actual: a11yProblem === null ? proof.a11y.alt : null,
   });
 
   const recomputedHeadings: [number[], boolean] = [levels, headingsOk(levels)];
   claims.push({
     name: "a11y-headings",
-    ok: stableStringify(recomputedHeadings) === stableStringify(proof.a11y.headings) && headingsDetail === "",
+    ok:
+      a11yProblem === null &&
+      stableStringify(recomputedHeadings) === stableStringify(proof.a11y.headings) &&
+      headingsDetail === "",
     detail: `heading levels [${levels.join(", ")}]${recomputedHeadings[1] ? " — sane order" : " — skipped level or missing H1"}${headingsDetail}`,
     expected: recomputedHeadings,
-    actual: proof.a11y.headings,
+    actual: a11yProblem === null ? proof.a11y.headings : null,
   });
 
-  const lowContrast = proof.a11y.contrast.filter((pair) => pair[4] === false);
+  const lowContrast = recomputedContrast.filter((pair) => pair[4] === false);
   claims.push({
     name: "a11y-contrast",
     ok: contrastOk,
@@ -495,25 +674,98 @@ export function verifyDocument(doc: string): VerifyReport {
         ? `; below 4.5: ${lowContrast.map((p) => `${p[0]} ${p[3]}`).join(", ")}`
         : "; all pairs ≥ 4.5"),
     expected: "recomputed pairs",
-    actual: proof.a11y.contrast,
+    actual: a11yProblem === null ? proof.a11y.contrast : null,
   });
 
+  // Spec 3.10 extended a11y claims: tap targets and form labels
+  // recomputed from the document, plus the per-check summary,
+  // which must equal the recomputed checks exactly.
+  if (a11yExtended) {
+    // Canonical omissions: absent tapTargets/formLabels claim
+    // [0, 0, true]; absent checks claim all five pass.
+    const claimedTap = proof.a11y?.tapTargets ?? [0, 0, true];
+    const claimedLabels = proof.a11y?.formLabels ?? [0, 0, true];
+    claims.push({
+      name: "a11y-tap-targets",
+      ok: a11yProblem === null && stableStringify(tapTargets) === stableStringify(claimedTap),
+      detail: `${tapTargets[1]}/${tapTargets[0]} tap targets measure at least 44px tall`,
+      expected: tapTargets,
+      actual: a11yProblem === null ? claimedTap : null,
+    });
+    claims.push({
+      name: "a11y-form-labels",
+      ok: a11yProblem === null && stableStringify(formLabels) === stableStringify(claimedLabels),
+      detail: `${formLabels[1]}/${formLabels[0]} form fields carry an accessible label`,
+      expected: formLabels,
+      actual: a11yProblem === null ? claimedLabels : null,
+    });
+    const recomputedChecks = a11yChecks(alt, recomputedHeadings, recomputedContrast, tapTargets, formLabels);
+    const claimedChecks = expandA11yChecks(proof.a11y?.checks);
+    claims.push({
+      name: "a11y-checks",
+      ok: a11yProblem === null && stableStringify(recomputedChecks) === stableStringify(claimedChecks),
+      detail: `per-check results: ${recomputedChecks.map((c) => `${c.name} ${c.ok ? "pass" : "fail"}`).join(", ")}`,
+      expected: recomputedChecks,
+      actual: a11yProblem === null ? claimedChecks : null,
+    });
+  }
+
   if (proof.budget === null) {
-    claims.push({ name: "budget", ok: true, detail: "no budget applies to this page" });
+    claims.push({
+      name: "budget",
+      ok: true,
+      detail:
+        proof.budgetRelaxed !== undefined && proof.budgetRelaxed.trim() !== ""
+          ? `no byte budget applies (relaxed: ${proof.budgetRelaxed})`
+          : "no budget applies to this page",
+    });
   } else {
     const [limit, claimedOk] = proof.budget;
     // Spec 3.6: typical-variant asset bytes count toward the budget.
     const assetBytes = proof.assets?.bytes ?? 0;
     const within = bytes + assetBytes <= limit;
+    // Spec 3.10: an exceeded budget verifies only when the proof
+    // records an explicit BUDGET RELAXED reason; the tuple itself
+    // must still recompute truthfully.
+    const relaxed = proof.budgetRelaxed !== undefined && proof.budgetRelaxed.trim() !== "";
     claims.push({
       name: "budget",
-      ok: claimedOk === within && within,
+      ok: claimedOk === within && (within || relaxed),
       detail: within
         ? `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} within the ${limit}-byte budget`
-        : `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} EXCEEDS the ${limit}-byte budget`,
+        : relaxed
+          ? `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} exceeds the ${limit}-byte budget, explicitly relaxed: ${proof.budgetRelaxed}`
+          : `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} EXCEEDS the ${limit}-byte budget`,
       expected: [limit, within],
       actual: proof.budget,
     });
+  }
+
+  // Spec 3.10 request budget: same truthfulness + relaxation
+  // rule. Absence is the canonical "no request budget" claim
+  // (the build hash covers the field, so removing a real budget
+  // still fails verification).
+  {
+    const claimed = (proof as { requestBudget?: [number, boolean] | null }).requestBudget;
+    if (claimed === undefined || claimed === null) {
+      claims.push({ name: "request-budget", ok: true, detail: "no request budget applies to this page" });
+    } else {
+      const [limit, claimedOk] = claimed;
+      const within = requests <= limit;
+      const relaxed =
+        proof.requestBudgetRelaxed !== undefined && proof.requestBudgetRelaxed.trim() !== "";
+      claims.push({
+        name: "request-budget",
+        ok: claimedOk === within && (within || relaxed),
+        detail: within
+          ? `${requests} external request(s) within the ${limit}-request budget`
+          : relaxed
+            ? `${requests} external request(s) exceeds the ${limit}-request budget, explicitly relaxed: ${proof.requestBudgetRelaxed}`
+            : `${requests} external request(s) EXCEEDS the ${limit}-request budget`,
+        expected: [limit, within],
+        actual: claimed,
+      });
+    }
   }
 
   // Safe Interactions claims (spec 3.6): re-derive the kinds and
@@ -738,7 +990,8 @@ export function verifyDocument(doc: string): VerifyReport {
   // claimed endpoint hosts, the honeypot field and a POST runtime
   // that reports success only on a confirmed response.
   const formEndpoints = [...doc.matchAll(/data-endpoint="([^"]+)"/g)].map((m) => m[1] as string);
-  if (proof.forms !== undefined || formEndpoints.length > 0) {
+  const derivedDestinations = deriveDestinations(doc, canvasScene);
+  if (proof.forms !== undefined || formEndpoints.length > 0 || derivedDestinations.destinations.length > 0) {
     const problems: string[] = [];
     if (proof.forms === undefined) problems.push("document carries form endpoints but the proof claims no forms");
     const docHosts = new Set<string>();
@@ -748,6 +1001,9 @@ export function verifyDocument(doc: string): VerifyReport {
       } catch {
         problems.push(`form endpoint "${endpoint}" is not a valid URL`);
       }
+    }
+    for (const destination of derivedDestinations.destinations) {
+      if (destination.host !== "") docHosts.add(destination.host);
     }
     for (const host of proof.forms?.hosts ?? []) {
       if (!docHosts.has(host)) problems.push(`proof claims form host "${host}" but no form posts there`);
@@ -773,6 +1029,32 @@ export function verifyDocument(doc: string): VerifyReport {
       expected: proof.forms?.hosts ?? [],
       actual: [...docHosts].sort(),
     });
+
+    // Spec 3.10 destinations: the proof's destination list must
+    // recompute from the document exactly (name, host, fields).
+    const claimedDestinations = proof.forms?.destinations;
+    const destinationsRequired = semverCompare(proof.kelik, "3.10.0") >= 0;
+    if (claimedDestinations !== undefined || derivedDestinations.destinations.length > 0 || destinationsRequired) {
+      const destinationProblems = [...derivedDestinations.problems];
+      // Absence is the canonical "no routed destinations" claim.
+      if (
+        stableStringify(claimedDestinations ?? []) !== stableStringify(derivedDestinations.destinations)
+      ) {
+        destinationProblems.push("proof destinations do not match the document's data-destinations");
+      }
+      claims.push({
+        name: "form-destinations",
+        ok: destinationProblems.length === 0,
+        detail:
+          destinationProblems.length === 0
+            ? derivedDestinations.destinations.length > 0
+              ? `${derivedDestinations.destinations.length} destination(s): ${derivedDestinations.destinations.map((d) => `${d.name} (${d.fields.length} field(s) → ${d.host})`).join(", ")}`
+              : "no routed destinations (legacy single-endpoint delivery)"
+            : destinationProblems.join("; "),
+        expected: derivedDestinations.destinations,
+        actual: claimedDestinations ?? null,
+      });
+    }
   }
 
   // Integration claims (spec 3.5): GA4 snippet and LocalBusiness

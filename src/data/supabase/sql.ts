@@ -31,12 +31,14 @@ import {
   effectivePermits,
   type ApiSchema,
   type DataFieldSchema,
+  type DataRecord,
   type DataTableSchema,
   type FunctionSchema,
   type PermitMatrix,
   type ScheduleSchema,
   type TriggerSchema,
 } from "../schema.js";
+import { sha256 } from "../../proof.js";
 
 /** Postgres type for a Kelik FIELD type. */
 export function pgType(field: DataFieldSchema): string {
@@ -464,6 +466,68 @@ export function generateMigration(
     parts.push(``, scheduleSql(schedule, projectUrl));
   }
   return `${parts.join("\n")}\n`;
+}
+
+/**
+ * Deterministic UUID for a seed record (spec 3.10): Supabase ids
+ * are uuids, so seed-N maps to a stable name-based UUID (the
+ * same table + seed always yields the same id, making the seed
+ * INSERTs idempotent and RELATION seeds resolvable).
+ */
+export function seedUuid(tableName: string, seedId: string): string {
+  const hex = sha256(`kelik-seed:${tableName}:${seedId}`);
+  const variant = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * INSERT statements for RECORD seeds (spec 3.10), appended to the
+ * migration after tables and foreign keys exist. RELATION seed
+ * values naming a target seed id ("seed-1") resolve to that
+ * seed's UUID. Queue tables seed as approved. Idempotent via
+ * on conflict do nothing.
+ */
+export function generateSeedSql(
+  tables: DataTableSchema[],
+  seedsByTable: Map<string, DataRecord[]>,
+): string {
+  const parts: string[] = [];
+  for (const table of tables) {
+    const seeds = seedsByTable.get(table.name) ?? [];
+    if (seeds.length === 0) continue;
+    const t = pgIdent(table.name);
+    for (const seed of seeds) {
+      const columns = [`"id"`];
+      const values = [sqlString(seedUuid(table.name, seed.id))];
+      if (table.submit === "queue") {
+        columns.push(`"status"`);
+        values.push(sqlString("approved"));
+      }
+      for (const field of table.fields) {
+        if (field.owner || field.private || field.encrypted) continue;
+        const value = seed.fields[field.name];
+        if (value === undefined) continue;
+        columns.push(`"${pgIdent(field.name)}"`);
+        const text = String(value);
+        if (field.relation !== undefined && /^seed-\d+$/.test(text)) {
+          values.push(sqlString(seedUuid(field.relation, text)));
+        } else if (field.type.toUpperCase() === "NUMBER") {
+          values.push(text);
+        } else if (field.type.toUpperCase() === "MONEY") {
+          values.push(text.replace(/^[£$€]/, ""));
+        } else if (field.type.toUpperCase() === "BOOL") {
+          values.push(text.toLowerCase());
+        } else {
+          values.push(sqlString(text));
+        }
+      }
+      parts.push(
+        `insert into public."${t}" (${columns.join(", ")}) values (${values.join(", ")}) on conflict ("id") do nothing;`,
+      );
+    }
+  }
+  if (parts.length === 0) return "";
+  return `\n-- Seed records from RECORD blocks (spec 3.10), validated at compile time.\n${parts.join("\n")}\n`;
 }
 
 /**

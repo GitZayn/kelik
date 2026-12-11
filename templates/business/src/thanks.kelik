@@ -1,0 +1,16 @@
+// kelik: 3.10
+PAGE "Thanks"
+HEAD
+    TITLE "Thanks | {{project-name}}"
+    DESCRIPTION "Thank-you page shown after an enquiry."
+END HEAD
+LAYOUT "main"
+BODY
+    H1 "Thanks — your enquiry is on its way"
+    P "We usually reply within one working day. Replace this with your real reply time."
+    LINK
+        TEXT "Back to the home page"
+        URL "index.html"
+    END
+END BODY
+END PAGE

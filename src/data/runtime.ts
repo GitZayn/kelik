@@ -907,8 +907,14 @@ function validate(table, values) {
     if (f.required && text === "") { errors.push(labelFor(f.name) + " is required"); return; }
     if (text === "") return;
     if (f.type === "EMAIL" && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(text)) errors.push(labelFor(f.name) + " must be an email address");
-    if (f.type === "NUMBER" && isNaN(Number(text))) errors.push(labelFor(f.name) + " must be a number");
+    if (f.type === "NUMBER" && !/^[+-]?(\\d+(\\.\\d+)?|\\.\\d+)([eE][+-]?\\d+)?$/.test(text)) errors.push(labelFor(f.name) + " must be a number");
     if (f.type === "DATE" && !/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) errors.push(labelFor(f.name) + " must be a date (YYYY-MM-DD)");
+    if (f.type === "TEL" && !/^\\+?[0-9][0-9\\s().-]{5,19}$/.test(text)) errors.push(labelFor(f.name) + " must be a phone number");
+    if (f.type === "MONEY" && !/^[£$€]?\\d+(\\.\\d{1,2})?$/.test(text)) errors.push(labelFor(f.name) + " must be an amount like 4.50");
+    if (f.type === "BOOL" && !/^(true|false)$/i.test(text)) errors.push(labelFor(f.name) + " must be true or false");
+    if ((f.type === "CHOICE" || f.type === "ENUM") && f.choices && f.choices.length > 0 && f.choices.indexOf(text) < 0) errors.push(labelFor(f.name) + " must be one of: " + f.choices.join(", "));
+    if (f.type === "URL" && (/\\s/.test(text) || (/^[a-z][a-z0-9+.-]*:/i.test(text) && !/^https?:\\/\\//i.test(text)))) errors.push(labelFor(f.name) + " must be a URL or path without spaces");
+    if (f.type === "IMAGE" && (/\\s/.test(text) || !/\\.(png|jpe?g|gif|webp|svg|avif)([?#]|$)/i.test(text))) errors.push(labelFor(f.name) + " must be an image URL or path (.png, .jpg, .jpeg, .gif, .webp, .svg, .avif)");
     if (f.relation && !relatedRecord(f.relation, text)) errors.push(labelFor(f.name) + " must choose an existing " + f.relation + " record");
   });
   return errors;
@@ -1656,6 +1662,24 @@ function renderTablePanel(panel) {
         if (text === null) {
           cell.textContent = "";
           cell.appendChild(el("span", "kd-locked", "Locked"));
+          return;
+        }
+        // Spec 3.10 typed rendering: IMAGE cells show the image,
+        // URL cells link. Only http(s) and relative paths are
+        // honoured, whatever a hand-edited record contains.
+        var safe = /^(https?:\\/\\/|\\/|\\.\\/|\\.\\.\\/)/i.test(text) || /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(text);
+        if (f.type === "IMAGE" && text !== "" && safe && /\\.(png|jpe?g|gif|webp|svg|avif)([?#]|$)/i.test(text)) {
+          cell.textContent = "";
+          var img = el("img", "kd-img");
+          img.src = text;
+          img.alt = labelFor(f.name);
+          img.loading = "lazy";
+          cell.appendChild(img);
+        } else if (f.type === "URL" && text !== "" && safe) {
+          cell.textContent = "";
+          var link = el("a", null, text);
+          link.href = text;
+          cell.appendChild(link);
         } else {
           cell.textContent = text;
         }

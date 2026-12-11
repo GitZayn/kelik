@@ -16,6 +16,7 @@ import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "../grammar.js"
 import { verifyDocument } from "../verify.js";
 import { explain } from "../explain.js";
 import { hasErrors, type Diagnostic } from "../diagnostics.js";
+import { expandA11yChecks } from "../proof.js";
 import { buildLanguageCard } from "./language-card.js";
 import {
   buildProject,
@@ -84,8 +85,16 @@ function proofJson(result: CompileResult): Record<string, unknown> | null {
     bytes: result.stats.bytes,
     gzipBytes: result.stats.gzipBytes,
     requests: result.stats.requests,
+    externalRequests: result.stats.externalRequests,
     budgetLimit: result.stats.budgetLimit,
     budgetOk: result.stats.budgetOk,
+    requestBudgetLimit: result.stats.requestBudgetLimit,
+    requestBudgetOk: result.stats.requestBudgetOk,
+    budgetRelaxed: result.stats.budgetRelaxed,
+    requestBudgetRelaxed: result.stats.requestBudgetRelaxed,
+    a11yChecks: expandA11yChecks(p.a11y.checks),
+    a11yTapTargets: p.a11y.tapTargets ?? [0, 0, true],
+    a11yFormLabels: p.a11y.formLabels ?? [0, 0, true],
     proofBytes: result.stats.proofBytes,
     buildHash: p.build,
     mirrorOk: p.mirrorOk,
@@ -101,8 +110,11 @@ function compileSummary(result: CompileResult, includeOutput: boolean): Record<s
     bytes: result.stats.bytes,
     gzipBytes: result.stats.gzipBytes,
     requests: result.stats.requests,
+    externalRequests: result.stats.externalRequests,
     budgetLimit: result.stats.budgetLimit,
     budgetOk: result.stats.budgetOk,
+    requestBudgetLimit: result.stats.requestBudgetLimit,
+    requestBudgetOk: result.stats.requestBudgetOk,
     proof: proofJson(result),
     diagnostics: result.diagnostics.map(diagJson),
     errorCount: result.diagnostics.filter((d) => d.severity === "error").length,
@@ -195,6 +207,7 @@ const compileTool: McpToolDefinition = {
       },
       target: { type: "string", enum: ["html", "canvas"], description: "Output target (default: page HEAD TARGET, else html)." },
       budget: { type: "number", description: "Project default byte budget (a page HEAD BUDGET overrides it)." },
+      requestBudget: { type: "number", description: "Project default external-request budget (a page HEAD REQUESTS overrides it)." },
       output: { type: "string", enum: ["summary", "full"], description: "summary (default) omits HTML; full includes it." },
     },
     additionalProperties: false,
@@ -206,6 +219,10 @@ function compileHandler(args: Record<string, unknown>): McpToolResult {
   const target = args.target === "html" || args.target === "canvas" ? (args.target as Target) : undefined;
   if (args.target !== undefined && target === undefined) return invalid("target must be \"html\" or \"canvas\"");
   const budget = typeof args.budget === "number" && Number.isFinite(args.budget) ? Math.floor(args.budget) : undefined;
+  const requestBudget =
+    typeof args.requestBudget === "number" && Number.isFinite(args.requestBudget) && args.requestBudget >= 0
+      ? Math.floor(args.requestBudget)
+      : undefined;
 
   if (args.files !== undefined) {
     const files = asFiles(args);
@@ -219,7 +236,7 @@ function compileHandler(args: Record<string, unknown>): McpToolResult {
     };
   }
   if (typeof args.source !== "string") return invalid("provide either source (string) or files (object)");
-  const result = compile(args.source, { target, defaultBudget: budget ?? null });
+  const result = compile(args.source, { target, defaultBudget: budget ?? null, defaultRequestBudget: requestBudget ?? null });
   return { data: compileSummary(result, includeOutput) };
 }
 
@@ -292,7 +309,7 @@ function explainHandler(args: Record<string, unknown>): McpToolResult {
         code: found.code,
         meaning: found.meaning,
         guidance:
-          "Diagnostics carry a 1-based span and usually a machine-applicable fix (text edits). Apply the fix from the kelik_compile diagnostic, or call kelik_repair to apply all fixes automatically, then recompile.",
+          "Diagnostics carry a 1-based span and usually a machine-applicable fix (text edits). Apply the fix from the kelik_compile diagnostic, or call kelik_repair to apply all fixes automatically, then recompile. Pass `source` to kelik_explain to see each fixable diagnostic with a \"yours → fixed\" diff of the lines its fix changes.",
       },
     };
   }

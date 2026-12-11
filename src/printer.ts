@@ -62,6 +62,16 @@ function printProp(prop: Prop, level: number): string {
   if (prop.token !== undefined) {
     return `${indent(level)}${prop.name} TOKEN ${quoted(prop.token)}`;
   }
+  // Spec 3.10: DESTINATION "name" "url" (name in Prop.arg).
+  if (prop.arg !== undefined) {
+    const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
+    return `${indent(level)}${prop.name} ${quoted(prop.arg)} ${value}`;
+  }
+  // Spec 3.10: BUDGET/REQUESTS RELAXED "reason" (value "" = no cap of its own).
+  if (prop.relaxed !== undefined) {
+    const cap = typeof prop.value === "string" && prop.value !== "" ? ` ${quoted(prop.value)}` : "";
+    return `${indent(level)}${prop.name}${cap} RELAXED ${quoted(prop.relaxed)}`;
+  }
   const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
   return `${indent(level)}${prop.name} ${value}`;
 }
@@ -372,6 +382,15 @@ function printPage(page: PageNode, out: string[]): void {
       2,
       out,
     );
+    // Seed RECORDs (spec 3.10).
+    for (const record of table.records) {
+      out.push(`${indent(2)}RECORD`);
+      for (const value of record.values) {
+        const printed = typeof value.value === "boolean" ? (value.value ? "TRUE" : "FALSE") : quoted(value.value);
+        out.push(`${indent(3)}${quoted(value.name)} ${printed}`);
+      }
+      out.push(`${indent(2)}END RECORD`);
+    }
     out.push(`${indent(1)}END DATA`);
   }
 

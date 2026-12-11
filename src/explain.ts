@@ -29,6 +29,7 @@ import {
 } from "./ast.js";
 import { compile, pageTarget, resolveTarget, largestContributors, type Target } from "./compiler.js";
 import type { Diagnostic } from "./diagnostics.js";
+import { renderFixDiff } from "./diff.js";
 import { pageEditEnabled } from "./edit.js";
 import { ERROR_CODES } from "./grammar.js";
 import { formConfig } from "./forms.js";
@@ -40,6 +41,7 @@ import {
   formatBytes,
   headingsOk,
   pageBudgetBytes,
+  pageRequestBudget,
   type ContrastPair,
 } from "./proof.js";
 import { interactionInventory } from "./interactions/model.js";
@@ -123,6 +125,12 @@ export interface ExplainDiagnostic {
   endColumn: number;
   guidance: string;
   fix?: Diagnostic["fix"];
+  /**
+   * "Yours → fixed" snippet (spec 3.10): the offending lines and
+   * the lines the machine fix produces, rendered by src/diff.ts.
+   * Present only when the diagnostic carries a fix.
+   */
+  diff?: string;
   lang?: string;
   fallback?: boolean;
 }
@@ -151,6 +159,8 @@ export interface ExplainReport {
   edit: boolean;
   sizes: { html: number | null; canvas: number | null };
   budget: { limit: number; used: number | null; ok: boolean | null } | null;
+  /** Request budget (spec 3.10): external requests used vs the REQUESTS limit. */
+  requestBudget: { limit: number; used: number | null; ok: boolean | null } | null;
   outline: ExplainOutlineEntry[];
   blocks: ExplainBlock[];
   stats: {
@@ -196,6 +206,8 @@ export interface ExplainOptions {
   plugins?: KelikPlugin[];
   /** Project default budget in bytes (kelik.json "budget"). */
   defaultBudget?: number | null;
+  /** Project default request budget (kelik.json "requestBudget", spec 3.10). */
+  defaultRequestBudget?: number | null;
   /** Kelik Data repository visibility from kelik.json (spec 3.3). */
   dataRepos?: Record<string, "public" | "private">;
 }
@@ -650,6 +662,25 @@ const GUIDANCE: Record<string, string> = {
   KL3054: "Give the control a real accessible name: visible TEXT, or ARIA \"...\" describing what it does (not \"click here\").",
   KL3055: "Fix the FONT block: SOURCE is a local woff2/woff/ttf/otf file or \"google:Family:400,700\"; WEIGHT is 100-900 or \"variable\".",
   KL3062: "Run kelik assets so the image gets responsive variants in kelik-assets.json; until then the original file is served as-is.",
+  KL3077: "Make the RECORD value match its FIELD type (number, date, URL, image path, money, true/false), or change the FIELD type.",
+  KL3078: "Add the missing required field to the RECORD (the fix inserts a placeholder — replace it with the real value).",
+  KL3079: "Rename the RECORD entry to a declared FIELD name, or declare the field with FIELD.",
+  KL3080: "Add FIELD declarations to the DATA block so records and field uses are type-checked.",
+  KL3081: "Use one of the declared CHOICE/ENUM values, or add the value to the FIELD declaration.",
+  KL3082: "Remove the duplicate field line from the RECORD; each field appears once per record.",
+  KL3083: "Make the FILTER value match the field's declared type (status filters take pending, approved, rejected or paid).",
+  KL3084: "Give the INPUT a descriptive NAME — it becomes the field's visible label.",
+  KL3085: "Reduce external images/videos, or raise the REQUESTS budget (or RELAXED with a reason).",
+  KL3086: "The budget is exceeded but explicitly relaxed; the reason is recorded in the proof. Shrink the page or raise the budget to remove the warning.",
+  KL3087: "Write the request budget as a count such as \"3\".",
+  KL3088: "Add a reason: BUDGET \"100KB\" RELAXED \"why this page may exceed its budget\".",
+  KL3089: "Add SEND \"<destination>\" to the INPUT, naming a DESTINATION declared on the FORM (or \"action\" for the ACTION endpoint).",
+  KL3090: "Send the field to a declared DESTINATION (or \"action\"); declare new endpoints with DESTINATION \"name\" \"https://…\".",
+  KL3091: "Fix the DESTINATION: names are lowercase slugs (\"action\" is reserved) and endpoints are https URLs or \"web3forms\".",
+  KL3092: "Route at least one field to the destination with SEND, or remove the DESTINATION.",
+  KL3093: "Use a valid colour: #RGB, #RRGGBB, rgb()/rgba()/hsl()/hsla() with valid components, or a CSS named colour — the fix suggests the nearest valid form.",
+  KL3094: "Point the link at a page that exists in the project (the fix suggests the closest page), or add the missing page.",
+  KL3095: "The link target could not be verified from this file alone; compile the whole project (kelik build) to check local links, or fix the path.",
   KL4001: "Make kelik.json valid JSON.",
   KL4002: "Correct the kelik.json field value named in the message.",
 };
@@ -666,7 +697,7 @@ function guidanceFor(diagnostic: Diagnostic): string {
     : "Fix the problem at the reported line, then run kelik check again.";
 }
 
-function toExplainDiagnostic(diagnostic: Diagnostic): ExplainDiagnostic {
+function toExplainDiagnostic(diagnostic: Diagnostic, source?: string): ExplainDiagnostic {
   const out: ExplainDiagnostic = {
     severity: diagnostic.severity,
     code: diagnostic.code,
@@ -677,7 +708,16 @@ function toExplainDiagnostic(diagnostic: Diagnostic): ExplainDiagnostic {
     endColumn: diagnostic.span.endColumn,
     guidance: guidanceFor(diagnostic),
   };
-  if (diagnostic.fix !== undefined) out.fix = diagnostic.fix;
+  if (diagnostic.fix !== undefined) {
+    out.fix = diagnostic.fix;
+    // Spec 3.10: show the lines the fix changes ("yours → fixed").
+    // Spans into INCLUDE partials point at another source text, so
+    // their diff is skipped (renderFixDiff returns null there).
+    if (source !== undefined && diagnostic.span.file === undefined) {
+      const diff = renderFixDiff(source, diagnostic, "  ");
+      if (diff !== null) out.diff = diff;
+    }
+  }
   if (diagnostic.lang !== undefined) {
     out.lang = diagnostic.lang;
     out.fallback = diagnostic.fallback ?? false;
@@ -698,6 +738,7 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     target: options.target,
     plugins,
     defaultBudget: options.defaultBudget,
+    defaultRequestBudget: options.defaultRequestBudget,
     lang,
     dataRepos: options.dataRepos,
   });
@@ -720,6 +761,17 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     budgetLimit === null
       ? null
       : { limit: budgetLimit, used, ok: used === null ? null : used <= budgetLimit };
+  const requestBudgetLimit =
+    (ast !== null ? pageRequestBudget(ast) : null) ?? options.defaultRequestBudget ?? null;
+  const requestsUsed = resolved.proof?.requests ?? null;
+  const requestBudget =
+    requestBudgetLimit === null
+      ? null
+      : {
+          limit: requestBudgetLimit,
+          used: requestsUsed,
+          ok: requestsUsed === null ? null : requestsUsed <= requestBudgetLimit,
+        };
 
   const headProps = page?.head?.props ?? [];
   const title = propString(headProps, "TITLE") ?? page?.name ?? null;
@@ -905,6 +957,18 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
             : budget.ok
               ? `${formatBytes(budget.used)} of the ${formatBytes(budget.limit)} budget used (${formatBytes(budget.limit - budget.used)} to spare).`
               : `${formatBytes(budget.used)} exceeds the ${formatBytes(budget.limit)} budget by ${formatBytes(budget.used - budget.limit)}.`,
+    },
+    {
+      id: "request-budget",
+      pass: requestBudget === null ? true : requestBudget.ok !== false,
+      detail:
+        requestBudget === null
+          ? "No REQUESTS budget set; external requests are counted in the proof but not limited."
+          : requestBudget.used === null
+            ? `REQUESTS budget is ${requestBudget.limit} but the page does not compile yet, so its request count is unknown.`
+            : requestBudget.ok
+              ? `${requestBudget.used} of ${requestBudget.limit} external requests used.`
+              : `${requestBudget.used} external requests exceed the REQUESTS budget of ${requestBudget.limit}.`,
     },
     {
       id: "mirror",
@@ -1109,6 +1173,7 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     edit: pageEditEnabled(ast),
     sizes,
     budget,
+    requestBudget,
     outline: collected.outline,
     blocks,
     stats: {
@@ -1152,7 +1217,7 @@ export function explain(source: string, options: ExplainOptions = {}): ExplainRe
     accessibility: { errors: a11yErrors, warnings: a11yWarnings, issues: a11yIssues },
     checks,
     suggestions,
-    diagnostics: resolved.diagnostics.map(toExplainDiagnostic),
+    diagnostics: resolved.diagnostics.map((d) => toExplainDiagnostic(d, source)),
     lang,
   };
 }
@@ -1355,6 +1420,7 @@ export function renderExplainText(report: ExplainReport): string {
         `- ${diagnostic.severity} ${diagnostic.code} (line ${diagnostic.line}): ${diagnostic.message}`,
       );
       lines.push(`  ${tr(lang, "explain.whatToDo")}: ${diagnostic.guidance}`);
+      if (diagnostic.diff !== undefined) lines.push(diagnostic.diff);
     }
   }
 

@@ -1,0 +1,42 @@
+// kelik: 3.10
+PAGE "Home"
+HEAD
+    TITLE "{{project-name}} — Home"
+    DESCRIPTION "Replace this with one sentence describing your business for search engines."
+END HEAD
+LAYOUT "main"
+BODY
+    USE "Hero"
+        heading "{{project-name}}"
+        subtext "Replace this with one clear sentence about what you do and who it is for."
+        ctaText "Send an enquiry"
+        ctaUrl "contact.html"
+    END USE
+    SECTION
+        H2 "What we do"
+        P "Describe your main services here in plain words a customer would use. Two or three short paragraphs beat one long one."
+        COLUMNS
+            DIV
+                H3 "Service one"
+                P "Describe this service: who it helps and what they get."
+            END
+            DIV
+                H3 "Service two"
+                P "Describe this service: who it helps and what they get."
+            END
+            DIV
+                H3 "Service three"
+                P "Describe this service: who it helps and what they get."
+            END
+        END
+    END
+    USE "Pricing"
+        plan1Name "Service one"
+        plan2Name "Service two"
+        plan3Name "Service three"
+    END USE
+    USE "Reviews"
+        heading "What customers say"
+    END USE
+END BODY
+END PAGE

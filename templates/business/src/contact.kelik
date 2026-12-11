@@ -1,0 +1,15 @@
+// kelik: 3.10
+PAGE "Contact"
+HEAD
+    TITLE "Contact | {{project-name}}"
+    DESCRIPTION "Send an enquiry — replace this with your own contact description."
+END HEAD
+LAYOUT "main"
+BODY
+    H1 "Contact {{project-name}}"
+    P "Prefer to talk? Add your phone number here. Or send the form and we will get back to you."
+    USE "ContactForm"
+        subject "New enquiry — {{project-name}}"
+    END USE
+END BODY
+END PAGE

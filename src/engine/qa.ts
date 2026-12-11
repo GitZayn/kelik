@@ -221,6 +221,75 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     schemaFound ? "schema.org JSON-LD emitted from BUSINESS" : "no BUSINESS block — add one for local search",
   );
 
+  // Spacing discipline (spec 3.9 spacing audit): generated sites
+  // must carry their spacing system in source + compiled CSS, so
+  // cramped output fails QA instead of shipping.
+  const allSources = Object.entries(files)
+    .filter(([path]) => path.endsWith(".kelik"))
+    .map(([, content]) => content)
+    .join("\n");
+  const pxOf = (raw: string | undefined): number => {
+    const m = raw ? /([\d.]+)px/.exec(raw) : null;
+    return m ? parseFloat(m[1] as string) : NaN;
+  };
+  const spacingVal = pxOf(/SPACING\s+"([^"]+)"/.exec(allSources)?.[1]);
+  add(
+    "spacing-flow",
+    "Flow spacing set (SPACING ≥ 12px)",
+    Number.isFinite(spacingVal) && spacingVal >= 12 ? "pass" : "fail",
+    Number.isFinite(spacingVal)
+      ? `SPACING ${spacingVal}px`
+      : "no SPACING in generated STYLE — page would fall back to UA margins",
+  );
+  const sectionClass = /CLASS\s+"section"\s*\n\s*PADDING\s+"([^"]+)"/.exec(allSources);
+  const sectionPad = pxOf(sectionClass?.[1]);
+  // Every SECTION block must open with the section class.
+  const sectionHeads = [...allSources.matchAll(/^\s*SECTION\s*\n([^\n]*)/gm)].map((m) => m[1] as string);
+  const sectionsWithClass = sectionHeads.filter((line) => /CLASS\s+"section"/.test(line)).length;
+  add(
+    "spacing-section",
+    "Section padding ≥ 32px on every section",
+    Number.isFinite(sectionPad) && sectionPad >= 32 && sectionsWithClass >= sectionHeads.length ? "pass" : "fail",
+    `section padding ${Number.isFinite(sectionPad) ? `${sectionPad}px` : "unset"}; ${sectionsWithClass}/${sectionHeads.length} sections carry the section class`,
+  );
+  const cardPad = pxOf(/CLASS\s+"card"\s*\n(?:[^\n]*\n){0,6}?\s*PADDING\s+"([^"]+)"/.exec(allSources)?.[1]);
+  add(
+    "spacing-card",
+    "Card padding ≥ 16px",
+    Number.isFinite(cardPad) && cardPad >= 16 ? "pass" : "fail",
+    Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found",
+  );
+  const allHtml = build.pages.map((p) => p.result.html as string).join("\n");
+  const colGaps = [...allHtml.matchAll(/grid-template-columns:[^;"}]*;gap:([\d.]+)px/g)].map((m) => parseFloat(m[1] as string));
+  add(
+    "spacing-cols-gap",
+    "Column gaps ≥ 16px",
+    colGaps.length === 0 || colGaps.every((g) => g >= 16) ? "pass" : "fail",
+    colGaps.length === 0 ? "no column grids" : `gaps: ${[...new Set(colGaps)].join(", ")}px`,
+  );
+  add(
+    "spacing-pill",
+    "Pill buttons carry separation margins",
+    /main a\.pill\{[^}]*margin:/.test(allHtml) ? "pass" : "fail",
+    /main a\.pill\{[^}]*margin:/.test(allHtml) ? "compiler pill gutter present" : "pill margin rule missing — adjacent buttons would touch",
+  );
+  if (/class="callbar"/.test(allHtml)) {
+    add(
+      "spacing-callbar",
+      "Callbar labels stay on one line",
+      /\.callbar a[^{]*\{[^}]*white-space:nowrap/.test(allHtml) ? "pass" : "fail",
+      /\.callbar a[^{]*\{[^}]*white-space:nowrap/.test(allHtml)
+        ? "callbar nowrap + reserved body padding"
+        : "callbar labels can wrap and outgrow the reserved padding",
+    );
+  }
+  add(
+    "spacing-footer-nav",
+    "Footer nav wraps instead of clipping",
+    /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail",
+    /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing",
+  );
+
   return checks;
 }
 
@@ -282,6 +351,7 @@ interface PageProbe {
   smallTargets: { label: string; width: number; height: number }[];
   brokenImages: string[];
   emptySections: number;
+  spacingIssues: string[];
 }
 
 async function browserChecks(
@@ -380,7 +450,45 @@ async function browserChecks(
               const hasImg = (section.querySelector as (s: string) => unknown)("img") !== null;
               if (text === "" && !hasImg) emptySections += 1;
             }
-            return { overflowPx, smallTargets, brokenImages, emptySections };
+            // Spacing discipline (spec 3.9 spacing audit): sections
+            // breathe, pill buttons never touch, card padding is
+            // symmetric, footer nav never clips.
+            const spacingIssues: string[] = [];
+            const rectOf = (el: Record<string, unknown>) =>
+              (el.getBoundingClientRect as () => { top: number; bottom: number; left: number; right: number; width: number; height: number })();
+            const styleOf = (el: unknown) =>
+              g.getComputedStyle(el) as unknown as { paddingTop: string; paddingBottom: string; display: string };
+            for (const section of g.document.querySelectorAll("main section")) {
+              const st = styleOf(section);
+              if (parseFloat(st.paddingTop) < 24 || parseFloat(st.paddingBottom) < 24) {
+                spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
+                break;
+              }
+            }
+            const pills = [...g.document.querySelectorAll("main a.pill")];
+            for (let i = 0; i + 1 < pills.length; i += 1) {
+              const a = rectOf(pills[i] as Record<string, unknown>);
+              const b = rectOf(pills[i + 1] as Record<string, unknown>);
+              const sameRow = Math.abs(a.top - b.top) < 4;
+              const gap = sameRow ? b.left - a.right : b.top - a.bottom;
+              if (gap < 8) spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+            }
+            for (const card of g.document.querySelectorAll(".card,.review-card")) {
+              const c = card as Record<string, unknown>;
+              const first = c.firstElementChild as Record<string, unknown> | null;
+              if (!first) continue;
+              const padTop = parseFloat(styleOf(card).paddingTop);
+              const topGap = rectOf(first).top - rectOf(c).top;
+              if (Math.abs(topGap - padTop) > 6) {
+                spacingIssues.push(`card top gap ${Math.round(topGap)}px vs padding ${Math.round(padTop)}px (asymmetric)`);
+                break;
+              }
+            }
+            for (const nav of g.document.querySelectorAll("footer nav")) {
+              const n = nav as unknown as { scrollWidth: number; clientWidth: number };
+              if (n.scrollWidth > n.clientWidth + 1) spacingIssues.push("footer nav clips links horizontally");
+            }
+            return { overflowPx, smallTargets, brokenImages, emptySections, spacingIssues };
           },
           { tapMin: TAP_TARGET_MIN },
         )) as PageProbe;
@@ -425,6 +533,17 @@ async function browserChecks(
           label: "No empty sections (rendered)",
           status: probe.emptySections === 0 ? "pass" : "fail",
           detail: probe.emptySections === 0 ? "all sections render content" : `${probe.emptySections} empty section(s)`,
+          page: page.path,
+          viewport: viewport.id,
+        });
+        checks.push({
+          id: "spacing",
+          label: "Spacing discipline (sections, buttons, cards, footer nav)",
+          status: probe.spacingIssues.length === 0 ? "pass" : "fail",
+          detail:
+            probe.spacingIssues.length === 0
+              ? "section padding, button gaps, card symmetry and footer nav all within the spacing scale"
+              : probe.spacingIssues.slice(0, 4).join("; "),
           page: page.path,
           viewport: viewport.id,
         });

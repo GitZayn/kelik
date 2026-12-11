@@ -45,6 +45,7 @@ import type {
   ContainerTag,
   DataFieldNode,
   DataNode,
+  DataRecordNode,
   DataViewNode,
   ApiNode,
   ComponentNode,
@@ -148,9 +149,9 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "ARIA",
 ]);
 
-/** FORM delivery prop names (spec 3.5), allowed as leading FORM prop lines. */
+/** FORM delivery prop names (spec 3.5; DESTINATION spec 3.10), allowed as leading FORM prop lines. */
 const FORM_PROP_NAMES: ReadonlySet<string> = new Set([
-  "ACTION", "KEY", "SUBJECT", "SUCCESS", "ERROR",
+  "ACTION", "KEY", "SUBJECT", "SUCCESS", "ERROR", "DESTINATION",
 ]);
 
 /** Token values are strings per the lexer contract; Booleans may arrive as real booleans. */
@@ -572,6 +573,37 @@ class Parser {
   }
 
   /**
+   * Parse a component library file (spec 3.10): one or more bare
+   * COMPONENT blocks, as installed by `kelik add` into a project's
+   * components/ directory. Anything else is KL3070.
+   */
+  parseComponentProgram(): ComponentNode[] {
+    const components: ComponentNode[] = [];
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "COMPONENT")) {
+        components.push(this.parseComponent());
+      } else if (this.isWord(token, "END")) {
+        this.report("KL2003", "Unexpected END outside any block", token.span);
+        this.skipToNextLine();
+      } else {
+        this.report(
+          "KL3070",
+          `Content outside COMPONENT: a component file must contain COMPONENT blocks only, found ${describe(token)}`,
+          token.span,
+        );
+        this.skipToNextLine();
+      }
+    }
+    if (components.length === 0 && this.diagnostics.length === 0) {
+      this.report("KL3070", "Expected COMPONENT, found end of input", this.peek().span);
+    }
+    return components;
+  }
+
+  /**
    * Parse an INCLUDE partial (spec 3.5): a bare list of body
    * commands with no PAGE wrapper, ending at EOF.
    */
@@ -831,6 +863,64 @@ class Parser {
       };
     }
 
+    // Spec 3.10: `DESTINATION "crm" "https://…"` — a named form
+    // delivery destination. The name lands in Prop.arg, the
+    // endpoint (or "web3forms") in Prop.value.
+    if (name === "DESTINATION") {
+      const nameToken = this.peek();
+      if (nameToken.kind !== "String") {
+        this.report(
+          "KL2001",
+          `Expected a quoted destination name after DESTINATION, found ${describe(nameToken)}`,
+          nameToken.span,
+        );
+        this.skipToNextLine();
+        return null;
+      }
+      this.advance();
+      const urlToken = this.peek();
+      if (urlToken.kind !== "String") {
+        this.report(
+          "KL2001",
+          `Expected a quoted endpoint URL (or "web3forms") after DESTINATION "${tokenText(nameToken)}", found ${describe(urlToken)}`,
+          urlToken.span,
+        );
+        this.skipToNextLine();
+        return null;
+      }
+      this.advance();
+      this.expectEndOfLine(name, urlToken);
+      return {
+        name,
+        value: tokenText(urlToken),
+        arg: tokenText(nameToken),
+        span: spanBetween(nameToken.span, urlToken.span),
+        valueSpan: urlToken.span,
+      };
+    }
+
+    // Spec 3.10: budget relaxation. `BUDGET "20KB" RELAXED
+    // "reason"` caps the page but downgrades an exceedance to a
+    // recorded warning; `BUDGET RELAXED "reason"` alone relaxes
+    // the project default budget. REQUESTS takes the same suffix.
+    if ((name === "BUDGET" || name === "REQUESTS") && this.isWord(this.peek(), "RELAXED")) {
+      this.advance(); // RELAXED
+      let reason = "";
+      let last: Token = nameToken;
+      if (this.peek().kind === "String") {
+        const reasonToken = this.advance();
+        reason = tokenText(reasonToken);
+        last = reasonToken;
+      }
+      this.expectEndOfLine(name, last);
+      return {
+        name,
+        value: "",
+        relaxed: reason,
+        span: spanBetween(nameToken.span, last.span),
+      };
+    }
+
     // Spec 3.5: `NAME TOKEN "brand"` — a design-token reference.
     // The value is resolved from the project tokens by the
     // compiler before semantic analysis.
@@ -875,6 +965,26 @@ class Parser {
       return null;
     }
     this.advance();
+    // Spec 3.10: `BUDGET "20KB" RELAXED "reason"` — the RELAXED
+    // suffix records why an exceedance is tolerated.
+    if ((name === "BUDGET" || name === "REQUESTS") && this.isWord(this.peek(), "RELAXED")) {
+      this.advance(); // RELAXED
+      let reason = "";
+      let last: Token = valueToken;
+      if (this.peek().kind === "String") {
+        const reasonToken = this.advance();
+        reason = tokenText(reasonToken);
+        last = reasonToken;
+      }
+      this.expectEndOfLine(name, last);
+      return {
+        name,
+        value,
+        relaxed: reason,
+        span: spanBetween(nameToken.span, last.span),
+        valueSpan: valueToken.span,
+      };
+    }
     this.expectEndOfLine(name, valueToken);
     return {
       name,
@@ -989,8 +1099,8 @@ class Parser {
     let relation: string | undefined;
     let onDelete: DataFieldNode["onDelete"];
     let last: Token = typeToken;
-    // CHOICE carries its options inline: FIELD "size" CHOICE "S,M,L"
-    if (typeWord === "CHOICE" && this.peek().kind === "String") {
+    // CHOICE/ENUM carry their options inline: FIELD "size" CHOICE "S,M,L"
+    if ((typeWord === "CHOICE" || typeWord === "ENUM") && this.peek().kind === "String") {
       const optToken = this.advance();
       choices = tokenText(optToken)
         .split(",")
@@ -1137,6 +1247,7 @@ class Parser {
 
     const props: Prop[] = [];
     const fields: DataFieldNode[] = [];
+    const records: DataRecordNode[] = [];
     let closed = false;
     for (;;) {
       this.skipNewlines();
@@ -1148,6 +1259,12 @@ class Parser {
         break;
       }
       const word = this.wordOf(token);
+      if (word === "RECORD") {
+        const record = this.parseRecord();
+        records.push(record);
+        last = { ...token, span: record.span };
+        continue;
+      }
       if (word === "FIELD") {
         const field = this.parseFieldLine();
         if (field !== null) {
@@ -1216,8 +1333,67 @@ class Parser {
       ...(apiSpan ? { apiSpan } : {}),
       props,
       fields,
+      records,
       span: spanBetween(opener.span, last.span),
     };
+  }
+
+  /**
+   * Parse one RECORD block (spec 3.10): compile-time seed values
+   * for a DATA table, one `"field" "value"` line per field
+   * (TRUE/FALSE for BOOL fields). Values are type-checked
+   * against the table's FIELD declarations in semantic analysis.
+   */
+  private parseRecord(): DataRecordNode {
+    const opener = this.advance(); // RECORD
+    this.blockStack.push("END RECORD");
+    let last: Token = this.expectEndOfLine("RECORD", opener);
+    const values: DataRecordNode["values"] = [];
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("RECORD");
+        closed = true;
+        break;
+      }
+      if (token.kind !== "String") {
+        this.report(
+          "KL2001",
+          `Expected a quoted field name in RECORD, found ${describe(token)}: write "field" "value" lines`,
+          token.span,
+        );
+        this.skipToNextLine();
+        continue;
+      }
+      const nameToken = this.advance();
+      const valueToken = this.peek();
+      if (valueToken.kind !== "String" && valueToken.kind !== "Boolean") {
+        this.report(
+          "KL2001",
+          `Expected a quoted value (or TRUE/FALSE) after "${tokenText(nameToken)}" in RECORD, found ${describe(valueToken)}`,
+          valueToken.span,
+        );
+        this.skipToNextLine();
+        continue;
+      }
+      this.advance();
+      last = this.expectEndOfLine("RECORD", valueToken);
+      values.push({
+        name: tokenText(nameToken),
+        value: valueToken.kind === "Boolean" ? tokenBoolean(valueToken) : tokenText(valueToken),
+        span: spanBetween(nameToken.span, valueToken.span),
+        nameSpan: nameToken.span,
+        valueSpan: valueToken.span,
+      });
+    }
+    if (!closed) {
+      this.reportUnclosed("RECORD", "Unclosed RECORD block: missing END RECORD", opener.span);
+    }
+    this.blockStack.pop();
+    return { values, span: spanBetween(opener.span, last.span) };
   }
 
   /**
@@ -2154,6 +2330,18 @@ class Parser {
         opener.span,
       );
       this.skipToNextLine();
+      return null;
+    }
+    if (word === "RECORD") {
+      // RECORD blocks belong to DATA blocks only (spec 3.10).
+      const opener = this.advance();
+      this.report(
+        "KL3031",
+        'RECORD blocks belong inside a DATA block — move this RECORD into the DATA "table" block it seeds',
+        opener.span,
+      );
+      this.skipToNextLine();
+      this.parseChildren("RECORD", opener);
       return null;
     }
     return null;
@@ -3249,6 +3437,29 @@ export function parseStylesFile(
     return {
       styles: null,
       diagnostics: [error("KL3043", `Internal styles parser failure: ${message}`, spanAt(1, 1))],
+    };
+  }
+}
+
+/**
+ * Parse a component library file (spec 3.10): bare COMPONENT
+ * blocks, as shipped by the component registry and installed by
+ * `kelik add`. Never throws.
+ */
+export function parseComponentFile(
+  source: string,
+  registry?: PluginRegistry,
+): { components: ComponentNode[]; diagnostics: Diagnostic[] } {
+  try {
+    const { tokens, diagnostics } = tokenize(source);
+    const parser = new Parser(tokens, diagnostics, registry, null);
+    const components = parser.parseComponentProgram();
+    return { components, diagnostics: parser.diagnostics };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      components: [],
+      diagnostics: [error("KL3070", `Internal component parser failure: ${message}`, spanAt(1, 1))],
     };
   }
 }

@@ -1,0 +1,57 @@
+// Kelik registry component: pricing (spec 3.10).
+// Three price cards side by side on wide screens, stacked on
+// phones. Prices are props — Kelik never invents them; the
+// defaults say "Your price" until you set your real ones.
+//
+//   USE "Pricing"
+//       plan1Price "£45"
+//   END USE
+COMPONENT "Pricing"
+    PROP "heading" TEXT "Pricing"
+    PROP "plan1Name" TEXT "Plan one"
+    PROP "plan1Price" TEXT "Your price"
+    PROP "plan1Desc" TEXT "Describe what this plan includes."
+    PROP "plan2Name" TEXT "Plan two"
+    PROP "plan2Price" TEXT "Your price"
+    PROP "plan2Desc" TEXT "Describe what this plan includes."
+    PROP "plan3Name" TEXT "Plan three"
+    PROP "plan3Price" TEXT "Your price"
+    PROP "plan3Desc" TEXT "Describe what this plan includes."
+    PROP "ctaText" TEXT "Ask for a quote"
+    PROP "ctaUrl" TEXT "contact.html"
+    SECTION
+        H2 "{{heading}}"
+        COLUMNS
+            DIV
+                BACKGROUND "#F7FAFC"
+                RADIUS "12px"
+                PADDING "20px"
+                H3 "{{plan1Name}}"
+                P "{{plan1Price}}"
+                P "{{plan1Desc}}"
+            END
+            DIV
+                BACKGROUND "#F7FAFC"
+                RADIUS "12px"
+                PADDING "20px"
+                H3 "{{plan2Name}}"
+                P "{{plan2Price}}"
+                P "{{plan2Desc}}"
+            END
+            DIV
+                BACKGROUND "#F7FAFC"
+                RADIUS "12px"
+                PADDING "20px"
+                H3 "{{plan3Name}}"
+                P "{{plan3Price}}"
+                P "{{plan3Desc}}"
+            END
+        END
+        LINK
+            TEXT "{{ctaText}}"
+            URL "{{ctaUrl}}"
+            BACKGROUND "#0B6E4F"
+            COLOR "#FFFFFF"
+        END
+    END
+END COMPONENT

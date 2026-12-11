@@ -15,7 +15,7 @@ import path from "node:path";
 
 import type { Diagnostic } from "./diagnostics.js";
 import { error, spanAt } from "./diagnostics.js";
-import { parseBudget } from "./proof.js";
+import { parseBudget, parseRequestBudget } from "./proof.js";
 
 export interface KelikProject {
   name: string;
@@ -31,6 +31,8 @@ export interface KelikProject {
   plugins: string[];
   /** Default page-weight budget in bytes ("budget": "20KB"), if set. */
   budget: number | null;
+  /** Default external-request budget ("requestBudget": 3), if set (spec 3.10). */
+  requestBudget: number | null;
   /**
    * Kelik Data connection (spec 3.3), written by `kelik db create`.
    * Carries NO secrets — the repository and per-table visibility /
@@ -66,6 +68,31 @@ export interface KelikProject {
    * must never appear here or in source.
    */
   sql: { apiUrl: string } | null;
+  /**
+   * Installed registry components (spec 3.10), written by
+   * `kelik add`: registry slug → install record. The component
+   * source lives in the project's components/ directory; pages
+   * instantiate it with USE "<component>".
+   */
+  components: Record<string, ProjectComponent>;
+  /**
+   * Component registry index URL (spec 3.10) used by `kelik add`
+   * when no --registry flag is given. Null = the registry built
+   * into the kelik package. Must be https (http only for
+   * localhost, for tests).
+   */
+  registry: string | null;
+}
+
+export interface ProjectComponent {
+  /** Installed version, e.g. "1.0.0". */
+  version: string;
+  /** The COMPONENT name pages pass to USE, e.g. "Navbar". */
+  component: string;
+  /** Project-relative source path, e.g. "components/navbar.kelik". */
+  file: string;
+  /** Registry the component came from: "builtin" or an index URL. */
+  registry?: string;
 }
 
 export interface ProjectPageEntry {
@@ -107,6 +134,7 @@ function defaultProject(dir: string): KelikProject {
     target: null,
     plugins: [],
     budget: null,
+    requestBudget: null,
     data: null,
     layouts: {},
     tokens: {},
@@ -115,6 +143,8 @@ function defaultProject(dir: string): KelikProject {
     forms: null,
     supabase: null,
     sql: null,
+    components: {},
+    registry: null,
   };
 }
 
@@ -248,6 +278,27 @@ export function loadProject(dir: string): {
     }
   }
 
+  const requestBudget = record.requestBudget;
+  if (requestBudget !== undefined) {
+    const parsed =
+      typeof requestBudget === "string"
+        ? parseRequestBudget(requestBudget)
+        : typeof requestBudget === "number" && Number.isInteger(requestBudget) && requestBudget >= 0
+          ? requestBudget
+          : null;
+    if (parsed === null) {
+      diagnostics.push(
+        error(
+          "KL4002",
+          `"requestBudget" in ${PROJECT_FILE} must be a whole number of external requests such as 3, found ${describeType(requestBudget)}`,
+          spanAt(1, 1),
+        ),
+      );
+    } else {
+      project.requestBudget = parsed;
+    }
+  }
+
   const data = record.data;
   if (data !== undefined) {
     project.data = parseProjectData(data, diagnostics);
@@ -375,7 +426,65 @@ export function loadProject(dir: string): {
     }
   }
 
+  const components = record.components;
+  if (components !== undefined) {
+    const parsedComponents = parseProjectComponents(components, diagnostics);
+    if (parsedComponents !== null) project.components = parsedComponents;
+  }
+
+  const registry = record.registry;
+  if (registry !== undefined) {
+    if (typeof registry === "string" && registry.trim() !== "") {
+      project.registry = registry.trim();
+    } else {
+      diagnostics.push(
+        error("KL4002", `"registry" in ${PROJECT_FILE} must be a non-empty registry index URL string`, spanAt(1, 1)),
+      );
+    }
+  }
+
   return { project, diagnostics };
+}
+
+function parseProjectComponents(
+  components: unknown,
+  diagnostics: Diagnostic[],
+): Record<string, ProjectComponent> | null {
+  const fail = (message: string): null => {
+    diagnostics.push(error("KL4002", message, spanAt(1, 1)));
+    return null;
+  };
+  if (components === null || typeof components !== "object" || Array.isArray(components)) {
+    return fail(`"components" in ${PROJECT_FILE} must be an object mapping component names to {version, component, file} records (written by kelik add)`);
+  }
+  const out: Record<string, ProjectComponent> = {};
+  for (const [name, value] of Object.entries(components as Record<string, unknown>)) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return fail(`"components.${name}" in ${PROJECT_FILE} must be an object {version, component, file}`);
+    }
+    const entry = value as Record<string, unknown>;
+    const version = entry.version;
+    const component = entry.component;
+    const file = entry.file;
+    const registry = entry.registry;
+    if (
+      typeof version !== "string" || version.trim() === "" ||
+      typeof component !== "string" || component.trim() === "" ||
+      typeof file !== "string" || file.trim() === ""
+    ) {
+      return fail(`"components.${name}" in ${PROJECT_FILE} needs non-empty string "version", "component" and "file"`);
+    }
+    if (registry !== undefined && (typeof registry !== "string" || registry.trim() === "")) {
+      return fail(`"components.${name}.registry" in ${PROJECT_FILE} must be a non-empty string when present`);
+    }
+    out[name] = {
+      version: version.trim(),
+      component: component.trim(),
+      file: file.trim(),
+      ...(registry === undefined ? {} : { registry: (registry as string).trim() }),
+    };
+  }
+  return out;
 }
 
 function parseProjectPages(pages: unknown, diagnostics: Diagnostic[]): ProjectPageEntry[] | null {
@@ -536,4 +645,47 @@ export function writeProjectSql(dir: string, sql: { apiUrl: string }): void {
   if (typeof record.entry !== "string") record.entry = defaultProject(dir).entry;
   record.sql = { apiUrl: sql.apiUrl.replace(/\/+$/, "") };
   writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+}
+
+/**
+ * Record an installed registry component in kelik.json (spec
+ * 3.10), creating the file when absent and preserving every other
+ * field. Returns the previously recorded version for the same
+ * slug, or null when the component is newly installed.
+ */
+export function writeProjectComponent(
+  dir: string,
+  name: string,
+  entry: ProjectComponent,
+): { previousVersion: string | null } {
+  const filePath = path.join(dir, PROJECT_FILE);
+  let record: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) as unknown;
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      record = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* absent or unreadable: start from an empty object */
+  }
+  if (typeof record.name !== "string") record.name = path.basename(path.resolve(dir)) || "kelik-project";
+  if (typeof record.entry !== "string") record.entry = defaultProject(dir).entry;
+  const existing =
+    record.components !== null &&
+    typeof record.components === "object" &&
+    !Array.isArray(record.components)
+      ? (record.components as Record<string, unknown>)
+      : {};
+  const previous = existing[name];
+  const previousVersion =
+    previous !== null &&
+    typeof previous === "object" &&
+    !Array.isArray(previous) &&
+    typeof (previous as Record<string, unknown>).version === "string"
+      ? ((previous as Record<string, unknown>).version as string)
+      : null;
+  existing[name] = entry;
+  record.components = existing;
+  writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  return { previousVersion };
 }

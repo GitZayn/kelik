@@ -1,0 +1,61 @@
+// kelik: 3.10
+PAGE "{{project-name}}"
+HEAD
+    TITLE "{{project-name}} — replace with your headline offer"
+    DESCRIPTION "Replace this with one sentence about your offer for search engines."
+END HEAD
+STYLE
+    BACKGROUND "#FFFFFF"
+    COLOR "#14213D"
+    FONT "Arial"
+    BUTTON
+        BACKGROUND "#0B6E4F"
+        COLOR "#FFFFFF"
+        RADIUS "8px"
+    END
+    LINK
+        COLOR "#0B6E4F"
+    END
+END STYLE
+BODY
+    USE "Hero"
+        heading "Replace with your headline offer"
+        subtext "One clear sentence: who this is for and what they get. Replace this placeholder with your real offer."
+        ctaText "Send an enquiry"
+        ctaUrl "#enquiry"
+    END USE
+    SECTION
+        H2 "Why it works"
+        COLUMNS
+            DIV
+                H3 "Benefit one"
+                P "Describe the first benefit in the customer's words, not yours."
+            END
+            DIV
+                H3 "Benefit two"
+                P "Describe the second benefit: what problem disappears?"
+            END
+            DIV
+                H3 "Benefit three"
+                P "Describe the third benefit: what can they do now that they could not before?"
+            END
+        END
+    END
+    USE "Pricing"
+        ctaUrl "#enquiry"
+    END USE
+    USE "Faq"
+        heading "Frequently asked questions"
+    END USE
+    SECTION
+        ID "enquiry"
+        USE "ContactForm"
+            subject "Landing page enquiry — {{project-name}}"
+        END USE
+    END
+    USE "Footer"
+        brand "{{project-name}}"
+        copyright "© {{project-name}}. All rights reserved."
+    END USE
+END BODY
+END PAGE

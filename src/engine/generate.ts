@@ -170,6 +170,16 @@ function block(keyword: string, arg: string | null, children: string[]): string[
   return [head, ...indent(children, 1), "END"];
 }
 
+/**
+ * Every generated section carries the shared "section" class
+ * (48px vertical padding, 32px on mobile — see stylesFile), so
+ * generated pages get consistent section rhythm by construction
+ * instead of relying on heading margins (spec 3.9 spacing audit).
+ */
+function sectionBlock(children: string[]): string[] {
+  return block("SECTION", null, [`CLASS "section"`, ...children]);
+}
+
 function link(text: string, url: string, extra: string[] = []): string[] {
   return block("LINK", null, [`TEXT ${q(text)}`, `URL ${q(url)}`, ...extra]);
 }
@@ -309,7 +319,7 @@ function reviewsSection(ctx: Ctx): string[] {
     if (row.length === 1) grid.push(...(row[0] as string[]));
     else grid.push(...block("COLUMNS", null, row.flat()));
   }
-  return block("SECTION", null, [`H2 "What customers say"`, ...grid]);
+  return sectionBlock([`H2 "What customers say"`, ...grid]);
 }
 
 function areasSection(ctx: Ctx): string[] {
@@ -323,7 +333,7 @@ function areasSection(ctx: Ctx): string[] {
   if (areas.length > 0) {
     lines.push(...block("LIST", null, areas.map((a) => `ITEM ${q(a)}`)));
   }
-  return block("SECTION", null, lines);
+  return sectionBlock(lines);
 }
 
 function photoBlock(ctx: Ctx, index: number, caption: boolean): string[] {
@@ -348,8 +358,8 @@ function homeBody(ctx: Ctx): string[] {
   const lines: string[] = [];
   const eyebrow = brief.tagline ?? `${pack.label}${brief.location?.city ? ` · ${brief.location.city}` : ""}`;
   lines.push(
-    ...block("SECTION", null, [
-      `TEXT ${q(eyebrow)}`,
+    ...sectionBlock([
+      `P ${q(eyebrow)}`,
       `H1 ${q(pack.heroHeadline(brief))}`,
       `P ${q(pack.heroSub(brief))}`,
       ...ctaLinks(ctx, 0),
@@ -359,7 +369,7 @@ function homeBody(ctx: Ctx): string[] {
   const services = brief.services ?? [];
   if (services.length > 0) {
     lines.push(
-      ...block("SECTION", null, [
+      ...sectionBlock([
         `H2 ${q(pack.servicesHeading(brief))}`,
         `P ${q(pack.servicesIntro(brief))}`,
         ...servicesGrid(ctx, services.slice(0, 3)),
@@ -368,7 +378,7 @@ function homeBody(ctx: Ctx): string[] {
     );
   }
   lines.push(
-    ...block("SECTION", null, [
+    ...sectionBlock([
       `H2 ${q(pack.whyHeading(brief))}`,
       ...block("LIST", null, pack.whyItems(brief).map((item) => `ITEM ${q(item)}`)),
     ]),
@@ -382,12 +392,14 @@ function homeBody(ctx: Ctx): string[] {
 function servicesBody(ctx: Ctx): string[] {
   const { brief, pack } = ctx;
   const lines: string[] = [
-    `H1 ${q(pack.servicesHeading(brief))}`,
-    `P ${q(pack.servicesIntro(brief))}`,
+    ...sectionBlock([
+      `H1 ${q(pack.servicesHeading(brief))}`,
+      `P ${q(pack.servicesIntro(brief))}`,
+    ]),
   ];
   const services = brief.services ?? [];
   if (services.length === 0) {
-    lines.push(`P "Our ${pack.serviceNounPlural} will be listed here soon. Contact us and we will be happy to help."`);
+    lines.push(...sectionBlock([`P "Our ${pack.serviceNounPlural} will be listed here soon. Contact us and we will be happy to help."`]));
   } else {
     for (const service of services) {
       const inner = [`H2 ${q(service.name)}`];
@@ -395,9 +407,9 @@ function servicesBody(ctx: Ctx): string[] {
       const facts: string[] = [];
       if (service.price) facts.push(`Price: ${service.price}`);
       if (service.duration) facts.push(`Duration: ${service.duration}`);
-      if (facts.length > 0) inner.push(`TEXT ${q(facts.join(" · "))}`);
+      if (facts.length > 0) inner.push(`P ${q(facts.join(" · "))}`);
       inner.push(...pill(pack.cta, pagePath(ctx, "contact"), ctx.palette.brand, ctx.palette.onBrand));
-      lines.push(...block("SECTION", null, inner));
+      lines.push(...sectionBlock(inner));
     }
   }
   const photos = brief.photos ?? [];
@@ -416,7 +428,7 @@ function servicesBody(ctx: Ctx): string[] {
         );
       }
     }
-    lines.push(...block("SECTION", null, gallery));
+    lines.push(...sectionBlock(gallery));
   }
   lines.push(`INCLUDE "partials/cta.kelik"`);
   return lines;
@@ -424,13 +436,13 @@ function servicesBody(ctx: Ctx): string[] {
 
 function pricesBody(ctx: Ctx): string[] {
   const { brief, pack } = ctx;
-  const lines: string[] = [
+  const inner: string[] = [
     `H1 "Prices"`,
     `P ${q(`Clear pricing for our ${pack.serviceNounPlural} — the price you see is the price you pay, agreed before we start.`)}`,
   ];
   const services = brief.services ?? [];
   if (services.length === 0) {
-    lines.push(`P "Prices will be listed here soon. Contact us for a quote."`);
+    inner.push(`P "Prices will be listed here soon. Contact us for a quote."`);
   } else {
     const rows: string[] = [
       ...block("ROW", null, [`CELL ${q(pack.serviceNoun === "dish" ? "Item" : "Service")}`, `CELL "Price"`, `CELL "Details"`]),
@@ -444,23 +456,25 @@ function pricesBody(ctx: Ctx): string[] {
         ]),
       );
     }
-    lines.push(...block("TABLE", null, rows));
-    lines.push(`P "Not sure which option suits you? Send the form or call us and we will talk it through — no obligation."`);
+    inner.push(...block("TABLE", null, rows));
+    inner.push(`P "Not sure which option suits you? Send the form or call us and we will talk it through — no obligation."`);
   }
+  const lines: string[] = [...sectionBlock(inner)];
   lines.push(`INCLUDE "partials/cta.kelik"`);
   return lines;
 }
 
 function aboutBody(ctx: Ctx): string[] {
   const { brief, pack } = ctx;
-  const lines: string[] = [`H1 ${q(`About ${brief.name}`)}`];
+  const inner: string[] = [`H1 ${q(`About ${brief.name}`)}`];
   for (const paragraph of pack.aboutParagraphs(brief)) {
-    if (paragraph.trim() !== "") lines.push(`P ${q(paragraph)}`);
+    if (paragraph.trim() !== "") inner.push(`P ${q(paragraph)}`);
   }
-  if (brief.established) lines.push(`P ${q(`Established in ${brief.established}.`)}`);
-  lines.push(...photoBlock(ctx, brief.photos && brief.photos.length > 1 ? 1 : 0, true));
+  if (brief.established) inner.push(`P ${q(`Established in ${brief.established}.`)}`);
+  inner.push(...photoBlock(ctx, brief.photos && brief.photos.length > 1 ? 1 : 0, true));
+  const lines: string[] = [...sectionBlock(inner)];
   if (brief.hoursText) {
-    lines.push(...block("SECTION", null, [`H2 "Opening hours"`, `P ${q(brief.hoursText)}`]));
+    lines.push(...sectionBlock([`H2 "Opening hours"`, `P ${q(brief.hoursText)}`]));
   }
   lines.push(...reviewsSection(ctx));
   lines.push(...areasSection(ctx));
@@ -502,9 +516,11 @@ function formBlock(ctx: Ctx): string[] {
 function contactBody(ctx: Ctx): string[] {
   const { brief, pack } = ctx;
   const lines: string[] = [
-    `H1 ${q(pack.cta)}`,
-    `P ${q(contactSummary(ctx))}`,
-    ...formBlock(ctx),
+    ...sectionBlock([
+      `H1 ${q(pack.cta)}`,
+      `P ${q(contactSummary(ctx))}`,
+      ...formBlock(ctx),
+    ]),
   ];
   const details: string[] = [`H2 "Contact details"`];
   if (brief.contact?.phone) {
@@ -522,7 +538,7 @@ function contactBody(ctx: Ctx): string[] {
   if (brief.hoursText) details.push(`P ${q(`Opening hours: ${brief.hoursText}`)}`);
   if (brief.socials?.facebook) details.push(...link("Facebook", brief.socials.facebook));
   if (brief.socials?.instagram) details.push(...link("Instagram", brief.socials.instagram));
-  lines.push(...block("SECTION", null, details));
+  lines.push(...sectionBlock(details));
   lines.push(...areasSection(ctx));
   return lines;
 }
@@ -626,12 +642,15 @@ function layoutFile(ctx: Ctx): string {
       `SIZE "17px"`,
       `LINEHEIGHT "1.6"`,
       `WIDTH "1100px"`,
+      // Flow spacing (spec 3.9 spacing audit): generated pages
+      // never rely on UA heading/paragraph margins.
+      `SPACING "16px"`,
       ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(palette.onBrand)}`, `RADIUS "10px"`]),
       ...block("LINK", null, [`COLOR TOKEN "brand"`]),
       ...block("HEADER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `STICKY "true"`]),
       ...block("H1", null, [`SIZE "42px"`, `WEIGHT "800"`, `LINEHEIGHT "1.15"`]),
       ...block("H2", null, [`SIZE "30px"`, `WEIGHT "800"`, `LINEHEIGHT "1.25"`]),
-      ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`]),
+      ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `PADDING "48px 0 32px"`]),
     ]).map((l, i, arr) => (i === arr.length - 1 ? "END STYLE" : l)),
     "",
     "BODY",
@@ -660,6 +679,12 @@ function stylesFile(ctx: Ctx): string {
     `// kelik: 3.6`,
     `// Project class library generated by the Kelik engine.`,
     ...block("STYLES", null, [
+      // Section rhythm (spec 3.9 spacing audit): every generated
+      // section breathes 48px top/bottom (32px on mobile).
+      ...block("CLASS", "section", [
+        `PADDING "48px 0"`,
+        ...block("MOBILE", null, [`PADDING "32px 0"`]),
+      ]),
       ...block("CLASS", "card", [
         `BACKGROUND "#FFFFFF"`,
         `BORDER ${q(`1px solid ${palette.cardBorder}`)}`,
@@ -688,7 +713,7 @@ function stylesFile(ctx: Ctx): string {
 
 function ctaPartial(ctx: Ctx): string {
   const { brief, pack, palette } = ctx;
-  const lines = block("SECTION", null, [
+  const lines = sectionBlock([
     ...block("DIV", null, [
       `CLASS "cta-band"`,
       `H2 ${q(pack.cta)}`,

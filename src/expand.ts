@@ -73,6 +73,16 @@ export interface ExpandOptions {
   pagePath?: string;
   /** Web3Forms access key from kelik.json "forms" (never a secret). */
   web3formsKey?: string;
+  /**
+   * Installed registry components (spec 3.10): COMPONENT
+   * declarations loaded from the project's components/ directory.
+   * A page COMPONENT with the same name overrides the installed
+   * one (with a KL3070 warning); installed components never warn
+   * when unused — they are a library, not page content.
+   */
+  externalComponents?: ComponentNode[];
+  /** Diagnostics from loading externalComponents (parse errors etc.). */
+  externalComponentDiagnostics?: Diagnostic[];
 }
 
 const MAX_INCLUDE_DEPTH = 16;
@@ -164,7 +174,7 @@ function expandOneUse(
       "KL3070",
       suggestion
         ? `Unknown component "${node.component}" in USE: did you mean "${suggestion}"? Components are declared with COMPONENT "${suggestion}" … END COMPONENT`
-        : `Unknown component "${node.component}" in USE: no COMPONENT "${node.component}" is declared on this page`,
+        : `Unknown component "${node.component}" in USE: no COMPONENT "${node.component}" is declared on this page or installed in the project (install one with kelik add, or declare COMPONENT "${node.component}" … END COMPONENT)`,
       node.nameSpan ?? node.span,
     );
     if (suggestion && node.nameSpan) {
@@ -916,23 +926,142 @@ function injectFormKeys(page: PageNode, options: ExpandOptions): void {
 }
 
 /**
+ * Tag every span of an installed COMPONENT (spec 3.10) with its
+ * source file, so diagnostics inside the template name the
+ * component file rather than the page using it.
+ */
+export function tagComponentFile(component: ComponentNode, file: string): void {
+  tagSpan(component.span, file);
+  tagSpan(component.nameSpan, file);
+  for (const prop of component.props) {
+    tagSpan(prop.span, file);
+    tagSpan(prop.nameSpan, file);
+  }
+  for (const child of component.body) tagNode(child, file);
+}
+
+/**
+ * Body-command words (mirrors the parser's BODY_COMMANDS plus
+ * USE/FIELD/TAB/DATASTATS): a PROP with one of these names can
+ * never be set from a USE block, because the USE parser reads
+ * the line as slot content.
+ */
+const UNSETTABLE_PROP_NAMES: ReadonlySet<string> = new Set([
+  "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
+  "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
+  "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
+  "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "SLIDE",
+  "FORM", "DATATABLE", "DATAFORM", "DATASTATS", "INCLUDE", "SLOT", "PAGES",
+  "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL",
+  "PAYBUTTON", "PLAYGROUND", "PRESET", "USE", "FIELD",
+]);
+
+/** Validate one COMPONENT's PROP declarations and template (KL3070/KL3071). */
+function validateComponent(component: ComponentNode, diagnostics: Diagnostic[]): void {
+  const propNames = new Set<string>();
+  for (const prop of component.props) {
+    const key = prop.name.toLowerCase();
+    // Prop names are set by identifier lines inside USE
+    // (`plan1Price "…"`), so they must be identifiers: start
+    // lowercase, then letters, digits or _. Hyphens cannot be
+    // written in a USE line, so they are rejected here rather
+    // than failing later at the USE site.
+    if (!/^[a-z][a-zA-Z0-9_]*$/.test(prop.name)) {
+      diagnostics.push(
+        error(
+          "KL3071",
+          `Invalid PROP name "${prop.name}" in COMPONENT "${component.name}": prop names are identifiers (start lowercase, then letters, digits or _ — e.g. "plan1Price"; hyphens cannot be written in a USE line)`,
+          prop.nameSpan ?? prop.span,
+        ),
+      );
+    }
+    // A prop named after a body command (button, text, form…)
+    // can never be set: inside USE the line parses as that
+    // command (slot content), not as a prop value.
+    if (UNSETTABLE_PROP_NAMES.has(prop.name.toUpperCase())) {
+      diagnostics.push(
+        error(
+          "KL3071",
+          `PROP name "${prop.name}" in COMPONENT "${component.name}" collides with the ${prop.name.toUpperCase()} command: a USE line starting with "${prop.name}" parses as slot content, so the prop could never be set — rename it (e.g. "${prop.name}Text")`,
+          prop.nameSpan ?? prop.span,
+        ),
+      );
+    }
+    if (propNames.has(key)) {
+      diagnostics.push(
+        error(
+          "KL3071",
+          `Duplicate PROP "${prop.name}" in COMPONENT "${component.name}": each prop may be declared once`,
+          prop.nameSpan ?? prop.span,
+        ),
+      );
+    }
+    propNames.add(key);
+    if (prop.required && prop.defaultValue !== null) {
+      diagnostics.push(
+        warning(
+          "KL3071",
+          `PROP "${prop.name}" in COMPONENT "${component.name}" is REQUIRED but also has a default value: the default wins and REQUIRED has no effect — remove one`,
+          prop.span,
+        ),
+      );
+    }
+  }
+  if (component.body.length === 0) {
+    diagnostics.push(
+      error(
+        "KL3070",
+        `COMPONENT "${component.name}" has an empty template: add body commands after the PROP lines`,
+        component.nameSpan ?? component.span,
+      ),
+    );
+  }
+}
+
+/**
  * Validate COMPONENT declarations (spec 3.8) and index them by
  * name: duplicates (KL3070), invalid/duplicate PROP names
  * (KL3071), empty templates and unused components (KL3070
- * warning). First declaration wins.
+ * warning). First declaration wins. Installed registry
+ * components (spec 3.10) seed the map first; a page COMPONENT
+ * with the same name overrides the installed one (KL3070
+ * warning), and installed components never warn when unused.
  */
-function buildComponentMap(page: PageNode, diagnostics: Diagnostic[]): Map<string, ComponentNode> {
+function buildComponentMap(
+  page: PageNode,
+  diagnostics: Diagnostic[],
+  external: ComponentNode[] = [],
+): Map<string, ComponentNode> {
   const map = new Map<string, ComponentNode>();
   const usedNames = new Set<string>();
   walkBody(page.body?.children ?? [], (node) => {
     if (node.kind === "Use") usedNames.add(node.component);
   });
-  for (const component of page.components) {
+  for (const component of external) {
     if (component.name.trim() === "") {
       diagnostics.push(error("KL3070", "COMPONENT needs a quoted name, e.g. COMPONENT \"PriceCard\"", component.span));
       continue;
     }
     if (map.has(component.name)) {
+      diagnostics.push(
+        error(
+          "KL3070",
+          `Duplicate installed COMPONENT "${component.name}": keeping the first declaration — remove one from the project's components`,
+          component.nameSpan ?? component.span,
+        ),
+      );
+      continue;
+    }
+    map.set(component.name, component);
+    validateComponent(component, diagnostics);
+  }
+  const pageNames = new Set<string>();
+  for (const component of page.components) {
+    if (component.name.trim() === "") {
+      diagnostics.push(error("KL3070", "COMPONENT needs a quoted name, e.g. COMPONENT \"PriceCard\"", component.span));
+      continue;
+    }
+    if (pageNames.has(component.name)) {
       diagnostics.push(
         error(
           "KL3070",
@@ -942,53 +1071,25 @@ function buildComponentMap(page: PageNode, diagnostics: Diagnostic[]): Map<strin
       );
       continue;
     }
-    map.set(component.name, component);
-    const propNames = new Set<string>();
-    for (const prop of component.props) {
-      const key = prop.name.toLowerCase();
-      if (!/^[a-z][a-z0-9_-]*$/.test(key)) {
-        diagnostics.push(
-          error(
-            "KL3071",
-            `Invalid PROP name "${prop.name}" in COMPONENT "${component.name}": prop names are lowercase slugs (letters, digits, - and _, starting with a letter)`,
-            prop.nameSpan ?? prop.span,
-          ),
-        );
-      }
-      if (propNames.has(key)) {
-        diagnostics.push(
-          error(
-            "KL3071",
-            `Duplicate PROP "${prop.name}" in COMPONENT "${component.name}": each prop may be declared once`,
-            prop.nameSpan ?? prop.span,
-          ),
-        );
-      }
-      propNames.add(key);
-      if (prop.required && prop.defaultValue !== null) {
-        diagnostics.push(
-          warning(
-            "KL3071",
-            `PROP "${prop.name}" in COMPONENT "${component.name}" is REQUIRED but also has a default value: the default wins and REQUIRED has no effect — remove one`,
-            prop.span,
-          ),
-        );
-      }
-    }
-    if (component.body.length === 0) {
+    pageNames.add(component.name);
+    if (map.has(component.name)) {
+      // Spec 3.10: a page COMPONENT overrides the installed
+      // registry component of the same name for this page.
       diagnostics.push(
-        error(
+        warning(
           "KL3070",
-          `COMPONENT "${component.name}" has an empty template: add body commands after the PROP lines`,
+          `COMPONENT "${component.name}" overrides the installed registry component "${component.name}" on this page: the page declaration wins — rename it to use the installed one`,
           component.nameSpan ?? component.span,
         ),
       );
     }
+    map.set(component.name, component);
+    validateComponent(component, diagnostics);
     if (!usedNames.has(component.name)) {
       // A component used only by another component still counts:
       // check templates too before warning.
       let usedInTemplate = false;
-      for (const other of page.components) {
+      for (const other of [...page.components, ...external]) {
         walkBody(other.body, (node) => {
           if (node.kind === "Use" && node.component === component.name) usedInTemplate = true;
         });
@@ -1038,8 +1139,12 @@ export function expandProgram(
     );
     // Spec 3.8: expand COMPONENT instantiations (USE) after
     // INCLUDEs so partials may contain USE and templates may
-    // contain INCLUDE.
-    const components = buildComponentMap(page, diagnostics);
+    // contain INCLUDE. Spec 3.10: installed registry components
+    // join the map (page declarations win).
+    if (options.externalComponentDiagnostics) {
+      diagnostics.push(...options.externalComponentDiagnostics);
+    }
+    const components = buildComponentMap(page, diagnostics, options.externalComponents ?? []);
     page.body.children = expandComponents(
       page.body.children,
       components,

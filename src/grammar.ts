@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.9";
+export const SPEC_VERSION = "3.10";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.9.0";
+export const COMPILER_VERSION = "3.10.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -65,8 +65,8 @@ export const INPUT_TYPES: string[] = [
   "TEXTAREA",
 ];
 
-/** Values allowed for a DATA FIELD type (spec 3.3; RELATION/OWNER spec 3.8 — SELECT/TEXTAREA are form-only). */
-export const FIELD_TYPES: string[] = ["TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE", "MONEY", "BOOL", "CHOICE", "RELATION", "OWNER"];
+/** Values allowed for a DATA FIELD type (spec 3.3; RELATION/OWNER spec 3.8; URL/IMAGE/ENUM spec 3.10 — SELECT/TEXTAREA are form-only). */
+export const FIELD_TYPES: string[] = ["TEXT", "EMAIL", "PASSWORD", "NUMBER", "TEL", "DATE", "MONEY", "BOOL", "CHOICE", "ENUM", "URL", "IMAGE", "RELATION", "OWNER"];
 
 /** ONDELETE behaviours for RELATION fields (spec 3.8). */
 export const ONDELETE_MODES: string[] = ["RESTRICT", "CASCADE", "SETNULL"];
@@ -89,7 +89,8 @@ export const HEAD_PROPS: PropSpec[] = [
   { name: "DESCRIPTION", type: "string", required: false, description: "Meta description for search engines." },
   { name: "LANGUAGE", type: "string", required: false, description: "Page language, e.g. \"English\"." },
   { name: "AUTHOR", type: "string", required: false, description: "Page author." },
-  { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it." },
+  { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget." },
+  { name: "REQUESTS", type: "string", required: false, description: "Spec 3.10. External-request budget: the maximum number of distinct http(s) image/video URLs the page may load, e.g. REQUESTS \"3\". Compilation fails with KL3085 when the emitted page makes more external requests (the proof record's requests count); an invalid format is KL3087. Append RELAXED \"reason\" to downgrade an exceedance to warning KL3086 with the reason recorded in the proof. A kelik.json \"requestBudget\" sets the project default; a page REQUESTS overrides it." },
   { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
   { name: "TARGET", type: "string", required: false, values: ["html", "canvas"], description: "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024." },
   { name: "EDIT", type: "boolean", required: false, description: "TRUE enables Click-to-Edit mode (spec 2.1): the page compiles to an editable canvas page (page.edit.html) where clicking text edits it in place and Save downloads the updated .kelik source. Edit mode selects the canvas target, overriding TARGET \"html\" (the CLI prints a note). The CLI --edit flag enables it for one compile. Default FALSE; zero output cost when absent." },
@@ -133,6 +134,7 @@ export const FORM_PROPS: PropSpec[] = [
   { name: "SUBJECT", type: "string", required: false, description: "Email subject sent with Web3Forms submissions." },
   { name: "SUCCESS", type: "string", required: false, description: "Message shown after a confirmed (2xx) submission. Default: \"Thank you! Your message has been received.\"" },
   { name: "ERROR", type: "string", required: false, description: "Message shown when delivery fails. Default: \"Sorry — your message could not be sent. Please try again or contact us directly.\"" },
+  { name: "DESTINATION", type: "string", required: false, description: "Spec 3.10. A named delivery destination: DESTINATION \"crm\" \"https://hooks.example.com/crm\" (or DESTINATION \"email\" \"web3forms\"). Repeatable. Declaring destinations switches the form to checked routing: every INPUT must carry SEND \"name,…\" naming declared destinations — a field sent nowhere is KL3089, a field sent to an undeclared destination is KL3090, and a malformed/duplicate DESTINATION is KL3091. The runtime POSTs each destination only its SEND fields. ACTION remains the implicit destination \"action\" for forms that declare no DESTINATION." },
 ];
 
 /** Properties allowed inside STYLE and STYLE element rules. All optional strings. */
@@ -539,6 +541,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "LABELSIZE", type: "string", required: false, description: "Spec 3.4. Field label size, e.g. \"14.72px\" (labels are weight 800)." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
       { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the field and makes it uneditable." },
+      { name: "SEND", type: "string", required: false, description: "Spec 3.10. Comma-separated DESTINATION names this field is sent to, e.g. SEND \"crm,email\". Required on every INPUT once the FORM declares DESTINATIONs: a field with no SEND is KL3089 and a SEND naming an undeclared destination is KL3090. The field's value is POSTed only to its SEND destinations." },
       { name: "SHOWIF", type: "string", required: false, description: "Spec 3.7. Show this field only while another field matches: SHOWIF \"Experience EQUALS Yes\" (EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). While hidden the field is disabled and never submits. The watched field must exist in the same FORM (KL3047)." },
       { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
       { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
@@ -626,7 +629,7 @@ export const COMMANDS: CommandSpec[] = [
     ],
     children: ["PRESET"],
     example: 'PLAYGROUND\n    COMPILER "kelik-compiler.js"\n    PRESET "Hello page"\n        CODE "PAGE \\"Hello\\"\\nBODY\\n    H1 \\"Hello\\"\\nEND BODY\\nEND PAGE"\n    END\nEND',
-    description: "Live Kelik playground (spec 3.9): holds PRESET blocks only (KL3076 otherwise). HTML emits an editor with preset buttons, a live preview iframe, diagnostics and the real output size/proof summary, wired to the COMPILER bundle. Canvas renders the presets as code samples with a note; the mirror carries the same text. Without JavaScript the presets remain readable as code.",
+    description: "Live Kelik playground (spec 3.9): holds PRESET blocks only (KL3076 otherwise). HTML emits an editor with preset buttons, a live preview iframe, diagnostics and the real output size/proof summary, wired to the COMPILER bundle. Spec 3.10 adds share links: the Copy share link button encodes the editor source into the URL hash (deflate + base64url), and opening such a link loads that source into the editor; an invalid hash loads the default preset. Canvas renders the presets as code samples with a note; the mirror carries the same text. Without JavaScript the presets remain readable as code.",
   },
   {
     name: "PRESET",
@@ -726,7 +729,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "ROLES", type: "string", required: false, description: "Spec 3.8, Supabase backend: comma-separated role names for this project, e.g. ROLES \"owner,staff,kitchen,customer\". Generated SQL constrains profiles.role to the union of declared roles (default owner/staff/kitchen). PERMIT actors must be declared roles or public/authenticated/owner-row (KL3064)." },
       { name: "PERMIT", type: "string", required: false, description: "Spec 3.8, Supabase backend: one access rule per line — PERMIT \"READ staff,owner\", PERMIT \"WRITE owner-row,staff\", PERMIT \"DELETE owner\". Actors: public (anyone), authenticated (any signed-in user), owner-row (the row's OWNER field equals the signed-in user), or a role name from ROLES. Compiled to row-level-security policies. Operations without a PERMIT keep the defaults: staff read/write, owner delete, public read only with PUBLIC TRUE, plus owner-row read/write when the table has an OWNER field. PERMIT READ public on a table with PRIVATE fields is KL3058." },
     ],
-    children: ["FIELD"],
+    children: ["FIELD", "RECORD"],
     example: 'DATA "orders" GITHUB "owner/repo"\n    FIELD "name" TEXT PRIVATE\n    FIELD "phone" TEL PRIVATE\n    FIELD "sofa" TEXT\nEND',
     description: "A Kelik Data table (spec 3.3 GitHub backend; spec 3.7 Supabase backend; spec 3.8 MySQL/PostgreSQL backends). Page-level block (direct child of PAGE). The DATA language is identical on every backend — the author switches one word. GitHub: the table lives in the named repository as data/<table>.json with its schema in schema.json; reads and writes go through the GitHub Contents API with SHA-checked commits and bounded conflict retry; PRIVATE fields are AES-GCM-encrypted in the browser before anything is sent. Supabase: the table is a Postgres table created by `kelik db create --backend supabase` (generated SQL: RLS policies, moderation status column, realtime, RPCs); PRIVATE fields are restricted by row-level security and ENCRYPTED fields are additionally AES-GCM-encrypted client-side. MySQL/PostgreSQL: the table lives in the owner's own database behind a generated serverless API (`kelik db create --backend mysql|postgres` writes the SQL schema plus a deployable Cloudflare Worker / Vercel function API with parameterized queries, token auth and PERMIT enforcement; credentials live only in the API's environment). Choose GitHub for free, small, tens-of-writes-a-day data; Supabase for managed realtime/transactions/roles/payments; MySQL/PostgreSQL when the data must live in a database the owner already runs.",
   },
@@ -735,7 +738,14 @@ export const COMMANDS: CommandSpec[] = [
     kind: "leaf",
     props: [],
     example: 'FIELD "phone" TEL PRIVATE',
-    description: "One column of a DATA table (spec 3.3). Form: FIELD \"name\" TYPE [\"options\"|\"target\"] [PRIVATE] [ENCRYPTED] [PERUSER] [REQUIRED] [ONDELETE CASCADE]. TYPE is one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE, MONEY, BOOL, CHOICE, RELATION, OWNER (KL3031 otherwise); CHOICE carries comma-separated options: FIELD \"size\" CHOICE \"S,M,L\"; RELATION carries its target table: FIELD \"customer_id\" RELATION \"customers\" (spec 3.8 — a foreign key on Supabase, a stored record id resolved client-side on GitHub; ONDELETE RESTRICT (default) / CASCADE / SETNULL; forms render a picker of target records; unknown targets are KL3063). OWNER (spec 3.8, Supabase only) holds the signed-in user's id: forms never ask for it, generated RLS lets each user see/edit only their own rows unless PERMIT says otherwise. PERUSER (spec 3.8) with ENCRYPTED derives the AES-GCM key per signed-in user instead of one shared password key; it requires an OWNER field (KL3064). PRIVATE marks client data: on the GitHub backend values are AES-GCM-encrypted client-side before storage and the compiler refuses PRIVATE fields in public repositories (KL3033); on the Supabase backend PRIVATE fields are restricted by row-level security and forbid PUBLIC tables (KL3058), and ENCRYPTED adds client-side AES-GCM on top so the database holds only ciphertext. Names are lowercase slugs (KL3037 for invalid or reserved names: id, created, updated, plus created_at/updated_at/status on Supabase). FIELD only belongs inside DATA.",
+    description: "One column of a DATA table (spec 3.3). Form: FIELD \"name\" TYPE [\"options\"|\"target\"] [PRIVATE] [ENCRYPTED] [PERUSER] [REQUIRED] [ONDELETE CASCADE]. TYPE is one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE, MONEY, BOOL, CHOICE, ENUM, URL, IMAGE, RELATION, OWNER (KL3031 otherwise); CHOICE and ENUM (spec 3.10, stored as CHOICE) carry comma-separated options: FIELD \"size\" CHOICE \"S,M,L\"; URL holds an http/https/mailto/tel or relative link and IMAGE an image URL/path (both type-checked in RECORD seeds, KL3077); RELATION carries its target table: FIELD \"customer_id\" RELATION \"customers\" (spec 3.8 — a foreign key on Supabase, a stored record id resolved client-side on GitHub; ONDELETE RESTRICT (default) / CASCADE / SETNULL; forms render a picker of target records; unknown targets are KL3063). OWNER (spec 3.8, Supabase only) holds the signed-in user's id: forms never ask for it, generated RLS lets each user see/edit only their own rows unless PERMIT says otherwise. PERUSER (spec 3.8) with ENCRYPTED derives the AES-GCM key per signed-in user instead of one shared password key; it requires an OWNER field (KL3064). PRIVATE marks client data: on the GitHub backend values are AES-GCM-encrypted client-side before storage and the compiler refuses PRIVATE fields in public repositories (KL3033); on the Supabase backend PRIVATE fields are restricted by row-level security and forbid PUBLIC tables (KL3058), and ENCRYPTED adds client-side AES-GCM on top so the database holds only ciphertext. Names are lowercase slugs (KL3037 for invalid or reserved names: id, created, updated, plus created_at/updated_at/status on Supabase). FIELD only belongs inside DATA.",
+  },
+  {
+    name: "RECORD",
+    kind: "block",
+    props: [],
+    example: 'RECORD\n    "name" "Soup of the day"\n    "price" "4.50"\n    "available" TRUE\nEND RECORD',
+    description: "One compile-time seed record inside DATA (spec 3.10). Each line is \"field\" \"value\" (or \"field\" TRUE/FALSE for BOOL fields). Every value is type-checked against the table's FIELD declarations at compile time: a type mismatch is KL3077, a missing REQUIRED field KL3078, an undeclared field KL3079, an ENUM/CHOICE value outside the declared options KL3081, and a repeated field KL3082. PRIVATE/OWNER fields cannot be seeded (KL3077). `kelik db create` writes RECORDs as the table's initial records (ids seed-1, seed-2, …); record values are never embedded in the compiled page. A DATA block with RECORDs but no FIELDs is an untyped collection: it compiles with warning KL3080 and its records are not type-checked.",
   },
   {
     name: "DATATABLE",
@@ -910,12 +920,12 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3023", meaning: "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)." },
   { code: "KL3024", meaning: "Invalid HEAD TARGET: the value must be \"html\" or \"canvas\" (spec 2.0; the CLI --target flag overrides TARGET, and with neither the target is \"html\")." },
   { code: "KL3025", meaning: "Layout structure (spec 3.0): COLUMNS with fewer than 2 or more than 4 column children or a non-DIV/SECTION child; CAROUSEL with a non-SLIDE child or no slides; SLIDE outside CAROUSEL; STICKY outside HEADER (warning; the content still renders in a fallback form)." },
-  { code: "KL3026", meaning: "Invalid size value (spec 3.0): IMAGE RADIUS/WIDTH/HEIGHT, page-level STYLE WIDTH (a px value between 480px and 1600px), LETTERSPACING or MARGINTOP/MARGINBOTTOM is malformed or out of range (error, with a fix)." },
+  { code: "KL3026", meaning: "Invalid size value (spec 3.0; extended spec 3.10): a length-typed property (SIZE, WIDTH, HEIGHT, PADDING, MARGIN, RADIUS, GAP, LINEHEIGHT, IMAGE RADIUS/WIDTH/HEIGHT, page-level STYLE WIDTH — a px value between 480px and 1600px — LETTERSPACING, MARGINTOP/MARGINBOTTOM and the px-metric props) is malformed, uses an unsupported unit (supported: px, %, em, rem, vw, vh, ch; bare 0; clamp() where documented), or is out of range (error, with a fix suggesting the likely intended unit)." },
   { code: "KL3027", meaning: "BACKGROUNDIMAGE without BGALT (spec 3.0): a hero background image needs an accessible description (warning)." },
   { code: "KL3028", meaning: "Invalid heading ACCENT (spec 3.1): the segment does not occur in the heading TEXT (segments must occur in order and must not overlap), the segment is empty, or the colour is not a valid CSS colour (error, with a fix)." },
   { code: "KL3029", meaning: "Misplaced CALLBAR content (spec 3.1): CALLBAR holds LINK/BUTTON actions only (2-4 of them) and belongs as a direct child of BODY (warning; other children still render in a fallback form)." },
   { code: "KL3030", meaning: "Secret in source (spec 3.3): a GitHub-token-shaped string (ghp_/github_pat_/…) or a TOKEN property appears in the source. Tokens are entered at runtime and never written in source or embedded in output (error; remove the secret and rotate it if it was real)." },
-  { code: "KL3031", meaning: "Invalid DATA schema (spec 3.3): table name is not a lowercase slug, a table has no FIELD lines, a FIELD type is not one of TEXT/EMAIL/PASSWORD/NUMBER/TEL/DATE/MONEY/BOOL/CHOICE/RELATION/OWNER, a field name repeats, two DATA blocks share a table name, or FIELD appears outside DATA (error)." },
+  { code: "KL3031", meaning: "Invalid DATA schema (spec 3.3): table name is not a lowercase slug, a table has no FIELD lines (and no RECORD seeds), a FIELD type is not one of TEXT/EMAIL/PASSWORD/NUMBER/TEL/DATE/MONEY/BOOL/CHOICE/ENUM/URL/IMAGE/RELATION/OWNER, a CHOICE/ENUM field has no options, a field name repeats, two DATA blocks share a table name, or FIELD/RECORD appears outside DATA (error)." },
   { code: "KL3032", meaning: "Invalid DATA repository reference (spec 3.3): GITHUB is missing or is not \"owner/repo\", or REPO is not \"private\"/\"public\" (error)." },
   { code: "KL3033", meaning: "PRIVATE fields in a public repository (spec 3.3): a DATA table with PRIVATE fields targets a public GitHub repository. Private client data never goes to a public repo, not even encrypted — make the repository private (error)." },
   { code: "KL3034", meaning: "Data binding problem (spec 3.3): DATATABLE/DATAFORM names a table with no DATA block, a write view (EDITABLE TRUE or SUBMIT \"direct\") has no ACCOUNT block, or a DATA table is never displayed (error for bindings/writes, warning for an unused table)." },
@@ -958,8 +968,31 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3059", meaning: "ACTION/CALL binding (spec 3.7): invalid or duplicate ACTION, TABLE/DECREMENT/INSERT naming no suitable Supabase table/field, CALL or ROWCALL naming no ACTION, or a bad QTY (error)." },
   { code: "KL3060", meaning: "Realtime on the wrong backend (spec 3.7): LIVE or ROWCALL on a GitHub-backend table — realtime channels and RPCs need the Supabase backend (error)." },
   { code: "KL3061", meaning: "Payments (spec 3.7): unsupported PAYMENT provider, missing/non-Stripe Payment Link, bad LINK amount, PAYBUTTON with nothing to pay with, or AMOUNT naming no FIELD (error)." },
+  { code: "KL3077", meaning: "RECORD type mismatch (spec 3.10): a seed RECORD value does not fit its FIELD type (NUMBER/MONEY not numeric, DATE not a real YYYY-MM-DD date, BOOL not TRUE/FALSE, EMAIL/TEL/URL/IMAGE malformed, a quoted string where a boolean belongs or vice versa), or a RECORD sets a PRIVATE/OWNER field, which cannot be seeded from source (error, with a fix where a correction is mechanical)." },
+  { code: "KL3078", meaning: "RECORD missing required field (spec 3.10): a seed RECORD omits a FIELD declared REQUIRED (error, with a fix inserting a placeholder line)." },
+  { code: "KL3079", meaning: "RECORD unknown field (spec 3.10): a seed RECORD sets a field the DATA table does not declare (error, with a did-you-mean fix)." },
+  { code: "KL3080", meaning: "Untyped DATA collection (spec 3.10): a DATA block declares RECORD seeds but no FIELD schema, so the records cannot be type-checked. Add FIELD declarations to get compile-time checking (warning; compilation succeeds)." },
+  { code: "KL3081", meaning: "RECORD enum value (spec 3.10): a seed RECORD value for a CHOICE/ENUM field is not one of the declared options (error, with a fix naming the closest option)." },
+  { code: "KL3082", meaning: "RECORD duplicate field (spec 3.10): a seed RECORD sets the same field twice (error, with a fix removing the duplicate line)." },
+  { code: "KL3083", meaning: "Field-reference type mismatch (spec 3.10): a DATATABLE FILTER value does not fit the filtered field's type (e.g. FILTER \"price=abc\" on a NUMBER field, or a CHOICE value outside the declared options) (error, with a fix)." },
+  { code: "KL3084", meaning: "Form field without a usable label (spec 3.10): an INPUT NAME is present but empty, blank or symbol-only, so the rendered label announces nothing useful to screen readers. A wholly missing NAME is KL3002 instead. Give the field a NAME naming what it collects (warning, with a fix)." },
+  { code: "KL3085", meaning: "Request budget exceeded (spec 3.10): the emitted page makes more external requests (distinct http(s) image/video URLs) than the REQUESTS budget (or the kelik.json \"requestBudget\" default) allows (error; output withheld, stats still measured)." },
+  { code: "KL3086", meaning: "Budget exceeded but relaxed (spec 3.10): the page is over its byte or request budget, but BUDGET/REQUESTS carries RELAXED \"reason\", so compilation succeeds and the reason is recorded in the proof record (warning)." },
+  { code: "KL3087", meaning: "Invalid REQUESTS format (spec 3.10): expected a whole number of external requests such as \"3\" (error, with a fix)." },
+  { code: "KL3088", meaning: "RELAXED without a reason (spec 3.10): BUDGET/REQUESTS RELAXED must carry a non-empty reason string, which is recorded in the proof record (error, with a fix)." },
+  { code: "KL3089", meaning: "Form field flows nowhere (spec 3.10): the FORM declares DESTINATIONs but this INPUT has no SEND naming one, so its value would be collected and sent nowhere. Add SEND \"<destination>\" (error, with a fix)." },
+  { code: "KL3090", meaning: "Form field sent to an undeclared destination (spec 3.10): an INPUT SEND names a destination the FORM does not declare with DESTINATION (or ACTION) (error, with a did-you-mean fix)." },
+  { code: "KL3091", meaning: "Invalid DESTINATION (spec 3.10): a DESTINATION name is not a lowercase slug, repeats another destination (\"action\" is reserved for the ACTION endpoint), or its endpoint is not \"web3forms\" or an https URL (error)." },
+  { code: "KL3092", meaning: "Unused DESTINATION (spec 3.10): a declared form destination receives no fields — no INPUT SENDs to it (warning)." },
+  { code: "KL3093", meaning: "Invalid colour value (spec 3.10): a colour-typed property (COLOR, BACKGROUND, BORDER colours, SHADOW/OVERLAY colours, FOCUSCOLOR and the other colour props, including values arriving via design tokens and classes) is not a valid colour: #RGB/#RGBA/#RRGGBB/#RRGGBBAA, rgb()/rgba()/hsl()/hsla() with valid components, a CSS named colour, or (for BACKGROUND) a gradient whose stops are valid colours. Invalid colours never pass silently into CSS (error, with a fix suggesting the nearest valid form)." },
+  { code: "KL3094", meaning: "Broken local link (spec 3.10): a LINK or ACCENT link targets a local page (e.g. \"pricess.html\") that is not among the project's known pages (kelik.json \"pages\"). Fix the path or add the page (error, with a did-you-mean fix). External URLs and #anchors are not existence-checked." },
+  { code: "KL3095", meaning: "Local link could not be verified (spec 3.10): a LINK or ACCENT link targets a local page, but this compile has no authoritative project page list (single-file compile), so the target's existence cannot be confirmed. Compile the project (kelik build) to verify local links as errors (KL3094) (warning)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
+  { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },
+  { code: "KL4081", meaning: "Invalid registry index or component source (spec 3.10): the index fails schema validation, or a component file does not parse as COMPONENT blocks / declares a different component than the index promises; nothing is installed (error)." },
+  { code: "KL4082", meaning: "Unknown component name in the chosen registry (spec 3.10) (error)." },
+  { code: "KL4083", meaning: "Template problem (spec 3.10): unknown template name, or kelik new target directory is not empty without --force (error)." },
 ];
 
 /** Structural view of a plugin command (see plugins.ts PluginCommand). */

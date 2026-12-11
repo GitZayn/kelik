@@ -1,0 +1,24 @@
+// kelik: 3.10
+PAGE "About"
+HEAD
+    TITLE "About | {{project-name}}"
+    DESCRIPTION "Replace this with one sentence about your story for search engines."
+END HEAD
+LAYOUT "main"
+BODY
+    H1 "About {{project-name}}"
+    P "Tell your story here: when you started, why you started, and what you care about doing well. Real details build more trust than slogans."
+    SECTION
+        H2 "Why customers choose us"
+        LIST
+            ITEM "Replace with a real reason customers pick you"
+            ITEM "Replace with a real reason customers pick you"
+            ITEM "Replace with a real reason customers pick you"
+        END
+    END
+    SECTION
+        H2 "Areas we cover"
+        P "List the towns or areas you serve, so customers (and search engines) can tell you are local."
+    END
+END BODY
+END PAGE

@@ -14,6 +14,7 @@ import path from "node:path";
 import { compile, type CompileResult } from "../compiler.js";
 import type { ExpandOptions, ProjectPage, ResolvedFile } from "../expand.js";
 import { parseStylesFile } from "../parser.js";
+import { parseBudget, parseRequestBudget } from "../proof.js";
 import type { ProjectPageEntry } from "../project.js";
 
 export type ProjectFiles = Record<string, string>;
@@ -28,6 +29,10 @@ export interface ProjectConfig {
   styles: string | null;
   pages: ProjectPageEntry[];
   web3formsKey?: string;
+  /** Project default byte budget (kelik.json "budget"). */
+  budget: number | null;
+  /** Project default request budget (kelik.json "requestBudget", spec 3.10). */
+  requestBudget: number | null;
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "qa"]);
@@ -74,6 +79,8 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
     tokens: {},
     styles: null,
     pages: [],
+    budget: null,
+    requestBudget: null,
   };
   const raw = files["kelik.json"];
   if (raw === undefined) return fallback;
@@ -118,6 +125,18 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
   if (record.forms !== null && typeof record.forms === "object" && !Array.isArray(record.forms)) {
     const key = (record.forms as Record<string, unknown>).web3formsKey;
     if (typeof key === "string" && key.trim() !== "") config.web3formsKey = key.trim();
+  }
+  if (typeof record.budget === "string") config.budget = parseBudget(record.budget);
+  else if (typeof record.budget === "number" && Number.isFinite(record.budget) && record.budget >= 0) {
+    config.budget = Math.floor(record.budget);
+  }
+  if (typeof record.requestBudget === "string") config.requestBudget = parseRequestBudget(record.requestBudget);
+  else if (
+    typeof record.requestBudget === "number" &&
+    Number.isFinite(record.requestBudget) &&
+    record.requestBudget >= 0
+  ) {
+    config.requestBudget = Math.floor(record.requestBudget);
   }
   return config;
 }
@@ -193,6 +212,8 @@ export function buildProject(files: ProjectFiles): ProjectBuild {
     const result = compile(source, {
       target: config.target ?? undefined,
       sourceName: path.posix.basename(page.file),
+      defaultBudget: config.budget,
+      defaultRequestBudget: config.requestBudget,
       expand: expandOptionsFromFiles(files, config, page.path),
     });
     pages.push({ file: page.file, path: page.path, result });

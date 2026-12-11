@@ -1,0 +1,28 @@
+// Kelik registry component: hero (spec 3.10).
+// A full-bleed opening band: one H1 (use once per page), a
+// supporting line and a call-to-action pill. Extra content can
+// follow the button through the SLOT.
+//
+//   USE "Hero"
+//       heading "Plumbing you can rely on"
+//   END USE
+COMPONENT "Hero"
+    PROP "heading" TEXT REQUIRED
+    PROP "subtext" TEXT "Replace this with one clear sentence about what you do and who it is for."
+    PROP "ctaText" TEXT "Get in touch"
+    PROP "ctaUrl" TEXT "contact.html"
+    PROP "background" TEXT "#0B6E4F"
+    SECTION
+        BACKGROUND "{{background}}"
+        COLOR "#FFFFFF"
+        H1 "{{heading}}"
+        P "{{subtext}}"
+        LINK
+            TEXT "{{ctaText}}"
+            URL "{{ctaUrl}}"
+            BACKGROUND "#FFFFFF"
+            COLOR "#14213D"
+        END
+        SLOT "content"
+    END
+END COMPONENT

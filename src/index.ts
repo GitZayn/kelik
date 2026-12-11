@@ -33,14 +33,29 @@ export {
 export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
 export {
   parseBudget,
+  parseRequestBudget,
+  pageBudgetBytes,
+  pageBudgetRelaxed,
+  pageRequestBudget,
   formatSize,
   badgeTextFor,
   contrastRatio,
   extractProof,
+  extractFormLabels,
+  tapTargetsCanvas,
+  tapTargetsHtml,
+  a11yChecks,
+  a11yChecksClaim,
+  expandA11yChecks,
+  NAMED_COLOR_NAMES,
   BADGE_URL,
   type ProofRecord,
   type ContrastPair,
+  type SceneLike,
 } from "./proof.js";
+export { type KnownPages } from "./semantic.js";
+export { seedRecords, validateRecordValues } from "./data/schema.js";
+export { formConfig, proofFormsClaim, destinationsAttr, type FormConfig, type FormDestination, type ProofFormsClaim } from "./forms.js";
 export { applyEdits, applyFix } from "./fixes.js";
 export {
   createRegistry,
@@ -190,3 +205,9 @@ export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js
 export { handleMessage, handleLine, runStdioServer, SUPPORTED_PROTOCOLS, DEFAULT_PROTOCOL, type JsonRpcRequest, type JsonRpcResponse } from "./mcp/server.js";
 export { MCP_TOOLS, callTool, type McpToolDefinition, type McpToolResult } from "./mcp/tools.js";
 export { buildLanguageCard, LANGUAGE_RULES } from "./mcp/language-card.js";
+
+// Developer experience (spec 3.10) — formatter, fix diffs, LSP server.
+export { formatSource, checkFormatted, canonicalPropOrder, scanBlocks, scanLineText, type FormatOptions, type FormatResult, type FormatCheckResult, type ScannedLine, type ScannedLineText, type LineToken } from "./fmt.js";
+export { fixDiff, renderFixDiff, formatDiagnosticsWithDiffs, MAX_DIFF_LINES, MAX_DIFF_LINE_LENGTH, type FixDiff, type FixDiffLine } from "./diff.js";
+export { LspServer, FrameParser, encodeFrame, runLspStdioServer, type LspMessage } from "./lsp/server.js";
+export { computeDiagnostics, hoverAt, completionsAt, formattingEdits, codeActionsFor, loadProjectContext, toLspDiagnostic, uriToPath, pathToUri, type LspPosition, type LspRange, type LspDiagnostic, type LspHover, type LspCompletionItem, type LspTextEdit, type LspCodeAction, type ProjectContext, type DocumentDiagnostics } from "./lsp/features.js";

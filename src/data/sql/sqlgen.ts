@@ -21,7 +21,7 @@
  * here only shapes storage. The file contains no secrets.
  */
 
-import type { DataFieldSchema, DataTableSchema } from "../schema.js";
+import type { DataFieldSchema, DataRecord, DataTableSchema } from "../schema.js";
 import { ownerFieldOf } from "../schema.js";
 
 export type SqlDialect = "mysql" | "postgres";
@@ -160,4 +160,64 @@ export function generateSqlSchema(tables: DataTableSchema[], dialect: SqlDialect
     parts.push(``, tableSql(table, dialect));
   }
   return `${parts.join("\n")}\n`;
+}
+
+/** SQL literal for one seed value, by field type. */
+function seedLiteral(field: DataFieldSchema, value: unknown, dialect: SqlDialect): string {
+  const text = String(value);
+  switch (field.type.toUpperCase()) {
+    case "NUMBER":
+      return text;
+    case "MONEY":
+      return text.replace(/^[£$€]/, "");
+    case "BOOL":
+      return dialect === "mysql" ? (text.toLowerCase() === "true" ? "1" : "0") : text.toLowerCase();
+    default:
+      return sqlString(text);
+  }
+}
+
+/**
+ * INSERT statements for RECORD seeds (spec 3.10). Ids are the
+ * deterministic seed-N ids; RELATION values naming a seed id of
+ * the target table resolve to that seed. Queue tables seed as
+ * approved (owner data, not a pending submission). Idempotent:
+ * re-running the file skips rows that already exist.
+ */
+export function generateSeedSql(
+  tables: DataTableSchema[],
+  seedsByTable: Map<string, DataRecord[]>,
+  dialect: SqlDialect,
+): string {
+  const q = dialect === "mysql" ? "`" : '"';
+  const parts: string[] = [];
+  for (const table of tables) {
+    const seeds = seedsByTable.get(table.name) ?? [];
+    if (seeds.length === 0) continue;
+    const name = sqlIdent(table.name);
+    for (const seed of seeds) {
+      const columns = [`${q}id${q}`];
+      const values = [sqlString(seed.id)];
+      if (table.submit === "queue") {
+        columns.push(`${q}status${q}`);
+        values.push(sqlString("approved"));
+      }
+      for (const field of table.fields) {
+        if (field.owner || field.private || field.encrypted) continue;
+        const value = seed.fields[field.name];
+        if (value === undefined) continue;
+        columns.push(`${q}${sqlIdent(field.name)}${q}`);
+        values.push(seedLiteral(field, value, dialect));
+      }
+      if (dialect === "mysql") {
+        parts.push(`INSERT IGNORE INTO ${q}${name}${q} (${columns.join(", ")}) VALUES (${values.join(", ")});`);
+      } else {
+        parts.push(
+          `insert into ${q}${name}${q} (${columns.join(", ")}) values (${values.join(", ")}) on conflict ("id") do nothing;`,
+        );
+      }
+    }
+  }
+  if (parts.length === 0) return "";
+  return `\n-- Seed records from RECORD blocks (spec 3.10), validated at compile time.\n${parts.join("\n")}\n`;
 }
