@@ -211,6 +211,7 @@ const ALWAYS_BLOCK = new Set([
   "FOOTER", "DIV", "LIST", "TABLE", "SIDEBAR", "ROW", "COLUMNS",
   "CAROUSEL", "CALLBAR", "TABS", "ACCORDION", "PLAYGROUND", "MODAL",
   "TAB", "PRESET", "OPENHOURS", "CLASS",
+  "STEP", "STEPS", "MOSAIC", "CONSENT",
 ]);
 
 /** Block form when written without a string argument. */
@@ -222,7 +223,7 @@ const BARE_BLOCK = new Set([
 /** Block form only when the following lines are its props/children. */
 const MAYBE_BLOCK = new Set([
   "DATATABLE", "DATAFORM", "DATASTATS", "COUNTDOWN", "CALL",
-  "PAYBUTTON", "USE", "ITEM",
+  "PAYBUTTON", "USE", "ITEM", "COUNTER", "BACKTOTOP",
 ]);
 
 const CLASS_VARIANTS = new Set(["HOVER", "ACTIVE", "FOCUS", "MOBILE", "TABLET"]);
@@ -390,6 +391,8 @@ const END_LABELS: Record<string, string | null> = {
   OpenHours: "OPENHOURS", Use: "USE", Call: "CALL",
   PayButton: "PAYBUTTON", DataTable: "DATATABLE", DataForm: "DATAFORM",
   DataStats: "DATASTATS", Plugin: null,
+  Counter: "COUNTER", FormStep: "STEP", Steps: "STEPS", Mosaic: "MOSAIC",
+  Consent: "CONSENT", BackToTop: "BACKTOTOP",
 };
 
 const KIND_TO_COMMAND: Record<string, string> = {
@@ -401,6 +404,8 @@ const KIND_TO_COMMAND: Record<string, string> = {
   PayButton: "PAYBUTTON", Action: "ACTION", Function: "FUNCTION",
   Schedule: "SCHEDULE", Payment: "PAYMENT", Account: "ACCOUNT",
   Font: "FONT", Data: "DATA",
+  Counter: "COUNTER", Steps: "STEPS", Mosaic: "MOSAIC",
+  Consent: "CONSENT", BackToTop: "BACKTOTOP",
 };
 
 /**

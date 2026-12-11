@@ -17,6 +17,7 @@ import path from "node:path";
 import { verifyDocument } from "../verify.js";
 import { contrastRatio, formatSize } from "../proof.js";
 import { buildProject, type ProjectBuild, type ProjectFiles } from "./project-io.js";
+import { extractLiveConfig, isLiveUrlAllowed, type LiveConfigBinding, type LiveRow } from "../live/model.js";
 
 export type QaStatus = "pass" | "fail" | "warn" | "skip";
 
@@ -94,7 +95,26 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     build.ok ? "pass" : "fail",
     build.ok ? `${build.pages.length} page(s) compiled` : `${errorCount} compile error(s) — run kelik repair`,
   );
-  if (!build.ok) return checks;
+  if (!build.ok) {
+    // A contrast compile error (KL3051/KL3108) means a page never
+    // built — surface it as a contrast failure too, not just a
+    // compile failure.
+    for (const page of build.pages) {
+      const contrastErrors = page.result.diagnostics.filter(
+        (d) => d.severity === "error" && (d.code === "KL3051" || d.code === "KL3108"),
+      );
+      if (contrastErrors.length > 0) {
+        add(
+          "contrast",
+          "Text contrast ≥ 4.5:1 (WCAG AA)",
+          "fail",
+          contrastErrors.map((d) => d.code).join(", "),
+          page.path,
+        );
+      }
+    }
+    return checks;
+  }
 
   const pagePaths = new Set(build.pages.map((p) => p.path));
   let formFound = false;
@@ -312,7 +332,7 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
   const sectionPad = pxOf(sectionClass?.[1]);
   // Every SECTION block must open with the section class.
   const sectionHeads = [...allSources.matchAll(/^\s*SECTION\s*\n([^\n]*)/gm)].map((m) => m[1] as string);
-  const sectionsWithClass = sectionHeads.filter((line) => /CLASS\s+"section"/.test(line)).length;
+  const sectionsWithClass = sectionHeads.filter((line) => /CLASS\s+"section(-alt)?"/.test(line)).length;
   add(
     "spacing-section",
     "Section padding ≥ 32px on every section",
@@ -356,6 +376,136 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail",
     /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing",
   );
+
+  // Spec 3.11 Effects guarantees: reduced-motion safety, particle
+  // budget, no-JS visibility and transform/opacity-only motion.
+  const fxUsed = /data-kelik-fx=|data-fx-reveal=|data-fx-words=/.test(allHtml);
+  if (fxUsed) {
+    add(
+      "effects-reduced-motion",
+      "Effects fully disabled under prefers-reduced-motion",
+      /prefers-reduced-motion/.test(allHtml) ? "pass" : "fail",
+      /prefers-reduced-motion/.test(allHtml)
+        ? "reduced-motion rules present; content visible immediately"
+        : "effects emitted without a prefers-reduced-motion guard",
+    );
+    const particleCounts = [...allHtml.matchAll(/data-fx-particles='(\{[^']*\})'/g)].map((m) => {
+      try {
+        return (JSON.parse((m[1] as string).replace(/&quot;/g, '"')) as { n?: number }).n ?? 0;
+      } catch {
+        return 0;
+      }
+    });
+    const particleTotal = particleCounts.reduce((a, b) => a + b, 0);
+    const relaxed = /RELAXED/.test(allSources);
+    add(
+      "effects-particle-budget",
+      "Particle count within budget (≤160 per effect, ≤320 per page)",
+      (particleCounts.every((n) => n <= 160) && particleTotal <= 320) || relaxed ? "pass" : "fail",
+      `${particleCounts.length} particle layer(s), ${particleTotal} particles total${relaxed ? " (RELAXED with reason)" : ""}`,
+    );
+    add(
+      "effects-nojs-visible",
+      "Reveal content visible without JavaScript",
+      !/\[data-reveal\]\{opacity:0/.test(allHtml.replace(/\.k-js \[data-reveal\]/g, "")) ? "pass" : "fail",
+      "reveal hiding is gated on the .k-js class, so no-JS renders everything",
+    );
+    const fxCss = (/<style>([\s\S]*?)<\/style>/i.exec(allHtml)?.[1] ?? "")
+      .split("}")
+      .filter((rule) => rule.includes("k-fx") || rule.includes("data-reveal"))
+      .join("}");
+    // The guarantee is about ANIMATION: layout properties must
+    // never be animated (they would shift layout). Static
+    // positioning of the decorative layers themselves
+    // (position:absolute; inset:0; width/height:100%) is how the
+    // layers sit behind content and is not motion. So only
+    // @keyframes bodies and transition property lists are checked.
+    const keyframes = [...fxCss.matchAll(/@keyframes[^{]*\{([\s\S]*?)\}\s*(?=@|\.|$)/g)].map((m) => m[1] as string).join(" ");
+    const transitions = [...fxCss.matchAll(/transition:\s*([^;}]+)/g)].map((m) => m[1] as string).join(" ");
+    const layoutProps = /(width|height|top|left|right|bottom|margin|padding)\s*:/.test(keyframes)
+      || /\b(width|height|top|left|right|bottom|margin|padding|all)\b/.test(transitions);
+    add(
+      "effects-layout",
+      "Effects animate transform/opacity only (no layout shift)",
+      !layoutProps ? "pass" : "fail",
+      !layoutProps ? "effect layers are absolutely positioned; motion is transform/opacity" : "effect CSS touches layout properties",
+    );
+  }
+
+  // Spec 3.12 Live-Data guarantees (static): snapshot rows are
+  // baked into the body, the runtime ships exactly when a live
+  // binding exists, and fetch URLs are https/localhost.
+  for (const page of build.pages) {
+    const html = page.result.html as string;
+    const config = extractLiveConfig(html);
+    if (config === null) continue;
+    const bakedRows = (html.match(/class="k-bind-row"/g) ?? []).length;
+    const snapshotRows = config.bindings.reduce((n, b) => n + b.snapshot.length, 0);
+    add(
+      "live-snapshot",
+      "Live snapshot baked into the page (SEO/no-JS content)",
+      bakedRows >= snapshotRows ? "pass" : "fail",
+      `${snapshotRows} snapshot row(s) across ${config.bindings.length} binding(s); ${bakedRows} row element(s) in the body`,
+      page.path,
+    );
+    const anyLive = config.bindings.some((b) => b.live);
+    const runtime = html.includes("window.KelikLive");
+    add(
+      "live-runtime",
+      "Live runtime present exactly when a live binding exists",
+      runtime === anyLive ? "pass" : "fail",
+      anyLive ? "live runtime emitted for live bindings" : "no live bindings; runtime correctly absent",
+      page.path,
+    );
+    const badUrls = config.bindings.filter((b) => b.live && (b.url === null || !isLiveUrlAllowed(b.url)));
+    add(
+      "live-urls",
+      "Live read URLs are https (or localhost)",
+      badUrls.length === 0 ? "pass" : "fail",
+      badUrls.length === 0 ? "all live read URLs allowed" : `disallowed: ${badUrls.map((b) => b.url ?? "(none)").join(", ")}`,
+      page.path,
+    );
+  }
+
+  // Spec 3.11 FitLab pack guarantees.
+  if (/data-kelik-counter/.test(allHtml)) {
+    const finals = [...allHtml.matchAll(/class="k-counter-num">([^<]+)</g)].map((m) => m[1] as string);
+    add(
+      "fitlab-counter-final",
+      "Counters show their final value without JavaScript",
+      finals.length > 0 && finals.every((f) => f.trim() !== "") ? "pass" : "fail",
+      `${finals.length} counter(s) with final values in HTML: ${finals.join(", ")}`,
+    );
+  }
+  if (/data-kelik-wizard=/.test(allHtml)) {
+    const stepCount = (allHtml.match(/class="k-step"/g) ?? []).length;
+    add(
+      "fitlab-wizard",
+      "Multi-step form renders all steps (no-JS = one long form)",
+      stepCount >= 2 ? "pass" : "fail",
+      `${stepCount} step fieldset(s) in the document`,
+    );
+  }
+  if (/data-kelik-consent/.test(allHtml)) {
+    add(
+      "fitlab-consent-analytics",
+      "Analytics stays off until consent is accepted",
+      /kelikLoadAnalytics/.test(allHtml) || !/gtag\(/.test(allHtml) ? "pass" : "fail",
+      /kelikLoadAnalytics/.test(allHtml)
+        ? "gtag loads only via kelikLoadAnalytics() after Accept"
+        : "no analytics configured on this site",
+    );
+  }
+  if (/data-kelik-videobg/.test(allHtml)) {
+    add(
+      "fitlab-video-poster",
+      "Video hero carries a poster fallback",
+      /k-vbg-poster/.test(allHtml) ? "pass" : "fail",
+      /k-vbg-poster/.test(allHtml)
+        ? "poster image present; reduced-motion shows the poster only"
+        : "video hero without a poster — reduced-motion/no-JS visitors get no image",
+    );
+  }
 
   return checks;
 }
@@ -689,11 +839,175 @@ async function browserChecks(
       }
       await context.close();
     }
+
+    // Live-Data scenarios (spec 3.12): intercept each live
+    // binding's read URL and prove freshness, fallback, XSS
+    // inertness, schema rejection and zero layout shift.
+    checks.push(...(await liveBrowserChecks(browser, origin, build)));
   } finally {
     if (browser) await browser.close().catch(() => undefined);
     server.close();
   }
   return { checks, screenshots };
+}
+
+/* ------------------------------------------------------------------ */
+/* Live-Data browser scenarios (spec 3.12)                             */
+/* ------------------------------------------------------------------ */
+
+type PlaywrightBrowser = Awaited<ReturnType<typeof import("playwright-core").chromium.launch>>;
+
+/** Clone snapshot rows with one field replaced (scenario payloads). */
+function mutatedRows(binding: LiveConfigBinding, field: string, value: string): LiveRow[] {
+  const rows = binding.snapshot.map((row) => ({ ...row }));
+  if (rows.length === 0) {
+    const row: LiveRow = {};
+    for (const f of binding.fields) row[f.n] = f.ty === "MONEY" || f.ty === "NUMBER" ? "1" : f.ty === "BOOLEAN" ? "true" : "x";
+    rows.push(row);
+  }
+  (rows[0] as LiveRow)[field] = value;
+  return rows;
+}
+
+async function liveBrowserChecks(
+  browser: PlaywrightBrowser,
+  origin: string,
+  build: ProjectBuild,
+): Promise<QaCheck[]> {
+  const checks: QaCheck[] = [];
+  const add = (id: string, label: string, status: QaStatus, detail: string, page: string): void => {
+    checks.push({ id, label, status, detail, page, viewport: "desktop-1300" });
+  };
+
+  for (const page of build.pages) {
+    const html = page.result.html as string;
+    const config = extractLiveConfig(html);
+    const liveBindings = (config?.bindings ?? []).filter((b) => b.live && b.url !== null);
+    if (liveBindings.length === 0) continue;
+    const binding = liveBindings[0] as LiveConfigBinding;
+    const readUrl = binding.url as string;
+    const textField = binding.fields.find((f) => f.ty === "TEXT" || f.ty === "LONGTEXT")?.n;
+    const numericField = binding.fields.find((f) => f.ty === "MONEY" || f.ty === "NUMBER")?.n;
+    const snapshotText = binding.snapshot
+      .flatMap((row) => Object.values(row).map(String))
+      .find((v) => v.length >= 3);
+
+    const runScenario = async (
+      fulfill: ((route: { fulfill: (o: object) => Promise<void>; abort: () => Promise<void> }) => Promise<void>) | null,
+    ): Promise<{ bindText: string; state: string; imgs: number; xssFired: boolean; cls: number }> => {
+      const context = await browser.newContext({ viewport: { width: 1300, height: 900 } });
+      await context.addInitScript(() => {
+        const g = globalThis as unknown as {
+          __kelikCls: number;
+          PerformanceObserver: new (cb: (list: { getEntries: () => unknown[] }) => void) => { observe: (o: object) => void };
+        };
+        g.__kelikCls = 0;
+        try {
+          const observer = new g.PerformanceObserver((list) => {
+            for (const raw of list.getEntries()) {
+              const entry = raw as { value: number; hadRecentInput: boolean };
+              if (!entry.hadRecentInput) g.__kelikCls += entry.value;
+            }
+          });
+          observer.observe({ type: "layout-shift", buffered: true });
+        } catch {
+          // CLS stays 0 when the API is unavailable.
+        }
+      });
+      if (fulfill !== null) {
+        await context.route(readUrl, async (route) => {
+          await fulfill(route as never);
+        });
+      }
+      const tab = await context.newPage();
+      await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+      await tab.waitForTimeout(600);
+      const result = (await tab.evaluate((bindId: string) => {
+        const g = globalThis as unknown as {
+          document: { querySelector: (s: string) => { textContent: string | null; getAttribute: (n: string) => string | null; querySelectorAll: (s: string) => unknown[] } | null };
+          __kelikCls?: number;
+          __kelikXss?: boolean;
+        };
+        const host = g.document.querySelector(`[data-kelik-bind="${bindId}"]`);
+        return {
+          bindText: host?.textContent ?? "",
+          state: host?.getAttribute("data-kelik-live-state") ?? "",
+          imgs: host ? host.querySelectorAll("img").length : 0,
+          xssFired: g.__kelikXss === true,
+          cls: g.__kelikCls ?? 0,
+        };
+      }, binding.id)) as { bindText: string; state: string; imgs: number; xssFired: boolean; cls: number };
+      await context.close();
+      return result;
+    };
+
+    const jsonRoute = (rows: LiveRow[]) => async (route: { fulfill: (o: object) => Promise<void> }): Promise<void> => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ table: binding.table, version: 99, rows }),
+      });
+    };
+
+    // Freshness + CLS: a changed value appears with no layout shift.
+    if (textField !== undefined) {
+      const fresh = await runScenario(jsonRoute(mutatedRows(binding, textField, "QA-FRESH-12345")));
+      add(
+        "live-freshness",
+        "Live edit appears without a rebuild",
+        fresh.bindText.includes("QA-FRESH-12345") && fresh.state === "fresh" ? "pass" : "fail",
+        fresh.bindText.includes("QA-FRESH-12345")
+          ? `mock backend change rendered in place (state: ${fresh.state})`
+          : `fresh value not rendered (state: ${fresh.state})`,
+        page.path,
+      );
+      add(
+        "live-cls",
+        "No layout shift on live swap (CLS ≤ 0.01)",
+        fresh.cls <= 0.01 ? "pass" : "fail",
+        `cumulative layout shift ${fresh.cls.toFixed(4)} during the swap`,
+        page.path,
+      );
+      // XSS: hostile backend text renders inert.
+      const hostile = await runScenario(
+        jsonRoute(mutatedRows(binding, textField, '<img src=x onerror="window.__kelikXss=true">')),
+      );
+      add(
+        "live-xss",
+        "Hostile backend values render inert",
+        !hostile.xssFired && hostile.bindText.includes("<img") ? "pass" : "fail",
+        hostile.xssFired
+          ? "backend payload executed — live rendering is not inert"
+          : `payload shown as literal text, no script ran (${hostile.imgs} img element(s) from template only)`,
+        page.path,
+      );
+    }
+
+    // Fallback: backend down → snapshot intact, no error UI.
+    const down = await runScenario(async (route) => {
+      await route.abort();
+    });
+    add(
+      "live-fallback",
+      "Backend down keeps the baked snapshot",
+      snapshotText === undefined || down.bindText.includes(snapshotText) ? "pass" : "fail",
+      `snapshot content ${snapshotText !== undefined && down.bindText.includes(snapshotText) ? "intact" : "missing"} after fetch failure (state: ${down.state})`,
+      page.path,
+    );
+
+    // Schema: invalid rows are rejected whole; last good stays.
+    if (numericField !== undefined) {
+      const invalid = await runScenario(jsonRoute(mutatedRows(binding, numericField, "not-a-number")));
+      add(
+        "live-schema",
+        "Schema-invalid rows rejected, last good snapshot kept",
+        snapshotText === undefined || invalid.bindText.includes(snapshotText) ? "pass" : "fail",
+        `invalid payload ${snapshotText !== undefined && invalid.bindText.includes(snapshotText) ? "rejected; snapshot kept" : "was rendered"} (state: ${invalid.state})`,
+        page.path,
+      );
+    }
+  }
+  return checks;
 }
 
 /* ------------------------------------------------------------------ */

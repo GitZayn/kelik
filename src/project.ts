@@ -16,6 +16,7 @@ import path from "node:path";
 import type { Diagnostic } from "./diagnostics.js";
 import { error, spanAt } from "./diagnostics.js";
 import { parseBudget, parseRequestBudget } from "./proof.js";
+import { isLiveUrlAllowed, type LiveProjectConfig } from "./live/model.js";
 
 export interface KelikProject {
   name: string;
@@ -69,6 +70,13 @@ export interface KelikProject {
    */
   sql: { apiUrl: string } | null;
   /**
+   * Live-Data connection (spec 3.12): where LIVE BIND
+   * collections are read from at runtime. Carries no secrets —
+   * the Supabase anon key is public-safe (RLS is the boundary)
+   * and the GitHub route reads a public repository.
+   */
+  live: LiveProjectConfig | null;
+  /**
    * Installed registry components (spec 3.10), written by
    * `kelik add`: registry slug → install record. The component
    * source lives in the project's components/ directory; pages
@@ -82,6 +90,26 @@ export interface KelikProject {
    * localhost, for tests).
    */
   registry: string | null;
+  /**
+   * Per-site admin panel (spec 3.11): when true, `kelik build`
+   * emits the client admin panel into <outDir>/admin/. The panel
+   * is UI only — it edits through a backend (localhost
+   * `kelik editor`, or the live GitHub-backed API).
+   */
+  admin: boolean;
+  /**
+   * Live admin backend (spec 3.11). Carries NO secrets: the
+   * GitHub token and admin password hash live only in the
+   * backend's environment.
+   */
+  adminBackend: {
+    type: "github";
+    owner: string;
+    repo: string;
+    branch: string;
+    /** Base URL of the deployed admin API (e.g. https://site.example/api). */
+    apiUrl?: string;
+  } | null;
 }
 
 export interface ProjectComponent {
@@ -143,8 +171,11 @@ function defaultProject(dir: string): KelikProject {
     forms: null,
     supabase: null,
     sql: null,
+    live: null,
     components: {},
     registry: null,
+    admin: false,
+    adminBackend: null,
   };
 }
 
@@ -177,6 +208,20 @@ export function loadProject(dir: string): {
       ],
     };
   }
+
+  return parseProjectJson(raw, dir);
+}
+
+/**
+ * Parse kelik.json content already in memory (spec 3.11: the live
+ * admin backend reads the project from the GitHub repo, not disk).
+ * `dir` only seeds defaults (project name / entry file).
+ */
+export function parseProjectJson(raw: string, dir = "."): {
+  project: KelikProject;
+  diagnostics: Diagnostic[];
+} {
+  const defaults = defaultProject(dir);
 
   let parsed: unknown;
   try {
@@ -426,6 +471,54 @@ export function loadProject(dir: string): {
     }
   }
 
+  const live = record.live;
+  if (live !== undefined) {
+    if (live !== null && typeof live === "object" && !Array.isArray(live)) {
+      const lv = live as Record<string, unknown>;
+      const backend = lv.backend;
+      const str = (key: string): string | undefined =>
+        typeof lv[key] === "string" && (lv[key] as string).trim() !== "" ? (lv[key] as string).trim() : undefined;
+      if (backend !== "supabase" && backend !== "github") {
+        diagnostics.push(
+          error("KL4002", `"live.backend" in ${PROJECT_FILE} must be "supabase" or "github"`, spanAt(1, 1)),
+        );
+      } else {
+        const repo = str("repo");
+        const url = str("url");
+        const readUrl = str("readUrl");
+        let valid = true;
+        if (repo !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+          diagnostics.push(
+            error("KL4002", `"live.repo" in ${PROJECT_FILE} must be "owner/repo"`, spanAt(1, 1)),
+          );
+          valid = false;
+        }
+        for (const [key, value] of [["url", url], ["readUrl", readUrl]] as const) {
+          if (value !== undefined && !isLiveUrlAllowed(value)) {
+            diagnostics.push(
+              error("KL4002", `"live.${key}" in ${PROJECT_FILE} must be an https URL (http is allowed only for localhost)`, spanAt(1, 1)),
+            );
+            valid = false;
+          }
+        }
+        if (valid) {
+          project.live = {
+            backend,
+            ...(repo ? { repo } : {}),
+            ...(str("branch") ? { branch: str("branch") } : {}),
+            ...(url ? { url: url.replace(/\/+$/, "") } : {}),
+            ...(str("anonKey") ? { anonKey: str("anonKey") } : {}),
+            ...(readUrl ? { readUrl: readUrl.replace(/\/+$/, "") } : {}),
+          };
+        }
+      }
+    } else {
+      diagnostics.push(
+        error("KL4002", `"live" in ${PROJECT_FILE} must be an object { backend: "supabase" | "github", ... }`, spanAt(1, 1)),
+      );
+    }
+  }
+
   const components = record.components;
   if (components !== undefined) {
     const parsedComponents = parseProjectComponents(components, diagnostics);
@@ -439,6 +532,62 @@ export function loadProject(dir: string): {
     } else {
       diagnostics.push(
         error("KL4002", `"registry" in ${PROJECT_FILE} must be a non-empty registry index URL string`, spanAt(1, 1)),
+      );
+    }
+  }
+
+  const admin = record.admin;
+  if (admin !== undefined) {
+    if (typeof admin === "boolean") {
+      project.admin = admin;
+    } else {
+      diagnostics.push(
+        error("KL4002", `"admin" in ${PROJECT_FILE} must be true or false`, spanAt(1, 1)),
+      );
+    }
+  }
+
+  const adminBackend = record.adminBackend;
+  if (adminBackend !== undefined) {
+    if (
+      adminBackend !== null &&
+      typeof adminBackend === "object" &&
+      !Array.isArray(adminBackend)
+    ) {
+      const backend = adminBackend as Record<string, unknown>;
+      const type = backend.type;
+      if (type === "github") {
+        const owner = backend.owner;
+        const repo = backend.repo;
+        const branch = backend.branch;
+        if (
+          typeof owner === "string" && owner.trim() !== "" &&
+          typeof repo === "string" && repo.trim() !== ""
+        ) {
+          project.adminBackend = {
+            type: "github",
+            owner: owner.trim(),
+            repo: repo.trim(),
+            branch: typeof branch === "string" && branch.trim() !== "" ? branch.trim() : "main",
+            apiUrl: typeof backend.apiUrl === "string" ? backend.apiUrl.trim() : undefined,
+          };
+        } else {
+          diagnostics.push(
+            error("KL4002", `"adminBackend" github needs "owner" and "repo" strings`, spanAt(1, 1)),
+          );
+        }
+      } else if (type === "supabase") {
+        diagnostics.push(
+          error("KL4002", `"adminBackend" type "supabase" is not available yet — use "github"`, spanAt(1, 1)),
+        );
+      } else {
+        diagnostics.push(
+          error("KL4002", `"adminBackend" type must be "github"`, spanAt(1, 1)),
+        );
+      }
+    } else {
+      diagnostics.push(
+        error("KL4002", `"adminBackend" in ${PROJECT_FILE} must be an object { type: "github", owner, repo }`, spanAt(1, 1)),
       );
     }
   }

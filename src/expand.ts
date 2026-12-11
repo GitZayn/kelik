@@ -143,13 +143,17 @@ function expandComponents(
       out.push(...expandOneUse(node, components, options, registry, diagnostics, stack));
       continue;
     }
-    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal") {
+    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "FormStep" || node.kind === "Consent") {
       node.children = expandComponents(node.children, components, options, registry, diagnostics, stack);
     } else if (node.kind === "Tabs") {
       for (const tab of node.tabs) {
         tab.children = expandComponents(tab.children, components, options, registry, diagnostics, stack);
       }
     } else if (node.kind === "Accordion") {
+      for (const item of node.items) {
+        item.children = expandComponents(item.children, components, options, registry, diagnostics, stack);
+      }
+    } else if (node.kind === "Steps") {
       for (const item of node.items) {
         item.children = expandComponents(item.children, components, options, registry, diagnostics, stack);
       }
@@ -344,7 +348,18 @@ function substituteProps(
       case "Accordion":
       case "Countdown":
       case "OpenHours":
+      case "Steps":
+      case "Mosaic":
+      case "Consent":
+      case "BackToTop":
         visitProps(node.props);
+        break;
+      case "Counter":
+        node.value = replace(node.value, node.valueSpan ?? node.span);
+        visitProps(node.props);
+        break;
+      case "FormStep":
+        node.label = replace(node.label, node.labelSpan ?? node.span);
         break;
       case "Use":
         visitProps(node.values);
@@ -370,7 +385,12 @@ function substituteProps(
           item.title = replace(item.title, item.titleSpan ?? item.span);
           visitLabels(item.children);
         }
-      } else if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "Use") {
+      } else if (node.kind === "Steps") {
+        for (const item of node.items) {
+          item.title = replace(item.title, item.titleSpan ?? item.span);
+          visitLabels(item.children);
+        }
+      } else if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "Use" || node.kind === "FormStep" || node.kind === "Consent") {
         visitLabels(node.children);
       }
     }
@@ -392,11 +412,13 @@ function fillComponentSlot(
       if (state.slots === 1) out.push(...content);
       continue;
     }
-    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal") {
+    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "FormStep" || node.kind === "Consent") {
       node.children = fillComponentSlot(node.children, content, state);
     } else if (node.kind === "Tabs") {
       for (const tab of node.tabs) tab.children = fillComponentSlot(tab.children, content, state);
     } else if (node.kind === "Accordion") {
+      for (const item of node.items) item.children = fillComponentSlot(item.children, content, state);
+    } else if (node.kind === "Steps") {
       for (const item of node.items) item.children = fillComponentSlot(item.children, content, state);
     }
     out.push(node);
@@ -450,6 +472,30 @@ function tagNode(node: BodyNode, file: string): void {
       return;
     case "Slot":
     case "Pages":
+      return;
+    case "FormStep":
+      tagSpan(node.labelSpan, file);
+      for (const child of node.children) tagNode(child, file);
+      return;
+    case "Steps":
+      tagProps(node.props, file);
+      for (const item of node.items) {
+        tagSpan(item.span, file);
+        tagSpan(item.titleSpan, file);
+        for (const child of item.children) tagNode(child, file);
+      }
+      return;
+    case "Mosaic":
+      tagProps(node.props, file);
+      for (const tile of node.tiles) tagNode(tile, file);
+      return;
+    case "Consent":
+      tagProps(node.props, file);
+      for (const child of node.children) tagNode(child, file);
+      return;
+    case "Counter":
+      tagProps(node.props, file);
+      tagSpan(node.valueSpan, file);
       return;
     default:
       tagProps(node.props, file);

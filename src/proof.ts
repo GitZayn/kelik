@@ -620,7 +620,7 @@ export function extractTokens(fragment: string): string[] {
       // text node and join on open and close; every other tag —
       // including TEXT-element spans, which are whole text nodes —
       // splits.
-      if (tag === "span" && !closing && (piece.includes("font-size:inherit") || /class="tk-/.test(piece))) {
+      if (tag === "span" && !closing && (piece.includes("font-size:inherit") || /class="tk-/.test(piece) || /class="k-word"/.test(piece))) {
         fragDepth++;
         continue;
       }
@@ -1278,6 +1278,34 @@ export interface ProofRecord {
    * toward the BUDGET contract.
    */
   assets?: ProofAssetsClaim;
+  /**
+   * Live-Data claims (spec 3.12), present when the page carries
+   * BIND content bindings: per binding, the table, live flag,
+   * backend, snapshot row count, the SHA-256 of the canonical
+   * snapshot rows and the public field names. `kelik verify`
+   * recomputes the snapshot hash from the embedded live config,
+   * validates snapshot rows against the field specs, and checks
+   * the live runtime is present exactly when a live binding
+   * exists. Runtime-fetched rows are never part of the proof.
+   */
+  live?: ProofLiveClaim;
+}
+
+export interface ProofLiveClaim {
+  bindings: {
+    id: string;
+    table: string;
+    live: boolean;
+    backend: string;
+    /** Snapshot rows baked into the document. */
+    rows: number;
+    /** SHA-256 of the canonical snapshot rows. */
+    snapshot: string;
+    /** Public field names the binding may render. */
+    fields: string[];
+  }[];
+  /** Whether the live runtime ships (true iff a live binding exists). */
+  runtime: boolean;
 }
 
 export interface ProofEffectsClaim {
@@ -1452,6 +1480,8 @@ export interface ProofBuild {
   effects?: ProofEffectsClaim;
   /** Asset claims (spec 3.6), when compiled with an asset manifest. */
   assets?: ProofAssetsClaim;
+  /** Live-Data claims (spec 3.12), when the page carries BINDs. */
+  live?: ProofLiveClaim;
 }
 
 export interface AssembledDocument {
@@ -1554,6 +1584,7 @@ export function assembleWithProof(options: {
       ...(built.interactions ? { interactions: built.interactions } : {}),
       ...(built.effects ? { effects: built.effects } : {}),
       ...(built.assets ? { assets: built.assets } : {}),
+      ...(built.live ? { live: built.live } : {}),
     };
     proof.build = buildHashOf(built.doc, proof);
 

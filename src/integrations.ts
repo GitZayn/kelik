@@ -58,11 +58,25 @@ export function canonicalTags(ast: ProgramNode, title: string, description?: str
   return out;
 }
 
-/** The standard gtag.js snippet for a measurement ID. */
-export function analyticsScript(id: string): string {
+/**
+ * The standard gtag.js snippet for a measurement ID. When the
+ * page carries a CONSENT banner (spec 3.11), analytics is gated:
+ * the snippet only defines kelikLoadAnalytics() and loads gtag
+ * when a stored "accepted" choice exists — the banner's Accept
+ * button calls it. The measurement ID stays in the document so
+ * `kelik verify` can still check the integration claim.
+ */
+export function analyticsScript(id: string, gated = false): string {
+  if (!gated) {
+    return (
+      `<script async src="https://www.googletagmanager.com/gtag/js?id=${id}"></script>` +
+      `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${id}');</script>`
+    );
+  }
   return (
-    `<script async src="https://www.googletagmanager.com/gtag/js?id=${id}"></script>` +
-    `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${id}');</script>`
+    `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}` +
+    `window.kelikLoadAnalytics=function(){if(window.__kelikAnalyticsLoaded)return;window.__kelikAnalyticsLoaded=1;var s=document.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id=${id}';document.head.appendChild(s);gtag('js',new Date());gtag('config','${id}')};` +
+    `try{if(window.localStorage&&localStorage.getItem('kelik-consent')==='accepted')window.kelikLoadAnalytics()}catch(e){}</script>`
   );
 }
 

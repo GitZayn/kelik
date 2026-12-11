@@ -99,6 +99,38 @@ export interface Brief {
   /** Founding year, only when the business states it. */
   established?: string;
   priceRange?: string;
+  /**
+   * Spec 3.11 Effects: decorative motion for the generated site.
+   * The engine applies particles + gradient + parallax to the hero
+   * and reveal to sections when enabled. All effects honour
+   * prefers-reduced-motion and stay within the particle budget.
+   */
+  effects?: {
+    particles?: boolean | { count?: number; color?: string; speed?: string; linked?: boolean };
+    reveal?: boolean | { words?: boolean };
+    parallax?: boolean;
+    gradient?: boolean;
+  };
+  /**
+   * Spec 3.11 FitLab interaction pack toggles. Only brief-supplied
+   * facts are used (video file, counter values) — never invented.
+   */
+  features?: {
+    videoHero?: { src: string; poster?: string; bytes?: number };
+    counters?: { value: string; suffix?: string; label?: string }[];
+    peekCarousel?: boolean;
+    modals?: boolean;
+    autoTabs?: boolean;
+    wizard?: boolean;
+    stickyLocations?: boolean;
+    consent?: boolean;
+    backToTop?: boolean;
+    steps?: boolean;
+    mosaic?: boolean;
+    hoverCards?: boolean;
+    megaMenu?: boolean;
+    videoLightbox?: boolean;
+  };
 }
 
 export interface BriefValidation {
@@ -117,7 +149,7 @@ const KNOWN_KEYS = new Set([
   "name", "type", "tagline", "description", "location", "contact",
   "services", "hours", "hoursText", "photos", "reviews", "brand",
   "pages", "tone", "form", "analytics", "domain", "socials",
-  "established", "priceRange",
+  "established", "priceRange", "effects", "features",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -404,6 +436,157 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
           err("KB1018", `"socials.${field}" must be an https URL`, `socials.${field}`);
         }
       }
+    }
+  }
+
+  if (input.effects !== undefined) {
+    if (!isRecord(input.effects)) {
+      err("KB1019", `"effects" must be an object`, "effects");
+    } else {
+      const effects: NonNullable<Brief["effects"]> = {};
+      const rawParticles = input.effects.particles;
+      if (rawParticles !== undefined) {
+        if (typeof rawParticles === "boolean") {
+          effects.particles = rawParticles;
+        } else if (isRecord(rawParticles)) {
+          const particles: { count?: number; color?: string; speed?: string; linked?: boolean } = {};
+          if (rawParticles.count !== undefined) {
+            if (
+              typeof rawParticles.count !== "number" ||
+              !Number.isInteger(rawParticles.count) ||
+              rawParticles.count < 1 ||
+              rawParticles.count > 160
+            ) {
+              err("KB1019", `"effects.particles.count" must be an integer from 1 to 160 (the particle budget)`, "effects.particles.count");
+            } else {
+              particles.count = rawParticles.count;
+            }
+          }
+          const color = str(rawParticles.color, "effects.particles.color");
+          if (color !== undefined) {
+            if (!isHexColour(color)) {
+              err("KB1019", `"effects.particles.color" must be a hex colour such as "#6E9BFF"`, "effects.particles.color");
+            } else {
+              particles.color = color.toUpperCase();
+            }
+          }
+          const speed = str(rawParticles.speed, "effects.particles.speed");
+          if (speed !== undefined) {
+            if (!["slow", "normal", "fast"].includes(speed.toLowerCase())) {
+              err("KB1019", `"effects.particles.speed" must be slow, normal or fast`, "effects.particles.speed");
+            } else {
+              particles.speed = speed.toLowerCase();
+            }
+          }
+          if (rawParticles.linked !== undefined) {
+            if (typeof rawParticles.linked !== "boolean") {
+              err("KB1019", `"effects.particles.linked" must be true or false`, "effects.particles.linked");
+            } else {
+              particles.linked = rawParticles.linked;
+            }
+          }
+          effects.particles = particles;
+        } else {
+          err("KB1019", `"effects.particles" must be true, false or an object`, "effects.particles");
+        }
+      }
+      const rawReveal = input.effects.reveal;
+      if (rawReveal !== undefined) {
+        if (typeof rawReveal === "boolean") {
+          effects.reveal = rawReveal;
+        } else if (isRecord(rawReveal)) {
+          if (rawReveal.words !== undefined && typeof rawReveal.words !== "boolean") {
+            err("KB1019", `"effects.reveal.words" must be true or false`, "effects.reveal.words");
+          } else {
+            effects.reveal = { words: rawReveal.words === true };
+          }
+        } else {
+          err("KB1019", `"effects.reveal" must be true, false or an object`, "effects.reveal");
+        }
+      }
+      for (const field of ["parallax", "gradient"] as const) {
+        const value = input.effects[field];
+        if (value !== undefined) {
+          if (typeof value !== "boolean") {
+            err("KB1019", `"effects.${field}" must be true or false`, `effects.${field}`);
+          } else {
+            effects[field] = value;
+          }
+        }
+      }
+      brief.effects = effects;
+    }
+  }
+
+  if (input.features !== undefined) {
+    if (!isRecord(input.features)) {
+      err("KB1020", `"features" must be an object`, "features");
+    } else {
+      const features: NonNullable<Brief["features"]> = {};
+      const rawVideo = input.features.videoHero;
+      if (rawVideo !== undefined) {
+        if (!isRecord(rawVideo)) {
+          err("KB1020", `"features.videoHero" must be an object with "src"`, "features.videoHero");
+        } else {
+          const src = str(rawVideo.src, "features.videoHero.src");
+          if (src === undefined) {
+            err("KB1020", `"features.videoHero.src" is required (a video file the business supplied)`, "features.videoHero.src");
+          } else {
+            features.videoHero = { src };
+            features.videoHero.poster = str(rawVideo.poster, "features.videoHero.poster");
+            if (rawVideo.bytes !== undefined) {
+              if (typeof rawVideo.bytes !== "number" || !Number.isInteger(rawVideo.bytes) || rawVideo.bytes < 0) {
+                err("KB1020", `"features.videoHero.bytes" must be a non-negative integer (declared file size)`, "features.videoHero.bytes");
+              } else {
+                features.videoHero.bytes = rawVideo.bytes;
+                if (rawVideo.bytes > 6_000_000) {
+                  warn("KB1020", `Hero video is over the 6 MB budget: compress it or shorten the loop`, "features.videoHero.bytes");
+                }
+              }
+            }
+          }
+        }
+      }
+      const rawCounters = input.features.counters;
+      if (rawCounters !== undefined) {
+        if (!Array.isArray(rawCounters)) {
+          err("KB1020", `"features.counters" must be an array`, "features.counters");
+        } else {
+          features.counters = [];
+          rawCounters.forEach((raw, i) => {
+            const path = `features.counters[${i}]`;
+            if (!isRecord(raw)) {
+              err("KB1020", `"${path}" must be an object with a numeric "value"`, path);
+              return;
+            }
+            const value = str(raw.value, `${path}.value`);
+            if (value === undefined || !/^-?\d+(\.\d+)?$/.test(value.trim())) {
+              err("KB1020", `"${path}.value" must be a number such as "9.7" (counter values are never invented)`, `${path}.value`);
+              return;
+            }
+            features.counters?.push({
+              value: value.trim(),
+              suffix: str(raw.suffix, `${path}.suffix`),
+              label: str(raw.label, `${path}.label`),
+            });
+          });
+        }
+      }
+      for (const field of [
+        "peekCarousel", "modals", "autoTabs", "wizard", "stickyLocations",
+        "consent", "backToTop", "steps", "mosaic", "hoverCards", "megaMenu",
+        "videoLightbox",
+      ] as const) {
+        const value = input.features[field];
+        if (value !== undefined) {
+          if (typeof value !== "boolean") {
+            err("KB1020", `"features.${field}" must be true or false`, `features.${field}`);
+          } else {
+            features[field] = value;
+          }
+        }
+      }
+      brief.features = features;
     }
   }
 

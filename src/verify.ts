@@ -58,6 +58,13 @@ import {
   type Theme,
 } from "./codegen/canvas.js";
 import { tableSchemaHash, type DataTableSchema } from "./data/schema.js";
+import {
+  extractLiveConfig,
+  isLiveUrlAllowed,
+  snapshotHashOf,
+  validateLiveRows,
+  type LiveRow,
+} from "./live/model.js";
 
 export interface VerifyClaim {
   name: string;
@@ -169,11 +176,19 @@ function countSceneImages(scene: readonly SceneNode[]): number {
   const walk = (node: SceneNode): void => {
     if (node.t === "img") count += 1;
     if (node.t === "car") count += node.slides.length;
+    if (node.t === "mosaic") count += node.tiles.length;
+    if (node.t === "vid" && node.lb && node.poster) count += 1;
     if (node.t === "box") {
       if (node.st?.img) count += 1;
       node.c.forEach(walk);
     }
-    if (node.t === "form") node.c.forEach(walk);
+    if (node.t === "form") {
+      if (node.steps) for (const step of node.steps) step.c.forEach(walk);
+      node.c.forEach(walk);
+    }
+    if (node.t === "steps") for (const item of node.items) item.c.forEach(walk);
+    if (node.t === "consent") node.c.forEach(walk);
+    if (node.t === "bind") node.c.forEach(walk);
     if (node.t === "plugin") {
       node.ops.forEach(walk);
       node.c.forEach(walk);
@@ -189,12 +204,22 @@ function sceneHeadingLevels(scene: readonly SceneNode[]): number[] {
     if (node.t === "h") levels.push(node.l);
     if (node.t === "form") {
       if (node.title) levels.push(2);
+      if (node.steps) for (const step of node.steps) step.c.forEach(walk);
       node.c.forEach(walk);
     }
+    // Spec 3.11: STEPS titles are <h3> in the mirror.
+    if (node.t === "steps") {
+      for (const item of node.items) {
+        levels.push(3);
+        item.c.forEach(walk);
+      }
+    }
+    if (node.t === "consent") node.c.forEach(walk);
     // Kelik Data panels carry an <h2> title in the mirror (spec
     // 3.3); call/pay panels (spec 3.7) are plain buttons/links.
     if (node.t === "data" && (node.view === "table" || node.view === "form")) levels.push(2);
     if (node.t === "box") node.c.forEach(walk);
+    if (node.t === "bind") node.c.forEach(walk);
     if (node.t === "plugin") {
       node.ops.forEach(walk);
       node.c.forEach(walk);
@@ -263,8 +288,12 @@ export function deriveInteractions(
       : doc;
   const countOf = (re: RegExp): number => (scope.match(re) ?? []).length;
   if (target === "html") {
-    const onclicks = [...scope.matchAll(/<button[^>]*data-kelik-onclick="([A-Z]+)(?::[^"]*)?"[^>]*>/g)]
-      .filter((m) => !(m[0] as string).includes("k-modal-close"));
+    // Controllers: BUTTON ONCLICK plus spec 3.11 card DIVs
+    // (role="button" with data-kelik-onclick).
+    const onclicks = [
+      ...scope.matchAll(/<button[^>]*data-kelik-onclick="([A-Z]+)(?::[^"]*)?"[^>]*>/g),
+      ...scope.matchAll(/<div[^>]*data-kelik-onclick="([A-Z]+)(?::[^"]*)?"[^>]*>/g),
+    ].filter((m) => !(m[0] as string).includes("k-modal-close"));
     count += onclicks.length;
     for (const m of onclicks) {
       const verb = m[1] as string;
@@ -286,6 +315,35 @@ export function deriveInteractions(
     if (reveal > 0) kinds.add("reveal");
     if (countOf(/data-showif=/g) > 0) kinds.add("showif");
     count += tabs + acc + modal + countdown + hours + reveal;
+    // Spec 3.11 FitLab pack markers (autotabs/words are kind-only:
+    // their tabs / reveal elements are already counted above).
+    const counter = countOf(/data-kelik-counter[\s>]/g);
+    const wizard = countOf(/data-kelik-wizard=/g);
+    const mega = countOf(/data-kelik-mega[\s>]/g);
+    const consent = countOf(/data-kelik-consent[\s>]/g);
+    const top = countOf(/data-kelik-top[\s>]/g);
+    const steps = countOf(/data-kelik-steps[\s>]/g);
+    const mosaic = countOf(/data-kelik-mosaic[\s>]/g);
+    const hover = countOf(/data-kelik-hover=/g);
+    const videobg = countOf(/data-kelik-videobg[\s>]/g);
+    const lightbox = countOf(/<dialog data-kelik-lightbox/g);
+    const peek = countOf(/data-kelik-peek=/g);
+    const sticky = countOf(/data-kelik-split=/g);
+    if (counter > 0) kinds.add("counter");
+    if (wizard > 0) kinds.add("wizard");
+    if (mega > 0) kinds.add("mega");
+    if (consent > 0) kinds.add("consent");
+    if (top > 0) kinds.add("backtotop");
+    if (steps > 0) kinds.add("steps");
+    if (mosaic > 0) kinds.add("mosaic");
+    if (hover > 0) kinds.add("hover");
+    if (videobg > 0) kinds.add("videobg");
+    if (lightbox > 0) kinds.add("lightbox");
+    if (peek > 0) kinds.add("peek");
+    if (sticky > 0) kinds.add("sticky");
+    if (countOf(/data-auto=/g) > 0) kinds.add("autotabs");
+    if (countOf(/data-fx-words=/g) > 0) kinds.add("words");
+    count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky;
   } else {
     const ixs = [...doc.matchAll(/"ix":"([A-Z]+)(?::[^"]*)?"/g)];
     count += ixs.length;
@@ -309,8 +367,252 @@ export function deriveInteractions(
     if (reveal > 0) kinds.add("reveal");
     if (countOf(/"sif":\[/g) > 0) kinds.add("showif");
     count += tabs + acc + modal + countdown + hours + reveal;
+    // Spec 3.11 FitLab pack scene markers.
+    const counter = countOf(/"t":"dyn","k":"counter"/g);
+    const wizard = countOf(/"wiz":1/g);
+    const mega = countOf(/"mega":1/g);
+    const consent = countOf(/"t":"consent"/g);
+    const top = countOf(/"t":"top"/g);
+    const steps = countOf(/"t":"steps"/g);
+    const mosaic = countOf(/"t":"mosaic"/g);
+    const hover = countOf(/"hovR":1/g);
+    const videobg = countOf(/"vidbg":"/g);
+    const lightbox = countOf(/"lb":1/g);
+    const peek = countOf(/"peek":1/g);
+    const sticky = countOf(/"split":1/g);
+    if (counter > 0) kinds.add("counter");
+    if (wizard > 0) kinds.add("wizard");
+    if (mega > 0) kinds.add("mega");
+    if (consent > 0) kinds.add("consent");
+    if (top > 0) kinds.add("backtotop");
+    if (steps > 0) kinds.add("steps");
+    if (mosaic > 0) kinds.add("mosaic");
+    if (hover > 0) kinds.add("hover");
+    if (videobg > 0) kinds.add("videobg");
+    if (lightbox > 0) kinds.add("lightbox");
+    if (peek > 0) kinds.add("peek");
+    if (sticky > 0) kinds.add("sticky");
+    if (countOf(/"auto":\d/g) > 0) kinds.add("autotabs");
+    if (countOf(/"wr":1/g) > 0) kinds.add("words");
+    count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky;
   }
   return { kinds: [...kinds].sort(), count };
+}
+
+/**
+ * Re-derive the Effects claim (spec 3.11) from a document's
+ * markers. HTML: data-kelik-fx kind tokens on host elements and
+ * particle counts in data-fx-particles JSON. Canvas: "fx"
+ * objects in the scene JSON (p/g/px/rv keys). The RELAXED
+ * reasons themselves are covered by the build hash; verify
+ * checks that over-budget usage carries reasons.
+ */
+export function deriveEffects(
+  doc: string,
+  target: "canvas" | "html",
+): { kinds: string[]; count: number; particles?: [number, number] } {
+  const kinds = new Set<string>();
+  let count = 0;
+  const particleCounts: number[] = [];
+  if (target === "html") {
+    const scope = doc
+      .replace(/<script[\s\S]*?<\/script>/g, "")
+      .replace(/<style[\s\S]*?<\/style>/g, "");
+    for (const m of scope.matchAll(/data-kelik-fx="([^"]*)"/g)) {
+      for (const kind of (m[1] as string).split(/\s+/).filter(Boolean)) {
+        kinds.add(kind);
+        count += 1;
+      }
+    }
+    for (const m of scope.matchAll(/data-fx-particles='([^']*)'/g)) {
+      const json = (m[1] as string)
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+      try {
+        const parsed = JSON.parse(json) as { n?: unknown };
+        if (typeof parsed.n === "number") particleCounts.push(parsed.n);
+      } catch {
+        particleCounts.push(-1);
+      }
+    }
+  } else {
+    let from = 0;
+    for (;;) {
+      const at = doc.indexOf('"fx":', from);
+      if (at < 0) break;
+      const open = doc.indexOf("{", at);
+      if (open < 0) break;
+      let depth = 0;
+      let end = open;
+      let inString = false;
+      for (let i = open; i < doc.length; i++) {
+        const ch = doc[i] as string;
+        if (inString) {
+          if (ch === "\\") i++;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      try {
+        const fx = JSON.parse(doc.slice(open, end + 1)) as {
+          p?: { n?: unknown };
+          g?: unknown;
+          px?: unknown;
+          rv?: unknown;
+        };
+        if (fx.p !== undefined) {
+          kinds.add("particles");
+          count += 1;
+          particleCounts.push(typeof fx.p.n === "number" ? fx.p.n : -1);
+        }
+        if (fx.g !== undefined) {
+          kinds.add("gradient");
+          count += 1;
+        }
+        if (fx.px !== undefined) {
+          kinds.add("parallax");
+          count += 1;
+        }
+        if (fx.rv !== undefined) {
+          kinds.add("reveal");
+          count += 1;
+        }
+      } catch {
+        // Malformed fx object: kinds stay underived and the
+        // claim comparison below reports the mismatch.
+      }
+      from = end + 1;
+    }
+  }
+  const particles: [number, number] | undefined =
+    particleCounts.length > 0
+      ? [particleCounts.reduce((a, b) => a + b, 0), Math.max(...particleCounts)]
+      : undefined;
+  return { kinds: [...kinds].sort(), count, ...(particles ? { particles } : {}) };
+}
+
+/**
+ * Re-derive the Live-Data bindings a document carries (spec
+ * 3.12). HTML: the embedded #kelik-live-config JSON. Canvas:
+ * bind nodes in the scene JSON. Each derived binding carries
+ * the recomputed snapshot hash; snapshot rows are validated
+ * against the embedded field specs, and live fetch URLs must
+ * be https (http only for localhost). The runtime flag is
+ * true exactly when the document carries the live runtime
+ * (KelikLive on HTML, liveBindsOf on canvas).
+ */
+export function deriveLive(
+  doc: string,
+  target: "canvas" | "html",
+): {
+  bindings: { id: string; table: string; live: boolean; rows: number; snapshot: string; fields: string[] }[];
+  runtime: boolean;
+  problems: string[];
+} {
+  const bindings: { id: string; table: string; live: boolean; rows: number; snapshot: string; fields: string[] }[] = [];
+  const problems: string[] = [];
+  const checkRows = (
+    id: string,
+    fields: { n: string; ty: string; rq: boolean; ch?: string[] }[],
+    snapshot: unknown,
+  ): void => {
+    const specs = fields.map((f) => ({
+      name: f.n,
+      type: f.ty,
+      required: f.rq,
+      ...(f.ch ? { choices: f.ch } : {}),
+      hasDefault: false,
+      private: false,
+      encrypted: false,
+      owner: false,
+      password: false,
+    }));
+    const errors = validateLiveRows(specs, Array.isArray(snapshot) ? (snapshot as LiveRow[]) : []);
+    if (!Array.isArray(snapshot) || errors.length > 0) {
+      problems.push(
+        `binding "${id}" snapshot fails schema validation: ${Array.isArray(snapshot) ? errors.slice(0, 3).join("; ") : "snapshot is not a row array"}`,
+      );
+    }
+  };
+  if (target === "html") {
+    const config = extractLiveConfig(doc);
+    if (config !== null) {
+      for (const b of config.bindings) {
+        bindings.push({
+          id: b.id,
+          table: b.table,
+          live: b.live,
+          rows: b.snapshot.length,
+          snapshot: snapshotHashOf(b.snapshot),
+          fields: b.fields.map((f) => f.n),
+        });
+        checkRows(b.id, b.fields, b.snapshot);
+        if (b.live && (b.url === null || !isLiveUrlAllowed(b.url))) {
+          problems.push(`binding "${b.id}" has a disallowed live read URL: ${b.url ?? "(none)"}`);
+        }
+        if (b.live && b.tpl.trim() === "") {
+          problems.push(`binding "${b.id}" is live but carries no template HTML`);
+        }
+      }
+    } else if (doc.includes("data-kelik-bind=")) {
+      problems.push("document carries BIND markers but no readable live config");
+    }
+    const runtime = doc.includes("window.KelikLive");
+    const anyLive = bindings.some((b) => b.live);
+    if (runtime !== anyLive) {
+      problems.push(`live runtime ${runtime ? "present" : "absent"} but ${anyLive ? "live bindings exist" : "no live binding exists"}`);
+    }
+    return { bindings, runtime, problems };
+  }
+  const { scene } = extractSceneAndTheme(doc);
+  const walk = (nodes: readonly unknown[]): void => {
+    for (const raw of nodes) {
+      if (raw === null || typeof raw !== "object") continue;
+      const node = raw as { t?: string; table?: string; bid?: string; c?: unknown[]; rows?: unknown; f?: { n: string; ty: string; rq: boolean; ch?: string[] }[]; lv?: { u?: string; f?: { n: string; ty: string; rq: boolean; ch?: string[] }[] } };
+      if (node.t === "bind") {
+        const rows = Array.isArray(node.rows) ? (node.rows as LiveRow[]) : [];
+        const fields = node.f ?? node.lv?.f ?? [];
+        const id = node.bid ?? `bind-${node.table ?? ""}`;
+        bindings.push({
+          id,
+          table: node.table ?? "",
+          live: node.lv !== undefined,
+          rows: rows.length,
+          snapshot: snapshotHashOf(rows),
+          fields: fields.map((f) => f.n),
+        });
+        if (node.lv !== undefined) {
+          checkRows(id, fields, rows);
+          if (!isLiveUrlAllowed(node.lv.u ?? "")) {
+            problems.push(`binding "${id}" has a disallowed live read URL: ${node.lv.u ?? "(none)"}`);
+          }
+        }
+      }
+      if (Array.isArray(node.c)) walk(node.c);
+      const tabs = (raw as { tabs?: { c?: unknown[] }[] }).tabs;
+      if (Array.isArray(tabs)) for (const tab of tabs) if (Array.isArray(tab.c)) walk(tab.c);
+      const items = (raw as { items?: { c?: unknown[] }[] }).items;
+      if (Array.isArray(items)) for (const item of items) if (Array.isArray(item.c)) walk(item.c);
+    }
+  };
+  if (scene !== null) walk(scene as unknown[]);
+  const runtime = doc.includes("liveBindsOf");
+  const anyLive = bindings.some((b) => b.live);
+  if (runtime !== anyLive) {
+    problems.push(`live runtime ${runtime ? "present" : "absent"} but ${anyLive ? "live bindings exist" : "no live binding exists"}`);
+  }
+  return { bindings, runtime, problems };
 }
 
 /**
@@ -794,6 +1096,112 @@ export function verifyDocument(doc: string): VerifyReport {
         detail:
           problems.length === 0
             ? `${derived.count} interactive element(s): ${derived.kinds.join(", ")}`
+            : problems.join("; "),
+        expected: derived,
+        actual: claimed ?? null,
+      });
+    }
+  }
+
+  // Effects claims (spec 3.11): re-derive kinds, instance count
+  // and particle budget usage from the document markers, and
+  // check the budget contract (over-budget usage must carry
+  // recorded RELAXED reasons).
+  {
+    const derived = deriveEffects(doc, target);
+    const claimed = proof.effects;
+    const problems: string[] = [];
+    if (derived.kinds.length > 0 && claimed === undefined) {
+      problems.push("document uses effects but the proof claims none");
+    }
+    if (claimed !== undefined) {
+      if (JSON.stringify(claimed.kinds) !== JSON.stringify(derived.kinds)) {
+        problems.push(`kinds differ: proof [${claimed.kinds.join(", ")}], document [${derived.kinds.join(", ")}]`);
+      }
+      if (claimed.count !== derived.count) {
+        problems.push(`count differs: proof ${claimed.count}, document ${derived.count}`);
+      }
+      const claimedParticles = claimed.particles ?? null;
+      const derivedParticles = derived.particles ?? null;
+      if (JSON.stringify(claimedParticles) !== JSON.stringify(derivedParticles)) {
+        problems.push(
+          `particle usage differs: proof ${JSON.stringify(claimedParticles)}, document ${JSON.stringify(derivedParticles)}`,
+        );
+      }
+      if (derived.particles !== undefined) {
+        const [total, max] = derived.particles;
+        const overBudget = max > 160 || total > 320;
+        const reasons = (claimed.particleRelaxed ?? []).filter((r) => r.trim() !== "");
+        if (overBudget && reasons.length === 0) {
+          problems.push(
+            `particle usage (${total} total, ${max} largest) exceeds the budget (160 per effect, 320 per page) with no RELAXED reason recorded`,
+          );
+        }
+      }
+    }
+    if (derived.kinds.length > 0 || claimed !== undefined) {
+      claims.push({
+        name: "effects",
+        ok: problems.length === 0,
+        detail:
+          problems.length === 0
+            ? `${derived.count} effect(s): ${derived.kinds.join(", ")}${derived.particles ? `; particles ${derived.particles[0]} total, ${derived.particles[1]} largest (budget 160/320)` : ""}`
+            : problems.join("; "),
+        expected: derived,
+        actual: claimed ?? null,
+      });
+    }
+  }
+
+  // Live-Data claims (spec 3.12): re-derive the bindings from
+  // the document (embedded live config on HTML, bind scene
+  // nodes on canvas), recompute each snapshot hash, validate
+  // the snapshot rows against the embedded field specs, and
+  // check the live runtime is present exactly when a live
+  // binding exists. Fetch URLs must be https (or localhost).
+  {
+    const derived = deriveLive(doc, target);
+    const claimed = proof.live;
+    const problems: string[] = [];
+    if (derived.bindings.length > 0 && claimed === undefined) {
+      problems.push("document carries live bindings but the proof claims none");
+    }
+    if (claimed !== undefined) {
+      const byId = new Map(claimed.bindings.map((b) => [b.id, b]));
+      if (claimed.bindings.length !== derived.bindings.length) {
+        problems.push(`binding count differs: proof ${claimed.bindings.length}, document ${derived.bindings.length}`);
+      }
+      for (const b of derived.bindings) {
+        const c = byId.get(b.id);
+        if (c === undefined) {
+          problems.push(`binding "${b.id}" missing from the proof`);
+          continue;
+        }
+        if (c.table !== b.table || c.live !== b.live) {
+          problems.push(`binding "${b.id}" differs: proof table ${c.table} live ${c.live}, document table ${b.table} live ${b.live}`);
+        }
+        if (c.rows !== b.rows) {
+          problems.push(`binding "${b.id}" snapshot rows differ: proof ${c.rows}, document ${b.rows}`);
+        }
+        if (c.snapshot !== b.snapshot) {
+          problems.push(`binding "${b.id}" snapshot hash differs: proof ${c.snapshot.slice(0, 12)}…, document ${b.snapshot.slice(0, 12)}…`);
+        }
+        if (JSON.stringify(c.fields) !== JSON.stringify(b.fields)) {
+          problems.push(`binding "${b.id}" fields differ: proof [${c.fields.join(", ")}], document [${b.fields.join(", ")}]`);
+        }
+      }
+      if (claimed.runtime !== derived.runtime) {
+        problems.push(`runtime differs: proof ${claimed.runtime}, document ${derived.runtime}`);
+      }
+    }
+    for (const problem of derived.problems) problems.push(problem);
+    if (derived.bindings.length > 0 || claimed !== undefined) {
+      claims.push({
+        name: "live",
+        ok: problems.length === 0,
+        detail:
+          problems.length === 0
+            ? `${derived.bindings.length} binding(s): ${derived.bindings.map((b) => `${b.table}${b.live ? " (live)" : ""} ${b.rows} row(s)`).join(", ")}; runtime ${derived.runtime ? "present" : "absent"}`
             : problems.join("; "),
         expected: derived,
         actual: claimed ?? null,

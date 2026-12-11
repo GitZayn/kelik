@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.10";
+export const SPEC_VERSION = "3.12";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.10.1";
+export const COMPILER_VERSION = "3.12.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -136,7 +136,7 @@ export const FORM_PROPS: PropSpec[] = [
   { name: "SUCCESS", type: "string", required: false, description: "Message shown after a confirmed (2xx) submission. Default: \"Thank you! Your message has been received.\"" },
   { name: "ERROR", type: "string", required: false, description: "Message shown when delivery fails. Default: \"Sorry — your message could not be sent. Please try again or contact us directly.\"" },
   { name: "DESTINATION", type: "string", required: false, description: "Spec 3.10. A named delivery destination: DESTINATION \"crm\" \"https://hooks.example.com/crm\" (or DESTINATION \"email\" \"web3forms\"). Repeatable. Declaring destinations switches the form to checked routing: every INPUT must carry SEND \"name,…\" naming declared destinations — a field sent nowhere is KL3089, a field sent to an undeclared destination is KL3090, and a malformed/duplicate DESTINATION is KL3091. The runtime POSTs each destination only its SEND fields. ACTION remains the implicit destination \"action\" for forms that declare no DESTINATION." },
-  { name: "STEPS", type: "string", required: false, description: "Spec 3.11. \"true\" (or bare STEPS after the form title) turns the form into a multi-step wizard: STEP \"Label\" blocks group the fields, a progress indicator shows \"Step n of m\", Previous/Next buttons move between steps with per-step validation, and the submit button (inside the last STEP) sends everything. Without JavaScript the same form renders as one long form with every step visible. STEP blocks without STEPS, STEPS with fewer than two STEPs, and fields outside STEPs are KL3113. DESTINATION/SEND taint rules are unchanged." },
+  { name: "STEPS", type: "boolean", required: false, description: "Spec 3.11. \"true\" (or bare STEPS after the form title) turns the form into a multi-step wizard: STEP \"Label\" blocks group the fields, a progress indicator shows \"Step n of m\", Previous/Next buttons move between steps with per-step validation, and the submit button (inside the last STEP) sends everything. Without JavaScript the same form renders as one long form with every step visible. STEP blocks without STEPS, STEPS with fewer than two STEPs, and fields outside STEPs are KL3113. DESTINATION/SEND taint rules are unchanged." },
   { name: "NEXTLABEL", type: "string", required: false, description: "Spec 3.11. Wizard Next button text (default \"Next\")." },
   { name: "PREVLABEL", type: "string", required: false, description: "Spec 3.11. Wizard Previous button text (default \"Previous\")." },
 ];
@@ -245,12 +245,12 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "VIDEOPOSTER", type: "string", required: false, description: "Spec 3.11. Poster image for a VIDEOBG hero (also the reduced-motion / no-JS fallback image). KL3110 without VIDEOBG." },
   { name: "VIDEOBYTES", type: "string", required: false, description: "Spec 3.11. Declared byte size of the VIDEOBG file, e.g. \"2400000\". Over the 6 MB hero-video budget the compiler warns KL3111 — hero videos should be short, muted and compressed." },
   { name: "VIDEOBGALT", type: "string", required: false, description: "Spec 3.11. Accessible description of the VIDEOPOSTER image, carried into the mirror and alt text like BGALT." },
-  { name: "PEEK", type: "string", required: false, description: "Spec 3.11. On CAROUSEL: \"true\" (or bare PEEK) makes a peek carousel — the next card peeks in from the edge, scrolling is finite and the end arrows disable. Combines with SLIDEWIDTH (default 82% of the track). PEEK off CAROUSEL is KL3119." },
-  { name: "MEGA", type: "string", required: false, description: "Spec 3.11. On NAV: \"true\" (or bare MEGA) turns the nav into a full-screen mega-menu overlay: a Menu button opens columns of links plus an optional FEATURED card DIV. Accessible (Esc closes, focus is trapped and returned); without JavaScript the links render as a normal nav. MEGA off NAV, or a mega nav with no links, is KL3114." },
-  { name: "FEATURED", type: "string", required: false, description: "Spec 3.11. On a DIV inside a MEGA nav: \"true\" marks the featured card column of the mega menu." },
-  { name: "SPLIT", type: "string", required: false, description: "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115." },
-  { name: "HOVERREVEAL", type: "string", required: false, description: "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118." },
-  { name: "CARDOVERLAY", type: "string", required: false, description: "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch." },
+  { name: "PEEK", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On CAROUSEL: \"true\" (or bare PEEK) makes a peek carousel — the next card peeks in from the edge, scrolling is finite and the end arrows disable. Combines with SLIDEWIDTH (default 82% of the track). PEEK off CAROUSEL is KL3119." },
+  { name: "MEGA", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On NAV: \"true\" (or bare MEGA) turns the nav into a full-screen mega-menu overlay: a Menu button opens columns of links plus an optional FEATURED card DIV. Accessible (Esc closes, focus is trapped and returned); without JavaScript the links render as a normal nav. MEGA off NAV, or a mega nav with no links, is KL3114." },
+  { name: "FEATURED", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV inside a MEGA nav: \"true\" marks the featured card column of the mega menu." },
+  { name: "SPLIT", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115." },
+  { name: "HOVERREVEAL", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118." },
+  { name: "CARDOVERLAY", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch." },
   { name: "ONCLICK", type: "string", required: false, description: "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047." },
 ];
 
@@ -265,7 +265,7 @@ export const BODY_COMMANDS: string[] = [
   "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS",
   "PLAYGROUND", "PRESET",
   "EFFECT",
-  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP",
+  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND",
 ];
 
 /** Values allowed for BUTTON VARIANT. */
@@ -576,8 +576,8 @@ export const COMMANDS: CommandSpec[] = [
       { name: "HEIGHT", type: "string", required: false, description: "Display height, e.g. \"360px\"." },
       { name: "POSTER", type: "string", required: false, description: "Spec 3.11. Poster image shown before playback (and as the lightbox thumbnail). Recommended with LIGHTBOX and ONVIEW." },
       { name: "TITLE", type: "string", required: false, description: "Spec 3.11. Accessible name of the video, e.g. \"Studio tour\" (used in the lightbox button/dialog labels)." },
-      { name: "LIGHTBOX", type: "string", required: false, description: "Spec 3.11. \"true\" (or bare LIGHTBOX) renders a poster button that opens the video in a dimmed overlay player (native dialog: Esc/backdrop close, focus returns). Without JavaScript the button is a link to the video file. KL3110 for other values." },
-      { name: "ONVIEW", type: "string", required: false, description: "Spec 3.11. \"true\" (or bare ONVIEW) autoplays the video muted and looping while it is in view, pausing off-screen. Never autoplays under prefers-reduced-motion; controls stay available. KL3110 for other values." },
+      { name: "LIGHTBOX", type: "boolean", required: false, description: "Spec 3.11. \"true\" (or bare LIGHTBOX) renders a poster button that opens the video in a dimmed overlay player (native dialog: Esc/backdrop close, focus returns). Without JavaScript the button is a link to the video file. KL3110 for other values." },
+      { name: "ONVIEW", type: "boolean", required: false, description: "Spec 3.11. \"true\" (or bare ONVIEW) autoplays the video muted and looping while it is in view, pausing off-screen. Never autoplays under prefers-reduced-motion; controls stay available. KL3110 for other values." },
       { name: "BYTES", type: "string", required: false, description: "Spec 3.11. Declared byte size of the video file. ONVIEW videos over the 6 MB budget warn KL3111." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
     ],
@@ -729,6 +729,20 @@ export const COMMANDS: CommandSpec[] = [
     description: "Declarative visual effect (spec 3.11) decorating its parent SECTION, HEADER, FOOTER or DIV (KL3105 elsewhere). EFFECT PARTICLES draws drifting dots (optionally LINKED) on a decorative canvas behind the content; EFFECT REVEAL fades/rises the container's children in with a STAGGER as they scroll into view; EFFECT PARALLAX lags the decorative layer (background image, gradient or particles) by DEPTH; EFFECT GRADIENT animates a two-stop gradient behind the content. One EFFECT line per kind per container (KL3106). Effects are decorative by contract: pointer-events none, aria-hidden, transform/opacity only (zero layout shift), the effects runtime ships only when effects are used, and every effect is disabled under prefers-reduced-motion with content fully visible (no-JS visitors always see everything). Unknown kinds/options are KL3100, invalid values KL3101, particle-budget exceedances KL3102 (RELAXED \"reason\" downgrades to KL3103, recorded in the proof), effects with nothing to act on warn KL3107, and gradient stops that would drop text below AA contrast are KL3108. The proof record lists the effects and particle budget; `kelik verify` recomputes them from the document markers.",
   },
   {
+    name: "BIND",
+    kind: "container",
+    props: [
+      { name: "EMPTY", type: "string", required: false, description: "Spec 3.12. Note shown when the collection has no rows (default \"Nothing here yet — check back soon.\")." },
+      { name: "REFRESH", type: "string", required: false, description: "Spec 3.12. Live re-fetch interval in seconds: \"0\" (fetch once on load, the default) or \"15\" to \"3600\". KL3127 outside." },
+      { name: "LIVE", type: "boolean", required: false, description: "Spec 3.12. TRUE (or the LIVE header keyword) makes this binding live even when the table is not marked LIVE." },
+      { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+      { name: "ID", type: "string", required: false, description: "Widget id." },
+    ],
+    children: ["TEMPLATE"],
+    example: 'BIND "prices"\n    TEMPLATE\n        H3 "{name}"\n        P "From £{price} per month"\n    END TEMPLATE\nEND BIND',
+    description: "Live-Data content binding (spec 3.12): renders one TEMPLATE row per record of a typed DATA collection, with {field} placeholders substituted from the row ({{ is a literal brace). The build bakes a snapshot of the rows into the page (RECORD seeds, refreshed at build time when kelik.json \"live\" is configured), so SEO, no-JS and first paint always show real content. When the table is LIVE (DATA \"prices\" LIVE) or the BIND is LIVE, a small runtime fetches the collection JSON, validates it against the typed schema, and swaps the rows in place — an admin edit goes live with no rebuild; a failed or invalid fetch keeps the last good snapshot. Placeholders may appear in leaf text and in URL/SOURCE/SRC/ALT/CAPTION/TEXT/LABEL/TITLE props; template nodes are Leaf, Container, Image, Link, Button, Use and Effect only. Unknown tables are KL3121, unknown placeholder fields KL3122, unresolvable read URLs KL3123, private/password/owner/encrypted fields KL3124, non-public backends KL3125, template problems KL3126, bad LIVE/REFRESH values KL3127, schema-less live tables KL3128, BIND inside FORM KL3129. The proof record carries each binding's snapshot hash; `kelik verify` recomputes it.",
+  },
+  {
     name: "COUNTER",
     kind: "propBlock",
     props: [
@@ -835,6 +849,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "POSTGRES", type: "string", required: false, description: "PostgreSQL backend (spec 3.8): base URL of the generated API, e.g. \"https://api.example.com\". May be written on the DATA line (DATA \"orders\" POSTGRES \"https://...\") or as a POSTGRES prop line; a kelik.json \"sql\" entry can supply it instead. Invalid or missing API URL is KL3073." },
       { name: "ANONKEY", type: "string", required: false, description: "Supabase anon (public) key. Safe to publish — row-level security is the security boundary. Required for Supabase tables (KL3057); a service_role/secret key here is a hard error (KL3030)." },
       { name: "PUBLIC", type: "boolean", required: false, description: "Supabase backend: TRUE allows anonymous reads (RLS public-select policy), e.g. a public menu. A table with PRIVATE fields may not be PUBLIC (KL3058)." },
+      { name: "LIVE", type: "boolean", required: false, description: "Spec 3.12. TRUE (or the LIVE header keyword: DATA \"prices\" GITHUB \"owner/repo\" LIVE) marks the collection live-bound: BIND templates render its rows, the build bakes a snapshot, and the page runtime refreshes rows from the backend with no rebuild. Live tables must be publicly readable (KL3125) and carry a FIELD schema (KL3128). Not the DATATABLE LIVE prop (spec 3.7 realtime panels) — this is content freshness." },
       { name: "REPO", type: "string", required: false, values: [...REPO_VISIBILITIES], description: "Repository visibility: \"private\" (default) or \"public\". A table with PRIVATE fields in a public repository fails compilation (KL3033) — private client data never goes to a public repo, not even encrypted. A kelik.json \"data\" entry written by kelik db create records the real visibility and overrides this declaration." },
       { name: "SUBMIT", type: "string", required: false, values: [...SUBMIT_MODES], description: "Default write mode for forms bound to this table: \"direct\" (signed-in writes land immediately), \"pr\" (GitHub backend: submissions open a branch + Pull Request for the owner to merge; signed-out visitors get a prefilled GitHub issue link) or \"queue\" (Supabase backend: submissions insert as status=pending for the owner to approve). \"pr\" on Supabase / \"queue\" on GitHub is KL3036. Default \"direct\"." },
       { name: "SEALKEY", type: "string", required: false, description: "Pin the owner's seal public key (base64, 32 bytes; kelik db sealkey prints it). The runtime refuses to seal PRIVATE submissions when schema.json publishes a different key, so a swapped key cannot redirect submissions (KL3056 for a malformed pin). Optional but recommended for PR-mode tables." },
@@ -1120,6 +1135,15 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3118", meaning: "Invalid hover-reveal card (spec 3.11): HOVERREVEAL without a CARDOVERLAY child, CARDOVERLAY outside a hover card, or more than one overlay (error)." },
   { code: "KL3119", meaning: "Invalid peek carousel (spec 3.11): PEEK on a non-CAROUSEL element, or a malformed PEEK value (error)." },
   { code: "KL3120", meaning: "Invalid word reveal (spec 3.11): EFFECT REVEAL WORDS on a container with no text child to reveal word by word (error)." },
+  { code: "KL3121", meaning: "Unknown BIND table (spec 3.12): BIND names a table the page does not declare with DATA (error, with a fix)." },
+  { code: "KL3122", meaning: "Unknown live placeholder field (spec 3.12): a {field} placeholder in a BIND TEMPLATE names no FIELD on the bound table (error, with a fix)." },
+  { code: "KL3123", meaning: "Live read URL unresolved (spec 3.12): a live BIND's collection has no resolvable public read URL — configure kelik.json \"live\" or the table's backend (error, with a fix)." },
+  { code: "KL3124", meaning: "Live binding exposes a protected field (spec 3.12): a {field} placeholder references a PRIVATE, ENCRYPTED, OWNER or PASSWORD field, which live content must never publish (error)." },
+  { code: "KL3125", meaning: "Live read is not public (spec 3.12): a live GitHub table's repository is not recorded public, or a live Supabase/SQL table lacks PUBLIC TRUE — anonymous runtime reads would fail (error, with a fix)." },
+  { code: "KL3126", meaning: "Invalid BIND template (spec 3.12): empty TEMPLATE, a disallowed template node, a placeholder in a prop that cannot carry one, or a TEMPLATE outside BIND (error)." },
+  { code: "KL3127", meaning: "Invalid live value (spec 3.12): a LIVE prop that is not TRUE/FALSE, or a REFRESH interval outside 0 or 15–3600 seconds (error, with a fix)." },
+  { code: "KL3128", meaning: "Live binding without a schema or snapshot (spec 3.12): a live table with no FIELD schema cannot be validated (error); a live table with no RECORD snapshot (warning) or never bound (warning)." },
+  { code: "KL3129", meaning: "BIND inside FORM (spec 3.12): live content bindings render outside forms (error)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
   { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

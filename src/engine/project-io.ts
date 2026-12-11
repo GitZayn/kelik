@@ -15,7 +15,8 @@ import { compile, type CompileResult } from "../compiler.js";
 import type { ExpandOptions, ProjectPage, ResolvedFile } from "../expand.js";
 import { parseStylesFile } from "../parser.js";
 import { parseBudget, parseRequestBudget } from "../proof.js";
-import type { ProjectPageEntry } from "../project.js";
+import { parseProjectJson, projectDataRepos, type ProjectPageEntry } from "../project.js";
+import type { LiveProjectConfig } from "../live/model.js";
 
 export type ProjectFiles = Record<string, string>;
 
@@ -33,6 +34,10 @@ export interface ProjectConfig {
   budget: number | null;
   /** Project default request budget (kelik.json "requestBudget", spec 3.10). */
   requestBudget: number | null;
+  /** Live-Data connection (kelik.json "live", spec 3.12). */
+  live: LiveProjectConfig | null;
+  /** Recorded repository visibility per repo (kelik.json "data"). */
+  dataRepos: Record<string, "public" | "private">;
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "qa"]);
@@ -81,6 +86,8 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
     pages: [],
     budget: null,
     requestBudget: null,
+    live: null,
+    dataRepos: {},
   };
   const raw = files["kelik.json"];
   if (raw === undefined) return fallback;
@@ -130,6 +137,9 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
   else if (typeof record.budget === "number" && Number.isFinite(record.budget) && record.budget >= 0) {
     config.budget = Math.floor(record.budget);
   }
+  const parsedProject = parseProjectJson(raw).project;
+  config.live = parsedProject.live;
+  config.dataRepos = projectDataRepos(parsedProject);
   if (typeof record.requestBudget === "string") config.requestBudget = parseRequestBudget(record.requestBudget);
   else if (
     typeof record.requestBudget === "number" &&
@@ -215,6 +225,8 @@ export function buildProject(files: ProjectFiles): ProjectBuild {
       defaultBudget: config.budget,
       defaultRequestBudget: config.requestBudget,
       expand: expandOptionsFromFiles(files, config, page.path),
+      live: config.live,
+      dataRepos: config.dataRepos,
     });
     pages.push({ file: page.file, path: page.path, result });
   }

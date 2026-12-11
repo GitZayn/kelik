@@ -39,6 +39,7 @@ import {
 import { closestMatch } from "./fixes.js";
 import { getProp, walkBody } from "./ast.js";
 import type {
+  BindNode,
   BodyNode,
   DataNode,
   DataViewNode,
@@ -51,7 +52,19 @@ import type {
 } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
 import type { PluginRegistry } from "./plugins.js";
-import { NAMED_COLOR_NAMES, parseBudget, parseRequestBudget } from "./proof.js";
+import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
+import {
+  EFFECT_HOST_TAGS,
+  EFFECT_KINDS,
+  EFFECT_OPTIONS,
+  PARTICLE_MAX_COUNT,
+  PARTICLE_PAGE_MAX,
+  containerEffects,
+  effectChildren,
+  resolveEffect,
+  revealTargets,
+} from "./effects/model.js";
+import type { ContainerNode, EffectNode } from "./ast.js";
 import {
   ID_VERBS,
   REVEAL_KINDS,
@@ -65,6 +78,21 @@ import {
 } from "./interactions/model.js";
 import { validateFontDef, type FontDef } from "./assets/fonts.js";
 import { a11yIssues } from "./a11y.js";
+import {
+  LIVE_EMPTY_DEFAULT,
+  LIVE_PROP_BLOCK_KINDS,
+  LIVE_REFRESH_MAX,
+  LIVE_REFRESH_MIN,
+  LIVE_TEMPLATE_KINDS,
+  bindingIsLive,
+  extractPlaceholders,
+  isLiveExposedField,
+  resolveLiveReadUrl,
+  tableIsLive,
+  templatePlaceholders,
+  type LiveProjectConfig,
+} from "./live/model.js";
+import { extractDataSchema } from "./data/schema.js";
 
 /**
  * Language tables come from grammar.ts — the single source of truth
@@ -643,6 +671,8 @@ class Analyzer {
   private readonly dataRepos?: Record<string, "public" | "private">;
   /** Known project pages for local-link checking (spec 3.10). */
   private readonly knownPages?: KnownPages;
+  /** Live-Data project configuration (kelik.json "live", spec 3.12). */
+  private readonly liveConfig?: LiveProjectConfig | null;
   /** Spans already diagnosed by the central colour/length checks. */
   private readonly colourLengthSpans = new Set<string>();
   private pageHasForm = false;
@@ -658,6 +688,7 @@ class Analyzer {
     this.registry = registry;
     this.dataRepos = options.dataRepos;
     this.knownPages = options.knownPages;
+    this.liveConfig = options.live;
     // Registry validation problems (KL3017: bad plugin shapes,
     // duplicate commands) are compile diagnostics too.
     if (registry) this.diagnostics.push(...registry.diagnostics);
@@ -1087,8 +1118,11 @@ class Analyzer {
     this.checkBody(page);
     this.checkUnusedClasses(page);
     this.checkData(page);
+    this.checkLive(page);
     this.checkBusiness(page);
     this.checkInteractions(page);
+    this.checkEffects(page);
+    this.checkFitLab(page);
     this.checkFonts(page);
     this.checkAccessibility(page);
     this.checkUnresolvedTokens(page);
@@ -1334,10 +1368,13 @@ class Analyzer {
             : [];
       const onclick = getProp(props, "ONCLICK");
       if (onclick !== undefined) {
-        if (node.kind !== "Button") {
+        // Spec 3.11: a card DIV may carry ONCLICK (it renders as a
+        // keyboard-focusable button-role card, e.g. opening a MODAL).
+        const cardDiv = node.kind === "Container" && node.tag === "DIV";
+        if (node.kind !== "Button" && !cardDiv) {
           this.reportError(
             "KL3048",
-            `ONCLICK belongs on a BUTTON, not ${node.kind.toUpperCase()}: use a BUTTON for interactions (links navigate)`,
+            `ONCLICK belongs on a BUTTON (or a card DIV, spec 3.11), not ${node.kind.toUpperCase()}: use a BUTTON for interactions (links navigate)`,
             onclick.span,
           );
         } else {
@@ -1616,11 +1653,13 @@ class Analyzer {
           continue;
         }
         checkNode(node, inForm, formFields);
-        if (node.kind === "Container" || node.kind === "Plugin" || node.kind === "Modal") {
+        if (node.kind === "Container" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "FormStep" || node.kind === "Consent") {
           visit(node.children, inForm, formFields);
         } else if (node.kind === "Tabs") {
           for (const tab of node.tabs) visit(tab.children, inForm, formFields);
         } else if (node.kind === "Accordion") {
+          for (const item of node.items) visit(item.children, inForm, formFields);
+        } else if (node.kind === "Steps") {
           for (const item of node.items) visit(item.children, inForm, formFields);
         }
       }
@@ -1638,6 +1677,684 @@ class Analyzer {
         );
       }
     }
+  }
+
+  /**
+   * FitLab interactions pack (spec 3.11, KL3109–KL3120): counters,
+   * video hero/lightbox budgets, auto tabs, form wizards, mega
+   * menus, sticky-splits, consent/back-to-top, steps/mosaic,
+   * hover cards, peek carousels and word reveal.
+   */
+  private checkFitLab(page: PageNode): void {
+    const VIDEO_BUDGET = 6_000_000;
+    const truthy = (props: Prop[] | undefined, name: string): boolean => {
+      const p = props ? getProp(props, name) : undefined;
+      if (p === undefined) return false;
+      return p.value === true || (typeof p.value === "string" && p.value.trim().toLowerCase() === "true");
+    };
+    const boolProp = (props: Prop[], name: string, code: string, what: string): boolean => {
+      const p = getProp(props, name);
+      if (p === undefined) return false;
+      if (p.value === true) return true;
+      if (p.value === false) return false;
+      if (typeof p.value === "string" && /^(true|false)$/i.test(p.value.trim())) {
+        return p.value.trim().toLowerCase() === "true";
+      }
+      this.reportError(code, `Invalid ${what} "${String(p.value)}": expected "true" or "false"`, p.valueSpan ?? p.span, {
+        description: `Change ${name} to "true"`,
+        edits: [
+          {
+            line: (p.valueSpan ?? p.span).line,
+            column: (p.valueSpan ?? p.span).column,
+            endLine: (p.valueSpan ?? p.span).endLine,
+            endColumn: (p.valueSpan ?? p.span).endColumn,
+            newText: '"true"',
+          },
+        ],
+      });
+      return false;
+    };
+    const bytesProp = (props: Prop[], name: string, span: SourceSpan): number | null => {
+      const p = getProp(props, name);
+      if (p === undefined) return null;
+      const raw = typeof p.value === "string" ? p.value.trim() : "";
+      if (!/^\d+$/.test(raw)) {
+        this.reportError("KL3110", `Invalid ${name} "${String(p.value)}": expected a byte count such as "2400000"`, p.valueSpan ?? p.span);
+        return null;
+      }
+      const n = Number(raw);
+      if (n > VIDEO_BUDGET) {
+        this.reportWarning(
+          "KL3111",
+          `Video budget: declared ${name} is ${(n / 1_000_000).toFixed(1)} MB, over the 6 MB hero/autoplay budget — compress the video (short, muted, low bitrate) so the page stays fast`,
+          p.valueSpan ?? span,
+        );
+      }
+      return n;
+    };
+
+    let consentCount = 0;
+    let topCount = 0;
+
+    const visit = (nodes: BodyNode[], parent: BodyNode | null): void => {
+      for (const node of nodes) {
+        if (node.kind === "Counter") {
+          this.checkUnknownProps(node.props, new Set(["PREFIX", "SUFFIX", "LABEL", "DURATION", "DECIMALS", "CLASS", "ID", "REVEAL"]), "COUNTER");
+          if (!/^-?\d+(\.\d+)?$/.test(node.value.trim())) {
+            this.reportError("KL3109", `Invalid COUNTER value "${node.value}": expected a number such as "9.7" or "12500" (the final value the counter counts up to)`, node.valueSpan ?? node.span, {
+              description: 'Use a numeric value such as "100"',
+              edits: [
+                {
+                  line: (node.valueSpan ?? node.span).line,
+                  column: (node.valueSpan ?? node.span).column,
+                  endLine: (node.valueSpan ?? node.span).endLine,
+                  endColumn: (node.valueSpan ?? node.span).endColumn,
+                  newText: '"100"',
+                },
+              ],
+            });
+          }
+          const dur = getProp(node.props, "DURATION");
+          if (dur !== undefined) {
+            const n = typeof dur.value === "string" && /^\d+$/.test(dur.value.trim()) ? Number(dur.value.trim()) : NaN;
+            if (!Number.isInteger(n) || n < 0 || n > 10000) {
+              this.reportError("KL3109", `Invalid COUNTER DURATION "${String(dur.value)}": expected milliseconds from "0" to "10000"`, dur.valueSpan ?? dur.span);
+            }
+          }
+          const dec = getProp(node.props, "DECIMALS");
+          if (dec !== undefined) {
+            const n = typeof dec.value === "string" && /^\d+$/.test(dec.value.trim()) ? Number(dec.value.trim()) : NaN;
+            if (!Number.isInteger(n) || n < 0 || n > 3) {
+              this.reportError("KL3109", `Invalid COUNTER DECIMALS "${String(dec.value)}": expected "0" to "3"`, dec.valueSpan ?? dec.span);
+            }
+          }
+        }
+
+        if (node.kind === "Video") {
+          boolProp(node.props, "LIGHTBOX", "KL3110", "VIDEO LIGHTBOX");
+          boolProp(node.props, "ONVIEW", "KL3110", "VIDEO ONVIEW");
+          bytesProp(node.props, "BYTES", node.span);
+        }
+
+        if (node.kind === "Tabs") {
+          const auto = getProp(node.props, "AUTO");
+          if (auto !== undefined) {
+            const n = typeof auto.value === "string" && /^\d+$/.test(auto.value.trim()) ? Number(auto.value.trim()) : NaN;
+            if (!Number.isInteger(n) || n < 2000 || n > 60000) {
+              this.reportError("KL3112", `Invalid TABS AUTO "${String(auto.value)}": expected an interval in milliseconds from "2000" to "60000", e.g. "5000"`, auto.valueSpan ?? auto.span, {
+                description: 'Change AUTO to "5000"',
+                edits: [
+                  {
+                    line: (auto.valueSpan ?? auto.span).line,
+                    column: (auto.valueSpan ?? auto.span).column,
+                    endLine: (auto.valueSpan ?? auto.span).endLine,
+                    endColumn: (auto.valueSpan ?? auto.span).endColumn,
+                    newText: '"5000"',
+                  },
+                ],
+              });
+            }
+          }
+        }
+
+        if (node.kind === "Form") {
+          const props = node.props ?? [];
+          const stepsOn = boolProp(props, "STEPS", "KL3113", "FORM STEPS");
+          const steps = node.children.filter((c) => c.kind === "FormStep");
+          if (stepsOn) {
+            if (steps.length < 2) {
+              this.reportError("KL3113", `FORM STEPS needs at least two STEP blocks: group the fields into STEP "Label" blocks (found ${steps.length})`, node.span);
+            }
+            for (const child of node.children) {
+              if (child.kind === "Input") {
+                this.reportError("KL3113", `Wizard field outside a STEP: move this INPUT into one of the STEP blocks so per-step validation can check it`, child.span);
+              }
+            }
+            const last = steps[steps.length - 1];
+            const hasSubmit = last
+              ? last.kind === "FormStep" &&
+                last.children.some(
+                  (c) => c.kind === "Button" && (getProp(c.props, "ACTION")?.value ?? "") === "SUBMIT_FORM",
+                )
+              : false;
+            if (steps.length >= 2 && !hasSubmit) {
+              this.reportError("KL3113", `Wizard form has no submit button in its last STEP: add a BUTTON with ACTION "SUBMIT_FORM" inside the final STEP`, node.span);
+            }
+          } else if (steps.length > 0) {
+            this.reportError("KL3113", `STEP blocks need FORM STEPS: add STEPS "true" to the FORM (or STEPS after the form title) to turn these STEPs into a wizard`, (steps[0] as BodyNode).span);
+          }
+          walkBody(node.children, (child) => {
+            if (child.kind === "Input") {
+              const type = getProp(child.props, "TYPE");
+              if (type && typeof type.value === "string" && type.value.trim().toUpperCase() === "PILLS") {
+                const opts = getProp(child.props, "OPTIONS");
+                const list =
+                  opts && typeof opts.value === "string"
+                    ? opts.value.split("|").map((o) => o.trim()).filter(Boolean)
+                    : [];
+                if (list.length < 2) {
+                  this.reportError("KL3113", `PILLS field needs at least two OPTIONS separated by "|", e.g. OPTIONS "Strength|Fitness|Weight loss"`, (opts ?? type).span);
+                }
+              }
+            }
+          });
+        }
+
+        if (node.kind === "FormStep") {
+          const inWizard = parent !== null && parent.kind === "Form";
+          if (!inWizard) {
+            this.reportError("KL3113", `STEP belongs inside a FORM with STEPS (wizard) or a STEPS process list — move this STEP into its FORM/STEPS block`, node.span);
+          } else if (node.label.trim() === "") {
+            this.reportError("KL3113", `STEP has an empty label: name the step, e.g. STEP "Your goals"`, node.labelSpan ?? node.span);
+          } else if (!node.children.some((c) => c.kind === "Input")) {
+            this.reportError("KL3113", `STEP "${node.label}" has no fields: every wizard step needs at least one INPUT`, node.span);
+          }
+        }
+
+        if (node.kind === "Steps") {
+          if (node.items.length === 0) {
+            this.reportError("KL3117", `STEPS has no STEP items: add STEP "Title" blocks`, node.span);
+          }
+          for (const item of node.items) {
+            if (item.title.trim() === "") {
+              this.reportError("KL3117", `STEP has an empty title: name the step, e.g. STEP "Book"`, item.titleSpan ?? item.span);
+            }
+          }
+        }
+
+        if (node.kind === "Mosaic") {
+          if (node.tiles.length === 0) {
+            this.reportError("KL3117", `MOSAIC has no IMAGE tiles: add IMAGE blocks with SOURCE, ALT and CAPTION`, node.span);
+          }
+        }
+
+        if (node.kind === "Consent") {
+          consentCount += 1;
+          if (consentCount > 1) {
+            this.reportError("KL3116", `More than one CONSENT banner on this page: keep a single CONSENT block`, node.span);
+          }
+          const privacy = getProp(node.props, "PRIVACYURL");
+          if (privacy !== undefined && (typeof privacy.value !== "string" || !isValidUrl(privacy.value.trim()))) {
+            this.reportError("KL3116", `Invalid PRIVACYURL "${String(privacy.value)}": expected a URL such as "/privacy.html" or an https link`, privacy.valueSpan ?? privacy.span);
+          }
+        }
+
+        if (node.kind === "BackToTop") {
+          topCount += 1;
+          if (topCount > 1) {
+            this.reportError("KL3116", `More than one BACKTOTOP button on this page: keep a single BACKTOTOP`, node.span);
+          }
+        }
+
+        if (node.kind === "Container") {
+          const props = node.props ?? [];
+          const videoBg = getProp(props, "VIDEOBG");
+          const videoPoster = getProp(props, "VIDEOPOSTER");
+          const videoBytes = getProp(props, "VIDEOBYTES");
+          if (videoBg !== undefined || videoPoster !== undefined || videoBytes !== undefined) {
+            if (!EFFECT_HOST_TAGS.has(node.tag)) {
+              this.reportError("KL3110", `VIDEOBG belongs on a SECTION, HEADER, FOOTER or DIV band, not ${node.tag}`, (videoBg ?? videoPoster ?? videoBytes)?.span ?? node.span);
+            }
+            if (videoBg === undefined && (videoPoster !== undefined || videoBytes !== undefined)) {
+              this.reportError("KL3110", `VIDEOPOSTER/VIDEOBYTES without VIDEOBG: add VIDEOBG "video.mp4" or remove the poster/bytes props`, (videoPoster ?? videoBytes)?.span ?? node.span);
+            }
+            if (videoBg !== undefined && (typeof videoBg.value !== "string" || !isValidUrl(videoBg.value.trim()))) {
+              this.reportError("KL3110", `Invalid VIDEOBG "${String(videoBg.value)}": expected a video URL or path such as "assets/hero.mp4"`, videoBg.valueSpan ?? videoBg.span);
+            }
+            if (videoPoster !== undefined && (typeof videoPoster.value !== "string" || !isValidUrl(videoPoster.value.trim()))) {
+              this.reportError("KL3110", `Invalid VIDEOPOSTER "${String(videoPoster.value)}": expected an image URL or path`, videoPoster.valueSpan ?? videoPoster.span);
+            }
+            bytesProp(props, "VIDEOBYTES", node.span);
+          }
+
+          if (getProp(props, "PEEK") !== undefined) {
+            const peek = boolProp(props, "PEEK", "KL3119", "CAROUSEL PEEK");
+            if (peek && node.tag !== "CAROUSEL") {
+              this.reportError("KL3119", `PEEK belongs on a CAROUSEL, not ${node.tag}`, getProp(props, "PEEK")?.span ?? node.span);
+            }
+          }
+
+          if (getProp(props, "MEGA") !== undefined) {
+            const mega = boolProp(props, "MEGA", "KL3114", "NAV MEGA");
+            if (mega && node.tag !== "NAV") {
+              this.reportError("KL3114", `MEGA belongs on a NAV, not ${node.tag}`, getProp(props, "MEGA")?.span ?? node.span);
+            } else if (mega) {
+              let links = 0;
+              walkBody(node.children, (c) => {
+                if (c.kind === "Link" || c.kind === "Pages") links += 1;
+              });
+              if (links === 0) {
+                this.reportError("KL3114", `MEGA nav has no links: add LINK blocks (grouped in DIV columns) inside the NAV`, node.span);
+              }
+            }
+          }
+          if (truthy(props, "FEATURED")) {
+            const parentMega =
+              parent !== null &&
+              parent.kind === "Container" &&
+              parent.tag === "NAV" &&
+              truthy(parent.props ?? [], "MEGA");
+            if (!parentMega) {
+              this.reportError("KL3114", `FEATURED belongs on a DIV inside a MEGA NAV: move this card into the mega menu`, getProp(props, "FEATURED")?.span ?? node.span);
+            }
+          }
+
+          const splitProp = getProp(props, "SPLIT");
+          const stickyProp = getProp(props, "STICKY");
+          const splitOn =
+            (splitProp !== undefined && boolProp(props, "SPLIT", "KL3115", "SECTION SPLIT")) ||
+            (stickyProp !== undefined && typeof stickyProp.value === "string" && stickyProp.value.trim().toLowerCase() === "split");
+          if (splitOn) {
+            if (node.tag !== "SECTION") {
+              this.reportError("KL3115", `Sticky-split belongs on a SECTION, not ${node.tag}`, (splitProp ?? stickyProp)?.span ?? node.span);
+            } else {
+              const elementChildren = node.children.filter((c) => c.kind !== "Effect");
+              if (elementChildren.length < 2) {
+                this.reportError("KL3115", `Sticky-split SECTION needs at least two element children: the first sticks, the rest scroll beside it`, node.span);
+              }
+            }
+          }
+
+          if (getProp(props, "HOVERREVEAL") !== undefined) {
+            const hover = boolProp(props, "HOVERREVEAL", "KL3118", "HOVERREVEAL");
+            if (hover) {
+              const overlays = node.children.filter(
+                (c) => c.kind === "Container" && truthy(c.props ?? [], "CARDOVERLAY"),
+              );
+              if (overlays.length === 0) {
+                this.reportError("KL3118", `HOVERREVEAL card has no CARDOVERLAY child: add a DIV with CARDOVERLAY "true" holding the revealed content`, node.span);
+              } else if (overlays.length > 1) {
+                this.reportError("KL3118", `HOVERREVEAL card has ${overlays.length} CARDOVERLAY children: keep one overlay`, node.span);
+              }
+            }
+          }
+          if (truthy(props, "CARDOVERLAY")) {
+            const parentHover =
+              parent !== null &&
+              parent.kind === "Container" &&
+              truthy(parent.props ?? [], "HOVERREVEAL");
+            if (!parentHover) {
+              this.reportError("KL3118", `CARDOVERLAY belongs inside a HOVERREVEAL card DIV`, getProp(props, "CARDOVERLAY")?.span ?? node.span);
+            }
+          }
+
+          const fx = containerEffects(node);
+          if (fx.reveal?.words && EFFECT_HOST_TAGS.has(node.tag)) {
+            const textTargets = node.children.filter(
+              (c) =>
+                c.kind === "Leaf" &&
+                (c.tag === "H1" || c.tag === "H2" || c.tag === "H3" || c.tag === "P" || c.tag === "TEXT" || c.tag === "ITEM"),
+            );
+            if (textTargets.length === 0) {
+              const wordsProp = node.children
+                .filter((c) => c.kind === "Effect")
+                .flatMap((c) => (c.kind === "Effect" ? c.props : []))
+                .find((p) => p.name.toUpperCase() === "WORDS");
+              this.reportError("KL3120", `EFFECT REVEAL WORDS has no text to reveal: add an H1/H2/H3/P/TEXT child, or drop WORDS for a whole-element reveal`, wordsProp?.span ?? node.span);
+            }
+          }
+        }
+
+        // Recurse with parent context.
+        if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "FormStep" || node.kind === "Consent") {
+          visit(node.children, node);
+        } else if (node.kind === "Tabs") {
+          for (const tab of node.tabs) visit(tab.children, node);
+        } else if (node.kind === "Accordion") {
+          for (const item of node.items) visit(item.children, node);
+        } else if (node.kind === "Steps") {
+          for (const item of node.items) visit(item.children, node);
+        }
+      }
+    };
+    visit(page.body?.children ?? [], null);
+  }
+
+  /**
+   * Effects (spec 3.11, KL3100–KL3108): placement, kind/option
+   * validity, the particle budget, dead effects, and gradient
+   * contrast. The particle budget is a hard error (KL3102)
+   * unless the effect records a RELAXED reason (KL3103) — the
+   * same contract as the byte/request budgets (spec 3.10).
+   */
+  private checkEffects(page: PageNode): void {
+    // Parent-aware walk: an EFFECT's host is its direct parent.
+    const hosts: { container: ContainerNode; effects: EffectNode[] }[] = [];
+    const visit = (nodes: BodyNode[], parent: BodyNode | null): void => {
+      for (const node of nodes) {
+        if (node.kind === "Effect") {
+          if (parent === null || parent.kind !== "Container" || !EFFECT_HOST_TAGS.has(parent.tag)) {
+            this.reportError(
+              "KL3105",
+              `EFFECT ${node.effect || "…"} has no host here: EFFECT lines decorate a SECTION, HEADER, FOOTER or DIV — move this line inside the container it should decorate`,
+              node.span,
+              {
+                description: "Remove this EFFECT line",
+                edits: [
+                  {
+                    line: node.span.line,
+                    column: 1,
+                    endLine: node.span.endLine + 1,
+                    endColumn: 1,
+                    newText: "",
+                  },
+                ],
+              },
+            );
+          }
+          continue;
+        }
+        if (node.kind === "Container") {
+          const effects = effectChildren(node);
+          if (EFFECT_HOST_TAGS.has(node.tag) && effects.length > 0) {
+            hosts.push({ container: node, effects });
+          }
+          visit(node.children, node);
+        } else if (node.kind === "Form" || node.kind === "Modal" || node.kind === "Plugin" || node.kind === "Use") {
+          visit(node.children, node);
+        } else if (node.kind === "Tabs") {
+          for (const tab of node.tabs) visit(tab.children, node);
+        } else if (node.kind === "Accordion") {
+          for (const item of node.items) visit(item.children, node);
+        }
+      }
+    };
+    visit(page.body?.children ?? [], null);
+
+    let pageParticles = 0;
+    let pageBudgetReported = false;
+    for (const { container, effects } of hosts) {
+      const seenKinds = new Map<string, EffectNode>();
+      for (const node of effects) {
+        const kindRaw = node.effect.trim().toUpperCase();
+        if (!(EFFECT_KINDS as readonly string[]).includes(kindRaw)) {
+          const closest = closestMatch(kindRaw.toLowerCase(), EFFECT_KINDS.map((k) => k.toLowerCase()));
+          const fixKind = (closest ?? "particles").toUpperCase();
+          const fix: FixSuggestion | undefined =
+            node.effectSpan !== undefined
+              ? {
+                  description: `Change EFFECT ${node.effect} to EFFECT ${fixKind}`,
+                  edits: [
+                    {
+                      line: node.effectSpan.line,
+                      column: node.effectSpan.column,
+                      endLine: node.effectSpan.endLine,
+                      endColumn: node.effectSpan.endColumn,
+                      newText: fixKind,
+                    },
+                  ],
+                }
+              : undefined;
+          this.reportError(
+            "KL3100",
+            `Unknown effect "${node.effect}": EFFECT kinds are PARTICLES, REVEAL, PARALLAX and GRADIENT${closest ? ` — did you mean ${closest.toUpperCase()}?` : ""}`,
+            node.effectSpan ?? node.span,
+            fix,
+          );
+          continue;
+        }
+        const kind = kindRaw as (typeof EFFECT_KINDS)[number];
+        const firstOfKind = seenKinds.get(kind);
+        if (firstOfKind !== undefined) {
+          this.reportError(
+            "KL3106",
+            `Duplicate EFFECT ${kind} on this ${container.tag}: one EFFECT line per kind per container — merge the options into the first EFFECT ${kind} line`,
+            node.span,
+            {
+              description: `Remove this duplicate EFFECT ${kind} line`,
+              edits: [
+                {
+                  line: node.span.line,
+                  column: 1,
+                  endLine: node.span.endLine + 1,
+                  endColumn: 1,
+                  newText: "",
+                },
+              ],
+            },
+          );
+          continue;
+        }
+        seenKinds.set(kind, node);
+
+        const resolved = resolveEffect(node);
+        if (resolved === null) continue;
+        for (const issue of resolved.issues) {
+          if (issue.issue === "unknown-option") {
+            const closest = closestMatch(issue.prop.name.toLowerCase(), EFFECT_OPTIONS[kind].map((o) => o.toLowerCase()));
+            this.reportError("KL3100", issue.message, issue.prop.span, {
+              description: closest
+                ? `Rename ${issue.prop.name} to ${closest.toUpperCase()}`
+                : `Remove the ${issue.prop.name} option`,
+              edits: [
+                closest
+                  ? {
+                      line: issue.prop.span.line,
+                      column: issue.prop.span.column,
+                      endLine: issue.prop.span.line,
+                      endColumn: issue.prop.span.column + issue.prop.name.length,
+                      newText: closest.toUpperCase(),
+                    }
+                  : {
+                      line: issue.prop.span.line,
+                      column: Math.max(1, issue.prop.span.column - 1),
+                      endLine: issue.prop.span.endLine,
+                      endColumn: issue.prop.span.endColumn,
+                      newText: "",
+                    },
+              ],
+            });
+          } else if (issue.issue === "duplicate-option") {
+            this.reportError("KL3100", issue.message, issue.prop.span, {
+              description: `Remove the duplicate ${issue.prop.name} option`,
+              edits: [
+                {
+                  line: issue.prop.span.line,
+                  column: Math.max(1, issue.prop.span.column - 1),
+                  endLine: issue.prop.span.endLine,
+                  endColumn: issue.prop.span.endColumn,
+                  newText: "",
+                },
+              ],
+            });
+          } else if (issue.issue === "relaxed-without-reason") {
+            this.reportError("KL3104", issue.message, issue.prop.span, {
+              description: 'Add a reason: RELAXED "reason"',
+              edits: [
+                {
+                  line: issue.prop.span.line,
+                  column: issue.prop.span.column,
+                  endLine: issue.prop.span.endLine,
+                  endColumn: issue.prop.span.endColumn,
+                  newText: 'RELAXED "reason"',
+                },
+              ],
+            });
+          } else {
+            // invalid-value (KL3101); colour options get the
+            // nearest-valid-colour fix, like KL3093.
+            let fix: FixSuggestion | undefined;
+            const name = issue.prop.name.toUpperCase();
+            if ((name === "COLOR" || name === "FROM" || name === "TO") && typeof issue.prop.value === "string") {
+              if (isValidColorValue(issue.prop.value.trim())) continue;
+              const suggestion = suggestColor(issue.prop.value) ?? "#FFFFFF";
+              fix = this.replacePropFix(issue.prop, suggestion, `Change ${name} to "${suggestion}"`);
+            } else if (name === "SPEED" && typeof issue.prop.value === "string") {
+              const closest = closestMatch(issue.prop.value.trim().toLowerCase(), ["slow", "normal", "fast"]) ?? "normal";
+              fix = this.replacePropFix(issue.prop, closest, `Change SPEED to "${closest}"`);
+            } else if (name === "COUNT") {
+              fix = this.replacePropFix(issue.prop, "90", 'Change COUNT to "90"');
+            } else if (name === "STAGGER") {
+              fix = this.replacePropFix(issue.prop, "90", 'Change STAGGER to "90"');
+            } else if (name === "DEPTH") {
+              fix = this.replacePropFix(issue.prop, "0.3", 'Change DEPTH to "0.3"');
+            } else if (name === "ANGLE") {
+              fix = this.replacePropFix(issue.prop, "135", 'Change ANGLE to "135"');
+            }
+            this.reportError("KL3101", issue.message, issue.prop.span, fix);
+          }
+        }
+        // Colour validity for options the model accepted as
+        // non-empty strings (KL3101 via the strict colour check).
+        for (const name of ["COLOR", "FROM", "TO"] as const) {
+          const prop = getProp(node.props, name);
+          if (prop === undefined || typeof prop.value !== "string" || prop.value.trim() === "") continue;
+          if (!EFFECT_OPTIONS[kind].includes(name)) continue;
+          if (isValidColorValue(prop.value.trim())) continue;
+          const suggestion = suggestColor(prop.value) ?? "#FFFFFF";
+          this.reportError(
+            "KL3101",
+            `Invalid ${kind} ${name} "${prop.value}": expected a CSS colour such as "#FFFFFF" (#RGB, #RRGGBB, rgb()/hsl() with valid components, or a named colour)`,
+            prop.span,
+            this.replacePropFix(prop, suggestion, `Change ${name} to "${suggestion}"`),
+          );
+        }
+
+        if (resolved.particles) {
+          const spec = resolved.particles;
+          pageParticles += spec.count;
+          const overSingle = spec.count > PARTICLE_MAX_COUNT;
+          const overPage = pageParticles > PARTICLE_PAGE_MAX;
+          if (overSingle || overPage) {
+            const detail = overSingle
+              ? `PARTICLES COUNT "${spec.count}" exceeds the particle budget of ${PARTICLE_MAX_COUNT} per effect`
+              : `this page's particle total (${pageParticles}) exceeds the page particle budget of ${PARTICLE_PAGE_MAX}`;
+            if (spec.relaxed) {
+              this.reportWarning(
+                "KL3103",
+                `${detail}, explicitly relaxed: "${spec.relaxed}" (recorded in the proof record)`,
+                node.span,
+              );
+            } else if (overSingle || !pageBudgetReported) {
+              pageBudgetReported = true;
+              const countProp = getProp(node.props, "COUNT");
+              this.reportError(
+                "KL3102",
+                `${detail}: lower COUNT to "${PARTICLE_MAX_COUNT}" or record an explicit exception with RELAXED "why this page needs more particles"`,
+                countProp?.span ?? node.span,
+                countProp
+                  ? this.replacePropFix(countProp, String(PARTICLE_MAX_COUNT), `Change COUNT to "${PARTICLE_MAX_COUNT}"`)
+                  : undefined,
+              );
+            }
+          }
+        }
+      }
+
+      // Dead effects (KL3107) + gradient contrast (KL3108).
+      const fx = containerEffects(container);
+      const hasBgImage =
+        getProp(container.props ?? [], "BACKGROUNDIMAGE") !== undefined ||
+        this.styleRuleProp(container.tag, "BACKGROUNDIMAGE") !== undefined;
+      if (fx.parallax && !hasBgImage && !fx.gradient && !fx.particles) {
+        const node = effects.find((e) => e.effect.toUpperCase() === "PARALLAX");
+        this.reportWarning(
+          "KL3107",
+          `PARALLAX on this ${container.tag} has nothing to move: add a BACKGROUNDIMAGE, an EFFECT GRADIENT or an EFFECT PARTICLES layer for it to lag`,
+          node?.span ?? container.span,
+        );
+      }
+      if (fx.gradient && hasBgImage) {
+        const node = effects.find((e) => e.effect.toUpperCase() === "GRADIENT");
+        this.reportWarning(
+          "KL3107",
+          `GRADIENT on this ${container.tag} sits behind its BACKGROUNDIMAGE and will not be seen: remove the BACKGROUNDIMAGE or the EFFECT GRADIENT`,
+          node?.span ?? container.span,
+        );
+      }
+      if (fx.reveal && revealTargets(container).length === 0) {
+        const node = effects.find((e) => e.effect.toUpperCase() === "REVEAL");
+        this.reportWarning(
+          "KL3107",
+          `REVEAL on this ${container.tag} has no children to reveal: add content children, or remove the EFFECT REVEAL line`,
+          node?.span ?? container.span,
+        );
+      }
+      if (fx.gradient) {
+        const fg = this.effectiveTextColour(page, container);
+        if (fg !== null) {
+          const node = effects.find((e) => e.effect.toUpperCase() === "GRADIENT");
+          for (const name of ["FROM", "TO"] as const) {
+            const stop = name === "FROM" ? fx.gradient.from : fx.gradient.to;
+            const ratio = contrastRatio(fg, stop);
+            if (ratio !== null && ratio < 4.5) {
+              const prop = node ? getProp(node.props, name) : undefined;
+              const fixed = this.passingShade(stop, fg);
+              this.reportError(
+                "KL3108",
+                `GRADIENT ${name} "${stop}" drops this ${container.tag}'s text (${fg}) to ${ratio}:1 contrast — below the WCAG AA 4.5:1 the proof guarantees: pick a stop that keeps the text readable`,
+                prop?.span ?? node?.span ?? container.span,
+                prop && fixed !== null
+                  ? this.replacePropFix(prop, fixed, `Change ${name} to "${fixed}" (passes AA against ${fg})`)
+                  : undefined,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The container's effective text colour for the gradient
+   * contrast guarantee: instance COLOR, then class COLOR
+   * (EXTENDS-flattened, later classes win), then the STYLE rule
+   * for the tag, then the global STYLE COLOR, then the default
+   * ink. Returns null when the colour is not a plain colour
+   * (e.g. a gradient), so the check stays honest.
+   */
+  private effectiveTextColour(page: PageNode, container: ContainerNode): string | null {
+    const plain = (value: unknown): string | null =>
+      typeof value === "string" && isValidColorValue(value.trim()) ? value.trim() : null;
+    const own = plain(getProp(container.props ?? [], "COLOR")?.value as string | undefined);
+    if (own !== null) return own;
+    const classNames = (getProp(container.props ?? [], "CLASS")?.value as string | undefined ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
+    if (classNames.length > 0 && page.styles) {
+      const byName = new Map(page.styles.classes.map((d) => [d.name, d]));
+      const resolveClass = (name: string, seen: Set<string>): string | null => {
+        if (seen.has(name)) return null;
+        const def = byName.get(name);
+        if (!def) return null;
+        const direct = plain(getProp(def.props, "COLOR")?.value as string | undefined);
+        if (direct !== null) return direct;
+        return def.extends ? resolveClass(def.extends, new Set([...seen, name])) : null;
+      };
+      for (let i = classNames.length - 1; i >= 0; i--) {
+        const found = resolveClass(classNames[i] as string, new Set());
+        if (found !== null) return found;
+      }
+    }
+    const rule = plain(this.styleRuleProp(container.tag, "COLOR")?.value as string | undefined);
+    if (rule !== null) return rule;
+    const global = plain(getProp(page.style?.props ?? [], "COLOR")?.value as string | undefined);
+    if (global !== null) return global;
+    return "#1A1A1A";
+  }
+
+  /**
+   * Nearest shade of `stop` that reaches AA contrast against
+   * `fg`: step the colour toward black or white (whichever
+   * direction increases contrast) until it passes. Null when
+   * the stop cannot be parsed as a plain colour.
+   */
+  private passingShade(stop: string, fg: string): string | null {
+    const hex = /^#([0-9a-fA-F]{6})$/.exec(stop.trim());
+    const rgb = hex
+      ? [0, 2, 4].map((i) => parseInt((hex[1] as string).slice(i, i + 2), 16))
+      : null;
+    if (rgb === null) return null;
+    const toHex = (parts: number[]): string =>
+      `#${parts.map((n) => Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+    const current = contrastRatio(fg, stop) ?? 0;
+    for (const factor of [0.85, 0.7, 0.55, 0.4, 0.25, 0.12, 0]) {
+      const darker = toHex(rgb.map((n) => n * factor));
+      if ((contrastRatio(fg, darker) ?? 0) >= 4.5) return darker;
+      const lighter = toHex(rgb.map((n) => n + (255 - n) * (1 - factor)));
+      if ((contrastRatio(fg, lighter) ?? 0) >= 4.5) return lighter;
+    }
+    return current >= 4.5 ? stop : null;
   }
 
   /** FONT declarations (spec 3.6, KL3055). */
@@ -2385,7 +3102,13 @@ class Analyzer {
       }
     };
     enumCheck("TRANSFORM", TEXT_TRANSFORMS);
-    enumCheck("STICKY", ["true", "false"]);
+    enumCheck("STICKY", ["true", "false", "split"]);
+    enumCheck("PEEK", ["true", "false"]);
+    enumCheck("MEGA", ["true", "false"]);
+    enumCheck("FEATURED", ["true", "false"]);
+    enumCheck("SPLIT", ["true", "false"]);
+    enumCheck("HOVERREVEAL", ["true", "false"]);
+    enumCheck("CARDOVERLAY", ["true", "false"]);
     enumCheck("VALIGN", ["top", "center", "bottom"]);
     enumCheck("JUSTIFY", ["start", "space-between"]);
     enumCheck("ANCHOR", ["bottom", "top"]);
@@ -2402,11 +3125,23 @@ class Analyzer {
     enumCheck("BGSIZE", ["cover", "contain"]);
     const sticky = getProp(props, "STICKY");
     if (sticky !== undefined && owner !== null && owner !== "HEADER") {
-      this.reportWarning(
-        "KL3025",
-        `STICKY in ${context}: only HEADER can stick to the top of the viewport; the property is ignored here`,
-        sticky.span,
-      );
+      const value = typeof sticky.value === "string" ? sticky.value.trim().toLowerCase() : "";
+      if (value === "split") {
+        // Spec 3.11 sticky-split: SECTION only (KL3115).
+        if (owner !== "SECTION") {
+          this.reportError(
+            "KL3115",
+            `STICKY "split" in ${context}: sticky-split belongs on a SECTION, not ${owner}`,
+            sticky.span,
+          );
+        }
+      } else {
+        this.reportWarning(
+          "KL3025",
+          `STICKY in ${context}: only HEADER can stick to the top of the viewport; the property is ignored here`,
+          sticky.span,
+        );
+      }
     }
     const visible = getProp(props, "VISIBLE");
     if (visible !== undefined && typeof visible.value === "string") {
@@ -2442,6 +3177,16 @@ class Analyzer {
       }
     }
     this.checkUrlProp(getProp(props, "BACKGROUNDIMAGE"), context);
+    this.checkUrlProp(getProp(props, "VIDEOBG"), context);
+    this.checkUrlProp(getProp(props, "VIDEOPOSTER"), context);
+    const videoBytes = getProp(props, "VIDEOBYTES");
+    if (videoBytes !== undefined && (typeof videoBytes.value !== "string" || !/^\d+$/.test(videoBytes.value.trim()))) {
+      this.reportError(
+        "KL3110",
+        `Invalid VIDEOBYTES "${String(videoBytes.value)}" in ${context}: expected a byte count such as "2400000"`,
+        videoBytes.span,
+      );
+    }
   }
 
   /** KL3019: style values must not break out of their declaration. */
@@ -2466,7 +3211,14 @@ class Analyzer {
       const spec = byName.get(prop.name);
       if (spec === undefined) continue;
       const isBool = typeof prop.value === "boolean";
-      if ((spec.type === "boolean") !== isBool) {
+      // Spec 3.11: string-typed boolean-valued style props (PEEK,
+      // MEGA, …) accept both TRUE and "true" spellings.
+      const stringBool =
+        spec.type === "string" &&
+        spec.values?.includes("true") &&
+        spec.values?.includes("false") &&
+        (isBool || (typeof prop.value === "string" && /^(true|false)$/i.test(prop.value.trim())));
+      if (!stringBool && (spec.type === "boolean") !== isBool) {
         this.reportError(
           "KL3010",
           `Property ${prop.name} in ${context} expects a ${spec.type} value`,
@@ -2867,7 +3619,7 @@ class Analyzer {
       }
       this.checkUnknownProps(
         table.props,
-        new Set(["GITHUB", "REPO", "SUBMIT", "SEALKEY", "SUPABASE", "ANONKEY", "PUBLIC", "ROLES", "PERMIT", "MYSQL", "POSTGRES"]),
+        new Set(["GITHUB", "REPO", "SUBMIT", "SEALKEY", "SUPABASE", "ANONKEY", "PUBLIC", "ROLES", "PERMIT", "MYSQL", "POSTGRES", "LIVE"]),
         `DATA "${table.name}"`,
       );
       // PERMIT repeats by design (one line per operation).
@@ -3256,6 +4008,12 @@ class Analyzer {
 
     // Views (KL3034 bindings/writes, KL3036 submit).
     const usedTables = new Set<string>();
+    // Spec 3.12: a BIND displays its table too.
+    if (page.body) {
+      walkBody(page.body.children, (node) => {
+        if (node.kind === "Bind") usedTables.add(node.table);
+      });
+    }
     for (const view of views) {
       const label = view.kind === "DataTable" ? "DATATABLE" : view.kind === "DataStats" ? "DATASTATS" : "DATAFORM";
       this.checkUnknownProps(
@@ -3492,7 +4250,7 @@ class Analyzer {
       if (!usedTables.has(table.name)) {
         this.reportWarning(
           "KL3034",
-          `DATA "${table.name}" is never displayed: add DATATABLE "${table.name}" or DATAFORM "${table.name}" to the BODY`,
+          `DATA "${table.name}" is never displayed: add DATATABLE "${table.name}", DATAFORM "${table.name}" or BIND "${table.name}" to the BODY`,
           table.span,
         );
       }
@@ -3886,6 +4644,289 @@ class Analyzer {
             ],
           },
         );
+      }
+    }
+  }
+
+  /**
+   * Live-Data bindings (spec 3.12, KL3121–KL3130): BIND views
+   * rendering DATA rows as content, with a build-time snapshot
+   * and — for live bindings — runtime refresh from the backend.
+   * The checks keep the freshness contract honest: placeholders
+   * name real public fields, live reads resolve to a public
+   * backend URL, private data can never enter a snapshot, and
+   * templates stay inside the renderable vocabulary.
+   */
+  private checkLive(page: PageNode): void {
+    // DATA LIVE prop values must be boolean (header LIVE needs none).
+    for (const table of page.data) {
+      const liveProp = getProp(table.props, "LIVE");
+      if (
+        liveProp !== undefined &&
+        liveProp.value !== true &&
+        liveProp.value !== false &&
+        !(typeof liveProp.value === "string" && ["TRUE", "FALSE"].includes(liveProp.value.trim().toUpperCase()))
+      ) {
+        this.reportError(
+          "KL3127",
+          `Invalid LIVE "${String(liveProp.value)}" in DATA "${table.name}": expected TRUE or FALSE`,
+          liveProp.span,
+          {
+            description: "Change LIVE to TRUE",
+            edits: [
+              {
+                line: liveProp.span.line,
+                column: liveProp.span.column,
+                endLine: liveProp.span.endLine,
+                endColumn: liveProp.span.endColumn,
+                newText: "LIVE TRUE",
+              },
+            ],
+          },
+        );
+      }
+    }
+    if (page.body === null) return;
+    const byName = new Map(page.data.map((t) => [t.name, t]));
+    const schemas = new Map(extractDataSchema(page).map((s) => [s.name, s]));
+
+    // Collect BINDs with placement context (KL3129: not in FORM).
+    const binds: { node: BindNode; inForm: boolean }[] = [];
+    const collect = (nodes: BodyNode[], inForm: boolean): void => {
+      for (const node of nodes) {
+        if (node.kind === "Bind") binds.push({ node, inForm });
+        if (node.kind === "Container" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "Use" || node.kind === "Consent") {
+          collect(node.children, inForm);
+        } else if (node.kind === "Form") {
+          collect(node.children, true);
+        } else if (node.kind === "FormStep") {
+          collect(node.children, true);
+        } else if (node.kind === "Tabs") {
+          for (const tab of node.tabs) collect(tab.children, inForm);
+        } else if (node.kind === "Accordion" || node.kind === "Steps") {
+          for (const item of node.items) collect(item.children, inForm);
+        }
+      }
+    };
+    collect(page.body.children, false);
+
+    // LIVE tables with no BIND: snapshot machinery unused (warn).
+    const boundTables = new Set(binds.map((b) => b.node.table));
+    for (const table of page.data) {
+      if (tableIsLive(table) && !boundTables.has(table.name)) {
+        this.reportWarning(
+          "KL3128",
+          `DATA "${table.name}" is LIVE but no BIND renders it: add BIND "${table.name}" with a TEMPLATE, or remove LIVE`,
+          table.span,
+        );
+      }
+    }
+
+    for (const { node, inForm } of binds) {
+      if (inForm) {
+        this.reportError(
+          "KL3129",
+          `BIND "${node.table}" sits inside a FORM: bindings render content rows, not form fields — move the BIND outside the FORM`,
+          node.span,
+        );
+      }
+      this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "CLASS", "ID", "LIVE"]), `BIND "${node.table}"`);
+      this.checkDuplicateProps(node.props, `BIND "${node.table}"`);
+      const liveProp = getProp(node.props, "LIVE");
+      if (
+        liveProp !== undefined &&
+        liveProp.value !== true &&
+        liveProp.value !== false &&
+        !(typeof liveProp.value === "string" && ["TRUE", "FALSE"].includes(liveProp.value.trim().toUpperCase()))
+      ) {
+        this.reportError(
+          "KL3127",
+          `Invalid LIVE "${String(liveProp.value)}" in BIND "${node.table}": expected TRUE or FALSE`,
+          liveProp.span,
+          {
+            description: "Change LIVE to TRUE",
+            edits: [
+              {
+                line: liveProp.span.line,
+                column: liveProp.span.column,
+                endLine: liveProp.span.endLine,
+                endColumn: liveProp.span.endColumn,
+                newText: "LIVE TRUE",
+              },
+            ],
+          },
+        );
+      }
+      const refreshProp = getProp(node.props, "REFRESH");
+      if (refreshProp !== undefined) {
+        const raw = typeof refreshProp.value === "string" ? refreshProp.value.trim() : "";
+        const n = Number(raw);
+        if (!Number.isInteger(n) || !(n === 0 || (n >= LIVE_REFRESH_MIN && n <= LIVE_REFRESH_MAX))) {
+          this.reportError(
+            "KL3127",
+            `Invalid REFRESH "${String(refreshProp.value)}" in BIND "${node.table}": expected "0" (fetch once) or a whole number of seconds from ${LIVE_REFRESH_MIN} to ${LIVE_REFRESH_MAX}`,
+            refreshProp.span,
+            {
+              description: 'Change REFRESH to "60"',
+              edits: [
+                {
+                  line: refreshProp.span.line,
+                  column: refreshProp.span.column,
+                  endLine: refreshProp.span.endLine,
+                  endColumn: refreshProp.span.endColumn,
+                  newText: 'REFRESH "60"',
+                },
+              ],
+            },
+          );
+        }
+      }
+      const table = byName.get(node.table);
+      if (table === undefined) {
+        const closest = closestMatch(node.table, [...byName.keys()]);
+        this.reportError(
+          "KL3121",
+          `BIND "${node.table}" names a table with no DATA block: declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`,
+          node.tableSpan ?? node.span,
+          closest === null || node.tableSpan === undefined
+            ? undefined
+            : {
+                description: `Bind to DATA "${closest}"`,
+                edits: [
+                  {
+                    line: node.tableSpan.line,
+                    column: node.tableSpan.column,
+                    endLine: node.tableSpan.endLine,
+                    endColumn: node.tableSpan.endColumn,
+                    newText: `"${closest}"`,
+                  },
+                ],
+              },
+        );
+        continue;
+      }
+      const live = bindingIsLive(node, table);
+      const schema = schemas.get(node.table);
+      // Template shape (KL3126).
+      if (node.template.length === 0) {
+        this.reportError(
+          "KL3126",
+          `BIND "${node.table}" has no TEMPLATE: add a TEMPLATE block with one row's content, e.g. H3 "{${table.fields[0]?.name ?? "name"}}"`,
+          node.span,
+          {
+            description: "Add a TEMPLATE block",
+            edits: [
+              {
+                line: node.span.line + 1,
+                column: 1,
+                endLine: node.span.line + 1,
+                endColumn: 1,
+                newText: `    TEMPLATE\n        P "{${table.fields[0]?.name ?? "name"}}"\n    END TEMPLATE\n`,
+              },
+            ],
+          },
+        );
+      }
+      const checkTemplate = (nodes: BodyNode[]): void => {
+        for (const child of nodes) {
+          if (!LIVE_TEMPLATE_KINDS.has(child.kind)) {
+            this.reportError(
+              "KL3126",
+              `BIND "${node.table}" TEMPLATE holds a ${child.kind} node: templates render text, containers, links, images and buttons only (no forms, inputs, data views, calls or nested bindings)`,
+              child.span,
+            );
+            continue;
+          }
+          if (child.kind === "Container" || child.kind === "Use" || child.kind === "Plugin") {
+            checkTemplate(child.children);
+          }
+        }
+      };
+      checkTemplate(node.template);
+      // Placeholder fields (KL3122 unknown, KL3124 private exposure).
+      const fieldByName = new Map((schema?.fields ?? []).map((f) => [f.name, f]));
+      for (const { name, node: holder } of templatePlaceholders(node.template)) {
+        const field = fieldByName.get(name);
+        if (field === undefined) {
+          const closest = closestMatch(name, [...fieldByName.keys()]);
+          this.reportError(
+            "KL3122",
+            `BIND "${node.table}" TEMPLATE references {${name}}, but DATA "${node.table}" declares no field "${name}"${closest ? ` — did you mean {${closest}}?` : ""}`,
+            holder.span,
+          );
+        } else if (!isLiveExposedField(field)) {
+          this.reportError(
+            "KL3124",
+            `BIND "${node.table}" TEMPLATE renders {${name}}, but field "${name}" is ${field.owner ? "OWNER" : field.type === "PASSWORD" ? "a PASSWORD" : "PRIVATE/ENCRYPTED"}: live bindings publish public content only — remove the placeholder or make the field public`,
+            holder.span,
+          );
+        }
+      }
+      // Placeholders hiding in non-placeholder props (KL3126).
+      const scanProps = (nodes: BodyNode[]): void => {
+        for (const child of nodes) {
+          if (LIVE_PROP_BLOCK_KINDS.has(child.kind)) {
+            const pb = child as unknown as { props: Prop[] };
+            for (const prop of pb.props) {
+              if (typeof prop.value === "string" && extractPlaceholders(prop.value).length > 0) {
+                const allowed = ["URL", "SOURCE", "SRC", "ALT", "CAPTION", "TEXT", "LABEL", "TITLE"].includes(prop.name);
+                if (!allowed) {
+                  this.reportError(
+                    "KL3126",
+                    `BIND "${node.table}" TEMPLATE puts a {field} placeholder in ${prop.name}: placeholders belong in text or in URL/SOURCE/ALT/CAPTION/TEXT/LABEL/TITLE props`,
+                    prop.span,
+                  );
+                }
+              }
+            }
+          }
+          if (child.kind === "Container" || child.kind === "Use" || child.kind === "Plugin") scanProps(child.children);
+        }
+      };
+      scanProps(node.template);
+      if (!live) continue;
+      // Live requirements: typed schema, public read, resolvable URL.
+      if (table.fields.length === 0) {
+        this.reportError(
+          "KL3128",
+          `BIND "${node.table}" is live but DATA "${node.table}" declares no FIELD schema: live rows are validated against the typed schema before they may replace the snapshot — add FIELD declarations`,
+          table.span,
+        );
+      }
+      if (table.records.length === 0) {
+        this.reportWarning(
+          "KL3128",
+          `Live BIND "${node.table}" has no RECORD snapshot: first paint and no-JS visitors see the EMPTY text until the backend answers. Add RECORD seeds to DATA "${node.table}" (kelik db create seeds the backend from the same records)`,
+          node.span,
+        );
+      }
+      if (schema !== undefined) {
+        // Public-read requirement (KL3125).
+        if (schema.backend === "supabase" && schema.public !== true && this.liveConfig?.readUrl === undefined) {
+          this.reportError(
+            "KL3125",
+            `Live BIND "${node.table}" reads anonymously, but DATA "${node.table}" is not PUBLIC TRUE: row-level security would refuse the read. Add PUBLIC TRUE to the table (public content only), or point kelik.json "live.readUrl" at a public read endpoint`,
+            table.span,
+          );
+        }
+        if ((schema.backend ?? "github") === "github" && this.liveConfig?.readUrl === undefined) {
+          const recorded = schema.repo !== "" ? this.dataRepos?.[schema.repo] : undefined;
+          const visibility = recorded ?? schema.visibility;
+          if (visibility !== "public") {
+            this.reportError(
+              "KL3125",
+              `Live BIND "${node.table}" reads data/${node.table}.json anonymously, but repository "${schema.repo}" is not recorded public: live content must be publicly readable. Make the repository public (REPO "public"), or point kelik.json "live.readUrl" at a public read endpoint`,
+              table.span,
+            );
+          }
+        }
+        if (resolveLiveReadUrl(schema, this.liveConfig) === null) {
+          this.reportError(
+            "KL3123",
+            `Live BIND "${node.table}" has no resolvable read URL: connect the backend (DATA … SUPABASE "https://…" with kelik.json "supabase", a GITHUB "owner/repo", or kelik.json "live": { "backend": "supabase"|"github", … }) so the runtime knows where to fetch rows`,
+            node.span,
+          );
+        }
       }
     }
   }
@@ -5167,6 +6208,51 @@ class Analyzer {
           // (KL3059/KL3061); nothing nested to walk.
           break;
         }
+        case "Effect": {
+          // Spec 3.11: validated by checkEffects (KL3100–KL3108);
+          // nothing nested to walk.
+          break;
+        }
+        case "Counter":
+        case "BackToTop": {
+          // Spec 3.11 FitLab leaves: validated by checkFitLab
+          // (KL3109/KL3116); nothing nested to walk.
+          this.checkColourAndLengthProps(node.props, node.kind.toUpperCase());
+          break;
+        }
+        case "FormStep": {
+          this.walkNodes(node.children, { ...context, topLevel: false }, inputIds);
+          break;
+        }
+        case "Steps": {
+          this.checkColourAndLengthProps(node.props, "STEPS");
+          for (const item of node.items) {
+            this.walkNodes(item.children, { ...context, topLevel: false }, inputIds);
+          }
+          break;
+        }
+        case "Mosaic": {
+          this.checkColourAndLengthProps(node.props, "MOSAIC");
+          for (const tile of node.tiles) {
+            this.checkPropBlock(tile, context, inputIds);
+          }
+          break;
+        }
+        case "Consent": {
+          this.checkColourAndLengthProps(node.props, "CONSENT");
+          this.walkNodes(node.children, { ...context, topLevel: false }, inputIds);
+          break;
+        }
+        case "Bind": {
+          // Live-Data (spec 3.12): table/placeholder checks live
+          // in checkLive; here the template children walk like
+          // any content, and the binding props are validated.
+          this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "LIVE", "CLASS", "ID"]), "BIND");
+          this.checkDuplicateProps(node.props, "BIND");
+          this.checkClassRefs(node.props, "BIND");
+          this.walkNodes(node.template, { ...context, topLevel: false }, inputIds);
+          break;
+        }
         default: {
           // Defensive: the parser only builds known kinds, but a
           // hand-built AST could carry anything.
@@ -5571,6 +6657,14 @@ export interface AnalyzeOptions {
    * single compiled file's own path (partial).
    */
   knownPages?: KnownPages;
+  /**
+   * Live-Data project configuration (kelik.json "live", spec
+   * 3.12): backend connection for resolving live read URLs
+   * (KL3123/KL3125). Source DATA connections (SUPABASE URL,
+   * GITHUB repo, kelik.json "supabase"/"sql" already folded
+   * into the AST) apply when this is absent.
+   */
+  live?: LiveProjectConfig | null;
 }
 
 export function analyze(
