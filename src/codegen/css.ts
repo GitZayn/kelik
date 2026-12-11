@@ -14,6 +14,8 @@ import { contrastRatio } from "../proof.js";
 import { BASE_A11Y_CSS, FITLAB_CSS, INTERACTIONS_CSS } from "../interactions/runtime.js";
 import { effectsInventory } from "../effects/model.js";
 import { EFFECTS_CSS } from "../effects/runtime.js";
+import { programHasBinds } from "../live/model.js";
+import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
@@ -1428,6 +1430,8 @@ export function generateCss(ast: ProgramNode): string {
   // used (reveal-only pages ride INTERACTIONS_CSS).
   const fxInv = effectsInventory(ast);
   if (fxInv.hasParticles || fxInv.hasParallax || fxInv.hasGradient) css += EFFECTS_CSS;
+  // Live-Data (spec 3.12): binding layout CSS only when a BIND exists.
+  if (programHasBinds(ast)) css += LIVE_CSS;
   // PLAYGROUND (spec 3.9): editor/preview chrome, gated on use.
   if (used.has("PLAYGROUND")) css += PLAYGROUND_CSS;
   return css;

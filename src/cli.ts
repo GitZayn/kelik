@@ -28,6 +28,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { compile, type CompileResult } from "./compiler.js";
+import { collectBindings, type LiveProjectConfig, type LiveRow } from "./live/model.js";
+import { createLiveServer } from "./live/serve.js";
+import { fetchLiveRows, seedLocalTable } from "./live/write.js";
 import type { KnownPages } from "./semantic.js";
 import { emptyManifest, parseManifest, typicalBytesFor, type AssetManifest } from "./assets/manifest.js";
 import { processAssets, writeManifest } from "./assets/pipeline.js";
@@ -103,6 +106,7 @@ import { listTemplates, scaffoldTemplate, TemplateError } from "./templates.js";
 import { checkFormatted, formatSource } from "./fmt.js";
 import { getSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
+import { startBriefServer } from "./brief-builder/server.js";
 import {
   buildToolManifest,
   deployProject,
@@ -135,7 +139,9 @@ const USAGE = `Usage:
   kelik a11y <input.kelik> [--json] [--strict]   Accessibility report: alt text, heading order, contrast, tap targets, landmarks, names (spec 3.7)
   kelik assets [dir|files...] [--out dir] [--manifest kelik-assets.json] [--widths 480,960,1440] [--quality 80] [--json]
                                                    Generate responsive image variants (webp + jpg) and the asset manifest (spec 3.7)
-  kelik build [dir] [--target html|canvas] [--out dir]  Build a project (kelik.json pages, layouts, tokens)
+  kelik build [dir] [--target html|canvas] [--out dir] [--admin]  Build a project (kelik.json pages, layouts, tokens; --admin also emits the site admin panel)
+  kelik editor [dir] [--port 4317]               Kelik Studio on localhost: create, edit and publish sites (default dir: current folder)
+  kelik live serve [dir] [--port 4319]           Live-Data demo: build + serve the site with /api/live/:table so edits go live with no rebuild (spec 3.12)
   kelik ast <input.kelik>                        Print the AST as JSON
   kelik grammar                                   Print grammar.json (machine-readable language definition)
   kelik migrate <input.kelik>                    Report the spec version a file targets
@@ -159,6 +165,7 @@ const USAGE = `Usage:
   kelik db unseal [--json]                         Unseal sealed PR submissions and re-encrypt them with the password
   kelik db compact [--days N] [--force] [--json]   Remove deleted-record tombstones older than N days (default 30)
   kelik db rotate-password [--json]                Change the data password (re-encrypts every PRIVATE value)
+  kelik brief [--port 4318] [--out <dir>]         Open the Create Website wizard (web form + photo upload) on localhost (spec 3.11)
   kelik brief validate <brief.json> [--json]      Validate an engine business brief (spec 3.6)
   kelik generate --brief <brief.json> --out <dir> [--force] [--json]
                                                    Generate a complete Kelik project from a brief
@@ -534,9 +541,11 @@ function runCompile(
   sql?: { apiUrl: string },
   defaultRequestBudget?: number | null,
   knownPages?: KnownPages,
+  live?: LiveProjectConfig | null,
+  liveSnapshots?: Record<string, LiveRow[]>,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget, defaultRequestBudget, knownPages, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql });
+    return compile(source, { target, plugins, defaultBudget, defaultRequestBudget, knownPages, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql, live, liveSnapshots });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -706,7 +715,7 @@ async function commandCompile(args: string[]): Promise<number> {
     expandOptionsFor(loaded.project, loaded.dir, input),
     assetsLoaded.manifest,
     loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
-    loaded.requestBudget, knownPagesFor(loaded.project, input),
+    loaded.requestBudget, knownPagesFor(loaded.project, input), loaded.project?.live,
   );
   if (result === null) return 1;
 
@@ -826,7 +835,7 @@ async function commandCheck(args: string[]): Promise<number> {
     expandOptionsFor(loaded.project, loaded.dir, input),
     undefined,
     loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
-    loaded.requestBudget, knownPagesFor(loaded.project, input),
+    loaded.requestBudget, knownPagesFor(loaded.project, input), loaded.project?.live,
   );
   if (result === null) return 1;
 
@@ -848,13 +857,177 @@ async function commandCheck(args: string[]): Promise<number> {
 /* build                                                               */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Live-Data (spec 3.12): fetch each live table's current rows
+ * so the build bakes the freshest snapshot. Any failure (no
+ * network, backend down, invalid rows) falls back to the
+ * table's RECORD seeds with a warning — a build never fails
+ * because a backend is unreachable.
+ */
+async function fetchBuildSnapshots(
+  source: string,
+  live: LiveProjectConfig,
+): Promise<Record<string, LiveRow[]> | undefined> {
+  const { ast } = parse(source);
+  if (ast?.page === null || ast?.page === undefined) return undefined;
+  const bindings = collectBindings(ast.page, extractDataSchema(ast.page), live);
+  const liveBindings = bindings.filter((b) => b.live && b.readUrl !== null);
+  if (liveBindings.length === 0) return undefined;
+  const snapshots: Record<string, LiveRow[]> = {};
+  for (const binding of liveBindings) {
+    if (snapshots[binding.table] !== undefined) continue;
+    const fetched = await fetchLiveRows(binding);
+    if (fetched !== null) {
+      snapshots[binding.table] = fetched.rows;
+      process.stdout.write(`Live snapshot: "${binding.table}" refreshed (${fetched.rows.length} row(s))\n`);
+    } else {
+      process.stderr.write(`Warning: live snapshot for "${binding.table}" could not be fetched — baking the RECORD seeds instead\n`);
+    }
+  }
+  return Object.keys(snapshots).length > 0 ? snapshots : undefined;
+}
+
+/**
+ * kelik live serve (spec 3.12): build the project against the
+ * local live endpoint, seed the store from the RECORD
+ * snapshots, and serve dist + /api/live/:table so an admin
+ * edit shows on the page with no rebuild.
+ */
+async function commandLive(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub !== "serve") return usageError("live needs a subcommand: serve [dir] [--port N]");
+  let dir = ".";
+  let port = 4319;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] as string;
+    if (arg === "--port") {
+      port = Number(rest[i + 1]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return usageError("--port needs a port number");
+      i += 1;
+    } else if (arg.startsWith("--port=")) {
+      port = Number(arg.slice("--port=".length));
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return usageError("--port needs a port number");
+    } else if (arg.startsWith("-")) {
+      return usageError(`unknown live serve option: ${arg}`);
+    } else if (dir === ".") {
+      dir = arg;
+    } else {
+      return usageError("live serve takes at most one directory");
+    }
+  }
+
+  const { project, diagnostics } = loadProject(dir);
+  if (hasErrors(diagnostics)) {
+    let projectSource = "";
+    try {
+      projectSource = readFileSync(path.join(dir, "kelik.json"), "utf8");
+    } catch {
+      // Diagnostics still print without source context.
+    }
+    process.stderr.write(`${formatDiagnostics(diagnostics, projectSource, path.join(dir, "kelik.json"))}\n`);
+    return 1;
+  }
+  const loaded = await loadProjectPlugins(dir, project.plugins);
+  if (loaded.error) {
+    process.stderr.write(`Error: ${loaded.error}\n`);
+    return 1;
+  }
+
+  const live: LiveProjectConfig = {
+    backend: project.live?.backend ?? "github",
+    ...(project.live?.repo ? { repo: project.live.repo } : {}),
+    readUrl: `http://localhost:${port}/api/live`,
+  };
+  const storeFile = path.join(dir, "live-store.json");
+  const buildList =
+    project.pages.length > 0
+      ? project.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: htmlName(page.path) }))
+      : [{ file: project.entry, pagePath: undefined as string | undefined, outName: htmlName(project.entry) }];
+
+  const tables = new Map<string, ReturnType<typeof extractDataSchema>[number]>();
+  const snapshots: Record<string, LiveRow[]> = {};
+  for (const item of buildList) {
+    const entryPath = path.join(dir, item.file);
+    const { source, exitCode } = readInput(entryPath);
+    if (source === null) return exitCode;
+    const { ast } = parse(source);
+    if (ast?.page) {
+      for (const table of extractDataSchema(ast.page)) tables.set(table.name, table);
+      for (const binding of collectBindings(ast.page, extractDataSchema(ast.page), live)) {
+        if (binding.live) {
+          seedLocalTable(storeFile, binding.table, binding.snapshot);
+          snapshots[binding.table] = binding.snapshot;
+        }
+      }
+    }
+  }
+  if (tables.size === 0) {
+    process.stderr.write(`Error: no DATA tables found in ${dir} — live serve needs a page with a LIVE DATA table and a BIND.\n`);
+    return 1;
+  }
+
+  const buildAssets = loadAssetManifest(undefined, dir);
+  if (buildAssets.error) {
+    process.stderr.write(`Error: ${buildAssets.error}\n`);
+    return 1;
+  }
+  for (const item of buildList) {
+    const entryPath = path.join(dir, item.file);
+    const { source, exitCode } = readInput(entryPath);
+    if (source === null) return exitCode;
+    const result = runCompile(
+      source,
+      project.target ?? undefined,
+      loaded.plugins,
+      project.budget,
+      undefined,
+      path.basename(item.file),
+      undefined,
+      projectDataRepos(project),
+      expandOptionsFor(project, dir, entryPath, item.pagePath),
+      buildAssets.manifest,
+      project.supabase ?? undefined, project.sql ?? undefined,
+      project.requestBudget, knownPagesFor(project, entryPath, item.pagePath),
+      live, snapshots,
+    );
+    if (result === null) return 1;
+    printDiagnosticsHuman(result.diagnostics, source, entryPath);
+    if (hasErrors(result.diagnostics) || result.html === null) return 1;
+    const destination = path.join(dir, project.outDir, item.outName);
+    if (!writeOutput(destination, result.html)) return 1;
+    process.stdout.write(`Compiled ${entryPath} -> ${destination} (${result.bytes} bytes)\n`);
+  }
+
+  const token = process.env.KELIK_LIVE_TOKEN ?? randomBytes(16).toString("hex");
+  const server = createLiveServer({
+    distDir: path.join(dir, project.outDir),
+    storeFile,
+    tables,
+    token,
+  });
+  await new Promise<void>((resolve) => server.listen(port, resolve));
+  process.stdout.write(
+    `Kelik live demo: http://localhost:${port}/\n` +
+      `Live tables: ${[...tables.keys()].join(", ")}\n` +
+      `Admin token (x-kelik-admin): ${token}\n` +
+      `Edit a price, no rebuild:\n` +
+      `  curl -s http://localhost:${port}/api/live/<table>\n` +
+      `  curl -s -X PUT http://localhost:${port}/api/live/<table> -H "x-kelik-admin: ${token}" -H "Content-Type: application/json" -d '{"rows":[...]}'\n` +
+      `Then reload the page — the new values are live.\n`,
+  );
+  return 0;
+}
+
 async function commandBuild(args: string[]): Promise<number> {
   let dir = ".";
   let targetOverride: Target | undefined;
   let outOverride: string | undefined;
+  let adminOverride = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
-    if (arg === "--target") {
+    if (arg === "--admin") {
+      adminOverride = true;
+    } else if (arg === "--target") {
       const parsed = parseTarget(args[i + 1] ?? "");
       if (parsed === null) return usageError("--target needs a value (canvas or html)");
       targetOverride = parsed;
@@ -918,6 +1091,7 @@ async function commandBuild(args: string[]): Promise<number> {
     const { source, exitCode } = readInput(entryPath);
     if (source === null) return exitCode;
 
+    const liveSnapshots = project.live ? await fetchBuildSnapshots(source, project.live) : undefined;
     const result = runCompile(
       source,
       targetOverride ?? project.target ?? undefined,
@@ -931,6 +1105,7 @@ async function commandBuild(args: string[]): Promise<number> {
       buildAssets.manifest,
       project.supabase ?? undefined, project.sql ?? undefined,
       project.requestBudget, knownPagesFor(project, entryPath, item.pagePath),
+      project.live, liveSnapshots,
     );
     if (result === null) return 1;
 
@@ -950,6 +1125,46 @@ async function commandBuild(args: string[]): Promise<number> {
     process.stdout.write(
       `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""})\n`,
     );
+  }
+  if (failures === 0) {
+    // Copy static asset folders (images/, assets/) into the
+    // output so templates and generated sites serve their photos
+    // without a manual step.
+    const outDir = path.join(dir, outOverride ?? project.outDir);
+    for (const folder of ["images", "assets"]) {
+      const from = path.join(dir, folder);
+      if (!existsSync(from)) continue;
+      const copyTree = (srcDir: string, rel: string): void => {
+        for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+          const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) copyTree(path.join(srcDir, entry.name), relPath);
+          else if (entry.isFile()) {
+            const destination = path.join(outDir, folder, relPath);
+            mkdirSync(path.dirname(destination), { recursive: true });
+            writeFileSync(destination, readFileSync(path.join(srcDir, entry.name)));
+          }
+        }
+      };
+      copyTree(from, "");
+    }
+  }
+  if (failures === 0 && (project.admin || adminOverride)) {
+    // Spec 3.11: emit the site's own admin panel + host security
+    // files. The panel is UI only; editing runs through a backend
+    // (`kelik editor` locally, the GitHub-backed API live).
+    const { adminFiles, staticHostFiles } = await import("./editor/admin-emit.js");
+    const effective = adminOverride ? { ...project, admin: true } : project;
+    const outDir = path.join(dir, outOverride ?? project.outDir);
+    const emitted = {
+      ...adminFiles(effective),
+      ...staticHostFiles(effective, null, new Set()),
+    };
+    for (const [rel, content] of Object.entries(emitted)) {
+      const destination = path.join(outDir, rel);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      writeFileSync(destination, content, "utf8");
+    }
+    process.stdout.write(`Admin panel -> ${path.join(outDir, "admin")} (login + click-to-edit + publish)\n`);
   }
   return failures > 0 ? 1 : 0;
 }
@@ -973,7 +1188,7 @@ async function commandAst(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = runCompile(source, undefined, loaded.plugins, loaded.budget, undefined, path.basename(input), undefined, loaded.dataRepos, expandOptionsFor(loaded.project, loaded.dir, input), undefined, loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined, loaded.requestBudget, knownPagesFor(loaded.project, input));
+  const result = runCompile(source, undefined, loaded.plugins, loaded.budget, undefined, path.basename(input), undefined, loaded.dataRepos, expandOptionsFor(loaded.project, loaded.dir, input), undefined, loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined, loaded.requestBudget, knownPagesFor(loaded.project, input), loaded.project?.live);
   if (result === null) return 1;
 
   if (result.ast === null) {
@@ -3218,6 +3433,44 @@ async function commandDb(args: string[]): Promise<number> {
 /* admin (Website Builder, spec 3.8): dashboard from DATA schemas    */
 /* ------------------------------------------------------------------ */
 
+async function commandEditor(args: string[]): Promise<number> {
+  let dir = ".";
+  let port = 4317;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--port" || arg.startsWith("--port=")) {
+      const value = arg === "--port" ? (args[i + 1] ?? "") : arg.slice("--port=".length);
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        return usageError("--port needs a port number between 1 and 65535");
+      }
+      port = parsed;
+      if (arg === "--port") i += 1;
+    } else if (arg.startsWith("-")) {
+      return usageError(`unknown editor option: ${arg} (expected --port)`);
+    } else if (dir === ".") {
+      dir = arg;
+    } else {
+      return usageError("editor takes at most one directory");
+    }
+  }
+  const { startStudioServer } = await import("./editor/server.js");
+  const studio = await startStudioServer(dir, { port });
+  process.stdout.write(
+    `Kelik Studio is running at ${studio.url}\n` +
+      `Open it in your browser to create, edit and publish your websites.\n` +
+      `Press Ctrl+C to stop.\n`,
+  );
+  await new Promise<void>((resolve) => {
+    const stop = (): void => {
+      void studio.close().then(resolve);
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+  return 0;
+}
+
 async function commandAdmin(args: string[]): Promise<number> {
   let input: string | null = null;
   let out = "admin.kelik";
@@ -3275,7 +3528,7 @@ async function commandAdmin(args: string[]): Promise<number> {
       undefined,
       loaded.project?.supabase ?? undefined,
       loaded.project?.sql ?? undefined,
-      loaded.requestBudget, knownPagesFor(loaded.project, out),
+      loaded.requestBudget, knownPagesFor(loaded.project, out), loaded.project?.live,
     );
     if (result === null) return 1;
     if (hasErrors(result.diagnostics) || result.html === null) {
@@ -3319,7 +3572,10 @@ function readJsonInput(input: string): { value: unknown; exitCode: number } {
 
 async function commandBrief(args: string[]): Promise<number> {
   const [sub, ...rest] = args;
-  if (sub !== "validate") return usageError("brief needs a subcommand: validate");
+  if (sub === undefined || sub === "open" || sub === "start" || (sub !== undefined && sub.startsWith("--"))) {
+    return commandBriefWizard(sub !== undefined && sub.startsWith("--") ? args : rest);
+  }
+  if (sub !== "validate") return usageError("brief needs a subcommand: validate (or no subcommand to open the Create Website wizard)");
   let input: string | null = null;
   let json = false;
   for (const arg of rest) {
@@ -3346,6 +3602,61 @@ async function commandBrief(args: string[]): Promise<number> {
   process.stdout.write(
     `Brief OK: "${result.brief?.name}" (${result.brief?.type})${warnings > 0 ? ` — ${warnings} warning(s), see above` : ""}\n`,
   );
+  return 0;
+}
+
+/**
+ * kelik brief (spec 3.11): open the Create Website wizard on
+ * localhost — the web-form brief intake with photo upload. This
+ * is the same Create Website section Kelik Studio embeds as
+ * onboarding steps 2–5; standalone it needs no terminal beyond
+ * this one command. Ctrl+C stops it.
+ */
+async function commandBriefWizard(args: string[]): Promise<number> {
+  let port = 4318;
+  let outBase: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    if (arg === "--port") {
+      const value = Number(args[i + 1]);
+      if (!Number.isInteger(value) || value < 1 || value > 65535) return usageError("--port needs a port number (1–65535)");
+      port = value;
+      i += 1;
+    } else if (arg.startsWith("--port=")) {
+      const value = Number(arg.slice("--port=".length));
+      if (!Number.isInteger(value) || value < 1 || value > 65535) return usageError("--port needs a port number (1–65535)");
+      port = value;
+    } else if (arg === "--out" || arg === "-o") {
+      const value = args[i + 1];
+      if (value === undefined) return usageError("--out needs a directory");
+      outBase = value;
+      i += 1;
+    } else if (arg.startsWith("--out=")) {
+      outBase = arg.slice("--out=".length);
+      if (!outBase) return usageError("--out needs a directory");
+    } else {
+      return usageError(`unknown flag: ${arg}`);
+    }
+  }
+  let started: { url: string };
+  try {
+    started = await startBriefServer({ port, outBase });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "EADDRINUSE") {
+      process.stderr.write(`Error: port ${port} is already in use. Try: kelik brief --port ${port + 1}\n`);
+      return 1;
+    }
+    throw err;
+  }
+  process.stdout.write(
+    `Create Website wizard is open at ${started.url}\n` +
+      `Open that address in your browser, answer the questions, add your photos, and press "Create my website".\n` +
+      `Projects are created in ${outBase ? path.resolve(outBase) : process.cwd()}. Press Ctrl+C to stop.\n`,
+  );
+  await new Promise<void>(() => {
+    // Serve until Ctrl+C (the process signal ends the command).
+  });
   return 0;
 }
 
@@ -4271,6 +4582,10 @@ export async function main(argv: string[]): Promise<number> {
       return commandNew(args);
     case "mcp":
       return commandMcp(args);
+    case "editor":
+      return commandEditor(args);
+    case "live":
+      return commandLive(args);
     default:
       return usageError(`unknown command: ${command}`);
   }

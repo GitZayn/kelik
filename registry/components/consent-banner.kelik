@@ -1,0 +1,14 @@
+// Kelik registry component: consent-banner (spec 3.11).
+// Cookie consent banner. Analytics (HEAD ANALYTICS) stays off
+// until the visitor accepts; the choice is stored and honoured
+// on later visits.
+COMPONENT "ConsentBanner"
+    PROP "text" TEXT "We use cookies to improve this website and measure visits. Analytics stays off until you accept."
+    PROP "accept" TEXT "Accept"
+    PROP "refuse" TEXT "Refuse"
+    CONSENT
+        TEXT "{{text}}"
+        ACCEPT "{{accept}}"
+        REFUSE "{{refuse}}"
+    END
+END COMPONENT

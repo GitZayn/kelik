@@ -40,7 +40,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.10.1",
+  "version": "3.12.0",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
@@ -51,6 +51,8 @@
   },
   "files": [
     "dist",
+    "editor/ui",
+    "editor/api",
     "registry",
     "templates",
     "grammar.json",
@@ -59,6 +61,8 @@
     "docs/MCP.md",
     "docs/LSP.md",
     "docs/REGISTRY.md",
+    "docs/EDITOR.md",
+    "docs/EDITOR-SECURITY.md",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"

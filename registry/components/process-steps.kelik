@@ -1,0 +1,26 @@
+// Kelik registry component: process-steps (spec 3.11).
+// Numbered process steps (1..n) with titles. Replace the step
+// titles and text with your real process.
+COMPONENT "ProcessSteps"
+    PROP "heading" TEXT "How it works"
+    PROP "step1Title" TEXT "First step"
+    PROP "step1Text" TEXT "Describe the first step."
+    PROP "step2Title" TEXT "Second step"
+    PROP "step2Text" TEXT "Describe the second step."
+    PROP "step3Title" TEXT "Third step"
+    PROP "step3Text" TEXT "Describe the third step."
+    SECTION
+        H2 "{{heading}}"
+        STEPS
+            STEP "{{step1Title}}"
+                P "{{step1Text}}"
+            END
+            STEP "{{step2Title}}"
+                P "{{step2Text}}"
+            END
+            STEP "{{step3Title}}"
+                P "{{step3Text}}"
+            END
+        END
+    END
+END COMPONENT

@@ -15,6 +15,11 @@ import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { FORM_RUNTIME_JS, FORM_RUNTIME_ROUTED_JS, pageHasRoutedForms } from "../forms.js";
 import { interactionInventory } from "../interactions/model.js";
 import { buildInteractionsRuntime } from "../interactions/runtime.js";
+import { effectsInventory } from "../effects/model.js";
+import { buildEffectsRuntime } from "../effects/runtime.js";
+import { collectBindings } from "../live/model.js";
+import { buildLiveRuntime } from "../live/runtime.js";
+import { extractDataSchema } from "../data/schema.js";
 import { PLAYGROUND_SHARE_JS } from "./playground-share.js";
 
 function hasAction(props: Prop[]): boolean {
@@ -90,6 +95,14 @@ export function generateJs(ast: ProgramNode): string {
   const needsSqlData = (dataConfig?.tables ?? []).some((t) => t.backend === "mysql" || t.backend === "postgres");
   // Safe Interactions (spec 3.6): feature-gated runtime parts.
   const interactionsJs = buildInteractionsRuntime(interactionInventory(ast));
+  // Effects (spec 3.11): particles/parallax runtime, only when used.
+  const effectsJs = buildEffectsRuntime(effectsInventory(ast));
+  // Live-Data (spec 3.12): snapshot-refresh runtime, only when a
+  // live BIND exists. Gating needs no project config — the read
+  // URLs ride the embedded live config.
+  const liveJs = ast.page
+    ? buildLiveRuntime(collectBindings(ast.page, extractDataSchema(ast.page)))
+    : "";
   return (
     (needsRuntime ? RUNTIME_JS : "") +
     (needsForm ? (pageHasRoutedForms(ast) ? FORM_RUNTIME_ROUTED_JS : FORM_RUNTIME_JS) : "") +
@@ -98,6 +111,8 @@ export function generateJs(ast: ProgramNode): string {
     (needsSupabaseData ? buildSupabaseRuntime() : "") +
     (needsSqlData ? buildSqlRuntime() : "") +
     (needsPlayground ? PLAYGROUND_JS : "") +
-    interactionsJs
+    interactionsJs +
+    effectsJs +
+    liveJs
   );
 }

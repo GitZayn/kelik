@@ -1,0 +1,23 @@
+STYLES
+    CLASS "section"
+        PADDING "56px 0"
+    END
+    CLASS "card"
+        BACKGROUND "#FFFFFF"
+        BORDER "1px solid #E2E8F0"
+        RADIUS "16px"
+        PADDING "24px"
+        SHADOW "soft"
+        MOBILE
+            PADDING "18px"
+        END
+    END
+    CLASS "price-amount"
+        SIZE "32px"
+        WEIGHT "800"
+        COLOR "#0F766E"
+    END
+    CLASS "review-card" EXTENDS "card"
+        BACKGROUND "#F0FDFA"
+    END
+END STYLES

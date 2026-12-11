@@ -26,6 +26,7 @@ import { generateCanvasFull } from "./canvas.js";
 import { generateCss } from "./css.js";
 import { generateHtmlFull } from "./html.js";
 import { generateJs } from "./js.js";
+import type { LiveProjectConfig, LiveRow } from "../live/model.js";
 
 export type Target = "canvas" | "html";
 
@@ -64,6 +65,14 @@ export interface GenerateOptions {
    * Undefined reads the page's own REQUESTS; null = no cap.
    */
   requestBudget?: number | null;
+  /**
+   * Live-Data (spec 3.12): project live configuration
+   * (kelik.json "live") and build-fetched snapshot rows by
+   * table. Without snapshots, BIND snapshots come from the
+   * tables' RECORD seeds.
+   */
+  live?: LiveProjectConfig | null;
+  liveSnapshots?: Record<string, LiveRow[]>;
 }
 
 export function generate(
@@ -82,6 +91,7 @@ export function generate(
       budgetBytes,
       options.assets,
       options.requestBudget,
+      { config: options.live, snapshots: options.liveSnapshots },
     );
     return {
       html: assembled.doc,
@@ -92,7 +102,10 @@ export function generate(
       editSpans: [],
     };
   }
-  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets, options.requestBudget);
+  const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets, options.requestBudget, {
+    config: options.live,
+    snapshots: options.liveSnapshots,
+  });
   return {
     html: assembled.doc,
     bytes: assembled.proof.bytes,

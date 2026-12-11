@@ -1,0 +1,31 @@
+// Kelik registry component: stat-counters (spec 3.11).
+// Three animated counters. Set the props to your real numbers —
+// Kelik never invents statistics, and the final value is what
+// search engines and no-JS visitors see.
+COMPONENT "StatCounters"
+    PROP "value1" TEXT "1200"
+    PROP "suffix1" TEXT "+"
+    PROP "label1" TEXT "Happy customers"
+    PROP "value2" TEXT "9.7"
+    PROP "suffix2" TEXT "/10"
+    PROP "label2" TEXT "Average rating"
+    PROP "value3" TEXT "15"
+    PROP "suffix3" TEXT ""
+    PROP "label3" TEXT "Years of experience"
+    SECTION
+        COLUMNS
+            COUNTER "{{value1}}"
+                SUFFIX "{{suffix1}}"
+                LABEL "{{label1}}"
+            END
+            COUNTER "{{value2}}"
+                SUFFIX "{{suffix2}}"
+                LABEL "{{label2}}"
+            END
+            COUNTER "{{value3}}"
+                SUFFIX "{{suffix3}}"
+                LABEL "{{label3}}"
+            END
+        END
+    END
+END COMPONENT

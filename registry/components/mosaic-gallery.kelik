@@ -1,0 +1,44 @@
+// Kelik registry component: mosaic-gallery (spec 3.11).
+// Asymmetric photo grid: the first photo spans 2x2, every fourth
+// spans two columns. Point the props at your own photos and keep
+// the alt text honest.
+COMPONENT "MosaicGallery"
+    PROP "heading" TEXT "Gallery"
+    PROP "img1" TEXT "images/photo-1.jpg"
+    PROP "img1Alt" TEXT "Describe this photo"
+    PROP "img1Caption" TEXT "Photo one"
+    PROP "img2" TEXT "images/photo-2.jpg"
+    PROP "img2Alt" TEXT "Describe this photo"
+    PROP "img2Caption" TEXT "Photo two"
+    PROP "img3" TEXT "images/photo-3.jpg"
+    PROP "img3Alt" TEXT "Describe this photo"
+    PROP "img3Caption" TEXT "Photo three"
+    PROP "img4" TEXT "images/photo-4.jpg"
+    PROP "img4Alt" TEXT "Describe this photo"
+    PROP "img4Caption" TEXT "Photo four"
+    SECTION
+        H2 "{{heading}}"
+        MOSAIC
+            IMAGE
+                SOURCE "{{img1}}"
+                ALT "{{img1Alt}}"
+                CAPTION "{{img1Caption}}"
+            END
+            IMAGE
+                SOURCE "{{img2}}"
+                ALT "{{img2Alt}}"
+                CAPTION "{{img2Caption}}"
+            END
+            IMAGE
+                SOURCE "{{img3}}"
+                ALT "{{img3Alt}}"
+                CAPTION "{{img3Caption}}"
+            END
+            IMAGE
+                SOURCE "{{img4}}"
+                ALT "{{img4Alt}}"
+                CAPTION "{{img4Caption}}"
+            END
+        END
+    END
+END COMPONENT

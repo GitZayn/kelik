@@ -293,9 +293,19 @@ export interface DataNode {
    * Compile-time seed records (spec 3.10): `RECORD` blocks whose
    * values are type-checked against `fields` at compile time and
    * written as the table's initial records by `kelik db create`.
-   * Record values are never embedded in the compiled page.
+   * Record values are never embedded in the compiled page —
+   * except as the build-time snapshot of a live binding
+   * (spec 3.12), where the snapshot is public content by design.
    */
   records: DataRecordNode[];
+  /**
+   * Content-live collection (spec 3.12): `DATA "prices" LIVE`
+   * marks the table as live-bound content — BIND views refresh
+   * from the backend at runtime while the page shell stays
+   * static. Distinct from DATATABLE LIVE TRUE (spec 3.7
+   * realtime table updates).
+   */
+  live?: boolean;
   span: SourceSpan;
 }
 
@@ -371,6 +381,39 @@ export interface DataViewNode {
   /** Table name from `DATATABLE "orders"`. */
   table: string;
   props: Prop[];
+  span: SourceSpan;
+}
+
+/**
+ * BIND body node (spec 3.12): a content binding rendering one
+ * template row per DATA record. The template is ordinary body
+ * nodes whose text (and URL/SOURCE/ALT/CAPTION props) carry
+ * `{field}` placeholders. At build time the snapshot rows
+ * (RECORD seeds, or build-fetched rows) are baked in; when the
+ * binding is live, the runtime re-renders the same template
+ * from backend rows with no rebuild.
+ *
+ *   BIND "prices" LIVE
+ *       TEMPLATE
+ *           H3 "{service}"
+ *           P "£{price}"
+ *       END TEMPLATE
+ *       EMPTY "Prices coming soon."
+ *       REFRESH "60"
+ *   END BIND
+ */
+export interface BindNode {
+  kind: "Bind";
+  /** Table name from `BIND "prices"`. */
+  table: string;
+  /** Span of the table-name string literal (for diagnostics/fixes). */
+  tableSpan?: SourceSpan;
+  /** Header LIVE flag (`BIND "prices" LIVE`); a LIVE prop line also counts. */
+  live: boolean;
+  /** EMPTY / REFRESH / CLASS / ID / LIVE prop lines. */
+  props: Prop[];
+  /** Template body nodes (one row's worth of content). */
+  template: BodyNode[];
   span: SourceSpan;
 }
 
@@ -674,13 +717,104 @@ export interface LayoutNode {
   span: SourceSpan;
 }
 
+/**
+ * EFFECT (spec 3.11): a declarative visual effect decorating its
+ * parent container (SECTION/HEADER/FOOTER/DIV). One line:
+ * `EFFECT PARTICLES COUNT "90" COLOR "#FFFFFF" SPEED "slow" LINKED`.
+ * `effect` is the kind word as written (uppercased by the parser;
+ * semantic analysis validates it against PARTICLES/REVEAL/
+ * PARALLAX/GRADIENT, KL3100). Options ride `props` (COUNT/COLOR/
+ * SPEED/LINKED/RELAXED, STAGGER, DEPTH, FROM/TO/ANGLE). Effects
+ * are decorative: they carry no visible text, so the mirror,
+ * proof tokens and reading order never see them.
+ */
+export interface EffectNode {
+  kind: "Effect";
+  /** Effect kind word as written, uppercase ("" when missing). */
+  effect: string;
+  props: Prop[];
+  span: SourceSpan;
+  /** Span of the kind word token (for diagnostics/fixes). */
+  effectSpan?: SourceSpan;
+}
+
+/**
+ * COUNTER (spec 3.11): an animated number that counts up to its
+ * final value when scrolled into view. The final value is the
+ * static text (no-JS, reduced-motion and the mirror always show
+ * it). Props: PREFIX, SUFFIX, LABEL, DURATION (ms), DECIMALS.
+ */
+export interface CounterNode {
+  kind: "Counter";
+  /** Final value as written, e.g. "9.7" or "12500". */
+  value: string;
+  props: Prop[];
+  span: SourceSpan;
+  valueSpan?: SourceSpan;
+}
+
+/** One STEP of a multi-step FORM wizard (spec 3.11). */
+export interface FormStepNode {
+  kind: "FormStep";
+  label: string;
+  children: BodyNode[];
+  span: SourceSpan;
+  labelSpan?: SourceSpan;
+}
+
+/** One numbered item of a STEPS process list (spec 3.11). */
+export interface StepItemNode {
+  title: string;
+  children: BodyNode[];
+  span: SourceSpan;
+  titleSpan?: SourceSpan;
+}
+
+/** STEPS (spec 3.11): numbered process steps (1..n with titles). */
+export interface StepsNode {
+  kind: "Steps";
+  props: Prop[];
+  items: StepItemNode[];
+  span: SourceSpan;
+}
+
+/** MOSAIC (spec 3.11): asymmetric image-card grid with overlay titles. */
+export interface MosaicNode {
+  kind: "Mosaic";
+  props: Prop[];
+  /** IMAGE tiles (SOURCE/ALT/CAPTION props). */
+  tiles: PropBlockNode[];
+  span: SourceSpan;
+}
+
+/**
+ * CONSENT (spec 3.11): cookie-consent banner. Props: TEXT,
+ * ACCEPT, REFUSE, PRIVACYURL. The choice is stored client-side;
+ * analytics loads only after acceptance.
+ */
+export interface ConsentNode {
+  kind: "Consent";
+  props: Prop[];
+  children: BodyNode[];
+  span: SourceSpan;
+}
+
+/** BACKTOTOP (spec 3.11): back-to-top button. Props: LABEL. */
+export interface BackToTopNode {
+  kind: "BackToTop";
+  props: Prop[];
+  span: SourceSpan;
+}
+
 export type BodyNode =
   | LeafNode
   | ContainerNode
+  | EffectNode
   | PropBlockNode
   | FormNode
   | PluginNode
   | DataViewNode
+  | BindNode
   | IncludeNode
   | SlotNode
   | PagesNode
@@ -690,6 +824,12 @@ export type BodyNode =
   | ModalNode
   | CountdownNode
   | OpenHoursNode
+  | CounterNode
+  | FormStepNode
+  | StepsNode
+  | MosaicNode
+  | ConsentNode
+  | BackToTopNode
   | CallNode
   | PayButtonNode
   | UseNode;
@@ -777,12 +917,21 @@ export function getProp(props: Prop[], name: string): Prop | undefined {
 export function walkBody(nodes: BodyNode[], visit: (node: BodyNode) => void): void {
   for (const node of nodes) {
     visit(node);
-    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "Use") {
+    if (node.kind === "Container" || node.kind === "Form" || node.kind === "Plugin" || node.kind === "Modal" || node.kind === "Use" || node.kind === "FormStep" || node.kind === "Consent") {
       walkBody(node.children, visit);
     } else if (node.kind === "Tabs") {
       for (const tab of node.tabs) walkBody(tab.children, visit);
     } else if (node.kind === "Accordion") {
       for (const item of node.items) walkBody(item.children, visit);
+    } else if (node.kind === "Steps") {
+      for (const item of node.items) walkBody(item.children, visit);
+    } else if (node.kind === "Mosaic") {
+      for (const tile of node.tiles) visit(tile);
+    } else if (node.kind === "Bind") {
+      // Template children are visited once (not per snapshot
+      // row) so generic checks (alt text, heading order) see
+      // the template; placeholder validation is checkLive's job.
+      walkBody(node.template, visit);
     }
   }
 }

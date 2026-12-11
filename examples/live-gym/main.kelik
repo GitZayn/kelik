@@ -1,0 +1,136 @@
+// kelik: 3.12
+// Kelik Live-Data demo (spec 3.12): gym prices and reviews are
+// LIVE collections. The build bakes a snapshot into the page
+// (SEO, no-JS, first paint); at runtime the page fetches the
+// collection JSON and swaps in fresher values — an admin edit
+// goes live with no rebuild.
+//
+// Try it locally (no GitHub needed):
+//   kelik live serve examples/live-gym
+// then PUT a new price to /api/live/prices and reload.
+//
+// In production the same page reads data/prices.json from the
+// public GitHub repo named in kelik.json ("live"), and the
+// site's admin writes through liveWrite() with schema
+// validation before anything is committed.
+PAGE "Pulse Fitness"
+
+HEAD
+    TITLE "Pulse Fitness — gym memberships and reviews"
+    DESCRIPTION "Pulse Fitness gym: membership prices and member reviews, updated live."
+    LANGUAGE "English"
+    BADGE TRUE
+END HEAD
+
+STYLE
+    BACKGROUND "#F8FAFC"
+    COLOR "#0F172A"
+    FONT "Arial"
+    SPACING "16px"
+
+    BUTTON
+        BACKGROUND "#0F766E"
+        COLOR "#FFFFFF"
+        RADIUS "10px"
+    END
+END STYLE
+
+DATA "prices" GITHUB "GitZayn/kelik-live-gym" LIVE
+    REPO "public"
+    FIELD "name" TEXT REQUIRED
+    FIELD "price" MONEY REQUIRED
+    FIELD "blurb" TEXT
+    RECORD
+        "name" "Starter"
+        "price" "25"
+        "blurb" "Gym floor access, off-peak hours."
+    END RECORD
+    RECORD
+        "name" "Standard"
+        "price" "45"
+        "blurb" "Full access plus one class a week."
+    END RECORD
+    RECORD
+        "name" "Premium"
+        "price" "65"
+        "blurb" "Everything, plus personal training and guest passes."
+    END RECORD
+END DATA
+
+DATA "reviews" GITHUB "GitZayn/kelik-live-gym" LIVE
+    REPO "public"
+    FIELD "name" TEXT REQUIRED
+    FIELD "quote" TEXT REQUIRED
+    FIELD "rating" NUMBER REQUIRED
+    RECORD
+        "name" "Priya"
+        "quote" "Joined in January and already down 6kg. The coaches actually check your form."
+        "rating" "5"
+    END RECORD
+    RECORD
+        "name" "Marcus"
+        "quote" "Clean kit, no queues at 7am, and the price has not crept up in two years."
+        "rating" "5"
+    END RECORD
+    RECORD
+        "name" "Elena"
+        "quote" "The Saturday classes are the highlight of my week."
+        "rating" "4"
+    END RECORD
+END DATA
+
+BODY
+    HEADER
+        H1 "Pulse Fitness"
+        P "Train local. Prices and reviews on this page update live — no rebuild, no stale offers."
+        LINK
+            TEXT "Join today"
+            URL "#prices"
+        END
+    END HEADER
+    MAIN
+        SECTION
+            CLASS "section"
+            ID "prices"
+            H2 "Membership prices"
+            P "Every plan includes the gym floor, lockers and a free induction."
+            BIND "prices"
+                REFRESH "60"
+                TEMPLATE
+                    DIV
+                        CLASS "card"
+                        H3 "{name}"
+                        P
+                            TEXT "£{price} per month"
+                            CLASS "price-amount"
+                        END
+                        P "{blurb}"
+                    END DIV
+                END TEMPLATE
+            END BIND
+        END SECTION
+        SECTION
+            CLASS "section"
+            H2 "What members say"
+            BIND "reviews"
+                EMPTY "No reviews yet — be the first to train with us."
+                TEMPLATE
+                    DIV
+                        CLASS "review-card"
+                        P "“{quote}”"
+                        P "{name} — {rating}/5"
+                    END DIV
+                END TEMPLATE
+            END BIND
+        END SECTION
+        SECTION
+            CLASS "section"
+            H2 "Visit us"
+            P "14 High Street. Open 5am–11pm every day. First session free — just turn up."
+        END SECTION
+    END MAIN
+    FOOTER
+        P "Pulse Fitness — prices shown are the live prices; the page refreshes them automatically."
+    END FOOTER
+END BODY
+END PAGE

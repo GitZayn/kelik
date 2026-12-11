@@ -1,0 +1,341 @@
+{
+  "ok": false,
+  "checks": [
+    {
+      "id": "compile",
+      "label": "Project compiles without errors",
+      "status": "pass",
+      "detail": "1 page(s) compiled"
+    },
+    {
+      "id": "verify",
+      "label": "Proof record verifies",
+      "status": "pass",
+      "detail": "all proof claims hold",
+      "page": "main.html"
+    },
+    {
+      "id": "seo-title",
+      "label": "Title present (10–70 chars)",
+      "status": "pass",
+      "detail": "\"Pulse Fitness — gym memberships and reviews\" (43 chars)",
+      "page": "main.html"
+    },
+    {
+      "id": "seo-description",
+      "label": "Meta description present",
+      "status": "pass",
+      "detail": "70 chars",
+      "page": "main.html"
+    },
+    {
+      "id": "seo-h1",
+      "label": "Exactly one H1",
+      "status": "pass",
+      "detail": "1 H1 element(s)",
+      "page": "main.html"
+    },
+    {
+      "id": "images-alt",
+      "label": "Every image has alt text",
+      "status": "pass",
+      "detail": "no images",
+      "page": "main.html"
+    },
+    {
+      "id": "images-exist",
+      "label": "Local image files exist",
+      "status": "pass",
+      "detail": "all local images present",
+      "page": "main.html"
+    },
+    {
+      "id": "links-internal",
+      "label": "Internal links resolve",
+      "status": "pass",
+      "detail": "all internal links resolve",
+      "page": "main.html"
+    },
+    {
+      "id": "empty-sections",
+      "label": "No empty sections",
+      "status": "pass",
+      "detail": "3 section(s) have content",
+      "page": "main.html"
+    },
+    {
+      "id": "contrast",
+      "label": "Text contrast ≥ 4.5:1 (WCAG AA)",
+      "status": "pass",
+      "detail": "3 colour pair(s) pass",
+      "page": "main.html"
+    },
+    {
+      "id": "footer-contrast",
+      "label": "Footer links readable on the footer band (≥ 4.5:1)",
+      "status": "pass",
+      "detail": "no footer background band",
+      "page": "main.html"
+    },
+    {
+      "id": "credit-single",
+      "label": "Single Kelik credit (proof badge only)",
+      "status": "pass",
+      "detail": "1 credit line(s)",
+      "page": "main.html"
+    },
+    {
+      "id": "badge-bytes",
+      "label": "Badge size figure matches proof bytes",
+      "status": "pass",
+      "detail": "badge says 112.9 KB, proof bytes say 112.9 KB",
+      "page": "main.html"
+    },
+    {
+      "id": "badge-seam",
+      "label": "Badge extends the footer band (no colour seam)",
+      "status": "pass",
+      "detail": "no footer background band",
+      "page": "main.html"
+    },
+    {
+      "id": "form",
+      "label": "Enquiry form present and deliverable",
+      "status": "fail",
+      "detail": "no <form> on any page"
+    },
+    {
+      "id": "schema",
+      "label": "LocalBusiness structured data present",
+      "status": "warn",
+      "detail": "no BUSINESS block — add one for local search"
+    },
+    {
+      "id": "spacing-flow",
+      "label": "Flow spacing set (SPACING ≥ 12px)",
+      "status": "pass",
+      "detail": "SPACING 16px"
+    },
+    {
+      "id": "spacing-section",
+      "label": "Section padding ≥ 32px on every section",
+      "status": "pass",
+      "detail": "section padding 56px; 3/3 sections carry the section class"
+    },
+    {
+      "id": "spacing-card",
+      "label": "Card padding ≥ 16px",
+      "status": "pass",
+      "detail": "card padding 24px"
+    },
+    {
+      "id": "spacing-cols-gap",
+      "label": "Column gaps ≥ 16px",
+      "status": "fail",
+      "detail": "gaps: 12px"
+    },
+    {
+      "id": "spacing-pill",
+      "label": "Pill buttons carry separation margins",
+      "status": "fail",
+      "detail": "pill margin rule missing — adjacent buttons would touch"
+    },
+    {
+      "id": "spacing-footer-nav",
+      "label": "Footer nav wraps instead of clipping",
+      "status": "fail",
+      "detail": "footer nav wrap rule missing"
+    },
+    {
+      "id": "live-snapshot",
+      "label": "Live snapshot baked into the page (SEO/no-JS content)",
+      "status": "pass",
+      "detail": "6 snapshot row(s) across 2 binding(s); 6 row element(s) in the body",
+      "page": "main.html"
+    },
+    {
+      "id": "live-runtime",
+      "label": "Live runtime present exactly when a live binding exists",
+      "status": "pass",
+      "detail": "live runtime emitted for live bindings",
+      "page": "main.html"
+    },
+    {
+      "id": "live-urls",
+      "label": "Live read URLs are https (or localhost)",
+      "status": "pass",
+      "detail": "all live read URLs allowed",
+      "page": "main.html"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "spacing",
+      "label": "Spacing discipline (sections, buttons, cards, footer nav)",
+      "status": "pass",
+      "detail": "section padding, button gaps, card symmetry and footer nav all within the spacing scale",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "footer-render",
+      "label": "Footer text readable, badge seam-free (rendered)",
+      "status": "pass",
+      "detail": "footer links contrast with the band and the badge extends it",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "overflow",
+      "label": "No horizontal overflow",
+      "status": "pass",
+      "detail": "page fits the viewport",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "tap-targets",
+      "label": "Tap targets ≥ 44px",
+      "status": "pass",
+      "detail": "all controls are large enough",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "broken-images",
+      "label": "Images load in browser",
+      "status": "pass",
+      "detail": "all images loaded",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "console-errors",
+      "label": "No console errors",
+      "status": "pass",
+      "detail": "clean console",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "empty-sections-browser",
+      "label": "No empty sections (rendered)",
+      "status": "pass",
+      "detail": "all sections render content",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "spacing",
+      "label": "Spacing discipline (sections, buttons, cards, footer nav)",
+      "status": "pass",
+      "detail": "section padding, button gaps, card symmetry and footer nav all within the spacing scale",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "footer-render",
+      "label": "Footer text readable, badge seam-free (rendered)",
+      "status": "pass",
+      "detail": "footer links contrast with the band and the badge extends it",
+      "page": "main.html",
+      "viewport": "mobile-390"
+    },
+    {
+      "id": "live-freshness",
+      "label": "Live edit appears without a rebuild",
+      "status": "pass",
+      "detail": "mock backend change rendered in place (state: fresh)",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "live-cls",
+      "label": "No layout shift on live swap (CLS ≤ 0.01)",
+      "status": "pass",
+      "detail": "cumulative layout shift 0.0000 during the swap",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "live-xss",
+      "label": "Hostile backend values render inert",
+      "status": "pass",
+      "detail": "payload shown as literal text, no script ran (0 img element(s) from template only)",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "live-fallback",
+      "label": "Backend down keeps the baked snapshot",
+      "status": "pass",
+      "detail": "snapshot content intact after fetch failure (state: snapshot)",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    },
+    {
+      "id": "live-schema",
+      "label": "Schema-invalid rows rejected, last good snapshot kept",
+      "status": "pass",
+      "detail": "invalid payload rejected; snapshot kept (state: snapshot)",
+      "page": "main.html",
+      "viewport": "desktop-1300"
+    }
+  ],
+  "screenshots": [
+    {
+      "page": "main.html",
+      "viewport": "desktop-1300",
+      "path": "examples/live-gym/qa/screenshots/main-desktop-1300.png"
+    },
+    {
+      "page": "main.html",
+      "viewport": "mobile-390",
+      "path": "examples/live-gym/qa/screenshots/main-mobile-390.png"
+    }
+  ],
+  "summary": {
+    "pass": 39,
+    "fail": 4,
+    "warn": 1,
+    "skip": 0
+  }
+}

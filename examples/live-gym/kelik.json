@@ -1,0 +1,1 @@
+{"data":{"repo":"GitZayn/kelik-live-gym","tables":{"prices":{"visibility":"public"},"reviews":{"visibility":"public"}}},"entry":"main.kelik","live":{"backend":"github","branch":"main","repo":"GitZayn/kelik-live-gym"},"name":"live-gym","outDir":"dist","styles":"styles.kelik","target":"html"}

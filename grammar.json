@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.10",
-  "compilerVersion": "3.10.1",
+  "specVersion": "3.12",
+  "compilerVersion": "3.12.0",
   "language": "Kelik",
   "commands": [
     {
@@ -211,7 +211,7 @@
           "name": "STICKY",
           "type": "string",
           "required": false,
-          "description": "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Anywhere else it warns KL3025 and is ignored; other values are KL3010."
+          "description": "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Spec 3.11: on SECTION, \"split\" (or bare SECTION STICKY) makes a sticky-split section (see SPLIT; KL3115 when malformed). Anywhere else it warns KL3025 and is ignored; other values are KL3010."
         },
         {
           "name": "SHADOW",
@@ -709,6 +709,96 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.4. IMAGE object-position override at <=760px."
+        },
+        {
+          "name": "VIDEOBG",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Hero background video URL for a SECTION/HEADER/FOOTER/DIV (muted, looping, playsinline, cover-cropped behind the content). Pair with VIDEOPOSTER (shown before playback, without JavaScript, and under prefers-reduced-motion) and VIDEOBGALT. Declare VIDEOBYTES so the video budget can warn (KL3111). The URL follows the §6.3 policy (KL3003); malformed video-hero props are KL3110."
+        },
+        {
+          "name": "VIDEOPOSTER",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Poster image for a VIDEOBG hero (also the reduced-motion / no-JS fallback image). KL3110 without VIDEOBG."
+        },
+        {
+          "name": "VIDEOBYTES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Declared byte size of the VIDEOBG file, e.g. \"2400000\". Over the 6 MB hero-video budget the compiler warns KL3111 — hero videos should be short, muted and compressed."
+        },
+        {
+          "name": "VIDEOBGALT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Accessible description of the VIDEOPOSTER image, carried into the mirror and alt text like BGALT."
+        },
+        {
+          "name": "PEEK",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On CAROUSEL: \"true\" (or bare PEEK) makes a peek carousel — the next card peeks in from the edge, scrolling is finite and the end arrows disable. Combines with SLIDEWIDTH (default 82% of the track). PEEK off CAROUSEL is KL3119."
+        },
+        {
+          "name": "MEGA",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On NAV: \"true\" (or bare MEGA) turns the nav into a full-screen mega-menu overlay: a Menu button opens columns of links plus an optional FEATURED card DIV. Accessible (Esc closes, focus is trapped and returned); without JavaScript the links render as a normal nav. MEGA off NAV, or a mega nav with no links, is KL3114."
+        },
+        {
+          "name": "FEATURED",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On a DIV inside a MEGA nav: \"true\" marks the featured card column of the mega menu."
+        },
+        {
+          "name": "SPLIT",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115."
+        },
+        {
+          "name": "HOVERREVEAL",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118."
+        },
+        {
+          "name": "CARDOVERLAY",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch."
+        },
+        {
+          "name": "ONCLICK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047."
         }
       ],
       "example": "STYLE\n    BACKGROUND \"#F5F8FC\"\n    BUTTON\n        BACKGROUND \"#1677FF\"\n    END\nEND STYLE",
@@ -822,7 +912,7 @@
           "name": "STICKY",
           "type": "string",
           "required": false,
-          "description": "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Anywhere else it warns KL3025 and is ignored; other values are KL3010."
+          "description": "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Spec 3.11: on SECTION, \"split\" (or bare SECTION STICKY) makes a sticky-split section (see SPLIT; KL3115 when malformed). Anywhere else it warns KL3025 and is ignored; other values are KL3010."
         },
         {
           "name": "SHADOW",
@@ -1320,6 +1410,96 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.4. IMAGE object-position override at <=760px."
+        },
+        {
+          "name": "VIDEOBG",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Hero background video URL for a SECTION/HEADER/FOOTER/DIV (muted, looping, playsinline, cover-cropped behind the content). Pair with VIDEOPOSTER (shown before playback, without JavaScript, and under prefers-reduced-motion) and VIDEOBGALT. Declare VIDEOBYTES so the video budget can warn (KL3111). The URL follows the §6.3 policy (KL3003); malformed video-hero props are KL3110."
+        },
+        {
+          "name": "VIDEOPOSTER",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Poster image for a VIDEOBG hero (also the reduced-motion / no-JS fallback image). KL3110 without VIDEOBG."
+        },
+        {
+          "name": "VIDEOBYTES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Declared byte size of the VIDEOBG file, e.g. \"2400000\". Over the 6 MB hero-video budget the compiler warns KL3111 — hero videos should be short, muted and compressed."
+        },
+        {
+          "name": "VIDEOBGALT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Accessible description of the VIDEOPOSTER image, carried into the mirror and alt text like BGALT."
+        },
+        {
+          "name": "PEEK",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On CAROUSEL: \"true\" (or bare PEEK) makes a peek carousel — the next card peeks in from the edge, scrolling is finite and the end arrows disable. Combines with SLIDEWIDTH (default 82% of the track). PEEK off CAROUSEL is KL3119."
+        },
+        {
+          "name": "MEGA",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On NAV: \"true\" (or bare MEGA) turns the nav into a full-screen mega-menu overlay: a Menu button opens columns of links plus an optional FEATURED card DIV. Accessible (Esc closes, focus is trapped and returned); without JavaScript the links render as a normal nav. MEGA off NAV, or a mega nav with no links, is KL3114."
+        },
+        {
+          "name": "FEATURED",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On a DIV inside a MEGA nav: \"true\" marks the featured card column of the mega menu."
+        },
+        {
+          "name": "SPLIT",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115."
+        },
+        {
+          "name": "HOVERREVEAL",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118."
+        },
+        {
+          "name": "CARDOVERLAY",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch."
+        },
+        {
+          "name": "ONCLICK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047."
         }
       ],
       "example": "CLASS \"btn-primary\" EXTENDS \"btn\"\n    BACKGROUND \"#03409e\"\nEND",
@@ -1373,7 +1553,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "BODY\n    H1 \"Hello\"\nEND BODY",
       "description": "Page content. Required (KL3012 when missing); closed by END BODY."
@@ -1636,7 +1823,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "HEADER\n    H1 \"Site name\"\nEND",
       "description": "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."
@@ -1689,7 +1883,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND",
       "description": "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."
@@ -1742,7 +1943,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND",
       "description": "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."
@@ -1795,7 +2003,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "SECTION\n    H2 \"Services\"\nEND",
       "description": "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."
@@ -1848,7 +2063,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "FOOTER\n    P \"Copyright 2026\"\nEND",
       "description": "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."
@@ -1901,7 +2123,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "DIV\n    P \"Grouped content\"\nEND",
       "description": "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."
@@ -1986,7 +2215,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND",
       "description": "List container; ITEM children render as list items."
@@ -2596,7 +2832,8 @@
             "TEL",
             "DATE",
             "SELECT",
-            "TEXTAREA"
+            "TEXTAREA",
+            "PILLS"
           ],
           "description": "Field type (KL3008 otherwise)."
         },
@@ -2622,7 +2859,7 @@
           "name": "OPTIONS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. For TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\". The PLACEHOLDER is the empty prompt."
+          "description": "Spec 3.4. For TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\". The PLACEHOLDER is the empty prompt. Spec 3.11: for TYPE \"PILLS\" the same list renders as tappable pill multi-select checkboxes (at least two options; KL3113 otherwise)."
         },
         {
           "name": "FULL",
@@ -2739,10 +2976,46 @@
           "type": "string",
           "required": false,
           "description": "Display height, e.g. \"360px\"."
+        },
+        {
+          "name": "POSTER",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Poster image shown before playback (and as the lightbox thumbnail). Recommended with LIGHTBOX and ONVIEW."
+        },
+        {
+          "name": "TITLE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Accessible name of the video, e.g. \"Studio tour\" (used in the lightbox button/dialog labels)."
+        },
+        {
+          "name": "LIGHTBOX",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.11. \"true\" (or bare LIGHTBOX) renders a poster button that opens the video in a dimmed overlay player (native dialog: Esc/backdrop close, focus returns). Without JavaScript the button is a link to the video file. KL3110 for other values."
+        },
+        {
+          "name": "ONVIEW",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.11. \"true\" (or bare ONVIEW) autoplays the video muted and looping while it is in view, pausing off-screen. Never autoplays under prefers-reduced-motion; controls stay available. KL3110 for other values."
+        },
+        {
+          "name": "BYTES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Declared byte size of the video file. ONVIEW videos over the 6 MB budget warn KL3111."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
         }
       ],
-      "example": "VIDEO\n    SOURCE \"/videos/intro.mp4\"\nEND",
-      "description": "Video block. SOURCE is required (KL3002)."
+      "example": "VIDEO\n    SOURCE \"/videos/tour.mp4\"\n    POSTER \"/videos/tour.jpg\"\n    TITLE \"Studio tour\"\n    LIGHTBOX \"true\"\nEND",
+      "description": "Video block (spec 3.11 options): SOURCE is required (KL3002). Plain VIDEO renders native controls; ONVIEW autoplays muted in view (never under reduced motion); LIGHTBOX opens a dimmed overlay player from a poster button (a plain link to the file without JavaScript). For a hero background video use VIDEOBG on the SECTION instead."
     },
     {
       "name": "FORM",
@@ -2783,6 +3056,24 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.10. A named delivery destination: DESTINATION \"crm\" \"https://hooks.example.com/crm\" (or DESTINATION \"email\" \"web3forms\"). Repeatable. Declaring destinations switches the form to checked routing: every INPUT must carry SEND \"name,…\" naming declared destinations — a field sent nowhere is KL3089, a field sent to an undeclared destination is KL3090, and a malformed/duplicate DESTINATION is KL3091. The runtime POSTs each destination only its SEND fields. ACTION remains the implicit destination \"action\" for forms that declare no DESTINATION."
+        },
+        {
+          "name": "STEPS",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.11. \"true\" (or bare STEPS after the form title) turns the form into a multi-step wizard: STEP \"Label\" blocks group the fields, a progress indicator shows \"Step n of m\", Previous/Next buttons move between steps with per-step validation, and the submit button (inside the last STEP) sends everything. Without JavaScript the same form renders as one long form with every step visible. STEP blocks without STEPS, STEPS with fewer than two STEPs, and fields outside STEPs are KL3113. DESTINATION/SEND taint rules are unchanged."
+        },
+        {
+          "name": "NEXTLABEL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Wizard Next button text (default \"Next\")."
+        },
+        {
+          "name": "PREVLABEL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Wizard Previous button text (default \"Previous\")."
         }
       ],
       "children": [
@@ -2829,7 +3120,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "FORM \"Contact Form\"\n    ACTION \"web3forms\"\n    SUBJECT \"Website enquiry\"\n    INPUT\n        TYPE \"TEXT\"\n        NAME \"Full Name\"\n    END\n    BUTTON\n        TEXT \"Send\"\n        ACTION \"SUBMIT_FORM\"\n    END\nEND",
       "description": "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it. Leading prop lines (spec 3.5) configure delivery: ACTION \"web3forms\" or an https endpoint makes the generated page POST the fields as JSON (honeypot included, success shown only on a confirmed 2xx response); without ACTION the form does not deliver and warns KL3041. Instance style props (COLUMNS/GAP) may also lead the block."
@@ -2884,6 +3182,12 @@
           "description": "Spec 3.7. 1-based initially selected tab (default 1; KL3048 out of range)."
         },
         {
+          "name": "AUTO",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Auto-advance interval in milliseconds, e.g. \"5000\" (2000–60000; KL3112 outside). A progress line fills under the active tab; auto-advance pauses on hover, focus, manual selection and under prefers-reduced-motion."
+        },
+        {
           "name": "CLASS",
           "type": "string",
           "required": false,
@@ -2893,8 +3197,8 @@
       "children": [
         "TAB"
       ],
-      "example": "TABS\n    TAB \"Manual\"\n        P \"Manual lessons in a dual-control Golf.\"\n    END\n    TAB \"Automatic\"\n        P \"Automatic lessons for a calmer start.\"\n    END\nEND",
-      "description": "Tabbed panels (spec 3.7): holds TAB blocks only (KL3048 otherwise). HTML renders the WAI-ARIA tabs pattern (arrow-key navigation, aria-selected); canvas draws a tab bar with keyboard-focusable tabs. Every panel's content is in the mirror."
+      "example": "TABS\n    AUTO \"5000\"\n    TAB \"Manual\"\n        P \"Manual lessons in a dual-control Golf.\"\n    END\n    TAB \"Automatic\"\n        P \"Automatic lessons for a calmer start.\"\n    END\nEND",
+      "description": "Tabbed panels (spec 3.7): holds TAB blocks only (KL3048 otherwise). HTML renders the WAI-ARIA tabs pattern (arrow-key navigation, aria-selected); canvas draws a tab bar with keyboard-focusable tabs. Spec 3.11 AUTO adds timed auto-advance with a progress line (paused on hover/focus/reduced-motion). Every panel's content is in the mirror."
     },
     {
       "name": "TAB",
@@ -2944,7 +3248,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "TAB \"Manual\"\n    P \"Manual lessons.\"\nEND",
       "description": "One tab panel (spec 3.7): TAB \"Label\" plus panel content. Only inside TABS (KL3048 elsewhere)."
@@ -3096,7 +3407,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "MODAL \"book\"\n    TITLE \"Book a lesson\"\n    P \"Call 07729 820644 or send the form.\"\nEND",
       "description": "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror."
@@ -3190,7 +3508,13 @@
           "name": "STAGGER",
           "type": "string",
           "required": false,
-          "description": "Spec 3.11. REVEAL only: per-child reveal delay in milliseconds, \"0\" to \"2000\" (default \"90\"). Children reveal in order as the container scrolls into view."
+          "description": "Spec 3.11. REVEAL only: per-child reveal delay in milliseconds, \"0\" to \"2000\" (default \"90\"). Children reveal in order as the container scrolls into view. With WORDS, STAGGER is the per-word delay."
+        },
+        {
+          "name": "WORDS",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.11. REVEAL only: TRUE (or bare WORDS) reveals text children word by word — words fade/rise in sequence while the full text stays in the DOM and mirror. Non-text children reveal as whole elements. KL3120 when the container has no text child to reveal."
         },
         {
           "name": "DEPTH",
@@ -3219,6 +3543,314 @@
       ],
       "example": "SECTION\n    EFFECT PARTICLES COUNT \"90\" COLOR \"#FFFFFF\" SPEED \"slow\" LINKED\n    EFFECT REVEAL STAGGER \"120\"\n    H1 \"Welcome\"\nEND",
       "description": "Declarative visual effect (spec 3.11) decorating its parent SECTION, HEADER, FOOTER or DIV (KL3105 elsewhere). EFFECT PARTICLES draws drifting dots (optionally LINKED) on a decorative canvas behind the content; EFFECT REVEAL fades/rises the container's children in with a STAGGER as they scroll into view; EFFECT PARALLAX lags the decorative layer (background image, gradient or particles) by DEPTH; EFFECT GRADIENT animates a two-stop gradient behind the content. One EFFECT line per kind per container (KL3106). Effects are decorative by contract: pointer-events none, aria-hidden, transform/opacity only (zero layout shift), the effects runtime ships only when effects are used, and every effect is disabled under prefers-reduced-motion with content fully visible (no-JS visitors always see everything). Unknown kinds/options are KL3100, invalid values KL3101, particle-budget exceedances KL3102 (RELAXED \"reason\" downgrades to KL3103, recorded in the proof), effects with nothing to act on warn KL3107, and gradient stops that would drop text below AA contrast are KL3108. The proof record lists the effects and particle budget; `kelik verify` recomputes them from the document markers."
+    },
+    {
+      "name": "BIND",
+      "kind": "container",
+      "props": [
+        {
+          "name": "EMPTY",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.12. Note shown when the collection has no rows (default \"Nothing here yet — check back soon.\")."
+        },
+        {
+          "name": "REFRESH",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.12. Live re-fetch interval in seconds: \"0\" (fetch once on load, the default) or \"15\" to \"3600\". KL3127 outside."
+        },
+        {
+          "name": "LIVE",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.12. TRUE (or the LIVE header keyword) makes this binding live even when the table is not marked LIVE."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        },
+        {
+          "name": "ID",
+          "type": "string",
+          "required": false,
+          "description": "Widget id."
+        }
+      ],
+      "children": [
+        "TEMPLATE"
+      ],
+      "example": "BIND \"prices\"\n    TEMPLATE\n        H3 \"{name}\"\n        P \"From £{price} per month\"\n    END TEMPLATE\nEND BIND",
+      "description": "Live-Data content binding (spec 3.12): renders one TEMPLATE row per record of a typed DATA collection, with {field} placeholders substituted from the row ({{ is a literal brace). The build bakes a snapshot of the rows into the page (RECORD seeds, refreshed at build time when kelik.json \"live\" is configured), so SEO, no-JS and first paint always show real content. When the table is LIVE (DATA \"prices\" LIVE) or the BIND is LIVE, a small runtime fetches the collection JSON, validates it against the typed schema, and swaps the rows in place — an admin edit goes live with no rebuild; a failed or invalid fetch keeps the last good snapshot. Placeholders may appear in leaf text and in URL/SOURCE/SRC/ALT/CAPTION/TEXT/LABEL/TITLE props; template nodes are Leaf, Container, Image, Link, Button, Use and Effect only. Unknown tables are KL3121, unknown placeholder fields KL3122, unresolvable read URLs KL3123, private/password/owner/encrypted fields KL3124, non-public backends KL3125, template problems KL3126, bad LIVE/REFRESH values KL3127, schema-less live tables KL3128, BIND inside FORM KL3129. The proof record carries each binding's snapshot hash; `kelik verify` recomputes it."
+    },
+    {
+      "name": "COUNTER",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "PREFIX",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Text before the number, e.g. \"£\"."
+        },
+        {
+          "name": "SUFFIX",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Text after the number, e.g. \"/10\" or \"+\"."
+        },
+        {
+          "name": "LABEL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Caption under the number, e.g. \"Google rating\"."
+        },
+        {
+          "name": "DURATION",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Count-up duration in milliseconds, \"0\" to \"10000\" (default \"1600\"). KL3109 outside."
+        },
+        {
+          "name": "DECIMALS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Decimal places shown while counting, \"0\" to \"3\" (default: inferred from the value, e.g. \"9.7\" → 1)."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        }
+      ],
+      "example": "COUNTER \"9.7\"\n    SUFFIX \"/10\"\n    LABEL \"Google rating\"\nEND",
+      "description": "Animated counter (spec 3.11): counts up to the quoted final value when scrolled into view. The final value (with PREFIX/SUFFIX and LABEL) is the static text — no-JS, reduced-motion and the SEO mirror always show the finished number; the animation is decoration only. Non-numeric values are KL3109."
+    },
+    {
+      "name": "STEP",
+      "kind": "container",
+      "props": [],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "CODE",
+        "CELL",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "SIDEBAR",
+        "ROW",
+        "COLUMNS",
+        "CAROUSEL",
+        "CALLBAR",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM",
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM",
+        "DATASTATS",
+        "USE",
+        "INCLUDE",
+        "SLOT",
+        "PAGES",
+        "TABS",
+        "TAB",
+        "ACCORDION",
+        "MODAL",
+        "COUNTDOWN",
+        "OPENHOURS",
+        "PLAYGROUND",
+        "PRESET",
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
+      ],
+      "example": "STEP \"Your goals\"\n    INPUT\n        TYPE \"PILLS\"\n        NAME \"Goals\"\n        OPTIONS \"Strength|Fitness|Weight loss\"\n    END\nEND",
+      "description": "One step of a STEPS multi-step FORM wizard (spec 3.11): STEP \"Label\" groups fields; the wizard validates the step before advancing. Inside a STEPS process list, STEP \"Title\" is one numbered item. A STEP anywhere else is KL3113 (form) or KL3117 (process)."
+    },
+    {
+      "name": "STEPS",
+      "kind": "container",
+      "props": [
+        {
+          "name": "ID",
+          "type": "string",
+          "required": false,
+          "description": "Widget id."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        }
+      ],
+      "children": [
+        "STEP"
+      ],
+      "example": "STEPS\n    STEP \"Book\"\n        P \"Pick a time that suits you.\"\n    END\n    STEP \"Train\"\n        P \"Meet your coach and start.\"\n    END\nEND",
+      "description": "Numbered process steps (spec 3.11): STEP \"Title\" items render as an ordered 1..n list with number badges (CSS counters in HTML, drawn badges on canvas — the numbers are decoration, titles and content carry the meaning in the mirror). Holds STEP blocks only; fewer than one STEP is KL3117."
+    },
+    {
+      "name": "MOSAIC",
+      "kind": "container",
+      "props": [
+        {
+          "name": "ID",
+          "type": "string",
+          "required": false,
+          "description": "Widget id."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        }
+      ],
+      "children": [
+        "IMAGE"
+      ],
+      "example": "MOSAIC\n    IMAGE\n        SOURCE \"/photos/studio.jpg\"\n        ALT \"The studio floor\"\n        CAPTION \"The studio\"\n    END\n    IMAGE\n        SOURCE \"/photos/coach.jpg\"\n        ALT \"Coach spotting a lift\"\n        CAPTION \"Coaching\"\n    END\nEND",
+      "description": "Mosaic image grid (spec 3.11): IMAGE tiles (SOURCE/ALT/CAPTION) in an asymmetric dense grid — the first tile spans two rows, later tiles span columns — with the CAPTION as an overlay title. Holds IMAGE blocks only; non-IMAGE children or an empty mosaic are KL3117. Tiles keep IMAGE alt/caption semantics in the mirror."
+    },
+    {
+      "name": "CONSENT",
+      "kind": "container",
+      "props": [
+        {
+          "name": "TEXT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Banner text (default \"We use cookies to improve this site. Analytics only runs if you accept.\")."
+        },
+        {
+          "name": "ACCEPT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Accept button text (default \"Accept\")."
+        },
+        {
+          "name": "REFUSE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Refuse button text (default \"Refuse\")."
+        },
+        {
+          "name": "PRIVACYURL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Optional privacy-policy URL; renders a \"Privacy policy\" link."
+        },
+        {
+          "name": "ID",
+          "type": "string",
+          "required": false,
+          "description": "Widget id."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        }
+      ],
+      "children": [
+        "H1",
+        "H2",
+        "H3",
+        "P",
+        "TEXT",
+        "ITEM",
+        "CODE",
+        "CELL",
+        "HEADER",
+        "NAV",
+        "MAIN",
+        "SECTION",
+        "FOOTER",
+        "DIV",
+        "LIST",
+        "TABLE",
+        "SIDEBAR",
+        "ROW",
+        "COLUMNS",
+        "CAROUSEL",
+        "CALLBAR",
+        "IMAGE",
+        "LINK",
+        "BUTTON",
+        "INPUT",
+        "VIDEO",
+        "FORM",
+        "SLIDE",
+        "DATATABLE",
+        "DATAFORM",
+        "DATASTATS",
+        "USE",
+        "INCLUDE",
+        "SLOT",
+        "PAGES",
+        "TABS",
+        "TAB",
+        "ACCORDION",
+        "MODAL",
+        "COUNTDOWN",
+        "OPENHOURS",
+        "PLAYGROUND",
+        "PRESET",
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
+      ],
+      "example": "CONSENT\n    TEXT \"We use cookies to measure visits. Analytics only runs if you accept.\"\n    PRIVACYURL \"/privacy.html\"\nEND",
+      "description": "Cookie-consent banner (spec 3.11): Accept/Refuse buttons store the visitor's choice (localStorage + cookie); ANALYTICS loads only after acceptance — before any choice, and after refusal, no analytics request is made. Without JavaScript the banner text and privacy link stay visible and no analytics runs. More than one CONSENT per page is KL3116."
+    },
+    {
+      "name": "BACKTOTOP",
+      "kind": "leaf",
+      "props": [
+        {
+          "name": "LABEL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.11. Button text (default \"Back to top\")."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        }
+      ],
+      "example": "BACKTOTOP \"Back to top\"",
+      "description": "Back-to-top button (spec 3.11): a fixed button that appears after scrolling and returns to the top. It is a plain anchor without JavaScript, so it always works. More than one per page is KL3116."
     },
     {
       "name": "FONT",
@@ -3390,6 +4022,12 @@
           "type": "boolean",
           "required": false,
           "description": "Supabase backend: TRUE allows anonymous reads (RLS public-select policy), e.g. a public menu. A table with PRIVATE fields may not be PUBLIC (KL3058)."
+        },
+        {
+          "name": "LIVE",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.12. TRUE (or the LIVE header keyword: DATA \"prices\" GITHUB \"owner/repo\" LIVE) marks the collection live-bound: BIND templates render its rows, the build bakes a snapshot, and the page runtime refreshes rows from the backend with no rebuild. Live tables must be publicly readable (KL3125) and carry a FIELD schema (KL3128). Not the DATATABLE LIVE prop (spec 3.7 realtime panels) — this is content freshness."
         },
         {
           "name": "REPO",
@@ -3631,7 +4269,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "COMPONENT \"PriceCard\"\n    PROP \"title\" TEXT REQUIRED\n    PROP \"price\" TEXT \"Ask for a quote\"\n    DIV\n        H3 \"{{title}}\"\n        P \"{{price}}\"\n        SLOT \"content\"\n    END DIV\nEND COMPONENT",
       "description": "A reusable, parameterised body template (spec 3.8). Page-level block (direct child of PAGE). PROP lines declare parameters (PROP \"name\" TYPE [\"default\"] [REQUIRED]); the remaining body commands form the template. {{name}} placeholders in leaf text and string prop values are substituted when the component is instantiated with USE; the single SLOT \"content\" is replaced by the USE block's children. Expansion happens at compile time (like INCLUDE), so both targets render identical output and diagnostics inside a template point at the template. Duplicate components are KL3070; prop problems KL3071; cycles/multiple SLOTs KL3072."
@@ -3684,7 +4329,14 @@
         "OPENHOURS",
         "PLAYGROUND",
         "PRESET",
-        "EFFECT"
+        "EFFECT",
+        "COUNTER",
+        "STEP",
+        "STEPS",
+        "MOSAIC",
+        "CONSENT",
+        "BACKTOTOP",
+        "BIND"
       ],
       "example": "USE \"PriceCard\"\n    title \"Manual lessons\"\n    price \"£38/hr\"\n    P \"First lesson half price.\"\nEND USE",
       "description": "Instantiate a COMPONENT (spec 3.8): USE \"PriceCard\" followed by lowercase prop lines (title \"…\") and optional slot children, closed by END USE. A bare USE \"Name\" line works when every prop has a default. Unknown components are KL3070 (with a did-you-mean fix); unknown/missing props are KL3071; providing slot children to a component without a SLOT is KL3072. Components may USE other components (depth 16, cycles refused)."
@@ -3944,7 +4596,7 @@
       "name": "STICKY",
       "type": "string",
       "required": false,
-      "description": "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Anywhere else it warns KL3025 and is ignored; other values are KL3010."
+      "description": "Spec 3.0. On HEADER (rule or instance): \"true\" pins the header band to the top of the viewport while the page scrolls (canvas: the band and its links stay fixed; HTML: position:sticky). \"false\" (default) scrolls normally. Spec 3.11: on SECTION, \"split\" (or bare SECTION STICKY) makes a sticky-split section (see SPLIT; KL3115 when malformed). Anywhere else it warns KL3025 and is ignored; other values are KL3010."
     },
     {
       "name": "SHADOW",
@@ -4442,6 +5094,96 @@
       "type": "string",
       "required": false,
       "description": "Spec 3.4. IMAGE object-position override at <=760px."
+    },
+    {
+      "name": "VIDEOBG",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.11. Hero background video URL for a SECTION/HEADER/FOOTER/DIV (muted, looping, playsinline, cover-cropped behind the content). Pair with VIDEOPOSTER (shown before playback, without JavaScript, and under prefers-reduced-motion) and VIDEOBGALT. Declare VIDEOBYTES so the video budget can warn (KL3111). The URL follows the §6.3 policy (KL3003); malformed video-hero props are KL3110."
+    },
+    {
+      "name": "VIDEOPOSTER",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.11. Poster image for a VIDEOBG hero (also the reduced-motion / no-JS fallback image). KL3110 without VIDEOBG."
+    },
+    {
+      "name": "VIDEOBYTES",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.11. Declared byte size of the VIDEOBG file, e.g. \"2400000\". Over the 6 MB hero-video budget the compiler warns KL3111 — hero videos should be short, muted and compressed."
+    },
+    {
+      "name": "VIDEOBGALT",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.11. Accessible description of the VIDEOPOSTER image, carried into the mirror and alt text like BGALT."
+    },
+    {
+      "name": "PEEK",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "Spec 3.11. On CAROUSEL: \"true\" (or bare PEEK) makes a peek carousel — the next card peeks in from the edge, scrolling is finite and the end arrows disable. Combines with SLIDEWIDTH (default 82% of the track). PEEK off CAROUSEL is KL3119."
+    },
+    {
+      "name": "MEGA",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "Spec 3.11. On NAV: \"true\" (or bare MEGA) turns the nav into a full-screen mega-menu overlay: a Menu button opens columns of links plus an optional FEATURED card DIV. Accessible (Esc closes, focus is trapped and returned); without JavaScript the links render as a normal nav. MEGA off NAV, or a mega nav with no links, is KL3114."
+    },
+    {
+      "name": "FEATURED",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "Spec 3.11. On a DIV inside a MEGA nav: \"true\" marks the featured card column of the mega menu."
+    },
+    {
+      "name": "SPLIT",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115."
+    },
+    {
+      "name": "HOVERREVEAL",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118."
+    },
+    {
+      "name": "CARDOVERLAY",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch."
+    },
+    {
+      "name": "ONCLICK",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047."
     }
   ],
   "headProps": [
@@ -4534,7 +5276,8 @@
     "TEL",
     "DATE",
     "SELECT",
-    "TEXTAREA"
+    "TEXTAREA",
+    "PILLS"
   ],
   "fieldTypes": [
     "TEXT",
@@ -4638,6 +5381,24 @@
       "type": "string",
       "required": false,
       "description": "Spec 3.10. A named delivery destination: DESTINATION \"crm\" \"https://hooks.example.com/crm\" (or DESTINATION \"email\" \"web3forms\"). Repeatable. Declaring destinations switches the form to checked routing: every INPUT must carry SEND \"name,…\" naming declared destinations — a field sent nowhere is KL3089, a field sent to an undeclared destination is KL3090, and a malformed/duplicate DESTINATION is KL3091. The runtime POSTs each destination only its SEND fields. ACTION remains the implicit destination \"action\" for forms that declare no DESTINATION."
+    },
+    {
+      "name": "STEPS",
+      "type": "boolean",
+      "required": false,
+      "description": "Spec 3.11. \"true\" (or bare STEPS after the form title) turns the form into a multi-step wizard: STEP \"Label\" blocks group the fields, a progress indicator shows \"Step n of m\", Previous/Next buttons move between steps with per-step validation, and the submit button (inside the last STEP) sends everything. Without JavaScript the same form renders as one long form with every step visible. STEP blocks without STEPS, STEPS with fewer than two STEPs, and fields outside STEPs are KL3113. DESTINATION/SEND taint rules are unchanged."
+    },
+    {
+      "name": "NEXTLABEL",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.11. Wizard Next button text (default \"Next\")."
+    },
+    {
+      "name": "PREVLABEL",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.11. Wizard Previous button text (default \"Previous\")."
     }
   ],
   "businessProps": [
@@ -5149,6 +5910,90 @@
     {
       "code": "KL3108",
       "meaning": "Gradient contrast (spec 3.11): a GRADIENT stop would drop the container's text below WCAG AA contrast (4.5:1). Pick stops that keep the text readable — the fix suggests the nearest passing shade (error)."
+    },
+    {
+      "code": "KL3109",
+      "meaning": "Invalid counter (spec 3.11): a COUNTER value is not a number, or DURATION/DECIMALS is out of range (error, with a fix)."
+    },
+    {
+      "code": "KL3110",
+      "meaning": "Invalid video option (spec 3.11): VIDEOBG/VIDEOPOSTER/VIDEOBYTES misuse (poster or bytes without a video, malformed bytes, video on a non-band container), or a VIDEO LIGHTBOX/ONVIEW/BYTES value is malformed (error)."
+    },
+    {
+      "code": "KL3111",
+      "meaning": "Video budget (spec 3.11): a declared hero/autoplay video exceeds the 6 MB budget (VIDEOBYTES/BYTES). Compress the video — short, muted, low-bitrate hero loops (warning)."
+    },
+    {
+      "code": "KL3112",
+      "meaning": "Invalid tab auto-advance (spec 3.11): TABS AUTO is not a millisecond interval from 2000 to 60000 (error, with a fix)."
+    },
+    {
+      "code": "KL3113",
+      "meaning": "Invalid form wizard (spec 3.11): STEP blocks without FORM STEPS, STEPS with fewer than two STEPs, a STEP with an empty label or no fields, fields outside STEPs in a wizard form, a wizard without a submit button in its last STEP, or a PILLS field with fewer than two OPTIONS (error)."
+    },
+    {
+      "code": "KL3114",
+      "meaning": "Invalid mega menu (spec 3.11): MEGA on a non-NAV element, a mega NAV with no links, or FEATURED outside a mega NAV (error)."
+    },
+    {
+      "code": "KL3115",
+      "meaning": "Invalid sticky-split (spec 3.11): SPLIT/STICKY \"split\" on a non-SECTION, or a sticky-split SECTION with fewer than two element children (error)."
+    },
+    {
+      "code": "KL3116",
+      "meaning": "Invalid consent/back-to-top (spec 3.11): more than one CONSENT or BACKTOTOP on a page, or a malformed PRIVACYURL (error)."
+    },
+    {
+      "code": "KL3117",
+      "meaning": "Invalid steps/mosaic (spec 3.11): STEPS holding non-STEP content or no STEPs, a STEP with an empty title, MOSAIC holding non-IMAGE tiles or no tiles (error)."
+    },
+    {
+      "code": "KL3118",
+      "meaning": "Invalid hover-reveal card (spec 3.11): HOVERREVEAL without a CARDOVERLAY child, CARDOVERLAY outside a hover card, or more than one overlay (error)."
+    },
+    {
+      "code": "KL3119",
+      "meaning": "Invalid peek carousel (spec 3.11): PEEK on a non-CAROUSEL element, or a malformed PEEK value (error)."
+    },
+    {
+      "code": "KL3120",
+      "meaning": "Invalid word reveal (spec 3.11): EFFECT REVEAL WORDS on a container with no text child to reveal word by word (error)."
+    },
+    {
+      "code": "KL3121",
+      "meaning": "Unknown BIND table (spec 3.12): BIND names a table the page does not declare with DATA (error, with a fix)."
+    },
+    {
+      "code": "KL3122",
+      "meaning": "Unknown live placeholder field (spec 3.12): a {field} placeholder in a BIND TEMPLATE names no FIELD on the bound table (error, with a fix)."
+    },
+    {
+      "code": "KL3123",
+      "meaning": "Live read URL unresolved (spec 3.12): a live BIND's collection has no resolvable public read URL — configure kelik.json \"live\" or the table's backend (error, with a fix)."
+    },
+    {
+      "code": "KL3124",
+      "meaning": "Live binding exposes a protected field (spec 3.12): a {field} placeholder references a PRIVATE, ENCRYPTED, OWNER or PASSWORD field, which live content must never publish (error)."
+    },
+    {
+      "code": "KL3125",
+      "meaning": "Live read is not public (spec 3.12): a live GitHub table's repository is not recorded public, or a live Supabase/SQL table lacks PUBLIC TRUE — anonymous runtime reads would fail (error, with a fix)."
+    },
+    {
+      "code": "KL3126",
+      "meaning": "Invalid BIND template (spec 3.12): empty TEMPLATE, a disallowed template node, a placeholder in a prop that cannot carry one, or a TEMPLATE outside BIND (error)."
+    },
+    {
+      "code": "KL3127",
+      "meaning": "Invalid live value (spec 3.12): a LIVE prop that is not TRUE/FALSE, or a REFRESH interval outside 0 or 15–3600 seconds (error, with a fix)."
+    },
+    {
+      "code": "KL3128",
+      "meaning": "Live binding without a schema or snapshot (spec 3.12): a live table with no FIELD schema cannot be validated (error); a live table with no RECORD snapshot (warning) or never bound (warning)."
+    },
+    {
+      "code": "KL3129",
+      "meaning": "BIND inside FORM (spec 3.12): live content bindings render outside forms (error)."
     },
     {
       "code": "KL4001",

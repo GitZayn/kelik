@@ -40,6 +40,7 @@ import { pageEditEnabled, type EditSpan } from "./edit.js";
 import { formatBytes, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget, type ProofRecord } from "./proof.js";
 import { localizeDiagnostics } from "./i18n/index.js";
 import { expandProgram, type ExpandOptions } from "./expand.js";
+import type { LiveProjectConfig, LiveRow } from "./live/model.js";
 import { manifestBytesFor, type AssetManifest } from "./assets/manifest.js";
 import { walkBody } from "./ast.js";
 
@@ -120,6 +121,18 @@ export interface CompileOptions {
    * added to the budget evaluation and recorded in the proof.
    */
   assets?: AssetManifest;
+  /**
+   * Live-Data (spec 3.12): project live configuration from
+   * kelik.json ("live"). Resolves BIND read URLs for the
+   * KL3123/KL3125 checks and the embedded live config.
+   */
+  live?: LiveProjectConfig | null;
+  /**
+   * Build-fetched live snapshot rows by table (spec 3.12),
+   * supplied by `kelik build` after fetching each live table.
+   * Absent tables snapshot from their RECORD seeds.
+   */
+  liveSnapshots?: Record<string, LiveRow[]>;
 }
 
 export interface CompileStats {
@@ -353,7 +366,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         if (!table.apiUrl) table.apiUrl = options.sql.apiUrl;
       }
     }
-    all.push(...analyze(ast, registry, { dataRepos: options.dataRepos, knownPages: deriveKnownPages(options) }));
+    all.push(...analyze(ast, registry, { dataRepos: options.dataRepos, knownPages: deriveKnownPages(options), live: options.live }));
   }
 
   if (!ast || !ast.page || hasErrors(all)) {
@@ -382,6 +395,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     edit: edit ? { source, file: options.sourceName } : null,
     assets: options.assets,
     requestBudget: requestBudgetLimit,
+    live: options.live,
+    liveSnapshots: options.liveSnapshots,
   });
   const { html, bytes, proof, parts, proofBytes, editSpans } = generated;
   const stats: CompileStats = {

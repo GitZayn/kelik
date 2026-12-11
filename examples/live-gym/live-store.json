@@ -1,0 +1,56 @@
+{
+  "tables": {
+    "prices": {
+      "version": 2,
+      "rows": [
+        {
+          "name": "Starter",
+          "price": "25",
+          "blurb": "Gym floor access, off-peak hours.",
+          "id": "5deb3ec1-71e4-4f77-a076-ff59abea0f15"
+        },
+        {
+          "name": "Standard",
+          "price": "39",
+          "blurb": "January offer: full access plus one class a week.",
+          "id": "7711c138-4830-4e08-94ea-5ec11ed23d9a"
+        },
+        {
+          "name": "Premium",
+          "price": "65",
+          "blurb": "Everything, plus personal training and guest passes.",
+          "id": "8a79f512-83d0-4afd-9a69-d89a94f5abeb"
+        }
+      ]
+    },
+    "reviews": {
+      "version": 2,
+      "rows": [
+        {
+          "name": "Priya",
+          "quote": "Joined in January and already down 6kg. The coaches actually check your form.",
+          "rating": "5",
+          "id": "0160a36d-b15c-4fb2-a1b4-638a7a99c8df"
+        },
+        {
+          "name": "Marcus",
+          "quote": "Clean kit, no queues at 7am, and the price has not crept up in two years.",
+          "rating": "5",
+          "id": "a273addf-ccf0-4995-94b0-1ccff71361ad"
+        },
+        {
+          "name": "Elena",
+          "quote": "The Saturday classes are the highlight of my week.",
+          "rating": "4",
+          "id": "4e51f04f-2f23-4886-b1ad-e45c9a331c83"
+        },
+        {
+          "name": "Tom",
+          "quote": "Signed up for the January offer — brilliant value.",
+          "rating": "5",
+          "id": "870ad449-2c84-43d2-b875-4d60f655fa3f"
+        }
+      ]
+    }
+  }
+}
