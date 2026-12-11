@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.15`. Keywords are
+   them). Start the file with `// kelik: 3.16`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -196,6 +196,7 @@ result = compile(source);
 | `kelik extension pack [dir] [--out <zip>] [--json]` | Plugin SDK (3.15): gauntlet, then a deterministic .zip + sha256 content hash for registry submission |
 | `kelik extension install <dir\|zip> [--dir <project>] [--yes] [--json]` | Plugin SDK (3.15): print the plain-language permissions, then (with `--yes`) install behind the build gate with the hash pinned in kelik.json (KL3159 on refusal) |
 | `kelik live serve [dir] [--port 4319]` | Live-Data demo (3.12): build the project against the local live endpoint, seed the store from RECORD snapshots, serve dist + `/api/live/:table` (public reads with ETag; token-gated, schema-validated writes) so an admin edit goes live with no rebuild. See docs/LIVE-DATA.md |
+| `kelik figma <file-url-or-key> [--token <t>] [--out <dir>] [--json]` | Figma import (3.16): read a Figma design via the REST API and generate a Kelik project (pages from top-level frames, auto-layout → COLUMNS/sections, text by size, colours → tokens, buttons → pill links, image fills exported to images/). Every user uses their OWN Figma token (--token > FIGMA_TOKEN > ~/.kelik/figma-token saved by `kelik figma --save-token`, mode 0600); the token never enters project files. Unsupported nodes (vectors, blur, non-linear gradients) become TODO(figma) comments + FIGMA-IMPORT.md entries, never silent drops. JSON: `{ ok, outDir, fileKey, pages, files, images, tokens, todos, buildErrors }`. See docs/FIGMA.md |
 
 A diagnostic in JSON:
 
@@ -430,11 +431,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.15 — line-oriented; one command per line; blocks close with
+Kelik 3.16 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.15`. Exactly one `PAGE` per file.
+with `// kelik: 3.16`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -715,6 +716,25 @@ package hashes (KL3158); offline gallery serves the cached
 index labelled. Extensions cannot run code, inject markup,
 or touch undeclared data/destinations/hosts. Full guide:
 docs/PLUGINS.md; SPEC §13.19 (KL3150–KL3159).
+
+**Figma import (3.16):** `kelik figma <file-url-or-key>` turns a
+Figma design into a Kelik project via the Figma REST API —
+top-level frames on page one become pages, auto-layout becomes
+`COLUMNS`/sections with gaps and padding, text maps to
+H1/H2/H3/P by size, colours collect into `brand`/`accent`/
+`paper`/`ink` tokens (contrast-adjusted with a report entry),
+button-shaped frames become pill links, image fills export to
+`images/` at 2x, and nav/footer frames become the shared
+layout. Each user supplies their OWN free Figma token
+(`--token`, `FIGMA_TOKEN`, or `~/.kelik/figma-token` via
+`kelik figma --save-token`); tokens are header-only and never
+written into projects. Vectors, blur, blend modes and
+non-linear gradients are never silently dropped: they become
+`// TODO(figma):` comments plus `FIGMA-IMPORT.md` entries
+naming the node. The importer adds a working enquiry form
+(Web3Forms, key TODO) and a `BUSINESS` block from contact
+text it can see. API: `importFigma()`, `mapFigmaFile()`,
+`parseFigmaFileKey()`. Full guide: docs/FIGMA.md; SPEC §13.20.
 
 **Safe interactions (3.7):** no author JavaScript ever runs.
 Elements take `ID "name"` (+ `HIDDEN "true"`, `OPEN "true"`,

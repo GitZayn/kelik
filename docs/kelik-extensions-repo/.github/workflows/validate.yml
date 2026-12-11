@@ -1,0 +1,103 @@
+name: Validate extensions
+
+on:
+  pull_request:
+    paths:
+      - "extensions/**"
+      - "packages/**"
+      - "index.json"
+  push:
+    branches: [main]
+    paths:
+      - "extensions/**"
+      - "packages/**"
+      - "index.json"
+
+jobs:
+  gauntlet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Kelik
+        run: npm install -g kelik
+
+      - name: Find changed extensions
+        id: changed
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}...${{ github.sha }}"
+          else
+            RANGE="${{ github.event.before }}...${{ github.sha }}"
+          fi
+          NAMES=$(git diff --name-only "$RANGE" -- extensions packages \
+            | sed -E 's#^(extensions|packages)/([^/]+).*#\2#' \
+            | sed -E 's/-[0-9]+\.[0-9]+\.[0-9]+\.zip$//' \
+            | sort -u)
+          echo "names<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$NAMES" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+          echo "Changed extensions: $NAMES"
+
+      - name: Run the gauntlet on each changed extension
+        run: |
+          fail=0
+          for name in ${{ steps.changed.outputs.names }}; do
+            dir="extensions/$name"
+            if [ ! -d "$dir" ]; then
+              echo "::error::Package changed for '$name' but $dir is missing"
+              fail=1
+              continue
+            fi
+            echo "=== $name ==="
+            if ! kelik extension test "$dir"; then
+              echo "::error::$name failed the extension gauntlet"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Check index hashes against packages
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const index = JSON.parse(fs.readFileSync("index.json", "utf8"));
+          let fail = false;
+          for (const entry of index.extensions) {
+            const dir = `extensions/${entry.name}`;
+            if (!fs.existsSync(dir)) {
+              console.error(`::error::index entry ${entry.name} has no ${dir} folder`);
+              fail = true;
+              continue;
+            }
+            const out = execFileSync("kelik", ["extension", "test", dir, "--json"], { encoding: "utf8" });
+            const report = JSON.parse(out);
+            if (report.version !== entry.version) {
+              console.error(`::error::${entry.name}: index version ${entry.version} != manifest ${report.version}`);
+              fail = true;
+            }
+            if (report.hash !== entry.hash) {
+              console.error(`::error::${entry.name}: index hash ${entry.hash} != package hash ${report.hash} — re-run kelik extension pack and update the entry`);
+              fail = true;
+            }
+            const zip = `packages/${entry.name}-${entry.version}.zip`;
+            if (!fs.existsSync(zip)) {
+              console.error(`::error::${entry.name}: ${zip} is missing`);
+              fail = true;
+            }
+          }
+          process.exit(fail ? 1 : 0);
+          NODE
+
+      - name: Badge note
+        if: success()
+        run: |
+          echo "All changed extensions passed the gauntlet."
+          echo "Maintainers: set badge to \"verified\" for passing entries on merge."

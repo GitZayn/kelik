@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.15
-**Status:** Stable for the v3.14 compiler (spec 3.15). 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.16
+**Status:** Stable for the v3.14 compiler (spec 3.16). 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -4740,3 +4740,76 @@ checked before install.
    requests gated by CI running `kelik extension test`.
 
 Diagnostics are KL3150–KL3159. Full guide: docs/PLUGINS.md.
+
+### 13.20 Figma import (v3.16)
+
+`kelik figma <file-url-or-key>` imports a Figma design as a
+Kelik project. The defining rule: **nothing is silently
+dropped** — whatever Kelik cannot represent exactly becomes a
+`// TODO(figma):` comment in the generated source and an
+entry in `FIGMA-IMPORT.md` naming the Figma node.
+
+1. **Access.** The importer reads `GET /v1/files/{key}` and
+   exports image fills via `GET /v1/images/{key}` (PNG, 2x).
+   Every user supplies their OWN Figma personal access
+   token; there is no shared or embedded token. Resolution
+   order: `--token` flag, `FIGMA_TOKEN` environment variable,
+   then `~/.kelik/figma-token` (written only by
+   `kelik figma --save-token`, mode 0600, outside every
+   project). The token travels only in the `X-Figma-Token`
+   header; it never enters project files, generated output
+   or logs. Missing-token, 403, 404 and 429 responses
+   produce plain messages (the missing-token message walks
+   through creating a token). File keys parse from
+   `figma.com/design|file|proto|board/<key>/...` URLs or a
+   bare key.
+2. **Pages.** Top-level frames on the first canvas become
+   pages under `src/` (Home/Landing/single-frame → `index`;
+   slug collisions get numeric suffixes). Recognisable
+   nav/header and footer frames move into the shared
+   `layouts/main.kelik` (brand link + `PAGES` nav + optional
+   CTA pill; footer text + `PAGES` nav).
+3. **Mapping.** Auto-layout HORIZONTAL frames become
+   `COLUMNS` (2–4 per row, `GAP` from itemSpacing, `RATIOS`
+   from child widths, `VALIGN`/`JUSTIFY` from axis
+   alignment); VERTICAL frames stack; free-positioned
+   frames rebuild in visual reading order with a report
+   entry. TEXT maps by font size (≥40 H1, ≥28 H2, ≥20 H3,
+   else P) keeping weight, colour, alignment and line
+   height; one H1 per page is enforced (extra H1-sized
+   headings demote to H2 at the same visual size). Solid
+   fills become backgrounds/text colours; the palette
+   collects into `brand`/`accent`/`paper`/`ink` tokens by
+   frequency and luminance, referenced as tokens in STYLE
+   rules and classes and as literals in body props. Text
+   colours failing 4.5:1 on their background are adjusted
+   and reported; dark bands carry light text so the
+   band-aware contrast proof (KL3051) passes. Button-shaped
+   frames (solid fill, one centred label) become pill
+   `LINK`s (≥44px tap target), linked to a same-named page
+   when one exists. Strokes → `BORDER`, corner radii →
+   `RADIUS`, drop shadows → explicit `SHADOW`; repeated box
+   styles become classes in `styles.kelik` (every SECTION
+   carries the `section` class, per the spacing audit).
+   Linear gradients map to CSS gradients (angle
+   approximated, reported); image fills export to
+   `images/` with layer-name ALT text and design aspect
+   ratios; failed exports become labelled SVG placeholders.
+   Fonts map to the closest named stack with fallbacks;
+   substitutions are reported.
+4. **Approximations.** Vectors, boolean operations, stars,
+   polygons and lines; radial/angular/diamond gradients;
+   inner shadows, layer/background blur, blend modes and
+   element opacity; justified text; mixed styles inside
+   one text box; generic image layer names — each yields a
+   report entry (and a source comment where a node was
+   skipped). The importer adds a standard enquiry form
+   (Web3Forms, key as a report TODO) on the contact or
+   last page and a `BUSINESS` block from contact text it
+   can see, so the project passes the same QA as a
+   generated site. The CLI runs a build check after writing
+   and reports the result honestly.
+
+The mapper is pure and deterministic: the same Figma
+document produces a byte-identical project. Full guide:
+docs/FIGMA.md.
