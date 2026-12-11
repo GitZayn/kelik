@@ -4,7 +4,7 @@
     "kelik-lsp": "dist/lsp/bin.js",
     "kelik-mcp": "dist/mcp/bin.js"
   },
-  "description": "Kelik — an AI Website Generation Engine built on an agent-safe programming language. Brief → generate → repair → QA → deploy: deterministic output, structured diagnostics with machine-applicable fixes, verifiable proof records. Compiler: Lexer → Parser → AST → Semantic Analysis → HTML/CSS or canvas.",
+  "description": "Kelik \u2014 an AI Website Generation Engine built on an agent-safe programming language. Brief \u2192 generate \u2192 repair \u2192 QA \u2192 deploy: deterministic output, structured diagnostics with machine-applicable fixes, verifiable proof records. Compiler: Lexer \u2192 Parser \u2192 AST \u2192 Semantic Analysis \u2192 HTML/CSS or canvas.",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/pg": "^8.23.1",
@@ -41,7 +41,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.14.0",
+  "version": "3.15.0",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",

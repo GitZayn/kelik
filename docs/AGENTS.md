@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.14`. Keywords are
+   them). Start the file with `// kelik: 3.15`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -430,11 +430,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.14 — line-oriented; one command per line; blocks close with
+Kelik 3.15 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.14`. Exactly one `PAGE` per file.
+with `// kelik: 3.15`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,

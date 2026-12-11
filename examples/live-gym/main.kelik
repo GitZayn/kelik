@@ -1,4 +1,4 @@
-// kelik: 3.14
+// kelik: 3.15
 // Kelik Live-Data demo (spec 3.12): gym prices and reviews are
 // LIVE collections. The build bakes a snapshot into the page
 // (SEO, no-JS, first paint); at runtime the page fetches the
