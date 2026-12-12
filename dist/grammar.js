@@ -16,9 +16,9 @@
  * plugins.ts satisfies the structural type.
  */
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.19";
+export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.19.0";
+export const COMPILER_VERSION = "3.20.0";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -55,7 +55,7 @@ export const HEAD_PROPS = [
     { name: "DESCRIPTION", type: "string", required: false, description: "Meta description for search engines." },
     { name: "LANGUAGE", type: "string", required: false, description: "Page language, e.g. \"English\"." },
     { name: "AUTHOR", type: "string", required: false, description: "Page author." },
-    { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget." },
+    { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when total page weight exceeds the budget: document + responsive-image variant bytes + measured local files the page references (images, fonts, media; 3.20 — a referenced local file the build cannot measure also fails KL3022). The diagnostic names the largest contributors. KL3021 when the format is invalid. A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget." },
     { name: "REQUESTS", type: "string", required: false, description: "Spec 3.10. External-request budget: the maximum number of distinct http(s) image/video URLs the page may load, e.g. REQUESTS \"3\". Compilation fails with KL3085 when the emitted page makes more external requests (the proof record's requests count); an invalid format is KL3087. Append RELAXED \"reason\" to downgrade an exceedance to warning KL3086 with the reason recorded in the proof. A kelik.json \"requestBudget\" sets the project default; a page REQUESTS overrides it." },
     { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
     { name: "TARGET", type: "string", required: false, values: ["html", "canvas"], description: "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024." },
@@ -1171,8 +1171,8 @@ export const ERROR_CODES = [
     { code: "KL3019", meaning: "Invalid style value: contains < > { } ; url( or expression(." },
     { code: "KL3020", meaning: "Misplaced structural command: CELL outside ROW, ROW outside TABLE, a non-ROW child of TABLE, a non-H3/LINK child of SIDEBAR, or SIDEBAR not a direct child of BODY (warning; the content still renders in a fallback form)." },
     { code: "KL3021", meaning: "Invalid BUDGET format: expected a size such as \"20KB\", \"1500B\" or \"1.5MB\" (decimal units; KiB/MiB binary)." },
-    { code: "KL3022", meaning: "Budget exceeded: the emitted output is larger than the page BUDGET (or the kelik.json default budget). The message reports actual bytes, budget bytes, overage and the largest contributors." },
-    { code: "KL3023", meaning: "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)." },
+    { code: "KL3022", meaning: "Budget exceeded: total page weight (document + image variants + measured local referenced files, 3.20) is larger than the page BUDGET (or the kelik.json default budget), or a referenced local file could not be measured. The message reports actual bytes, budget bytes, overage and the largest contributors." },
+    { code: "KL3023", meaning: "Near budget: total page weight is within 10% of the BUDGET limit; the message names the largest contributors (warning; compilation still succeeds)." },
     { code: "KL3024", meaning: "Invalid HEAD TARGET: the value must be \"html\" or \"canvas\" (spec 2.0; the CLI --target flag overrides TARGET, and with neither the target is \"html\")." },
     { code: "KL3025", meaning: "Layout structure (spec 3.0): COLUMNS with fewer than 2 or more than 4 column children or a non-DIV/SECTION child; CAROUSEL with a non-SLIDE child or no slides; SLIDE outside CAROUSEL; STICKY outside HEADER (warning; the content still renders in a fallback form)." },
     { code: "KL3026", meaning: "Invalid size value (spec 3.0; extended spec 3.10): a length-typed property (SIZE, WIDTH, HEIGHT, PADDING, MARGIN, RADIUS, GAP, LINEHEIGHT, IMAGE RADIUS/WIDTH/HEIGHT, page-level STYLE WIDTH — a px value between 480px and 1600px — LETTERSPACING, MARGINTOP/MARGINBOTTOM and the px-metric props) is malformed, uses an unsupported unit (supported: px, %, em, rem, vw, vh, ch; bare 0; clamp() where documented), or is out of range (error, with a fix suggesting the likely intended unit)." },
@@ -1231,7 +1231,7 @@ export const ERROR_CODES = [
     { code: "KL3082", meaning: "RECORD duplicate field (spec 3.10): a seed RECORD sets the same field twice (error, with a fix removing the duplicate line)." },
     { code: "KL3083", meaning: "Field-reference type mismatch (spec 3.10): a DATATABLE FILTER value does not fit the filtered field's type (e.g. FILTER \"price=abc\" on a NUMBER field, or a CHOICE value outside the declared options) (error, with a fix)." },
     { code: "KL3084", meaning: "Form field without a usable label (spec 3.10): an INPUT NAME is present but empty, blank or symbol-only, so the rendered label announces nothing useful to screen readers. A wholly missing NAME is KL3002 instead. Give the field a NAME naming what it collects (warning, with a fix)." },
-    { code: "KL3085", meaning: "Request budget exceeded (spec 3.10): the emitted page makes more external requests (distinct http(s) image/video URLs) than the REQUESTS budget (or the kelik.json \"requestBudget\" default) allows (error; output withheld, stats still measured)." },
+    { code: "KL3085", meaning: "Request budget exceeded (spec 3.10): the emitted page makes more external requests (distinct http(s) image/video URLs) than the REQUESTS budget (or the kelik.json \"requestBudget\" default) allows; the message names the external contributors (error; output withheld, stats still measured)." },
     { code: "KL3086", meaning: "Budget exceeded but relaxed (spec 3.10): the page is over its byte or request budget, but BUDGET/REQUESTS carries RELAXED \"reason\", so compilation succeeds and the reason is recorded in the proof record (warning)." },
     { code: "KL3087", meaning: "Invalid REQUESTS format (spec 3.10): expected a whole number of external requests such as \"3\" (error, with a fix)." },
     { code: "KL3088", meaning: "RELAXED without a reason (spec 3.10): BUDGET/REQUESTS RELAXED must carry a non-empty reason string, which is recorded in the proof record (error, with a fix)." },

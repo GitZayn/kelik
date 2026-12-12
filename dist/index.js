@@ -18,6 +18,10 @@ export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEF
 export { buildScene, buildSceneWithEdit, focusOrder } from "./codegen/canvas.js";
 export { applySpanEdit, escapeKelikString, kelikLiteral, makeEditSpan, pageEditEnabled, shiftSpansAfterEdit, spanOffsets, unescapeKelikLiteral, EDIT_JS_HELPERS, } from "./edit.js";
 export { verifyDocument } from "./verify.js";
+// Speed budget (3.20): total page weight + request measurement.
+export { extractSubresourceUrls, isExternalUrl, largestWeightContributors, measurePageWeight, normaliseLocalPath, } from "./budget.js";
+// Shareable proof report page (3.20).
+export { buildProofReport, } from "./proof-report.js";
 // Kelik language layer: shop constructs + guarantees (spec 3.17/3.19).
 // Visual shop management is the CMS/Studio layer exported below.
 export { abandonedReminderDue, abandonedReminderMessage, addOrderNote, canReview, cartTotals, convertMinor, createRefund, createReview, customersFromOrders, displayMoney, displayPriceMinor, downloadEntitlements, downloadLinkRequest, effectivePriceMinor, filterProducts, findVariation, formatMoney, inviteTeamMember, linkedProducts, lowStockProducts, lowStockVariations, orderStatusEmail, ordersForCustomer, parseDecimalRational, parseMoneyMinor, parseRateBps, parseVariationOptions, productInStock, productPriceRangeMinor, refundableMinor, refundedMinor, renderShopHtml, reviewAggregate, salesReport, salesReportCsv, searchCustomers, setRefundStatus, shippingQuotes, shopCategories, shopConfigFromNode, shopTags, shopVisibleTokens, teamCan, validateCheckoutFields, variationLabel, whatsappOrderUrl, TEAM_PERMISSIONS, } from "./shop.js";
@@ -59,4 +63,10 @@ export { FigmaClient, FigmaError, MISSING_TOKEN_MESSAGE, figmaTokenFilePath, par
 // built on the language constructs above — pure, browser-safe.
 export { addOrderNoteInStudio, addProductToSource, assertCanChangePayments, assertCanEditProducts, createManualOrder, deleteDiscountFromSource, deleteProductFromSource, deleteShopBlockFromSource, dueAbandonedCarts, duplicateProductInSource, importProductsCsvToSource, lowStockSummary, moderateReview, ordersInbox, productsFromCsv, productsToCsv, refundOrderInStudio, searchOrders, setOrderStatus, setOrderStatusWithEmail, setRefundStatusInStudio, setStockInSource, shopItemsFromSource, skuFromName, studioCustomers, studioSalesReport, updateCustomerNote, updateProductInSource, upsertDiscountInSource, upsertProductInSource, upsertShopBlockInSource, } from "./studio/shop.js";
 export { SMTP_ENV_VARS, checkPropagation, compareKelikVersions, domainDnsRecords, fetchLatestVersion, groupMediaVariants, isValidDomain, normaliseDomain, orderConfirmationMessage, sendMailViaBackend, smtpEnvBlock, teamInviteMessage, testEmailMessage, updateStatus, validateSmtpSettings, } from "./studio/ops.js";
+// Kelik CMS/Studio layer: form inbox + version history (3.20),
+// built on the language — pure, browser-safe. Enquiries are
+// labelled local vs backend honestly (a Web3Forms form delivers
+// to email and cannot be read back); rollback is verify-gated.
+export { ENQUIRY_STATUSES, enquiryCounts, enquirySourceLabel, fetchEnquiries, formInbox, normaliseEnquiry, setEnquiryStatus, siteForms, } from "./studio/inbox.js";
+export { addVersion, createVersionSnapshot, listVersions, planRollback, versionLabel, } from "./studio/versions.js";
 //# sourceMappingURL=index.js.map
