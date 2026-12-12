@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.16
-**Status:** Stable for the v3.14 compiler (spec 3.16). 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.17
+**Status:** Stable for the v3.17 compiler (spec 3.17). 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -2000,6 +2000,12 @@ reused or renumbered within a major version (§12).
 | KL3157 | error | extensions | Permission audit failure: a component touches data, form destinations, external hosts, live refresh or particle budgets its manifest does not declare — including read-only declarations that write (v3.15; declared-but-unused permissions warn). |
 | KL3158 | error | extensions | Extensions registry problem: invalid marketplace index, non-https package URL, failed download, or bytes not matching the pinned sha256 hash (v3.15). |
 | KL3159 | error | extensions | Extension install refused: permissions not approved, community package not acknowledged, gauntlet or build-gate failure, downgrade, or same version with different bytes than the pinned hash — the site is unchanged (v3.15). |
+| KL3160 | error | parser | Invalid shop structure: SHOP holds PRODUCT/DISCOUNT only, or a missing quoted SKU/code (v3.17, §13.21). |
+| KL3161 | error | semantic | Invalid product: missing NAME/PRICE, malformed PRICE/STOCK, duplicate SKU (v3.17). |
+| KL3162 | error | semantic | Price guarantee: CHECKOUTPRICE differs from PRICE — shown price must equal charged price (v3.17). |
+| KL3163 | error | semantic | Invalid checkout route: STRIPE/PAYPAL link, WHATSAPP number or ORDERS endpoint malformed (v3.17). |
+| KL3164 | error | semantic | Dead checkout: no products, or no checkout route (v3.17). |
+| KL3165 | error | semantic | Invalid discount: exactly one of PERCENT/AMOUNT, unique codes (v3.17). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -4813,3 +4819,37 @@ entry in `FIGMA-IMPORT.md` naming the Figma node.
 The mapper is pure and deterministic: the same Figma
 document produces a byte-identical project. Full guide:
 docs/FIGMA.md.
+
+
+### 13.21 Kelik Shop (v3.17)
+
+`SHOP "id"` declares a complete shop: props `CURRENCY`,
+`WHATSAPP` (international digits), `STRIPE` (the merchant's own
+Stripe Payment Link), `PAYPAL` (PayPal link), `COD TRUE`,
+`ORDERS` (https endpoint receiving order JSON for the Studio
+orders inbox) and `ACCOUNTS TRUE` (optional customer accounts).
+It holds `PRODUCT "sku"` blocks (`NAME`, `PRICE`, optional
+`CHECKOUTPRICE`, `PHOTO`, `ALT`, `STOCK`, `DESCRIPTION`) and
+`DISCOUNT "CODE"` blocks (exactly one of `PERCENT`/`AMOUNT`).
+
+Guarantees, enforced at build time (KL3160–KL3165): the price
+shown is the price charged (a differing `CHECKOUTPRICE` fails
+the build), stock 0 renders out-of-stock and cannot be ordered,
+cart totals are integer-minor exact with quantities clamped to
+stock, and a shop with no checkout route fails instead of
+shipping a dead checkout button. Card checkout hands off to
+the merchant's hosted payment page — card data never touches
+Kelik, no secret key belongs in source, and money goes direct
+to the merchant. Cash on Delivery and WhatsApp order (full cart
+in the message) are built in.
+
+Multi-user: team roles owner (everything), editor (products,
+content, orders, discounts — never payments or settings) and
+viewer (read-only), invited by email per site; the permission
+matrix in `src/shop.ts` is the single source of truth enforced
+server-side where a backend exists (local Studio mode is
+labelled). Customer accounts are optional per shop (sign-in,
+order history, saved details); a customer only ever sees their
+own orders, and guest checkout is always available. Studio's
+Shop & Team tab manages products, the orders inbox
+(new/paid/shipped), low-stock flags and team invites.
