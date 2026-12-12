@@ -11,7 +11,13 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.16.0 implements spec 3.16. New in 3.14: Studio
+Compiler 3.17.0 implements spec 3.17. New in 3.17: Kelik Shop —
+e-commerce with guarantees (shown price = charged price, stock 0
+cannot be ordered, no dead checkout), cart, discount codes,
+Stripe/PayPal hosted checkout, Cash on Delivery and WhatsApp
+order, Studio Shop & Team tab with orders inbox and low-stock
+flags, team roles (owner/editor/viewer) and optional customer
+accounts with guest checkout always available. New in 3.14: Studio
 Database Choice — the owner picks GitHub, Supabase, MySQL,
 Postgres or Local per site; MySQL/Postgres use Kelik's
 5-minute database setup (Database name, Username, Password,

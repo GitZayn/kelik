@@ -1,5 +1,28 @@
 # Changelog
 
+## [3.17.0] — Kelik Shop + multi-user (2026-12-12)
+
+- **Kelik Shop (spec 3.17, §13.21).** `SHOP` / `PRODUCT` /
+  `DISCOUNT` constructs compile to a working shop on both
+  targets: product grid, cart with quantities, discount codes,
+  exact totals, and checkout via the merchant's own Stripe
+  Payment Link or PayPal link (hosted payment — card data never
+  touches Kelik, money goes direct to the merchant), Cash on
+  Delivery, or WhatsApp order carrying the full cart. An
+  `ORDERS` https endpoint receives order JSON.
+- **Shop guarantees (KL3160–KL3165).** Shown price = charged
+  price (a differing CHECKOUTPRICE fails the build), stock 0
+  renders out-of-stock and cannot be ordered, quantities clamp
+  to stock, totals are integer-exact, and a shop with no
+  checkout route fails instead of shipping a dead button.
+- **Studio Shop & Team tab:** products, orders inbox
+  (new/paid/shipped), low-stock flags, team invites by email.
+- **Multi-user.** Team roles owner/editor/viewer with one
+  permission matrix (editor never touches payments/settings,
+  viewer read-only), enforced server-side where a backend
+  exists; optional customer accounts (order history, saved
+  details, own orders only) with guest checkout always on.
+
 ## [3.16.0] — Figma import (2026-12-11)
 
 - `kelik figma <file-url>` imports a Figma design via the REST API
