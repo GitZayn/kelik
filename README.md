@@ -11,7 +11,7 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.20.1 implements spec 3.20. Kelik is two distinct
+Compiler 3.20.2 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with

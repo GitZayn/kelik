@@ -805,7 +805,32 @@ export interface ShopNode {
     span: SourceSpan;
     idSpan?: SourceSpan;
 }
-export type BodyNode = LeafNode | ContainerNode | EffectNode | PropBlockNode | FormNode | PluginNode | DataViewNode | BindNode | IncludeNode | SlotNode | PagesNode | TabsNode | PlaygroundNode | AccordionNode | ModalNode | CountdownNode | OpenHoursNode | CounterNode | FormStepNode | StepsNode | MosaicNode | ConsentNode | BackToTopNode | ShopNode | CallNode | PayButtonNode | UseNode;
+/**
+ * CUSTOM (custom-code escape hatch): author-supplied HTML/CSS/JS
+ * that Kelik does NOT verify. HTML target renders it in a
+ * sandboxed iframe (`sandbox="allow-scripts"`, never
+ * allow-same-origin) via an attribute-escaped srcdoc; canvas
+ * renders a labelled placeholder and never executes it. Semantic
+ * analysis always warns KL3173 (unverified) and refuses secret-key
+ * patterns / javascript: URLs (KL3174). Props: HEIGHT (default
+ * "320px"), TITLE (iframe accessible name). INPUT lines declare
+ * editable input names for tooling; CODE holds the verbatim code.
+ *
+ *   CUSTOM "my-widget"
+ *       HEIGHT "320px"
+ *       INPUT "title"
+ *       CODE "<div class=\"box\">Hello</div>"
+ *   END CUSTOM
+ */
+export interface CustomNode {
+    kind: "Custom";
+    name: string;
+    props: Prop[];
+    inputs: string[];
+    code: string;
+    span: SourceSpan;
+}
+export type BodyNode = LeafNode | ContainerNode | EffectNode | PropBlockNode | FormNode | PluginNode | DataViewNode | BindNode | IncludeNode | SlotNode | PagesNode | TabsNode | PlaygroundNode | AccordionNode | ModalNode | CountdownNode | OpenHoursNode | CounterNode | FormStepNode | StepsNode | MosaicNode | ConsentNode | BackToTopNode | ShopNode | CustomNode | CallNode | PayButtonNode | UseNode;
 /**
  * A plugin-provided command, written `plugin:NAME` in source.
  * Parsed generically; validated and rendered through the plugin registry.

@@ -1,5 +1,33 @@
 # Changelog
 
+## [3.20.2] — Hosted Studio parity + Builder elements, custom code, class/id (2026-12-12)
+
+- **Hosted Studio full parity:** kelik-studio.vercel.app now
+  carries the same features as the editor Studio — Shop +
+  setup, Builder, Pages + Add Page, six layout themes with
+  import/export, English risk alerts (database export-first),
+  form inbox, version history, verify-gated publish. Sample
+  data is labelled where a backend is needed; no fake-live
+  claims. Rule: what the hosted demo shows, the real Studio
+  has first.
+- **Full Builder element palette in both Studios:** container,
+  columns, heading, paragraph, image, button, slider, gallery,
+  form, video, accordion, tabs, pricing, testimonials, product
+  grid, shop — place and edit whatever the user wants, all
+  native Kelik blocks under the guarantees.
+- **Custom code block (`CUSTOM` construct, spec §13.26):**
+  author HTML/CSS/JS in a sandboxed iframe (allow-scripts
+  only, never allow-same-origin), English risk warning before
+  adding, marked **unverified** in the proof report — Kelik
+  guarantees cover the rest of the page. Secret-key patterns
+  refused (KL3174); malformed blocks refused (KL3175); every
+  block warns KL3173. Verify still checks the page.
+- **Classes and id on every element:** Builder side panel class
+  + id fields (multiple classes, reuse suggestions), id unique
+  per page enforced, anchor links to ids verified. Scoped
+  custom CSS panel (`.class` rules only, stored in source;
+  `!important`/external imports refused) with risk warning.
+
 ## [3.20.1] — Studio completeness: Shop, Builder, Pages, layout themes, risk alerts (2026-12-12)
 
 - **Builder in the editor Studio sidebar** (was hosted-demo

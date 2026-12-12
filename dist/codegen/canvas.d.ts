@@ -323,6 +323,8 @@ export type SceneNode = {
     fx?: FxScene;
     /** Spec 3.11 card click action, serialized like btn ix. */
     ix?: string;
+    /** CUSTOM placeholder: the block name (mirror data-kelik-custom). */
+    custom?: string;
 } & IxFields) | ({
     t: "car";
     slides: SlideScene[];

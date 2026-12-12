@@ -162,3 +162,31 @@ export declare function blankPageSource(title: string): string;
  * test suite inserts each one and compiles the result.
  */
 export declare const SNIPPETS: StudioSnippet[];
+export declare function validateClassNames(input: string): string[];
+/** All class names defined in the page STYLES block (reuse suggestions). */
+export declare function listSiteClasses(source: string): string[];
+/** All element ids already used on the page. */
+export declare function listPageIds(source: string): string[];
+/**
+ * Set the user classes on a block. Names are validated; a STYLES
+ * definition is created for each new class so the page never carries
+ * an unknown class (KL3043). Generated studio-* breakpoint classes
+ * are preserved.
+ */
+export declare function setSectionClasses(source: string, sectionIndex: number, input: string): string;
+/**
+ * Set the element id on a block. Ids are unique per page: a duplicate
+ * is refused with the reason, so anchor links (#id) always land on
+ * exactly one element.
+ */
+export declare function setSectionId(source: string, sectionIndex: number, id: string): string;
+/**
+ * Scoped custom CSS: simple `.class { prop: value; }` rules are stored
+ * as STYLES class definitions in the page source, so verify still
+ * checks contrast and speed. !important, @import, external url() and
+ * global selectors are refused — custom CSS can never break the rest
+ * of the site silently.
+ */
+export declare function applyCustomCss(source: string, css: string): string;
+/** Current scoped custom CSS, read back from STYLES class definitions. */
+export declare function readCustomCss(source: string): string;
