@@ -13,8 +13,30 @@ import { compile } from "../compiler.js";
 import { parseStylesFile } from "../parser.js";
 import { parseBudget, parseRequestBudget } from "../proof.js";
 import { parseProjectJson, projectDataRepos } from "../project.js";
+/**
+ * Binary assets (images, fonts, media) travel through the text
+ * file map as base64 behind this marker. Reading them as utf8
+ * (the old behaviour) corrupted every byte >= 0x80, so QA served
+ * invalid JPEGs and reported every image broken, and deploy
+ * wrote corrupted copies. Anything that materialises a file
+ * (writeProjectFiles, the QA server, deploy) decodes the marker.
+ */
+export const BINARY_PREFIX = "\u0000kelik-binary-base64:";
+const BINARY_EXT = /\.(png|jpe?g|webp|gif|ico|avif|bmp|woff2?|ttf|otf|eot|pdf|mp4|webm|mp3|wav)$/i;
+export function isBinaryPath(name) {
+    return BINARY_EXT.test(name);
+}
+export function encodeBinary(bytes) {
+    return BINARY_PREFIX + bytes.toString("base64");
+}
+/** Bytes for a file-map entry, or null when it is plain text. */
+export function decodeBinary(content) {
+    return content.startsWith(BINARY_PREFIX)
+        ? Buffer.from(content.slice(BINARY_PREFIX.length), "base64")
+        : null;
+}
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "qa"]);
-/** Read a project directory into a file map (text files only). */
+/** Read a project directory into a file map (binary assets base64-marked). */
 export function readProjectFiles(dir) {
     const files = {};
     const walk = (current) => {
@@ -28,7 +50,9 @@ export function readProjectFiles(dir) {
                 continue;
             const absolute = path.join(current, entry.name);
             const relative = path.relative(dir, absolute).split(path.sep).join("/");
-            files[relative] = readFileSync(absolute, "utf8");
+            files[relative] = isBinaryPath(relative)
+                ? encodeBinary(readFileSync(absolute))
+                : readFileSync(absolute, "utf8");
         }
     };
     walk(dir);
@@ -40,7 +64,11 @@ export function writeProjectFiles(dir, files) {
     for (const [relative, content] of Object.entries(files)) {
         const absolute = path.join(dir, relative);
         mkdirSync(path.dirname(absolute), { recursive: true });
-        writeFileSync(absolute, content, "utf8");
+        const bytes = decodeBinary(content);
+        if (bytes)
+            writeFileSync(absolute, bytes);
+        else
+            writeFileSync(absolute, content, "utf8");
         written.push(relative);
     }
     return written.sort();

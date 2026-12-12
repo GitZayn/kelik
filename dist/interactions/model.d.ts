@@ -151,6 +151,7 @@ export interface InteractionInventory {
     hasBackToTop: boolean;
     hasSteps: boolean;
     hasMosaic: boolean;
+    hasShop: boolean;
     hasHoverReveal: boolean;
     hasVideoHero: boolean;
     hasVideoLightbox: boolean;

@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { buildProject } from "./project-io.js";
+import { buildProject, decodeBinary } from "./project-io.js";
 function commandAvailable(command) {
     const probe = spawnSync(command, ["--version"], { encoding: "utf8", timeout: 10000 });
     return probe.status === 0;
@@ -136,7 +136,11 @@ export function deployProject(dir, files, target, options = {}) {
             if (/^(assets|images)\//.test(name) || name === "sitemap.xml" || name === "robots.txt") {
                 const absolute = path.join(dir, outDir, name);
                 mkdirSync(path.dirname(absolute), { recursive: true });
-                writeFileSync(absolute, content, "utf8");
+                const bytes = decodeBinary(content);
+                if (bytes)
+                    writeFileSync(absolute, bytes);
+                else
+                    writeFileSync(absolute, content, "utf8");
                 writtenFiles.push(path.join(outDir, name));
             }
         }

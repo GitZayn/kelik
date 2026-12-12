@@ -13,6 +13,19 @@ import type { ExpandOptions } from "../expand.js";
 import { type ProjectPageEntry } from "../project.js";
 import type { LiveProjectConfig } from "../live/model.js";
 export type ProjectFiles = Record<string, string>;
+/**
+ * Binary assets (images, fonts, media) travel through the text
+ * file map as base64 behind this marker. Reading them as utf8
+ * (the old behaviour) corrupted every byte >= 0x80, so QA served
+ * invalid JPEGs and reported every image broken, and deploy
+ * wrote corrupted copies. Anything that materialises a file
+ * (writeProjectFiles, the QA server, deploy) decodes the marker.
+ */
+export declare const BINARY_PREFIX = "\0kelik-binary-base64:";
+export declare function isBinaryPath(name: string): boolean;
+export declare function encodeBinary(bytes: Buffer): string;
+/** Bytes for a file-map entry, or null when it is plain text. */
+export declare function decodeBinary(content: string): Buffer | null;
 export interface ProjectConfig {
     name: string;
     entry: string;
@@ -32,7 +45,7 @@ export interface ProjectConfig {
     /** Recorded repository visibility per repo (kelik.json "data"). */
     dataRepos: Record<string, "public" | "private">;
 }
-/** Read a project directory into a file map (text files only). */
+/** Read a project directory into a file map (binary assets base64-marked). */
 export declare function readProjectFiles(dir: string): ProjectFiles;
 /** Write a file map to disk under `dir`, creating directories. */
 export declare function writeProjectFiles(dir: string, files: ProjectFiles): string[];

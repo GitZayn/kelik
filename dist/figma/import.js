@@ -10,6 +10,27 @@ import path from "node:path";
 import { slugifyName } from "../engine/brief.js";
 import { FigmaClient, parseFigmaFileKey } from "./client.js";
 import { figmaImportReport, mapFigmaFile } from "./map.js";
+function findParent(root, id) {
+    for (const child of root.children ?? []) {
+        if (child.id === id)
+            return root;
+        const found = findParent(child, id);
+        if (found)
+            return found;
+    }
+    return null;
+}
+function firstText(node) {
+    if (node.type === "TEXT" && (node.characters ?? "").trim() !== "") {
+        return node.characters.trim();
+    }
+    for (const child of node.children ?? []) {
+        const found = firstText(child);
+        if (found)
+            return found;
+    }
+    return null;
+}
 function findNode(root, id) {
     if (root.id === id)
         return root;
@@ -20,8 +41,23 @@ function findNode(root, id) {
     }
     return null;
 }
-function imageFileName(node, used) {
-    const base = slugifyName(node.name) || "image";
+/**
+ * Exported image file name. Generic layer names ("image 3" × 4)
+ * used to produce image-3.png, image-3-2.png … in export order,
+ * which shuffled service/blog photos between cards. A generic
+ * name now borrows the nearest card heading (the first text in
+ * the image's parent frame), so files read
+ * controlled-demolition.png and assignment stays by node id.
+ */
+function imageFileName(root, node, used) {
+    let base = slugifyName(node.name);
+    if (!base || /^(image|rectangle|frame|group|vector|mask-group)(-\d+)?$/.test(base)) {
+        const parent = findParent(root, node.id);
+        const heading = parent ? firstText(parent) : null;
+        if (heading)
+            base = slugifyName(heading);
+    }
+    base = base || "image";
     let name = `${base}.png`;
     let n = 2;
     while (used.has(name)) {
@@ -77,12 +113,12 @@ export async function importFigma(input, options = {}) {
                 }
             }
             if (downloaded && downloaded.length > 0 && node) {
-                const filePath = imageFileName(node, usedNames);
+                const filePath = imageFileName(file.document, node, usedNames);
                 imageFiles.set(nodeId, filePath);
                 assets.push({ path: filePath, bytes: downloaded, nodeId });
             }
             else if (node) {
-                const filePath = imageFileName(node, usedNames).replace(/\.png$/, ".svg");
+                const filePath = imageFileName(file.document, node, usedNames).replace(/\.png$/, ".svg");
                 imageFiles.set(nodeId, filePath);
                 placeholderFiles[filePath] = placeholderSvg(node.name, firstPass.tokens.brand ?? "#0B57D0", firstPass.tokens.ink ?? "#14213D");
                 firstPass.todos.push({
