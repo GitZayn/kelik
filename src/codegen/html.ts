@@ -58,6 +58,7 @@ import {
   type LiveRow,
 } from "../live/model.js";
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
+import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import {
   autoWidgetId,
@@ -1673,6 +1674,8 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       return renderSteps(node, inForm, ctx);
     case "Mosaic":
       return renderMosaic(node, ctx);
+    case "Shop":
+      return renderShopHtml(shopConfigFromNode(node));
     case "Consent":
       return renderConsent(node, inForm, ctx);
     case "BackToTop":
@@ -2130,6 +2133,9 @@ export function astVisibleTokens(
       }
       case "BackToTop":
         tokens.push(propString(node.props, "LABEL") ?? "Back to top");
+        return;
+      case "Shop":
+        tokens.push(...shopVisibleTokens(shopConfigFromNode(node)));
         return;
       case "Plugin": {
         const command = pluginCommand(registry, node);
