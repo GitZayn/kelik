@@ -51,6 +51,8 @@ export interface ShopConfig {
   cod: boolean;
   orderEndpoint: string;
   accounts: boolean;
+  /** Merchant backend auth endpoint (https); passwords go only there. */
+  authEndpoint: string;
   products: ShopProduct[];
   discounts: ShopDiscount[];
 }
@@ -89,6 +91,7 @@ export function shopConfigFromNode(node: ShopNode): ShopConfig {
     cod: propBool(node.props, "COD"),
     orderEndpoint: prop(node.props, "ORDERS") ?? "",
     accounts: propBool(node.props, "ACCOUNTS"),
+    authEndpoint: prop(node.props, "AUTH") ?? "",
     products: node.products.map((p) => ({
       sku: p.sku,
       name: prop(p.props, "NAME") ?? p.sku,
@@ -301,7 +304,19 @@ export function shopVisibleTokens(config: ShopConfig): string[] {
   if (config.paypalLink) tokens.push("Pay with PayPal");
   if (config.cod) tokens.push("Cash on delivery");
   if (config.whatsapp) tokens.push("Order on WhatsApp");
-  if (config.accounts) tokens.push("Sign in for faster checkout and order history. Guest checkout is always available.");
+  if (config.accounts) {
+    tokens.push(
+      "Checkout as guest",
+      "Sign in",
+      "Create account",
+      "Sign in for faster checkout and order history. Guest checkout is always available. Your password goes only to this shop's own backend — never to Kelik.",
+      "Account email",
+      "Password",
+      "Sign in",
+      "Create account",
+      "Your orders",
+    );
+  }
   return tokens;
 }
 
@@ -363,7 +378,21 @@ export function renderShopHtml(config: ShopConfig): string {
       : "") +
     `</div>` +
     (config.accounts
-      ? `<p class="k-shop-accounts">Sign in for faster checkout and order history. Guest checkout is always available.</p>`
+      ? `<div class="k-shop-accounts" data-kelik-accounts>` +
+        `<div class="k-shop-acct-toggle" role="group" aria-label="Checkout account">` +
+        `<button type="button" class="k-shop-acctbtn" data-kelik-acct-mode="guest" aria-pressed="true">Checkout as guest</button>` +
+        `<button type="button" class="k-shop-acctbtn" data-kelik-acct-mode="signin" aria-pressed="false">Sign in</button>` +
+        `<button type="button" class="k-shop-acctbtn" data-kelik-acct-mode="signup" aria-pressed="false">Create account</button>` +
+        `</div>` +
+        `<p class="k-shop-acct-note">Sign in for faster checkout and order history. Guest checkout is always available. Your password goes only to this shop's own backend — never to Kelik.</p>` +
+        `<form class="k-shop-acct-form" data-kelik-acct-form hidden>` +
+        `<label class="k-shop-field">Account email<input type="email" data-kelik-acct-email autocomplete="email" required></label>` +
+        `<label class="k-shop-field">Password<input type="password" data-kelik-acct-password autocomplete="current-password" required minlength="8"></label>` +
+        `<button type="submit" class="k-shop-paybtn" data-kelik-acct-submit>Sign in</button>` +
+        `<button type="button" class="k-shop-paybtn" data-kelik-acct-signup hidden>Create account</button>` +
+        `</form>` +
+        `<div class="k-shop-myorders" data-kelik-my-orders hidden><p class="k-shop-myorders-title"><strong>Your orders</strong></p><div data-kelik-my-order-lines></div></div>` +
+        `</div>`
       : "") +
     `<p class="k-shop-status" data-kelik-shop-status role="status"></p>` +
     `</div></section>`
@@ -398,6 +427,15 @@ export const SHOP_CSS = [
   ".k-shop-amount{margin:0;font-weight:800}",
   ".k-shop-pay{display:flex;flex-wrap:wrap;gap:16px}",
   ".k-shop-status{margin:0;min-height:24px}",
+  ".k-shop-accounts{display:grid;gap:16px}",
+  ".k-shop-acct-toggle{display:flex;flex-wrap:wrap;gap:8px}",
+  ".k-shop-acctbtn{min-height:44px;padding:8px 16px;border-radius:999px;border:2px solid currentColor;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}",
+  ".k-shop-acctbtn[aria-pressed='true']{text-decoration:underline;text-underline-offset:4px;border-width:3px}",
+  ".k-shop-acctbtn:focus-visible{outline:3px solid currentColor;outline-offset:2px}",
+  ".k-shop-acct-note{margin:0;overflow-wrap:anywhere}",
+  ".k-shop-acct-form{display:grid;gap:16px}",
+  ".k-shop-acct-form[hidden]{display:none}",
+  ".k-shop-myorders-title{margin:0 0 8px}",
 ].join("");
 
 /**
@@ -439,4 +477,25 @@ export const SHOP_RUNTIME_JS =
   "else if(method==='paypal'&&cfg.paypalLink){status('Taking you to PayPal…');location.assign(cfg.paypalLink)}" +
   "else if(method==='whatsapp'&&cfg.whatsapp){var rows=o.lines.map(function(l){return l.qty+' x '+l.name+' — '+money(l.lineMinor)});if(o.discountMinor>0)rows.push('Discount — -'+money(o.discountMinor));rows.push('Total: '+money(o.totalMinor));location.assign('https://wa.me/'+cfg.whatsapp+'?text='+encodeURIComponent('Hello, I would like to order:\\n'+rows.join('\\n')))}" +
   "else if(method==='cod'){status('Order placed. Please keep '+money(o.totalMinor)+' ready for cash on delivery.');cart={};discount='';render()}" +
-  "})});render()});";
+  "})});" +
+  "var acct=root.querySelector('[data-kelik-accounts]');" +
+  "if(acct){var form=acct.querySelector('[data-kelik-acct-form]');var mode='guest';" +
+  "function myOrders(email){var box=acct.querySelector('[data-kelik-my-orders]');var lines=acct.querySelector('[data-kelik-my-order-lines]');lines.innerHTML='';var mine=[];try{var all=JSON.parse(localStorage.getItem('kelik-orders-'+cfg.id)||'[]');mine=all.filter(function(o){return o.customerEmail&&o.customerEmail.toLowerCase()===email.toLowerCase()})}catch(e){}" +
+  "box.hidden=false;if(!mine.length){var p=document.createElement('p');p.textContent='No orders on this device yet for '+email+'.';lines.appendChild(p)}" +
+  "mine.forEach(function(o){var p=document.createElement('p');p.textContent=o.id+' — '+(o.total||money(o.totalMinor))+' — '+o.status;lines.appendChild(p)})}" +
+  "acct.querySelectorAll('[data-kelik-acct-mode]').forEach(function(btn){btn.addEventListener('click',function(){mode=btn.getAttribute('data-kelik-acct-mode');" +
+  "acct.querySelectorAll('[data-kelik-acct-mode]').forEach(function(b){b.setAttribute('aria-pressed',b===btn?'true':'false')});" +
+  "form.hidden=mode==='guest';" +
+  "acct.querySelector('[data-kelik-acct-submit]').hidden=mode!=='signin';" +
+  "acct.querySelector('[data-kelik-acct-signup]').hidden=mode!=='signup';" +
+  "acct.querySelector('[data-kelik-acct-password]').setAttribute('autocomplete',mode==='signup'?'new-password':'current-password');" +
+  "if(mode==='guest')status('Guest checkout — no account needed.');else status(mode==='signup'?'Create your account with this shop.':'Sign in to this shop.')})});" +
+  "function auth(action){var email=acct.querySelector('[data-kelik-acct-email]').value.trim();var pw=acct.querySelector('[data-kelik-acct-password]').value;" +
+  "if(!email||pw.length<8){status('Enter your email and a password of at least 8 characters.');return}" +
+  "if(!cfg.authEndpoint){status('This shop has not connected its account backend yet, so accounts are not live here. Guest checkout below works now — your password was not stored anywhere.');acct.querySelector('[data-kelik-acct-password]').value='';return}" +
+  "fetch(cfg.authEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify({action:action,email:email,password:pw})}).then(function(r){acct.querySelector('[data-kelik-acct-password]').value='';" +
+  "if(!r.ok){status('The shop backend could not '+(action==='signup'?'create that account':'sign you in')+'. Check your details or continue as guest.');return}" +
+  "root.querySelector('[data-kelik-email]').value=email;status('Signed in as '+email+'. Guest checkout stays available any time.');myOrders(email)}).catch(function(){acct.querySelector('[data-kelik-acct-password]').value='';status('Could not reach the shop account backend. Guest checkout below still works.')})}" +
+  "form.addEventListener('submit',function(ev){ev.preventDefault();auth('signin')});" +
+  "acct.querySelector('[data-kelik-acct-signup]').addEventListener('click',function(){auth('signup')})}" +
+  "render()});";

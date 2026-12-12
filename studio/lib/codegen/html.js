@@ -10,6 +10,7 @@ import { DATA_STRINGS, callLabel, dataFormButton, dataSchemaByName, dataViewEdit
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
 import { collectBindings, liveConfigScript, proofLiveClaim, substituteTemplate, } from "../live/model.js";
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
+import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { autoWidgetId, clickActionAttr, counterDecimals, counterFinalText, countdownFallbackDate, fieldSlug, interactionInventory, parseClickAction, parseCountdownTarget, parseShowIf, proofInteractionsClaim, } from "../interactions/model.js";
 import { fontFaceCss, fontPreloads, googleFontsUrl, } from "../assets/fonts.js";
@@ -1464,6 +1465,8 @@ function renderNode(node, inForm, ctx, flow = false) {
             return renderSteps(node, inForm, ctx);
         case "Mosaic":
             return renderMosaic(node, ctx);
+        case "Shop":
+            return renderShopHtml(shopConfigFromNode(node));
         case "Consent":
             return renderConsent(node, inForm, ctx);
         case "BackToTop":
@@ -1880,6 +1883,9 @@ export function astVisibleTokens(ast, registry, badgeText, live) {
             }
             case "BackToTop":
                 tokens.push(propString(node.props, "LABEL") ?? "Back to top");
+                return;
+            case "Shop":
+                tokens.push(...shopVisibleTokens(shopConfigFromNode(node)));
                 return;
             case "Plugin": {
                 const command = pluginCommand(registry, node);

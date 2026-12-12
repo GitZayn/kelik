@@ -32,6 +32,7 @@ import {
   type AssetVariant,
 } from "../assets/manifest.js";
 import { parsePostsFile, POSTS_FILE } from "./blog.js";
+import { groupMediaVariants } from "./ops.js";
 
 export const MEDIA_SIDECAR = "assets/media.json";
 export const ASSET_MANIFEST = "kelik-assets.json";
@@ -150,8 +151,13 @@ export function listMedia(store: EditorStore): MediaEntry[] {
   const sidecar = loadSidecar(store);
   const manifest = loadManifest(store);
   const entries: MediaEntry[] = [];
-  for (const path of store.listAssets().sort()) {
-    if (isVariantFile(path, manifest)) continue;
+  const allAssets = store.listAssets().sort();
+  // Variants group under their original even when the manifest is
+  // missing/stale (spec 3.18): photo-480.webp is not a second photo.
+  const grouped = new Map(groupMediaVariants(allAssets).map((g) => [g.original, g.variants]));
+  const groupedVariants = new Set([...grouped.values()].flat());
+  for (const path of allAssets) {
+    if (isVariantFile(path, manifest) || groupedVariants.has(path)) continue;
     const meta = sidecar[path];
     const manifestEntry = manifest.assets[path];
     const alt = meta?.alt ?? "";
@@ -163,11 +169,20 @@ export function listMedia(store: EditorStore): MediaEntry[] {
       bytes: meta?.bytes ?? manifestEntry?.bytes ?? 0,
       kind: meta?.kind ?? kindFromPath(path),
       addedAt: meta?.addedAt ?? "",
-      variants: (manifestEntry?.variants ?? []).map((v) => ({
-        src: v.src,
-        width: v.width,
-        format: v.format,
-      })),
+      variants: (() => {
+        const fromManifest = (manifestEntry?.variants ?? []).map((v) => ({
+          src: v.src,
+          width: v.width,
+          format: v.format,
+        }));
+        const seen = new Set(fromManifest.map((v) => v.src));
+        for (const src of grouped.get(path) ?? []) {
+          if (seen.has(src)) continue;
+          const m = /-(\d+)\.(webp|jpg|jpeg|png)$/i.exec(src);
+          fromManifest.push({ src, width: m ? Number(m[1]) : 0, format: (m ? (m[2] as string).toLowerCase() : "") as "webp" | "jpg" | "png" });
+        }
+        return fromManifest.sort((a, b) => a.width - b.width);
+      })(),
       usedIn: findMediaUsage(store, path),
       missingAlt: alt.trim() === "",
     });

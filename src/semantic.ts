@@ -1057,7 +1057,7 @@ class Analyzer {
       const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw.trim());
       return m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0") || 0) : null;
     };
-    this.checkUnknownProps(node.props, new Set(["CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "CLASS"]), "SHOP");
+    this.checkUnknownProps(node.props, new Set(["CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "AUTH", "CLASS"]), "SHOP");
     // Hard rule: secret keys never enter site config or output.
     for (const p of node.props) {
       if (typeof p.value === "string" && /\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/.test(p.value)) {
@@ -1083,6 +1083,10 @@ class Analyzer {
     const orders = str(node.props, "ORDERS");
     if (orders !== undefined && !/^https:\/\//.test(orders.trim())) {
       this.reportError("KL3163", `ORDERS "${orders}" must be an https endpoint receiving order JSON`, getProp(node.props, "ORDERS")?.valueSpan ?? node.span);
+    }
+    const auth = str(node.props, "AUTH");
+    if (auth !== undefined && !/^https:\/\//.test(auth.trim())) {
+      this.reportError("KL3163", `AUTH "${auth}" must be an https endpoint on the merchant's own backend (customer passwords go only there, never to Kelik)`, getProp(node.props, "AUTH")?.valueSpan ?? node.span);
     }
     const cod = getProp(node.props, "COD");
     const codOn = cod !== undefined && String(cod.value).toUpperCase() !== "FALSE";
