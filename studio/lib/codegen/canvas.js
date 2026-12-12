@@ -4481,7 +4481,7 @@ export function assembleCanvas(ast, registry, options = {}) {
     };
 }
 /** Full canvas-target generation: document + proof record + byte parts. */
-export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, requestBudgetLimit, live) {
+export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, requestBudgetLimit, live, localAssetBytes) {
     let spans = [];
     const relaxed = pageBudgetRelaxed(ast);
     const assembled = assembleWithProof({
@@ -4490,6 +4490,7 @@ export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, req
         requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
         budgetRelaxed: relaxed.bytes,
         requestBudgetRelaxed: relaxed.requests,
+        localAssetBytes,
         badge: pageBadge(ast),
         build: (badgeText, proofJson) => {
             const built = assembleCanvas(ast, registry, { badgeText, proofJson, edit, assets, live });

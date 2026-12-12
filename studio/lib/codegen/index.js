@@ -22,7 +22,7 @@ import { generateHtmlFull } from "./html.js";
 import { generateJs } from "./js.js";
 export function generate(ast, target = "html", registry, budgetBytes, options = {}) {
     if (target === "html") {
-        const assembled = generateHtmlFull(ast, generateCss(ast), generateJs(ast), registry, budgetBytes, options.assets, options.requestBudget, { config: options.live, snapshots: options.liveSnapshots });
+        const assembled = generateHtmlFull(ast, generateCss(ast), generateJs(ast), registry, budgetBytes, options.assets, options.requestBudget, { config: options.live, snapshots: options.liveSnapshots }, options.localAssetBytes);
         return {
             html: assembled.doc,
             bytes: assembled.proof.bytes,
@@ -35,7 +35,7 @@ export function generate(ast, target = "html", registry, budgetBytes, options = 
     const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets, options.requestBudget, {
         config: options.live,
         snapshots: options.liveSnapshots,
-    });
+    }, options.localAssetBytes);
     return {
         html: assembled.doc,
         bytes: assembled.proof.bytes,
