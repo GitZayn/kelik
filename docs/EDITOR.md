@@ -171,3 +171,31 @@ owner-only and secret-key patterns are refused.
 
 See EDITOR-SECURITY.md for the threat model and the test suite
 that backs every claim here.
+
+## Builder, Pages, themes and risk alerts (3.20.1)
+
+**Builder** is always in the sidebar: pick a page, drag blocks
+to reorder, click a block to edit its text and style, add
+blocks from the palette, preview desktop/phone, undo/redo.
+Changes are drafts; Publish is verify-gated.
+
+**Pages** (formerly Menus): Add page (title + optional address,
+blank or duplicate), Duplicate, Delete page (refused while
+other pages link to it; home page protected), menu order and
+labels. New pages appear in every menu and open in Builder.
+
+**Themes** are layout themes, not colour swaps: Editorial,
+Bold Commerce, Minimal Portfolio, Warm Local Business, Dark
+Studio, Classic Corporate. Import a theme (kelik-theme.json or
+.zip; validated, unsafe content refused, preview before
+apply), export the current theme, or duplicate it by exporting,
+renaming and re-importing. Retired colour-only themes map to
+the closest layout theme with a migration note.
+
+**Risk alerts:** every risky action warns in plain English
+first. Switching or disconnecting the database asks you to
+export first (your decision), warns that live data stops, data
+can be lost and reconnecting is needed, and requires an
+understand checkbox (typed DISCONNECT for disconnect). Theme
+apply, publish overwrite, rollback and deletes warn the same
+way. Cancel always keeps everything as it is.

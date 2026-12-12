@@ -215,12 +215,13 @@
     { id: "sites", label: "My Sites", icon: "▦" },
     { id: "create", label: "Create Website", icon: "+" },
     { id: "edit", label: "Edit", icon: "✎" },
+    { id: "builder", label: "Builder", icon: "▦" },
     { id: "themes", label: "Themes", icon: "◑" },
     { id: "posts", label: "Posts", icon: "✒" },
     { id: "media", label: "Media", icon: "▣" },
     { id: "shop", label: "Shop", icon: "◈" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
-    { id: "menus", label: "Menus", icon: "≣" },
+    { id: "menus", label: "Pages", icon: "≣" },
     { id: "database", label: "Database", icon: "▤" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
@@ -296,6 +297,7 @@
     if (state.view === "sites") return renderSites(main);
     if (state.view === "create") return renderCreate(main);
     if (state.view === "edit") return renderEdit(main);
+    if (state.view === "builder") return renderBuilder(main);
     if (state.view === "themes") return renderThemes(main);
     if (state.view === "posts") return renderPosts(main);
     if (state.view === "media") return renderMedia(main);
@@ -861,7 +863,7 @@
           h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Edit", onclick: function () { recordForm(card, table, record, idx, err); } }),
           " ",
           h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Remove", onclick: function () {
-            if (!window.confirm("Remove this row?")) return;
+            if (!window.confirm("Risk warning: remove this row? It disappears from the draft data and, once published, from the live site. This cannot be undone from Studio.")) return;
             siteApi("/record", { method: "POST", body: { file: table.file, table: table.name, op: { op: "remove", index: idx } } }).then(function (r) {
               if (!r.ok) { err.appendChild(alertBox("bad", r.error)); return; }
               loadModel().then(function () { renderShell(); });
@@ -1054,7 +1056,11 @@
           loadModel().then(function () { renderShell(); });
         });
       }
-      publishBtn.addEventListener("click", doPublish);
+      publishBtn.addEventListener("click", function () {
+        if (Array.isArray(state.history) && state.history.length > 0 &&
+            !window.confirm("Risk warning: publish now? The live site is overwritten with this draft. The current live version stays in History, so you can go back. If the proof check fails, nothing goes live.")) return;
+        doPublish();
+      });
       status.appendChild(publishBtn);
       status.appendChild(progress);
       if (state.flash) {
@@ -1077,7 +1083,7 @@
             h("td", {}, [idx === 0 ? h("span", { class: "badge badge-live", text: "Live" }) : h("button", {
               class: "btn btn-small btn-ghost", type: "button", text: "Go back to this",
               onclick: function () {
-                if (!window.confirm("Go back to the version from " + new Date(entry.at).toLocaleString() + "?")) return;
+                if (!window.confirm("Risk warning: go back to the version from " + new Date(entry.at).toLocaleString() + "? The live site will be overwritten with that older version. Anything published since then stops being live (it stays in History, so you can come back).")) return;
                 function rollback() {
                   siteApi("/rollback", { method: "POST", body: { id: entry.id } }).then(function (r) {
                     if (r.code === "KE-STEPUP") { stepUpModal(rollback); return; }
@@ -1167,6 +1173,90 @@
 
   /* ---------- Database (spec 3.14) ---------- */
 
+  /* ---------- Risk alerts (spec 3.20.1) ----------
+     Every risky action gets a plain-language English alert
+     before it runs: what can be lost, what breaks, and how to
+     stay safe. Destructive actions are never one silent click.
+     Cancel is always the safe choice. */
+  function riskConfirm(options) {
+    // options: { title, risks[], exportLabel, onExport, typed,
+    //            confirmLabel, onConfirm(exported) }
+    var exported = false;
+    var overlay = h("div", { class: "modal-overlay" });
+    var understand = h("input", { type: "checkbox" });
+    var typedInput = options.typed ? textInput("", { placeholder: options.typed }) : null;
+    var confirmBtn = h("button", {
+      class: "btn btn-danger", type: "button",
+      text: options.confirmLabel || "I understand — continue",
+    });
+    confirmBtn.disabled = true;
+    function refresh() {
+      confirmBtn.disabled = !understand.checked ||
+        (typedInput !== null && typedInput.value.trim() !== options.typed);
+    }
+    understand.addEventListener("change", refresh);
+    if (typedInput) typedInput.addEventListener("input", refresh);
+    var children = [
+      h("h3", { text: options.title }),
+      alertBox("bad", "Risk warning — please read before you continue."),
+      h("ul", { class: "checklist" }, (options.risks || []).map(function (r) {
+        return h("li", {}, [h("span", { class: "tick tick-todo", text: "!" }), h("span", { text: r })]);
+      })),
+    ];
+    if (options.onExport) {
+      var exportMsg = h("div", {});
+      children.push(h("p", { class: "sub", text: "Safest first step: export a copy of your database now. The choice is yours — Kelik will not switch or disconnect anything until you confirm below." }));
+      children.push(h("button", {
+        class: "btn", type: "button", text: options.exportLabel || "Export database first",
+        onclick: function () {
+          options.onExport(function (ok) {
+            exported = ok;
+            clear(exportMsg);
+            exportMsg.appendChild(alertBox(ok ? "ok" : "bad",
+              ok ? "Export downloaded. Keep that file safe — it is your copy of the data."
+                 : "Export failed. Do not continue unless you accept the risk of losing this data."));
+          });
+        },
+      }));
+      children.push(exportMsg);
+    }
+    children.push(h("label", { class: "check-line" }, [
+      understand,
+      h("span", { text: "I understand the risk" + (options.onExport ? ", including continuing without an export" : "") + "." }),
+    ]));
+    if (typedInput) {
+      children.push(field("Type " + options.typed + " to confirm", typedInput));
+    }
+    confirmBtn.addEventListener("click", function () {
+      overlay.remove();
+      options.onConfirm(exported);
+    });
+    children.push(h("div", { class: "row" }, [
+      h("button", {
+        class: "btn btn-ghost", type: "button", text: "Cancel — keep everything as it is",
+        onclick: function () { overlay.remove(); },
+      }),
+      confirmBtn,
+    ]));
+    overlay.appendChild(h("div", { class: "modal-box" }, children));
+    document.body.appendChild(overlay);
+    return overlay;
+  }
+
+  function downloadDatabaseExport(done) {
+    siteApi("/database/export", { method: "POST", body: {} }).then(function (r) {
+      if (!r.ok) { done(false); return; }
+      var blob = new Blob([JSON.stringify(r.export, null, 2)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = r.filename || "kelik-database-export.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      done(true);
+    }).catch(function () { done(false); });
+  }
+
   function renderDatabase(main) {
     main.appendChild(h("h1", { text: "Database" }));
     main.appendChild(h("p", { class: "sub", text: "Choose where this website's prices, reviews and posts live. You can switch later — Kelik copies everything across and checks it matches before switching." }));
@@ -1243,6 +1333,26 @@
       });
     }
 
+    // Switching away from the selected database is risky: the
+    // selected database is permanent until the owner decides
+    // otherwise, with an export-first prompt and a clear alert.
+    function requireDatabaseRisk(proceed) {
+      if (!data.current || data.current === chosen) { proceed(false); return; }
+      riskConfirm({
+        title: "Switch database from " + data.current + " to " + chosen + "?",
+        risks: [
+          "Your selected database (" + data.current + ") is permanent until you change it — this breaks its connection.",
+          "Live data (prices, reviews, posts, orders) stops updating until the new database is connected and you publish again.",
+          "Data that only exists in the old database can be lost if it is not copied or exported.",
+          "You will need to reconnect and re-check the new database before everything works again.",
+        ],
+        exportLabel: "Export database first (recommended)",
+        onExport: downloadDatabaseExport,
+        confirmLabel: "Switch database",
+        onConfirm: function () { proceed(true); },
+      });
+    }
+
     function showResult(r, successExtra) {
       clear(msg);
       if (!r.ok && !r.message) { msg.appendChild(alertBox("bad", r.error || "Something went wrong.")); return; }
@@ -1315,9 +1425,11 @@
           h("button", {
             class: "btn", type: "button", text: "Run the installation",
             onclick: function () {
+              requireDatabaseRisk(function (risk) {
               withStepUp(function () {
                 clear(msg); msg.appendChild(alertBox("info", "Running the installation…"));
-                return siteApi("/database/install", { method: "POST", body: sqlBody() }).then(function (r) {
+                var body = sqlBody(); body.riskConfirmed = risk;
+                return siteApi("/database/install", { method: "POST", body: body }).then(function (r) {
                   showResult(r, function (res) {
                     if (res.tables && res.tables.length) {
                       msg.appendChild(h("ul", { class: "checklist" }, res.tables.map(function (t) {
@@ -1328,6 +1440,7 @@
                   });
                   return r;
                 });
+              });
               });
             },
           }),
@@ -1353,8 +1466,10 @@
           h("button", {
             class: "btn", type: "button", text: "Use GitHub",
             onclick: function () {
-              withStepUp(function () {
-                return siteApi("/database/install", { method: "POST", body: { backend: "github", repo: repo.value.trim(), token: token.value.trim() } }).then(function (r) { showResult(r); return r; });
+              requireDatabaseRisk(function (risk) {
+                withStepUp(function () {
+                  return siteApi("/database/install", { method: "POST", body: { backend: "github", repo: repo.value.trim(), token: token.value.trim(), riskConfirmed: risk } }).then(function (r) { showResult(r); return r; });
+                });
               });
             },
           }),
@@ -1385,8 +1500,10 @@
           h("button", {
             class: "btn", type: "button", text: "Use Supabase",
             onclick: function () {
-              withStepUp(function () {
-                return siteApi("/database/install", { method: "POST", body: { backend: "supabase", url: sbUrl.value.trim(), anonKey: sbAnon.value.trim(), serviceKey: sbService.value.trim() } }).then(function (r) { showResult(r); return r; });
+              requireDatabaseRisk(function (risk) {
+                withStepUp(function () {
+                  return siteApi("/database/install", { method: "POST", body: { backend: "supabase", url: sbUrl.value.trim(), anonKey: sbAnon.value.trim(), serviceKey: sbService.value.trim(), riskConfirmed: risk } }).then(function (r) { showResult(r); return r; });
+                });
               });
             },
           }),
@@ -1399,8 +1516,10 @@
         h("button", {
           class: "btn", type: "button", text: "Use local storage",
           onclick: function () {
-            withStepUp(function () {
-              return siteApi("/database/install", { method: "POST", body: { backend: "local" } }).then(function (r) { showResult(r); return r; });
+            requireDatabaseRisk(function (risk) {
+              withStepUp(function () {
+                return siteApi("/database/install", { method: "POST", body: { backend: "local", riskConfirmed: risk } }).then(function (r) { showResult(r); return r; });
+              });
             });
           },
         }),
@@ -1414,9 +1533,10 @@
         h("button", {
           class: "btn", type: "button", text: "Copy data and switch",
           onclick: function () {
+            requireDatabaseRisk(function (risk) {
             withStepUp(function () {
               clear(msg); msg.appendChild(alertBox("info", "Copying and verifying…"));
-              var body = { backend: chosen };
+              var body = { backend: chosen, riskConfirmed: risk };
               if (chosen === "mysql" || chosen === "postgres") {
                 var inputs = formHolder.querySelectorAll("input");
                 body = {
@@ -1427,10 +1547,56 @@
                   apiUrl: inputs[7] ? inputs[7].value.trim() : "",
                 };
               }
+              if (chosen === "mysql" || chosen === "postgres") body.riskConfirmed = risk;
               return siteApi("/database/migrate", { method: "POST", body: body }).then(function (r) { showResult(r); return r; });
+            });
             });
           },
         }),
+      ]));
+    }
+
+    if (data.current) {
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Export or disconnect" }),
+        h("p", { class: "sub", text: "Your selected database (" + data.current + ") stays connected permanently until you decide to change it. Export a copy any time. Disconnecting breaks the connection: live data stops updating, data that only exists in the database can be lost, and you will have to reconnect a database and publish again." }),
+        h("div", { class: "row" }, [
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Export database",
+            onclick: function () {
+              downloadDatabaseExport(function (ok) {
+                clear(msg);
+                msg.appendChild(alertBox(ok ? "ok" : "bad", ok ? "Export downloaded. Keep that file safe." : "Export failed — nothing was changed."));
+              });
+            },
+          }),
+          h("button", {
+            class: "btn btn-danger", type: "button", text: "Disconnect database",
+            onclick: function () {
+              riskConfirm({
+                title: "Disconnect the " + data.current + " database?",
+                risks: [
+                  "This breaks the database connection for this website.",
+                  "Live data (prices, reviews, posts, orders) will stop updating.",
+                  "Data that only exists in the database can be lost if you have not exported it.",
+                  "You will need to reconnect a database and publish again to restore live data.",
+                ],
+                exportLabel: "Export database first (recommended)",
+                onExport: downloadDatabaseExport,
+                typed: "DISCONNECT",
+                confirmLabel: "Disconnect database",
+                onConfirm: function (exported) {
+                  withStepUp(function () {
+                    return siteApi("/database/disconnect", {
+                      method: "POST",
+                      body: { confirm: "DISCONNECT", riskConfirmed: true, exported: exported },
+                    }).then(function (r) { showResult(r); return r; });
+                  });
+                },
+              });
+            },
+          }),
+        ]),
       ]));
     }
   }
@@ -1500,6 +1666,31 @@
         state.flashNotes = null;
       }
 
+      if (data.migration) msg.appendChild(alertBox("info", data.migration.note));
+      function applyTheme(body, label) {
+        riskConfirm({
+          title: "Apply the " + label + " theme?",
+          risks: [
+            "The layout, fonts, spacing and colours of every page change.",
+            "Your content (text, photos, products, posts) stays exactly as it is.",
+            "The change is a draft until you publish — visitors see nothing yet.",
+            "You can roll back any time from Publish & History.",
+          ],
+          confirmLabel: "Apply theme",
+          onConfirm: function () {
+            clear(msg);
+            msg.appendChild(alertBox("info", "Applying " + label + " and running the safety check…"));
+            body.riskConfirmed = true;
+            siteApi("/themes/apply", { method: "POST", body: body }).then(function (r) {
+              clear(msg);
+              if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
+              state.flash = "Theme applied as a draft. Preview it in Edit or Builder, then publish when you are happy.";
+              state.flashNotes = r.notes || [];
+              renderShell();
+            });
+          },
+        });
+      }
       var grid = h("div", { class: "theme-grid" });
       data.presets.forEach(function (preset) {
         var isCurrent = data.current && data.current.id === preset.id;
@@ -1524,22 +1715,61 @@
           })),
           h("button", {
             class: "btn", type: "button", text: isCurrent ? "Re-apply theme" : "Apply theme",
-            onclick: function () {
-              clear(msg);
-              msg.appendChild(alertBox("info", "Applying " + preset.name + " and running the safety check…"));
-              siteApi("/themes/apply", { method: "POST", body: { presetId: preset.id } }).then(function (r) {
-                clear(msg);
-                if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
-                state.flash = "Theme applied as a draft. Preview it in Edit, then publish when you are happy.";
-                state.flashNotes = r.notes || [];
-                renderShell();
-              });
-            },
+            onclick: function () { applyTheme({ presetId: preset.id }, preset.name); },
           }),
         ]);
         grid.appendChild(card);
       });
       holder.appendChild(grid);
+
+      /* Import / export / duplicate */
+      var importResult = h("div", {});
+      var fileInput = h("input", { type: "file", accept: ".zip,.json", class: "input" });
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Import, export or duplicate a theme" }),
+        h("p", { class: "sub", text: "Import a theme file (kelik-theme.json or a .zip containing one). Kelik validates it, refuses anything unsafe, and shows a preview before you apply. Export downloads your current theme so you can reuse or share it; duplicate it, rename it in the file, and import it back as your own variant." }),
+        field("Theme file", fileInput),
+        h("div", { class: "row" }, [
+          h("button", {
+            class: "btn", type: "button", text: "Import and preview",
+            onclick: function () {
+              var file = fileInput.files && fileInput.files[0];
+              if (!file) { clear(importResult); importResult.appendChild(alertBox("bad", "Choose a theme file first.")); return; }
+              var reader = new FileReader();
+              reader.onload = function () {
+                var base64 = String(reader.result).split(",")[1] || "";
+                siteApi("/themes/import", { method: "POST", body: { filename: file.name, base64: base64 } }).then(function (r) {
+                  clear(importResult);
+                  if (!r.ok) { importResult.appendChild(alertBox("bad", r.error)); return; }
+                  var frame = h("iframe", { class: "theme-frame", sandbox: "allow-scripts", title: r.theme.name + " preview" });
+                  frame.srcdoc = r.previewHtml || "";
+                  importResult.appendChild(alertBox("ok", "Imported theme \u201c" + r.theme.name + "\u201d is valid. Preview below — nothing is applied yet."));
+                  importResult.appendChild(h("div", { class: "theme-preview" }, [frame]));
+                  importResult.appendChild(h("button", {
+                    class: "btn", type: "button", text: "Apply imported theme",
+                    onclick: function () { applyTheme({ imported: r.manifest }, r.theme.name); },
+                  }));
+                });
+              };
+              reader.readAsDataURL(file);
+            },
+          }),
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Export current theme",
+            onclick: function () {
+              siteApi("/themes/export").then(function (r) {
+                if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+                var blob = new Blob([JSON.stringify(r.manifest, null, 2)], { type: "application/json" });
+                var a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = r.filename || "kelik-theme.json";
+                document.body.appendChild(a); a.click(); a.remove();
+              });
+            },
+          }),
+        ]),
+        importResult,
+      ]));
 
       /* Customise panel */
       var customCard = h("div", { class: "card" }, [
@@ -1584,21 +1814,10 @@
       customCard.appendChild(h("button", {
         class: "btn", type: "button", text: "Apply custom colours",
         onclick: function () {
-          clear(msg);
-          msg.appendChild(alertBox("info", "Applying your colours and running the safety check…"));
-          siteApi("/themes/apply", {
-            method: "POST",
-            body: {
-              presetId: base.id,
-              custom: { brand: inputs.brand.value, accent: inputs.accent.value, paper: inputs.paper.value, ink: inputs.ink.value },
-            },
-          }).then(function (r) {
-            clear(msg);
-            if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
-            state.flash = "Custom colours applied as a draft. Preview in Edit, then publish.";
-            state.flashNotes = r.notes || [];
-            renderShell();
-          });
+          applyTheme({
+            presetId: base.id,
+            custom: { brand: inputs.brand.value, accent: inputs.accent.value, paper: inputs.paper.value, ink: inputs.ink.value },
+          }, "custom colours");
         },
       }));
       holder.appendChild(customCard);
@@ -1695,7 +1914,7 @@
               h("button", {
                 class: "btn btn-small btn-ghost", type: "button", text: "Delete",
                 onclick: function () {
-                  if (!window.confirm("Delete \"" + post.title + "\"? This removes the post from your draft; publishing makes it official.")) return;
+                  if (!window.confirm("Risk warning: delete \"" + post.title + "\"? The post is removed from your draft and, once published, from the live site and its listings.")) return;
                   siteApi("/posts/delete", { method: "POST", body: { slug: post.slug } }).then(function (r) {
                     if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
                     renderShell();
@@ -2392,8 +2611,8 @@
   /* ---------- Menus ---------- */
   function renderMenus(main) {
     if (!state.siteId) return needSite(main);
-    main.appendChild(h("h1", { text: "Menus" }));
-    main.appendChild(h("p", { class: "sub", text: "Choose which pages appear in your website menus and in what order. The change applies everywhere your menus appear, and the safety check makes sure no link breaks." }));
+    main.appendChild(h("h1", { text: "Pages & menus" }));
+    main.appendChild(h("p", { class: "sub", text: "Add pages, duplicate them, delete them, and choose which appear in your website menus and in what order. New pages appear in every menu at once, open in Edit and Builder, and the safety check makes sure no link breaks." }));
     var holder = h("div", {}, [alertBox("info", "Loading your menu…")]);
     main.appendChild(holder);
     siteApi("/menus").then(function (data) {
@@ -2434,6 +2653,33 @@
                     draw();
                   },
                 }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Open in Builder",
+                  onclick: function () { state.builderFile = item.file; state.view = "builder"; renderShell(); },
+                }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Duplicate",
+                  onclick: function () {
+                    var title = window.prompt("Title for the copy of " + item.path, item.label + " copy");
+                    if (!title) return;
+                    siteApi("/menus/add", { method: "POST", body: { title: title, slug: "", duplicateOf: item.file, inMenu: true } })
+                      .then(function (r) {
+                        if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+                        renderShell();
+                      });
+                  },
+                }),
+                item.isHome ? null : h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Delete page",
+                  onclick: function () {
+                    if (!window.confirm("Risk warning: delete " + item.path + "? The page leaves your menus and, once published, visitors get a not-found page. Pages linking to it must be fixed first — Kelik refuses while links remain.")) return;
+                    siteApi("/menus/delete", { method: "POST", body: { file: item.file } })
+                      .then(function (r) {
+                        if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+                        renderShell();
+                      });
+                  },
+                }),
               ]),
             ]),
             field("Menu label", label),
@@ -2443,6 +2689,28 @@
       }
       holder.appendChild(listHolder);
       draw();
+      var newTitle = textInput("", { placeholder: "About us" });
+      var newSlug = textInput("", { placeholder: "about (optional)" });
+      var newInMenu = h("input", { type: "checkbox" }); newInMenu.checked = true;
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Add a page" }),
+        h("p", { class: "sub", text: "The new page joins your menus and opens in Edit and Builder straight away. Saved as a draft — publish when ready." }),
+        field("Page title", newTitle),
+        field("Page address", newSlug, "Lowercase letters and hyphens. Leave empty to use the title."),
+        h("label", { class: "check-line" }, [newInMenu, " Show in menus"]),
+        h("button", {
+          class: "btn", type: "button", text: "Add page",
+          onclick: function () {
+            siteApi("/menus/add", {
+              method: "POST",
+              body: { title: newTitle.value, slug: newSlug.value, duplicateOf: "", inMenu: newInMenu.checked },
+            }).then(function (r) {
+              if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+              renderShell();
+            });
+          },
+        }),
+      ]));
       holder.appendChild(h("button", {
         class: "btn", type: "button", text: "Save menu",
         onclick: function () {
@@ -2594,7 +2862,7 @@
             h("button", {
               class: "btn btn-small btn-ghost", type: "button", text: "Delete",
               onclick: function () {
-                if (!window.confirm("Delete \"" + (p.name || p.sku) + "\" from the draft shop?")) return;
+                if (!window.confirm("Risk warning: delete \"" + (p.name || p.sku) + "\" from the shop? Once published, customers can no longer buy it and links to it break.")) return;
                 post("/shop/product/delete", { sku: p.sku }).then(function (ok) { if (ok) renderShell(); });
               },
             }),
@@ -2636,6 +2904,7 @@
           h("button", {
             class: "btn btn-small btn-ghost", type: "button", text: "Delete",
             onclick: function () {
+              if (!window.confirm("Risk warning: delete discount code " + d.code + "? Customers using it will no longer get the discount once published.")) return;
               post("/shop/discount/delete", { code: d.code }).then(function (ok) { if (ok) renderShell(); });
             },
           }),
@@ -2665,6 +2934,7 @@
             h("button", {
               class: "btn btn-small btn-ghost", type: "button", text: "Delete",
               onclick: function () {
+                if (!window.confirm("Risk warning: delete this " + kind.toLowerCase() + " rule (" + b.id + ")? Checkout prices can change for customers once published.")) return;
                 post("/shop/block", { kind: kind, id: b.id, props: {}, delete: true })
                   .then(function (ok) { if (ok) renderShell(); });
               },
@@ -2712,6 +2982,214 @@
       clear(holder);
       holder.appendChild(alertBox("bad", e.message || "Could not load the shop."));
     });
+  }
+
+  /* ---------- Builder (spec 3.20.1) ----------
+     Kelik Builder: always in the sidebar. Drag blocks to
+     reorder, click a block to edit its text and style in the
+     side panel, add blocks from the palette. Every change saves
+     as a draft through the build gate; Publish stays
+     verify-gated on the Publish screen. */
+  function renderBuilder(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Builder" }));
+    main.appendChild(h("p", { class: "sub", text: "Build the page visually: drag blocks to reorder, click a block to edit it, add new blocks from the palette. Changes are drafts until you publish — and publish only goes live when the proof check passes." }));
+    var holder = h("div", {}, [alertBox("info", "Loading Builder…")]);
+    main.appendChild(holder);
+    var undoStack = [];
+    var redoStack = [];
+
+    function load(file) {
+      siteApi("/builder" + (file ? "/" + encodeURIComponent(file) : "")).then(function (data) {
+        clear(holder);
+        if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+        draw(data);
+      }).catch(function (e) {
+        clear(holder);
+        holder.appendChild(alertBox("bad", e.message || "Could not load the Builder."));
+      });
+    }
+
+    function draw(data) {
+      clear(holder);
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      function say(ok, text) { clear(msg); msg.appendChild(alertBox(ok ? "ok" : "bad", text)); }
+      var selected = -1;
+      var device = "desktop";
+
+      var pageSelect = h("select", { class: "input" }, data.pages.map(function (p) {
+        return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
+      }));
+      pageSelect.value = data.page.file;
+      pageSelect.addEventListener("change", function () { undoStack = []; redoStack = []; load(pageSelect.value); });
+
+      var preview = h("iframe", { class: "builder-preview", title: "Page preview" });
+      function refreshPreview() {
+        preview.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
+          "/preview/" + encodeURIComponent(data.page.path) + "?t=" + Date.now();
+        preview.style.maxWidth = device === "phone" ? "390px" : "100%";
+      }
+
+      function op(body, doneText) {
+        body.file = data.page.file;
+        return siteApi("/builder/op", { method: "POST", body: body }).then(function (r) {
+          if (!r.ok) { say(false, r.error); return; }
+          if (r.source !== undefined) { undoStack.push(r.source); redoStack = []; }
+          data.blocks = r.blocks;
+          say(true, doneText || "Saved as a draft.");
+          drawBlocks();
+          refreshPreview();
+        });
+      }
+
+      var blocksHolder = h("div", {});
+      var panelHolder = h("div", {});
+      function drawPanel() {
+        clear(panelHolder);
+        if (selected < 0 || !data.blocks[selected]) {
+          panelHolder.appendChild(h("p", { class: "sub", text: "Click a block to edit its text, colours and spacing here." }));
+          return;
+        }
+        var block = data.blocks[selected];
+        panelHolder.appendChild(h("h3", { text: "Block: " + block.label }));
+        (block.texts || []).forEach(function (t) {
+          var input = textInput(t.text);
+          panelHolder.appendChild(field(t.path.split("#")[0] || "Text", input));
+          panelHolder.appendChild(h("button", {
+            class: "btn btn-small", type: "button", text: "Save text",
+            onclick: function () { op({ op: "text", index: selected, path: t.path, value: input.value }, "Text saved as a draft."); },
+          }));
+        });
+        var bg = textInput((block.style && block.style.BACKGROUND) || "", { placeholder: "#0b3d66" });
+        var fg = textInput((block.style && block.style.COLOR) || "", { placeholder: "#ffffff" });
+        var pad = textInput((block.style && block.style.PADDING) || "", { placeholder: "48px 24px" });
+        var align = h("select", { class: "input" }, [
+          h("option", { value: "", text: "Default alignment" }),
+          h("option", { value: "left", text: "Left" }),
+          h("option", { value: "center", text: "Centre" }),
+          h("option", { value: "right", text: "Right" }),
+        ]);
+        align.value = (block.style && block.style.ALIGN) || "";
+        panelHolder.appendChild(field("Background colour", bg));
+        panelHolder.appendChild(field("Text colour", fg));
+        panelHolder.appendChild(field("Padding", pad, "8-point spacing, such as 48px 24px."));
+        panelHolder.appendChild(field("Alignment", align));
+        panelHolder.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Save style",
+          onclick: function () {
+            op({ op: "props", index: selected, props: { background: bg.value, color: fg.value, padding: pad.value, align: align.value } },
+              "Style saved as a draft.");
+          },
+        }));
+      }
+
+      function drawBlocks() {
+        clear(blocksHolder);
+        if (!data.blocks.length) {
+          blocksHolder.appendChild(h("p", { class: "sub", text: "No blocks on this page yet — add one from the palette." }));
+        }
+        data.blocks.forEach(function (block, i) {
+          var row = h("div", {
+            class: "card builder-block" + (i === selected ? " builder-selected" : ""),
+            draggable: "true",
+          }, [
+            h("div", { class: "spread" }, [
+              h("div", {}, [
+                h("strong", { text: block.label }),
+                h("div", { class: "sub", text: block.kind + (block.inMain ? "" : " · outside main") }),
+              ]),
+              h("div", { class: "row" }, [
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "↑", "aria-label": "Move block up",
+                  onclick: function (e) { e.stopPropagation(); if (i > 0) op({ op: "move", index: i, to: i - 1 }); } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "↓", "aria-label": "Move block down",
+                  onclick: function (e) { e.stopPropagation(); if (i < data.blocks.length - 1) op({ op: "move", index: i, to: i + 1 }); } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Duplicate",
+                  onclick: function (e) { e.stopPropagation(); op({ op: "duplicate", index: i }); } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+                  onclick: function (e) {
+                    e.stopPropagation();
+                    if (window.confirm("Risk warning: delete this block from the draft page? Its text and styling are removed; Undo can bring it back before you leave the Builder.")) op({ op: "remove", index: i });
+                  } }),
+              ]),
+            ]),
+          ]);
+          row.addEventListener("click", function () { selected = i; drawBlocks(); drawPanel(); });
+          row.addEventListener("dragstart", function (e) {
+            e.dataTransfer.setData("text/plain", String(i));
+          });
+          row.addEventListener("dragover", function (e) { e.preventDefault(); });
+          row.addEventListener("drop", function (e) {
+            e.preventDefault();
+            var from = Number(e.dataTransfer.getData("text/plain"));
+            if (!isNaN(from) && from !== i) op({ op: "move", index: from, to: i });
+          });
+          blocksHolder.appendChild(row);
+        });
+        drawPanel();
+      }
+
+      var paletteHolder = h("div", { class: "grid-2" }, data.palette.map(function (b) {
+        return h("button", {
+          class: "card pick-card", type: "button",
+          onclick: function () {
+            op({ op: "add", blockId: b.id, to: selected >= 0 ? selected + 1 : data.blocks.length },
+              b.name + " block added as a draft.");
+          },
+        }, [
+          h("strong", { text: b.name }),
+          h("div", { class: "sub", text: b.category + " · " + b.description }),
+        ]);
+      }));
+
+      holder.appendChild(h("div", { class: "card" }, [
+        field("Page", pageSelect),
+        h("div", { class: "row" }, [
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Desktop",
+            onclick: function () { device = "desktop"; refreshPreview(); } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Phone",
+            onclick: function () { device = "phone"; refreshPreview(); } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Undo",
+            onclick: function () {
+              var prev = undoStack.pop();
+              if (prev === undefined) { say(false, "Nothing to undo."); return; }
+              siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "restore", source: prev } })
+                .then(function (r) {
+                  if (!r.ok) { say(false, r.error); return; }
+                  redoStack.push(r.source);
+                  data.blocks = r.blocks; selected = -1;
+                  say(true, "Undone. Saved as a draft.");
+                  drawBlocks(); refreshPreview();
+                });
+            } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Redo",
+            onclick: function () {
+              var next = redoStack.pop();
+              if (next === undefined) { say(false, "Nothing to redo."); return; }
+              siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "restore", source: next } })
+                .then(function (r) {
+                  if (!r.ok) { say(false, r.error); return; }
+                  undoStack.push(r.source);
+                  data.blocks = r.blocks; selected = -1;
+                  say(true, "Redone. Saved as a draft.");
+                  drawBlocks(); refreshPreview();
+                });
+            } }),
+          h("button", { class: "btn btn-small", type: "button", text: "Publish",
+            onclick: function () { state.view = "publish"; renderShell(); } }),
+        ]),
+        preview,
+      ]));
+      holder.appendChild(h("h2", { text: "Blocks on this page" }));
+      holder.appendChild(blocksHolder);
+      holder.appendChild(h("div", { class: "card" }, [h("h3", { text: "Edit selected block" }), panelHolder]));
+      holder.appendChild(h("h2", { text: "Add a block" }));
+      holder.appendChild(paletteHolder);
+      drawBlocks();
+      refreshPreview();
+    }
+
+    load(state.builderFile || "");
   }
 
   boot();

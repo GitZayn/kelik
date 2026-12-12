@@ -35,7 +35,7 @@ const UPLOAD_CAP = 9 * 1024 * 1024;
 
 const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy":
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-robots-tag": "noindex, nofollow",
@@ -49,7 +49,7 @@ const PREVIEW_HEADERS: Record<string, string> = {
   // the sandbox (no allow-same-origin) is what protects the
   // admin session (docs/EDITOR-SECURITY.md §2).
   "content-security-policy":
-    "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'",
+    "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'",
   "x-content-type-options": "nosniff",
   "x-robots-tag": "noindex, nofollow",
   "cache-control": "no-store",
@@ -326,7 +326,10 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
         res.end("Not found");
         return;
       }
-      res.writeHead(200, { "content-type": contentTypeFor(assetPath), ...PREVIEW_HEADERS });
+      // Preview assets are the site's own public files; the
+      // sandboxed preview iframe has an opaque origin, so fonts
+      // need CORS to load at all.
+      res.writeHead(200, { "content-type": contentTypeFor(assetPath), "access-control-allow-origin": "*", ...PREVIEW_HEADERS });
       res.end(bytes);
       return;
     }

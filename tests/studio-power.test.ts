@@ -240,7 +240,7 @@ describe("themes (spec 3.13)", () => {
 
   it("planTheme remaps layout role tokens and previews compile", () => {
     const { store } = makeProject();
-    const preset = THEME_PRESETS.find((p) => p.id === "terracotta-warm") as NonNullable<
+    const preset = THEME_PRESETS.find((p) => p.id === "warm-local") as NonNullable<
       (typeof THEME_PRESETS)[number]
     >;
     const plan = planTheme(store.project(), store.files(), preset);
@@ -750,7 +750,7 @@ describe("Studio Power API (spec 3.13)", () => {
     const { api } = makeApi(dir);
     const auth = await setupAndLogin(api);
     const noCsrf = await api.handle(
-      req("POST", "/api/site/demo-plumbing/themes/apply", { presetId: "studio-ink" }, { headers: { cookie: auth.cookie } }),
+      req("POST", "/api/site/demo-plumbing/themes/apply", { presetId: "editorial", riskConfirmed: true }, { headers: { cookie: auth.cookie } }),
     );
     expect(noCsrf.status).toBe(403);
     const unknownField = await api.handle(
@@ -768,7 +768,7 @@ describe("Studio Power API (spec 3.13)", () => {
     const auth = await setupAndLogin(api);
 
     const applied = await api.handle(
-      authed("POST", "/api/site/demo-plumbing/themes/apply", auth, { presetId: "forest-craft" }),
+      authed("POST", "/api/site/demo-plumbing/themes/apply", auth, { presetId: "warm-local", riskConfirmed: true }),
     );
     expect(applied.status).toBe(200);
 

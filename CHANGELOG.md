@@ -1,6 +1,40 @@
 # Changelog
 
-## [3.20.1] — Studio Shop screen in the editor (2026-12-12)
+## [3.20.1] — Studio completeness: Shop, Builder, Pages, layout themes, risk alerts (2026-12-12)
+
+- **Builder in the editor Studio sidebar** (was hosted-demo
+  only): page selector, drag-to-reorder blocks, click-to-edit
+  side panel (text, colours, padding, alignment), block
+  palette, desktop/phone preview, undo/redo. Every change is a
+  build-gated draft; Publish stays verify-gated.
+- **Pages: Add page / Duplicate / Delete page** in Studio
+  (Menus renamed Pages). New pages join `kelik.json` and every
+  menu at once, open in Edit and Builder; delete is refused
+  while other pages link to it; the home page cannot be deleted.
+- **Layout themes replace the colour-only presets.** Six
+  genuinely different layouts — Editorial, Bold Commerce,
+  Minimal Portfolio, Warm Local Business, Dark Studio, Classic
+  Corporate — differing in container width, type scale, heading
+  alignment, header treatment, card rhythm and fonts, applied
+  to page STYLE blocks as well as tokens/classes. Retired
+  colour-only theme ids map to the closest layout theme with a
+  migration note. **Import theme** (kelik-theme.json or .zip,
+  validated, unsafe files refused, preview before apply),
+  **Export current theme**, duplicate-and-customise via export.
+- **Risk alerts on every risky action** (English): database
+  switch/disconnect asks to export first (owner's decision),
+  warns about data loss, broken connection and reconnecting,
+  requires an understand checkbox and typed DISCONNECT; theme
+  apply, publish overwrite, rollback, and every delete carry a
+  plain-language risk warning. The API refuses database
+  switch/disconnect and theme apply without risk confirmation.
+- **Preview fixes:** preview assets rewrite every relative
+  folder (images/, fonts/ — imported sites), preview fonts load
+  (CORS on public preview assets), inline style attributes pass
+  the preview CSP. Full Studio audit: every sidebar screen
+  loads on desktop and 390px with zero console errors and zero
+  horizontal overflow.
+
 
 - **CMS/Studio bug fix: Shop was missing from the editor Studio
   sidebar.** Shop management existed in the hosted Studio demo

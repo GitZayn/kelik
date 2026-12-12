@@ -62,7 +62,11 @@ import {
   THEME_PRESETS,
   planTheme,
   resolveThemePalette,
+  resolveThemePreset,
   themeCandidate,
+  themeManifest,
+  themeManifestFromZip,
+  validateThemeManifest,
   type ThemePlan,
   type ThemePreset,
 } from "../studio/themes.js";
@@ -90,7 +94,7 @@ import {
   listExtensions,
   uninstallExtension,
 } from "../studio/extensions.js";
-import { applyMenus, getMenus, type MenuUpdate } from "../studio/menus.js";
+import { addPage, applyMenus, deletePage, getMenus, type MenuUpdate } from "../studio/menus.js";
 import {
   SHOP_SETTINGS_DEFAULTS,
   deleteDiscountFromSource,
@@ -108,6 +112,16 @@ import {
   type StudioShopSettings,
 } from "../studio/shop.js";
 import type { TeamMember } from "../shop.js";
+import {
+  BLOCK_PALETTE,
+  addBlock,
+  applyBlockProps,
+  duplicateBlock,
+  listBlocks,
+  moveBlock,
+  removeBlock,
+} from "../builder/kelik-builder.js";
+import { setSectionText } from "../builder/studio-core.js";
 import {
   applyPluginSettings,
   inspectPluginFromRegistry,
@@ -938,6 +952,15 @@ export class EditorApi {
         json: {
           ok: true,
           current: project.theme,
+          migration: project.theme?.id && resolveThemePreset(project.theme.id)?.migratedFrom
+            ? {
+                from: project.theme.id,
+                to: resolveThemePreset(project.theme.id)?.preset.id,
+                note: "Your old theme was a colour-only preset and has been retired. The closest layout theme is " +
+                  (resolveThemePreset(project.theme.id)?.preset.name ?? "") +
+                  " — apply it when ready; your content does not change and History can roll back.",
+              }
+            : null,
           presets: THEME_PRESETS.map((p) => ({
             id: p.id,
             name: p.name,
@@ -945,6 +968,7 @@ export class EditorApi {
             dark: p.dark === true,
             palette: p.palette,
             fonts: p.fonts,
+            layout: p.layout,
           })),
         },
       };
@@ -952,7 +976,7 @@ export class EditorApi {
 
     if (action === "themes" && rest[1] === "preview" && req.method === "GET") {
       const presetId = decodeURIComponent(rest[2] ?? "");
-      const preset = THEME_PRESETS.find((p) => p.id === presetId);
+      const preset = resolveThemePreset(presetId)?.preset;
       if (!preset) throw new EditorError("KE-NOTFOUND", "That theme was not found.");
       const project = store.project();
       const plan = planTheme(project, store.files(), preset);
@@ -990,17 +1014,69 @@ export class EditorApi {
       };
     }
 
-    if (action === "themes" && rest[1] === "apply" && req.method === "POST") {
-      const body = this.bodyObject(req, ["presetId", "custom"]);
+    if (action === "themes" && rest[1] === "export" && req.method === "GET") {
       const project = store.project();
+      const current = project.theme?.id ? resolveThemePreset(project.theme.id)?.preset : undefined;
+      const preset = current ?? (THEME_PRESETS[0] as ThemePreset);
+      return {
+        status: 200,
+        json: { ok: true, filename: "kelik-theme.json", manifest: themeManifest(preset) },
+      };
+    }
+
+    if (action === "themes" && rest[1] === "import" && req.method === "POST") {
+      const body = this.bodyObject(req, ["filename", "base64", "manifest"]);
+      let manifestInput: unknown = body.manifest;
+      if (manifestInput === undefined) {
+        const filename = this.str(body.filename ?? "", "filename", 200).toLowerCase();
+        const bytes = Buffer.from(this.str(body.base64 ?? "", "base64", 4_000_000), "base64");
+        if (bytes.length === 0) throw new EditorError("KE-THEME", "That theme file was empty.");
+        if (filename.endsWith(".zip")) {
+          manifestInput = themeManifestFromZip(bytes);
+        } else {
+          try {
+            manifestInput = JSON.parse(bytes.toString("utf8"));
+          } catch {
+            throw new EditorError("KE-THEME", "That theme file was refused: it is not valid JSON. Import a kelik-theme.json or a .zip containing one.");
+          }
+        }
+      }
+      const preset = validateThemeManifest(manifestInput);
+      const project = store.project();
+      const plan = planTheme(project, store.files(), preset);
+      const candidate = themeCandidate(project, store.files(), plan);
+      const entry = candidate.project.pages[0];
+      const compiled = entry
+        ? compilePage(candidate.project, candidate.files, entry.file, entry.path, "html")
+        : null;
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          theme: { id: preset.id, name: preset.name, description: preset.description, palette: preset.palette, layout: preset.layout },
+          manifest: themeManifest(preset),
+          notes: plan.notes,
+          previewHtml: compiled ? rewritePreviewAssets(compiled.html ?? "", siteId) : "",
+        },
+      };
+    }
+
+    if (action === "themes" && rest[1] === "apply" && req.method === "POST") {
+      const body = this.bodyObject(req, ["presetId", "custom", "imported", "riskConfirmed"]);
+      const project = store.project();
+      if (body.riskConfirmed !== true) {
+        return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: applying a theme changes the layout, fonts, spacing and colours of every page. Your content stays, the change is a draft until you publish, and History on the Publish screen can roll back. Confirm you understand before applying." } };
+      }
       let plan: ThemePlan;
-      if (body.custom !== undefined) {
+      if (body.imported !== undefined) {
+        plan = planTheme(project, store.files(), validateThemeManifest(body.imported));
+      } else if (body.custom !== undefined) {
         const custom = body.custom as Record<string, unknown>;
         if (custom === null || typeof custom !== "object" || Array.isArray(custom)) {
           throw new EditorError("KE-REQUEST", "The custom colours were not understood.");
         }
-        const presetId = this.str(body.presetId ?? "studio-ink", "presetId", 80);
-        const preset = THEME_PRESETS.find((p) => p.id === presetId) ?? (THEME_PRESETS[0] as ThemePreset);
+        const presetId = this.str(body.presetId ?? "editorial", "presetId", 80);
+        const preset = resolveThemePreset(presetId)?.preset ?? (THEME_PRESETS[0] as ThemePreset);
         plan = planTheme(project, store.files(), preset, {
           brand: this.str(custom.brand, "brand", 40),
           accent: this.str(custom.accent, "accent", 40),
@@ -1009,11 +1085,14 @@ export class EditorApi {
         });
       } else {
         const presetId = this.str(body.presetId, "presetId", 80);
-        const preset = THEME_PRESETS.find((p) => p.id === presetId);
-        if (!preset) throw new EditorError("KE-NOTFOUND", "That theme was not found.");
-        plan = planTheme(project, store.files(), preset);
+        const resolvedTheme = resolveThemePreset(presetId);
+        if (!resolvedTheme) throw new EditorError("KE-NOTFOUND", "That theme was not found.");
+        plan = planTheme(project, store.files(), resolvedTheme.preset);
+        if (resolvedTheme.migratedFrom) {
+          plan.notes.push(`"${resolvedTheme.migratedFrom}" was a retired colour-only theme; "${resolvedTheme.preset.name}" is its closest layout replacement.`);
+        }
       }
-      const touched = ["kelik.json", plan.stylesPath, ...Object.keys(plan.layoutSources)];
+      const touched = ["kelik.json", plan.stylesPath, ...Object.keys(plan.layoutSources), ...Object.keys(plan.pageSources)];
       const snapshot = new Map<string, string | null>();
       for (const rel of touched) snapshot.set(rel, store.files().read(rel));
       const rawConfig = store.files().read("kelik.json");
@@ -1025,6 +1104,9 @@ export class EditorApi {
       await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
       if (plan.stylesSource !== null) await store.writeSource(plan.stylesPath, plan.stylesSource);
       for (const [rel, content] of Object.entries(plan.layoutSources)) {
+        await store.writeSource(rel, content);
+      }
+      for (const [rel, content] of Object.entries(plan.pageSources)) {
         await store.writeSource(rel, content);
       }
       const result = buildSite(store.project(), store.files());
@@ -1295,6 +1377,10 @@ export class EditorApi {
       return { status: 200, json: { ok: true, draft: true } };
     }
 
+    if (action === "builder") {
+      return this.builderRoutes(req, store, session, rest.slice(1));
+    }
+
     if (action === "shop") {
       return this.shopRoutes(req, store, session, rest.slice(1));
     }
@@ -1321,6 +1407,28 @@ export class EditorApi {
       });
       const menus = await applyMenus(store, items);
       await this.audit(session.username, "menu-apply", `Menu updated (${items.length} page(s))`);
+      return { status: 200, json: { ok: true, draft: true, menus } };
+    }
+
+    if (action === "menus" && rest[1] === "add" && req.method === "POST") {
+      const body = this.bodyObject(req, ["title", "slug", "duplicateOf", "inMenu"]);
+      const menus = await addPage(store, {
+        title: this.str(body.title, "title", 120),
+        slug: body.slug === undefined ? undefined : this.str(body.slug, "slug", 80),
+        duplicateOf: body.duplicateOf === undefined || body.duplicateOf === ""
+          ? undefined
+          : safeRelPath(this.str(body.duplicateOf, "duplicateOf", 300)),
+        inMenu: body.inMenu !== false,
+      });
+      await this.audit(session.username, "page-add", `Page added (${menus.length} page(s) now)`);
+      return { status: 200, json: { ok: true, draft: true, menus } };
+    }
+
+    if (action === "menus" && rest[1] === "delete" && req.method === "POST") {
+      const body = this.bodyObject(req, ["file"]);
+      const file = safeRelPath(this.str(body.file, "file", 300));
+      const menus = await deletePage(store, file);
+      await this.audit(session.username, "page-delete", `Page deleted: ${file}`);
       return { status: 200, json: { ok: true, draft: true, menus } };
     }
 
@@ -1602,6 +1710,104 @@ export class EditorApi {
       await this.writeShopSource(store, page, next);
       await this.audit(session.username, "shop-block", `${kind} "${id}" saved on ${page.file}`);
       return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    throw new EditorError("KE-NOTFOUND", "Not found.");
+  }
+
+  /* ---------------- Builder (spec 3.20.1) ----------------
+     Kelik Builder is a visible Studio sidebar entry for every
+     site. Blocks are ordinary Kelik source (top-level BODY
+     nodes); every operation writes through the build gate and
+     publish stays verify-gated on the Publish screen. */
+
+  private builderPage(store: EditorStore, file: string): { file: string; path: string; label: string; source: string } {
+    const project = store.project();
+    const pages = project.pages.length > 0
+      ? project.pages
+      : [{ file: project.entry, path: "index.html", label: "Home" }];
+    const page = pages.find((p) => p.file === file) ?? pages[0] as { file: string; path: string; label: string };
+    const source = store.files().read(page.file);
+    if (source === null) throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+    return { ...page, source };
+  }
+
+  private async builderRoutes(
+    req: ApiRequest,
+    store: EditorStore,
+    session: Session,
+    rest: string[],
+  ): Promise<ApiResponse> {
+    const sub = rest[0];
+    const project = store.project();
+    const pages = (project.pages.length > 0
+      ? project.pages
+      : [{ file: project.entry, path: "index.html", label: "Home" }]
+    ).map((p) => ({ file: p.file, path: p.path, label: p.label }));
+
+    if (req.method === "GET") {
+      const wanted = sub ? decodeURIComponent(rest.join("/")) : pages[0]?.file ?? "";
+      const page = this.builderPage(store, wanted);
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          pages,
+          page: { file: page.file, path: page.path, label: page.label },
+          blocks: listBlocks(page.source),
+          palette: BLOCK_PALETTE.map((b) => ({
+            id: b.id, name: b.name, description: b.description, category: b.category,
+          })),
+        },
+      };
+    }
+
+    if (sub === "op" && req.method === "POST") {
+      const body = this.bodyObject(req, [
+        "file", "op", "blockId", "index", "to", "props", "path", "value", "source",
+      ]);
+      const page = this.builderPage(store, safeRelPath(this.str(body.file, "file", 300)));
+      const op = this.str(body.op, "op", 32);
+      const index = typeof body.index === "number" ? body.index : -1;
+      let next: string;
+      try {
+        if (op === "add") {
+          next = addBlock(page.source, this.str(body.blockId, "blockId", 64),
+            typeof body.to === "number" ? body.to : undefined).source;
+        } else if (op === "move") {
+          next = moveBlock(page.source, index, typeof body.to === "number" ? body.to : index);
+        } else if (op === "duplicate") {
+          next = duplicateBlock(page.source, index);
+        } else if (op === "remove") {
+          next = removeBlock(page.source, index);
+        } else if (op === "props") {
+          if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
+            throw new EditorError("KE-BUILDER", "Block settings were not understood.");
+          }
+          const raw = body.props as Record<string, unknown>;
+          const props: Record<string, string> = {};
+          for (const key of ["color", "background", "padding", "align"]) {
+            if (raw[key] !== undefined) props[key] = this.str(raw[key], key, 120);
+          }
+          next = applyBlockProps(page.source, index, props);
+        } else if (op === "text") {
+          next = setSectionText(page.source, index,
+            this.str(body.path, "path", 300), this.str(body.value, "value"));
+        } else if (op === "restore") {
+          next = this.str(body.source, "source", 200000);
+        } else {
+          throw new EditorError("KE-BUILDER", "That Builder action was not understood.");
+        }
+      } catch (err) {
+        if (err instanceof EditorError) throw err;
+        throw new EditorError("KE-BUILDER", err instanceof Error ? err.message : "That Builder action failed.");
+      }
+      await this.writeShopSource(store, page, next);
+      await this.audit(session.username, "builder-op", `Builder ${op} on ${page.file}`);
+      return {
+        status: 200,
+        json: { ok: true, draft: true, blocks: listBlocks(next), source: page.source },
+      };
     }
 
     throw new EditorError("KE-NOTFOUND", "Not found.");
@@ -1902,8 +2108,12 @@ export class EditorApi {
       if (!this.stepUpFresh(session)) {
         throw new EditorError("KE-STEPUP", "Please confirm your password and code to run the installation.");
       }
-      const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl"]);
+      const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl", "riskConfirmed"]);
       const backend = this.str(body.backend, "backend", 20) as DatabaseBackendKind;
+      const currentDb = this.currentBackend(store);
+      if (currentDb !== null && currentDb !== backend && body.riskConfirmed !== true) {
+        return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: this site already uses the " + currentDb + " database. Connecting a different database breaks the current connection — live data will stop updating until the new database is connected and the site is published again, and data that only exists in the old database can be lost. Export your database first, then confirm you understand the risk." } };
+      }
       const nowIso = new Date(this.now()).toISOString();
 
       if (backend === "mysql" || backend === "postgres") {
@@ -2070,11 +2280,43 @@ export class EditorApi {
       };
     }
 
+    if (sub === "export" && req.method === "POST") {
+      const exported: Record<string, unknown> = {
+        exportedAt: new Date(this.now()).toISOString(),
+        backend: this.currentBackend(store),
+        tables: tables.map((t) => ({ name: t.name, fields: t.fields.map((f) => f.name), rows: this.snapshotRows(store, t) })),
+      };
+      await this.audit(session.username, "database-export", "database exported from Studio");
+      return { status: 200, json: { ok: true, filename: "kelik-database-export.json", export: exported } };
+    }
+
+    if (sub === "disconnect" && req.method === "POST") {
+      if (!this.stepUpFresh(session)) {
+        throw new EditorError("KE-STEPUP", "Please confirm your password and code to disconnect the database.");
+      }
+      const body = this.bodyObject(req, ["confirm", "riskConfirmed", "exported"]);
+      if (body.riskConfirmed !== true || body.confirm !== "DISCONNECT") {
+        return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: disconnecting breaks this site's database connection. Live data (prices, reviews, posts, orders) will stop updating, data that only exists in the database can be lost, and you will have to reconnect a database and publish again to restore it. Export your database first, then type DISCONNECT to confirm." } };
+      }
+      const raw = store.files().read("kelik.json");
+      if (raw === null) throw new EditorError("KE-PROJECT", "kelik.json not found.");
+      const config = JSON.parse(raw) as Record<string, unknown>;
+      const was = this.currentBackend(store);
+      delete config.database;
+      delete config.live;
+      await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+      await this.audit(session.username, "database-disconnect", `${was ?? "none"} disconnected (exported first: ${body.exported === true ? "yes" : "no"})`, true);
+      return { status: 200, json: { ok: true, message: "Database disconnected. Live data will no longer update until you connect a database again and publish." } };
+    }
+
     if (sub === "migrate" && req.method === "POST") {
       if (!this.stepUpFresh(session)) {
         throw new EditorError("KE-STEPUP", "Please confirm your password and code to switch databases.");
       }
-      const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl"]);
+      const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl", "riskConfirmed"]);
+      if (body.riskConfirmed !== true) {
+        return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: switching databases breaks the current connection. Kelik copies and verifies your data first, but if anything only exists in the old database it can be lost, and live updates stop until the new database is connected and the site is published again. Export your database first, then confirm you understand the risk." } };
+      }
       const toKind = this.str(body.backend, "backend", 20) as DatabaseBackendKind;
       const fromKind = this.currentBackend(store);
       if (fromKind === null) {
@@ -2232,13 +2474,18 @@ export class EditorApi {
 /* Preview injection                                                   */
 /* ------------------------------------------------------------------ */
 
-/** Point relative asset URLs at the preview-asset route. */
+/**
+ * Point relative asset URLs at the preview-asset route. Covers
+ * every project folder (assets/, images/, fonts/ — imported
+ * sites keep their own layout), never page links (.html),
+ * anchors, or absolute/data URLs.
+ */
 export function rewritePreviewAssets(html: string, siteId: string): string {
+  const asset = String.raw`(?!(?:[a-z][a-z0-9+.-]*:|//|#|/))((?:[\w.@-]+\/)*[\w.@-]+\.(?:png|jpe?g|gif|webp|svg|avif|ico|css|js|woff2?|ttf|otf|mp4|webm|mp3|pdf)(?:\?[^"'\s)]*)?)`;
   return html
-    .replace(/(src|href)="(assets\/)/g, `$1="/preview-assets/${siteId}/$2`)
-    .replace(/(src|href)='(assets\/)/g, `$1='/preview-assets/${siteId}/$2`)
-    .replace(/url\((assets\/)/g, `url(/preview-assets/${siteId}/$1`)
-    .replace(/url\("(assets\/)/g, `url("/preview-assets/${siteId}/$1`);
+    .replace(new RegExp(`(src|href)="${asset}"`, "gi"), `$1="/preview-assets/${siteId}/$2"`)
+    .replace(new RegExp(`(src|href)='${asset}'`, "gi"), `$1='/preview-assets/${siteId}/$2'`)
+    .replace(new RegExp(`url\\(\\s*"?${asset}"?\\s*\\)`, "gi"), `url(/preview-assets/${siteId}/$1)`);
 }
 
 /**

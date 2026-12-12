@@ -491,7 +491,7 @@ describe("database choice: Studio API", () => {
     expect(healthJson.health.lastSync).not.toBeNull();
 
     // Switch to Local: data copied + verified, MySQL untouched.
-    const migrate = await authed("POST", "/api/site/main/database/migrate", { backend: "local" });
+    const migrate = await authed("POST", "/api/site/main/database/migrate", { backend: "local", riskConfirmed: true });
     const migrateJson = migrate.json as { ok: boolean; report: { tables: { match: boolean }[] } };
     expect(migrateJson.ok).toBe(true);
     expect(migrateJson.report.tables[0]?.match).toBe(true);

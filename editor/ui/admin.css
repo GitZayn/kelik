@@ -249,3 +249,9 @@ table.plain th, table.plain td { text-align: left; padding: 9px 10px; border-bot
   table.plain td { padding: 8px 5px; overflow-wrap: break-word; }
   table.plain .btn, table.plain .badge { white-space: normal; }
 }
+
+/* ---------- Builder ---------- */
+.builder-preview { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 10px; background: #fff; margin-top: 12px; }
+.builder-block { cursor: grab; padding: 12px 16px; }
+.builder-block:active { cursor: grabbing; }
+.builder-selected { outline: 3px solid var(--brand); outline-offset: 1px; }
