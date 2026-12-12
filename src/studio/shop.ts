@@ -840,3 +840,213 @@ export function importProductsCsvToSource(
   }
   return next;
 }
+
+/* ---------------- Shop setup / settings (spec 3.20.1) ----------------
+ * The editor Studio Shop screen: a site without a SHOP block
+ * still shows Shop with a setup flow. Enabling writes a SHOP
+ * block into the page source (the build gate then verifies the
+ * checkout route, links and guarantees like any other edit);
+ * settings rewrite only the SHOP leading props, never products.
+ * Payment settings are owner-only (assertCanChangePayments). */
+
+export interface StudioShopSettings {
+  storeName: string;
+  currency: string;
+  currencyCode: string;
+  country: string;
+  whatsapp: string;
+  stripe: string;
+  paypal: string;
+  cod: boolean;
+  accounts: boolean;
+  orders: string;
+  auth: string;
+  taxIncluded: boolean;
+  taxDisplay: string;
+}
+
+export const SHOP_SETTINGS_DEFAULTS: StudioShopSettings = {
+  storeName: "",
+  currency: "£",
+  currencyCode: "GBP",
+  country: "GB",
+  whatsapp: "",
+  stripe: "",
+  paypal: "",
+  cod: true,
+  accounts: true,
+  orders: "",
+  auth: "",
+  taxIncluded: true,
+  taxDisplay: "incl",
+};
+
+const SHOP_PROP_ORDER: [keyof StudioShopSettings, string, "string" | "boolean"][] = [
+  ["storeName", "STORENAME", "string"],
+  ["currency", "CURRENCY", "string"],
+  ["currencyCode", "CURRENCYCODE", "string"],
+  ["country", "COUNTRY", "string"],
+  ["whatsapp", "WHATSAPP", "string"],
+  ["stripe", "STRIPE", "string"],
+  ["paypal", "PAYPAL", "string"],
+  ["cod", "COD", "boolean"],
+  ["accounts", "ACCOUNTS", "boolean"],
+  ["orders", "ORDERS", "string"],
+  ["auth", "AUTH", "string"],
+  ["taxIncluded", "TAXINCLUDED", "boolean"],
+  ["taxDisplay", "TAXDISPLAY", "string"],
+];
+
+function validateShopSettings(settings: StudioShopSettings): StudioShopSettings {
+  const clean: StudioShopSettings = {
+    ...settings,
+    storeName: settings.storeName.trim(),
+    currency: settings.currency.trim() || "£",
+    currencyCode: settings.currencyCode.trim().toUpperCase(),
+    country: settings.country.trim().toUpperCase(),
+    whatsapp: settings.whatsapp.replace(/[^\d]/g, ""),
+    stripe: settings.stripe.trim(),
+    paypal: settings.paypal.trim(),
+    orders: settings.orders.trim(),
+    auth: settings.auth.trim(),
+    taxDisplay: settings.taxDisplay.trim().toLowerCase() || "incl",
+  };
+  if (clean.currencyCode && !/^[A-Z]{3}$/.test(clean.currencyCode)) {
+    throw new Error("Currency code must be three letters, such as GBP");
+  }
+  if (clean.country && !/^[A-Z]{2}$/.test(clean.country)) {
+    throw new Error("Country must be a two-letter code, such as GB");
+  }
+  if (clean.whatsapp && (clean.whatsapp.length < 7 || clean.whatsapp.length > 15)) {
+    throw new Error("WhatsApp number must be international digits, such as 447700900123");
+  }
+  const https = (value: string, label: string): void => {
+    if (value && !/^https:\/\/[^\s"<>]+$/i.test(value)) {
+      throw new Error(`${label} must be an https link`);
+    }
+    if (/sk_(live|test)_|rk_(live|test)_/.test(value)) {
+      throw new Error(`${label} looks like a secret key — secret keys never go in Kelik source; use your public payment link`);
+    }
+  };
+  https(clean.stripe, "Stripe payment link");
+  https(clean.paypal, "PayPal payment link");
+  https(clean.orders, "Orders endpoint");
+  https(clean.auth, "Customer accounts endpoint");
+  if (!["incl", "excl"].includes(clean.taxDisplay)) {
+    throw new Error('Tax display must be "incl" or "excl"');
+  }
+  if (!clean.cod && !clean.whatsapp && !clean.stripe && !clean.paypal) {
+    throw new Error("Pick at least one checkout route: Cash on Delivery, WhatsApp, a Stripe payment link, or a PayPal link");
+  }
+  return clean;
+}
+
+function shopSettingsLines(settings: StudioShopSettings): string[] {
+  const lines: string[] = [];
+  for (const [key, prop, kind] of SHOP_PROP_ORDER) {
+    const value = settings[key];
+    if (kind === "boolean") {
+      if (value === true) lines.push(`        ${prop} TRUE`);
+    } else if (typeof value === "string" && value !== "") {
+      lines.push(`        ${prop} ${quote(value)}`);
+    }
+  }
+  return lines;
+}
+
+/** Current SHOP settings declared in page source (defaults when none). */
+export function shopSettingsFromSource(source: string): StudioShopSettings {
+  const settings = { ...SHOP_SETTINGS_DEFAULTS };
+  const shopHead = /^[ \t]*SHOP\s+"[^"]*"[ \t]*$/m.exec(source);
+  if (!shopHead) return settings;
+  const rest = source.slice(shopHead.index + shopHead[0].length);
+  const childAt = rest.search(/^[ \t]*(PRODUCT|DISCOUNT|SHIPPING|TAX|CHECKOUTFIELD|FXRATE)\s+"/m);
+  const head = childAt >= 0 ? rest.slice(0, childAt) : rest;
+  for (const [key, prop, kind] of SHOP_PROP_ORDER) {
+    if (kind === "boolean") {
+      const hit = new RegExp(`^[ \\t]*${prop}[ \\t]+(TRUE|FALSE)`, "m").exec(head);
+      if (hit) (settings[key] as boolean) = hit[1] === "TRUE";
+      else if (prop === "COD" || prop === "ACCOUNTS" || prop === "TAXINCLUDED") {
+        (settings[key] as boolean) = false;
+      }
+    } else {
+      const hit = new RegExp(`^[ \\t]*${prop}[ \\t]+"([^"]*)"`, "m").exec(head);
+      if (hit) (settings[key] as string) = hit[1] as string;
+    }
+  }
+  return settings;
+}
+
+/** SHIPPING / TAX blocks currently declared in page source. */
+export function shopBlocksFromSource(source: string): {
+  shipping: StudioShopBlockInput[];
+  tax: StudioShopBlockInput[];
+} {
+  const read = (kind: "SHIPPING" | "TAX"): StudioShopBlockInput[] => {
+    const blocks: StudioShopBlockInput[] = [];
+    const re = new RegExp(`${kind}\\s+"([^"]+)"([\\s\\S]*?)END ${kind}`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(source)) !== null) {
+      const props: Record<string, string> = {};
+      for (const line of (m[2] as string).split("\n")) {
+        const hit = /^[ \t]*([A-Z]+)[ \t]+(?:"([^"]*)"|(TRUE|FALSE))[ \t]*$/.exec(line);
+        if (hit) props[hit[1] as string] = hit[2] ?? (hit[3] as string);
+      }
+      blocks.push({ id: m[1] as string, props });
+    }
+    return blocks;
+  };
+  return { shipping: read("SHIPPING"), tax: read("TAX") };
+}
+
+/**
+ * Turn the shop on for a page: insert a SHOP block before END BODY
+ * (owner-only, like every payment change). A page that already has
+ * a shop gets its settings updated instead — never a second block.
+ */
+export function enableShopInSource(
+  source: string,
+  actor: TeamMember,
+  settings: StudioShopSettings,
+): string {
+  assertCanChangePayments(actor);
+  const clean = validateShopSettings(settings);
+  if (/^[ \t]*SHOP\s+"/m.test(source)) {
+    return updateShopSettingsInSource(source, actor, clean);
+  }
+  const endBody = source.search(/^[ \t]*END BODY[ \t]*$/m);
+  if (endBody < 0) throw new Error("No BODY block in this page — fix the page source first");
+  const shop = [
+    `    SHOP "main"`,
+    ...shopSettingsLines(clean),
+    "    END SHOP",
+  ].join("\n");
+  return source.slice(0, endBody) + shop + "\n" + source.slice(endBody);
+}
+
+/** Rewrite the SHOP leading props; products/discounts untouched. */
+export function updateShopSettingsInSource(
+  source: string,
+  actor: TeamMember,
+  settings: StudioShopSettings,
+): string {
+  assertCanChangePayments(actor);
+  const clean = validateShopSettings(settings);
+  const shopHead = /^([ \t]*)SHOP\s+"([^"]*)"[ \t]*$/m.exec(source);
+  if (!shopHead) throw new Error("No SHOP block in this page — turn the shop on first");
+  const headEnd = shopHead.index + shopHead[0].length;
+  const rest = source.slice(headEnd);
+  const childAt = rest.search(/^[ \t]*(PRODUCT|DISCOUNT|SHIPPING|TAX|CHECKOUTFIELD|FXRATE)\s+"/m);
+  const endShopAt = rest.search(/^[ \t]*END SHOP[ \t]*$/m);
+  const propsEnd = childAt >= 0 ? childAt : endShopAt;
+  if (propsEnd < 0) throw new Error("SHOP block is not closed — fix the page source first");
+  // Preserve any non-prop lines the owner wrote by hand (comments).
+  const oldHead = rest.slice(0, propsEnd);
+  const knownProps = new Set(SHOP_PROP_ORDER.map(([, prop]) => prop));
+  const kept = oldHead.split("\n").filter((line) => {
+    const hit = /^[ \t]*([A-Z]+)[ \t]+/.exec(line);
+    return line.trim() !== "" && !(hit && knownProps.has(hit[1] as string));
+  });
+  const nextHead = "\n" + [...shopSettingsLines(clean), ...kept].join("\n") + "\n";
+  return source.slice(0, headEnd) + nextHead + rest.slice(propsEnd);
+}

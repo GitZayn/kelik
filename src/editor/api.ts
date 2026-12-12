@@ -92,6 +92,23 @@ import {
 } from "../studio/extensions.js";
 import { applyMenus, getMenus, type MenuUpdate } from "../studio/menus.js";
 import {
+  SHOP_SETTINGS_DEFAULTS,
+  deleteDiscountFromSource,
+  deleteProductFromSource,
+  deleteShopBlockFromSource,
+  enableShopInSource,
+  shopBlocksFromSource,
+  shopItemsFromSource,
+  shopSettingsFromSource,
+  skuFromName,
+  updateShopSettingsInSource,
+  upsertDiscountInSource,
+  upsertProductInSource,
+  upsertShopBlockInSource,
+  type StudioShopSettings,
+} from "../studio/shop.js";
+import type { TeamMember } from "../shop.js";
+import {
   applyPluginSettings,
   inspectPluginFromRegistry,
   inspectPluginZip,
@@ -1278,6 +1295,10 @@ export class EditorApi {
       return { status: 200, json: { ok: true, draft: true } };
     }
 
+    if (action === "shop") {
+      return this.shopRoutes(req, store, session, rest.slice(1));
+    }
+
     if (action === "menus" && rest[1] === undefined && req.method === "GET") {
       return { status: 200, json: { ok: true, menus: getMenus(store) } };
     }
@@ -1305,6 +1326,282 @@ export class EditorApi {
 
     if (action === "database") {
       return this.databaseRoutes(req, store, session, rest.slice(1));
+    }
+
+    throw new EditorError("KE-NOTFOUND", "Not found.");
+  }
+
+  /* ---------------- shop (spec 3.20.1) ----------------
+   * Shop is always in the Studio sidebar: a site without a SHOP
+   * block gets the setup flow, a site with one gets products,
+   * discounts, shipping/tax and the orders/customers/reports
+   * screens. Edits write page source through the same build
+   * gate as every other Studio edit; orders themselves live on
+   * the merchant backend / in the shopper browser, never here,
+   * so the inbox state is reported honestly. The signed-in
+   * editor user is the site owner, so payment settings pass
+   * the owner-only role check in src/studio/shop.ts. */
+
+  private shopActor(session: Session): TeamMember {
+    return { email: session.username, role: "owner", invitedBy: session.username, status: "active" };
+  }
+
+  private shopPage(store: EditorStore): { file: string; path: string; label: string; source: string; hasShop: boolean } {
+    const project = store.project();
+    const pages = project.pages.length > 0
+      ? project.pages
+      : [{ file: project.entry, path: "index.html", label: "Home" }];
+    let first: { file: string; path: string; label: string; source: string; hasShop: boolean } | null = null;
+    for (const page of pages) {
+      const source = store.files().read(page.file);
+      if (source === null) continue;
+      const entry = { file: page.file, path: page.path, label: page.label, source, hasShop: /^[ \t]*SHOP\s+"/m.test(source) };
+      if (entry.hasShop) return entry;
+      if (!first) first = entry;
+    }
+    if (!first) throw new EditorError("KE-PROJECT", "No page source was found for this site.");
+    return first;
+  }
+
+  private async writeShopSource(
+    store: EditorStore,
+    page: { file: string; path: string },
+    next: string,
+  ): Promise<void> {
+    // Build gate: compile the candidate source before it lands.
+    // A failed gate leaves the current source byte-for-byte intact.
+    const files = store.files();
+    const candidate = {
+      read: (rel: string) => (rel === page.file ? next : files.read(rel)),
+      list: files.list ? (prefix: string) => files.list!(prefix) : undefined,
+    };
+    const compiled = compilePage(store.project(), candidate as never, page.file, page.path, "html");
+    const errors = compiled.diagnostics.filter((d) => d.severity === "error");
+    if (errors.length > 0 || compiled.html === null) {
+      const first = errors[0];
+      throw new EditorError(
+        "KE-SHOP",
+        first ? `The shop change was not saved: ${first.plain}` : "The shop change was not saved: the page did not compile.",
+      );
+    }
+    await store.writeSource(page.file, next);
+  }
+
+  private shopSettingsBody(req: ApiRequest): StudioShopSettings {
+    const body = this.bodyObject(req, [
+      "storeName", "currency", "currencyCode", "country", "whatsapp",
+      "stripe", "paypal", "cod", "accounts", "orders", "auth",
+      "taxIncluded", "taxDisplay", "product",
+    ]);
+    const text = (key: string, max = 300): string =>
+      body[key] === undefined ? "" : this.str(body[key], key, max);
+    return {
+      ...SHOP_SETTINGS_DEFAULTS,
+      storeName: text("storeName", 120),
+      currency: text("currency", 8) || SHOP_SETTINGS_DEFAULTS.currency,
+      currencyCode: text("currencyCode", 8),
+      country: text("country", 8),
+      whatsapp: text("whatsapp", 32),
+      stripe: text("stripe"),
+      paypal: text("paypal"),
+      cod: body.cod === true,
+      accounts: body.accounts === true,
+      orders: text("orders"),
+      auth: text("auth"),
+      taxIncluded: body.taxIncluded === true,
+      taxDisplay: text("taxDisplay", 16) || "incl",
+    };
+  }
+
+  private async shopRoutes(
+    req: ApiRequest,
+    store: EditorStore,
+    session: Session,
+    rest: string[],
+  ): Promise<ApiResponse> {
+    const actor = this.shopActor(session);
+    const sub = rest[0];
+
+    if (sub === undefined && req.method === "GET") {
+      const page = this.shopPage(store);
+      const items = shopItemsFromSource(page.source);
+      const blocks = shopBlocksFromSource(page.source);
+      const settings = page.hasShop ? shopSettingsFromSource(page.source) : { ...SHOP_SETTINGS_DEFAULTS };
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          hasShop: page.hasShop,
+          page: { file: page.file, path: page.path, label: page.label },
+          settings,
+          products: items.products,
+          discounts: items.discounts,
+          shipping: blocks.shipping,
+          tax: blocks.tax,
+          orders: [],
+          ordersNote: settings.orders
+            ? "Orders are received by your own backend endpoint; Kelik does not store them. Connect that backend to read the inbox here."
+            : "No orders endpoint is set yet, so orders cannot be read here. Kelik never stores your orders — they stay on your own backend or in the shopper browser until you connect one.",
+        },
+      };
+    }
+
+    if ((sub === "enable" || sub === "settings") && req.method === "POST") {
+      const page = this.shopPage(store);
+      const settings = this.shopSettingsBody(req);
+      let next: string;
+      try {
+        next = sub === "enable"
+          ? enableShopInSource(page.source, actor, settings)
+          : updateShopSettingsInSource(page.source, actor, settings);
+        // A shop with no products fails the language gate
+        // (KL3164), so setup carries the first product with it.
+        const rawProduct = (req.body as Record<string, unknown>).product;
+        if (sub === "enable" && rawProduct !== undefined) {
+          if (rawProduct === null || typeof rawProduct !== "object" || Array.isArray(rawProduct)) {
+            throw new EditorError("KE-SHOP", "Add your first product to turn the shop on.");
+          }
+          const p = rawProduct as Record<string, unknown>;
+          const ptext = (key: string, max = 500): string =>
+            p[key] === undefined ? "" : this.str(p[key], key, max);
+          const name = ptext("name", 200).trim();
+          if (!name || !ptext("price", 32).trim()) {
+            throw new EditorError("KE-SHOP", "Add your first product (name and price) to turn the shop on — an empty shop cannot publish.");
+          }
+          next = upsertProductInSource(next, actor, {
+            sku: ptext("sku", 80).trim() || skuFromName(name),
+            name,
+            price: ptext("price", 32),
+            salePrice: ptext("salePrice", 32),
+            stock: ptext("stock", 16),
+            photo: ptext("photo", 300),
+            alt: ptext("alt", 300),
+            description: ptext("description", 1000),
+            categories: ptext("categories", 200),
+            tags: ptext("tags", 200),
+            weight: ptext("weight", 32),
+          });
+        }
+      } catch (err) {
+        if (err instanceof EditorError) throw err;
+        throw new EditorError("KE-SHOP", err instanceof Error ? err.message : "Shop settings were not understood.");
+      }
+      await this.writeShopSource(store, page, next);
+      await this.audit(session.username, sub === "enable" ? "shop-enable" : "shop-settings", `Shop ${sub === "enable" ? "turned on" : "settings updated"} on ${page.file}`);
+      return { status: 200, json: { ok: true, draft: true, hasShop: true } };
+    }
+
+    if (sub === "product" && rest[1] === undefined && req.method === "POST") {
+      const body = this.bodyObject(req, [
+        "sku", "name", "price", "salePrice", "stock", "photo", "alt",
+        "description", "categories", "tags", "weight",
+      ]);
+      const text = (key: string, max = 500): string =>
+        body[key] === undefined ? "" : this.str(body[key], key, max);
+      const name = text("name", 200).trim();
+      if (!name) throw new EditorError("KE-SHOP", "Give the product a name.");
+      const page = this.shopPage(store);
+      let next: string;
+      try {
+        next = upsertProductInSource(page.source, actor, {
+          sku: text("sku", 80).trim() || skuFromName(name),
+          name,
+          price: text("price", 32),
+          salePrice: text("salePrice", 32),
+          stock: text("stock", 16),
+          photo: text("photo", 300),
+          alt: text("alt", 300),
+          description: text("description", 1000),
+          categories: text("categories", 200),
+          tags: text("tags", 200),
+          weight: text("weight", 32),
+        });
+      } catch (err) {
+        throw new EditorError("KE-SHOP", err instanceof Error ? err.message : "The product was not understood.");
+      }
+      await this.writeShopSource(store, page, next);
+      await this.audit(session.username, "shop-product", `Product "${name}" saved on ${page.file}`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (sub === "product" && rest[1] === "delete" && req.method === "POST") {
+      const body = this.bodyObject(req, ["sku"]);
+      const page = this.shopPage(store);
+      try {
+        await this.writeShopSource(store, page, deleteProductFromSource(page.source, actor, this.str(body.sku, "sku", 80)));
+      } catch (err) {
+        if (err instanceof EditorError) throw err;
+        throw new EditorError("KE-SHOP", err instanceof Error ? err.message : "The product could not be deleted.");
+      }
+      await this.audit(session.username, "shop-product-delete", `Product deleted on ${page.file}`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (sub === "discount" && rest[1] === undefined && req.method === "POST") {
+      const body = this.bodyObject(req, ["code", "percent", "amount", "expires", "minSpend"]);
+      const text = (key: string, max = 64): string =>
+        body[key] === undefined ? "" : this.str(body[key], key, max);
+      const page = this.shopPage(store);
+      let next: string;
+      try {
+        next = upsertDiscountInSource(page.source, actor, {
+          code: text("code", 40),
+          percent: text("percent", 16),
+          amount: text("amount", 16),
+          expires: text("expires", 32),
+          minSpend: text("minSpend", 16),
+        });
+      } catch (err) {
+        throw new EditorError("KE-SHOP", err instanceof Error ? err.message : "The discount was not understood.");
+      }
+      await this.writeShopSource(store, page, next);
+      await this.audit(session.username, "shop-discount", `Discount saved on ${page.file}`);
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (sub === "discount" && rest[1] === "delete" && req.method === "POST") {
+      const body = this.bodyObject(req, ["code"]);
+      const page = this.shopPage(store);
+      try {
+        await this.writeShopSource(store, page, deleteDiscountFromSource(page.source, actor, this.str(body.code, "code", 40)));
+      } catch (err) {
+        if (err instanceof EditorError) throw err;
+        throw new EditorError("KE-SHOP", err instanceof Error ? err.message : "The discount could not be deleted.");
+      }
+      return { status: 200, json: { ok: true, draft: true } };
+    }
+
+    if (sub === "block" && req.method === "POST") {
+      const body = this.bodyObject(req, ["kind", "id", "props", "delete"]);
+      const kind = this.str(body.kind, "kind", 16);
+      if (kind !== "SHIPPING" && kind !== "TAX") {
+        throw new EditorError("KE-SHOP", "Only shipping and tax blocks can be edited here.");
+      }
+      const id = this.str(body.id, "id", 80).trim();
+      if (!id) throw new EditorError("KE-SHOP", "Give it a name, such as uk-standard.");
+      const page = this.shopPage(store);
+      let next: string;
+      try {
+        if (body.delete === true) {
+          next = deleteShopBlockFromSource(page.source, actor, kind, id);
+        } else {
+          if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
+            throw new EditorError("KE-SHOP", "The settings were not understood.");
+          }
+          const props: Record<string, string> = {};
+          for (const [key, value] of Object.entries(body.props as Record<string, unknown>)) {
+            if (!/^[A-Z]+$/.test(key)) throw new EditorError("KE-SHOP", `Unknown setting "${key}".`);
+            props[key] = this.str(value, key, 300);
+          }
+          next = upsertShopBlockInSource(page.source, actor, kind, { id, props });
+        }
+      } catch (err) {
+        if (err instanceof EditorError) throw err;
+        throw new EditorError("KE-SHOP", err instanceof Error ? err.message : "The change was not understood.");
+      }
+      await this.writeShopSource(store, page, next);
+      await this.audit(session.username, "shop-block", `${kind} "${id}" saved on ${page.file}`);
+      return { status: 200, json: { ok: true, draft: true } };
     }
 
     throw new EditorError("KE-NOTFOUND", "Not found.");
