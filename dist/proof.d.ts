@@ -283,6 +283,17 @@ export interface ProofRecord {
     budgetRelaxed?: string;
     /** RELAXED reason for the request budget, when the page declared one (spec 3.10). */
     requestBudgetRelaxed?: string;
+    /**
+     * Total page-weight claim (3.20), present when the build measured
+     * the page's local subresource files: their byte total, the full
+     * page weight (document + local + manifest typical-variant
+     * bytes, which is what BUDGET caps), and the total distinct
+     * subresource request count (local + external). `kelik verify`
+     * recomputes the request count and the arithmetic from the
+     * document; the local byte total itself is build-measured (the
+     * files are not in the document) and is covered by the build hash.
+     */
+    weight?: ProofWeightClaim;
     /** Whether the footer badge is rendered. */
     badge: boolean;
     /**
@@ -370,6 +381,14 @@ export interface ProofRecord {
      * exists. Runtime-fetched rows are never part of the proof.
      */
     live?: ProofLiveClaim;
+}
+export interface ProofWeightClaim {
+    /** Measured bytes of referenced local files (images, fonts, media). */
+    local: number;
+    /** Document + local + manifest typical-variant bytes. */
+    total: number;
+    /** Distinct subresource requests, local + external (document excluded). */
+    requests: number;
 }
 export interface ProofLiveClaim {
     bindings: {
@@ -526,6 +545,12 @@ export declare function assembleWithProof(options: {
     budgetRelaxed?: string;
     /** RELAXED reason recorded for the request budget (spec 3.10). */
     requestBudgetRelaxed?: string;
+    /**
+     * Measured bytes of referenced local subresource files (3.20).
+     * Undefined = the build did not measure local files (no weight
+     * claim, budget caps document + manifest bytes as before).
+     */
+    localAssetBytes?: number;
     badge: boolean;
     build: (badgeText: string | null, proofJson: string) => ProofBuild;
 }): AssembledDocument;

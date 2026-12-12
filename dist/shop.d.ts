@@ -354,7 +354,7 @@ export declare function whatsappOrderUrl(config: ShopConfig, cart: CartLine[], d
 export declare const SECRET_KEY_PATTERN: RegExp;
 export declare function containsSecretKey(text: string): boolean;
 export type TeamRole = "owner" | "editor" | "viewer";
-export type TeamAction = "view" | "edit-products" | "edit-content" | "manage-orders" | "manage-discounts" | "change-payments" | "change-settings" | "invite-users" | "publish";
+export type TeamAction = "view" | "edit-products" | "edit-content" | "manage-orders" | "manage-enquiries" | "manage-discounts" | "change-payments" | "change-settings" | "invite-users" | "publish";
 /**
  * The permission matrix. Enforced server-side wherever a backend
  * exists (Studio API / Supabase policies generated from this same

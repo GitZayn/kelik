@@ -31,6 +31,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { getProp } from "./ast.js";
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
+import { extractSubresourceUrls } from "./budget.js";
 /* ------------------------------------------------------------------ */
 /* Basics                                                              */
 /* ------------------------------------------------------------------ */
@@ -1216,7 +1217,10 @@ export function assembleWithProof(options) {
             requests,
             budget: options.budgetBytes === null
                 ? null
-                : [options.budgetBytes, bytes + (built.assets?.bytes ?? 0) <= options.budgetBytes],
+                : [
+                    options.budgetBytes,
+                    bytes + (built.assets?.bytes ?? 0) + (options.localAssetBytes ?? 0) <= options.budgetBytes,
+                ],
             ...(options.requestBudgetLimit === null || options.requestBudgetLimit === undefined
                 ? {}
                 : {
@@ -1224,6 +1228,15 @@ export function assembleWithProof(options) {
                 }),
             ...(options.budgetRelaxed ? { budgetRelaxed: options.budgetRelaxed } : {}),
             ...(options.requestBudgetRelaxed ? { requestBudgetRelaxed: options.requestBudgetRelaxed } : {}),
+            ...(options.localAssetBytes === undefined
+                ? {}
+                : {
+                    weight: {
+                        local: options.localAssetBytes,
+                        total: bytes + (built.assets?.bytes ?? 0) + options.localAssetBytes,
+                        requests: extractSubresourceUrls(built.doc).length,
+                    },
+                }),
             badge: options.badge,
             ...(padLen > 0 ? { pad: "0".repeat(padLen) } : {}),
             a11y: {
