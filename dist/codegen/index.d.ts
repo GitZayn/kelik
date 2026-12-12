@@ -68,5 +68,7 @@ export interface GenerateOptions {
      */
     live?: LiveProjectConfig | null;
     liveSnapshots?: Record<string, LiveRow[]>;
+    /** Measured local subresource bytes (3.20); see proof weight claim. */
+    localAssetBytes?: number;
 }
 export declare function generate(ast: ProgramNode, target?: Target, registry?: PluginRegistry, budgetBytes?: number | null, options?: GenerateOptions): CodegenResult;

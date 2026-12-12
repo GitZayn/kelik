@@ -2206,7 +2206,7 @@ export function proofAssetsClaim(ast, manifest) {
     return { images, bytes: manifestBytesFor(manifest, unique) };
 }
 /** Full HTML-target generation: document + proof record + byte parts. */
-export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, requestBudgetLimit, live) {
+export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, requestBudgetLimit, live, localAssetBytes) {
     const relaxed = pageBudgetRelaxed(ast);
     return assembleWithProof({
         target: "html",
@@ -2214,6 +2214,7 @@ export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, re
         requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
         budgetRelaxed: relaxed.bytes,
         requestBudgetRelaxed: relaxed.requests,
+        localAssetBytes,
         badge: pageBadge(ast),
         build: (badgeText, proofJson) => {
             const { doc, body } = assembleHtml(ast, css, js, registry, {

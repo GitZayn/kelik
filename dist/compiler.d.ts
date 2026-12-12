@@ -38,6 +38,7 @@ import { type ProofRecord } from "./proof.js";
 import { type ExpandOptions } from "./expand.js";
 import type { LiveProjectConfig, LiveRow } from "./live/model.js";
 import { type AssetManifest } from "./assets/manifest.js";
+import { type PageWeight } from "./budget.js";
 export type { Target };
 export type { ExpandOptions, IncludeResolver, LayoutResolver, ProjectPage, ResolvedFile } from "./expand.js";
 export interface CompileOptions {
@@ -131,6 +132,17 @@ export interface CompileOptions {
      * Absent tables snapshot from their RECORD seeds.
      */
     liveSnapshots?: Record<string, LiveRow[]>;
+    /**
+     * Measured local file sizes by project-relative path (3.20),
+     * supplied by `kelik build`/`compile`/`check`. Referenced local
+     * subresources (images, fonts, media) then count toward the
+     * BUDGET page-weight cap alongside the document and manifest
+     * bytes, and the proof records the total weight. A referenced
+     * local file with no supplied size makes a set BUDGET fail
+     * KL3022 (the weight cannot be verified). Omit for pure-source
+     * compiles: budget then caps document + manifest bytes only.
+     */
+    assetSizes?: Record<string, number>;
 }
 export interface CompileStats {
     /** UTF-8 byte size of the output document. */
@@ -157,6 +169,12 @@ export interface CompileStats {
     proofBytes: number;
     /** Typical-variant asset bytes (spec 3.6; 0 without a manifest). */
     assetBytes: number;
+    /** Measured referenced local-file bytes (3.20; 0 when unmeasured). */
+    localAssetBytes: number;
+    /** Total page weight: document + manifest + local bytes (3.20). */
+    totalBytes: number;
+    /** Distinct subresource requests, local + external (3.20). */
+    totalRequests: number;
 }
 export interface CompileResult {
     /** Generated document (canvas hybrid or HTML page), or null on failure. */
@@ -176,6 +194,8 @@ export interface CompileResult {
     proof: ProofRecord | null;
     /** Named byte contributors of the output (runtime/scene/mirror/css/body/proof/shell). */
     parts: Record<string, number>;
+    /** Total page-weight measurement (3.20); null when nothing was generated. */
+    weight: PageWeight | null;
     /** Whether this compile produced a Click-to-Edit page (spec 2.1). */
     edit: boolean;
     /**

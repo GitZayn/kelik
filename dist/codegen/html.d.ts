@@ -60,5 +60,5 @@ export declare function proofAssetsClaim(ast: ProgramNode, manifest: AssetManife
 export declare function generateHtmlFull(ast: ProgramNode, css: string, js: string, registry?: PluginRegistry, budgetBytes?: number | null, assets?: AssetManifest, requestBudgetLimit?: number | null, live?: {
     config?: LiveProjectConfig | null;
     snapshots?: Record<string, LiveRow[]>;
-}): AssembledDocument;
+}, localAssetBytes?: number): AssembledDocument;
 export declare function generateHtml(ast: ProgramNode, css: string, js: string, registry?: PluginRegistry): string;
