@@ -3558,7 +3558,7 @@ class Parser {
     }
     this.expectEndOfLine("SHOP", opener);
     const props = this.parsePreludeProps(new Set([
-      "CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "CLASS",
+      "CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "AUTH", "CLASS",
     ]));
     const products: ShopProductNode[] = [];
     const discounts: ShopDiscountNode[] = [];

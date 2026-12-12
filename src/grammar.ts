@@ -17,10 +17,10 @@
  */
 
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.17";
+export const SPEC_VERSION = "3.18";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.17.0";
+export const COMPILER_VERSION = "3.18.0";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -798,6 +798,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "COD", type: "boolean", required: false, description: "Spec 3.17. TRUE enables Cash on Delivery checkout." },
       { name: "ORDERS", type: "string", required: false, description: "Spec 3.17. https endpoint receiving order JSON (feeds the Studio orders inbox). KL3163 when not https." },
       { name: "ACCOUNTS", type: "boolean", required: false, description: "Spec 3.17. TRUE enables optional customer accounts (sign-in, order history, saved details). Guest checkout is always available." },
+      { name: "AUTH", type: "string", required: false, description: "Spec 3.18. https endpoint on the merchant's own backend for customer sign-in/sign-up. Passwords go only to that backend, never to Kelik; without it the account form explains accounts are not connected and guest checkout still works. KL3163 when not https." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
     ],
     children: ["PRODUCT", "DISCOUNT"],
