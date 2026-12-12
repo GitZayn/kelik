@@ -456,3 +456,8 @@ pre.snippet {
 .inbox-status[data-status="done"] { background: #eef6f1; color: #0b4d36; }
 #tab-inbox select { min-height: 44px; font: inherit; max-width: 100%; }
 #tab-inbox a { overflow-wrap: anywhere; }
+
+.theme-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:16px 0}
+.theme-card{border:1px solid var(--border,#d9e2ec);border-radius:14px;padding:14px}
+.theme-swatch{border-radius:10px;padding:14px;margin-bottom:10px}
+.tabs{flex-wrap:wrap}
