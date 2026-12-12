@@ -11,27 +11,34 @@
 
 import {
   PACKS,
-  SNIPPETS,
   blankPageSource,
   buildProject,
-  deleteSection,
   deployPlan,
   deserializeProject,
-  duplicateSection,
   generateSite,
-  getSectionStyleProps,
-  insertSnippet,
   listDataTables,
-  listSections,
-  moveSection,
   repairProjectFiles,
   serializeProject,
-  setSectionProp,
-  setSectionText,
   verifyDocument,
   COMPILER_VERSION,
   shopItemsFromSource,
   skuFromName,
+  teamCan,
+  formatMoney,
+  inviteTeamMember,
+  searchOrders,
+  setOrderStatusWithEmail,
+  addOrderNoteInStudio,
+  refundOrderInStudio,
+  setRefundStatusInStudio,
+  studioCustomers,
+  updateCustomerNote,
+  studioSalesReport,
+  salesReportCsv,
+  moderateReview,
+  reviewAggregate,
+  dueAbandonedCarts,
+  abandonedReminderMessage,
   upsertProductInSource,
   deleteProductFromSource,
   upsertDiscountInSource,
@@ -47,6 +54,7 @@ import {
   isValidDomain,
   checkPropagation,
 } from "./lib/index.js";
+import { createBuilder } from "./builder.js";
 
 /* ------------------------------------------------------------------ */
 /* Built-in demo project                                               */
@@ -321,6 +329,7 @@ const els = {
   previewTitle: $("#previewTitle"),
   compileStatus: $("#compileStatus"),
   propPanel: $("#propPanel"),
+  builderBar: $("#builderBar"),
   toast: $("#toast"),
   sourceEditor: $("#sourceEditor"),
   briefModal: $("#briefModal"),
@@ -433,13 +442,45 @@ function compileCurrent() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Rendering                                                           */
+/* Kelik Builder (visual page builder inside Kelik Studio, the CMS;   */
+/* blocks save as .kelik language source underneath)                   */
 /* ------------------------------------------------------------------ */
 
-const CONTAINER_KINDS = new Set([
-  "HEADER", "NAV", "MAIN", "SECTION", "FOOTER", "DIV", "LIST", "TABLE",
-  "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR", "FORM",
-]);
+const builder = createBuilder(
+  {
+    getSource: () => currentPage().source,
+    getPage: () => currentPage(),
+    getSelected: () => state.selected,
+    select: (index) => selectSection(index),
+    applyEdit: (edit, opts) => applySourceEdit(edit, opts),
+    setSourceDirect: (source) => {
+      currentPage().source = source;
+      refresh();
+    },
+    compileState: () => {
+      compileCurrent();
+      return {
+        diagnostics: lastDiagnostics,
+        html: lastHtml,
+        verifyOk: lastHtml !== null ? verifyDocument(lastHtml).ok : null,
+      };
+    },
+    download: (filename, content, type) => download(filename, content, type),
+    toast: (message) => toast(message),
+    isPhone: () => phoneQuery.matches,
+    setView: (name) => setView(name),
+    getPropTarget: () => state.propTarget,
+    setPropTarget: (target) => {
+      state.propTarget = target;
+      save();
+    },
+  },
+  els,
+);
+
+/* ------------------------------------------------------------------ */
+/* Rendering                                                           */
+/* ------------------------------------------------------------------ */
 
 function renderTopbar() {
   if (document.activeElement !== els.projectName) els.projectName.value = state.projectName;
@@ -461,139 +502,11 @@ function renderTopbar() {
 }
 
 function renderPalette() {
-  els.palette.innerHTML = SNIPPETS.map(
-    (s) =>
-      `<button class="snippet-btn" type="button" data-snippet="${esc(s.id)}"><strong>${esc(s.name)}</strong><span>${esc(s.description)}</span></button>`,
-  ).join("");
-  els.palette.querySelectorAll("[data-snippet]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const snippet = SNIPPETS.find((s) => s.id === btn.dataset.snippet);
-      if (!snippet) return;
-      const at = Math.min(state.selected + 1, listSections(currentPage().source).length);
-      applySourceEdit(() => insertSnippet(currentPage().source, at, snippet.source), {
-        select: at,
-        message: `${snippet.name} section added`,
-      });
-      if (phoneQuery.matches) setView("edit");
-    });
-  });
+  builder.renderPalette();
 }
-
-const ICONS = {
-  grip: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="5" cy="3" r="1.4" fill="currentColor"/><circle cx="11" cy="3" r="1.4" fill="currentColor"/><circle cx="5" cy="8" r="1.4" fill="currentColor"/><circle cx="11" cy="8" r="1.4" fill="currentColor"/><circle cx="5" cy="13" r="1.4" fill="currentColor"/><circle cx="11" cy="13" r="1.4" fill="currentColor"/></svg>',
-  up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l5 6H3z" fill="currentColor"/></svg>',
-  down: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13L3 7h10z" fill="currentColor"/></svg>',
-  copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
-  trash: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M6 4V2h4v2M4 4l1 10h6l1-10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-};
 
 function renderSections() {
-  const sections = listSections(currentPage().source);
-  if (state.selected >= sections.length) state.selected = Math.max(0, sections.length - 1);
-  if (sections.length === 0) {
-    els.sectionList.innerHTML = '<p class="prop-empty">No sections yet — add one from the palette, or fix the page source.</p>';
-    return;
-  }
-  els.sectionList.innerHTML = sections
-    .map(
-      (s) => `
-      <article class="section-card${s.index === state.selected ? " selected" : ""}" draggable="true" data-index="${s.index}" tabindex="0" aria-label="Section ${s.index + 1}: ${esc(s.label)}">
-        <div class="section-card-head">
-          <span class="drag-handle" title="Drag to reorder">${ICONS.grip}</span>
-          <span class="kind-chip">${esc(s.kind)}</span>
-          <span class="section-label">${esc(s.label)}</span>
-        </div>
-        <div class="section-meta">${s.texts.length} editable text${s.texts.length === 1 ? "" : "s"}</div>
-        <div class="section-actions">
-          <button class="icon-btn" type="button" data-act="up" title="Move up">${ICONS.up} Up</button>
-          <button class="icon-btn" type="button" data-act="down" title="Move down">${ICONS.down} Down</button>
-          <button class="icon-btn" type="button" data-act="dup" title="Duplicate">${ICONS.copy} Duplicate</button>
-          <button class="icon-btn danger" type="button" data-act="del" title="Delete">${ICONS.trash} Delete</button>
-        </div>
-      </article>`,
-    )
-    .join("");
-
-  els.sectionList.querySelectorAll(".section-card").forEach((card) => {
-    const index = Number(card.dataset.index);
-    card.addEventListener("click", (event) => {
-      if (event.target.closest("[data-act]")) return;
-      selectSection(index);
-      if (phoneQuery.matches) setView("edit");
-    });
-    card.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        selectSection(index);
-        if (phoneQuery.matches) setView("edit");
-      }
-    });
-    card.querySelectorAll("[data-act]").forEach((btn) => {
-      btn.addEventListener("click", () => sectionAction(btn.dataset.act, index));
-    });
-    card.addEventListener("dragstart", (event) => {
-      dragIndex = index;
-      card.classList.add("dragging");
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", String(index));
-    });
-    card.addEventListener("dragend", () => {
-      dragIndex = null;
-      clearDropMarks();
-      card.classList.remove("dragging");
-    });
-    card.addEventListener("dragover", (event) => {
-      if (dragIndex === null || dragIndex === index) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-      const rect = card.getBoundingClientRect();
-      const after = event.clientY > rect.top + rect.height / 2;
-      clearDropMarks();
-      card.classList.add(after ? "drop-after" : "drop-before");
-      dropTarget = after ? index + 1 : index;
-    });
-    card.addEventListener("drop", (event) => {
-      event.preventDefault();
-      if (dragIndex === null || dropTarget === null) return;
-      let to = dropTarget;
-      if (dragIndex < to) to -= 1;
-      const from = dragIndex;
-      dragIndex = null;
-      dropTarget = null;
-      clearDropMarks();
-      if (to !== from) {
-        applySourceEdit(() => moveSection(currentPage().source, from, to), { select: to });
-      }
-    });
-  });
-}
-
-let dragIndex = null;
-let dropTarget = null;
-function clearDropMarks() {
-  els.sectionList
-    .querySelectorAll(".drop-before, .drop-after")
-    .forEach((el) => el.classList.remove("drop-before", "drop-after"));
-}
-
-function sectionAction(action, index) {
-  const source = currentPage().source;
-  const count = listSections(source).length;
-  if (action === "up" && index > 0) {
-    applySourceEdit(() => moveSection(source, index, index - 1), { select: index - 1 });
-  } else if (action === "down" && index < count - 1) {
-    applySourceEdit(() => moveSection(source, index, index + 1), { select: index + 1 });
-  } else if (action === "dup") {
-    applySourceEdit(() => duplicateSection(source, index), {
-      select: index + 1,
-      message: "Section duplicated",
-    });
-  } else if (action === "del") {
-    applySourceEdit(() => deleteSection(source, index), {
-      select: Math.max(0, index - 1),
-      message: "Section deleted",
-    });
-  }
+  builder.renderBlocks();
 }
 
 function selectSection(index) {
@@ -625,170 +538,8 @@ function renderPreview() {
   }
 }
 
-const PROP_LABELS = {
-  URL: "Link URL",
-  ALT: "Alt text",
-  CAPTION: "Caption",
-  NAME: "Field name",
-  PLACEHOLDER: "Placeholder",
-  SOURCE: "Source",
-  TITLE: "Title",
-  QUOTE: "Quote",
-  AUTHOR: "Author",
-  ROLE: "Role",
-  LABEL: "Label",
-  DONE: "Done text",
-};
-
-function textFieldLabel(text, seen) {
-  const field = text.path.split("#")[1] ?? "text";
-  let base = "Text";
-  if (field.startsWith("prop:")) base = PROP_LABELS[field.slice(5)] ?? field.slice(5);
-  seen[base] = (seen[base] ?? 0) + 1;
-  return { label: base, ordinal: seen[base] };
-}
-
 function renderProps() {
-  const sections = listSections(currentPage().source);
-  const section = sections[state.selected];
-  if (!section) {
-    els.propPanel.innerHTML = '<p class="prop-empty">Select a section to edit its text and styles.</p>';
-    return;
-  }
-  const seen = {};
-  const texts = section.texts.map((t) => ({ ...t, ...textFieldLabel(t, seen) }));
-  const counts = {};
-  texts.forEach((t) => {
-    counts[t.label] = (counts[t.label] ?? 0) + 1;
-  });
-
-  const isContainer = CONTAINER_KINDS.has(section.kind);
-  const styleProps = isContainer
-    ? getSectionStyleProps(currentPage().source, section.index)
-    : { base: {}, mobile: {}, tablet: {} };
-  const targetValues = styleProps[state.propTarget] ?? {};
-  const hex = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? "") ? value : "#000000");
-
-  els.propPanel.innerHTML = `
-    <div class="prop-section-head">
-      <span class="kind-chip">${esc(section.kind)}</span>
-      <div class="section-label">${esc(section.label)}</div>
-    </div>
-    <div class="prop-group">
-      <h3>Text</h3>
-      ${
-        texts.length === 0
-          ? '<p class="prop-empty">This section has no editable text.</p>'
-          : texts
-              .map(
-                (t) => `
-        <div class="text-field">
-          <label for="text-${esc(t.path)}">${esc(t.label)}${counts[t.label] > 1 ? ` ${t.ordinal}` : ""} <span class="path">${esc(t.path)}</span></label>
-          ${
-            t.text.length > 60
-              ? `<textarea id="text-${esc(t.path)}" data-text-path="${esc(t.path)}" rows="3">${esc(t.text)}</textarea>`
-              : `<input id="text-${esc(t.path)}" data-text-path="${esc(t.path)}" type="text" value="${esc(t.text)}">`
-          }
-        </div>`,
-              )
-              .join("")
-      }
-    </div>
-    <div class="prop-group">
-      <h3>Style</h3>
-      ${
-        isContainer
-          ? `
-      <div class="segmented" role="group" aria-label="Style target">
-        <button class="seg-btn" type="button" data-target="base" aria-pressed="${state.propTarget === "base"}">Base</button>
-        <button class="seg-btn" type="button" data-target="mobile" aria-pressed="${state.propTarget === "mobile"}">Mobile</button>
-        <button class="seg-btn" type="button" data-target="tablet" aria-pressed="${state.propTarget === "tablet"}">Tablet</button>
-      </div>
-      <p class="prop-note">Mobile and Tablet edits write a generated <code>studio-*</code> class variant in STYLES; Base edits write instance props. Clear a value to remove it.</p>
-      <div class="prop-row">
-        <label for="prop-BACKGROUND">Background</label>
-        <div class="color-pair">
-          <input type="color" id="color-BACKGROUND" data-color-for="BACKGROUND" value="${hex(targetValues.BACKGROUND)}" aria-label="Background colour picker">
-          <input class="prop-input" id="prop-BACKGROUND" data-prop="BACKGROUND" type="text" value="${esc(targetValues.BACKGROUND ?? "")}" placeholder="#FFFFFF">
-        </div>
-      </div>
-      <div class="prop-row">
-        <label for="prop-COLOR">Text colour</label>
-        <div class="color-pair">
-          <input type="color" id="color-COLOR" data-color-for="COLOR" value="${hex(targetValues.COLOR)}" aria-label="Text colour picker">
-          <input class="prop-input" id="prop-COLOR" data-prop="COLOR" type="text" value="${esc(targetValues.COLOR ?? "")}" placeholder="#1F2937">
-        </div>
-      </div>
-      <div class="prop-row">
-        <label for="prop-PADDING">Padding</label>
-        <input class="prop-input" id="prop-PADDING" data-prop="PADDING" type="text" value="${esc(targetValues.PADDING ?? "")}" placeholder="48px 24px">
-      </div>
-      <div class="prop-row">
-        <label for="prop-RADIUS">Corner radius</label>
-        <input class="prop-input" id="prop-RADIUS" data-prop="RADIUS" type="text" value="${esc(targetValues.RADIUS ?? "")}" placeholder="16px">
-      </div>
-      <div class="prop-row">
-        <label for="prop-ALIGN">Alignment</label>
-        <select class="prop-input" id="prop-ALIGN" data-prop="ALIGN">
-          <option value=""${!targetValues.ALIGN ? " selected" : ""}>Default</option>
-          <option value="left"${targetValues.ALIGN === "left" ? " selected" : ""}>Left</option>
-          <option value="center"${targetValues.ALIGN === "center" ? " selected" : ""}>Center</option>
-          <option value="right"${targetValues.ALIGN === "right" ? " selected" : ""}>Right</option>
-        </select>
-      </div>`
-          : `<p class="prop-note">Style props apply to container sections (SECTION, DIV, FOOTER…). This ${esc(section.kind)} section's text is editable above.</p>`
-      }
-    </div>`;
-
-  els.propPanel.querySelectorAll("[data-text-path]").forEach((input) => {
-    const apply = debounce(() => {
-      applySourceEdit(
-        () => setSectionText(currentPage().source, section.index, input.dataset.textPath, input.value),
-        { keepProps: true },
-      );
-    }, 450);
-    input.addEventListener("input", apply);
-    input.addEventListener("change", () => {
-      applySourceEdit(
-        () => setSectionText(currentPage().source, section.index, input.dataset.textPath, input.value),
-        { keepProps: true },
-      );
-    });
-  });
-
-  els.propPanel.querySelectorAll("[data-target]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.propTarget = btn.dataset.target;
-      save();
-      renderProps();
-    });
-  });
-
-  const applyProp = (name, value) => {
-    applySourceEdit(
-      () =>
-        setSectionProp(
-          currentPage().source,
-          section.index,
-          name,
-          value,
-          state.propTarget === "base" ? undefined : state.propTarget,
-        ),
-      { keepProps: true },
-    );
-  };
-  els.propPanel.querySelectorAll("[data-prop]").forEach((input) => {
-    const apply = debounce(() => applyProp(input.dataset.prop, input.value.trim()), 450);
-    input.addEventListener("input", apply);
-    input.addEventListener("change", () => applyProp(input.dataset.prop, input.value.trim()));
-  });
-  els.propPanel.querySelectorAll("[data-color-for]").forEach((picker) => {
-    picker.addEventListener("input", () => {
-      const text = els.propPanel.querySelector(`[data-prop="${picker.dataset.colorFor}"]`);
-      if (text) text.value = picker.value;
-      applyProp(picker.dataset.colorFor, picker.value);
-    });
-  });
+  builder.renderProps();
 }
 
 function renderDiagnostics() {
@@ -1003,7 +754,18 @@ function renderData() {
    shop model; every edit re-runs the build gate and reverts on
    error. Orders inbox + team invites as before. Local mode is
    labelled: with a backend, roles are enforced server-side. */
-const STUDIO_ACTOR = { email: "owner@studio.local", role: "owner", invitedBy: "", status: "active" };
+/* Shop role (spec 3.19): the actor Studio acts as in local mode.
+   Owner: everything. Editor: products/orders/discounts, never
+   payments or invites. Viewer: read-only. The pure models in
+   src/studio/shop.ts throw for actions a role cannot take, and
+   the screens below disable those controls up front; with a
+   merchant backend the same matrix is enforced server-side. */
+function shopActor() {
+  let role = "owner";
+  try { role = localStorage.getItem("kelik-shop-role") || "owner"; } catch (e) { /* local only */ }
+  if (!["owner", "editor", "viewer"].includes(role)) role = "owner";
+  return { email: `${role}@studio.local`, role, invitedBy: "", status: "active" };
+}
 
 function applyShopEdit(edit, message) {
   const page = currentPage();
@@ -1025,25 +787,94 @@ function applyShopEdit(edit, message) {
     toast(`Build gate stopped that edit: ${errors[0].code} ${errors[0].message}`);
     return false;
   }
+  // Record the shop edit in Builder undo history before refresh,
+  // so builder.sync() keeps history instead of resetting it.
+  builder.record(next);
   refresh();
   renderShop();
   toast(`${message} — build gate passed`);
   return true;
 }
 
-function renderShop() {
-  const panel = $("#tab-shop");
-  const source = currentPage().source;
-  const { products, discounts, hasShop } = shopItemsFromSource(source);
-  let orders = [];
+/* Local-mode shop data: orders/reviews/abandoned carts the
+   published shop saved in this browser (kelik-orders-*,
+   kelik-reviews-*, kelik-abandoned-*). With a merchant backend
+   the same screens read its endpoints; Kelik stores nothing. */
+function loadLocalEntries(prefix) {
+  const entries = [];
   try {
     Object.keys(localStorage)
-      .filter((k) => k.startsWith("kelik-orders-"))
-      .forEach((k) => { orders = orders.concat(JSON.parse(localStorage.getItem(k) || "[]")); });
+      .filter((k) => k.startsWith(prefix))
+      .sort()
+      .forEach((key) => {
+        const list = JSON.parse(localStorage.getItem(key) || "[]");
+        if (Array.isArray(list)) list.forEach((item) => entries.push({ key, item }));
+      });
   } catch (e) { /* local store unavailable */ }
-  orders.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return entries;
+}
+
+function saveLocalEntries(entries) {
+  const byKey = new Map();
+  entries.forEach(({ key, item }) => {
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(item);
+  });
+  try {
+    byKey.forEach((list, key) => localStorage.setItem(key, JSON.stringify(list)));
+  } catch (e) { /* ignore */ }
+}
+
+function normaliseOrder(order) {
+  const totalMinor = Number.isFinite(order.totalMinor)
+    ? order.totalMinor
+    : Math.round((parseFloat(String(order.total || "0").replace(/[^0-9.]/g, "")) || 0) * 100);
+  return {
+    ...order,
+    id: String(order.id || "order"),
+    customerEmail: order.customerEmail || null,
+    lines: Array.isArray(order.lines) ? order.lines : [],
+    totalMinor,
+    status: order.status || "new",
+    method: order.method || "manual",
+    createdAt: order.createdAt || new Date(0).toISOString(),
+    notes: Array.isArray(order.notes) ? order.notes : [],
+    refunds: Array.isArray(order.refunds) ? order.refunds : [],
+  };
+}
+
+function moneyText(minor, currency) {
+  const symbol = !currency || currency === "GBP" || currency === "£" ? "£"
+    : currency === "USD" || currency === "$" ? "$"
+    : currency === "EUR" || currency === "€" ? "€"
+    : `${currency} `;
+  return formatMoney(symbol, Math.round(minor || 0));
+}
+
+const ORDER_STATUSES = ["new", "on-hold", "paid", "processing", "shipped", "completed", "cancelled", "failed", "refunded"];
+const REFUND_STATUSES = ["manual", "requested", "approved", "processed", "rejected"];
+
+function renderShop() {
+  const panel = $("#tab-shop");
+  const actor = shopActor();
+  const canEdit = teamCan(actor.role, "edit-products");
+  const canManage = teamCan(actor.role, "manage-orders");
+  const canDiscount = teamCan(actor.role, "manage-discounts");
+  const canInvite = teamCan(actor.role, "invite-users");
+  const source = currentPage().source;
+  const { products, discounts, hasShop } = shopItemsFromSource(source);
+  const orderEntries = loadLocalEntries("kelik-orders-")
+    .map((entry) => ({ key: entry.key, item: normaliseOrder(entry.item) }));
+  const orders = orderEntries.map((entry) => entry.item)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const reviewEntries = loadLocalEntries("kelik-reviews-");
+  const reviews = reviewEntries.map((entry) => entry.item);
+  const abandonedEntries = loadLocalEntries("kelik-abandoned-");
+  const abandoned = abandonedEntries.map((entry) => entry.item);
   let team = [];
   try { team = JSON.parse(localStorage.getItem("kelik-team") || "[]"); } catch (e) { team = []; }
+  let customerNotes = {};
+  try { customerNotes = JSON.parse(localStorage.getItem("kelik-customer-notes") || "{}"); } catch (e) { customerNotes = {}; }
   const low = products.filter((p) => p.stock !== "" && Number(p.stock) <= 3);
   const editing = renderShop.editingSku
     ? products.find((p) => p.sku === renderShop.editingSku)
@@ -1051,9 +882,34 @@ function renderShop() {
   const editingDiscount = renderShop.editingCode
     ? discounts.find((d) => d.code === renderShop.editingCode)
     : null;
+  const shownOrders = searchOrders(orders, {
+    query: renderShop.orderQuery,
+    status: renderShop.orderStatus || undefined,
+  });
+  const customers = studioCustomers(orders, renderShop.customerQuery)
+    .map((c) => ({ ...c, notes: customerNotes[c.email] ?? c.notes }));
+  const report = studioSalesReport(orders, {
+    from: renderShop.reportFrom || undefined,
+    to: renderShop.reportTo || undefined,
+  });
+  const allRefunds = orders.flatMap((o) => (o.refunds || []).map((r) => ({ order: o, refund: r })));
+  const dueCarts = dueAbandonedCarts(abandoned, 24);
+  const pendingReviews = reviews.filter((r) => r.status === "pending").length;
+  const readOnlyNote = canManage ? "" :
+    `<p class="prop-empty">You are viewing as <strong>${esc(actor.role)}</strong> — read-only. Switch role above to make changes; with a backend connected, roles are enforced server-side.</p>`;
+
   panel.innerHTML =
-    `<p><strong>Shop</strong> on ${esc(currentPage().name)} — local mode: orders and team below live in this browser. With a backend connected, the same roles (owner / editor / viewer) are enforced server-side, and payment settings stay owner-only. Product edits write to the page source and must pass the build gate (price, stock and checkout guarantees) or they are reverted.</p>` +
-    `<h3>${editing ? `Edit product — ${esc(editing.name || editing.sku)}` : "Add a product"}</h3>` +
+    `<p><strong>Shop</strong> on ${esc(currentPage().name)} — local mode: orders, reviews and abandoned carts below live in this browser. With a backend connected, the same roles (owner / editor / viewer) are enforced server-side, and payment settings stay owner-only. Product edits write to the page source and must pass the build gate (price, stock and checkout guarantees) or they are reverted.</p>` +
+    `<form id="shopRoleForm" class="shop-form"><label>Acting role <select name="role" id="shopRole">` +
+    ["owner", "editor", "viewer"].map((r) => `<option value="${r}"${r === actor.role ? " selected" : ""}>${r[0].toUpperCase() + r.slice(1)}</option>`).join("") +
+    `</select></label></form>` + readOnlyNote +
+    `<nav class="shop-nav" aria-label="Shop screens">` +
+    [["Products", products.length], ["Orders", orders.length], ["Customers", customers.length],
+     ["Reports", ""], ["Refunds", allRefunds.length], ["Reviews", pendingReviews ? `${pendingReviews} pending` : reviews.length],
+     ["Abandoned carts", dueCarts.length ? `${dueCarts.length} due` : abandoned.length], ["Team", team.length]]
+      .map(([label, count]) => `<a class="btn btn-small" href="#shop-${label.toLowerCase().replace(/[^a-z]+/g, "-")}">${label}${count !== "" ? ` (${count})` : ""}</a>`).join("") +
+    `</nav>` +
+    `<h3 id="shop-products">${editing ? `Edit product — ${esc(editing.name || editing.sku)}` : "Add a product"}</h3>` +
     (hasShop ? "" : `<p class="prop-empty">No SHOP block on this page yet — adding the first product creates one with Cash on Delivery and customer accounts on. Add card/PayPal/WhatsApp routes in the Source tab.</p>`) +
     `<form id="productForm" class="shop-form">` +
     `<label>Product name <input name="name" type="text" required value="${esc(editing?.name ?? "")}" placeholder="Blue mug"></label>` +
@@ -1062,16 +918,16 @@ function renderShop() {
     `<label>Photo description (alt text) <input name="alt" type="text" value="${esc(editing?.alt ?? "")}" placeholder="Blue ceramic mug"></label>` +
     `<label>Stock (blank = unlimited, 0 = out of stock) <input name="stock" type="number" min="0" step="1" value="${esc(editing?.stock ?? "")}"></label>` +
     `<label class="shop-wide">Description <input name="description" type="text" value="${esc(editing?.description ?? "")}" placeholder="Sturdy stoneware mug, 350ml."></label>` +
-    `<div class="shop-actions"><button class="btn btn-primary" type="submit">${editing ? "Save product" : "Add product"}</button>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit" ${canEdit ? "" : "disabled"}>${editing ? "Save product" : "Add product"}</button>` +
     (editing ? `<button class="btn" type="button" id="productCancel">Cancel edit</button>` : "") +
     `</div></form>` +
     `<h3>Products (${products.length})</h3>` +
     (products.length === 0
       ? `<p class="prop-empty">No products yet — add your first one above.</p>`
       : products.map((p) =>
-          `<p class="shop-row"><span>${esc(p.name || p.sku)} — ${esc(p.price)}${p.stock !== "" ? ` · stock ${esc(p.stock)}` : ""}${p.stock === "0" ? " · <strong>out of stock</strong>" : ""}</span>` +
-          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-edit-product="${esc(p.sku)}">Edit</button>` +
-          `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-product="${esc(p.sku)}">Delete</button></span></p>`,
+          `<p class="shop-row"><span>${esc(p.name || p.sku)} — ${esc(p.price)}${(p.variations || []).length ? ` · ${p.variations.length} variations` : ""}${p.categories ? ` · ${esc(p.categories)}` : ""}${p.stock !== "" ? ` · stock ${esc(p.stock)}` : ""}${p.stock === "0" ? " · <strong>out of stock</strong>" : ""}</span>` +
+          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-edit-product="${esc(p.sku)}" ${canEdit ? "" : "disabled"}>Edit</button>` +
+          `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-product="${esc(p.sku)}" ${canEdit ? "" : "disabled"}>Delete</button></span></p>`,
         ).join("") +
         (low.length ? `<p><strong>Low stock:</strong> ${low.map((p) => `${esc(p.name || p.sku)} (${esc(p.stock)} left)`).join(", ")}</p>` : `<p>Stock healthy — nothing low.</p>`)) +
     `<h3>${editingDiscount ? `Edit discount — ${esc(editingDiscount.code)}` : "Add a discount code"}</h3>` +
@@ -1079,32 +935,164 @@ function renderShop() {
     `<label>Code <input name="code" type="text" required value="${esc(editingDiscount?.code ?? "")}" placeholder="WELCOME10" ${editingDiscount ? "readonly" : ""}></label>` +
     `<label>Percent off <input name="percent" type="number" min="1" max="100" step="any" value="${esc(editingDiscount?.percent ?? "")}" placeholder="10"></label>` +
     `<label>Or amount off <input name="amount" type="text" inputmode="decimal" value="${esc(editingDiscount?.amount ?? "")}" placeholder="5.00"></label>` +
-    `<div class="shop-actions"><button class="btn btn-primary" type="submit">${editingDiscount ? "Save discount" : "Add discount"}</button>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit" ${canDiscount ? "" : "disabled"}>${editingDiscount ? "Save discount" : "Add discount"}</button>` +
     (editingDiscount ? `<button class="btn" type="button" id="discountCancel">Cancel edit</button>` : "") +
     `</div></form>` +
     (discounts.length
       ? discounts.map((d) =>
-          `<p class="shop-row"><span>${esc(d.code)} — ${d.percent ? `${esc(d.percent)}% off` : `${esc(d.amount)} off`}</span>` +
-          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-edit-discount="${esc(d.code)}">Edit</button>` +
-          `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-discount="${esc(d.code)}">Delete</button></span></p>`,
+          `<p class="shop-row"><span>${esc(d.code)} — ${d.percent ? `${esc(d.percent)}% off` : `${esc(d.amount)} off`}${d.expires ? ` · expires ${esc(d.expires)}` : ""}${d.minSpend ? ` · min spend ${esc(d.minSpend)}` : ""}</span>` +
+          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-edit-discount="${esc(d.code)}" ${canDiscount ? "" : "disabled"}>Edit</button>` +
+          `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-discount="${esc(d.code)}" ${canDiscount ? "" : "disabled"}>Delete</button></span></p>`,
         ).join("")
       : `<p class="prop-empty">No discount codes yet.</p>`) +
-    `<h3>Orders inbox (${orders.length})</h3>` +
-    (orders.length === 0
-      ? `<p class="prop-empty">No orders yet. Orders placed on the published shop appear here (or at your ORDERS endpoint).</p>`
-      : orders.map((o) => `<p>${esc(o.id)} · ${esc(o.method)} · ${esc(o.total || "")} · <strong>${esc(o.status)}</strong>${o.customerEmail ? ` · ${esc(o.customerEmail)}` : " · guest"}</p>`).join("")) +
-    `<h3>Team</h3>` +
+
+    /* Orders: search, status, notes, refund entry. */
+    `<h3 id="shop-orders">Orders inbox (${orders.length})</h3>` +
+    `<form id="orderFilterForm" class="shop-form">` +
+    `<label>Search orders <input name="query" type="search" value="${esc(renderShop.orderQuery)}" placeholder="Name, email, product or order id"></label>` +
+    `<label>Status <select name="status"><option value="">All statuses</option>` +
+    ORDER_STATUSES.map((s) => `<option value="${s}"${renderShop.orderStatus === s ? " selected" : ""}>${s}</option>`).join("") +
+    `</select></label><div class="shop-actions"><button class="btn" type="submit">Filter</button></div></form>` +
+    (shownOrders.length === 0
+      ? `<p class="prop-empty">${orders.length === 0 ? "No orders yet. Orders placed on the published shop appear here (or at your ORDERS endpoint)." : "No orders match that filter."}</p>`
+      : shownOrders.map((o) =>
+          `<details class="shop-order"><summary>${esc(o.id)} · ${esc(String(o.createdAt).slice(0, 10))} · ${esc(o.method)} · ${esc(moneyText(o.totalMinor, o.currency))} · <strong>${esc(o.status)}</strong>${o.customerEmail ? ` · ${esc(o.customerEmail)}` : " · guest"}</summary>` +
+          `<p>${o.lines.map((l) => `${esc(l.qty)} × ${esc(l.name)}${l.optionsLabel ? ` (${esc(l.optionsLabel)})` : ""}`).join(", ") || "No lines recorded"}</p>` +
+          `<p>Subtotal ${esc(moneyText(o.subtotalMinor ?? o.totalMinor, o.currency))}` +
+          `${o.discountMinor ? ` · discount −${esc(moneyText(o.discountMinor, o.currency))}` : ""}` +
+          `${o.shippingMinor ? ` · shipping ${esc(moneyText(o.shippingMinor, o.currency))}` : ""}` +
+          `${o.taxMinor ? ` · tax ${esc(moneyText(o.taxMinor, o.currency))}` : ""}` +
+          ` · total <strong>${esc(moneyText(o.totalMinor, o.currency))}</strong></p>` +
+          ((o.notes || []).length ? `<ul class="shop-notes">${o.notes.map((n) => `<li>${esc(n.visibility || "internal")} · ${esc(n.author || "")} · ${esc(n.text)}</li>`).join("")}</ul>` : "") +
+          `<form class="shop-form" data-order-status="${esc(o.id)}"><label>Status <select name="status">` +
+          ORDER_STATUSES.map((s) => `<option value="${s}"${o.status === s ? " selected" : ""}>${s}</option>`).join("") +
+          `</select></label><div class="shop-actions"><button class="btn btn-small" type="submit" ${canManage ? "" : "disabled"}>Save status</button></div></form>` +
+          `<form class="shop-form" data-order-note="${esc(o.id)}"><label class="shop-wide">Add note <input name="text" type="text" required placeholder="Packed and ready"></label>` +
+          `<label>Visibility <select name="visibility"><option value="internal">Internal</option><option value="customer">Customer</option></select></label>` +
+          `<div class="shop-actions"><button class="btn btn-small" type="submit" ${canManage ? "" : "disabled"}>Add note</button></div></form>` +
+          `<form class="shop-form" data-order-refund="${esc(o.id)}"><label>Refund amount <input name="amount" type="text" inputmode="decimal" required placeholder="12.50"></label>` +
+          `<label>Reason <input name="reason" type="text" placeholder="Damaged in transit"></label>` +
+          `<label>Restock items <select name="restock"><option value="no">No</option><option value="yes">Yes</option></select></label>` +
+          `<div class="shop-actions"><button class="btn btn-small" type="submit" ${canManage ? "" : "disabled"}>Record refund</button></div></form>` +
+          `</details>`,
+        ).join("")) +
+
+    /* Customers derived from orders. */
+    `<h3 id="shop-customers">Customers (${customers.length})</h3>` +
+    `<form id="customerSearchForm" class="shop-form"><label>Search customers <input name="query" type="search" value="${esc(renderShop.customerQuery)}" placeholder="Name, email or phone"></label>` +
+    `<div class="shop-actions"><button class="btn" type="submit">Search</button></div></form>` +
+    (customers.length === 0
+      ? `<p class="prop-empty">No customers yet — they appear here from orders, guest and account buyers alike.</p>`
+      : customers.map((c) =>
+          `<div class="shop-card"><p><strong>${esc(c.name || c.email)}</strong> · ${esc(c.email)}${c.phone ? ` · ${esc(c.phone)}` : ""}</p>` +
+          `<p>${c.orderCount} order${c.orderCount === 1 ? "" : "s"} · spent ${esc(moneyText(c.spentMinor))} · last order ${esc(String(c.lastOrderAt).slice(0, 10))}${c.country ? ` · ${esc(c.country)}` : ""}</p>` +
+          `<form class="shop-form" data-customer-note="${esc(c.email)}"><label class="shop-wide">Customer note <input name="notes" type="text" value="${esc(c.notes || "")}" placeholder="Prefers morning delivery"></label>` +
+          `<div class="shop-actions"><button class="btn btn-small" type="submit" ${canManage ? "" : "disabled"}>Save note</button></div></form></div>`,
+        ).join("")) +
+
+    /* Reports. */
+    `<h3 id="shop-reports">Reports</h3>` +
+    `<form id="reportForm" class="shop-form"><label>From <input name="from" type="date" value="${esc(renderShop.reportFrom)}"></label>` +
+    `<label>To <input name="to" type="date" value="${esc(renderShop.reportTo)}"></label>` +
+    `<div class="shop-actions"><button class="btn" type="submit">Run report</button>` +
+    `<button class="btn" type="button" id="reportCsv">Download CSV</button></div></form>` +
+    `<div class="shop-cards">` +
+    [["Gross sales", moneyText(report.grossMinor)], ["Net (paid, after refunds)", moneyText(report.netMinor)],
+     ["Orders", `${report.orderCount} (${report.paidOrderCount} paid)`], ["Items sold", report.itemsSold],
+     ["Average order", moneyText(report.averageOrderMinor)], ["Refunds", moneyText(report.refundMinor)],
+     ["Discounts", moneyText(report.discountMinor)], ["Shipping collected", moneyText(report.shippingMinor)],
+     ["Tax collected", moneyText(report.taxMinor)]]
+      .map(([label, value]) => `<div class="shop-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join("") +
+    `</div>` +
+    (report.topProducts.length
+      ? `<p><strong>Top products:</strong> ${report.topProducts.map((p) => `${esc(p.name)} × ${p.qty} (${esc(moneyText(p.revenueMinor))})`).join(" · ")}</p>`
+      : `<p class="prop-empty">No paid sales in this range yet.</p>`) +
+    (report.byDay.length
+      ? `<div class="shop-table-wrap"><table class="shop-table"><thead><tr><th>Date</th><th>Orders</th><th>Gross</th><th>Net</th></tr></thead><tbody>` +
+        report.byDay.map((d) => `<tr><td>${esc(d.date)}</td><td>${d.orders}</td><td>${esc(moneyText(d.grossMinor))}</td><td>${esc(moneyText(d.netMinor))}</td></tr>`).join("") +
+        `</tbody></table></div>`
+      : "") +
+
+    /* Refunds across orders. */
+    `<h3 id="shop-refunds">Refunds (${allRefunds.length})</h3>` +
+    (allRefunds.length === 0
+      ? `<p class="prop-empty">No refunds recorded. Record one from an order above — with a REFUNDS endpoint your backend sends it to the payment provider; without one it is tracked as a manual refund.</p>`
+      : allRefunds.map(({ order, refund }) =>
+          `<div class="shop-card"><p><strong>${esc(moneyText(refund.amountMinor, order.currency))}</strong> · order ${esc(order.id)} · ${esc(refund.route)} · ${esc(String(refund.createdAt).slice(0, 10))}${refund.reason ? ` · ${esc(refund.reason)}` : ""}${refund.restock ? " · restock" : ""}</p>` +
+          `<form class="shop-form" data-refund-status="${esc(order.id)}|${esc(refund.id)}"><label>Status <select name="status">` +
+          REFUND_STATUSES.map((s) => `<option value="${s}"${refund.status === s ? " selected" : ""}>${s}</option>`).join("") +
+          `</select></label><div class="shop-actions"><button class="btn btn-small" type="submit" ${canManage ? "" : "disabled"}>Save refund status</button></div></form></div>`,
+        ).join("")) +
+
+    /* Review moderation (verified buyers only, held for approval). */
+    `<h3 id="shop-reviews">Reviews (${reviews.length}${pendingReviews ? `, ${pendingReviews} pending` : ""})</h3>` +
+    (reviews.length === 0
+      ? `<p class="prop-empty">No reviews yet. Only verified buyers can review, and every review waits here for approval before it shows on the shop.</p>`
+      : reviews.map((r) => {
+          const agg = reviewAggregate(reviews, r.productSku);
+          return `<div class="shop-card"><p><strong>${esc(r.title || "Review")}</strong> · ${esc(r.rating)}/5 · ${esc(r.productSku)} · ${esc(r.customerName || r.customerEmail)} · verified buyer · <strong>${esc(r.status)}</strong></p>` +
+            `<p>${esc(r.text)}</p><p class="prop-empty">Approved average for ${esc(r.productSku)}: ${agg.count ? `${agg.average}/5 from ${agg.count}` : "none approved yet"}</p>` +
+            `<div class="shop-actions">` +
+            ["approved", "pending", "rejected", "spam"].map((s) =>
+              `<button class="btn btn-small" type="button" data-review="${esc(r.id)}|${s}" ${canManage && r.status !== s ? "" : "disabled"}>${s === "approved" ? "Approve" : s[0].toUpperCase() + s.slice(1)}</button>`).join("") +
+            `</div></div>`;
+        }).join("")) +
+
+    /* Abandoned carts (consent-only reminders). */
+    `<h3 id="shop-abandoned-carts">Abandoned carts (${abandoned.length}${dueCarts.length ? `, ${dueCarts.length} reminder${dueCarts.length === 1 ? "" : "s"} due` : ""})</h3>` +
+    (abandoned.length === 0
+      ? `<p class="prop-empty">No abandoned carts. Consented cart snapshots from checkout appear here; a reminder is due 24 hours after capture (or your ABANDONEDDELAY).</p>`
+      : abandoned.map((cart) => {
+          const due = dueCarts.some((c) => c.id === cart.id);
+          const reminder = abandonedReminderMessage(
+            { currency: "£", storeName: state.projectName, whatsapp: "", mailEndpoint: "" },
+            cart,
+            `${currentPage().path}`,
+          );
+          return `<div class="shop-card"><p><strong>${esc(cart.email || cart.phone || "Guest cart")}</strong> · ${esc(moneyText(cart.totalMinor, cart.currency))} · captured ${esc(String(cart.capturedAt).slice(0, 10))} · ` +
+            `${cart.recoveredOrderId ? `recovered (${esc(cart.recoveredOrderId)})` : due ? "<strong>reminder due</strong>" : "waiting"}${cart.consent ? "" : " · no reminder consent"}</p>` +
+            `<p>${(cart.lines || []).map((l) => `${esc(l.qty)} × ${esc(l.name || l.sku)}`).join(", ")}</p>` +
+            (reminder.email ? `<p class="prop-empty">Reminder: ${esc(reminder.email.subject)} — ${esc(reminder.email.text)}</p>` : "") +
+            `<div class="shop-actions">` +
+            (reminder.whatsappUrl ? `<a class="btn btn-small" href="${esc(reminder.whatsappUrl)}" target="_blank" rel="noopener">WhatsApp reminder</a>` : "") +
+            (cart.recoveredOrderId ? "" : `<button class="btn btn-small" type="button" data-abandoned-recovered="${esc(cart.id)}" ${canManage ? "" : "disabled"}>Mark recovered</button>`) +
+            `</div></div>`;
+        }).join("")) +
+
+    `<h3 id="shop-team">Team</h3>` +
     `<p>Owner: everything, including payments and settings. Editor: products, content, orders and discounts — never payments. Viewer: read-only.</p>` +
     (team.length ? team.map((t) => `<p>${esc(t.email)} — ${esc(t.role)} (${esc(t.status)})</p>`).join("") : `<p class="prop-empty">No team members invited yet.</p>`) +
     `<form id="teamInviteForm"><label>Invite by email <input name="email" type="email" required placeholder="editor@example.co.uk"></label> ` +
     `<label>Role <select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select></label> ` +
-    `<button class="btn btn-small" type="submit">Invite</button></form>`;
+    `<button class="btn btn-small" type="submit" ${canInvite ? "" : "disabled"}>Invite</button></form>` +
+    (canInvite ? "" : `<p class="prop-empty">Only the owner can invite team members.</p>`);
 
+  const saveOrders = (nextOrders) => {
+    const byId = new Map(nextOrders.map((o) => [o.id, o]));
+    saveLocalEntries(orderEntries.map((entry) => ({ key: entry.key, item: byId.get(entry.item.id) ?? entry.item })));
+  };
+  const shopAction = (fn, message) => {
+    try {
+      fn();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    renderShop();
+    if (message) toast(message);
+  };
+
+  $("#shopRole").addEventListener("change", (event) => {
+    try { localStorage.setItem("kelik-shop-role", event.target.value); } catch (e) { /* ignore */ }
+    renderShop();
+    toast(`Acting as ${event.target.value} in local mode`);
+  });
   $("#productForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.target;
     const name = form.name.value.trim();
     const product = {
+      ...(editing || {}),
       sku: editing ? editing.sku : skuFromName(name),
       name,
       price: form.price.value.trim(),
@@ -1113,7 +1101,7 @@ function renderShop() {
       stock: form.stock.value.trim(),
       description: form.description.value.trim(),
     };
-    if (applyShopEdit((src) => upsertProductInSource(src, STUDIO_ACTOR, product), editing ? "Product saved" : "Product added")) {
+    if (applyShopEdit((src) => upsertProductInSource(src, actor, product), editing ? "Product saved" : "Product added")) {
       renderShop.editingSku = null;
       renderShop();
     }
@@ -1125,7 +1113,7 @@ function renderShop() {
   );
   panel.querySelectorAll("[data-delete-product]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      if (applyShopEdit((src) => deleteProductFromSource(src, STUDIO_ACTOR, btn.dataset.deleteProduct), "Product deleted")) {
+      if (applyShopEdit((src) => deleteProductFromSource(src, actor, btn.dataset.deleteProduct), "Product deleted")) {
         renderShop.editingSku = null;
         renderShop();
       }
@@ -1135,11 +1123,12 @@ function renderShop() {
     event.preventDefault();
     const form = event.target;
     const discount = {
+      ...(editingDiscount || {}),
       code: form.code.value.trim().toUpperCase(),
       percent: form.percent.value.trim(),
       amount: form.amount.value.trim(),
     };
-    if (applyShopEdit((src) => upsertDiscountInSource(src, STUDIO_ACTOR, discount), editingDiscount ? "Discount saved" : "Discount added")) {
+    if (applyShopEdit((src) => upsertDiscountInSource(src, actor, discount), editingDiscount ? "Discount saved" : "Discount added")) {
       renderShop.editingCode = null;
       renderShop();
     }
@@ -1151,10 +1140,114 @@ function renderShop() {
   );
   panel.querySelectorAll("[data-delete-discount]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      if (applyShopEdit((src) => deleteDiscountFromSource(src, STUDIO_ACTOR, btn.dataset.deleteDiscount), "Discount deleted")) {
+      if (applyShopEdit((src) => deleteDiscountFromSource(src, actor, btn.dataset.deleteDiscount), "Discount deleted")) {
         renderShop.editingCode = null;
         renderShop();
       }
+    }),
+  );
+  $("#orderFilterForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    renderShop.orderQuery = event.target.query.value.trim();
+    renderShop.orderStatus = event.target.status.value;
+    renderShop();
+  });
+  panel.querySelectorAll("[data-order-status]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      shopAction(() => {
+        const { orders: next, email } = setOrderStatusWithEmail(
+          orders, actor, { currency: "£", storeName: state.projectName },
+          form.dataset.orderStatus, form.status.value,
+        );
+        saveOrders(next);
+        if (email) toast(`Status saved — customer email ready for ${email.to} (sends via your mail route)`);
+      }, "Order status saved");
+    }),
+  );
+  panel.querySelectorAll("[data-order-note]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      shopAction(() => {
+        saveOrders(addOrderNoteInStudio(orders, actor, form.dataset.orderNote, {
+          text: form.text.value.trim(),
+          visibility: form.visibility.value,
+        }));
+      }, "Order note added");
+    }),
+  );
+  panel.querySelectorAll("[data-order-refund]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      shopAction(() => {
+        const result = refundOrderInStudio(
+          orders, actor, { currency: "£", storeName: state.projectName, refundsEndpoint: "" },
+          form.dataset.orderRefund,
+          { amount: form.amount.value.trim(), reason: form.reason.value.trim(), restock: form.restock.value === "yes" },
+        );
+        saveOrders(result.orders);
+        toast(result.gatewayRequest
+          ? "Refund sent to your backend for the payment provider"
+          : "Manual refund recorded — send the money back by your usual route, then mark it processed");
+      });
+    }),
+  );
+  $("#customerSearchForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    renderShop.customerQuery = event.target.query.value.trim();
+    renderShop();
+  });
+  panel.querySelectorAll("[data-customer-note]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      shopAction(() => {
+        const next = updateCustomerNote(customers, actor, form.dataset.customerNote, form.notes.value.trim());
+        const saved = next.find((c) => c.email === form.dataset.customerNote);
+        customerNotes[form.dataset.customerNote] = saved ? saved.notes : form.notes.value.trim();
+        try { localStorage.setItem("kelik-customer-notes", JSON.stringify(customerNotes)); } catch (e) { /* ignore */ }
+      }, "Customer note saved");
+    }),
+  );
+  $("#reportForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    renderShop.reportFrom = event.target.from.value;
+    renderShop.reportTo = event.target.to.value;
+    renderShop();
+  });
+  $("#reportCsv").addEventListener("click", () => {
+    download("kelik-sales-report.csv", salesReportCsv(report), "text/csv");
+    toast("Sales report CSV downloaded");
+  });
+  panel.querySelectorAll("[data-refund-status]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const [orderId, refundId] = form.dataset.refundStatus.split("|");
+      shopAction(() => {
+        saveOrders(setRefundStatusInStudio(orders, actor, orderId, refundId, form.status.value));
+      }, "Refund status saved");
+    }),
+  );
+  panel.querySelectorAll("[data-review]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const [reviewId, status] = btn.dataset.review.split("|");
+      shopAction(() => {
+        const next = moderateReview(reviews, actor, reviewId, status);
+        const byId = new Map(next.map((r) => [r.id, r]));
+        saveLocalEntries(reviewEntries.map((entry) => ({ key: entry.key, item: byId.get(entry.item.id) ?? entry.item })));
+      }, `Review ${status}`);
+    }),
+  );
+  panel.querySelectorAll("[data-abandoned-recovered]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      shopAction(() => {
+        if (!canManage) throw new Error(`Role "${actor.role}" cannot manage abandoned carts`);
+        saveLocalEntries(abandonedEntries.map((entry) => ({
+          key: entry.key,
+          item: entry.item.id === btn.dataset.abandonedRecovered
+            ? { ...entry.item, recoveredOrderId: "marked-recovered" }
+            : entry.item,
+        })));
+      }, "Cart marked recovered — no more reminders");
     }),
   );
   const form = $("#teamInviteForm");
@@ -1163,16 +1256,20 @@ function renderShop() {
       event.preventDefault();
       const email = form.email.value.trim().toLowerCase();
       const role = form.role.value;
-      if (team.some((t) => t.email === email)) { toast(email + " is already on the team"); return; }
-      team.push({ email, role, status: "invited" });
-      try { localStorage.setItem("kelik-team", JSON.stringify(team)); } catch (e) { /* ignore */ }
-      toast("Invited " + email + " as " + role + " — the invite email sends from your SMTP route (Settings tab)");
-      renderShop();
+      shopAction(() => {
+        const next = inviteTeamMember(team, actor, email, role);
+        try { localStorage.setItem("kelik-team", JSON.stringify(next)); } catch (e) { /* ignore */ }
+      }, `Invited ${email} as ${role} — the invite email sends from your SMTP route (Settings tab)`);
     });
   }
 }
 renderShop.editingSku = null;
 renderShop.editingCode = null;
+renderShop.orderQuery = "";
+renderShop.orderStatus = "";
+renderShop.customerQuery = "";
+renderShop.reportFrom = "";
+renderShop.reportTo = "";
 
 /* Settings (spec 3.18): SMTP model, update check, domain wizard.
    Secrets are never typed into Studio: the SMTP password lives
@@ -1334,11 +1431,13 @@ function refresh({ props = true, sections = true } = {}) {
   renderDiagnostics();
   renderSource();
   renderData();
+  builder.sync();
+  builder.attachPreview();
   save();
 }
 
 /** Apply a studio-core edit (a function returning new source). */
-function applySourceEdit(edit, { select = null, keepProps = false, message = null } = {}) {
+function applySourceEdit(edit, { select = null, keepProps = false, message = null, coalesceKey = null } = {}) {
   let next;
   try {
     next = edit();
@@ -1346,7 +1445,9 @@ function applySourceEdit(edit, { select = null, keepProps = false, message = nul
     toast(err instanceof Error ? err.message : String(err));
     return;
   }
+  if (next === currentPage().source) return; // no-op edit: keep DOM (and the click in flight) intact
   currentPage().source = next;
+  builder.record(next, coalesceKey);
   if (select !== null) state.selected = select;
   refresh({ props: !keepProps });
   if (message) toast(message);
@@ -1417,6 +1518,7 @@ function download(filename, content, type = "text/plain") {
 /* ------------------------------------------------------------------ */
 
 function init() {
+  builder.attachKeyboard();
   renderPalette();
   els.briefType.innerHTML = Object.values(PACKS)
     .map((pack) => `<option value="${esc(pack.id)}">${esc(pack.label)}</option>`)
@@ -1655,6 +1757,7 @@ function init() {
     "input",
     debounce(() => {
       currentPage().source = els.sourceEditor.value;
+      builder.record(els.sourceEditor.value, "source-editor");
       refresh();
     }, 500),
   );
