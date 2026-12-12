@@ -403,6 +403,7 @@ export function interactionInventory(ast) {
         hasBackToTop: false,
         hasSteps: false,
         hasMosaic: false,
+        hasShop: false,
         hasHoverReveal: false,
         hasVideoHero: false,
         hasVideoLightbox: false,
@@ -457,6 +458,10 @@ export function interactionInventory(ast) {
         }
         else if (node.kind === "Mosaic") {
             inv.hasMosaic = true;
+            inv.count += 1;
+        }
+        else if (node.kind === "Shop") {
+            inv.hasShop = true;
             inv.count += 1;
         }
         else if (node.kind === "Consent") {
@@ -593,6 +598,8 @@ export function interactionInventory(ast) {
         kinds.push("steps");
     if (inv.hasMosaic)
         kinds.push("mosaic");
+    if (inv.hasShop)
+        kinds.push("shop");
     if (inv.hasHoverReveal)
         kinds.push("hover");
     if (inv.hasVideoHero)

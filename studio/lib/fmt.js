@@ -139,7 +139,7 @@ const ALWAYS_BLOCK = new Set([
     "FOOTER", "DIV", "LIST", "TABLE", "SIDEBAR", "ROW", "COLUMNS",
     "CAROUSEL", "CALLBAR", "TABS", "ACCORDION", "PLAYGROUND", "MODAL",
     "TAB", "PRESET", "OPENHOURS", "CLASS",
-    "STEP", "STEPS", "MOSAIC", "CONSENT",
+    "STEP", "STEPS", "MOSAIC", "CONSENT", "SHOP", "PRODUCT", "DISCOUNT",
 ]);
 /** Block form when written without a string argument. */
 const BARE_BLOCK = new Set([
@@ -296,7 +296,7 @@ const END_LABELS = {
     OpenHours: "OPENHOURS", Use: "USE", Call: "CALL",
     PayButton: "PAYBUTTON", DataTable: "DATATABLE", DataForm: "DATAFORM",
     DataStats: "DATASTATS", Plugin: null,
-    Counter: "COUNTER", FormStep: "STEP", Steps: "STEPS", Mosaic: "MOSAIC",
+    Counter: "COUNTER", FormStep: "STEP", Steps: "STEPS", Mosaic: "MOSAIC", Shop: "SHOP",
     Consent: "CONSENT", BackToTop: "BACKTOTOP",
 };
 const KIND_TO_COMMAND = {
@@ -308,7 +308,7 @@ const KIND_TO_COMMAND = {
     PayButton: "PAYBUTTON", Action: "ACTION", Function: "FUNCTION",
     Schedule: "SCHEDULE", Payment: "PAYMENT", Account: "ACCOUNT",
     Font: "FONT", Data: "DATA",
-    Counter: "COUNTER", Steps: "STEPS", Mosaic: "MOSAIC",
+    Counter: "COUNTER", Steps: "STEPS", Mosaic: "MOSAIC", Shop: "SHOP",
     Consent: "CONSENT", BackToTop: "BACKTOTOP",
 };
 /**

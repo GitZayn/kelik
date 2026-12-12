@@ -72,7 +72,7 @@ export function bindingIsLive(node, table) {
 /* ------------------------------------------------------------------ */
 /* Placeholders                                                        */
 /* ------------------------------------------------------------------ */
-const PLACEHOLDER_RE = /\{\{|\{([a-z][a-z0-9-]*)\}/g;
+const PLACEHOLDER_RE = /\{\{|\{([a-z][a-z0-9_-]*)\}/g;
 /** Placeholder field names referenced by a template string, in order. */
 export function extractPlaceholders(text) {
     const names = [];
@@ -207,7 +207,14 @@ export function isLiveUrlAllowed(url) {
 export function resolveLiveReadUrl(table, config) {
     if (config?.readUrl) {
         const base = config.readUrl.replace(/\/+$/, "");
-        return isLiveUrlAllowed(base) ? `${base}/${table.name}.json` : null;
+        if (!isLiveUrlAllowed(base))
+            return null;
+        // SQL backends serve <apiUrl>/live/<table> (spec 3.14: the
+        // generated API's live route); other readUrl overrides serve
+        // the <table>.json envelope shape.
+        if (config.backend === "mysql" || config.backend === "postgres")
+            return `${base}/${table.name}`;
+        return `${base}/${table.name}.json`;
     }
     if (table.backend === "supabase") {
         const url = (config?.url ?? table.supabase?.url ?? "").replace(/\/+$/, "");
@@ -220,6 +227,11 @@ export function resolveLiveReadUrl(table, config) {
         if (!isLiveUrlAllowed(api))
             return null;
         return `${api}/live/${table.name}`;
+    }
+    if (config?.backend === "mysql" || config?.backend === "postgres" || config?.backend === "local") {
+        // Studio chose a SQL/local backend (spec 3.14) but no read
+        // route is recorded yet — the deploy step writes readUrl.
+        return null;
     }
     const repo = config?.repo ?? table.repo;
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo))
