@@ -66,10 +66,9 @@ writes:
 - `images/` — image fills exported from Figma at 2x PNG.
 - `FIGMA-IMPORT.md` — the import report: pages, tokens,
   images, fonts, and every approximation as a checklist.
-- An enquiry form section (on your contact page when you
-  have one) — Figma forms are pictures, so Kelik adds a
-  working one and tells you how to connect it (a free
-  Web3Forms key) in the report.
+- Nothing the design does not contain: the importer never
+  invents sections or forms. A form appears only when the
+  design itself has form elements.
 
 The command runs a build check before it finishes and tells
 you the result. `// TODO(figma):` comments in the page

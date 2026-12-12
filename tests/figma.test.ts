@@ -432,7 +432,12 @@ describe("figma mapping", () => {
     const result = mapFigmaFile(twoPages, { imageFiles: new Map([["2:7", "images/hero-photo.png"]]) });
     expect(result.pages.map((p) => p.path)).toEqual(["index.html", "contact.html"]);
     expect(result.files["src/contact.kelik"]).toContain("Talk to us");
-    expect(result.files["src/contact.kelik"]).toContain("FORM");
+    // Never invent sections: the design has no form elements,
+    // so no page may gain an enquiry FORM the design lacks.
+    for (const content of Object.values(result.files)) {
+      expect(content).not.toContain('FORM "Send an enquiry"');
+      expect(content).not.toContain("web3forms");
+    }
     const build = buildProject(result.files);
     expect(build.ok).toBe(true);
   });

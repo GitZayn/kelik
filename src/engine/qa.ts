@@ -300,12 +300,12 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
   add(
     "form",
     "Enquiry form present and deliverable",
-    formFound && formDeliverable ? "pass" : formFound ? "warn" : "fail",
+    formFound && formDeliverable ? "pass" : "warn", // no form is a design choice, never a fail
     formFound
       ? formDeliverable
         ? "form posts to a configured endpoint"
         : "form exists but cannot deliver yet (missing/placeholder endpoint key — see TODO.md)"
-      : "no <form> on any page",
+      : "no <form> on any page (fine if the design has none — never invent one)",
   );
   add(
     "schema",
@@ -561,6 +561,10 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".txt": "text/plain",
   ".xml": "application/xml",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
 };
 
 function distFiles(files: ProjectFiles, build: ProjectBuild): Record<string, string | Buffer> {
@@ -569,7 +573,7 @@ function distFiles(files: ProjectFiles, build: ProjectBuild): Record<string, str
     if (page.result.html !== null) dist[page.path] = page.result.html;
   }
   for (const [name, content] of Object.entries(files)) {
-    if (/\.(svg|png|jpe?g|webp|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
+    if (/\.(svg|png|jpe?g|webp|gif|ico|avif|bmp|woff2?|ttf|otf|eot|pdf|mp4|webm|mp3|wav|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
       dist[name] = decodeBinary(content) ?? content;
     }
   }

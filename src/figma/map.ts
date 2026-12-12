@@ -1257,26 +1257,6 @@ function pageDescription(frame: FigmaNode): string {
   return first.length <= 160 ? first : `${first.slice(0, 157).trimEnd()}...`;
 }
 
-function enquiryFormSection(ctx: MapCtx): string[] {
-  todo(
-    ctx,
-    { id: "", name: "(importer)", type: "FRAME" },
-    "form",
-    "The Figma design had no working form, so the importer added a standard enquiry form. Connect it before launch: create a free Web3Forms key at web3forms.com and add KEY \"<your-key>\" to the FORM, or point ACTION at your own https endpoint.",
-  );
-  const form = block("FORM", "Send an enquiry", [
-    `ACTION "web3forms"`,
-    `SUBJECT ${q(`New enquiry — ${ctx.siteName} website`)}`,
-    `SUCCESS "Thank you! Your message has been received. We will reply soon."`,
-    ...block("INPUT", null, [`TYPE "TEXT"`, `NAME "Full Name"`, `PLACEHOLDER "Your name"`, "REQUIRED TRUE"]),
-    ...block("INPUT", null, [`TYPE "TEL"`, `NAME "Phone"`, `PLACEHOLDER "Your phone number"`, "REQUIRED TRUE"]),
-    ...block("INPUT", null, [`TYPE "EMAIL"`, `NAME "Email"`, `PLACEHOLDER "you@example.co.uk"`]),
-    ...block("INPUT", null, [`TYPE "TEXTAREA"`, `NAME "Message"`, `PLACEHOLDER "How can we help?"`]),
-    ...block("BUTTON", null, [`TEXT "Send enquiry"`, `ACTION "SUBMIT_FORM"`, `PADDING "14px 26px"`]),
-  ]);
-  return block("SECTION", null, [`CLASS "section"`, `H2 "Send an enquiry"`, `P "Tell us what you need and we will reply soon."`, ...form]);
-}
-
 function businessBlock(ctx: MapCtx, frame: FigmaNode): string[] {
   const texts = textDescendants(frame).map((t) => t.characters ?? "").join(" ");
   const lines = [`NAME ${q(ctx.siteName)}`, `TYPE "LocalBusiness"`];
@@ -1287,7 +1267,7 @@ function businessBlock(ctx: MapCtx, frame: FigmaNode): string[] {
   return block("BUSINESS", null, lines).map((l, i, arr) => (i === arr.length - 1 ? "END BUSINESS" : l));
 }
 
-function pageFile(ctx: MapCtx, page: FigmaPageInfo, frame: FigmaNode, withForm: boolean): string {
+function pageFile(ctx: MapCtx, page: FigmaPageInfo, frame: FigmaNode): string {
   ctx.h1Used = false;
   const children = visibleChildren(frame);
   // Duplicate header/footer frames stacked at the same spot: the
@@ -1330,7 +1310,8 @@ function pageFile(ctx: MapCtx, page: FigmaPageInfo, frame: FigmaNode, withForm: 
   if (!ctx.h1Used) {
     todo(ctx, frame, "heading", "No H1-sized heading found on this page; add an H1 (or enlarge the main heading in Figma) for accessibility and search.");
   }
-  if (withForm) body.push(...enquiryFormSection(ctx));
+  // Never invent sections: a form appears only if the design
+  // itself contains form elements (mapped from its own nodes).
   const head = [
     `TITLE ${q(`${ctx.siteName} — ${page.title}`)}`,
     `DESCRIPTION ${q(pageDescription(frame))}`,
@@ -1464,13 +1445,8 @@ export function mapFigmaFile(file: { name?: string; document: FigmaNode }, optio
     firstChildren.filter((c) => isTopBarFrame(c)).at(-1) ?? null;
 
   const files: Record<string, string> = {};
-  const formPageIndex = Math.max(
-    0,
-    pages.findIndex((p) => /contact|book|enquir/.test(p.slug)),
-  );
-  const formIndex = pages.some((p) => /contact|book|enquir/.test(p.slug)) ? formPageIndex : pages.length - 1;
   pages.forEach((page, i) => {
-    files[page.file] = pageFile(ctx, page, frames[i] as FigmaNode, i === formIndex);
+    files[page.file] = pageFile(ctx, page, frames[i] as FigmaNode);
   });
   files["layouts/main.kelik"] = layoutFile(ctx, header, footer, topBar);
   files["styles.kelik"] = stylesFile(ctx);

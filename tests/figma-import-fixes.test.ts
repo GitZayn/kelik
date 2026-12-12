@@ -182,6 +182,19 @@ describe("figma import defect fixes", () => {
     expect(page).toContain("Projects Completed In The Last 10+ Years");
   });
 
+  it("never invents a form the design does not contain", () => {
+    for (const content of Object.values(result.files)) {
+      expect(content).not.toContain('FORM "Send an enquiry"');
+      expect(content).not.toContain("web3forms");
+    }
+  });
+
+  it("sections follow visual order, not layer-list order", () => {
+    const order = ["Provide Customer Satisfaction", "Our goal then and now", "Providing a Full Range"]
+      .map((n) => page.indexOf(n));
+    expect(order.every((v, i) => v >= 0 && (i === 0 || v > (order[i - 1] as number)))).toBe(true);
+  });
+
   it("the mapped project builds", () => {
     const files = { ...result.files };
     for (const f of IMAGE_FILES.values()) files[f] = "";
