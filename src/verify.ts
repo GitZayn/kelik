@@ -787,6 +787,12 @@ export function verifyDocument(doc: string): VerifyReport {
   }
 
   claims.push({
+    name: "no-secrets",
+    ok: !/\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(doc),
+    detail: "no secret-key patterns in the document (secret keys stay in the merchant's own backend)",
+  });
+
+  claims.push({
     name: "proof-consistent",
     ok:
       extracted.fromComment !== null &&

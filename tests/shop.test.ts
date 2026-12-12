@@ -190,3 +190,19 @@ describe("multi-user: team roles + customer accounts", () => {
     expect(lowStockSummary(config)).toContain("Plate (0 left)");
   });
 });
+
+describe("privacy hard rule: no user data/keys/logins with Kelik", () => {
+  it("secret key in SHOP config fails the build (KL3166)", () => {
+    const bad = SHOP_SOURCE.replace('COD TRUE', 'STRIPE "sk_live_1234567890abcdef"');
+    expect(compile(bad).diagnostics.some((d) => d.code === "KL3166")).toBe(true);
+  });
+
+  it("generated output contains no secret patterns; verify fails if one is injected", () => {
+    const result = compile(SHOP_SOURCE, { target: "html" });
+    expect(result.html).not.toMatch(/sk_(live|test)_/);
+    const tampered = (result.html ?? "").replace("</body>", "<p>sk_live_1234567890abcdef</p></body>");
+    const report = verifyDocument(tampered);
+    expect(report.ok).toBe(false);
+    expect(report.claims.some((c) => c.name === "no-secrets" && !c.ok)).toBe(true);
+  });
+});

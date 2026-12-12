@@ -705,6 +705,7 @@ const GUIDANCE: Record<string, string> = {
   KL3163: "Use a real checkout route: STRIPE https://buy.stripe.com/..., PAYPAL https://paypal.me/..., WHATSAPP international digits, ORDERS an https endpoint. Never put a secret key in source.",
   KL3164: "Add products and at least one checkout route (STRIPE, PAYPAL, WHATSAPP or COD TRUE) so checkout is never a dead button.",
   KL3165: "Each DISCOUNT needs exactly one of PERCENT (1-100) or AMOUNT, with unique codes.",
+  KL3166: "Remove the secret key from site config. Secret keys stay in your own backend/hosting environment — a site carries only hosted payment links or publishable keys.",
   KL3118: "Give the HOVERREVEAL card exactly one CARDOVERLAY child DIV with the revealed content.",
   KL3119: "Put PEEK on a CAROUSEL: CAROUSEL PEEK (or PEEK \"true\").",
   KL3120: "Add a heading or paragraph for the word-by-word reveal, or drop WORDS for a whole-element reveal.",

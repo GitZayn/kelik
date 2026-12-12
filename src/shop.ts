@@ -175,6 +175,23 @@ export function whatsappOrderUrl(config: ShopConfig, cart: CartLine[], discountC
   return `https://wa.me/${config.whatsapp}?text=${encodeURIComponent(`Hello, I would like to order:\n${rows.join("\n")}`)}`;
 }
 
+/**
+ * Hard rule (Zain, 2026-12-12): we never hold users' data, API
+ * keys or logins. Secret-key patterns must never appear in site
+ * config or generated output — only publishable/public
+ * identifiers and provider-hosted links. Merchant secret keys
+ * stay in the merchant's own backend/hosting environment;
+ * customer passwords and team roles live in the merchant's
+ * chosen backend. There is no central Kelik database of shops,
+ * orders or customers.
+ */
+export const SECRET_KEY_PATTERN =
+  /\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b|\bAKIA[0-9A-Z]{16}\b|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/;
+
+export function containsSecretKey(text: string): boolean {
+  return SECRET_KEY_PATTERN.test(text);
+}
+
 /* ---------------- Multi-user: team roles (spec 3.17) ---------------- */
 
 export type TeamRole = "owner" | "editor" | "viewer";

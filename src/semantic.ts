@@ -1058,6 +1058,12 @@ class Analyzer {
       return m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0") || 0) : null;
     };
     this.checkUnknownProps(node.props, new Set(["CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "CLASS"]), "SHOP");
+    // Hard rule: secret keys never enter site config or output.
+    for (const p of node.props) {
+      if (typeof p.value === "string" && /\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/.test(p.value)) {
+        this.reportError("KL3166", `SHOP ${p.name} contains a secret key — secret keys stay in your own backend/hosting environment, never in site config. Use a hosted payment link or publishable key only`, p.valueSpan ?? p.span);
+      }
+    }
     this.checkDuplicateProps(node.props, "SHOP");
     if (node.products.length === 0) {
       this.reportError("KL3164", "SHOP has no products: add PRODUCT blocks with NAME and PRICE", node.span);

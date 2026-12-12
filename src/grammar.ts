@@ -1218,6 +1218,7 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3163", meaning: "Invalid checkout route (spec 3.17): STRIPE is not a Stripe Payment Link, PAYPAL is not a PayPal link, WHATSAPP is not international digits, or ORDERS is not https (error)." },
   { code: "KL3164", meaning: "Dead checkout (spec 3.17): the shop has products but no checkout route (STRIPE, PAYPAL, COD or WHATSAPP), or no products at all (error)." },
   { code: "KL3165", meaning: "Invalid discount (spec 3.17): a DISCOUNT needs exactly one of PERCENT (1-100) or AMOUNT, and codes must be unique (error)." },
+  { code: "KL3166", meaning: "Secret key in site config (spec 3.17): a secret API key (sk_live/sk_test/rk_/whsec_) was placed in SHOP config. Secret keys stay in the merchant's own backend/hosting environment; only hosted payment links and publishable keys belong in a site (error)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
   { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

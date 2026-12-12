@@ -2006,6 +2006,7 @@ reused or renumbered within a major version (§12).
 | KL3163 | error | semantic | Invalid checkout route: STRIPE/PAYPAL link, WHATSAPP number or ORDERS endpoint malformed (v3.17). |
 | KL3164 | error | semantic | Dead checkout: no products, or no checkout route (v3.17). |
 | KL3165 | error | semantic | Invalid discount: exactly one of PERCENT/AMOUNT, unique codes (v3.17). |
+| KL3166 | error | semantic | Secret key in SHOP config: secret keys stay in the merchant's own backend; only hosted links/publishable keys in a site (v3.17). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -4853,3 +4854,12 @@ order history, saved details); a customer only ever sees their
 own orders, and guest checkout is always available. Studio's
 Shop & Team tab manages products, the orders inbox
 (new/paid/shipped), low-stock flags and team invites.
+
+Privacy hard rule: users' data, API keys and logins never come
+to Kelik. Merchant secret keys stay in the merchant's own
+backend/hosting environment (KL3166 rejects secret patterns in
+config; verify fails documents containing one); customer
+passwords and team roles live in the merchant's chosen backend,
+hashed/enforced there; there is no central Kelik database of
+shops, orders or customers. A future hosted cloud would be
+opt-in only, with this rule revisited first.

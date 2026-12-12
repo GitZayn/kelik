@@ -394,3 +394,28 @@ If you find a security problem in Kelik Data itself, report it
 through the repository's issue tracker — but never paste a
 real token, password or seal private key into an issue. Revoke
 and rotate first, report second.
+
+## Kelik Shop & multi-user: we hold nothing of yours (3.17)
+
+Hard rule: **users' data, API keys and logins never come to
+Kelik or its makers.** There is no central Kelik database of
+shops, orders or customers.
+
+- Merchant Stripe/PayPal **secret keys never enter Kelik**:
+  site config carries only provider-hosted payment links or
+  publishable/public identifiers. Secret keys stay in the
+  merchant's own backend or hosting environment. The compiler
+  rejects secret-key patterns in SHOP config (KL3166), and
+  `kelik verify` fails any document containing one.
+- Customer accounts and passwords live in the merchant's
+  chosen backend (Supabase, MySQL, Postgres, GitHub or Local),
+  hashed by that backend. Kelik stores no passwords and no
+  customer personal data centrally. Guest checkout always works.
+- Team invites and roles (owner/editor/viewer) are stored in
+  the merchant's backend, not with us; role enforcement happens
+  server-side there.
+- Orders go to the merchant's own ORDERS endpoint or stay in
+  the visitor's browser until the merchant collects them.
+- If a hosted Kelik Cloud ever exists, it will be opt-in and
+  this rule will be revisited with the owner first — it is not
+  part of the 3.17 design.

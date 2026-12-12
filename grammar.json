@@ -6279,6 +6279,10 @@
       "meaning": "Invalid discount (spec 3.17): a DISCOUNT needs exactly one of PERCENT (1-100) or AMOUNT, and codes must be unique (error)."
     },
     {
+      "code": "KL3166",
+      "meaning": "Secret key in site config (spec 3.17): a secret API key (sk_live/sk_test/rk_/whsec_) was placed in SHOP config. Secret keys stay in the merchant's own backend/hosting environment; only hosted payment links and publishable keys belong in a site (error)."
+    },
+    {
       "code": "KL4001",
       "meaning": "Project file problem: kelik.json cannot be read or is not valid JSON."
     },
