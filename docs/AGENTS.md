@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.16`. Keywords are
+   them). Start the file with `// kelik: 3.17`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -431,11 +431,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.16 — line-oriented; one command per line; blocks close with
+Kelik 3.17 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.16`. Exactly one `PAGE` per file.
+with `// kelik: 3.17`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -808,3 +808,11 @@ Targets: `html` (default) and `canvas` — selection: `--target` >
 `HEAD TARGET` > `html`. Full spec: docs/SPEC.md.
 
 <!-- LANGUAGE CARD END -->
+
+
+**Shop (3.17):** `SHOP "id"` with `PRODUCT "sku"` / `DISCOUNT
+"CODE"` blocks builds a guaranteed shop (price/stock/checkout
+checks KL3160–KL3165). Configure the merchant's own Stripe
+Payment Link / PayPal link / WhatsApp / COD — never a secret
+key, never invented prices. Team roles owner/editor/viewer;
+customer accounts optional, guest checkout always. SPEC §13.21.
