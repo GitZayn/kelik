@@ -37,6 +37,7 @@ import { loadProject, type KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
 import type { PublishResult } from "./publish.js";
 import type { AuthRecord } from "./auth.js";
+import type { StudioLoginAccount } from "../studio/studio-logins.js";
 import { EditorError } from "./edits.js";
 import { adminFiles, staticHostFiles } from "./admin-emit.js";
 
@@ -107,6 +108,9 @@ export interface EditorStore {
    * GitHub-backed store reads them from the API environment and
    * refuses writes. Optional so older stores keep working.
    */
+  /** Local-only Studio logins for THIS website (0600, never published). */
+  getLocalStudioLogins?(): Promise<StudioLoginAccount[]>;
+  setLocalStudioLogins?(accounts: StudioLoginAccount[]): Promise<void>;
   getDbCredentials?(): Promise<DbCredentials | null>;
   setDbCredentials?(credentials: DbCredentials): Promise<void>;
   /** Absolute site root on disk (local stores; spec 3.14 local live store). */
@@ -522,6 +526,23 @@ export class LocalStore implements EditorStore {
   async setAuth(record: AuthRecord): Promise<void> {
     mkdirSync(path.dirname(this.authPath()), { recursive: true });
     writeFileSync(this.authPath(), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  }
+
+  private localStudioLoginsPath(): string {
+    return path.join(this.root, ".kelik-editor", "studio-logins.json");
+  }
+
+  async getLocalStudioLogins(): Promise<StudioLoginAccount[]> {
+    try {
+      const parsed = JSON.parse(readFileSync(this.localStudioLoginsPath(), "utf8")) as unknown;
+      return Array.isArray(parsed) ? (parsed as StudioLoginAccount[]) : [];
+    } catch { return []; }
+  }
+
+  async setLocalStudioLogins(accounts: StudioLoginAccount[]): Promise<void> {
+    mkdirSync(path.dirname(this.localStudioLoginsPath()), { recursive: true });
+    writeFileSync(this.localStudioLoginsPath(), `${JSON.stringify(accounts, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(this.localStudioLoginsPath(), 0o600); } catch { /* Windows ACLs differ */ }
   }
 
   private dbCredentialsPath(): string {

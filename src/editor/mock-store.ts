@@ -16,6 +16,7 @@ import type { FileProvider } from "./model.js";
 import type { PublishResult } from "./publish.js";
 import type { AuthRecord } from "./auth.js";
 import type { DbCredentials } from "./store.js";
+import type { StudioLoginAccount } from "../studio/studio-logins.js";
 import { EditorError } from "./edits.js";
 import { adminFiles, staticHostFiles } from "./admin-emit.js";
 import {
@@ -311,6 +312,14 @@ export class MockGitHubStore implements EditorStore {
     return this.repoDir;
   }
 
+  async getLocalStudioLogins(): Promise<StudioLoginAccount[]> {
+    try { const v = JSON.parse(readFileSync(path.join(this.repoDir, ".kelik-editor", "studio-logins.json"), "utf8")) as unknown; return Array.isArray(v) ? v as StudioLoginAccount[] : []; } catch { return []; }
+  }
+  async setLocalStudioLogins(accounts: StudioLoginAccount[]): Promise<void> {
+    const file = path.join(this.repoDir, ".kelik-editor", "studio-logins.json");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(accounts, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  }
   async getDbCredentials(): Promise<DbCredentials | null> {
     try {
       return JSON.parse(readFileSync(path.join(this.repoDir, ".kelik-editor", "database.json"), "utf8")) as DbCredentials;
