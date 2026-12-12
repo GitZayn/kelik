@@ -11,9 +11,17 @@
  * AST types. No Node.js imports, no filesystem, no DOM — it runs
  * identically under Node (tests) and in the browser (Studio UI).
  *
- * Sections: a "section" is one top-level BODY child of a page. Studio
- * lists, reorders, duplicates and deletes sections, inserts snippet
- * fragments, and edits the texts and style props inside a section.
+ * Sections: a "section" is one top-level BODY child of a page —
+ * except a MAIN landmark, whose children are the sections (imported
+ * and generated pages wrap their content sections in MAIN, and each
+ * one must stay individually selectable, movable and styleable in
+ * Builder; an empty MAIN stays a section itself so it remains
+ * visible). Studio lists, reorders, duplicates and deletes sections,
+ * inserts snippet fragments, and edits the texts and style props
+ * inside a section. Structural edits act on the section's real
+ * parent list (BODY or MAIN), so the landmark structure survives:
+ * HEADER / FOOTER / NAV / MAIN never land inside MAIN, and a snippet
+ * dropped between the last MAIN section and the FOOTER joins MAIN.
  *
  * Text paths: `listSections` returns, per section, every editable text
  * with a stable path of the form `<nodePath>#<field>`:
@@ -49,14 +57,16 @@ export interface SectionText {
     path: string;
     text: string;
 }
-/** One top-level BODY child of a page, as Studio presents it. */
+/** One section of a page, as Studio presents it (see module header). */
 export interface SectionInfo {
-    /** Position among the page's BODY children (0-based). */
+    /** Position in the flattened section list (0-based). */
     index: number;
     /** Display kind: the container/leaf tag, or the node kind. */
     kind: string;
     /** First heading text, else first text, else the kind. */
     label: string;
+    /** True when the section lives inside the page's MAIN landmark. */
+    inMain: boolean;
     texts: SectionText[];
 }
 /** Style props of one section, split by breakpoint target. */
@@ -98,11 +108,17 @@ export interface StudioSnippet {
     description: string;
     source: string;
 }
-/** List the top-level BODY children of a page source as sections. */
+/**
+ * List a page source's sections: BODY children in order, with a
+ * non-empty MAIN flattened into its child sections.
+ */
 export declare function listSections(source: string): SectionInfo[];
 /**
  * Move the section at `from` so it ends up at index `to` in the
- * resulting order. Returns the printed source.
+ * resulting flattened order. Moving across the MAIN boundary
+ * reparents the section (a content section dragged above the HEADER
+ * leaves MAIN; one dragged into the MAIN range joins it), except
+ * landmarks, which stay at BODY level. Returns the printed source.
  */
 export declare function moveSection(source: string, from: number, to: number): string;
 /** Delete the section at `index`. Returns the printed source. */

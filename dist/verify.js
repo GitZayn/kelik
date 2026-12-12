@@ -184,6 +184,11 @@ function sceneHeadingLevels(scene) {
         // 3.3); call/pay panels (spec 3.7) are plain buttons/links.
         if (node.t === "data" && (node.view === "table" || node.view === "form"))
             levels.push(2);
+        // Shop panel (spec 3.17): headings ride the compiler-rendered HTML.
+        if (node.t === "data" && node.view === "shop" && node.shopHtml) {
+            for (const m of node.shopHtml.matchAll(/<h([1-6])[\s>]/g))
+                levels.push(Number(m[1]));
+        }
         if (node.t === "box")
             node.c.forEach(walk);
         if (node.t === "bind")
@@ -300,6 +305,7 @@ export function deriveInteractions(doc, target) {
         const top = countOf(/data-kelik-top[\s>]/g);
         const steps = countOf(/data-kelik-steps[\s>]/g);
         const mosaic = countOf(/data-kelik-mosaic[\s>]/g);
+        const shop = countOf(/data-kelik-shop=/g);
         const hover = countOf(/data-kelik-hover=/g);
         const videobg = countOf(/data-kelik-videobg[\s>]/g);
         const lightbox = countOf(/<dialog data-kelik-lightbox/g);
@@ -319,6 +325,8 @@ export function deriveInteractions(doc, target) {
             kinds.add("steps");
         if (mosaic > 0)
             kinds.add("mosaic");
+        if (shop > 0)
+            kinds.add("shop");
         if (hover > 0)
             kinds.add("hover");
         if (videobg > 0)
@@ -333,7 +341,7 @@ export function deriveInteractions(doc, target) {
             kinds.add("autotabs");
         if (countOf(/data-fx-words=/g) > 0)
             kinds.add("words");
-        count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky;
+        count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
     }
     else {
         const ixs = [...doc.matchAll(/"ix":"([A-Z]+)(?::[^"]*)?"/g)];
@@ -376,6 +384,9 @@ export function deriveInteractions(doc, target) {
         const top = countOf(/"t":"top"/g);
         const steps = countOf(/"t":"steps"/g);
         const mosaic = countOf(/"t":"mosaic"/g);
+        const shop = countOf(/"view":"shop"/g);
+        if (shop > 0)
+            kinds.add("shop");
         const hover = countOf(/"hovR":1/g);
         const videobg = countOf(/"vidbg":"/g);
         const lightbox = countOf(/"lb":1/g);
@@ -409,7 +420,7 @@ export function deriveInteractions(doc, target) {
             kinds.add("autotabs");
         if (countOf(/"wr":1/g) > 0)
             kinds.add("words");
-        count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky;
+        count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
     }
     return { kinds: [...kinds].sort(), count };
 }
@@ -773,6 +784,11 @@ export function verifyDocument(doc) {
     if (proof === null) {
         return { ok: false, target, bytes, proof: null, claims };
     }
+    claims.push({
+        name: "no-secrets",
+        ok: !/\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(doc),
+        detail: "no secret-key patterns in the document (secret keys stay in the merchant's own backend)",
+    });
     claims.push({
         name: "proof-consistent",
         ok: extracted.fromComment !== null &&
