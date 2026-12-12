@@ -7,12 +7,19 @@
  */
 import { getProp } from "./ast.js";
 import { stableStringify } from "./proof.js";
-/** The page's GA4 measurement ID, or null when absent/invalid. */
+/**
+ * The page's analytics provider: a GA4 measurement ID, "vercel"
+ * (Vercel Web Analytics + Speed Insights, first-party scripts
+ * served by the hosting platform — no cookies), or null when
+ * absent/invalid.
+ */
 export function analyticsId(ast) {
     const prop = ast.page?.head ? getProp(ast.page.head.props, "ANALYTICS") : undefined;
     if (!prop || typeof prop.value !== "string")
         return null;
     const id = prop.value.trim();
+    if (/^vercel$/i.test(id))
+        return "vercel";
     return /^G-[A-Z0-9]{4,}$/i.test(id) ? id : null;
 }
 /** Escape a value for an HTML attribute (local copy; codegen has its own). */
@@ -89,6 +96,24 @@ export function articleTags(ast) {
  * `kelik verify` can still check the integration claim.
  */
 export function analyticsScript(id, gated = false) {
+    if (id === "vercel") {
+        // Vercel Web Analytics + Speed Insights: first-party deferred
+        // scripts the platform serves at /_vercel/... (enable both in
+        // the Vercel project dashboard). Cookieless, so no consent
+        // gate is required; with a CONSENT banner they still wait
+        // for Accept, like GA4.
+        if (!gated) {
+            return (`<script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};</script>` +
+                `<script defer src="/_vercel/insights/script.js"></script>` +
+                `<script>window.si=window.si||function(){(window.siq=window.siq||[]).push(arguments)};</script>` +
+                `<script defer src="/_vercel/speed-insights/script.js"></script>`);
+        }
+        return (`<script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};` +
+            `window.si=window.si||function(){(window.siq=window.siq||[]).push(arguments)};` +
+            `window.kelikLoadAnalytics=function(){if(window.__kelikAnalyticsLoaded)return;window.__kelikAnalyticsLoaded=1;` +
+            `["/_vercel/insights/script.js","/_vercel/speed-insights/script.js"].forEach(function(u){var s=document.createElement('script');s.defer=true;s.src=u;document.head.appendChild(s)})};` +
+            `try{if(window.localStorage&&localStorage.getItem('kelik-consent')==='accepted')window.kelikLoadAnalytics()}catch(e){}</script>`);
+    }
     if (!gated) {
         return (`<script async src="https://www.googletagmanager.com/gtag/js?id=${id}"></script>` +
             `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${id}');</script>`);

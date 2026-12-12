@@ -3028,11 +3028,12 @@ class Analyzer {
     const analytics = getProp(head.props, "ANALYTICS");
     if (
       analytics !== undefined &&
-      (typeof analytics.value !== "string" || !/^G-[A-Z0-9]{4,}$/i.test(analytics.value.trim()))
+      (typeof analytics.value !== "string" ||
+        (!/^G-[A-Z0-9]{4,}$/i.test(analytics.value.trim()) && !/^vercel$/i.test(analytics.value.trim())))
     ) {
       this.reportError(
         "KL3042",
-        `Invalid ANALYTICS "${String(analytics.value)}": expected a Google Analytics 4 measurement ID such as "G-ABC123XYZ"`,
+        `Invalid ANALYTICS "${String(analytics.value)}": expected a Google Analytics 4 measurement ID such as "G-ABC123XYZ", or "vercel" for Vercel Web Analytics + Speed Insights`,
         analytics.span,
       );
     }

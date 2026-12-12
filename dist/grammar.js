@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.2";
+export const COMPILER_VERSION = "3.20.3";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -60,7 +60,7 @@ export const HEAD_PROPS = [
     { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
     { name: "TARGET", type: "string", required: false, values: ["html", "canvas"], description: "Output target for this page: \"html\" (semantic HTML/CSS, the default since spec 2.0) or \"canvas\" (canvas-drawn page with semantic mirror and Reader view). The CLI --target flag overrides it; a kelik.json \"target\" overrides it in project builds. Any other value is error KL3024." },
     { name: "EDIT", type: "boolean", required: false, description: "TRUE enables Click-to-Edit mode (spec 2.1): the page compiles to an editable canvas page (page.edit.html) where clicking text edits it in place and Save downloads the updated .kelik source. Edit mode selects the canvas target, overriding TARGET \"html\" (the CLI prints a note). The CLI --edit flag enables it for one compile. Default FALSE; zero output cost when absent." },
-    { name: "ANALYTICS", type: "string", required: false, description: "Spec 3.5. Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\". Emits the standard gtag.js snippet in both targets and records an analytics proof claim. Anything not matching G-<letters/digits> is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it." },
+    { name: "ANALYTICS", type: "string", required: false, description: "Spec 3.5. Analytics provider: a Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\", or \"vercel\" for Vercel Web Analytics + Speed Insights (first-party deferred scripts at /_vercel/insights/script.js and /_vercel/speed-insights/script.js, cookieless; enable both in the Vercel dashboard). Emits the standard snippet in both targets and records an analytics proof claim. Anything else is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it." },
     { name: "CANONICAL", type: "string", required: false, description: "Spec 3.9. The page's canonical absolute https URL, e.g. \"https://kelik.zee-developers.co.uk/forms.html\". Emits <link rel=\"canonical\"> plus Open Graph and Twitter tags derived from TITLE, DESCRIPTION and OGIMAGE, in both targets. Anything that is not an absolute https URL is KL3042." },
     { name: "OGIMAGE", type: "string", required: false, description: "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042." },
     { name: "PUBLISHED", type: "string", required: false, description: "Spec 3.13. Article publication date as an ISO date or datetime (\\\"2026-12-11\\\" or \\\"2026-12-11T09:00:00Z\\\"). Emits article:published_time (with og:type article) and a schema.org BlogPosting JSON-LD block built from TITLE, DESCRIPTION, AUTHOR, CANONICAL and OGIMAGE, in both targets. A malformed date is KL3131. Kelik Studio's blog writes this on every post page." },
@@ -1203,7 +1203,7 @@ export const ERROR_CODES = [
     { code: "KL3039", meaning: "LAYOUT/PAGES problem (spec 3.5): unknown or unresolvable layout, duplicate LAYOUT, layout without exactly one SLOT, nested layout, a SLOT outside layout merge, or PAGES without a project page list (error; warning for PAGES without pages and layout name mismatch)." },
     { code: "KL3040", meaning: "Unknown design token (spec 3.5): a TOKEN \"name\" reference has no matching entry in the project tokens (kelik.json \"tokens\") (error)." },
     { code: "KL3041", meaning: "Form delivery problem (spec 3.5): ACTION is not \"web3forms\" or an https endpoint (error); a FORM without ACTION does not deliver enquiries, a Web3Forms form has a missing/placeholder KEY, KEY is set without the web3forms preset, or an ACTION form has no INPUT fields (warning)." },
-    { code: "KL3042", meaning: "Invalid integration (spec 3.5): ANALYTICS is not a GA4 measurement ID (G-…), or BUSINESS is missing NAME, has an unknown TYPE, or a malformed PHONE/EMAIL/HOURS value (error)." },
+    { code: "KL3042", meaning: "Invalid integration (spec 3.5): ANALYTICS is not a GA4 measurement ID (G-…) or \"vercel\", or BUSINESS is missing NAME, has an unknown TYPE, or a malformed PHONE/EMAIL/HOURS value (error)." },
     { code: "KL3043", meaning: "Unknown class (spec 3.4): an element's CLASS names a class that no STYLES block defines (error, with a did-you-mean fix)." },
     { code: "KL3044", meaning: "Invalid class composition (spec 3.4): EXTENDS names an unknown class, or the EXTENDS chain cycles (error)." },
     { code: "KL3045", meaning: "Duplicate or malformed class (spec 3.4): two CLASS blocks in one STYLES share a name, or a class name is not a valid identifier (letters, digits, - and _, starting with a letter) (error)." },

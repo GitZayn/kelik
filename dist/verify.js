@@ -1551,7 +1551,12 @@ export function verifyDocument(doc) {
         const problems = [];
         if (proof.integrations.analytics !== undefined) {
             const id = proof.integrations.analytics;
-            if (!doc.includes(`gtag/js?id=${id}`) || !doc.includes(`gtag('config','${id}')`)) {
+            if (id === "vercel") {
+                if (!doc.includes("/_vercel/insights/script.js") || !doc.includes("/_vercel/speed-insights/script.js")) {
+                    problems.push("Vercel analytics snippet is missing or altered");
+                }
+            }
+            else if (!doc.includes(`gtag/js?id=${id}`) || !doc.includes(`gtag('config','${id}')`)) {
                 problems.push(`GA4 snippet for ${id} is missing or altered`);
             }
         }
@@ -1605,7 +1610,7 @@ export function verifyDocument(doc) {
             name: "integrations",
             ok: problems.length === 0,
             detail: problems.length === 0
-                ? "GA4 snippet and JSON-LD match the proof"
+                ? "Analytics snippet and JSON-LD match the proof"
                 : problems.join("; "),
         });
     }

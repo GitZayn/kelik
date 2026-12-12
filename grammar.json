@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.2",
+  "compilerVersion": "3.20.3",
   "language": "Kelik",
   "commands": [
     {
@@ -95,7 +95,7 @@
           "name": "ANALYTICS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.5. Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\". Emits the standard gtag.js snippet in both targets and records an analytics proof claim. Anything not matching G-<letters/digits> is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it."
+          "description": "Spec 3.5. Analytics provider: a Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\", or \"vercel\" for Vercel Web Analytics + Speed Insights (first-party deferred scripts at /_vercel/insights/script.js and /_vercel/speed-insights/script.js, cookieless; enable both in the Vercel dashboard). Emits the standard snippet in both targets and records an analytics proof claim. Anything else is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it."
         },
         {
           "name": "CANONICAL",
@@ -6019,7 +6019,7 @@
       "name": "ANALYTICS",
       "type": "string",
       "required": false,
-      "description": "Spec 3.5. Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\". Emits the standard gtag.js snippet in both targets and records an analytics proof claim. Anything not matching G-<letters/digits> is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it."
+      "description": "Spec 3.5. Analytics provider: a Google Analytics 4 measurement ID, e.g. \"G-ABC123XYZ\", or \"vercel\" for Vercel Web Analytics + Speed Insights (first-party deferred scripts at /_vercel/insights/script.js and /_vercel/speed-insights/script.js, cookieless; enable both in the Vercel dashboard). Emits the standard snippet in both targets and records an analytics proof claim. Anything else is KL3042. Note: gtag sets cookies; add your own consent handling if your jurisdiction requires it."
     },
     {
       "name": "CANONICAL",
@@ -6449,7 +6449,7 @@
     },
     {
       "code": "KL3042",
-      "meaning": "Invalid integration (spec 3.5): ANALYTICS is not a GA4 measurement ID (G-…), or BUSINESS is missing NAME, has an unknown TYPE, or a malformed PHONE/EMAIL/HOURS value (error)."
+      "meaning": "Invalid integration (spec 3.5): ANALYTICS is not a GA4 measurement ID (G-…) or \"vercel\", or BUSINESS is missing NAME, has an unknown TYPE, or a malformed PHONE/EMAIL/HOURS value (error)."
     },
     {
       "code": "KL3043",

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.3] — Vercel analytics (2026-12-13)
+
+- `ANALYTICS "vercel"` in HEAD emits Vercel Web Analytics + Speed
+  Insights first-party deferred scripts (cookieless), proof-claimed
+  and verify-checked like GA4; consent-gated when a CONSENT banner
+  is present. KL3042 message updated.
+
 ## [3.20.2] — Hosted Studio parity + Builder elements, custom code, class/id (2026-12-12)
 
 - **Hosted Studio full parity:** kelik-studio.vercel.app now

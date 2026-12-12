@@ -148,3 +148,13 @@ describe("proof + verify claims", () => {
     expect(report.claims.find((c) => c.name === "integrations")?.ok).toBe(false);
   });
 });
+
+describe("ANALYTICS (Vercel)", () => {
+  it("emits Web Analytics + Speed Insights scripts and proof claim", () => {
+    const result = compile(page('    ANALYTICS "vercel"'));
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(result.html).toContain('<script defer src="/_vercel/insights/script.js"></script>');
+    expect(result.html).toContain('<script defer src="/_vercel/speed-insights/script.js"></script>');
+    expect(result.html).toContain("vercel");
+  });
+});
