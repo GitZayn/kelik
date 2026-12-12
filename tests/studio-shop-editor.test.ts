@@ -297,7 +297,7 @@ describe("editor Studio pages + Builder", () => {
 });
 
 describe("database risk alerts", () => {
-  it("export works; switch/disconnect refused without risk confirmation", async () => {
+  it("export works; database locked — switch/disconnect refused (3.20.5)", async () => {
     const dir = makeProject();
     const store = new LocalStore(dir);
     const api = new EditorApi({
@@ -324,16 +324,14 @@ describe("database risk alerts", () => {
     const switchNoRisk = await api.handle(authed("POST", "/api/site/savaira-like/database/install", {
       backend: "github", repo: "owner/data",
     }));
-    expect((switchNoRisk.json as { code?: string }).code).toBe("KE-RISK");
-    expect((switchNoRisk.json as { message: string }).message).toContain("Export your database first");
-
-    const disconnectNoRisk = await api.handle(authed("POST", "/api/site/savaira-like/database/disconnect", {}));
-    expect((disconnectNoRisk.json as { code?: string }).code).toBe("KE-RISK");
+    expect((switchNoRisk.json as { code?: string }).code).toBe("KE-DB-LOCKED");
+    expect((switchNoRisk.json as { message: string }).message).toContain("start over");
 
     const disconnect = await api.handle(authed("POST", "/api/site/savaira-like/database/disconnect", {
       confirm: "DISCONNECT", riskConfirmed: true, exported: true,
     }));
-    expect((disconnect.json as { ok: boolean }).ok).toBe(true);
+    expect((disconnect.json as { ok: boolean }).ok).toBe(false);
+    expect((disconnect.json as { code?: string }).code).toBe("KE-DB-LOCKED");
   });
 
   it("risk modal is English, export-first, cancel-safe", () => {
