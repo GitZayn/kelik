@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.17
-**Status:** Stable for the v3.17 compiler (spec 3.17). 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.18
+**Status:** Stable for the v3.18 compiler (spec 3.18). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -4863,3 +4863,35 @@ passwords and team roles live in the merchant's chosen backend,
 hashed/enforced there; there is no central Kelik database of
 shops, orders or customers. A future hosted cloud would be
 opt-in only, with this rule revisited first.
+
+### 13.22 Studio Shop editing, accounts UI, operations (v3.18)
+
+Studio's Shop & Team tab is editable: add/edit/delete products
+(name, price, photo, alt, stock, description) and create/edit/
+delete discount codes write `PRODUCT`/`DISCOUNT` blocks through
+the pure model in `src/studio/shop.ts`; every edit re-runs the
+build gate and reverts on any error diagnostic, so the price/
+stock/checkout guarantees of §13.21 hold for Studio edits too.
+
+Customer accounts: `ACCOUNTS TRUE` renders a guest / sign-in /
+create-account toggle with an email + password form. The new
+`AUTH "https://…"` prop names the merchant's own backend auth
+endpoint (KL3163 when not https); sign-in/sign-up POST only
+there, the page never stores the password, and a signed-in
+customer sees only their own orders. Without `AUTH` the form
+states accounts are not connected yet and guest checkout still
+works — no central Kelik auth or password store exists.
+
+Studio Settings (model in `src/studio/ops.ts`): SMTP settings
+with an env block whose password is set only in the merchant
+backend/hosting environment, a test-email route through the
+merchant mail endpoint (refusing honestly when none is
+connected), and team-invite / order-confirmation message
+models; an update-available banner from a live npm version
+check with changelog, `npm update -g kelik`, and a verify-gated
+switch/rollback plan (content and data are separate layers);
+and a custom-domain wizard emitting exact A/CNAME/TXT records
+(SPF/DKIM values are labelled placeholders from the mail
+provider) with live DNS-over-HTTPS propagation checks. The
+media library groups responsive variants under their original
+photo even when the asset manifest is missing.

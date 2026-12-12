@@ -69,9 +69,19 @@ function importsOf(file) {
 // LSP servers speak stdio). They are pruned from the graph; the
 // index.js patch below drops their re-export lines so the browser
 // module still links.
-const PRUNED_PREFIXES = ["mcp/", "lsp/"];
+// CLI/server-only subtrees the browser Studio never calls: MCP/LSP
+// stdio servers, Figma import (token file on disk), the extension
+// package/marketplace tooling (zip + filesystem), the component
+// registry installer, and Studio server modules other than the
+// pure shop/ops models. Pruning them (instead of shimming) keeps
+// the browser lib honest: nothing here pretends to work offline.
+const PRUNED_PREFIXES = ["mcp/", "lsp/", "figma/", "plugins-sdk/"];
+const PRUNED_FILES = new Set(["registry.js"]);
+const STUDIO_BROWSER_FILES = new Set(["studio/shop.js", "studio/ops.js"]);
 function isPruned(file) {
   const rel = relative(distDir, file).split("\\").join("/");
+  if (PRUNED_FILES.has(rel)) return true;
+  if (rel.startsWith("studio/") && !STUDIO_BROWSER_FILES.has(rel)) return true;
   return PRUNED_PREFIXES.some((prefix) => rel.startsWith(prefix));
 }
 
@@ -264,7 +274,11 @@ const PATCHES = {
   "index.js": (source) =>
     source
       .split("\n")
-      .filter((line) => !/from\s+"\.\/(mcp|lsp)\//.test(line))
+      .filter(
+        (line) =>
+          !/from\s+"\.\/(mcp|lsp|figma|plugins-sdk)\//.test(line) &&
+          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js)/.test(line),
+      )
       .join("\n"),
   "project.js": (source) => {
     let out = replaceImport(

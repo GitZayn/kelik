@@ -610,7 +610,7 @@
       state.model = data.model;
       state.diagnostics = data.diagnostics || [];
       state.draft = data.draft;
-      state.history = data.history || [];
+      state.history = Array.isArray(data.history) ? data.history : [];
       if (!state.pagePath || !state.model.pages.some(function (p) { return p.path === state.pagePath; })) {
         state.pagePath = state.model.pages[0] ? state.model.pages[0].path : null;
       }
@@ -1056,16 +1056,16 @@
       holder.appendChild(status);
 
       var historyCard = h("div", { class: "card" }, [h("h3", { text: "History" })]);
-      if (state.history.length === 0) {
+      if (!Array.isArray(state.history) || state.history.length === 0) {
         historyCard.appendChild(h("p", { class: "sub", text: "Nothing published yet. Your first publish will appear here." }));
       } else {
         var tbl = h("table", { class: "plain" }, [h("tr", {}, [h("th", { text: "When" }), h("th", { text: "What" }), h("th", { text: "Size" }), h("th", { text: "Checks" }), h("th", { text: "" })])]);
-        state.history.forEach(function (entry, idx) {
+        (state.history || []).forEach(function (entry, idx) {
           tbl.appendChild(h("tr", {}, [
             h("td", { text: new Date(entry.at).toLocaleString() }),
-            h("td", { text: entry.summary + (entry.rollbackOf ? " (went back)" : "") + " — " + entry.by }),
-            h("td", { text: Math.round(entry.totalBytes / 1024) + " KB" }),
-            h("td", { text: entry.claimsPassed + "/" + entry.claimsTotal }),
+            h("td", { text: (entry.summary || "Published") + (entry.rollbackOf ? " (went back)" : "") + " — " + (entry.by || "") }),
+            h("td", { text: Math.round((entry.totalBytes || 0) / 1024) + " KB" }),
+            h("td", { text: (entry.claimsPassed || 0) + "/" + (entry.claimsTotal || 0) }),
             h("td", {}, idx === 0 ? h("span", { class: "badge badge-live", text: "Live" }) : h("button", {
               class: "btn btn-small btn-ghost", type: "button", text: "Go back to this",
               onclick: function () {
@@ -1089,21 +1089,32 @@
       var auditCard = h("div", { class: "card" }, [h("h3", { text: "Activity log" })]);
       holder.appendChild(auditCard);
       siteApi("/audit").then(function (r) {
+        var rows = (r && Array.isArray(r.audit)) ? r.audit : [];
+        if (rows.length === 0) {
+          auditCard.appendChild(h("p", { class: "sub", text: "No activity recorded yet." }));
+          return;
+        }
         var tbl = h("table", { class: "plain" }, [h("tr", {}, [h("th", { text: "When" }), h("th", { text: "Who" }), h("th", { text: "What" })])]);
-        (r.audit || []).slice(0, 30).forEach(function (e) {
-          tbl.appendChild(h("tr", { class: e.action.indexOf("[ALERT]") !== -1 ? "audit-alert" : "" }, [
-            h("td", { text: new Date(e.at).toLocaleString() }),
-            h("td", { text: e.who }),
-            h("td", { text: e.action.replace(" [ALERT]", "") + " — " + e.detail }),
+        rows.slice(0, 30).forEach(function (e) {
+          var action = String((e && e.action) || "");
+          tbl.appendChild(h("tr", { class: action.indexOf("[ALERT]") !== -1 ? "audit-alert" : "" }, [
+            h("td", { text: e && e.at ? new Date(e.at).toLocaleString() : "" }),
+            h("td", { text: (e && e.who) || "" }),
+            h("td", { text: action.replace(" [ALERT]", "") + " — " + ((e && e.detail) || "") }),
           ]));
         });
         auditCard.appendChild(tbl);
+      }).catch(function () {
+        auditCard.appendChild(h("p", { class: "sub", text: "Activity log could not be loaded — publishing still works." }));
       });
 
       holder.appendChild(h("div", { class: "card" }, [
         h("h3", { text: "Putting this site on the internet" }),
         h("p", { class: "sub", text: "On your computer, Publish writes the finished site into the project's dist folder. For a live site with its own admin panel, connect the GitHub backend once (about 10 minutes): create a GitHub repo for the site, deploy the small API from editor/api/ with your GitHub token and admin credentials in its environment, and set adminBackend in kelik.json. Then the owner edits at yoursite.com/admin/ and Publish commits through the same proof check. Full steps: docs/EDITOR.md." }),
       ]));
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", "Publish could not load your site: " + ((e && e.message) || "unknown error") + ". Your live site is unchanged — reload Studio and try again."));
     });
   }
 
@@ -1867,7 +1878,7 @@
           var cardMsg = h("div", {});
           var card = h("div", { class: "card media-card" }, [
             h("img", { class: "media-thumb", src: mediaThumbUrl(m), alt: m.alt || "" }),
-            h("div", { class: "sub", text: m.path }),
+            h("div", { class: "sub", text: m.path + (m.variants && m.variants.length ? " · " + m.variants.length + " responsive size(s) grouped under this photo" : "") }),
             h("div", { class: "sub", text: (m.width && m.height ? m.width + "×" + m.height + " · " : "") + Math.max(1, Math.round(m.bytes / 1024)) + " KB" + (m.variants.length ? " · phone sizes ready" : "") }),
             m.missingAlt ? h("span", { class: "badge badge-draft", text: "Needs a description" }) : null,
             m.usedIn.length ? h("div", { class: "sub", text: "Used in: " + m.usedIn.join(", ") }) : h("div", { class: "sub", text: "Not used yet" }),

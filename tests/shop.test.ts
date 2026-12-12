@@ -69,6 +69,7 @@ const config: ShopConfig = {
   cod: true,
   orderEndpoint: "",
   accounts: true,
+  authEndpoint: "",
   products: [
     { sku: "mug", name: "Blue mug", priceMinor: 1250, photo: "", alt: "Blue mug", stock: 20, description: "" },
     { sku: "plate", name: "Plate", priceMinor: 800, photo: "", alt: "Plate", stock: 0, description: "" },

@@ -29,6 +29,23 @@ import {
   setSectionProp,
   setSectionText,
   verifyDocument,
+  COMPILER_VERSION,
+  shopItemsFromSource,
+  skuFromName,
+  upsertProductInSource,
+  deleteProductFromSource,
+  upsertDiscountInSource,
+  deleteDiscountFromSource,
+  validateSmtpSettings,
+  smtpEnvBlock,
+  testEmailMessage,
+  sendMailViaBackend,
+  fetchLatestVersion,
+  updateStatus,
+  domainDnsRecords,
+  normaliseDomain,
+  isValidDomain,
+  checkPropagation,
 } from "./lib/index.js";
 
 /* ------------------------------------------------------------------ */
@@ -981,29 +998,43 @@ function renderData() {
 }
 
 
-/* Shop & Team (spec 3.17): products from source, orders inbox from
-   this browser's order store, low-stock flags, team invites.
-   Local mode is labelled: with a backend, roles are enforced
-   server-side; here they only shape what Studio shows. */
-function shopProductsFromSource(source) {
-  const products = [];
-  const re = /PRODUCT\s+"([^"]+)"([\s\S]*?)END PRODUCT/g;
-  let m;
-  while ((m = re.exec(source)) !== null) {
-    const body = m[2];
-    const get = (name) => {
-      const hit = new RegExp(name + '\\s+"([^"]*)"').exec(body);
-      return hit ? hit[1] : "";
-    };
-    products.push({ sku: m[1], name: get("NAME"), price: get("PRICE"), stock: get("STOCK") });
+/* Shop & Team (spec 3.17/3.18): add/edit products and discount
+   codes writing PRODUCT/DISCOUNT blocks through the pure Studio
+   shop model; every edit re-runs the build gate and reverts on
+   error. Orders inbox + team invites as before. Local mode is
+   labelled: with a backend, roles are enforced server-side. */
+const STUDIO_ACTOR = { email: "owner@studio.local", role: "owner", invitedBy: "", status: "active" };
+
+function applyShopEdit(edit, message) {
+  const page = currentPage();
+  const before = page.source;
+  let next;
+  try {
+    next = edit(before);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err));
+    return false;
   }
-  return products;
+  page.source = next;
+  compileCurrent();
+  const errors = lastDiagnostics.filter((d) => d.severity === "error");
+  if (errors.length > 0) {
+    page.source = before;
+    refresh();
+    renderShop();
+    toast(`Build gate stopped that edit: ${errors[0].code} ${errors[0].message}`);
+    return false;
+  }
+  refresh();
+  renderShop();
+  toast(`${message} — build gate passed`);
+  return true;
 }
 
 function renderShop() {
   const panel = $("#tab-shop");
   const source = currentPage().source;
-  const products = shopProductsFromSource(source);
+  const { products, discounts, hasShop } = shopItemsFromSource(source);
   let orders = [];
   try {
     Object.keys(localStorage)
@@ -1014,13 +1045,50 @@ function renderShop() {
   let team = [];
   try { team = JSON.parse(localStorage.getItem("kelik-team") || "[]"); } catch (e) { team = []; }
   const low = products.filter((p) => p.stock !== "" && Number(p.stock) <= 3);
+  const editing = renderShop.editingSku
+    ? products.find((p) => p.sku === renderShop.editingSku)
+    : null;
+  const editingDiscount = renderShop.editingCode
+    ? discounts.find((d) => d.code === renderShop.editingCode)
+    : null;
   panel.innerHTML =
-    `<p><strong>Shop</strong> on ${esc(currentPage().name)} — local mode: orders and team below live in this browser. With a backend connected, the same roles (owner / editor / viewer) are enforced server-side, and payment settings stay owner-only.</p>` +
+    `<p><strong>Shop</strong> on ${esc(currentPage().name)} — local mode: orders and team below live in this browser. With a backend connected, the same roles (owner / editor / viewer) are enforced server-side, and payment settings stay owner-only. Product edits write to the page source and must pass the build gate (price, stock and checkout guarantees) or they are reverted.</p>` +
+    `<h3>${editing ? `Edit product — ${esc(editing.name || editing.sku)}` : "Add a product"}</h3>` +
+    (hasShop ? "" : `<p class="prop-empty">No SHOP block on this page yet — adding the first product creates one with Cash on Delivery and customer accounts on. Add card/PayPal/WhatsApp routes in the Source tab.</p>`) +
+    `<form id="productForm" class="shop-form">` +
+    `<label>Product name <input name="name" type="text" required value="${esc(editing?.name ?? "")}" placeholder="Blue mug"></label>` +
+    `<label>Price <input name="price" type="text" inputmode="decimal" required value="${esc(editing?.price ?? "")}" placeholder="12.50"></label>` +
+    `<label>Photo path or URL <input name="photo" type="text" value="${esc(editing?.photo ?? "")}" placeholder="images/blue-mug.jpg"></label>` +
+    `<label>Photo description (alt text) <input name="alt" type="text" value="${esc(editing?.alt ?? "")}" placeholder="Blue ceramic mug"></label>` +
+    `<label>Stock (blank = unlimited, 0 = out of stock) <input name="stock" type="number" min="0" step="1" value="${esc(editing?.stock ?? "")}"></label>` +
+    `<label class="shop-wide">Description <input name="description" type="text" value="${esc(editing?.description ?? "")}" placeholder="Sturdy stoneware mug, 350ml."></label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit">${editing ? "Save product" : "Add product"}</button>` +
+    (editing ? `<button class="btn" type="button" id="productCancel">Cancel edit</button>` : "") +
+    `</div></form>` +
+    `<h3>Products (${products.length})</h3>` +
     (products.length === 0
-      ? `<p class="prop-empty">No SHOP products on this page yet. Add a <code>SHOP</code> block with PRODUCT lines in the Source tab — price and stock guarantees are checked on every build.</p>`
-      : `<h3>Products (${products.length})</h3>` +
-        products.map((p) => `<p>${esc(p.name || p.sku)} — ${esc(p.price)}${p.stock !== "" ? ` · stock ${esc(p.stock)}` : ""}${p.stock === "0" ? " · <strong>out of stock</strong>" : ""}</p>`).join("") +
+      ? `<p class="prop-empty">No products yet — add your first one above.</p>`
+      : products.map((p) =>
+          `<p class="shop-row"><span>${esc(p.name || p.sku)} — ${esc(p.price)}${p.stock !== "" ? ` · stock ${esc(p.stock)}` : ""}${p.stock === "0" ? " · <strong>out of stock</strong>" : ""}</span>` +
+          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-edit-product="${esc(p.sku)}">Edit</button>` +
+          `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-product="${esc(p.sku)}">Delete</button></span></p>`,
+        ).join("") +
         (low.length ? `<p><strong>Low stock:</strong> ${low.map((p) => `${esc(p.name || p.sku)} (${esc(p.stock)} left)`).join(", ")}</p>` : `<p>Stock healthy — nothing low.</p>`)) +
+    `<h3>${editingDiscount ? `Edit discount — ${esc(editingDiscount.code)}` : "Add a discount code"}</h3>` +
+    `<form id="discountForm" class="shop-form">` +
+    `<label>Code <input name="code" type="text" required value="${esc(editingDiscount?.code ?? "")}" placeholder="WELCOME10" ${editingDiscount ? "readonly" : ""}></label>` +
+    `<label>Percent off <input name="percent" type="number" min="1" max="100" step="any" value="${esc(editingDiscount?.percent ?? "")}" placeholder="10"></label>` +
+    `<label>Or amount off <input name="amount" type="text" inputmode="decimal" value="${esc(editingDiscount?.amount ?? "")}" placeholder="5.00"></label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit">${editingDiscount ? "Save discount" : "Add discount"}</button>` +
+    (editingDiscount ? `<button class="btn" type="button" id="discountCancel">Cancel edit</button>` : "") +
+    `</div></form>` +
+    (discounts.length
+      ? discounts.map((d) =>
+          `<p class="shop-row"><span>${esc(d.code)} — ${d.percent ? `${esc(d.percent)}% off` : `${esc(d.amount)} off`}</span>` +
+          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-edit-discount="${esc(d.code)}">Edit</button>` +
+          `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-discount="${esc(d.code)}">Delete</button></span></p>`,
+        ).join("")
+      : `<p class="prop-empty">No discount codes yet.</p>`) +
     `<h3>Orders inbox (${orders.length})</h3>` +
     (orders.length === 0
       ? `<p class="prop-empty">No orders yet. Orders placed on the published shop appear here (or at your ORDERS endpoint).</p>`
@@ -1031,6 +1099,64 @@ function renderShop() {
     `<form id="teamInviteForm"><label>Invite by email <input name="email" type="email" required placeholder="editor@example.co.uk"></label> ` +
     `<label>Role <select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select></label> ` +
     `<button class="btn btn-small" type="submit">Invite</button></form>`;
+
+  $("#productForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const name = form.name.value.trim();
+    const product = {
+      sku: editing ? editing.sku : skuFromName(name),
+      name,
+      price: form.price.value.trim(),
+      photo: form.photo.value.trim(),
+      alt: form.alt.value.trim(),
+      stock: form.stock.value.trim(),
+      description: form.description.value.trim(),
+    };
+    if (applyShopEdit((src) => upsertProductInSource(src, STUDIO_ACTOR, product), editing ? "Product saved" : "Product added")) {
+      renderShop.editingSku = null;
+      renderShop();
+    }
+  });
+  const productCancel = $("#productCancel");
+  if (productCancel) productCancel.addEventListener("click", () => { renderShop.editingSku = null; renderShop(); });
+  panel.querySelectorAll("[data-edit-product]").forEach((btn) =>
+    btn.addEventListener("click", () => { renderShop.editingSku = btn.dataset.editProduct; renderShop(); }),
+  );
+  panel.querySelectorAll("[data-delete-product]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      if (applyShopEdit((src) => deleteProductFromSource(src, STUDIO_ACTOR, btn.dataset.deleteProduct), "Product deleted")) {
+        renderShop.editingSku = null;
+        renderShop();
+      }
+    }),
+  );
+  $("#discountForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const discount = {
+      code: form.code.value.trim().toUpperCase(),
+      percent: form.percent.value.trim(),
+      amount: form.amount.value.trim(),
+    };
+    if (applyShopEdit((src) => upsertDiscountInSource(src, STUDIO_ACTOR, discount), editingDiscount ? "Discount saved" : "Discount added")) {
+      renderShop.editingCode = null;
+      renderShop();
+    }
+  });
+  const discountCancel = $("#discountCancel");
+  if (discountCancel) discountCancel.addEventListener("click", () => { renderShop.editingCode = null; renderShop(); });
+  panel.querySelectorAll("[data-edit-discount]").forEach((btn) =>
+    btn.addEventListener("click", () => { renderShop.editingCode = btn.dataset.editDiscount; renderShop(); }),
+  );
+  panel.querySelectorAll("[data-delete-discount]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      if (applyShopEdit((src) => deleteDiscountFromSource(src, STUDIO_ACTOR, btn.dataset.deleteDiscount), "Discount deleted")) {
+        renderShop.editingCode = null;
+        renderShop();
+      }
+    }),
+  );
   const form = $("#teamInviteForm");
   if (form) {
     form.addEventListener("submit", (event) => {
@@ -1040,10 +1166,157 @@ function renderShop() {
       if (team.some((t) => t.email === email)) { toast(email + " is already on the team"); return; }
       team.push({ email, role, status: "invited" });
       try { localStorage.setItem("kelik-team", JSON.stringify(team)); } catch (e) { /* ignore */ }
-      toast("Invited " + email + " as " + role);
+      toast("Invited " + email + " as " + role + " — the invite email sends from your SMTP route (Settings tab)");
       renderShop();
     });
   }
+}
+renderShop.editingSku = null;
+renderShop.editingCode = null;
+
+/* Settings (spec 3.18): SMTP model, update check, domain wizard.
+   Secrets are never typed into Studio: the SMTP password lives
+   only in the merchant backend environment (env block below). */
+let latestVersion = null;
+function renderUpdateBanner() {
+  const banner = $("#updateBanner");
+  if (!banner) return;
+  const status = updateStatus(COMPILER_VERSION, latestVersion);
+  if (!status.available) { banner.hidden = true; return; }
+  banner.hidden = false;
+  banner.innerHTML =
+    `<strong>Kelik ${esc(status.latest)} is available</strong> (you have ${esc(status.current)}). ` +
+    `<a href="${esc(status.changelogUrl)}" target="_blank" rel="noopener">What changed</a> · ` +
+    `Update with <code>${esc(status.command)}</code>, then rebuild — Studio switches only when the verify gate passes, with rollback from Publish history. ` +
+    `<button class="btn btn-small" type="button" id="copyUpdateCmd">Copy update command</button>`;
+  const btn = $("#copyUpdateCmd");
+  if (btn) btn.addEventListener("click", () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(status.command);
+    toast("Update command copied: " + status.command);
+  });
+}
+
+function loadSmtp() {
+  try {
+    return { host: "", port: 587, secure: false, username: "", fromName: "", fromEmail: "", endpoint: "",
+      ...JSON.parse(localStorage.getItem("kelik-smtp") || "{}") };
+  } catch (e) {
+    return { host: "", port: 587, secure: false, username: "", fromName: "", fromEmail: "", endpoint: "" };
+  }
+}
+
+function renderSettings() {
+  const panel = $("#tab-settings");
+  const smtp = loadSmtp();
+  const status = updateStatus(COMPILER_VERSION, latestVersion);
+  panel.innerHTML =
+    `<h3>Email (SMTP)</h3>` +
+    `<p>Order confirmations and team invites send from your own mail route. The SMTP password is never typed into Studio and never stored in site files — set it only in your backend/hosting environment using the env block below.</p>` +
+    `<form id="smtpForm" class="shop-form">` +
+    `<label>SMTP host <input name="host" type="text" value="${esc(smtp.host)}" placeholder="smtp.example.co.uk"></label>` +
+    `<label>Port <input name="port" type="number" min="1" max="65535" value="${esc(smtp.port)}"></label>` +
+    `<label>Username <input name="username" type="text" autocomplete="off" value="${esc(smtp.username)}" placeholder="hello@example.co.uk"></label>` +
+    `<label>From name <input name="fromName" type="text" value="${esc(smtp.fromName)}" placeholder="Northgate Home Store"></label>` +
+    `<label>From email <input name="fromEmail" type="email" value="${esc(smtp.fromEmail)}" placeholder="hello@example.co.uk"></label>` +
+    `<label>Mail endpoint on your backend (https) <input name="endpoint" type="url" value="${esc(smtp.endpoint)}" placeholder="https://example.co.uk/api/mail"></label>` +
+    `<label>Send test email to <input name="testTo" type="email" placeholder="you@example.co.uk"></label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit">Save SMTP settings</button>` +
+    `<button class="btn" type="button" id="smtpTest">Send test email</button></div></form>` +
+    `<p id="smtpStatus" role="status"></p>` +
+    `<p>Set these on your backend/hosting (fill the password there only):</p>` +
+    `<pre class="snippet" id="smtpEnv">${esc(smtpEnvBlock(smtp))}</pre>` +
+    `<button class="btn btn-small" type="button" id="copySmtpEnv">Copy env block</button>` +
+    `<h3>Kelik updates</h3>` +
+    `<p>You have Kelik ${esc(status.current)}.${status.latest ? ` Latest published: ${esc(status.latest)}.` : " Latest version could not be checked (offline) — Studio keeps working."}</p>` +
+    (status.available
+      ? `<p><strong>Kelik ${esc(status.latest)} is available.</strong> <a href="${esc(status.changelogUrl)}" target="_blank" rel="noopener">Read the changelog</a>, then run <code>${esc(status.command)}</code>.</p>`
+      : `<p>No update waiting. Update any time with <code>${esc(status.command)}</code>.</p>`) +
+    `<ol class="deploy-steps">${status.switchPlan.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` +
+    `<h3>Custom domain</h3>` +
+    `<p>Enter your domain and where your hosting points, copy each DNS record into your domain provider, then check propagation. SSL is issued by your hosting once DNS resolves; www redirects to the main domain.</p>` +
+    `<form id="domainForm" class="shop-form">` +
+    `<label>Domain <input name="domain" type="text" placeholder="example.co.uk"></label>` +
+    `<label>Hosting CNAME target <input name="cname" type="text" placeholder="cname.vercel-dns.com"></label>` +
+    `<label>Or hosting A record (IP) <input name="arecord" type="text" placeholder="76.76.21.21"></label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit">Show DNS records</button></div></form>` +
+    `<div id="domainRecords"></div>`;
+
+  const readSmtp = () => {
+    const form = $("#smtpForm");
+    return {
+      host: form.host.value.trim(),
+      port: Number(form.port.value) || 587,
+      secure: Number(form.port.value) === 465,
+      username: form.username.value.trim(),
+      fromName: form.fromName.value.trim(),
+      fromEmail: form.fromEmail.value.trim(),
+      endpoint: form.endpoint.value.trim(),
+    };
+  };
+  $("#smtpForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const settings = readSmtp();
+    const errors = validateSmtpSettings(settings);
+    const out = $("#smtpStatus");
+    if (errors.length > 0) { out.textContent = errors.join(" "); return; }
+    try { localStorage.setItem("kelik-smtp", JSON.stringify(settings)); } catch (e) { /* ignore */ }
+    $("#smtpEnv").textContent = smtpEnvBlock(settings);
+    out.textContent = "SMTP settings saved in this browser (no password stored). Set the env block on your backend to go live.";
+    toast("SMTP settings saved");
+  });
+  $("#smtpTest").addEventListener("click", async () => {
+    const settings = readSmtp();
+    const to = $("#smtpForm").testTo.value.trim() || settings.fromEmail;
+    const out = $("#smtpStatus");
+    out.textContent = "Sending test email…";
+    const result = await sendMailViaBackend(settings, testEmailMessage(settings, to));
+    out.textContent = result.detail;
+  });
+  $("#copySmtpEnv").addEventListener("click", () => {
+    if (navigator.clipboard) navigator.clipboard.writeText($("#smtpEnv").textContent);
+    toast("Env block copied — paste it into your backend/hosting settings");
+  });
+  $("#domainForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const domain = normaliseDomain(form.domain.value);
+    const holder = $("#domainRecords");
+    if (!isValidDomain(domain)) {
+      holder.innerHTML = `<p class="prop-empty">Enter a domain such as example.co.uk first.</p>`;
+      return;
+    }
+    const records = domainDnsRecords(domain, {
+      cnameTarget: form.cname.value.trim() || undefined,
+      aRecord: form.arecord.value.trim() || undefined,
+    });
+    holder.innerHTML =
+      records.map((r, i) =>
+        `<p class="shop-row"><span><strong>${esc(r.type)}</strong> · host <code>${esc(r.host)}</code> · value <code>${esc(r.value)}</code><br>${esc(r.purpose)}</span>` +
+        `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-copy-record="${i}">Copy value</button>` +
+        `<button class="btn btn-small" type="button" data-check-record="${i}">Check</button></span></p>` +
+        `<p class="prop-empty" id="dns-result-${i}" role="status"></p>`,
+      ).join("") +
+      `<p>After saving these at your domain provider, propagation usually takes minutes to a few hours. Then enable SSL in your hosting and point www at the main domain.</p>`;
+    holder.querySelectorAll("[data-copy-record]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const record = records[Number(btn.dataset.copyRecord)];
+        if (navigator.clipboard) navigator.clipboard.writeText(record.value);
+        toast(`${record.type} value copied`);
+      }),
+    );
+    holder.querySelectorAll("[data-check-record]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const record = records[Number(btn.dataset.checkRecord)];
+        const host = record.host === "@" ? domain : `${record.host}.${domain}`;
+        const out = $(`#dns-result-${btn.dataset.checkRecord}`);
+        out.textContent = `Checking ${host} ${record.type}…`;
+        const result = await checkPropagation(host, record.type);
+        out.textContent = result.ok
+          ? `Live: ${host} ${record.type} → ${result.found.join(", ")}`
+          : `Not visible yet for ${host} ${record.type} — DNS may still be propagating.`;
+      }),
+    );
+  });
 }
 
 function renderSource() {
@@ -1087,13 +1360,14 @@ function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "shop", "source"].forEach((tab) => {
+  ["diagnostics", "qa", "deploy", "data", "shop", "settings", "source"].forEach((tab) => {
     $(`#tab-${tab}`).hidden = tab !== name;
   });
   if (name === "qa") renderQa();
   if (name === "deploy") renderDeploy();
   if (name === "data") renderData();
   if (name === "shop") renderShop();
+  if (name === "settings") renderSettings();
   if (name === "source") renderSource();
   if (name === "diagnostics") renderDiagnostics();
 }
@@ -1387,6 +1661,7 @@ function init() {
 
   refresh();
   switchTab("diagnostics");
+  fetchLatestVersion().then((v) => { latestVersion = v; renderUpdateBanner(); }).catch(() => {});
 }
 
 init();
