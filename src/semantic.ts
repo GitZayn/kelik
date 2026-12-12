@@ -1046,6 +1046,88 @@ class Analyzer {
    * check already owns in this context (page-level STYLE WIDTH,
    * IMAGE sizes, BUTTON/LINK WIDTH).
    */
+
+  /** SHOP guarantees (spec 3.17, KL3160-KL3165). */
+  private checkShop(node: Extract<BodyNode, { kind: "Shop" }>): void {
+    const str = (props: Prop[], name: string): string | undefined => {
+      const found = getProp(props, name);
+      return typeof found?.value === "string" ? found.value : undefined;
+    };
+    const money = (raw: string): number | null => {
+      const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw.trim());
+      return m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0") || 0) : null;
+    };
+    this.checkUnknownProps(node.props, new Set(["CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "CLASS"]), "SHOP");
+    this.checkDuplicateProps(node.props, "SHOP");
+    if (node.products.length === 0) {
+      this.reportError("KL3164", "SHOP has no products: add PRODUCT blocks with NAME and PRICE", node.span);
+    }
+    const stripe = str(node.props, "STRIPE");
+    if (stripe !== undefined && !/^https:\/\/buy\.stripe\.com\//.test(stripe.trim())) {
+      this.reportError("KL3163", `STRIPE "${stripe}" is not a Stripe Payment Link: expected https://buy.stripe.com/... (public link only, never a secret key)`, getProp(node.props, "STRIPE")?.valueSpan ?? node.span);
+    }
+    const paypal = str(node.props, "PAYPAL");
+    if (paypal !== undefined && !/^https:\/\/(paypal\.me|www\.paypal\.com)\//.test(paypal.trim())) {
+      this.reportError("KL3163", `PAYPAL "${paypal}" is not a PayPal payment link: expected https://paypal.me/...`, getProp(node.props, "PAYPAL")?.valueSpan ?? node.span);
+    }
+    const whatsapp = str(node.props, "WHATSAPP");
+    if (whatsapp !== undefined && !/^\+?\d{7,15}$/.test(whatsapp.replace(/[\s-]/g, ""))) {
+      this.reportError("KL3163", `WHATSAPP "${whatsapp}" is not an international number: use digits with country code, e.g. "447700900123"`, getProp(node.props, "WHATSAPP")?.valueSpan ?? node.span);
+    }
+    const orders = str(node.props, "ORDERS");
+    if (orders !== undefined && !/^https:\/\//.test(orders.trim())) {
+      this.reportError("KL3163", `ORDERS "${orders}" must be an https endpoint receiving order JSON`, getProp(node.props, "ORDERS")?.valueSpan ?? node.span);
+    }
+    const cod = getProp(node.props, "COD");
+    const codOn = cod !== undefined && String(cod.value).toUpperCase() !== "FALSE";
+    if (node.products.length > 0 && !stripe && !paypal && !whatsapp && !codOn) {
+      this.reportError("KL3164", "SHOP has no checkout route: add STRIPE, PAYPAL, WHATSAPP or COD TRUE so the checkout button is never dead", node.span);
+    }
+    const skus = new Set<string>();
+    for (const product of node.products) {
+      this.checkUnknownProps(product.props, new Set(["NAME", "PRICE", "CHECKOUTPRICE", "PHOTO", "ALT", "STOCK", "DESCRIPTION"]), "PRODUCT");
+      if (!product.sku.trim()) this.reportError("KL3161", "PRODUCT is missing its SKU", product.span);
+      if (skus.has(product.sku)) this.reportError("KL3161", `Duplicate product SKU "${product.sku}"`, product.skuSpan ?? product.span);
+      skus.add(product.sku);
+      if (!str(product.props, "NAME")) this.reportError("KL3161", `PRODUCT "${product.sku}" is missing NAME`, product.span);
+      const priceRaw = str(product.props, "PRICE");
+      const price = priceRaw === undefined ? null : money(priceRaw);
+      if (price === null) {
+        this.reportError("KL3161", `PRODUCT "${product.sku}" has a missing or malformed PRICE: use major units such as "12.50"`, getProp(product.props, "PRICE")?.valueSpan ?? product.span);
+      }
+      const checkoutRaw = str(product.props, "CHECKOUTPRICE");
+      if (checkoutRaw !== undefined && price !== null) {
+        const checkout = money(checkoutRaw);
+        if (checkout === null || checkout !== price) {
+          this.reportError("KL3162", `PRODUCT "${product.sku}": CHECKOUTPRICE "${checkoutRaw}" differs from PRICE "${priceRaw}" — the price shown must be the price charged`, getProp(product.props, "CHECKOUTPRICE")?.valueSpan ?? product.span);
+        }
+      }
+      const stock = str(product.props, "STOCK");
+      if (stock !== undefined && !/^\d+$/.test(stock.trim())) {
+        this.reportError("KL3161", `PRODUCT "${product.sku}" STOCK "${stock}" is not a whole number of units`, getProp(product.props, "STOCK")?.valueSpan ?? product.span);
+      }
+    }
+    const codes = new Set<string>();
+    for (const discount of node.discounts) {
+      this.checkUnknownProps(discount.props, new Set(["PERCENT", "AMOUNT"]), "DISCOUNT");
+      const code = discount.code.trim().toUpperCase();
+      if (!code) this.reportError("KL3165", "DISCOUNT is missing its code", discount.span);
+      if (codes.has(code)) this.reportError("KL3165", `Duplicate discount code "${discount.code}"`, discount.codeSpan ?? discount.span);
+      codes.add(code);
+      const percent = str(discount.props, "PERCENT");
+      const amount = str(discount.props, "AMOUNT");
+      if ((percent === undefined) === (amount === undefined)) {
+        this.reportError("KL3165", `DISCOUNT "${discount.code}" needs exactly one of PERCENT or AMOUNT`, discount.span);
+      }
+      if (percent !== undefined && !(/^\d+(?:\.\d+)?$/.test(percent.trim()) && Number(percent) > 0 && Number(percent) <= 100)) {
+        this.reportError("KL3165", `DISCOUNT "${discount.code}" PERCENT "${percent}" must be between 1 and 100`, getProp(discount.props, "PERCENT")?.valueSpan ?? discount.span);
+      }
+      if (amount !== undefined && money(amount) === null) {
+        this.reportError("KL3165", `DISCOUNT "${discount.code}" AMOUNT "${amount}" is malformed: use major units such as "5.00"`, getProp(discount.props, "AMOUNT")?.valueSpan ?? discount.span);
+      }
+    }
+  }
+
   private checkColourAndLengthProps(props: Prop[], context: string, skip: ReadonlySet<string> = new Set()): void {
     const colourProps = new Set([
       "COLOR", "BACKGROUND", "FOCUSCOLOR", "DOTCOLOR", "DOTACTIVECOLOR", "RESULTCOLOR",
@@ -6308,6 +6390,10 @@ class Analyzer {
           for (const item of node.items) {
             this.walkNodes(item.children, { ...context, topLevel: false }, inputIds);
           }
+          break;
+        }
+        case "Shop": {
+          this.checkShop(node);
           break;
         }
         case "Mosaic": {
