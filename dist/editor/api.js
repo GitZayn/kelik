@@ -40,6 +40,7 @@ import { POSTS_FILE, displayStatus, parsePostsFile, postPath, prepareBlog, seria
 import { deleteMedia, listMedia, replaceMedia, setMediaAlt, uploadMedia, } from "../studio/media.js";
 import { applyExtensionSettings, insertExtension, installExtension, listExtensions, uninstallExtension, } from "../studio/extensions.js";
 import { addPage, applyMenus, deletePage, getMenus } from "../studio/menus.js";
+import { applyHeadFooter, getHeadFooter } from "../studio/head-footer.js";
 import { SHOP_SETTINGS_DEFAULTS, deleteDiscountFromSource, deleteProductFromSource, deleteShopBlockFromSource, enableShopInSource, shopBlocksFromSource, shopItemsFromSource, shopSettingsFromSource, skuFromName, updateShopSettingsInSource, upsertDiscountInSource, upsertProductInSource, upsertShopBlockInSource, } from "../studio/shop.js";
 import { BLOCK_PALETTE, addBlock, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
 import { applyCustomCss, listSiteClasses, readCustomCss, setSectionClasses, setSectionId, setSectionText } from "../builder/studio-core.js";
@@ -1208,6 +1209,54 @@ export class EditorApi {
             const menus = await deletePage(store, file);
             await this.audit(session.username, "page-delete", `Page deleted: ${file}`);
             return { status: 200, json: { ok: true, draft: true, menus } };
+        }
+        if (action === "head-footer" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, headFooter: getHeadFooter(store) } };
+        }
+        if (action === "head-footer" && rest[1] === "apply" && req.method === "POST") {
+            const body = this.bodyObject(req, ["scope", "file", "data", "riskConfirmed"]);
+            const scope = body.scope === "page" ? "page" : "site";
+            const file = body.file === undefined || body.file === "" ? undefined : safeRelPath(this.str(body.file, "file", 300));
+            const raw = body.data;
+            if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+                throw new EditorError("KE-REQUEST", "The head/footer entries were not understood.");
+            }
+            const rows = (value, fields) => {
+                if (!Array.isArray(value) || value.length > 60)
+                    throw new EditorError("KE-REQUEST", "The head/footer entries were not understood.");
+                return value.map((item) => {
+                    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+                        throw new EditorError("KE-REQUEST", "The head/footer entries were not understood.");
+                    }
+                    const r = item;
+                    const out = {};
+                    for (const f of fields)
+                        out[f] = r[f] === undefined ? "" : this.str(r[f], f, 600);
+                    return out;
+                });
+            };
+            const data = {
+                links: rows(raw.links ?? [], ["rel", "href", "type"]).map((r) => ({ rel: r.rel, href: r.href, type: r.type })),
+                meta: rows(raw.meta ?? [], ["kind", "key", "content"]).map((r) => ({
+                    kind: r.kind === "property" ? "property" : "name",
+                    key: r.key,
+                    content: r.content,
+                })),
+                footerLinks: rows(raw.footerLinks ?? [], ["label", "href"]).map((r) => ({ label: r.label, href: r.href })),
+                footerText: Array.isArray(raw.footerText) && raw.footerText.length <= 60
+                    ? raw.footerText.map((t) => this.str(t, "footerText", 400))
+                    : (() => { throw new EditorError("KE-REQUEST", "The head/footer entries were not understood."); })(),
+            };
+            // Risk gate (spec 3.20.4): verification/canonical/robots
+            // changes can break search ownership or indexing.
+            const risky = data.links.some((l) => l.rel.trim().toLowerCase() === "canonical") ||
+                data.meta.some((m) => /verification|robots/i.test(m.key));
+            if (risky && body.riskConfirmed !== true) {
+                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: verification, canonical and robots tags control how search engines see this site. A wrong value can remove pages from search results or break site ownership verification. Double-check every value, then confirm you understand before saving." } };
+            }
+            const headFooter = await applyHeadFooter(store, { scope, file }, data);
+            await this.audit(session.username, "head-footer", `Head & footer updated (${scope}${file ? ` ${file}` : ""})`);
+            return { status: 200, json: { ok: true, draft: true, headFooter } };
         }
         if (action === "database") {
             return this.databaseRoutes(req, store, session, rest.slice(1));

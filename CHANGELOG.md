@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.20.4] — Head & Footer manager (2026-12-13)
+
+- **Custom head links/meta + footer in HEAD:** repeatable
+  `LINK "rel" "https://…" ["type"]`, `META "name:key" "content"`
+  / `META "property:key" "content"`, `FOOTERLINK "Label" "href"`
+  and `FOOTERTEXT "…"` constructs for SEO, site verification,
+  feeds, icons and footer content — stored in Kelik source,
+  proof-claimed and verify-checked. Validated: https-only head
+  links, allowlisted rel values (stylesheet/import/script-bearing
+  rels refused), reserved meta keys (charset/viewport/refresh)
+  refused, duplicate canonical refused, footer text plain-text
+  only (KL3176). Layout HEAD = site-wide, page HEAD wins per
+  identity.
+- **Head & Footer screen in both Studios** (editor sidebar +
+  hosted tab): scope whole-website or one page, add/remove rows,
+  English risk confirmation for verification/canonical/robots
+  changes, build-gated save (refused = sources unchanged).
+
 ## [3.20.3] — Vercel analytics (2026-12-13)
 
 - `ANALYTICS "vercel"` in HEAD emits Vercel Web Analytics + Speed

@@ -17,6 +17,12 @@ export interface Prop {
      */
     arg?: string;
     /**
+     * Second string argument of a three-string prop line
+     * (spec 3.20.4): `LINK "alternate" "https://…" "application/rss+xml"`
+     * stores rel in `arg`, href in `value`, MIME type here.
+     */
+    arg2?: string;
+    /**
      * Budget relaxation reason (spec 3.10): set when a BUDGET or
      * REQUESTS line carries `RELAXED "reason"`. The empty string
      * means RELAXED was written without a reason (KL3088); absent
