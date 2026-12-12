@@ -127,12 +127,6 @@ export declare class EditorApi {
     private recordDatabaseChoice;
     private parseSqlForm;
     private databaseRoutes;
-    /**
-     * Push visible blog rows to the live backend after publish
-     * (spec 3.13). Returns a plain warning when the sync could
-     * not run; the published static snapshot is correct either
-     * way, so this never fails the publish.
-     */
     /** Push every table's current rows to the chosen backend (spec 3.14). */
     private syncDatabaseOnPublish;
     private syncBlogLive;

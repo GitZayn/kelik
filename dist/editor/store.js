@@ -404,6 +404,26 @@ export class LocalStore {
         mkdirSync(path.dirname(this.authPath()), { recursive: true });
         writeFileSync(this.authPath(), `${JSON.stringify(record, null, 2)}\n`, "utf8");
     }
+    localStudioLoginsPath() {
+        return path.join(this.root, ".kelik-editor", "studio-logins.json");
+    }
+    async getLocalStudioLogins() {
+        try {
+            const parsed = JSON.parse(readFileSync(this.localStudioLoginsPath(), "utf8"));
+            return Array.isArray(parsed) ? parsed : [];
+        }
+        catch {
+            return [];
+        }
+    }
+    async setLocalStudioLogins(accounts) {
+        mkdirSync(path.dirname(this.localStudioLoginsPath()), { recursive: true });
+        writeFileSync(this.localStudioLoginsPath(), `${JSON.stringify(accounts, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+        try {
+            chmodSync(this.localStudioLoginsPath(), 0o600);
+        }
+        catch { /* Windows ACLs differ */ }
+    }
     dbCredentialsPath() {
         return path.join(this.root, ".kelik-editor", "database.json");
     }

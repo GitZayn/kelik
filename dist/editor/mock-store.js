@@ -284,6 +284,20 @@ export class MockGitHubStore {
     siteRoot() {
         return this.repoDir;
     }
+    async getLocalStudioLogins() {
+        try {
+            const v = JSON.parse(readFileSync(path.join(this.repoDir, ".kelik-editor", "studio-logins.json"), "utf8"));
+            return Array.isArray(v) ? v : [];
+        }
+        catch {
+            return [];
+        }
+    }
+    async setLocalStudioLogins(accounts) {
+        const file = path.join(this.repoDir, ".kelik-editor", "studio-logins.json");
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, `${JSON.stringify(accounts, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    }
     async getDbCredentials() {
         try {
             return JSON.parse(readFileSync(path.join(this.repoDir, ".kelik-editor", "database.json"), "utf8"));

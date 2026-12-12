@@ -13,6 +13,7 @@ import type { FileProvider } from "./model.js";
 import type { PublishResult } from "./publish.js";
 import type { AuthRecord } from "./auth.js";
 import type { DbCredentials } from "./store.js";
+import type { StudioLoginAccount } from "../studio/studio-logins.js";
 import { type AuditEvent, type EditorStore, type HistoryEntry } from "./store.js";
 export declare class MockGitHubStore implements EditorStore {
     readonly kind: "mock";
@@ -46,6 +47,8 @@ export declare class MockGitHubStore implements EditorStore {
     getAuth(): Promise<AuthRecord | null>;
     setAuth(record: AuthRecord): Promise<void>;
     siteRoot(): string;
+    getLocalStudioLogins(): Promise<StudioLoginAccount[]>;
+    setLocalStudioLogins(accounts: StudioLoginAccount[]): Promise<void>;
     getDbCredentials(): Promise<DbCredentials | null>;
     setDbCredentials(credentials: DbCredentials): Promise<void>;
 }

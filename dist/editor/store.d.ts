@@ -22,6 +22,7 @@ import { type KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
 import type { PublishResult } from "./publish.js";
 import type { AuthRecord } from "./auth.js";
+import type { StudioLoginAccount } from "../studio/studio-logins.js";
 export interface HistoryEntry {
     id: string;
     at: string;
@@ -87,6 +88,9 @@ export interface EditorStore {
      * GitHub-backed store reads them from the API environment and
      * refuses writes. Optional so older stores keep working.
      */
+    /** Local-only Studio logins for THIS website (0600, never published). */
+    getLocalStudioLogins?(): Promise<StudioLoginAccount[]>;
+    setLocalStudioLogins?(accounts: StudioLoginAccount[]): Promise<void>;
     getDbCredentials?(): Promise<DbCredentials | null>;
     setDbCredentials?(credentials: DbCredentials): Promise<void>;
     /** Absolute site root on disk (local stores; spec 3.14 local live store). */
@@ -146,6 +150,9 @@ export declare class LocalStore implements EditorStore {
     private authPath;
     getAuth(): Promise<AuthRecord | null>;
     setAuth(record: AuthRecord): Promise<void>;
+    private localStudioLoginsPath;
+    getLocalStudioLogins(): Promise<StudioLoginAccount[]>;
+    setLocalStudioLogins(accounts: StudioLoginAccount[]): Promise<void>;
     private dbCredentialsPath;
     getDbCredentials(): Promise<DbCredentials | null>;
     siteRoot(): string;

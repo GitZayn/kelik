@@ -49,7 +49,8 @@ import { liveWrite, readLocalTable } from "../live/write.js";
 import { snapshotRowsFor } from "../live/model.js";
 import { extractDataSchema } from "../data/schema.js";
 import { parse } from "../parser.js";
-import { DATABASE_BACKENDS, migrateBackend, normaliseSqlConnection, planSqlInstall, readSqlSchema, runSqlInstall, sqlBackendIO, sqlHealth, testSqlConnection, validateSqlConnection, openSqlExecutor, } from "../studio/database.js";
+import { DATABASE_BACKENDS, normaliseSqlConnection, planSqlInstall, readSqlSchema, runSqlInstall, sqlBackendIO, sqlHealth, testSqlConnection, validateSqlConnection, openSqlExecutor, } from "../studio/database.js";
+import { createStudioLogin, databaseImportRiskLines, databaseLockedMessage, DATABASE_LOCKED_WARNING, loginStorageFor, ONE_STUDIO_ONE_WEBSITE, publicStudioLogin, recoverStudioLogin, sqlReadStudioLogins, sqlWriteStudioLogin, studioLoginsTableName, studioSetupSteps, verifyStudioLogin, } from "../studio/studio-logins.js";
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const MAX_TEXT_LEN = 5000;
 export class EditorApi {
@@ -1806,6 +1807,8 @@ export class EditorApi {
                 json: {
                     ok: true,
                     backends: DATABASE_BACKENDS,
+                    locked: this.currentBackend(store) !== null,
+                    lockedWarning: DATABASE_LOCKED_WARNING,
                     current: this.currentBackend(store),
                     database,
                     live: project.live,
@@ -1914,8 +1917,8 @@ export class EditorApi {
             const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl", "riskConfirmed"]);
             const backend = this.str(body.backend, "backend", 20);
             const currentDb = this.currentBackend(store);
-            if (currentDb !== null && currentDb !== backend && body.riskConfirmed !== true) {
-                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: this site already uses the " + currentDb + " database. Connecting a different database breaks the current connection — live data will stop updating until the new database is connected and the site is published again, and data that only exists in the old database can be lost. Export your database first, then confirm you understand the risk." } };
+            if (currentDb !== null && currentDb !== backend) {
+                return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(currentDb) } };
             }
             const nowIso = new Date(this.now()).toISOString();
             if (backend === "mysql" || backend === "postgres") {
@@ -1956,6 +1959,7 @@ export class EditorApi {
                     json: {
                         ok: true,
                         message: install.message,
+                        progress: install.progress ?? [],
                         tables: install.plan?.tables ?? [],
                         seeded,
                         nextStep: apiUrl
@@ -2047,6 +2051,140 @@ export class EditorApi {
             }
             throw new EditorError("KE-REQUEST", "That database choice was not understood.");
         }
+        if (sub === "logins") {
+            // One Studio, one website: logins belong to THIS website
+            // and live in ITS selected database (database setup first,
+            // one time). Local/GitHub = clearly labelled local-only.
+            const backend = this.currentBackend(store);
+            const storage = loginStorageFor(backend);
+            const readAccounts = async () => {
+                if ((backend === "mysql" || backend === "postgres")) {
+                    const creds = await this.dbCredentials(store);
+                    if (!creds?.sql)
+                        throw new EditorError("KE-DB", "No saved database connection. Run the database installation first, then create the owner login.");
+                    const executor = await this.sqlFactory()(backend, creds.sql);
+                    try {
+                        return await sqlReadStudioLogins(executor, backend, creds.sql.tablePrefix);
+                    }
+                    finally {
+                        await executor.close().catch(() => undefined);
+                    }
+                }
+                if (backend === "supabase") {
+                    const creds = await this.dbCredentials(store);
+                    const url = project.database?.url ?? project.live?.url ?? project.supabase?.url;
+                    const key = creds?.supabaseServiceKey ?? process.env.KELIK_SUPABASE_SERVICE_KEY;
+                    if (!url || !key)
+                        throw new EditorError("KE-DB", "Supabase service key is not saved on this server, so Studio logins cannot be read from your database yet.");
+                    const fetchFn = this.ctx.fetchFn ?? fetch;
+                    const res = await fetchFn(`${url.replace(/\/+$/, "")}/rest/v1/${studioLoginsTableName("kelik_")}?select=*&order=created_at.asc`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+                    if (!res.ok)
+                        throw new EditorError("KE-DB", "The studio_logins table is not ready in Supabase yet. Create it with the SQL Studio shows, keep Row Level Security on, then try again.");
+                    const rows = (await res.json());
+                    return rows.map((r) => ({ username: String(r.username), role: r.role === "owner" ? "owner" : "editor", hash: String(r.password_hash), salt: String(r.password_salt), totpSecret: String(r.totp_secret), lastTotpStep: Number(r.last_totp_step ?? -1), recoveryHash: r.recovery_hash ? String(r.recovery_hash) : undefined, recoverySalt: r.recovery_salt ? String(r.recovery_salt) : undefined, recoveryUsedAt: r.recovery_used_at ? String(r.recovery_used_at) : undefined, createdAt: String(r.created_at), passwordChangedAt: String(r.password_changed_at) }));
+                }
+                return store.getLocalStudioLogins ? store.getLocalStudioLogins() : [];
+            };
+            const writeAccount = async (account, all) => {
+                if ((backend === "mysql" || backend === "postgres")) {
+                    const creds = await this.dbCredentials(store);
+                    if (!creds?.sql)
+                        throw new EditorError("KE-DB", "No saved database connection. Run the database installation first.");
+                    const executor = await this.sqlFactory()(backend, creds.sql);
+                    try {
+                        await sqlWriteStudioLogin(executor, backend, creds.sql.tablePrefix, account);
+                    }
+                    finally {
+                        await executor.close().catch(() => undefined);
+                    }
+                    return;
+                }
+                if (backend === "supabase") {
+                    const creds = await this.dbCredentials(store);
+                    const url = project.database?.url ?? project.live?.url ?? project.supabase?.url;
+                    const key = creds?.supabaseServiceKey ?? process.env.KELIK_SUPABASE_SERVICE_KEY;
+                    if (!url || !key)
+                        throw new EditorError("KE-DB", "Supabase service key is not saved on this server.");
+                    const fetchFn = this.ctx.fetchFn ?? fetch;
+                    const res = await fetchFn(`${url.replace(/\/+$/, "")}/rest/v1/${studioLoginsTableName("kelik_")}`, {
+                        method: "POST",
+                        headers: { apikey: key, Authorization: `Bearer ${key}`, "content-type": "application/json", Prefer: "resolution=merge-duplicates" },
+                        body: JSON.stringify({ username: account.username, role: account.role, password_hash: account.hash, password_salt: account.salt, totp_secret: account.totpSecret, last_totp_step: account.lastTotpStep, recovery_hash: account.recoveryHash ?? null, recovery_salt: account.recoverySalt ?? null, recovery_used_at: account.recoveryUsedAt ?? null, created_at: account.createdAt, password_changed_at: account.passwordChangedAt }),
+                    });
+                    if (!res.ok)
+                        throw new EditorError("KE-DB", "Supabase refused the login write. Check the studio_logins table and Row Level Security, then try again.");
+                    return;
+                }
+                if (!store.setLocalStudioLogins)
+                    throw new EditorError("KE-DB", "This Studio cannot store local-only logins.");
+                await store.setLocalStudioLogins(all);
+            };
+            const loginAction = rest[1];
+            if (loginAction === undefined && req.method === "GET") {
+                let accounts = [];
+                let readError = null;
+                try {
+                    accounts = await readAccounts();
+                }
+                catch (err) {
+                    readError = err instanceof Error ? err.message : "Logins could not be read.";
+                }
+                return { status: 200, json: { ok: true, backend, storage, isolation: ONE_STUDIO_ONE_WEBSITE, steps: studioSetupSteps({ backend, hasOwnerLogin: accounts.some((a) => a.role === "owner") }), accounts: accounts.map(publicStudioLogin), readError } };
+            }
+            if (loginAction === "create" && req.method === "POST") {
+                if (!this.stepUpFresh(session))
+                    throw new EditorError("KE-STEPUP", "Please confirm your password and code to create a Studio login.");
+                const body = this.bodyObject(req, ["username", "password", "role", "localOnlyConfirmed"]);
+                if (backend === null && body.localOnlyConfirmed !== true) {
+                    return { status: 200, json: { ok: false, code: "KE-DB-FIRST", message: storage.warning, storage, steps: studioSetupSteps({ backend, hasOwnerLogin: false }) } };
+                }
+                const accounts = await readAccounts();
+                const username = this.str(body.username, "username", 60).trim();
+                if (accounts.some((a) => a.username.toLowerCase() === username.toLowerCase())) {
+                    return { status: 200, json: { ok: false, message: "That username already exists in this website's Studio." } };
+                }
+                const role = body.role === "editor" ? "editor" : "owner";
+                if (role === "owner" && accounts.some((a) => a.role === "owner")) {
+                    return { status: 200, json: { ok: false, message: "This website already has an owner login. Add editors instead, or use owner recovery." } };
+                }
+                const password = this.str(body.password, "password", 200);
+                const breach = await checkBreachedPassword(password, this.ctx.fetchFn);
+                if (breach.breached)
+                    throw new EditorError("KE-AUTH", BREACHED_MESSAGE);
+                let created;
+                try {
+                    created = createStudioLogin({ username, password, role, now: new Date(this.now()) });
+                }
+                catch (err) {
+                    return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "Login could not be created." } };
+                }
+                await writeAccount(created.account, [...accounts, created.account]);
+                await this.audit(session.username, "studio-login-created", `${role} login ${username} created (${storage.kind})`, true);
+                return { status: 200, json: { ok: true, account: publicStudioLogin(created.account), storage, recoveryCode: created.recoveryCode, totpSecret: created.account.totpSecret, otpauth: otpauthUrl(created.account.totpSecret, username, "Kelik Studio"), warning: storage.warning, message: created.recoveryCode ? "Save the recovery code now — it is shown once. Kelik cannot reset this login for you; there is no central Kelik account." : "Login created for this website's Studio only." } };
+            }
+            if (loginAction === "verify" && req.method === "POST") {
+                const body = this.bodyObject(req, ["username", "password"]);
+                const accounts = await readAccounts();
+                const account = verifyStudioLogin(accounts, this.str(body.username, "username", 60), this.str(body.password, "password", 200));
+                if (!account)
+                    return { status: 200, json: { ok: false, message: "Username or password is incorrect." } };
+                return { status: 200, json: { ok: true, account: publicStudioLogin(account), storage } };
+            }
+            if (loginAction === "recover" && req.method === "POST") {
+                const body = this.bodyObject(req, ["username", "recoveryCode", "newPassword"]);
+                const accounts = await readAccounts();
+                try {
+                    const account = recoverStudioLogin(accounts, this.str(body.username, "username", 60), this.str(body.recoveryCode, "recoveryCode", 60), this.str(body.newPassword, "newPassword", 200), new Date(this.now()));
+                    await writeAccount(account, accounts);
+                    await this.audit(account.username, "studio-login-recovered", "Owner login recovered with one-time code", true);
+                    return { status: 200, json: { ok: true, message: "Password reset. The recovery code has been used and no longer works. Sign in with the new password." } };
+                }
+                catch (err) {
+                    return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "Recovery failed." } };
+                }
+            }
+            throw new EditorError("KE-NOTFOUND", "Not found.");
+        }
         if (sub === "health" && req.method === "POST") {
             const backend = this.currentBackend(store);
             if (backend === null) {
@@ -2091,121 +2229,48 @@ export class EditorApi {
             return { status: 200, json: { ok: true, filename: "kelik-database-export.json", export: exported } };
         }
         if (sub === "disconnect" && req.method === "POST") {
-            if (!this.stepUpFresh(session)) {
-                throw new EditorError("KE-STEPUP", "Please confirm your password and code to disconnect the database.");
+            return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(this.currentBackend(store) ?? "none") } };
+        }
+        if (sub === "import" && req.method === "POST") {
+            if (!this.stepUpFresh(session))
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code to import into this database.");
+            const body = this.bodyObject(req, ["export", "riskConfirmed"]);
+            const backend = this.currentBackend(store);
+            if (backend === null)
+                return { status: 200, json: { ok: false, message: "Set up this website's database first, then import into it." } };
+            if (body.riskConfirmed !== true) {
+                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: " + databaseImportRiskLines(backend).join(" ") + " Confirm you understand the risk." } };
             }
-            const body = this.bodyObject(req, ["confirm", "riskConfirmed", "exported"]);
-            if (body.riskConfirmed !== true || body.confirm !== "DISCONNECT") {
-                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: disconnecting breaks this site's database connection. Live data (prices, reviews, posts, orders) will stop updating, data that only exists in the database can be lost, and you will have to reconnect a database and publish again to restore it. Export your database first, then type DISCONNECT to confirm." } };
+            const payload = body.export;
+            if (!payload || !Array.isArray(payload.tables))
+                return { status: 200, json: { ok: false, message: "That import file was not understood. Use a Kelik database export." } };
+            const io = await this.backendIO(store, backend);
+            if (!io)
+                return { status: 200, json: { ok: false, message: "This website's database is not reachable, so nothing was imported." } };
+            let imported = 0;
+            for (const entry of payload.tables) {
+                const table = tables.find((t) => t.name === entry.name);
+                if (!table || !Array.isArray(entry.rows))
+                    continue;
+                const written = await io.write(table, entry.rows);
+                if (!written.ok)
+                    return { status: 200, json: { ok: false, message: `Import stopped at "${table.name}": ${(written.errors ?? ["write failed"]).join("; ")}` } };
+                imported += entry.rows.length;
             }
-            const raw = store.files().read("kelik.json");
-            if (raw === null)
-                throw new EditorError("KE-PROJECT", "kelik.json not found.");
-            const config = JSON.parse(raw);
-            const was = this.currentBackend(store);
-            delete config.database;
-            delete config.live;
-            await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
-            await this.audit(session.username, "database-disconnect", `${was ?? "none"} disconnected (exported first: ${body.exported === true ? "yes" : "no"})`, true);
-            return { status: 200, json: { ok: true, message: "Database disconnected. Live data will no longer update until you connect a database again and publish." } };
+            await this.audit(session.username, "database-import", `${imported} rows imported into locked ${backend} database`, true);
+            return { status: 200, json: { ok: true, message: `Imported ${imported} row(s) into this website's ${backend} database. The database itself is unchanged and stays locked. Publish again when you are happy.` } };
         }
         if (sub === "migrate" && req.method === "POST") {
-            if (!this.stepUpFresh(session)) {
-                throw new EditorError("KE-STEPUP", "Please confirm your password and code to switch databases.");
-            }
-            const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl", "riskConfirmed"]);
-            if (body.riskConfirmed !== true) {
-                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: switching databases breaks the current connection. Kelik copies and verifies your data first, but if anything only exists in the old database it can be lost, and live updates stop until the new database is connected and the site is published again. Export your database first, then confirm you understand the risk." } };
-            }
-            const toKind = this.str(body.backend, "backend", 20);
-            const fromKind = this.currentBackend(store);
-            if (fromKind === null) {
-                return { status: 200, json: { ok: false, message: "Choose and install a database first — then you can switch from it." } };
-            }
-            if (fromKind === toKind) {
-                return { status: 200, json: { ok: false, message: "That is already your database." } };
-            }
-            const fromIO = await this.backendIO(store, fromKind);
-            if (!fromIO) {
-                return { status: 200, json: { ok: false, message: "The current database is not reachable, so Kelik cannot copy from it safely. Fix its connection first." } };
-            }
-            let toConn;
-            if (toKind === "mysql" || toKind === "postgres") {
-                toConn = this.parseSqlForm(body, toKind);
-                // Switching back: an empty password field reuses the
-                // saved connection's password (identifiers prefilled).
-                if (!toConn.password) {
-                    const saved = await this.dbCredentials(store);
-                    if (saved?.sql && saved.backend === toKind)
-                        toConn = { ...toConn, password: saved.sql.password };
-                }
-                const install = await runSqlInstall(tables, toKind, toConn, this.sqlFactory());
-                if (!install.ok)
-                    return { status: 200, json: { ok: false, message: install.message } };
-            }
-            const toIO = await this.backendIO(store, toKind, toConn, {
-                repo: typeof body.repo === "string" ? body.repo.trim() : undefined,
-                supabaseUrl: typeof body.url === "string" ? body.url.trim() : undefined,
-                serviceKey: typeof body.serviceKey === "string" ? body.serviceKey.trim() : undefined,
-                githubToken: typeof body.token === "string" ? body.token.trim() : undefined,
-            });
-            if (!toIO) {
-                return { status: 200, json: { ok: false, message: "The new database is not fully configured (missing connection details or key)." } };
-            }
-            const report = await migrateBackend(tables, fromIO, toIO);
-            if (!report.ok) {
-                await this.audit(session.username, "database-migrate-failed", `${fromKind} → ${toKind}: ${report.errors.join("; ")}`, true);
-                return {
-                    status: 200,
-                    json: {
-                        ok: false,
-                        message: "The switch did not complete, so your site still uses the old database (untouched). " + report.errors.join(" "),
-                        report,
-                    },
-                };
-            }
-            const nowIso = new Date(this.now()).toISOString();
-            if ((toKind === "mysql" || toKind === "postgres") && toConn && store.setDbCredentials) {
-                await store.setDbCredentials({ backend: toKind, sql: toConn, updatedAt: nowIso });
-                const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim().replace(/\/+$/, "") : "";
-                await this.recordDatabaseChoice(store, { backend: toKind, host: toConn.host, port: toConn.port, database: toConn.database, username: toConn.username, tablePrefix: toConn.tablePrefix, ssl: toConn.ssl, installedAt: nowIso, lastSync: nowIso }, { backend: toKind, ...(apiUrl ? { readUrl: `${apiUrl}/live` } : {}) });
-            }
-            else if (toKind === "github") {
-                const repo = typeof body.repo === "string" ? body.repo.trim() : (project.database?.repo ?? "");
-                await this.recordDatabaseChoice(store, { backend: toKind, repo, installedAt: nowIso, lastSync: nowIso }, { backend: toKind, repo });
-            }
-            else if (toKind === "supabase") {
-                const url = typeof body.url === "string" ? body.url.trim().replace(/\/+$/, "") : (project.database?.url ?? "");
-                await this.recordDatabaseChoice(store, { backend: toKind, url, installedAt: nowIso, lastSync: nowIso }, { backend: toKind, url });
-            }
-            else {
-                await this.recordDatabaseChoice(store, { backend: toKind, installedAt: nowIso, lastSync: nowIso }, { backend: toKind });
-            }
-            await this.audit(session.username, "database-migrate", `${fromKind} → ${toKind} (${report.tables.reduce((n, t) => n + t.rows, 0)} rows copied and verified)`, true);
-            return {
-                status: 200,
-                json: {
-                    ok: true,
-                    message: `Switched to ${toKind}. Every row was copied and verified against the original. The old database was left untouched — keep it as a fallback until you are happy, then remove it whenever you like.`,
-                    report,
-                },
-            };
+            return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(this.currentBackend(store) ?? "none") } };
         }
         throw new EditorError("KE-NOTFOUND", "Not found.");
     }
-    /**
-     * Push visible blog rows to the live backend after publish
-     * (spec 3.13). Returns a plain warning when the sync could
-     * not run; the published static snapshot is correct either
-     * way, so this never fails the publish.
-     */
     /** Push every table's current rows to the chosen backend (spec 3.14). */
     async syncDatabaseOnPublish(store, blogLiveRows) {
         try {
             const target = await this.resolveDbTarget(store);
-            if (target === null) {
+            if (target === null)
                 return "Database sync skipped: the chosen database is not fully configured (missing connection or key). Your published pages already show the latest content.";
-            }
             const tables = this.siteDataTables(store);
             const failures = [];
             for (const table of tables) {
@@ -2214,10 +2279,8 @@ export class EditorApi {
                 if (!result.ok)
                     failures.push(`"${table.name}": ${(result.errors ?? []).join("; ") || "write failed"}`);
             }
-            if (failures.length > 0) {
+            if (failures.length > 0)
                 return `Database sync did not complete (${failures.join(" ")}). Your published pages already show the latest content.`;
-            }
-            // Record the sync time (identifiers only — no secrets).
             const raw = store.files().read("kelik.json");
             if (raw !== null) {
                 const config = JSON.parse(raw);
@@ -2240,12 +2303,10 @@ export class EditorApi {
                 return undefined;
             const target = await this.resolveDbTarget(store, live.backend);
             if (target === null) {
-                if (live.backend === "github") {
+                if (live.backend === "github")
                     return "Blog live sync skipped: no GitHub token is set on this server (KELIK_GITHUB_TOKEN). The published pages already show the latest posts.";
-                }
-                if (live.backend === "supabase") {
+                if (live.backend === "supabase")
                     return "Blog live sync skipped: no Supabase service key is set on this server (KELIK_SUPABASE_SERVICE_KEY). The published pages already show the latest posts.";
-                }
                 return "Blog live sync skipped: the chosen database is not fully configured. The published pages already show the latest posts.";
             }
             const prepared = prepareBlog(project, store.files(), new Date());
@@ -2257,9 +2318,8 @@ export class EditorApi {
             if (!table)
                 return "Blog live sync skipped: the posts table schema could not be read.";
             const result = await liveWrite(table, liveRows, target);
-            if (!result.ok) {
+            if (!result.ok)
                 return `Blog live sync did not complete (${(result.errors ?? []).join("; ") || "unknown error"}). The published pages already show the latest posts.`;
-            }
             return undefined;
         }
         catch (err) {
