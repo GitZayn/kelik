@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { buildProject, type ProjectFiles } from "./project-io.js";
+import { buildProject, decodeBinary, type ProjectFiles } from "./project-io.js";
 
 export type DeployTarget = "vercel" | "github-pages";
 
@@ -171,7 +171,9 @@ export function deployProject(
       if (/^(assets|images)\//.test(name) || name === "sitemap.xml" || name === "robots.txt") {
         const absolute = path.join(dir, outDir, name);
         mkdirSync(path.dirname(absolute), { recursive: true });
-        writeFileSync(absolute, content, "utf8");
+        const bytes = decodeBinary(content);
+        if (bytes) writeFileSync(absolute, bytes);
+        else writeFileSync(absolute, content, "utf8");
         writtenFiles.push(path.join(outDir, name));
       }
     }

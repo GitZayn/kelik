@@ -16,7 +16,7 @@ import path from "node:path";
 
 import { verifyDocument } from "../verify.js";
 import { contrastRatio, formatSize } from "../proof.js";
-import { buildProject, type ProjectBuild, type ProjectFiles } from "./project-io.js";
+import { buildProject, decodeBinary, type ProjectBuild, type ProjectFiles } from "./project-io.js";
 import { extractLiveConfig, isLiveUrlAllowed, type LiveConfigBinding, type LiveRow } from "../live/model.js";
 
 export type QaStatus = "pass" | "fail" | "warn" | "skip";
@@ -168,6 +168,12 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     );
 
     const brokenLocal: string[] = [];
+    for (const m of html.matchAll(/url\(["']?([^"')]+)["']?\)/gi)) {
+      const src = m[1] as string;
+      if (/^(https?:|data:|#)/i.test(src)) continue;
+      const local = src.replace(/^\//, "").split(/[?#]/)[0] as string;
+      if (local && files[local] === undefined && !brokenLocal.includes(local)) brokenLocal.push(local);
+    }
     for (const tag of imgs) {
       const src = attr(tag, "src");
       if (!src || /^(https?:|data:)/i.test(src)) continue;
@@ -197,7 +203,7 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     );
 
     const sections = html.match(/<section\b[^>]*>[\s\S]*?<\/section>/gi) ?? [];
-    const emptySections = sections.filter((s) => stripTags(s) === "");
+    const emptySections = sections.filter((s) => stripTags(s) === "" && !/<img\b/i.test(s));
     add(
       "empty-sections",
       "No empty sections",
@@ -330,21 +336,34 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
   );
   const sectionClass = /CLASS\s+"section"\s*\n\s*PADDING\s+"([^"]+)"/.exec(allSources);
   const sectionPad = pxOf(sectionClass?.[1]);
-  // Every SECTION block must open with the section class.
-  const sectionHeads = [...allSources.matchAll(/^\s*SECTION\s*\n([^\n]*)/gm)].map((m) => m[1] as string);
-  const sectionsWithClass = sectionHeads.filter((line) => /CLASS\s+"section(-alt)?"/.test(line)).length;
+  // A section breathes when it carries the section class, its own
+  // PADDING ≥ 32px, or it is a full-bleed image band (PADDING "0px"
+  // around a lone IMAGE, or a BACKGROUNDIMAGE hero with its own
+  // padding) — flagging those was a false positive on imported
+  // designs. Split sources into SECTION blocks to judge each one.
+  const sectionBlocks = allSources.split(/^\s*SECTION\s*$/m).slice(1);
+  const sectionOk = (block: string): boolean => {
+    const head = block.split("\n").slice(0, 8).join("\n");
+    if (/CLASS\s+"section(-alt)?"/.test(head)) return Number.isFinite(sectionPad) && sectionPad >= 32;
+    const pad = pxOf(/PADDING\s+"([^"]+)"/.exec(head)?.[1]);
+    if (Number.isFinite(pad) && pad >= 32) return true;
+    const fullBleed = /BACKGROUNDIMAGE/.test(head) || (/PADDING\s+"0(px)?(\s|")/.test(head) && /\bIMAGE\b/.test(block));
+    return fullBleed;
+  };
+  const sectionsOk = sectionBlocks.filter(sectionOk).length;
   add(
     "spacing-section",
     "Section padding ≥ 32px on every section",
-    Number.isFinite(sectionPad) && sectionPad >= 32 && sectionsWithClass >= sectionHeads.length ? "pass" : "fail",
-    `section padding ${Number.isFinite(sectionPad) ? `${sectionPad}px` : "unset"}; ${sectionsWithClass}/${sectionHeads.length} sections carry the section class`,
+    sectionBlocks.length === 0 || sectionsOk >= sectionBlocks.length ? "pass" : "fail",
+    `${sectionsOk}/${sectionBlocks.length} sections breathe (section class, own padding ≥32px, or full-bleed image band)`,
   );
   const cardPad = pxOf(/CLASS\s+"card"\s*\n(?:[^\n]*\n){0,6}?\s*PADDING\s+"([^"]+)"/.exec(allSources)?.[1]);
+  const cardsUsed = /class="[^"]*\bcard\b/.test(allHtml) || /CLASS\s+"card"/.test(allSources);
   add(
     "spacing-card",
     "Card padding ≥ 16px",
-    Number.isFinite(cardPad) && cardPad >= 16 ? "pass" : "fail",
-    Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found",
+    !cardsUsed || (Number.isFinite(cardPad) && cardPad >= 16) ? "pass" : "fail",
+    !cardsUsed ? "no cards on the site" : Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found",
   );
   const allHtml = build.pages.map((p) => p.result.html as string).join("\n");
   const colGaps = [...allHtml.matchAll(/grid-template-columns:[^;"}]*;gap:([\d.]+)px/g)].map((m) => parseFloat(m[1] as string));
@@ -354,11 +373,12 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     colGaps.length === 0 || colGaps.every((g) => g >= 16) ? "pass" : "fail",
     colGaps.length === 0 ? "no column grids" : `gaps: ${[...new Set(colGaps)].join(", ")}px`,
   );
+  const pillsUsed = /class="[^"]*\bpill\b/.test(allHtml);
   add(
     "spacing-pill",
     "Pill buttons carry separation margins",
-    /main a\.pill\{[^}]*margin:/.test(allHtml) ? "pass" : "fail",
-    /main a\.pill\{[^}]*margin:/.test(allHtml) ? "compiler pill gutter present" : "pill margin rule missing — adjacent buttons would touch",
+    !pillsUsed || /main a\.pill\{[^}]*margin:/.test(allHtml) ? "pass" : "fail",
+    !pillsUsed ? "no pill buttons on the site" : /main a\.pill\{[^}]*margin:/.test(allHtml) ? "compiler pill gutter present" : "pill margin rule missing — adjacent buttons would touch",
   );
   if (/class="callbar"/.test(allHtml)) {
     add(
@@ -370,11 +390,12 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
         : "callbar labels can wrap and outgrow the reserved padding",
     );
   }
+  const footerNavUsed = /<footer[\s\S]*?<nav\b/i.test(allHtml);
   add(
     "spacing-footer-nav",
     "Footer nav wraps instead of clipping",
-    /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail",
-    /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing",
+    !footerNavUsed || /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail",
+    !footerNavUsed ? "no footer nav on the site" : /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing",
   );
 
   // Spec 3.11 Effects guarantees: reduced-motion safety, particle
@@ -542,20 +563,20 @@ const MIME: Record<string, string> = {
   ".xml": "application/xml",
 };
 
-function distFiles(files: ProjectFiles, build: ProjectBuild): ProjectFiles {
-  const dist: ProjectFiles = {};
+function distFiles(files: ProjectFiles, build: ProjectBuild): Record<string, string | Buffer> {
+  const dist: Record<string, string | Buffer> = {};
   for (const page of build.pages) {
     if (page.result.html !== null) dist[page.path] = page.result.html;
   }
   for (const [name, content] of Object.entries(files)) {
     if (/\.(svg|png|jpe?g|webp|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
-      dist[name] = content;
+      dist[name] = decodeBinary(content) ?? content;
     }
   }
   return dist;
 }
 
-function startServer(dist: ProjectFiles): Promise<{ server: Server; origin: string }> {
+function startServer(dist: Record<string, string | Buffer>): Promise<{ server: Server; origin: string }> {
   return new Promise((resolve) => {
     const server = createServer((req, res) => {
       const urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname).replace(/^\//, "");
@@ -626,6 +647,36 @@ async function browserChecks(
         tab.on("pageerror", (err) => consoleErrors.push(String(err).slice(0, 160)));
 
         await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+        // Lazy images below the fold have not loaded yet at this
+        // point; probing now would miss real breakage (and, with
+        // corrupted bytes, flagged everything). Scroll the whole
+        // page, then await every image's load/error (bounded), so
+        // the broken-image verdict is about images that truly fail.
+        await tab.evaluate(async () => {
+          const g = globalThis as unknown as {
+            document: { documentElement: { scrollHeight: number }; querySelectorAll: (s: string) => Iterable<Record<string, unknown>> };
+            innerHeight: number;
+            scrollTo: (x: number, y: number) => void;
+            setTimeout: (fn: () => void, ms: number) => void;
+          };
+          const step = Math.max(200, g.innerHeight);
+          for (let y = 0; y < g.document.documentElement.scrollHeight; y += step) {
+            g.scrollTo(0, y);
+            await new Promise<void>((r) => g.setTimeout(r, 60));
+          }
+          g.scrollTo(0, 0);
+          const waits: Promise<void>[] = [];
+          for (const img of g.document.querySelectorAll("img")) {
+            if (img.complete === true) continue;
+            waits.push(new Promise<void>((resolve) => {
+              const done = (): void => resolve();
+              (img.addEventListener as (t: string, f: () => void) => void)("load", done);
+              (img.addEventListener as (t: string, f: () => void) => void)("error", done);
+              g.setTimeout(done, 4000);
+            }));
+          }
+          await Promise.all(waits);
+        }).catch(() => undefined);
         await tab.waitForTimeout(150);
 
         // The probe runs inside the browser; DOM types are accessed
@@ -692,10 +743,22 @@ async function browserChecks(
               g.getComputedStyle(el) as unknown as { paddingTop: string; paddingBottom: string; display: string };
             for (const section of g.document.querySelectorAll("main section")) {
               const st = styleOf(section);
-              if (parseFloat(st.paddingTop) < 24 || parseFloat(st.paddingBottom) < 24) {
-                spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
-                break;
-              }
+              if (parseFloat(st.paddingTop) >= 24 && parseFloat(st.paddingBottom) >= 24) continue;
+              // Full-bleed image band: a lone image filling the
+              // section edge-to-edge is the design, not cramped
+              // spacing. Hero bands (background image) carry their
+              // text over the image and are judged by their own
+              // padding above.
+              const sec = section as Record<string, unknown>;
+              const text = String(sec.textContent ?? "").trim();
+              const img = (sec.querySelector as (s: string) => Record<string, unknown> | null)("img");
+              const secRect = rectOf(sec);
+              const imgRect = img ? rectOf(img) : null;
+              const fullBleed = text === "" && imgRect !== null && secRect.width > 0 &&
+                imgRect.width >= secRect.width * 0.95 && imgRect.height >= secRect.height * 0.9;
+              if (fullBleed) continue;
+              spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
+              break;
             }
             const pills = [...g.document.querySelectorAll("main a.pill")];
             for (let i = 0; i + 1 < pills.length; i += 1) {

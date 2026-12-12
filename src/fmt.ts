@@ -212,6 +212,7 @@ const ALWAYS_BLOCK = new Set([
   "CAROUSEL", "CALLBAR", "TABS", "ACCORDION", "PLAYGROUND", "MODAL",
   "TAB", "PRESET", "OPENHOURS", "CLASS",
   "STEP", "STEPS", "MOSAIC", "CONSENT", "SHOP", "PRODUCT", "DISCOUNT",
+  "ATTRIBUTE", "VARIATION", "SHIPPING", "TAX", "CHECKOUTFIELD", "FXRATE",
 ]);
 
 /** Block form when written without a string argument. */
