@@ -38,7 +38,7 @@ import {
 import { applyFixEdits } from "./plain.js";
 import { buildSite, compilePage } from "./publish.js";
 import type { EditorStore } from "./store.js";
-import { safeRelPath } from "./store.js";
+import { safeRelPath, siteSourcePaths } from "./store.js";
 import {
   csrfOk,
   hashPassword,
@@ -854,10 +854,50 @@ export class EditorApi {
       }
       const body = this.bodyObject(req, ["id"]);
       const id = this.str(body.id, "id", 120);
+      // Verify-gated rollback (3.20): snapshot the current sources
+      // first. The restored version is published only when it
+      // passes the build + proof gate; on failure the current
+      // sources are put back byte-for-byte, so a version that no
+      // longer verifies can never replace the working site.
+      const beforePaths = siteSourcePaths(
+        store.project(),
+        (prefix) => store.files().list?.(prefix) ?? [],
+      );
+      const before = new Map<string, string>();
+      for (const rel of beforePaths) {
+        const content = store.files().read(rel);
+        if (content !== null) before.set(rel, content);
+      }
       await store.restoreSources(id);
       const result = buildSite(store.project(), store.files());
       if (!result.ok) {
-        return { status: 422, json: { ok: false, code: "KE-VERIFY", problems: result.problems } };
+        const afterPaths = siteSourcePaths(
+          store.project(),
+          (prefix) => store.files().list?.(prefix) ?? [],
+        );
+        for (const rel of afterPaths) {
+          if (!before.has(rel) && rel !== "kelik.json") {
+            await store.deleteSource(rel).catch(() => undefined);
+          }
+        }
+        for (const [rel, content] of before) {
+          await store.writeSource(rel, content);
+        }
+        await this.audit(
+          session.username,
+          "rollback-blocked",
+          `Rollback to version ${id} stopped by the verify gate; current version kept`,
+        );
+        return {
+          status: 422,
+          json: {
+            ok: false,
+            code: "KE-VERIFY",
+            message:
+              "Rollback stopped by the safety check — that version no longer passes, so your current version is unchanged.",
+            problems: result.problems,
+          },
+        };
       }
       const entry = await store.publish(result, session.username, `Went back to version ${id}`, id);
       await this.audit(session.username, "rollback", `Restored version ${id}`, true);

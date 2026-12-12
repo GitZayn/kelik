@@ -43,6 +43,7 @@ import { expandProgram, type ExpandOptions } from "./expand.js";
 import type { LiveProjectConfig, LiveRow } from "./live/model.js";
 import { manifestBytesFor, type AssetManifest } from "./assets/manifest.js";
 import { walkBody } from "./ast.js";
+import { largestWeightContributors, measurePageWeight, normaliseLocalPath, type PageWeight } from "./budget.js";
 
 export type { Target };
 export type { ExpandOptions, IncludeResolver, LayoutResolver, ProjectPage, ResolvedFile } from "./expand.js";
@@ -133,6 +134,17 @@ export interface CompileOptions {
    * Absent tables snapshot from their RECORD seeds.
    */
   liveSnapshots?: Record<string, LiveRow[]>;
+  /**
+   * Measured local file sizes by project-relative path (3.20),
+   * supplied by `kelik build`/`compile`/`check`. Referenced local
+   * subresources (images, fonts, media) then count toward the
+   * BUDGET page-weight cap alongside the document and manifest
+   * bytes, and the proof records the total weight. A referenced
+   * local file with no supplied size makes a set BUDGET fail
+   * KL3022 (the weight cannot be verified). Omit for pure-source
+   * compiles: budget then caps document + manifest bytes only.
+   */
+  assetSizes?: Record<string, number>;
 }
 
 export interface CompileStats {
@@ -160,6 +172,12 @@ export interface CompileStats {
   proofBytes: number;
   /** Typical-variant asset bytes (spec 3.6; 0 without a manifest). */
   assetBytes: number;
+  /** Measured referenced local-file bytes (3.20; 0 when unmeasured). */
+  localAssetBytes: number;
+  /** Total page weight: document + manifest + local bytes (3.20). */
+  totalBytes: number;
+  /** Distinct subresource requests, local + external (3.20). */
+  totalRequests: number;
 }
 
 export interface CompileResult {
@@ -180,6 +198,8 @@ export interface CompileResult {
   proof: ProofRecord | null;
   /** Named byte contributors of the output (runtime/scene/mirror/css/body/proof/shell). */
   parts: Record<string, number>;
+  /** Total page-weight measurement (3.20); null when nothing was generated. */
+  weight: PageWeight | null;
   /** Whether this compile produced a Click-to-Edit page (spec 2.1). */
   edit: boolean;
   /**
@@ -224,6 +244,9 @@ const EMPTY_STATS: CompileStats = {
   requestBudgetRelaxed: null,
   proofBytes: 0,
   assetBytes: 0,
+  localAssetBytes: 0,
+  totalBytes: 0,
+  totalRequests: 0,
 };
 
 /**
@@ -380,6 +403,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       bytes: 0,
       proof: null,
       parts: {},
+      weight: null,
       edit,
       editNote,
       editSpans: [],
@@ -391,20 +415,43 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   const relaxed = pageBudgetRelaxed(ast);
   // Spec 3.6: asset bytes count toward the budget contract.
   const assetBytes = options.assets ? assetBytesFor(ast, options.assets, all) : 0;
-  const generated = generate(ast, target, registry, budgetLimit, {
+  const generateOptions = {
     edit: edit ? { source, file: options.sourceName } : null,
     assets: options.assets,
     requestBudget: requestBudgetLimit,
     live: options.live,
     liveSnapshots: options.liveSnapshots,
-  });
+  };
+  let generated = generate(ast, target, registry, budgetLimit, generateOptions);
+  // Speed budget (3.20): when the caller measured local files,
+  // referenced local subresources count toward page weight. The
+  // first pass discovers the references; if any local file is
+  // referenced, regenerate so the proof embeds the weight claim.
+  const manifestPaths = new Set(
+    Object.keys(options.assets?.assets ?? {}).map((path) => normaliseLocalPath(path)),
+  );
+  const measure = (): PageWeight =>
+    measurePageWeight(generated.html, generated.bytes, {
+      assetSizes: options.assetSizes,
+      manifestBytes: assetBytes,
+      manifestPaths,
+      parts: generated.parts,
+    });
+  let weight = measure();
+  if (options.assetSizes !== undefined && (weight.localBytes > 0 || weight.unknownLocal.length > 0)) {
+    generated = generate(ast, target, registry, budgetLimit, {
+      ...generateOptions,
+      localAssetBytes: weight.localBytes,
+    });
+    weight = measure();
+  }
   const { html, bytes, proof, parts, proofBytes, editSpans } = generated;
   const stats: CompileStats = {
     bytes,
     gzipBytes: gzipSync(html).length,
     requests: countRequests(html),
     budgetLimit,
-    budgetOk: budgetLimit === null ? null : bytes + assetBytes <= budgetLimit,
+    budgetOk: budgetLimit === null ? null : weight.totalBytes <= budgetLimit,
     externalRequests: proof.requests,
     requestBudgetLimit,
     requestBudgetOk: requestBudgetLimit === null ? null : proof.requests <= requestBudgetLimit,
@@ -412,6 +459,9 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     requestBudgetRelaxed: relaxed.requests ?? null,
     proofBytes,
     assetBytes,
+    localAssetBytes: weight.localBytes,
+    totalBytes: weight.totalBytes,
+    totalRequests: weight.totalRequests,
   };
 
   // Spec 3.10: byte and request budgets are hard errors unless
@@ -420,9 +470,16 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   if (budgetLimit !== null) {
     const budgetProp = ast.page.head ? getProp(ast.page.head.props, "BUDGET") : undefined;
     const span = budgetProp?.span ?? ast.page.span;
-    if (bytes + assetBytes > budgetLimit) {
-      const overage = bytes + assetBytes - budgetLimit;
-      const detail = `${target} output is ${formatBytes(bytes)}${assetBytes > 0 ? ` plus ${formatBytes(assetBytes)} of assets` : ""}, over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestContributors(parts)}`;
+    if (weight.totalBytes > budgetLimit || (options.assetSizes !== undefined && weight.unknownLocal.length > 0)) {
+      const overage = weight.totalBytes - budgetLimit;
+      const extras = [
+        assetBytes > 0 ? `${formatBytes(assetBytes)} of responsive-image variants` : null,
+        weight.localBytes > 0 ? `${formatBytes(weight.localBytes)} of local files` : null,
+      ].filter((x) => x !== null);
+      const detail =
+        overage > 0
+          ? `${target} page weight is ${formatBytes(weight.totalBytes)} (${formatBytes(bytes)} document${extras.length > 0 ? ` plus ${extras.join(" plus ")}` : ""}), over the ${formatBytes(budgetLimit)} budget by ${formatBytes(overage)}. Largest contributors: ${largestWeightContributors(weight)}`
+          : `${target} page weight cannot be verified against the ${formatBytes(budgetLimit)} budget: referenced local file(s) ${weight.unknownLocal.join(", ")} were not found to measure. Add the file(s) or remove the reference(s). Largest known contributors: ${largestWeightContributors(weight)}`;
       if (relaxed.bytes !== undefined) {
         all.push(
           warning(
@@ -435,11 +492,11 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         all.push(error("KL3022", `Budget exceeded: ${detail}`, span));
         budgetFailed = true;
       }
-    } else if (bytes + assetBytes >= budgetLimit * 0.9) {
+    } else if (weight.totalBytes >= budgetLimit * 0.9) {
       all.push(
         warning(
           "KL3023",
-          `Near budget: ${target} output is ${formatBytes(bytes + assetBytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - bytes - assetBytes)} to spare)`,
+          `Near budget: ${target} page weight is ${formatBytes(weight.totalBytes)}, within 10% of the ${formatBytes(budgetLimit)} budget (${formatBytes(budgetLimit - weight.totalBytes)} to spare). Largest contributors: ${largestWeightContributors(weight)}`,
           span,
         ),
       );
@@ -448,7 +505,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   if (requestBudgetLimit !== null && proof.requests > requestBudgetLimit) {
     const requestsProp = ast.page.head ? getProp(ast.page.head.props, "REQUESTS") : undefined;
     const span = requestsProp?.span ?? ast.page.span;
-    const detail = `${target} output makes ${proof.requests} external request(s) (distinct http(s) image/video URLs), over the REQUESTS budget of ${requestBudgetLimit} by ${proof.requests - requestBudgetLimit}. Self-host the media or raise REQUESTS.`;
+    const externalUrls = weight.contributors.filter((c) => c.kind === "external").map((c) => c.url);
+    const detail = `${target} output makes ${proof.requests} external request(s) (distinct http(s) image/video URLs), over the REQUESTS budget of ${requestBudgetLimit} by ${proof.requests - requestBudgetLimit}. External contributors: ${externalUrls.slice(0, 5).join(", ")}${externalUrls.length > 5 ? `, and ${externalUrls.length - 5} more` : ""}. Self-host the media or raise REQUESTS.`;
     if (relaxed.requests !== undefined) {
       all.push(
         warning(
@@ -473,6 +531,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       bytes,
       proof,
       parts,
+      weight,
       edit,
       editNote,
       editSpans,
@@ -489,6 +548,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     bytes,
     proof,
     parts,
+    weight,
     edit,
     editNote,
     editSpans,

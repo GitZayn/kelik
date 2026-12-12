@@ -2472,6 +2472,7 @@ export function generateHtmlFull(
   assets?: AssetManifest,
   requestBudgetLimit?: number | null,
   live?: { config?: LiveProjectConfig | null; snapshots?: Record<string, LiveRow[]> },
+  localAssetBytes?: number,
 ): AssembledDocument {
   const relaxed = pageBudgetRelaxed(ast);
   return assembleWithProof({
@@ -2480,6 +2481,7 @@ export function generateHtmlFull(
     requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
     budgetRelaxed: relaxed.bytes,
     requestBudgetRelaxed: relaxed.requests,
+    localAssetBytes,
     badge: pageBadge(ast),
     build: (badgeText, proofJson) => {
       const { doc, body } = assembleHtml(ast, css, js, registry, {

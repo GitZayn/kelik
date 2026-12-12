@@ -35,6 +35,7 @@ import { getProp, type ProgramNode } from "./ast.js";
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import type { ProofFormsClaim } from "./forms.js";
 import type { ProofIntegrationsClaim } from "./integrations.js";
+import { extractSubresourceUrls } from "./budget.js";
 
 export type { ProofFormsClaim, ProofIntegrationsClaim };
 
@@ -1202,6 +1203,17 @@ export interface ProofRecord {
   budgetRelaxed?: string;
   /** RELAXED reason for the request budget, when the page declared one (spec 3.10). */
   requestBudgetRelaxed?: string;
+  /**
+   * Total page-weight claim (3.20), present when the build measured
+   * the page's local subresource files: their byte total, the full
+   * page weight (document + local + manifest typical-variant
+   * bytes, which is what BUDGET caps), and the total distinct
+   * subresource request count (local + external). `kelik verify`
+   * recomputes the request count and the arithmetic from the
+   * document; the local byte total itself is build-measured (the
+   * files are not in the document) and is covered by the build hash.
+   */
+  weight?: ProofWeightClaim;
   /** Whether the footer badge is rendered. */
   badge: boolean;
   /**
@@ -1289,6 +1301,15 @@ export interface ProofRecord {
    * exists. Runtime-fetched rows are never part of the proof.
    */
   live?: ProofLiveClaim;
+}
+
+export interface ProofWeightClaim {
+  /** Measured bytes of referenced local files (images, fonts, media). */
+  local: number;
+  /** Document + local + manifest typical-variant bytes. */
+  total: number;
+  /** Distinct subresource requests, local + external (document excluded). */
+  requests: number;
 }
 
 export interface ProofLiveClaim {
@@ -1510,6 +1531,12 @@ export function assembleWithProof(options: {
   budgetRelaxed?: string;
   /** RELAXED reason recorded for the request budget (spec 3.10). */
   requestBudgetRelaxed?: string;
+  /**
+   * Measured bytes of referenced local subresource files (3.20).
+   * Undefined = the build did not measure local files (no weight
+   * claim, budget caps document + manifest bytes as before).
+   */
+  localAssetBytes?: number;
   badge: boolean;
   build: (badgeText: string | null, proofJson: string) => ProofBuild;
 }): AssembledDocument {
@@ -1549,7 +1576,10 @@ export function assembleWithProof(options: {
       budget:
         options.budgetBytes === null
           ? null
-          : [options.budgetBytes, bytes + (built.assets?.bytes ?? 0) <= options.budgetBytes],
+          : [
+              options.budgetBytes,
+              bytes + (built.assets?.bytes ?? 0) + (options.localAssetBytes ?? 0) <= options.budgetBytes,
+            ],
       ...(options.requestBudgetLimit === null || options.requestBudgetLimit === undefined
         ? {}
         : {
@@ -1560,6 +1590,15 @@ export function assembleWithProof(options: {
           }),
       ...(options.budgetRelaxed ? { budgetRelaxed: options.budgetRelaxed } : {}),
       ...(options.requestBudgetRelaxed ? { requestBudgetRelaxed: options.requestBudgetRelaxed } : {}),
+      ...(options.localAssetBytes === undefined
+        ? {}
+        : {
+            weight: {
+              local: options.localAssetBytes,
+              total: bytes + (built.assets?.bytes ?? 0) + options.localAssetBytes,
+              requests: extractSubresourceUrls(built.doc).length,
+            },
+          }),
       badge: options.badge,
       ...(padLen > 0 ? { pad: "0".repeat(padLen) } : {}),
       a11y: {

@@ -73,6 +73,8 @@ export interface GenerateOptions {
    */
   live?: LiveProjectConfig | null;
   liveSnapshots?: Record<string, LiveRow[]>;
+  /** Measured local subresource bytes (3.20); see proof weight claim. */
+  localAssetBytes?: number;
 }
 
 export function generate(
@@ -92,6 +94,7 @@ export function generate(
       options.assets,
       options.requestBudget,
       { config: options.live, snapshots: options.liveSnapshots },
+      options.localAssetBytes,
     );
     return {
       html: assembled.doc,
@@ -105,7 +108,7 @@ export function generate(
   const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets, options.requestBudget, {
     config: options.live,
     snapshots: options.liveSnapshots,
-  });
+  }, options.localAssetBytes);
   return {
     html: assembled.doc,
     bytes: assembled.proof.bytes,

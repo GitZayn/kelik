@@ -5112,6 +5112,7 @@ export function generateCanvasFull(
   assets?: AssetManifest,
   requestBudgetLimit?: number | null,
   live?: { config?: LiveProjectConfig | null; snapshots?: Record<string, LiveRow[]> },
+  localAssetBytes?: number,
 ): AssembledDocument & { spans: EditSpan[] } {
   let spans: EditSpan[] = [];
   const relaxed = pageBudgetRelaxed(ast);
@@ -5121,6 +5122,7 @@ export function generateCanvasFull(
     requestBudgetLimit: requestBudgetLimit !== undefined ? requestBudgetLimit : pageRequestBudget(ast),
     budgetRelaxed: relaxed.bytes,
     requestBudgetRelaxed: relaxed.requests,
+    localAssetBytes,
     badge: pageBadge(ast),
     build: (badgeText, proofJson) => {
       const built = assembleCanvas(ast, registry, { badgeText, proofJson, edit, assets, live });

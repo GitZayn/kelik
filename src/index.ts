@@ -31,6 +31,23 @@ export {
   type SpanEditResult,
 } from "./edit.js";
 export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
+// Speed budget (3.20): total page weight + request measurement.
+export {
+  extractSubresourceUrls,
+  isExternalUrl,
+  largestWeightContributors,
+  measurePageWeight,
+  normaliseLocalPath,
+  type PageWeight,
+  type WeightContributor,
+} from "./budget.js";
+// Shareable proof report page (3.20).
+export {
+  buildProofReport,
+  type ProofReport,
+  type ProofReportPage,
+  type ProofReportPageInput,
+} from "./proof-report.js";
 // Kelik language layer: shop constructs + guarantees (spec 3.17/3.19).
 // Visual shop management is the CMS/Studio layer exported below.
 export {
@@ -72,6 +89,7 @@ export {
   NAMED_COLOR_NAMES,
   BADGE_URL,
   type ProofRecord,
+  type ProofWeightClaim,
   type ContrastPair,
   type SceneLike,
 } from "./proof.js";
@@ -421,3 +439,35 @@ export {
   type SmtpSettings,
   type UpdateStatus,
 } from "./studio/ops.js";
+
+// Kelik CMS/Studio layer: form inbox + version history (3.20),
+// built on the language — pure, browser-safe. Enquiries are
+// labelled local vs backend honestly (a Web3Forms form delivers
+// to email and cannot be read back); rollback is verify-gated.
+export {
+  ENQUIRY_STATUSES,
+  enquiryCounts,
+  enquirySourceLabel,
+  fetchEnquiries,
+  formInbox,
+  normaliseEnquiry,
+  setEnquiryStatus,
+  siteForms,
+  type EnquiryFetch,
+  type EnquirySource,
+  type EnquiryStatus,
+  type FormEnquiry,
+  type SiteFormInfo,
+} from "./studio/inbox.js";
+export {
+  addVersion,
+  createVersionSnapshot,
+  listVersions,
+  planRollback,
+  versionLabel,
+  type RollbackPlan,
+  type SnapshotInput,
+  type VersionPage,
+  type VersionSnapshot,
+  type VersionVerify,
+} from "./studio/versions.js";

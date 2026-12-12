@@ -846,6 +846,163 @@ function mapStatPairs(ctx: MapCtx, children: FigmaNode[], bg: string, mapOne: (n
   return paired ? lines : null;
 }
 
+function centerInside(child: FigmaNode, box: { x: number; y: number; width: number; height: number }): boolean {
+  const b = child.absoluteBoundingBox;
+  if (!b) return false;
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  return cx >= box.x && cx <= box.x + box.width && cy >= box.y && cy <= box.y + box.height;
+}
+
+/** Free-positioned children → stacked rows / columns / stat pairs. */
+function mapFreeChildren(ctx: MapCtx, node: FigmaNode, children: FigmaNode[], bg: string): string[] {
+  const lines: string[] = [];
+  const rows = visualRows(children);
+  if (rows.some((r) => r.length > 1)) {
+    todo(ctx, node, "layout", "Free-positioned frame approximated with stacked rows/columns in reading order; exact absolute positions are not preserved.");
+  }
+  for (const row of rows) {
+    if (row.length === 1) lines.push(...mapNode(ctx, row[0] as FigmaNode, bg));
+    else lines.push(...mapColumns(ctx, node, row, bg));
+  }
+  return lines;
+}
+
+/**
+ * Overlap card (the Pristine stats pattern): a full-width image
+ * band, then a solid card rectangle whose top edge cuts into
+ * the band's bottom edge, with the card's text/image content
+ * sitting on the rectangle as siblings. Stacking those in flow
+ * loses the overlap entirely, so emit the band as a
+ * BACKGROUNDIMAGE section and the card as a section pulled up
+ * over it with a negative MARGINTOP equal to the design
+ * overlap. Strict geometry gates keep ordinary stacked frames
+ * on the normal path. Top-level sections only: nested inside
+ * COLUMNS the two-section result would break the column count.
+ */
+function mapOverlapCard(ctx: MapCtx, node: FigmaNode, children: FigmaNode[], bg: string): string[] | null {
+  const nodeBox = node.absoluteBoundingBox;
+  if (!nodeBox || nodeBox.width < 600) return null;
+  const band = children.find((c) => {
+    const b = c.absoluteBoundingBox;
+    return hasImageFill(c) && b !== null && b !== undefined &&
+      b.width >= nodeBox.width * 0.8 && b.height >= 200;
+  });
+  const bandBox = band?.absoluteBoundingBox;
+  if (!band || !bandBox) return null;
+  const bandBottom = bandBox.y + bandBox.height;
+  const card = children.find((c) => {
+    const b = c.absoluteBoundingBox;
+    if (c === band || !b || hasImageFill(c) || !solidFill(c)) return false;
+    if (c.type !== "RECTANGLE" && !CONTAINER_TYPES.has(c.type)) return false;
+    return b.width >= nodeBox.width * 0.4 && b.width <= nodeBox.width * 0.98 &&
+      b.y > bandBox.y + 40 && b.y < bandBottom - 24 &&
+      b.y + b.height > bandBottom + 40;
+  });
+  const cardBox = card?.absoluteBoundingBox;
+  if (!card || !cardBox) return null;
+  const file = ctx.imageFiles.get(band.id);
+  if (!file) return null; // export pass will supply it; normal path meanwhile
+  // A translucent solid rectangle covering the band is the
+  // design's dark wash — OVERLAY represents it, do not stack it.
+  const wash = children.filter((c) => {
+    const b = c.absoluteBoundingBox;
+    return c !== band && c !== card && b && !hasImageFill(c) && solidFill(c) !== null &&
+      b.width >= bandBox.width * 0.8 && b.height >= bandBox.height * 0.8 &&
+      Math.abs(b.y - bandBox.y) <= 4;
+  });
+  const rest = children.filter((c) => c !== band && c !== card && !wash.includes(c));
+  const cardContent = rest.filter((c) => centerInside(c, cardBox));
+  const bandContent = rest.filter((c) => !cardContent.includes(c) && centerInside(c, bandBox) && (c.absoluteBoundingBox?.y ?? 0) < cardBox.y);
+  const other = rest.filter((c) => !cardContent.includes(c) && !bandContent.includes(c));
+  if (cardContent.length < 2 || other.length > 0) return null;
+  if (textDescendants(node).length === 0) return null;
+
+  const overlap = clampPx(bandBottom - cardBox.y, 24, 220);
+  const cardFill = solidFill(card) ?? "#FFFFFF";
+  todo(ctx, card, "layout", `Card overlaps the image band above it by ${overlap}px in the design; imported as a negative top margin over the band. Check the overlap on a phone, where the card stacks full-width.`);
+
+  // Band section: padding from geometry so band + overlap keeps
+  // the design height (band section height = band height, then
+  // the card pulls up over its bottom edge).
+  const darkBg = "#1F2937";
+  const bandLines: string[] = [];
+  for (const child of bandContent) {
+    const b = child.absoluteBoundingBox;
+    const childFile = hasImageFill(child) ? ctx.imageFiles.get(child.id) : undefined;
+    if (childFile && b && b.width <= 120 && b.height <= 120) {
+      bandLines.push(...block("IMAGE", null, [
+        `SOURCE ${q(childFile)}`,
+        `ALT ${q(isGenericName(child.name) ? "Play button" : cleanName(child.name))}`,
+        `WIDTH "${clampPx(b.width, 24, 120)}px"`,
+      ]));
+    } else {
+      bandLines.push(...mapNode(ctx, child, darkBg));
+    }
+  }
+  const bandProps = [
+    `BACKGROUNDIMAGE ${q(file)}`,
+    `BGALT ${q(isGenericName(band.name) ? `${ctx.siteName} background image` : cleanName(band.name))}`,
+    `OVERLAY "dark"`,
+    `COLOR "#FFFFFF"`,
+    `ALIGN "center"`,
+  ];
+  if (bandLines.length > 0 && bandContent.every((c) => c.absoluteBoundingBox)) {
+    const tops = bandContent.map((c) => (c.absoluteBoundingBox as NonNullable<FigmaNode["absoluteBoundingBox"]>).y);
+    const bottoms = bandContent.map((c) => {
+      const b = c.absoluteBoundingBox as NonNullable<FigmaNode["absoluteBoundingBox"]>;
+      return b.y + b.height;
+    });
+    bandProps.push(`PADDING "${clampPx(Math.min(...tops) - bandBox.y, 32, 360)}px 24px ${clampPx(bandBottom - Math.max(...bottoms), 24, 360)}px"`);
+  } else {
+    bandProps.push(`HEIGHT "${clampPx(bandBox.height, 120, 900)}px"`, `PADDING "0px"`);
+  }
+
+  // Card content: a tall side image beside the text column
+  // becomes COLUMNS (text | image); otherwise stacked rows.
+  const sideImage = cardContent.find((c) => {
+    const b = c.absoluteBoundingBox;
+    return hasImageFill(c) && b !== null && b !== undefined &&
+      b.width >= cardBox.width * 0.25 && b.height >= cardBox.height * 0.6 &&
+      ctx.imageFiles.has(c.id);
+  });
+  const textContent = cardContent.filter((c) => c !== sideImage);
+  let cardLines: string[];
+  if (sideImage && textContent.length > 0 && textContent.every((c) => c.type === "TEXT" || CONTAINER_TYPES.has(c.type))) {
+    const imgBox = sideImage.absoluteBoundingBox as NonNullable<FigmaNode["absoluteBoundingBox"]>;
+    const imgFile = ctx.imageFiles.get(sideImage.id) as string;
+    const textWidth = Math.max(1, cardBox.width - imgBox.width);
+    const imageCell = block("DIV", null, block("IMAGE", null, [
+      `SOURCE ${q(imgFile)}`,
+      `ALT ${q(isGenericName(sideImage.name) ? "Image from the Figma design" : cleanName(sideImage.name))}`,
+      `WIDTH "100%"`,
+      `ASPECT ${q(`${Math.round(imgBox.width)}/${Math.round(imgBox.height)}`)}`,
+    ]));
+    const textCell = block("DIV", null, mapFreeChildren(ctx, node, textContent, cardFill));
+    const imageFirst = imgBox.x + imgBox.width / 2 < cardBox.x + cardBox.width / 2;
+    cardLines = block("COLUMNS", null, [
+      `GAP "32px"`,
+      `RATIOS ${q(imageFirst ? `${imgBox.width},${textWidth}`.replace(/(\d+),(\d+)/, (_m, a, b) => `${Math.round((Number(a) / Number(b)) * 100) / 100}fr,1fr`) : `1fr,${Math.round((imgBox.width / textWidth) * 100) / 100}fr`)}`,
+      `VALIGN "center"`,
+      ...(imageFirst ? [...imageCell, ...textCell] : [...textCell, ...imageCell]),
+    ]);
+  } else {
+    cardLines = mapFreeChildren(ctx, node, cardContent, cardFill);
+  }
+  const shadow = shadowProp(ctx, card);
+  const cardProps = [
+    colorProp(ctx, "BACKGROUND", cardFill),
+    ...(shadow ? [shadow] : []),
+    `MARGINTOP "-${overlap}px"`,
+    `PADDING "40px 24px"`,
+  ];
+  void bg;
+  return [
+    ...block("SECTION", null, [...bandProps, ...bandLines]),
+    ...block("SECTION", null, [...cardProps, ...cardLines]),
+  ];
+}
+
 function mapContainer(ctx: MapCtx, node: FigmaNode, bg: string, asSection: boolean): string[] {
   const children = visibleChildren(node);
   const buttonText = isButtonLike(node);
@@ -874,6 +1031,11 @@ function mapContainer(ctx: MapCtx, node: FigmaNode, bg: string, asSection: boole
     ]);
   }
 
+  if (asSection) {
+    const overlap = mapOverlapCard(ctx, node, children, bg);
+    if (overlap) return overlap;
+  }
+
   const hero = heroImageChild(node, children);
   if (hero) {
     const file = ctx.imageFiles.get(hero.id);
@@ -887,12 +1049,29 @@ function mapContainer(ctx: MapCtx, node: FigmaNode, bg: string, asSection: boole
       }
       const heading = textDescendants(node).find((t) => (t.style?.fontSize ?? 0) >= 40);
       const centered = heading?.style?.textAlignHorizontal === "CENTER";
+      // Height accuracy: padding comes from the design geometry
+      // (text inset inside the hero frame), not a fixed 96px —
+      // a tall Pristine-style banner (803px, heading 259px down)
+      // kept collapsing to a short band. Clamped so a stray
+      // far-flung text node cannot produce an absurd hero, and
+      // the same padding applies on mobile (no per-breakpoint
+      // padding in the importer yet — reported limit).
+      const heroBox = hero.absoluteBoundingBox ?? node.absoluteBoundingBox;
+      const textBoxes = textDescendants(node)
+        .map((t) => t.absoluteBoundingBox)
+        .filter((b): b is NonNullable<typeof b> => Boolean(b));
+      let padTop = 96;
+      let padBottom = 96;
+      if (heroBox && textBoxes.length > 0) {
+        padTop = clampPx(Math.min(...textBoxes.map((b) => b.y)) - heroBox.y, 48, 280);
+        padBottom = clampPx(heroBox.y + heroBox.height - Math.max(...textBoxes.map((b) => b.y + b.height)), 48, 280);
+      }
       const heroProps = [
         `BACKGROUNDIMAGE ${q(file)}`,
         `BGALT ${q(isGenericName(hero.name) ? `${ctx.siteName} hero image` : cleanName(hero.name))}`,
         `OVERLAY "dark"`,
         `COLOR "#FFFFFF"`,
-        `PADDING "96px 24px"`,
+        `PADDING "${padTop}px 24px ${padBottom}px"`,
         ...(centered ? [`ALIGN "center"`] : []),
       ];
       return asSection
@@ -913,14 +1092,7 @@ function mapContainer(ctx: MapCtx, node: FigmaNode, bg: string, asSection: boole
     if (stats) lines.push(...stats);
     else for (const child of children) lines.push(...mapNode(ctx, child, childBg));
   } else if (children.length > 0) {
-    const rows = visualRows(children);
-    if (rows.some((r) => r.length > 1)) {
-      todo(ctx, node, "layout", "Free-positioned frame approximated with stacked rows/columns in reading order; exact absolute positions are not preserved.");
-    }
-    for (const row of rows) {
-      if (row.length === 1) lines.push(...mapNode(ctx, row[0] as FigmaNode, childBg));
-      else lines.push(...mapColumns(ctx, node, row, childBg));
-    }
+    lines.push(...mapFreeChildren(ctx, node, children, childBg));
   }
 
   if (lines.length === 0 && props.length === 0) return [];
@@ -1190,6 +1362,52 @@ function layoutFile(ctx: MapCtx, header: FigmaNode | null, footer: FigmaNode | n
   if (headerBand?.adjusted && header) {
     todo(ctx, header, "contrast", `Header background ${headerFill} darkened to ${headerBg} so header text passes 4.5:1.`);
   }
+  // Footer pattern/watermark: a full-bleed image-fill child
+  // behind the footer columns (Pristine: pattern at 24% opacity
+  // over the blue band). Dropping it left a flat solid footer.
+  // BACKGROUNDIMAGE + a wash of the footer colour at
+  // (1 - opacity) composites to the same result as the design's
+  // image-over-band at that opacity.
+  const footerPatternProps: string[] = [];
+  if (footer) {
+    const footerBox = footer.absoluteBoundingBox;
+    const pattern = visibleChildren(footer).find((c) => {
+      const b = c.absoluteBoundingBox;
+      return hasImageFill(c) && footerBox !== null && footerBox !== undefined && b !== null && b !== undefined &&
+        boxArea(c) >= boxArea(footer) * 0.6;
+    });
+    const patternFile = pattern ? ctx.imageFiles.get(pattern.id) : undefined;
+    if (pattern && patternFile) {
+      const paint = visiblePaints(pattern.fills).find((p) => p.type === "IMAGE");
+      const opacity = paint?.opacity ?? pattern.opacity ?? 1;
+      const rgb = hexToRgb(footerBg);
+      const overlay = opacity < 0.99 && rgb
+        ? `rgba(${rgb.r},${rgb.g},${rgb.b},${Math.round((1 - opacity) * 100) / 100})`
+        : "dark";
+      footerPatternProps.push(
+        `BACKGROUNDIMAGE ${q(patternFile)}`,
+        `OVERLAY ${q(overlay)}`,
+        `BGALT "Decorative pattern over the footer background"`,
+      );
+      todo(ctx, pattern, "image", `Footer background pattern imported as a background image under a ${overlay === "dark" ? "dark" : "footer-colour"} wash (design opacity ${Math.round(opacity * 100)}%); compare the strength against the design and adjust OVERLAY in layouts/main.kelik if needed.`);
+    } else if (pattern) {
+      todo(ctx, pattern, "image", "Footer background pattern could not be exported; the footer renders as a flat colour band until the image file is added.");
+    }
+  }
+  // Footer height accuracy: padding from the design geometry
+  // (content inset inside the footer frame), not fixed 48/32.
+  let footerPadding = "48px 0 32px";
+  if (footer?.absoluteBoundingBox) {
+    const fb = footer.absoluteBoundingBox;
+    const boxes = [...textDescendants(footer), ...visibleChildren(footer).filter((c) => hasImageFill(c) && boxArea(c) < boxArea(footer) * 0.6)]
+      .map((n) => n.absoluteBoundingBox)
+      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+    if (boxes.length > 0) {
+      const top = clampPx(Math.min(...boxes.map((b) => b.y)) - fb.y, 32, 96);
+      const bottom = clampPx(fb.y + fb.height - Math.max(...boxes.map((b) => b.y + b.height)), 24, 96);
+      footerPadding = `${top}px 0 ${bottom}px`;
+    }
+  }
   const lines = [
     `// kelik: ${SPEC_VERSION}`,
     `// Shared layout imported from Figma by kelik figma: header and footer`,
@@ -1212,7 +1430,7 @@ function layoutFile(ctx: MapCtx, header: FigmaNode | null, footer: FigmaNode | n
       ...block("H1", null, [`SIZE "${ctx.headingSizes.h1}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.12"`, `FONT ${q(ctx.headingFont)}`]),
       ...block("H2", null, [`SIZE "${ctx.headingSizes.h2}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.2"`, `FONT ${q(ctx.headingFont)}`, ...(ctx.headingColor ? [`COLOR ${q(ctx.headingColor)}`] : [])]),
       ...block("H3", null, [`SIZE "${ctx.headingSizes.h3}px"`, `WEIGHT "700"`, `LINEHEIGHT "1.3"`, `FONT ${q(ctx.headingFont)}`]),
-      ...block("FOOTER", null, [`BACKGROUND ${q(footerBg)}`, `COLOR ${q(footerFg)}`, `PADDING "48px 0 32px"`]),
+      ...block("FOOTER", null, [`BACKGROUND ${q(footerBg)}`, ...footerPatternProps, `COLOR ${q(footerFg)}`, `PADDING ${q(footerPadding)}`]),
     ]).map((l, i, arr) => (i === arr.length - 1 ? "END STYLE" : l)),
     "",
     "BODY",

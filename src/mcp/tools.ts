@@ -14,6 +14,7 @@
 import { compile, type CompileResult, type Target } from "../compiler.js";
 import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "../grammar.js";
 import { verifyDocument } from "../verify.js";
+import { buildProofReport } from "../proof-report.js";
 import { explain } from "../explain.js";
 import { hasErrors, type Diagnostic } from "../diagnostics.js";
 import { expandA11yChecks } from "../proof.js";
@@ -279,6 +280,68 @@ function verifyHandler(args: Record<string, unknown>): McpToolResult {
 }
 
 /* ------------------------------------------------------------------ */
+/* kelik_proof_report                                                  */
+/* ------------------------------------------------------------------ */
+
+const proofReportTool: McpToolDefinition = {
+  name: "kelik_proof_report",
+  description:
+    "Build the shareable proof report page for a site: pass every emitted page ({path, html}) and get back the self-contained report HTML plus the honest headline counts — passes N of M guarantees, counting only claims kelik_verify recomputes from the documents. Failures are shown, never hidden.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      pages: {
+        type: "array",
+        description: "Emitted pages: [{ path: \"index.html\", html: \"<compiled document>\" }].",
+        items: {
+          type: "object",
+          properties: { path: { type: "string" }, html: { type: "string" } },
+          required: ["path", "html"],
+          additionalProperties: false,
+        },
+      },
+      siteName: { type: "string", description: "Site name for the headline (optional)." },
+    },
+    required: ["pages"],
+    additionalProperties: false,
+  },
+};
+
+function proofReportHandler(args: Record<string, unknown>): McpToolResult {
+  if (!Array.isArray(args.pages) || args.pages.length === 0) {
+    return invalid("pages (non-empty array of {path, html}) is required");
+  }
+  const pages: { path: string; html: string }[] = [];
+  for (const page of args.pages as unknown[]) {
+    const record = page as { path?: unknown; html?: unknown };
+    if (typeof record?.path !== "string" || typeof record?.html !== "string") {
+      return invalid("each page needs string path and html");
+    }
+    pages.push({ path: record.path, html: record.html });
+  }
+  const report = buildProofReport(pages, {
+    siteName: typeof args.siteName === "string" ? args.siteName : undefined,
+  });
+  return {
+    data: {
+      ok: report.ok,
+      passed: report.passed,
+      total: report.total,
+      pages: report.pages.map((page) => ({
+        path: page.path,
+        ok: page.ok,
+        passed: page.passed,
+        total: page.total,
+        bytes: page.bytes,
+        totalBytes: page.totalBytes,
+        totalRequests: page.totalRequests,
+      })),
+      html: report.html,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* kelik_explain                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -469,6 +532,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   grammarTool,
   compileTool,
   verifyTool,
+  proofReportTool,
   explainTool,
   generateTool,
   repairTool,
@@ -479,6 +543,7 @@ const HANDLERS: Record<string, Handler> = {
   kelik_grammar: grammarHandler,
   kelik_compile: compileHandler,
   kelik_verify: verifyHandler,
+  kelik_proof_report: proofReportHandler,
   kelik_explain: explainHandler,
   kelik_generate: generateHandler,
   kelik_repair: repairHandler,
