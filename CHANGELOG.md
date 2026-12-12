@@ -1,5 +1,40 @@
 # Changelog
 
+## [3.18.0] — Studio Shop editing, accounts UI, SMTP/update/domain (2026-12-12)
+
+- **Studio bundle fixed.** `scripts/build-studio.mjs` prunes
+  CLI/server-only subtrees (Figma import, extension packaging,
+  registry installer, Studio server modules) instead of failing
+  "Browser lib is not clean"; the rebundled engine compiles SHOP
+  in Studio preview with no KL2001.
+- **Editable Studio Shop tab.** Add/edit/delete products (name,
+  price, photo, alt, stock, description) and create/edit/delete
+  discount codes, writing PRODUCT/DISCOUNT blocks through the
+  pure Studio shop model; every edit re-runs the build gate and
+  reverts on error. The tab is no longer read-only.
+- **Customer accounts UI (spec 3.18).** `ACCOUNTS TRUE` renders a
+  guest / sign-in / create-account toggle with a real form.
+  `AUTH "https://…"` points at the merchant's own backend —
+  passwords go only there, are never stored by the page, and
+  signed-in customers see only their own orders. Without AUTH
+  the form says accounts are not connected and guest checkout
+  still works. No central Kelik auth.
+- **Studio Settings tab.** SMTP settings + env block (password
+  only in the merchant backend/hosting environment) with a
+  test-email route through the merchant mail endpoint, plus
+  team-invite and order-confirmation message models; an
+  update-available banner (live npm version check, changelog,
+  `npm update -g kelik`, verify-gated switch + rollback plan);
+  and a custom-domain wizard (exact A/CNAME/TXT records to
+  copy, SPF/DKIM placeholders labelled, live DNS propagation
+  checks).
+- **Publish screen** no longer errors on open: history/audit
+  shapes are guarded and load failures show a plain message.
+- **Media library** groups responsive variants under their
+  original photo even when the asset manifest is missing.
+- Showcase shop gains clearly-labelled test Stripe/PayPal
+  hosted links beside Cash on Delivery and WhatsApp order.
+
 ## [3.17.0] — Kelik Shop + multi-user (2026-12-12)
 
 - **Kelik Shop (spec 3.17, §13.21).** `SHOP` / `PRODUCT` /

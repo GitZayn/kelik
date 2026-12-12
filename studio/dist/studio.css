@@ -412,3 +412,19 @@ pre.snippet {
   .modal { padding: 16px; }
   .modal-backdrop { padding: 12px 8px; }
 }
+
+/* Shop & Settings forms (spec 3.18): 8-point spacing, 44px targets,
+   no click border — keyboard focus ring only. */
+.shop-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; margin: 8px 0 16px; }
+.shop-form label { display: grid; gap: 8px; font-weight: 600; font-size: 14px; min-width: 0; }
+.shop-form input, .shop-form select { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; width: 100%; box-sizing: border-box; background: #fff; color: var(--ink); }
+.shop-form input:focus-visible, .shop-form select:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.shop-wide { grid-column: 1 / -1; }
+.shop-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.shop-actions .btn { min-height: 44px; }
+.shop-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; }
+.shop-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.shop-row-actions { display: flex; gap: 8px; }
+.shop-row-actions .btn { min-height: 44px; }
+.update-banner { padding: 12px 16px; background: #fff7e6; border-bottom: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.update-banner .btn { min-height: 44px; margin-left: 8px; }

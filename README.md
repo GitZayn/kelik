@@ -11,7 +11,16 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.17.0 implements spec 3.17. New in 3.17: Kelik Shop —
+Compiler 3.18.0 implements spec 3.18. New in 3.18: Studio Shop
+is editable (add/edit products and discount codes through the
+build gate), customer accounts get a real sign-in/sign-up +
+guest-checkout UI wired to the merchant's own AUTH backend,
+Studio gains SMTP settings with a test-email route, an
+update-available banner with a verify-gated switch plan, and a
+custom-domain DNS wizard with live propagation checks; the
+Studio browser bundle builds clean again so SHOP compiles in
+preview, media variants group under one photo, and the Publish
+screen no longer errors on open. New in 3.17: Kelik Shop —
 e-commerce with guarantees (shown price = charged price, stock 0
 cannot be ordered, no dead checkout), cart, discount codes,
 Stripe/PayPal hosted checkout, Cash on Delivery and WhatsApp

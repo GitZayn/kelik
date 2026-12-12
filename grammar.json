@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.17",
-  "compilerVersion": "3.17.0",
+  "specVersion": "3.18",
+  "compilerVersion": "3.18.0",
   "language": "Kelik",
   "commands": [
     {
@@ -3798,6 +3798,12 @@
           "type": "boolean",
           "required": false,
           "description": "Spec 3.17. TRUE enables optional customer accounts (sign-in, order history, saved details). Guest checkout is always available."
+        },
+        {
+          "name": "AUTH",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.18. https endpoint on the merchant's own backend for customer sign-in/sign-up. Passwords go only to that backend, never to Kelik; without it the account form explains accounts are not connected and guest checkout still works. KL3163 when not https."
         },
         {
           "name": "CLASS",
