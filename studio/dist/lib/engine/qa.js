@@ -307,6 +307,14 @@ function staticChecks(files, build) {
         add("live-runtime", "Live runtime present exactly when a live binding exists", runtime === anyLive ? "pass" : "fail", anyLive ? "live runtime emitted for live bindings" : "no live bindings; runtime correctly absent", page.path);
         const badUrls = config.bindings.filter((b) => b.live && (b.url === null || !isLiveUrlAllowed(b.url)));
         add("live-urls", "Live read URLs are https (or localhost)", badUrls.length === 0 ? "pass" : "fail", badUrls.length === 0 ? "all live read URLs allowed" : `disallowed: ${badUrls.map((b) => b.url ?? "(none)").join(", ")}`, page.path);
+        // No placeholder may survive into the baked snapshot: a
+        // leftover {field} in a row element means substitution
+        // missed it (e.g. field names with underscores).
+        const rowsRegion = html.split('data-kelik-bind-rows')[1] ?? "";
+        const leftover = [...rowsRegion.matchAll(/\{([a-z][a-z0-9_-]*)\}/g)]
+            .map((m) => m[1])
+            .filter((name) => config.bindings.some((b) => b.fields.some((f) => f.n === name)));
+        add("live-placeholders", "No {field} placeholder left unsubstituted in baked rows", leftover.length === 0 ? "pass" : "fail", leftover.length === 0 ? "every placeholder substituted from snapshot rows" : `unsubstituted: ${[...new Set(leftover)].map((n) => `{${n}}`).join(", ")}`, page.path);
     }
     // Spec 3.11 FitLab pack guarantees.
     if (/data-kelik-counter/.test(allHtml)) {

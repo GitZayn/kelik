@@ -16,9 +16,9 @@
  * plugins.ts satisfies the structural type.
  */
 /** Language spec version implemented by this compiler. */
-export const SPEC_VERSION = "3.13";
+export const SPEC_VERSION = "3.18";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.13.0";
+export const COMPILER_VERSION = "3.18.0";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -226,7 +226,7 @@ export const BODY_COMMANDS = [
     "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS",
     "PLAYGROUND", "PRESET",
     "EFFECT",
-    "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND",
+    "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP",
 ];
 /** Values allowed for BUTTON VARIANT. */
 export const BUTTON_VARIANTS = ["primary", "dark", "outline", "pill"];
@@ -739,6 +739,49 @@ export const COMMANDS = [
         description: "Mosaic image grid (spec 3.11): IMAGE tiles (SOURCE/ALT/CAPTION) in an asymmetric dense grid — the first tile spans two rows, later tiles span columns — with the CAPTION as an overlay title. Holds IMAGE blocks only; non-IMAGE children or an empty mosaic are KL3117. Tiles keep IMAGE alt/caption semantics in the mirror.",
     },
     {
+        name: "SHOP",
+        kind: "container",
+        props: [
+            { name: "CURRENCY", type: "string", required: false, description: "Spec 3.17. Currency symbol shown with every price (default \"£\")." },
+            { name: "WHATSAPP", type: "string", required: false, description: "Spec 3.17. Merchant WhatsApp number in international digits (e.g. \"447700900123\"); enables the WhatsApp order route sending the full cart. KL3163 when malformed." },
+            { name: "STRIPE", type: "string", required: false, description: "Spec 3.17. The merchant's own Stripe Payment Link (https://buy.stripe.com/...). Card checkout hands off to Stripe's hosted page; card data never touches Kelik and no secret key belongs in source. KL3163 otherwise." },
+            { name: "PAYPAL", type: "string", required: false, description: "Spec 3.17. The merchant's PayPal payment link (https://paypal.me/... or https://www.paypal.com/...). KL3163 otherwise." },
+            { name: "COD", type: "boolean", required: false, description: "Spec 3.17. TRUE enables Cash on Delivery checkout." },
+            { name: "ORDERS", type: "string", required: false, description: "Spec 3.17. https endpoint receiving order JSON (feeds the Studio orders inbox). KL3163 when not https." },
+            { name: "ACCOUNTS", type: "boolean", required: false, description: "Spec 3.17. TRUE enables optional customer accounts (sign-in, order history, saved details). Guest checkout is always available." },
+            { name: "AUTH", type: "string", required: false, description: "Spec 3.18. https endpoint on the merchant's own backend for customer sign-in/sign-up. Passwords go only to that backend, never to Kelik; without it the account form explains accounts are not connected and guest checkout still works. KL3163 when not https." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+        ],
+        children: ["PRODUCT", "DISCOUNT"],
+        example: 'SHOP "main"\n    CURRENCY "£"\n    WHATSAPP "447700900123"\n    COD TRUE\n    PRODUCT "mug-blue"\n        NAME "Blue mug"\n        PRICE "12.50"\n        STOCK "20"\n    END\n    DISCOUNT "WELCOME10"\n        PERCENT "10"\n    END\nEND SHOP',
+        description: "E-commerce shop (spec 3.17): product grid, cart, discount codes and checkout in one block. Guarantees: the price shown is the price charged (a CHECKOUTPRICE differing from PRICE is KL3162), stock 0 renders out-of-stock and cannot be ordered, totals are integer-exact, and a shop with no checkout route (STRIPE/PAYPAL/COD/WHATSAPP) fails with KL3164 instead of shipping a dead checkout button. Money goes direct to the merchant; Kelik never sees card data.",
+    },
+    {
+        name: "PRODUCT",
+        kind: "propBlock",
+        props: [
+            { name: "NAME", type: "string", required: true, description: "Spec 3.17. Product name shown in the grid, cart and order." },
+            { name: "PRICE", type: "string", required: true, description: "Spec 3.17. Price in major units, e.g. \"12.50\". KL3161 when malformed or missing." },
+            { name: "CHECKOUTPRICE", type: "string", required: false, description: "Spec 3.17. Optional checkout price assertion; when present it must equal PRICE exactly or the build fails KL3162 (shown price = charged price)." },
+            { name: "PHOTO", type: "string", required: false, description: "Spec 3.17. Product photo URL or path." },
+            { name: "ALT", type: "string", required: false, description: "Spec 3.17. Photo alt text (defaults to NAME)." },
+            { name: "STOCK", type: "string", required: false, description: "Spec 3.17. Units in stock; \"0\" renders out-of-stock and blocks ordering. Omit for unlimited. KL3161 when malformed." },
+            { name: "DESCRIPTION", type: "string", required: false, description: "Spec 3.17. Short product description." },
+        ],
+        example: 'PRODUCT "mug-blue"\n    NAME "Blue mug"\n    PRICE "12.50"\n    STOCK "20"\nEND',
+        description: "One product inside SHOP (spec 3.17), keyed by its quoted SKU. Duplicate SKUs are KL3161.",
+    },
+    {
+        name: "DISCOUNT",
+        kind: "propBlock",
+        props: [
+            { name: "PERCENT", type: "string", required: false, description: "Spec 3.17. Percentage off the subtotal, e.g. \"10\". Exactly one of PERCENT/AMOUNT (KL3165)." },
+            { name: "AMOUNT", type: "string", required: false, description: "Spec 3.17. Fixed amount off in major units, e.g. \"5.00\". Exactly one of PERCENT/AMOUNT (KL3165)." },
+        ],
+        example: 'DISCOUNT "WELCOME10"\n    PERCENT "10"\nEND',
+        description: "A discount code inside SHOP (spec 3.17). Codes are case-insensitive; duplicate codes are KL3165.",
+    },
+    {
         name: "CONSENT",
         kind: "container",
         props: [
@@ -1104,6 +1147,29 @@ export const ERROR_CODES = [
     { code: "KL3135", meaning: "Theme contrast unfixable (spec 3.13): no adjustment of a theme colour pair can reach WCAG AA against the site's other colours; the theme was not applied (error)." },
     { code: "KL3136", meaning: "Unpublished post leak guard (spec 3.13): a draft or future-scheduled post was found in a publish payload (live rows or RSS) and was withheld (error; internal guard — report it as a Kelik bug if seen)." },
     { code: "KL3137", meaning: "LOCAL table misuse (spec 3.13): a LOCAL table (compile-time content, no backend) is used with DATATABLE/DATAFORM/DATASTATS, LIVE refresh, or PRIVATE/ENCRYPTED fields — all of which need a runtime backend. Render LOCAL tables with BIND, or give the table a GITHUB/SUPABASE backend (error)." },
+    { code: "KL3140", meaning: "Database secret in kelik.json (spec 3.14): the kelik.json \"database\" block carries a password/service key/token. Secrets live only in the Studio credential store or the API environment — remove the key (error)." },
+    { code: "KL3141", meaning: "Invalid table prefix (spec 3.14): database.tablePrefix may only contain letters, numbers and underscores, 1–32 characters, starting with a letter or underscore (error)." },
+    { code: "KL3142", meaning: "Database connection refused (spec 3.14): the chosen MySQL/Postgres server could not be reached or refused the credentials; the plain-language reason names the fix (error at install/test time)." },
+    { code: "KL3143", meaning: "Destructive database change refused (spec 3.14): Kelik's installer and migrations are additive only — they create tables and add columns, never drop or retype. A plan asking for more is refused (error; internal guard)." },
+    { code: "KL3144", meaning: "Backend switch verification failed (spec 3.14): after copying rows to the new database, counts or content hashes did not match the original, so the site stays on the old backend, untouched (error)." },
+    { code: "KL3145", meaning: "Database not configured (spec 3.14): a live table needs the chosen backend's connection (credentials, repo or read route) and it is missing; run the Database installation in Studio (error)." },
+    { code: "KL3150", meaning: "Invalid extension manifest (spec 3.15): kelik-extension.json is missing, not JSON, not an object, has the wrong manifestVersion, or contains a forbidden __proto__/constructor/prototype key (error, with a fix)." },
+    { code: "KL3151", meaning: "Invalid extension identity (spec 3.15): name is not a lowercase slug, version is not MAJOR.MINOR.PATCH, author/description/category/minKelik/license is malformed (error, with a fix)." },
+    { code: "KL3152", meaning: "Invalid extension components (spec 3.15): the components list is empty/duplicated, a component file is missing or unparsable, the declared COMPONENT name does not match the file, or an undeclared .kelik file ships in the package (error, with a fix)." },
+    { code: "KL3153", meaning: "Invalid extension setting (spec 3.15): a setting names an unknown component/prop, has a bad type, a CHOICE without choices, an invalid default, or a component uses a {{prop}} placeholder it does not declare (error, with a fix)." },
+    { code: "KL3154", meaning: "Invalid extension data schema (spec 3.15): a declared table/field name or type is invalid, CHOICE fields lack choices, or seed rows use undeclared fields (error, with a fix)." },
+    { code: "KL3155", meaning: "Unsafe extension package (spec 3.15): forbidden file types (extensions ship no code), path traversal, symlinks, duplicate entries, or size/count limits exceeded (error, with a fix)." },
+    { code: "KL3156", meaning: "Forbidden construct in an extension (spec 3.15): plugin: commands, INCLUDE, PLAYGROUND, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes — extensions are declarative and cannot execute code, read files, take payments or relax budgets (error, with a fix)." },
+    { code: "KL3157", meaning: "Extension permission audit failure (spec 3.15): a component touches data, form destinations, external hosts, live refresh or particle budgets its manifest does not declare — including a manifest that declares read-only while a component writes (error, with a fix; declared-but-unused permissions warn)." },
+    { code: "KL3158", meaning: "Extensions registry problem (spec 3.15): the marketplace index is invalid, a package URL is not https, a download fails, or the downloaded bytes do not match the registry's pinned sha256 hash (error)." },
+    { code: "KL3159", meaning: "Extension install refused (spec 3.15): permissions not approved, a community package not acknowledged, the gauntlet or site build gate failed, a downgrade was attempted, or the same version arrived with different bytes than the pinned hash — the site is unchanged (error)." },
+    { code: "KL3160", meaning: "Invalid shop structure (spec 3.17): SHOP holds PRODUCT/DISCOUNT blocks only, or a PRODUCT/DISCOUNT is missing its quoted SKU/code (error)." },
+    { code: "KL3161", meaning: "Invalid product (spec 3.17): missing NAME/PRICE, malformed PRICE/STOCK, or a duplicate SKU (error)." },
+    { code: "KL3162", meaning: "Price guarantee (spec 3.17): CHECKOUTPRICE differs from PRICE — the price shown must be the price charged (error)." },
+    { code: "KL3163", meaning: "Invalid checkout route (spec 3.17): STRIPE is not a Stripe Payment Link, PAYPAL is not a PayPal link, WHATSAPP is not international digits, or ORDERS is not https (error)." },
+    { code: "KL3164", meaning: "Dead checkout (spec 3.17): the shop has products but no checkout route (STRIPE, PAYPAL, COD or WHATSAPP), or no products at all (error)." },
+    { code: "KL3165", meaning: "Invalid discount (spec 3.17): a DISCOUNT needs exactly one of PERCENT (1-100) or AMOUNT, and codes must be unique (error)." },
+    { code: "KL3166", meaning: "Secret key in site config (spec 3.17): a secret API key (sk_live/sk_test/rk_/whsec_) was placed in SHOP config. Secret keys stay in the merchant's own backend/hosting environment; only hosted payment links and publishable keys belong in a site (error)." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

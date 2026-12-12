@@ -46,6 +46,7 @@ import { collectBindings, proofLiveClaim, substituteTemplate, } from "../live/mo
 import { buildSupabaseRuntime } from "../data/supabase/runtime.js";
 import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
+import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
 import { REVEAL_KINDS, autoWidgetId, clickActionAttr, counterDecimals, counterFinalText, countdownFallbackDate, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseShowIf, proofInteractionsClaim, } from "../interactions/model.js";
@@ -272,6 +273,7 @@ const EMPTY_SCENE_CTX = {
         hasBackToTop: false,
         hasSteps: false,
         hasMosaic: false,
+        hasShop: false,
         hasHoverReveal: false,
         hasVideoHero: false,
         hasVideoLightbox: false,
@@ -1758,6 +1760,22 @@ function sceneNode(node, inForm, registry, ec, sc = { rules: new Map(), classes:
                 h: 64,
             };
         }
+        case "Shop": {
+            const config = shopConfigFromNode(node);
+            const rows = Math.max(1, Math.ceil(config.products.length / 3));
+            return {
+                t: "data",
+                table: "",
+                view: "shop",
+                title: "",
+                note: "",
+                labels: shopVisibleTokens(config),
+                fields: [],
+                tail: "",
+                shopHtml: renderShopHtml(config),
+                h: 240 + rows * 360 + 720,
+            };
+        }
         case "Tabs": {
             xc.tabs += 1;
             const id = propString(node.props, "ID") ?? autoWidgetId("tabs", xc.tabs);
@@ -2267,6 +2285,10 @@ function mirrorNode(node, ctx) {
             if (node.view === "pay") {
                 return `<section><p><a href="${escapeAttr(node.href ?? "#")}">${escapeHtml(node.tail)}</a></p></section>`;
             }
+            if (node.view === "shop") {
+                // Shop mirror (spec 3.17): identical compiler-rendered HTML.
+                return node.shopHtml ?? "";
+            }
             const head = `<h2>${escapeHtml(node.title)}</h2><p>${escapeHtml(node.note)}</p>`;
             if (node.view === "table") {
                 const ths = node.labels.map((l) => `<th>${escapeHtml(l)}</th>`).join("");
@@ -2569,6 +2591,7 @@ function runtimeFeatures(scene, theme, hasFonts = false) {
         counter: false,
         steps: false,
         mosaic: false,
+        shop: false,
         consent: false,
         top: false,
         wizard: false,
@@ -2586,8 +2609,11 @@ function runtimeFeatures(scene, theme, hasFonts = false) {
         for (const n of nodes) {
             if (n.t === "code")
                 feat.code = true;
-            if (n.t === "data")
+            if (n.t === "data") {
                 feat.data = true;
+                if (n.view === "shop")
+                    feat.shop = true;
+            }
             if ((n.t === "h" || n.t === "p" || n.t === "li") && n.ac) {
                 feat.accent = true;
                 // Spec 3.9: gradient ACCENT text needs the gradient runtime.
@@ -3303,13 +3329,13 @@ ${feat.live ? `/* Live-Data (spec 3.12): refresh bind scenes from the backend.
    URLs pass the same allowlist as the HTML runtime. */
 function liveBindsOf(nodes,out){for(var i=0;i<nodes.length;i++){var n=nodes[i];if(n.t==='bind'&&n.lv)out.push(n);if(n.c)liveBindsOf(n.c,out)}return out}
 function lvFmt(v){if(typeof v==='number'){if(!isFinite(v))return '';if(v===Math.floor(v))return String(v);return v.toFixed(2).replace(/\\.?0+$/,'')}if(typeof v==='boolean')return v?'true':'false';if(v===null||v===undefined)return '';return String(v)}
-function lvSub(s,row){return String(s).replace(/\\{\\{|\\{([a-z][a-z0-9-]*)\\}/g,function(m,f){return m==='{{'?'{':lvFmt(row[f])})}
+function lvSub(s,row){return String(s).replace(/\\{\\{|\\{([a-z][a-z0-9_-]*)\\}/g,function(m,f){return m==='{{'?'{':lvFmt(row[f])})}
 function lvUrlOk(u){u=String(u).trim();if(!u||u.indexOf('//')===0)return false;if(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u))return /^(https?|mailto|tel):/i.test(u);return true}
 function lvFieldOk(f,v){if(v===undefined||v===null||v==='')return !f.rq;switch(f.ty){case 'TEXT':case 'LONGTEXT':return typeof v==='string';case 'NUMBER':return typeof v==='number'&&isFinite(v);case 'MONEY':return typeof v==='number'&&isFinite(v)&&v>=0;case 'BOOLEAN':return typeof v==='boolean';case 'CHOICE':return typeof v==='string'&&(!f.ch||f.ch.indexOf(v)>=0);case 'DATE':return typeof v==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(v);case 'EMAIL':return typeof v==='string'&&/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(v);case 'PHONE':return typeof v==='string'&&/^[+()\\d\\s.-]{5,}$/.test(v);case 'URL':return typeof v==='string'&&/^https?:\\/\\//i.test(v);default:return false}}
 function lvRowsOf(payload){var rows=null;if(Array.isArray(payload))rows=payload;else if(payload&&Array.isArray(payload.rows))rows=payload.rows;else if(payload&&Array.isArray(payload.records))rows=payload.records;if(!rows)return null;var out=[];for(var i=0;i<rows.length;i++){var r=rows[i];if(r&&(r.deleted===true||r._deleted===true))continue;if(r&&r.fields&&typeof r.fields==='object')r=r.fields;out.push(r)}return out}
 function lvSubNode(n,row){if(typeof n.x==='string')n.x=lvSub(n.x,row);if(n.ac)for(var i=0;i<n.ac.length;i++)n.ac[i].s=lvSub(n.ac[i].s,row);if(typeof n.href==='string'){var h=lvSub(n.href,row);n.href=lvUrlOk(h)?h:'#'}if(typeof n.src==='string'){var s=lvSub(n.src,row);n.src=lvUrlOk(s)?s:''}if(typeof n.alt==='string')n.alt=lvSub(n.alt,row);if(typeof n.attr==='string')n.attr=lvSub(n.attr,row);if(n.c)for(var j=0;j<n.c.length;j++)lvSubNode(n.c[j],row);if(n.slides)for(var k=0;k<n.slides.length;k++){var sl=n.slides[k];if(typeof sl.src==='string'){var ss=lvSub(sl.src,row);sl.src=lvUrlOk(ss)?ss:''}if(typeof sl.alt==='string')sl.alt=lvSub(sl.alt,row);if(typeof sl.cap==='string')sl.cap=lvSub(sl.cap,row)}}
 function lvApply(n,rows){if(!rows.length){n.c=[{t:'p',x:n.lv.em}];return}var out=[];for(var i=0;i<rows.length;i++){var c=JSON.parse(JSON.stringify(n.tpl));for(var j=0;j<c.length;j++)lvSubNode(c[j],rows[i]);out.push({t:'box',k:'stack',c:c})}n.c=out}
-function lvFetch(n){var h={Accept:'application/json'};if(n.lv.k){h.apikey=n.lv.k;h.Authorization='Bearer '+n.lv.k}if(n._lvTag)h['If-None-Match']=n._lvTag;return fetch(n.lv.u,{headers:h,cache:'no-store'}).then(function(r){if(r.status===304)return;n._lvTag=r.headers.get('etag')||n._lvTag;if(!r.ok)throw new Error('live fetch');return r.json().then(function(p){var rows=lvRowsOf(p);if(!rows)return;for(var i=0;i<rows.length;i++){var r2=rows[i];if(!r2||typeof r2!=='object'||Array.isArray(r2))return;for(var j=0;j<n.lv.f.length;j++){if(!lvFieldOk(n.lv.f[j],r2[n.lv.f[j].n]))return}}n.rows=rows;lvApply(n,rows);layout();draw()})}).catch(function(){})}
+function lvFetch(n){if(!n.lv||!n.lv.u)return Promise.resolve();var h={Accept:'application/json'};if(n.lv.k){h.apikey=n.lv.k;h.Authorization='Bearer '+n.lv.k}if(n._lvTag)h['If-None-Match']=n._lvTag;return fetch(n.lv.u,{headers:h,cache:'no-store'}).then(function(r){if(r.status===304)return;n._lvTag=r.headers.get('etag')||n._lvTag;if(!r.ok)throw new Error('live fetch');return r.json().then(function(p){var rows=lvRowsOf(p);if(!rows)return;for(var i=0;i<rows.length;i++){var r2=rows[i];if(!r2||typeof r2!=='object'||Array.isArray(r2))return;for(var j=0;j<n.lv.f.length;j++){if(!lvFieldOk(n.lv.f[j],r2[n.lv.f[j].n]))return}}n.rows=rows;lvApply(n,rows);layout();draw()})}).catch(function(){})}
 var LVBINDS=liveBindsOf(S,[]);
 LVBINDS.forEach(function(n){lvFetch(n);if(n.lv.rf>0)setInterval(function(){lvFetch(n)},n.lv.rf*1000)});
 window.KelikLive={refresh:function(){LVBINDS.forEach(function(n){lvFetch(n)})},binds:function(){return LVBINDS.map(function(n){return{table:n.table,rows:(n.rows||[]).length}})}};
@@ -3324,6 +3350,10 @@ function buildDataPanels(){DPANELS=[];var nodes=dataNodesOf(S,[]);nodes.forEach(
   var cb=kdEl('button','kd-btn kd-primary',n.tail);cb.type='button';cb.setAttribute('data-kelik-call',n.act||'');
   if(n.prm)Object.keys(n.prm).forEach(function(k){cb.setAttribute('data-param-'+k,n.prm[k])});
   sec.appendChild(cb);var cst=kdEl('p','kd-status','');cst.setAttribute('role','status');sec.appendChild(cst);
+  document.body.appendChild(sec);DPANELS.push(sec);return;
+ }
+ if(n.view==='shop'){
+  sec.innerHTML=n.shopHtml||'';
   document.body.appendChild(sec);DPANELS.push(sec);return;
  }
  if(n.view==='pay'){
@@ -4036,6 +4066,8 @@ export function sceneVisibleTokens(scene) {
             case "data":
                 if (node.view === "call" || node.view === "pay")
                     tokens.push(node.tail);
+                else if (node.view === "shop")
+                    tokens.push(...node.labels);
                 else
                     tokens.push(node.title, node.note, ...node.labels, node.tail);
                 return;
@@ -4359,7 +4391,8 @@ export function assembleCanvas(ast, registry, options = {}) {
     const dataCss = feat0.data
         ? DATA_CSS +
             `.kelik-data-panel{position:absolute;z-index:1;overflow:auto;box-sizing:border-box;margin:0;color:${theme.fg};background:${theme.bg}}` +
-            `#zo{z-index:2}body.kelik-reader .kelik-data-panel{display:none}.kd-signin{color:${theme.fg}}`
+            `#zo{z-index:2}body.kelik-reader .kelik-data-panel{display:none}.kd-signin{color:${theme.fg}}` +
+            (feat0.shop ? SHOP_CSS : "")
         : "";
     html += `<style>${fontCss}${options.edit ? shellCss(feat0.callbar, theme.bg) + EDIT_CSS + dataCss : shellCss(feat0.callbar, theme.bg) + dataCss}</style>`;
     html += `<noscript><style>${options.edit ? NOSCRIPT_CSS + "#kelik-editbar{display:none}" : NOSCRIPT_CSS}</style></noscript>`;
@@ -4393,7 +4426,7 @@ export function assembleCanvas(ast, registry, options = {}) {
         html += `<script>var S=${sceneJson};var T=${themeJson};var ED=${editDataJson};${runtime}${READER_JS}${EDIT_JS}</script>`;
     }
     else {
-        html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${READER_JS}</script>`;
+        html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${feat.shop ? SHOP_RUNTIME_JS : ""}${READER_JS}</script>`;
     }
     // Kelik Data (spec 3.3): schema config + the fixed data runtime.
     // The canvas runtime above has already built the DOM panels the
