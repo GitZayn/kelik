@@ -1451,7 +1451,7 @@
 
   function renderDatabase(main) {
     main.appendChild(h("h1", { text: "Database" }));
-    main.appendChild(h("p", { class: "sub", text: "Choose where this website's prices, reviews and posts live. You can switch later — Kelik copies everything across and checks it matches before switching." }));
+    main.appendChild(h("p", { class: "sub", text: "One Studio, one website: this Studio belongs to this website only — its own database, its own logins, its own one-time setup. My Sites is only a launcher for separate Studios; accounts and data never mix. Database setup comes first, then the owner login is stored in that database." }));
     if (!state.siteId) { needSite(main); return; }
     var holder = h("div", {}, [alertBox("info", "Loading database settings…")]);
     main.appendChild(holder);
@@ -1464,13 +1464,19 @@
 
   function drawDatabase(holder, data, chosenKind, notice) {
     clear(holder);
-    var chosen = chosenKind || data.current || "github";
+    var chosen = data.current || chosenKind || "github";
+    holder.appendChild(alertBox("info", data.lockedWarning || "Choose carefully: the database you select is permanent for this website. It cannot be changed or disconnected later in Studio — you can export and import your data at any time, but changing database means starting over with a new website setup from scratch."));
     var msg = h("div", {});
     if (notice) {
       msg.appendChild(alertBox("ok", notice.message));
       if (notice.tables && notice.tables.length) {
         msg.appendChild(h("ul", { class: "checklist" }, notice.tables.map(function (t) {
           return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: t.sqlName + " (" + t.columns.length + " columns)" })]);
+        })));
+      }
+      if (notice.progress && notice.progress.length) {
+        msg.appendChild(h("ul", { class: "checklist" }, notice.progress.map(function (p) {
+          return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: p.label + " (" + p.step + ") — " + p.status })]);
         })));
       }
       if (notice.nextStep) msg.appendChild(h("p", { class: "sub", text: notice.nextStep }));
@@ -1525,25 +1531,9 @@
       });
     }
 
-    // Switching away from the selected database is risky: the
-    // selected database is permanent until the owner decides
-    // otherwise, with an export-first prompt and a clear alert.
-    function requireDatabaseRisk(proceed) {
-      if (!data.current || data.current === chosen) { proceed(false); return; }
-      riskConfirm({
-        title: "Switch database from " + data.current + " to " + chosen + "?",
-        risks: [
-          "Your selected database (" + data.current + ") is permanent until you change it — this breaks its connection.",
-          "Live data (prices, reviews, posts, orders) stops updating until the new database is connected and you publish again.",
-          "Data that only exists in the old database can be lost if it is not copied or exported.",
-          "You will need to reconnect and re-check the new database before everything works again.",
-        ],
-        exportLabel: "Export database first (recommended)",
-        onExport: downloadDatabaseExport,
-        confirmLabel: "Switch database",
-        onConfirm: function () { proceed(true); },
-      });
-    }
+    // Database is locked after one-time setup: no switch, no
+    // disconnect — export/import into the same database only.
+    function requireDatabaseRisk(proceed) { proceed(false); }
 
     function showResult(r, successExtra) {
       clear(msg);
@@ -1553,7 +1543,7 @@
       if (r.ok) {
         // Refresh the view (current backend, health) but keep the
         // success message on screen.
-        var notice = { message: r.message || "Done.", tables: r.tables || null, nextStep: r.nextStep || null };
+        var notice = { message: r.message || "Done.", tables: r.tables || null, progress: r.progress || null, nextStep: r.nextStep || null };
         siteApi("/database").then(function (fresh) { if (fresh.ok) drawDatabase(holder, fresh, null, notice); });
       }
     }
@@ -1584,7 +1574,7 @@
       }
       formHolder.appendChild(h("div", { class: "card" }, [
         h("h3", { text: (isMysql ? "MySQL" : "Postgres") + " — database connection" }),
-        h("p", { class: "sub", text: "Five familiar fields, then one button. Create the database and a user for it in your hosting control panel first. Tip: give that user access to this database only — Kelik needs CREATE, ALTER, SELECT, INSERT, UPDATE and DELETE on it, nothing more." }),
+        h("p", { class: "sub", text: "Just create an empty database and a user for it in your hosting control panel — Kelik auto-creates every table (logins, pages, posts, media, shop, form inbox, settings, versions). Five familiar fields, then one button. Tip: give that user access to this database only — Kelik needs CREATE, ALTER, SELECT, INSERT, UPDATE and DELETE on it, nothing more." }),
         field("Database name", dbName, "The name of the database you created, for example mysite_db."),
         field("Username", dbUser, "The database user — not your hosting login."),
         field("Password", dbPass, "Stored only on this computer (or your API server), never in your website files."),
@@ -1718,40 +1708,66 @@
       ]));
     }
 
-    if (data.current && data.current !== chosen) {
-      holder.appendChild(h("div", { class: "card" }, [
-        h("h3", { text: "Switch database" }),
-        h("p", { class: "sub", text: "Move everything from " + data.current + " to " + chosen + ". Kelik copies every row, checks the copy matches the original, and only then switches. The old database is left untouched as a fallback." }),
-        h("button", {
-          class: "btn", type: "button", text: "Copy data and switch",
+    // Studio logins (3.20.5): database first, then owner login
+    // stored in that database. One Studio, one website.
+    (function studioLoginsCard() {
+      var card = h("div", { class: "card" }, [h("h3", { text: "Studio logins for this website" })]);
+      var body = h("div", {}, [h("p", { class: "sub", text: "Loading logins…" })]);
+      card.appendChild(body);
+      holder.appendChild(card);
+      siteApi("/database/logins").then(function (data) {
+        clear(body);
+        if (!data.ok) { body.appendChild(alertBox("bad", data.error || "Logins could not be loaded.")); return; }
+        body.appendChild(h("p", { class: "sub", text: data.isolation }));
+        body.appendChild(h("ul", { class: "checklist" }, (data.steps || []).map(function (step) {
+          return h("li", {}, [
+            h("span", { class: "tick " + (step.done ? "tick-done" : "tick-todo"), text: step.done ? "✓" : step.current ? "→" : "·" }),
+            h("span", { text: step.label + (step.current ? "  (do this now)" : "") }),
+          ]);
+        })));
+        body.appendChild(h("p", { text: data.storage.label + "." }));
+        if (data.storage.warning) body.appendChild(alertBox("info", data.storage.warning));
+        if (data.readError) body.appendChild(alertBox("bad", data.readError));
+        if (data.accounts && data.accounts.length) {
+          body.appendChild(h("ul", { class: "checklist" }, data.accounts.map(function (a) {
+            return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: a.username + " — " + a.role })]);
+          })));
+        } else {
+          body.appendChild(h("p", { class: "sub", text: "No Studio login yet for this website. Create the owner login below — passwords are stored hashed only, never in plain text, and never in a Kelik central database." }));
+        }
+        var user = textInput("");
+        var pass = textInput("", { type: "password", autocomplete: "new-password" });
+        var localOnly = h("input", { type: "checkbox" });
+        var out = h("div", {});
+        body.appendChild(field("Username", user, "For this website's Studio only."));
+        body.appendChild(field("Password", pass, "At least 10 characters. Stored hashed only."));
+        if (data.storage.kind !== "database") {
+          body.appendChild(h("label", { class: "check-row" }, [localOnly, h("span", { text: " I understand these logins are local-only (this computer) until a database is connected." })]));
+        }
+        body.appendChild(h("button", {
+          class: "btn", type: "button", text: "Create owner login",
           onclick: function () {
-            requireDatabaseRisk(function (risk) {
             withStepUp(function () {
-              clear(msg); msg.appendChild(alertBox("info", "Copying and verifying…"));
-              var body = { backend: chosen, riskConfirmed: risk };
-              if (chosen === "mysql" || chosen === "postgres") {
-                var inputs = formHolder.querySelectorAll("input");
-                body = {
-                  backend: chosen,
-                  database: inputs[0].value.trim(), username: inputs[1].value.trim(), password: inputs[2].value,
-                  host: inputs[3].value.trim() || "localhost", tablePrefix: inputs[4].value.trim() || "kelik_",
-                  port: Number(inputs[5].value) || (chosen === "mysql" ? 3306 : 5432), ssl: !!inputs[6].checked,
-                  apiUrl: inputs[7] ? inputs[7].value.trim() : "",
-                };
-              }
-              if (chosen === "mysql" || chosen === "postgres") body.riskConfirmed = risk;
-              return siteApi("/database/migrate", { method: "POST", body: body }).then(function (r) { showResult(r); return r; });
-            });
+              return siteApi("/database/logins/create", { method: "POST", body: { username: user.value.trim(), password: pass.value, role: "owner", localOnlyConfirmed: !!localOnly.checked } }).then(function (r) {
+                clear(out);
+                if (!r.ok) { out.appendChild(alertBox("bad", r.message || r.error || "Login could not be created.")); return r; }
+                out.appendChild(alertBox("ok", r.message || "Login created."));
+                if (r.recoveryCode) out.appendChild(alertBox("info", "Recovery code (shown once — save it now): " + r.recoveryCode + ". Kelik cannot reset this login for you; there is no central Kelik account."));
+                if (r.totpSecret) out.appendChild(h("p", { class: "sub", text: "Authenticator secret: " + r.totpSecret }));
+                return r;
+              });
             });
           },
-        }),
-      ]));
-    }
+        }));
+        body.appendChild(out);
+        body.appendChild(h("p", { class: "sub", text: "Forgot the owner password? Use the one-time recovery code from setup. Without it, only direct access to your own database can restore access — Kelik has no central reset." }));
+      });
+    })();
 
     if (data.current) {
       holder.appendChild(h("div", { class: "card" }, [
-        h("h3", { text: "Export or disconnect" }),
-        h("p", { class: "sub", text: "Your selected database (" + data.current + ") stays connected permanently until you decide to change it. Export a copy any time. Disconnecting breaks the connection: live data stops updating, data that only exists in the database can be lost, and you will have to reconnect a database and publish again." }),
+        h("h3", { text: "Export or import" }),
+        h("p", { class: "sub", text: "This website's database (" + data.current + ") is locked: it cannot be changed or disconnected in Studio. Export a copy any time, or import a Kelik export into this same database. To use a different database, start over with a new website setup from scratch." }),
         h("div", { class: "row" }, [
           h("button", {
             class: "btn btn-ghost", type: "button", text: "Export database",
@@ -1762,32 +1778,32 @@
               });
             },
           }),
-          h("button", {
-            class: "btn btn-danger", type: "button", text: "Disconnect database",
-            onclick: function () {
+          h("label", { class: "btn btn-ghost" }, [
+            h("span", { text: "Import into this database" }),
+            h("input", { type: "file", accept: "application/json", style: "display:none", onchange: function (ev) {
+              var file = ev.target.files && ev.target.files[0];
+              if (!file) return;
               riskConfirm({
-                title: "Disconnect the " + data.current + " database?",
+                title: "Import into this website's " + data.current + " database?",
                 risks: [
-                  "This breaks the database connection for this website.",
-                  "Live data (prices, reviews, posts, orders) will stop updating.",
-                  "Data that only exists in the database can be lost if you have not exported it.",
-                  "You will need to reconnect a database and publish again to restore live data.",
+                  "Import writes into this website's existing database — the database itself does not change.",
+                  "Imported rows can replace current rows with the same ID. Export your database first so you can go back.",
+                  "Studio logins are not imported or changed by a data import.",
                 ],
                 exportLabel: "Export database first (recommended)",
                 onExport: downloadDatabaseExport,
-                typed: "DISCONNECT",
-                confirmLabel: "Disconnect database",
-                onConfirm: function (exported) {
-                  withStepUp(function () {
-                    return siteApi("/database/disconnect", {
-                      method: "POST",
-                      body: { confirm: "DISCONNECT", riskConfirmed: true, exported: exported },
-                    }).then(function (r) { showResult(r); return r; });
+                confirmLabel: "Import data",
+                onConfirm: function () {
+                  file.text().then(function (text) {
+                    var parsed; try { parsed = JSON.parse(text); } catch (e) { clear(msg); msg.appendChild(alertBox("bad", "That file is not a Kelik database export.")); return; }
+                    withStepUp(function () {
+                      return siteApi("/database/import", { method: "POST", body: { export: parsed, riskConfirmed: true } }).then(function (r) { showResult(r); return r; });
+                    });
                   });
                 },
               });
-            },
-          }),
+            } }),
+          ]),
         ]),
       ]));
     }
