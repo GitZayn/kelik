@@ -867,7 +867,7 @@ export declare function generateCanvasFull(ast: ProgramNode, registry?: PluginRe
 } | null, assets?: AssetManifest, requestBudgetLimit?: number | null, live?: {
     config?: LiveProjectConfig | null;
     snapshots?: Record<string, LiveRow[]>;
-}): AssembledDocument & {
+}, localAssetBytes?: number): AssembledDocument & {
     spans: EditSpan[];
 };
 export declare function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): string;

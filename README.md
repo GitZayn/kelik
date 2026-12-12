@@ -11,11 +11,35 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.19.0 implements spec 3.19. Kelik is two distinct
+Compiler 3.20.0 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
-Kelik Builder and Shop management inside it). New in 3.19:
+Kelik Builder and Shop management inside it). New in 3.20:
+language layer — the speed budget now measures **total page
+weight** (document + measured local subresources such as images
+and fonts + asset-variant bytes), so `BUDGET` is a contract on
+what a visitor actually downloads: over-budget fails KL3022
+naming the largest contributors, near-limit warns KL3023,
+request overruns fail KL3085 naming the URLs, and a local file
+the build cannot measure fails KL3022 instead of counting as
+zero (behaviour change). The proof record carries the weight
+claim, `kelik verify` recomputes it, and the new shareable
+**proof report** (`kelik build --proof-report`,
+`kelik verify <dir> --report`, MCP `kelik_proof_report`, the 8th
+MCP tool) renders one self-contained page of every recomputed
+guarantee — failures shown as failures. CMS/Studio layer — a
+**form inbox** (enquiries with new/replied/done status,
+role-gated by the dedicated `manage-enquiries` permission;
+viewer read-only; local vs backend rows labelled honestly, and
+a Web3Forms form is stated to deliver to email and not read
+back) and **version history with verify-gated rollback**
+(snapshot on publish; a restore that fails verify keeps the
+current version untouched). The public extensions registry
+(two gauntlet-verified extensions, hash-pinned) is ready to
+publish, and Figma import fidelity improves (footer pattern,
+stats overlap, geometry padding — closer, never claimed
+pixel-perfect). New in 3.19:
 language layer — shop parity constructs (§13.23): variable
 products (attributes/variations with per-variation price and
 stock), categories/tags with catalogue search/filter/sort,

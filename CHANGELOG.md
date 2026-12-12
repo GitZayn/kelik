@@ -1,5 +1,55 @@
 # Changelog
 
+## [3.20.0] — Speed budget + proof report + form inbox + version history (2026-12-12)
+
+Two distinct layers, presented separately everywhere: the Kelik
+**language** (agent-safe programming language/compiler/engine:
+grammar, guarantees, MCP, CLI) and **Kelik CMS/Studio** (the
+visual admin/Builder/Shop app built on the language).
+
+- **Language: speed budget — total page weight (spec 3.20,
+  §6.7).** `BUDGET` now caps what a visitor actually downloads:
+  document bytes + measured local subresources (images, fonts,
+  CSS `url()`s, video, scripts) + asset-manifest variant bytes
+  (`src/budget.ts`). Over-budget fails KL3022 naming the largest
+  contributors; near-limit warns KL3023 with contributors;
+  request overruns fail KL3085 naming the URLs. **Behaviour
+  change:** with a `BUDGET` in force, a referenced local file
+  the build cannot measure (missing file) now fails KL3022
+  instead of silently counting as zero. External files count
+  toward `REQUESTS`, not bytes (sizes unknowable at build
+  time). The proof record carries the weight claim and
+  `kelik verify` recomputes the page-weight claim. A `fonts/`
+  copy fix ships with it.
+- **Language: shareable proof report.** One self-contained page
+  (zero external requests, no JavaScript, deterministic)
+  summarising every guarantee verify recomputes per page —
+  failures shown as failures, missing/tampered proofs counted
+  failing. `kelik build --proof-report`,
+  `kelik verify <dir> --report`, MCP `kelik_proof_report`
+  (the 8th MCP tool), `buildProofReport()` API
+  (`src/proof-report.ts`).
+- **CMS/Studio: form inbox.** Studio "Inbox & versions" tab:
+  enquiries with new/replied/done status, search/filter,
+  counts, gated by the new dedicated `manage-enquiries`
+  permission (owner + editor; viewer read-only). Local vs
+  backend rows labelled honestly; a Web3Forms form delivers to
+  email and cannot be read back, and the UI says so. Model
+  `src/studio/inbox.ts`, exported from the package index.
+- **CMS/Studio: version history + verify-gated rollback.**
+  Snapshot on publish; a restore happens only when the restored
+  version passes verify — on failure the current version is
+  kept untouched with a clear error (Builder and editor API
+  enforce the same rule). Model `src/studio/versions.ts`,
+  exported from the package index.
+- **Extensions + Figma.** Public extensions registry content
+  ready (two gauntlet-verified extensions, hash-pinned
+  packages); Studio gallery cache fix; stale importer-form
+  docs removed. Figma import fidelity: footer pattern
+  (`BACKGROUNDIMAGE` + `OVERLAY`), stats-overlap `MARGINTOP`
+  exactness, geometry padding — fixture-asserted, never
+  claimed pixel-perfect.
+
 ## [3.19.0] — Kelik Builder + shop parity + Studio Shop screens (2026-12-12)
 
 Two distinct layers, presented separately everywhere: the Kelik
