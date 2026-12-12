@@ -206,6 +206,7 @@ function substituteProps(nodes, values, component, use, diagnostics) {
             case "Accordion":
             case "Countdown":
             case "OpenHours":
+            case "Custom":
             case "Steps":
             case "Mosaic":
             case "Consent":
@@ -386,6 +387,9 @@ function tagNode(node, file) {
         case "Counter":
             tagProps(node.props, file);
             tagSpan(node.valueSpan, file);
+            return;
+        case "Custom":
+            tagProps(node.props, file);
             return;
         default:
             tagProps(node.props, file);
@@ -810,7 +814,8 @@ function allPropLists(page) {
             node.kind === "Button" ||
             node.kind === "Input" ||
             node.kind === "Video" ||
-            node.kind === "Slide") {
+            node.kind === "Slide" ||
+            node.kind === "Custom") {
             lists.push(node.props ?? []);
         }
     });
@@ -884,7 +889,7 @@ const UNSETTABLE_PROP_NAMES = new Set([
     "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
     "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "SLIDE",
     "FORM", "DATATABLE", "DATAFORM", "DATASTATS", "INCLUDE", "SLOT", "PAGES",
-    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "SHOP",
+    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "SHOP", "CUSTOM",
     "PAYBUTTON", "PLAYGROUND", "PRESET", "USE", "FIELD",
 ]);
 /** Validate one COMPONENT's PROP declarations and template (KL3070/KL3071). */

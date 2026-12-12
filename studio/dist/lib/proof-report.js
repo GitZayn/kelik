@@ -50,6 +50,7 @@ export function buildProofReport(inputs, options = {}) {
                     ...(proof.budgetRelaxed ? { relaxed: proof.budgetRelaxed } : {}),
                 },
             buildHash: proof?.build ?? null,
+            custom: proof?.custom ?? null,
             claims: report.claims,
             a11yChecks: proof ? expandA11yChecks(proof.a11y?.checks) : [],
         };
@@ -82,6 +83,9 @@ function renderReport(siteName, pages, passed, total, ok) {
         }
         if (page.buildHash !== null)
             facts.push(`Build ${escapeHtml(page.buildHash.slice(0, 12))}…`);
+        if (page.custom !== null) {
+            facts.push(`${page.custom.count} unverified custom block(s) (${page.custom.names.map(escapeHtml).join(", ")}) — sandboxed, outside the guarantees above, which cover the rest of the page`);
+        }
         const claimRows = page.claims
             .map((claim) => `<tr><td>${claim.ok ? "PASS" : "FAIL"}</td><td>${escapeHtml(claim.name)}</td><td>${escapeHtml(claim.detail)}</td></tr>`)
             .join("\n");

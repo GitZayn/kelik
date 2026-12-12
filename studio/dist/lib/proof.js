@@ -1331,6 +1331,7 @@ export function assembleWithProof(options) {
             ...(built.effects ? { effects: built.effects } : {}),
             ...(built.assets ? { assets: built.assets } : {}),
             ...(built.live ? { live: built.live } : {}),
+            ...(built.custom ? { custom: built.custom } : {}),
         };
         proof.build = buildHashOf(built.doc, proof);
         const proofBytes = byteLen(proofCommentTag(proofJson)) + byteLen(proofMetaTag(proofJson));

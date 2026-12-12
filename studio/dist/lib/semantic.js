@@ -22,6 +22,7 @@ import { validateFontDef } from "./assets/fonts.js";
 import { a11yIssues } from "./a11y.js";
 import { LIVE_PROP_BLOCK_KINDS, LIVE_REFRESH_MAX, LIVE_REFRESH_MIN, LIVE_TEMPLATE_KINDS, bindingIsLive, extractPlaceholders, isLiveExposedField, resolveLiveReadUrl, tableIsLive, templatePlaceholders, } from "./live/model.js";
 import { extractDataSchema } from "./data/schema.js";
+import { CUSTOM_HEIGHT_RE, CUSTOM_NAME_RE, forbiddenCustomCode } from "./custom.js";
 // Kelik Studio browser shim: base64url → UTF-8 without Buffer.
 const __kelikB64Utf8 = (value) => {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -3133,6 +3134,68 @@ class Analyzer {
     // ------------------------------------------------------------------
     // BODY
     // ------------------------------------------------------------------
+    /**
+       * CUSTOM custom-code checks: KL3173 always warns the block is
+       * sandboxed and unverified (guarantees cover the rest of the
+       * page); KL3174 refuses secret-key patterns and javascript:
+       * URLs in the code; KL3175 covers a malformed block (bad name,
+       * missing/duplicate CODE, unknown/duplicate props, bad HEIGHT,
+       * invalid/duplicate INPUT names).
+       */
+    checkCustom(node) {
+        const label = node.name ? `CUSTOM "${node.name}"` : "CUSTOM";
+        this.reportWarning("KL3173", `${label} is unverified custom code: it runs sandboxed (allow-scripts only, never allow-same-origin) and Kelik does not verify it — guarantees cover the rest of the page, not this block`, node.span);
+        if (!CUSTOM_NAME_RE.test(node.name)) {
+            this.reportError("KL3175", `Invalid CUSTOM name "${node.name}": names start with a letter and use letters, digits, "-" and "_", e.g. CUSTOM "my-widget"`, node.span);
+        }
+        const seenProps = new Set();
+        for (const prop of node.props) {
+            if (prop.name === "CODE") {
+                this.reportError("KL3175", `${label} has more than one CODE line: keep exactly one CODE "..." holding the whole block`, prop.span);
+                continue;
+            }
+            if (prop.name === "INPUT") {
+                this.reportError("KL3175", `${label} INPUT needs a quoted name, e.g. INPUT "title"`, prop.span);
+                continue;
+            }
+            if (prop.name !== "HEIGHT" && prop.name !== "TITLE") {
+                this.reportError("KL3175", `Unknown line ${prop.name} in ${label}: CUSTOM holds HEIGHT, TITLE, INPUT and CODE lines only`, prop.span);
+                continue;
+            }
+            if (seenProps.has(prop.name)) {
+                this.reportError("KL3175", `Duplicate ${prop.name} in ${label}: keep one ${prop.name} line`, prop.span);
+                continue;
+            }
+            seenProps.add(prop.name);
+            if (typeof prop.value !== "string") {
+                this.reportError("KL3175", `${prop.name} in ${label} must be a quoted string`, prop.span);
+            }
+            else if (prop.name === "HEIGHT" && !CUSTOM_HEIGHT_RE.test(prop.value.trim())) {
+                this.reportError("KL3175", `Invalid HEIGHT "${prop.value}" in ${label}: expected a CSS length such as "320px" (px, %, vh, vw, em, rem or ch; a bare number means px)`, prop.valueSpan ?? prop.span);
+            }
+            else if (prop.name === "TITLE" && prop.value.trim() === "") {
+                this.reportError("KL3175", `TITLE in ${label} is empty: it is the iframe's accessible name, e.g. TITLE "Price calculator"`, prop.valueSpan ?? prop.span);
+            }
+        }
+        const seenInputs = new Set();
+        for (const input of node.inputs) {
+            if (!CUSTOM_NAME_RE.test(input)) {
+                this.reportError("KL3175", `Invalid INPUT name "${input}" in ${label}: input names start with a letter and use letters, digits, "-" and "_"`, node.span);
+            }
+            else if (seenInputs.has(input)) {
+                this.reportError("KL3175", `Duplicate INPUT "${input}" in ${label}: declare each input once`, node.span);
+            }
+            seenInputs.add(input);
+        }
+        if (node.code.trim() === "") {
+            this.reportError("KL3175", `${label} has no CODE: add one CODE "..." line holding the custom HTML/CSS/JS`, node.span);
+            return;
+        }
+        const forbidden = forbiddenCustomCode(node.code);
+        if (forbidden !== null) {
+            this.reportError("KL3174", `${label} CODE contains ${forbidden} — refused: sandboxed custom code still ships in the page, so secret keys stay in your own backend/hosting environment and script URLs never belong in CUSTOM code`, node.span);
+        }
+    }
     checkBody(page) {
         const body = page.body;
         if (body === null) {
@@ -5426,6 +5489,11 @@ class Analyzer {
                     for (const item of node.items) {
                         this.walkNodes(item.children, { ...context, topLevel: false }, inputIds);
                     }
+                    break;
+                }
+                case "Custom": {
+                    // Custom code: KL3173 unverified warning + KL3174/KL3175.
+                    this.checkCustom(node);
                     break;
                 }
                 case "Shop": {

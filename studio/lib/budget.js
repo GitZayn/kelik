@@ -52,6 +52,12 @@ function pushUrl(out, raw) {
  * preconnect/dns-prefetch hints download no file and are excluded.
  */
 export function extractSubresourceUrls(doc) {
+    // CUSTOM blocks ship unverified code attribute-escaped in an
+    // iframe srcdoc; its url(...)/src references are inside the
+    // sandbox and outside the page-weight guarantee, so blank the
+    // srcdoc payload before scanning (the code bytes themselves
+    // already count in the document size).
+    doc = doc.replace(/\bsrcdoc="[^"]*"/gi, 'srcdoc=""');
     const urls = new Set();
     for (const m of doc.matchAll(/<(?:img|source|video|audio|track|iframe|script|embed)\b[^>]*\bsrc="([^"]*)"/gi)) {
         pushUrl(urls, m[1]);
