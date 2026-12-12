@@ -104,6 +104,11 @@ export declare class EditorApi {
     private createSiteRoute;
     private checklistRoute;
     private siteRoutes;
+    private shopActor;
+    private shopPage;
+    private writeShopSource;
+    private shopSettingsBody;
+    private shopRoutes;
     /** All DATA schemas across the site's pages (+ blog posts). */
     private siteDataTables;
     /** RECORD snapshot rows for one table (the install seed). */
