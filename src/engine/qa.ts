@@ -906,6 +906,33 @@ async function browserChecks(
         });
 
         if (options.outDir) {
+          // Full-page screenshots must show lazy images too:
+          // scroll through once more and await loads before shooting.
+          await tab.evaluate(async () => {
+            const g = globalThis as unknown as {
+              document: { documentElement: { scrollHeight: number }; querySelectorAll: (s: string) => Iterable<Record<string, unknown>> };
+              innerHeight: number;
+              scrollTo: (x: number, y: number) => void;
+              setTimeout: (fn: () => void, ms: number) => void;
+            };
+            const step = Math.max(200, g.innerHeight);
+            for (let y = 0; y < g.document.documentElement.scrollHeight; y += step) {
+              g.scrollTo(0, y);
+              await new Promise<void>((r) => g.setTimeout(r, 80));
+            }
+            g.scrollTo(0, 0);
+            const decodes: Promise<void>[] = [];
+            for (const img of g.document.querySelectorAll("img")) {
+              img.loading = "eager";
+              const decode = img.decode as (() => Promise<void>) | undefined;
+              if (decode) decodes.push(decode.call(img).catch(() => undefined));
+            }
+            await Promise.race([
+              Promise.all(decodes),
+              new Promise<void>((r) => g.setTimeout(r, 4000)),
+            ]);
+            await new Promise<void>((r) => g.setTimeout(r, 250));
+          }).catch(() => undefined);
           const shotName = `${page.path.replace(/\.html$/, "")}-${viewport.id}.png`;
           const shotPath = path.join(options.outDir, "screenshots", shotName);
           mkdirSync(path.dirname(shotPath), { recursive: true });
