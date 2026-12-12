@@ -21,6 +21,7 @@ import { collectBindings } from "../live/model.js";
 import { buildLiveRuntime } from "../live/runtime.js";
 import { extractDataSchema } from "../data/schema.js";
 import { PLAYGROUND_SHARE_JS } from "./playground-share.js";
+import { SHOP_RUNTIME_JS } from "../shop.js";
 
 function hasAction(props: Prop[]): boolean {
   return props.some(
@@ -70,6 +71,7 @@ export function generateJs(ast: ProgramNode): string {
   let needsCarousel = false;
   let needsForm = false;
   let needsPlayground = false;
+  let needsShop = false;
   walkBody(children, (node) => {
     if (node.kind === "Button" && hasAction(node.props)) {
       needsRuntime = true;
@@ -82,6 +84,9 @@ export function generateJs(ast: ProgramNode): string {
     }
     if (node.kind === "Playground") {
       needsPlayground = true;
+    }
+    if (node.kind === "Shop") {
+      needsShop = true;
     }
   });
   // Kelik Data (spec 3.3/3.7): runtimes are fixed strings; all
@@ -111,6 +116,7 @@ export function generateJs(ast: ProgramNode): string {
     (needsSupabaseData ? buildSupabaseRuntime() : "") +
     (needsSqlData ? buildSqlRuntime() : "") +
     (needsPlayground ? PLAYGROUND_JS : "") +
+    (needsShop ? SHOP_RUNTIME_JS : "") +
     interactionsJs +
     effectsJs +
     liveJs

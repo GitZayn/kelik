@@ -17,6 +17,7 @@ import { EFFECTS_CSS } from "../effects/runtime.js";
 import { programHasBinds } from "../live/model.js";
 import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
+import { SHOP_CSS } from "../shop.js";
 
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS: Record<string, string> = {
@@ -1434,6 +1435,8 @@ export function generateCss(ast: ProgramNode): string {
   if (programHasBinds(ast)) css += LIVE_CSS;
   // PLAYGROUND (spec 3.9): editor/preview chrome, gated on use.
   if (used.has("PLAYGROUND")) css += PLAYGROUND_CSS;
+  // Shop (spec 3.17): cart/checkout CSS only when a SHOP exists.
+  if (ixInv.hasShop) css += SHOP_CSS;
   return css;
 }
 

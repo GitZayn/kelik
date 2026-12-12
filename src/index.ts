@@ -32,6 +32,13 @@ export {
 } from "./edit.js";
 export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
 export {
+  cartTotals, formatMoney, inviteTeamMember, lowStockProducts, ordersForCustomer,
+  parseMoneyMinor, renderShopHtml, shopConfigFromNode, shopVisibleTokens, teamCan,
+  whatsappOrderUrl, TEAM_PERMISSIONS,
+  type CartLine, type CartTotals, type ShopConfig, type ShopDiscount, type ShopOrder,
+  type ShopProduct, type TeamAction, type TeamMember, type TeamRole,
+} from "./shop.js";
+export {
   parseBudget,
   parseRequestBudget,
   pageBudgetBytes,

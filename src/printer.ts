@@ -331,6 +331,22 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
       out.push(`${indent(level)}END MOSAIC`);
       return;
     }
+    case "Shop": {
+      out.push(`${indent(level)}SHOP ${quoted(node.id)}`);
+      printProps(node.props, level + 1, out);
+      for (const product of node.products) {
+        out.push(`${indent(level + 1)}PRODUCT ${quoted(product.sku)}`);
+        printProps(product.props, level + 2, out);
+        out.push(`${indent(level + 1)}END PRODUCT`);
+      }
+      for (const discount of node.discounts) {
+        out.push(`${indent(level + 1)}DISCOUNT ${quoted(discount.code)}`);
+        printProps(discount.props, level + 2, out);
+        out.push(`${indent(level + 1)}END DISCOUNT`);
+      }
+      out.push(`${indent(level)}END SHOP`);
+      return;
+    }
     case "Consent": {
       out.push(`${indent(level)}CONSENT`);
       printProps(node.props, level + 1, out);

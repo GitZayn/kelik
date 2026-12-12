@@ -415,6 +415,7 @@ export interface InteractionInventory {
   hasBackToTop: boolean;
   hasSteps: boolean;
   hasMosaic: boolean;
+  hasShop: boolean;
   hasHoverReveal: boolean;
   hasVideoHero: boolean;
   hasVideoLightbox: boolean;
@@ -516,6 +517,7 @@ export function interactionInventory(ast: ProgramNode): InteractionInventory {
     hasBackToTop: false,
     hasSteps: false,
     hasMosaic: false,
+    hasShop: false,
     hasHoverReveal: false,
     hasVideoHero: false,
     hasVideoLightbox: false,
@@ -562,6 +564,9 @@ export function interactionInventory(ast: ProgramNode): InteractionInventory {
       inv.count += 1;
     } else if (node.kind === "Mosaic") {
       inv.hasMosaic = true;
+      inv.count += 1;
+    } else if (node.kind === "Shop") {
+      inv.hasShop = true;
       inv.count += 1;
     } else if (node.kind === "Consent") {
       inv.hasConsent = true;
@@ -671,6 +676,7 @@ export function interactionInventory(ast: ProgramNode): InteractionInventory {
   if (inv.hasBackToTop) kinds.push("backtotop");
   if (inv.hasSteps) kinds.push("steps");
   if (inv.hasMosaic) kinds.push("mosaic");
+  if (inv.hasShop) kinds.push("shop");
   if (inv.hasHoverReveal) kinds.push("hover");
   if (inv.hasVideoHero) kinds.push("videobg");
   if (inv.hasVideoLightbox) kinds.push("lightbox");

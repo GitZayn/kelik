@@ -354,6 +354,11 @@ function substituteProps(
       case "BackToTop":
         visitProps(node.props);
         break;
+      case "Shop":
+        visitProps(node.props);
+        for (const product of node.products) visitProps(product.props);
+        for (const discount of node.discounts) visitProps(discount.props);
+        break;
       case "Counter":
         node.value = replace(node.value, node.valueSpan ?? node.span);
         visitProps(node.props);
@@ -492,6 +497,12 @@ function tagNode(node: BodyNode, file: string): void {
     case "Consent":
       tagProps(node.props, file);
       for (const child of node.children) tagNode(child, file);
+      return;
+    case "Shop":
+      tagProps(node.props, file);
+      tagSpan(node.idSpan, file);
+      for (const product of node.products) { tagProps(product.props, file); tagSpan(product.skuSpan, file); }
+      for (const discount of node.discounts) { tagProps(discount.props, file); tagSpan(discount.codeSpan, file); }
       return;
     case "Counter":
       tagProps(node.props, file);
@@ -1066,7 +1077,7 @@ const UNSETTABLE_PROP_NAMES: ReadonlySet<string> = new Set([
   "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
   "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "SLIDE",
   "FORM", "DATATABLE", "DATAFORM", "DATASTATS", "INCLUDE", "SLOT", "PAGES",
-  "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL",
+  "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "SHOP",
   "PAYBUTTON", "PLAYGROUND", "PRESET", "USE", "FIELD",
 ]);
 
