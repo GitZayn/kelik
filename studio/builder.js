@@ -191,6 +191,19 @@ export function createBuilder(host, els) {
       host.toast("No earlier saved version to roll back to — Save first");
       return;
     }
+    // Verify-gated (3.20): restore only if that version still
+    // compiles and its proof verifies; otherwise keep the
+    // current page exactly as it is.
+    if (typeof host.verifySource === "function") {
+      const verify = host.verifySource(result.source);
+      if (!verify.ok) {
+        renderBar(`Rollback blocked: ${verify.problems[0] ?? "that version no longer verifies"}`);
+        host.toast(
+          `Rollback stopped by the verify gate — that version no longer passes, so your current page is unchanged. ${verify.problems[0] ?? ""}`,
+        );
+        return;
+      }
+    }
     versions = result.history;
     persistVersions();
     history.reset(result.source);

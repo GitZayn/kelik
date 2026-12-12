@@ -54,6 +54,23 @@ import {
   isValidDomain,
   checkPropagation,
 } from "./lib/index.js";
+import {
+  ENQUIRY_STATUSES,
+  enquiryCounts,
+  enquirySourceLabel,
+  fetchEnquiries,
+  formInbox,
+  normaliseEnquiry,
+  setEnquiryStatus,
+  siteForms,
+} from "./lib/studio/inbox.js";
+import {
+  addVersion,
+  createVersionSnapshot,
+  listVersions,
+  planRollback,
+  versionLabel,
+} from "./lib/studio/versions.js";
 import { createBuilder } from "./builder.js";
 
 /* ------------------------------------------------------------------ */
@@ -465,6 +482,15 @@ const builder = createBuilder(
         verifyOk: lastHtml !== null ? verifyDocument(lastHtml).ok : null,
       };
     },
+    // Verify-gated Builder rollback (3.20): check a candidate
+    // source for the current page before it replaces anything.
+    verifySource: (source) =>
+      verifyPages(
+        state.pages.map((page) =>
+          page.file === currentPage().file ? { ...page, source } : page),
+        state.files,
+        state.projectName,
+      ),
     download: (filename, content, type) => download(filename, content, type),
     toast: (message) => toast(message),
     isPhone: () => phoneQuery.matches,
@@ -1271,6 +1297,274 @@ renderShop.customerQuery = "";
 renderShop.reportFrom = "";
 renderShop.reportTo = "";
 
+/* Form inbox + version history (3.20): enquiries with reply
+   status (new/replied/done) and publish snapshots with
+   verify-gated one-click rollback, over the pure models in
+   src/studio/inbox.ts + versions.ts. Local mode is labelled:
+   rows/snapshots live in this browser; with the editor backend
+   the same roles are enforced server-side and history lives in
+   the site's publish history. Kelik stores nothing centrally. */
+const VERSIONS_KEY = "kelik-versions-v1";
+
+function loadVersions() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VERSIONS_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) { return []; }
+}
+
+function saveVersions(versions) {
+  try {
+    localStorage.setItem(VERSIONS_KEY, JSON.stringify(versions));
+    return true;
+  } catch (e) { return false; }
+}
+
+/** Compile + proof-verify every page; the publish/rollback gate. */
+function verifyPages(pages, files, projectName) {
+  const map = { ...files };
+  for (const page of pages) map[page.file] = page.source;
+  let config = {};
+  try { config = JSON.parse(map["kelik.json"] ?? "{}"); } catch (e) { config = {}; }
+  config.name = slugify(projectName);
+  config.entry = pages[0].file;
+  config.outDir = config.outDir ?? "dist";
+  config.target = config.target ?? "html";
+  config.pages = pages.map((p) => ({ file: p.file, path: p.path, label: p.name }));
+  map["kelik.json"] = `${JSON.stringify(config, null, 2)}\n`;
+  let build;
+  try {
+    build = buildProject(map);
+  } catch (err) {
+    return { ok: false, claimsPassed: 0, claimsTotal: 0,
+      problems: [`Build failed: ${err instanceof Error ? err.message : String(err)}`] };
+  }
+  const problems = [];
+  let claimsPassed = 0;
+  let claimsTotal = 0;
+  for (const page of build.pages) {
+    for (const d of page.result.diagnostics) {
+      if (d.severity === "error") problems.push(`${page.file}: ${d.code} ${d.message}`);
+    }
+    if (page.result.html === null) {
+      if (!problems.some((p) => p.startsWith(`${page.file}:`))) {
+        problems.push(`${page.file}: did not compile`);
+      }
+      continue;
+    }
+    const report = verifyDocument(page.result.html);
+    claimsTotal += report.claims.length;
+    claimsPassed += report.claims.filter((c) => c.ok).length;
+    for (const claim of report.claims) {
+      if (!claim.ok) problems.push(`${page.file}: proof claim "${claim.name}" failed`);
+    }
+  }
+  if (build.pages.length === 0) problems.push("No pages compiled");
+  return { ok: problems.length === 0, claimsPassed, claimsTotal, problems };
+}
+
+function renderInbox() {
+  const panel = $("#tab-inbox");
+  const actor = shopActor();
+  const canManage = teamCan(actor.role, "manage-enquiries");
+  const canPublish = teamCan(actor.role, "publish");
+  const localEntries = loadLocalEntries("kelik-enquiries-")
+    .map((entry) => ({ key: entry.key, item: normaliseEnquiry(entry.item, "local") }));
+  let statusOverlay = {};
+  try { statusOverlay = JSON.parse(localStorage.getItem("kelik-enquiry-status") || "{}"); }
+  catch (e) { statusOverlay = {}; }
+  const backendRows = (renderInbox.backendRows || [])
+    .map((row) => (statusOverlay[row.id] ? { ...row, status: statusOverlay[row.id] } : row));
+  const all = [...backendRows, ...localEntries.map((entry) => entry.item)];
+  const shown = formInbox(all, {
+    status: renderInbox.status || undefined,
+    query: renderInbox.query,
+  });
+  const counts = enquiryCounts(all);
+  const forms = siteForms(state.pages);
+  const versions = listVersions(loadVersions());
+  const endpoint = (() => {
+    try { return localStorage.getItem("kelik-enquiry-endpoint") || ""; } catch (e) { return ""; }
+  })();
+  const readOnlyNote = canManage ? "" :
+    `<p class="prop-empty">You are viewing as <strong>${esc(actor.role)}</strong> — read-only. Switch role above to reply or publish; with a backend connected, roles are enforced server-side.</p>`;
+
+  panel.innerHTML =
+    `<h3>Form inbox (${all.length})</h3>` +
+    `<p>${esc(enquirySourceLabel(backendRows.length > 0 ? "backend" : "local", all.length))}</p>` +
+    `<label>Acting role <select id="inboxRole">` +
+    ["owner", "editor", "viewer"].map((role) =>
+      `<option value="${role}"${actor.role === role ? " selected" : ""}>${role}</option>`).join("") +
+    `</select></label> ` +
+    `<span class="prop-empty">Owner/editor manage enquiries and publish; viewer is read-only.</span>` +
+    readOnlyNote +
+    (forms.length === 0
+      ? `<p class="prop-empty">No forms on this site yet — add a FORM with an ACTION, or a DATAFORM, and enquiries will have somewhere to land.</p>`
+      : forms.map((form) =>
+          `<p class="shop-row"><span><strong>${esc(form.page)}</strong> · ${form.kind === "dataform" ? `DATAFORM "${esc(form.table)}"` : `FORM${form.host ? ` → ${esc(form.host)}` : ""}`} — ${esc(form.note)}</span></p>`,
+        ).join("")) +
+    `<form id="enquiryBackendForm" class="shop-form">` +
+    `<label>Your backend enquiry endpoint (https, returns JSON) <input name="endpoint" type="url" value="${esc(endpoint)}" placeholder="https://example.co.uk/api/enquiries"></label>` +
+    `<div class="shop-actions"><button class="btn" type="submit">Load from backend</button></div></form>` +
+    `<p id="enquiryBackendStatus" role="status">${esc(renderInbox.backendStatus || "")}</p>` +
+    `<p><strong>${counts.new} new</strong> · ${counts.replied} replied · ${counts.done} done</p>` +
+    `<form id="enquiryFilterForm" class="shop-form">` +
+    `<label>Search enquiries <input name="query" type="search" value="${esc(renderInbox.query)}" placeholder="Name, email, phone or message"></label>` +
+    `<label>Status <select name="status"><option value="">All</option>` +
+    ENQUIRY_STATUSES.map((s) => `<option value="${s}"${renderInbox.status === s ? " selected" : ""}>${s}</option>`).join("") +
+    `</select></label>` +
+    `<div class="shop-actions"><button class="btn" type="submit">Filter</button></div></form>` +
+    (shown.length === 0
+      ? `<p class="prop-empty">${all.length === 0
+          ? "No enquiries here yet. Live-site enquiries go to your form endpoint above — load your backend to read them in Studio."
+          : "No enquiries match that filter."}</p>`
+      : shown.map((enquiry) =>
+          `<div class="shop-card"><p><strong>${esc(enquiry.name || "No name")}</strong> · ` +
+          `<span class="inbox-status" data-status="${esc(enquiry.status)}">${esc(enquiry.status)}</span> · ` +
+          `${esc(String(enquiry.createdAt).slice(0, 16).replace("T", " "))} · ${enquiry.source === "backend" ? "live backend" : "this browser"}` +
+          `${enquiry.form ? ` · ${esc(enquiry.form)}` : ""}</p>` +
+          `<p>${enquiry.email ? `<a href="mailto:${esc(enquiry.email)}">${esc(enquiry.email)}</a>` : "No email"}` +
+          `${enquiry.phone ? ` · <a href="tel:${esc(enquiry.phone.replace(/[^+0-9]/g, ""))}">${esc(enquiry.phone)}</a>` : ""}</p>` +
+          (enquiry.message ? `<p>${esc(enquiry.message)}</p>` : "") +
+          `<div class="shop-actions">` +
+          (enquiry.email
+            ? `<a class="btn btn-small" href="mailto:${esc(enquiry.email)}?subject=${encodeURIComponent(`Re: your enquiry to ${state.projectName}`)}">Reply by email</a>`
+            : "") +
+          ENQUIRY_STATUSES.filter((s) => s !== enquiry.status).map((s) =>
+            `<button class="btn btn-small" type="button" data-enquiry-status="${esc(enquiry.id)}" data-status="${s}" ${canManage ? "" : "disabled"}>Mark ${s}</button>`,
+          ).join("") +
+          `</div></div>`,
+        ).join("")) +
+
+    `<h3>Version history (${versions.length})</h3>` +
+    `<p>Publishing takes a snapshot of every page. Rollback re-checks that version first and restores it only if verify passes — if it fails, your current version stays exactly as it is. Snapshots here live in this browser (local mode); with the editor backend they live in the site's publish history.</p>` +
+    `<form id="publishSnapshotForm" class="shop-form">` +
+    `<label>Publish summary <input name="summary" type="text" placeholder="What changed?"></label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit" ${canPublish ? "" : "disabled"}>Publish &amp; snapshot</button></div></form>` +
+    `<p id="versionStatus" role="status">${esc(renderInbox.versionStatus || "")}</p>` +
+    (versions.length === 0
+      ? `<p class="prop-empty">No versions yet — publish once and the snapshot appears here for one-click rollback.</p>`
+      : versions.map((version, index) =>
+          `<p class="shop-row"><span><strong>${index === 0 ? "Current · " : ""}${esc(version.id)}</strong> — ${esc(versionLabel(version))} · by ${esc(version.by)}</span>` +
+          `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-rollback="${esc(version.id)}" ${canPublish && index !== 0 ? "" : "disabled"}>Roll back to this version</button></span></p>`,
+        ).join(""));
+
+  $("#inboxRole").addEventListener("change", (event) => {
+    try { localStorage.setItem("kelik-shop-role", event.target.value); } catch (e) { /* ignore */ }
+    renderInbox();
+  });
+  $("#enquiryFilterForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    renderInbox.query = event.target.query.value;
+    renderInbox.status = event.target.status.value;
+    renderInbox();
+  });
+  $("#enquiryBackendForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const url = event.target.endpoint.value.trim();
+    try { localStorage.setItem("kelik-enquiry-endpoint", url); } catch (e) { /* ignore */ }
+    renderInbox.backendStatus = "Loading enquiries from your backend…";
+    renderInbox();
+    try {
+      renderInbox.backendRows = await fetchEnquiries(url, (u, init) => fetch(u, init));
+      renderInbox.backendStatus =
+        `Loaded ${renderInbox.backendRows.length} enquiries from your backend. Reply status you set here is kept in this browser until your backend accepts status updates.`;
+    } catch (err) {
+      renderInbox.backendRows = [];
+      renderInbox.backendStatus = err instanceof Error ? err.message : String(err);
+    }
+    renderInbox();
+  });
+  panel.querySelectorAll("[data-enquiry-status]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      try {
+        const next = setEnquiryStatus(all, actor, btn.dataset.enquiryStatus, btn.dataset.status);
+        const byId = new Map(next.map((enquiry) => [enquiry.id, enquiry]));
+        saveLocalEntries(localEntries.map((entry) => ({
+          key: entry.key,
+          item: byId.get(entry.item.id) ?? entry.item,
+        })));
+        for (const enquiry of next) {
+          if (enquiry.source === "backend") statusOverlay[enquiry.id] = enquiry.status;
+        }
+        try { localStorage.setItem("kelik-enquiry-status", JSON.stringify(statusOverlay)); }
+        catch (e) { /* ignore */ }
+        toast(`Enquiry marked ${btn.dataset.status}`);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : String(err));
+      }
+      renderInbox();
+    }),
+  );
+  $("#publishSnapshotForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const summary = event.target.summary.value.trim() || "Published from Kelik Studio";
+    try {
+      const verify = verifyPages(state.pages, state.files, state.projectName);
+      const snapshot = createVersionSnapshot(actor, {
+        projectName: state.projectName,
+        pages: state.pages,
+        files: state.files,
+        summary,
+        verify,
+      });
+      const saved = saveVersions(addVersion(loadVersions(), snapshot));
+      renderInbox.versionStatus = saved
+        ? `Published and snapshot saved (${snapshot.id}, verify ${verify.claimsPassed}/${verify.claimsTotal}). Deploy the files from the Deploy plan tab to put this version live.`
+        : "Verify passed, but this browser could not store the snapshot (storage full). Export the project to keep a copy.";
+      toast(saved ? "Published — snapshot saved" : "Snapshot could not be stored");
+    } catch (err) {
+      renderInbox.versionStatus = err instanceof Error ? err.message : String(err);
+      toast("Publish stopped by the verify gate");
+    }
+    renderInbox();
+  });
+  panel.querySelectorAll("[data-rollback]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const versionsNow = loadVersions();
+      let plan;
+      try {
+        plan = planRollback(versionsNow, actor, btn.dataset.rollback,
+          (snapshot) => verifyPages(snapshot.pages, snapshot.files, snapshot.projectName));
+      } catch (err) {
+        renderInbox.versionStatus = err instanceof Error ? err.message : String(err);
+        renderInbox();
+        return;
+      }
+      if (!plan.ok) {
+        renderInbox.versionStatus = plan.error;
+        toast("Rollback stopped — current version kept");
+        renderInbox();
+        return;
+      }
+      state.projectName = plan.restored.projectName;
+      state.pages = plan.restored.pages.map((page) => ({ ...page }));
+      state.files = { ...plan.restored.files };
+      state.current = 0;
+      state.selected = 0;
+      const entry = createVersionSnapshot(actor, {
+        projectName: state.projectName,
+        pages: state.pages,
+        files: state.files,
+        summary: `Went back to version ${plan.restored.id}`,
+        verify: plan.verify,
+        rollbackOf: plan.restored.id,
+      });
+      saveVersions(addVersion(versionsNow, entry));
+      renderInbox.versionStatus =
+        `Rolled back to ${plan.restored.id} (verify ${plan.verify.claimsPassed}/${plan.verify.claimsTotal}). Deploy from the Deploy plan tab to put it live.`;
+      refresh();
+      renderInbox();
+      toast(`Rolled back to ${plan.restored.id}`);
+    }),
+  );
+}
+renderInbox.query = "";
+renderInbox.status = "";
+renderInbox.backendRows = [];
+renderInbox.backendStatus = "";
+renderInbox.versionStatus = "";
+
 /* Settings (spec 3.18): SMTP model, update check, domain wizard.
    Secrets are never typed into Studio: the SMTP password lives
    only in the merchant backend environment (env block below). */
@@ -1461,13 +1755,14 @@ function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "shop", "settings", "source"].forEach((tab) => {
+  ["diagnostics", "qa", "deploy", "data", "shop", "inbox", "settings", "source"].forEach((tab) => {
     $(`#tab-${tab}`).hidden = tab !== name;
   });
   if (name === "qa") renderQa();
   if (name === "deploy") renderDeploy();
   if (name === "data") renderData();
   if (name === "shop") renderShop();
+  if (name === "inbox") renderInbox();
   if (name === "settings") renderSettings();
   if (name === "source") renderSource();
   if (name === "diagnostics") renderDiagnostics();

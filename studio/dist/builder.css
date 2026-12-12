@@ -1,0 +1,117 @@
+/* Kelik Builder — visual page builder inside Kelik Studio (the CMS
+   layer; blocks save as .kelik language source underneath).
+   8-point spacing, 44px touch targets, keyboard focus ring only —
+   no border/outline change on mouse click. Zero horizontal
+   overflow at desktop and 390px: every row wraps, min-width: 0 on
+   flex/grid children, long words wrap anywhere. */
+
+.builder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #f8fafc;
+  min-width: 0;
+}
+.builder-bar-label {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--brand);
+  white-space: nowrap;
+}
+.builder-bar .btn { min-height: 44px; }
+.builder-status {
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Block palette, grouped by category */
+.palette-category {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 12px 0 2px;
+}
+.palette-category:first-child { margin-top: 0; }
+.block-btn { min-height: 44px; min-width: 0; }
+.block-btn strong, .block-btn span { overflow-wrap: anywhere; }
+
+/* Focus ring for keyboard only — clicks never draw a border */
+.block-btn:focus:not(:focus-visible),
+.section-card:focus:not(:focus-visible),
+.builder-bar .btn:focus:not(:focus-visible),
+.icon-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+.block-btn:focus-visible,
+.section-card:focus-visible,
+.builder-bar .btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+.section-card .section-actions { flex-wrap: wrap; }
+.section-card .section-label { min-width: 0; }
+
+/* Contrast verdict + validation issues in the Block panel */
+.contrast-verdict {
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 4px 0 10px;
+  overflow-wrap: anywhere;
+}
+.contrast-verdict.pass { background: #eef6f1; color: #0b4d36; }
+.contrast-verdict.warn { background: #fff7e0; color: #5f4500; }
+.contrast-verdict.fail { background: #fdecea; color: #7a1a14; }
+.builder-issues {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.builder-issues li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.builder-issues li.fail { border-color: #e5b4b0; background: #fdecea; color: #7a1a14; }
+.builder-issues li.warn { border-color: #ecd9a0; background: #fff7e0; color: #5f4500; }
+
+/* Basics-first smoothness: no layout animation beyond the preview
+   width transition Studio already had; respect reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .preview-wrap iframe { transition: none; }
+}
+
+@media (max-width: 768px) {
+  .builder-bar { padding: 8px 10px; gap: 6px; }
+  .builder-bar .btn { padding: 6px 10px; font-size: 13px; }
+  .builder-status { flex: 1 1 100%; }
+  .palette-category { grid-column: 1 / -1; }
+}
+
+/* Palette + block list share the left panel: each scrolls in its
+   own region so 17 blocks never push the page's blocks off-screen. */
+.panel-left { display: flex; flex-direction: column; overflow: hidden; }
+.panel-left .panel-block:first-child {
+  flex: 1 1 46%;
+  min-height: 0;
+  overflow-y: auto;
+}
+.panel-left .panel-block-grow { flex: 1 1 54%; min-height: 0; }
+.palette { grid-template-columns: 1fr 1fr; }
+.palette-category { grid-column: 1 / -1; }
+.block-btn span { font-size: 11px; }

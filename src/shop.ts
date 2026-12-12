@@ -1008,6 +1008,7 @@ export type TeamAction =
   | "edit-products"
   | "edit-content"
   | "manage-orders"
+  | "manage-enquiries"
   | "manage-discounts"
   | "change-payments"
   | "change-settings"
@@ -1023,10 +1024,10 @@ export type TeamAction =
  */
 export const TEAM_PERMISSIONS: Record<TeamRole, TeamAction[]> = {
   owner: [
-    "view", "edit-products", "edit-content", "manage-orders", "manage-discounts",
+    "view", "edit-products", "edit-content", "manage-orders", "manage-enquiries", "manage-discounts",
     "change-payments", "change-settings", "invite-users", "publish",
   ],
-  editor: ["view", "edit-products", "edit-content", "manage-orders", "manage-discounts", "publish"],
+  editor: ["view", "edit-products", "edit-content", "manage-orders", "manage-enquiries", "manage-discounts", "publish"],
   viewer: ["view"],
 };
 
