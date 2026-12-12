@@ -88,6 +88,7 @@ const FORBIDDEN: Record<string, string> = {
   Plugin: "plugin: commands run compiler plugins — arbitrary code. Extensions are declarative Kelik only.",
   Include: "INCLUDE reads other files from the site. An extension ships exactly the components in its package.",
   Playground: "PLAYGROUND loads a compiler bundle from a URL. Extensions never load external code.",
+  Custom: "CUSTOM runs author-supplied HTML/CSS/JS. Extensions are declarative Kelik only and never ship custom code.",
   Call: "CALL invokes backend actions. Backend behaviour is declared by the site owner, never by an extension.",
   PayButton: "PAYBUTTON takes payments. Payment links are the site owner's declaration, never an extension's.",
 };

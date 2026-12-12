@@ -121,7 +121,7 @@ import {
   moveBlock,
   removeBlock,
 } from "../builder/kelik-builder.js";
-import { setSectionText } from "../builder/studio-core.js";
+import { applyCustomCss, listSiteClasses, readCustomCss, setSectionClasses, setSectionId, setSectionText } from "../builder/studio-core.js";
 import {
   applyPluginSettings,
   inspectPluginFromRegistry,
@@ -1758,6 +1758,8 @@ export class EditorApi {
           palette: BLOCK_PALETTE.map((b) => ({
             id: b.id, name: b.name, description: b.description, category: b.category,
           })),
+          siteClasses: listSiteClasses(page.source),
+          customCss: readCustomCss(page.source),
         },
       };
     }
@@ -1790,6 +1792,12 @@ export class EditorApi {
             if (raw[key] !== undefined) props[key] = this.str(raw[key], key, 120);
           }
           next = applyBlockProps(page.source, index, props);
+        } else if (op === "classes") {
+          next = setSectionClasses(page.source, index, this.str(body.value, "value", 300));
+        } else if (op === "id") {
+          next = setSectionId(page.source, index, this.str(body.value, "value", 120));
+        } else if (op === "custom-css") {
+          next = applyCustomCss(page.source, this.str(body.value, "value", 20000));
         } else if (op === "text") {
           next = setSectionText(page.source, index,
             this.str(body.path, "path", 300), this.str(body.value, "value"));

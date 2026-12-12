@@ -29,6 +29,7 @@ import type {
   CallNode,
   ClassDefNode,
   CountdownNode,
+  CustomNode,
   FontNode,
   ModalNode,
   OpenHoursNode,
@@ -131,7 +132,7 @@ const BODY_COMMANDS: ReadonlySet<string> = new Set([
   "FORM", "DATATABLE", "DATAFORM", "INCLUDE", "SLOT", "PAGES", "TABS",
   "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "PAYBUTTON",
   "PLAYGROUND", "PRESET", "EFFECT",
-  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP",
+  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP", "CUSTOM",
 ]);
 
 /**
@@ -2469,6 +2470,7 @@ class Parser {
     if (word === "STEPS") return this.parseSteps();
     if (word === "MOSAIC") return this.parseMosaic();
     if (word === "SHOP") return this.parseShop();
+    if (word === "CUSTOM") return this.parseCustom();
     if (word === "CONSENT") return this.parseConsent();
     if (word === "BACKTOTOP") return this.parseBackToTop();
     if (word === "CALL") return this.parseCall();
@@ -3376,6 +3378,68 @@ class Parser {
       props,
       span: spanBetween(opener.span, last.span),
       ...(targetSpan ? { targetSpan } : {}),
+    };
+  }
+
+/**
+   * Parse a CUSTOM custom-code block: CUSTOM "name" with HEIGHT /
+   * TITLE props, INPUT "name" declarations and one CODE "..."
+   * line holding the verbatim (unverified) code. All four line
+   * kinds arrive as prop lines; INPUT/CODE are lifted into their
+   * AST fields here so props carries HEIGHT/TITLE only. Unknown,
+   * duplicate or malformed lines are semantic KL3175 (the parser
+   * keeps every prop it cannot lift so the analyzer can name it).
+   */
+  private parseCustom(): CustomNode {
+    const opener = this.advance(); // CUSTOM
+    this.blockStack.push("END CUSTOM");
+    let name = "";
+    let last: Token = opener;
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL3175", `Expected a quoted name after CUSTOM, found ${describe(nameToken)}`, nameToken.span, {
+        description: 'Name the block: CUSTOM "my-widget"',
+        edits: [
+          {
+            line: opener.span.endLine,
+            column: opener.span.endColumn,
+            endLine: opener.span.endLine,
+            endColumn: opener.span.endColumn,
+            newText: ' "my-widget"',
+          },
+        ],
+      });
+    }
+    if (name !== "") last = this.expectEndOfLine("CUSTOM", last);
+    const { props: lines, last: endLast } = this.parsePropBlockBody("CUSTOM", opener);
+    this.blockStack.pop();
+    const props: Prop[] = [];
+    const inputs: string[] = [];
+    let code = "";
+    let codeSeen = false;
+    for (const line of lines) {
+      if (line.name === "INPUT" && typeof line.value === "string") {
+        inputs.push(line.value);
+      } else if (line.name === "CODE" && typeof line.value === "string" && !codeSeen) {
+        code = line.value;
+        codeSeen = true;
+      } else {
+        // HEIGHT/TITLE props, plus anything else (unknown lines,
+        // a second CODE, non-string INPUT/CODE) for KL3175.
+        props.push(line);
+      }
+    }
+    return {
+      kind: "Custom",
+      name,
+      props,
+      inputs,
+      code,
+      span: spanBetween(opener.span, (endLast ?? last).span),
     };
   }
 

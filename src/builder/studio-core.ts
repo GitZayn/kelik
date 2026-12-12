@@ -1115,3 +1115,138 @@ export const SNIPPETS: StudioSnippet[] = [
     ].join("\n"),
   },
 ];
+
+/* ------------------------------------------------------------------ */
+/* User classes, ids and scoped custom CSS (Builder, spec 3.20.1+)     */
+/* ------------------------------------------------------------------ */
+
+const CLASS_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const ID_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+export function validateClassNames(input: string): string[] {
+  const names = input.split(/[\s,]+/).filter(Boolean);
+  for (const name of names) {
+    if (!CLASS_NAME_RE.test(name)) {
+      throw new Error(`"${name}" is not a valid class name — start with a letter, then letters, numbers, - or _.`);
+    }
+  }
+  return [...new Set(names)];
+}
+
+/** All class names defined in the page STYLES block (reuse suggestions). */
+export function listSiteClasses(source: string): string[] {
+  const ast = parseOrThrow(source);
+  return (ast.page?.styles?.classes ?? []).map((d) => d.name);
+}
+
+/** All element ids already used on the page. */
+export function listPageIds(source: string): string[] {
+  const ids: string[] = [];
+  for (const m of source.matchAll(/^\s*ID\s+"([^"]+)"/gm)) ids.push(m[1]);
+  return ids;
+}
+
+function ensureClassDef(page: PageNode, name: string, span: SourceSpan): ClassDefNode {
+  const styles = ensureStyles(page, span);
+  let def = styles.classes.find((d) => d.name === name);
+  if (!def) {
+    def = { kind: "Class", name, props: [], variants: {}, span, nameSpan: span };
+    styles.classes.push(def);
+  }
+  return def;
+}
+
+/**
+ * Set the user classes on a block. Names are validated; a STYLES
+ * definition is created for each new class so the page never carries
+ * an unknown class (KL3043). Generated studio-* breakpoint classes
+ * are preserved.
+ */
+export function setSectionClasses(source: string, sectionIndex: number, input: string): string {
+  const names = validateClassNames(input);
+  const ast = parseOrThrow(source);
+  const page = ast.page as PageNode;
+  const section = entryAt(sectionEntries(ast), sectionIndex).node;
+  if (section.kind !== "Container" && section.kind !== "Form") {
+    throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: classes need a container block (SECTION, DIV, …)`);
+  }
+  section.props ??= [];
+  const kept = appliedClassNames(section).filter((n) => n.startsWith("studio-"));
+  for (const name of names) ensureClassDef(page, name, section.span ?? FALLBACK_SPAN);
+  upsertProp(section.props, "CLASS", [...names, ...kept].join(" "), section.span ?? FALLBACK_SPAN);
+  return print(ast);
+}
+
+/**
+ * Set the element id on a block. Ids are unique per page: a duplicate
+ * is refused with the reason, so anchor links (#id) always land on
+ * exactly one element.
+ */
+export function setSectionId(source: string, sectionIndex: number, id: string): string {
+  const value = id.trim();
+  if (value !== "" && !ID_NAME_RE.test(value)) {
+    throw new Error(`"${value}" is not a valid id — start with a letter, then letters, numbers, - or _.`);
+  }
+  const ast = parseOrThrow(source);
+  const section = entryAt(sectionEntries(ast), sectionIndex).node;
+  if (section.kind !== "Container" && section.kind !== "Form") {
+    throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: ids need a container block (SECTION, DIV, …)`);
+  }
+  section.props ??= [];
+  const current = propString(section.props, "ID");
+  if (value !== "" && value !== current && listPageIds(source).includes(value)) {
+    throw new Error(`Id "${value}" is already used on this page — ids must be unique so anchor links land in one place. Pick another id.`);
+  }
+  upsertProp(section.props, "ID", value, section.span ?? FALLBACK_SPAN);
+  return print(ast);
+}
+
+const CSS_PROP_MAP: Record<string, string> = {
+  color: "COLOR", background: "BACKGROUND", "background-color": "BACKGROUND",
+  padding: "PADDING", margin: "MARGIN", "font-size": "SIZE", "font-weight": "WEIGHT",
+  "text-align": "ALIGN", "border-radius": "RADIUS", border: "BORDER",
+  width: "WIDTH", "max-width": "MAXWIDTH", "line-height": "LINEHEIGHT",
+  "letter-spacing": "LETTERSPACING", opacity: "OPACITY",
+};
+
+/**
+ * Scoped custom CSS: simple `.class { prop: value; }` rules are stored
+ * as STYLES class definitions in the page source, so verify still
+ * checks contrast and speed. !important, @import, external url() and
+ * global selectors are refused — custom CSS can never break the rest
+ * of the site silently.
+ */
+export function applyCustomCss(source: string, css: string): string {
+  if (/!important/i.test(css)) throw new Error("!important is refused — it overrides Kelik guarantees. Remove it and the rule applies normally.");
+  if (/@import|url\s*\(\s*['"]?https?:/i.test(css)) throw new Error("External imports are refused — they slow the page and Kelik cannot verify them. Paste the rules directly instead.");
+  const ast = parseOrThrow(source);
+  const page = ast.page as PageNode;
+  const rules = [...css.matchAll(/\.([A-Za-z][A-Za-z0-9_-]*)\s*\{([^}]*)\}/g)];
+  const rest = css.replace(/\.([A-Za-z][A-Za-z0-9_-]*)\s*\{([^}]*)\}/g, "").trim();
+  if (rest !== "") throw new Error("Only .class rules are allowed (no global or element selectors) — that keeps custom CSS scoped to your classes.");
+  if (rules.length === 0) throw new Error("No .class rules found — write CSS like: .my-box { color: #123456; padding: 24px; }");
+  for (const [, name, body] of rules) {
+    const def = ensureClassDef(page, name, FALLBACK_SPAN);
+    for (const decl of body.split(";")) {
+      const [rawProp, ...restVal] = decl.split(":");
+      const prop = rawProp?.trim().toLowerCase();
+      const value = restVal.join(":").trim();
+      if (!prop || !value) continue;
+      const mapped = CSS_PROP_MAP[prop];
+      if (!mapped) throw new Error(`"${prop}" is not supported in scoped custom CSS yet. Supported: ${Object.keys(CSS_PROP_MAP).join(", ")}.`);
+      if (/[<>]|expression\s*\(|javascript:/i.test(value)) throw new Error(`Unsafe value for ${prop} refused.`);
+      upsertProp(def.props, mapped, value, FALLBACK_SPAN);
+    }
+  }
+  return print(ast);
+}
+
+/** Current scoped custom CSS, read back from STYLES class definitions. */
+export function readCustomCss(source: string): string {
+  const ast = parseOrThrow(source);
+  const reverse = Object.fromEntries(Object.entries(CSS_PROP_MAP).map(([k, v]) => [v, k]));
+  return (ast.page?.styles?.classes ?? [])
+    .filter((d) => !d.name.startsWith("studio-") && d.props.length > 0)
+    .map((d) => `.${d.name} {\n${d.props.map((p) => `  ${reverse[p.name] ?? p.name.toLowerCase()}: ${String(p.value)};`).join("\n")}\n}`)
+    .join("\n");
+}

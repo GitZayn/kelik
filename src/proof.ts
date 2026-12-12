@@ -1301,6 +1301,16 @@ export interface ProofRecord {
    * exists. Runtime-fetched rows are never part of the proof.
    */
   live?: ProofLiveClaim;
+  /**
+   * CUSTOM custom-code claims, present only when the page carries
+   * CUSTOM blocks: the block count and names, explicitly marked
+   * unverified. Kelik guarantees cover the rest of the page, not
+   * these blocks. `kelik verify` re-derives count/names from the
+   * document's data-kelik-custom markers and checks each block's
+   * sandbox contract (allow-scripts only, never allow-same-origin,
+   * on the HTML target; a labelled placeholder on canvas).
+   */
+  custom?: ProofCustomClaim;
 }
 
 export interface ProofWeightClaim {
@@ -1327,6 +1337,15 @@ export interface ProofLiveClaim {
   }[];
   /** Whether the live runtime ships (true iff a live binding exists). */
   runtime: boolean;
+}
+
+export interface ProofCustomClaim {
+  /** CUSTOM blocks on the page. */
+  count: number;
+  /** Block names in document order. */
+  names: string[];
+  /** Always true: custom code is sandboxed and NOT verified. */
+  unverified: true;
 }
 
 export interface ProofEffectsClaim {
@@ -1503,6 +1522,8 @@ export interface ProofBuild {
   assets?: ProofAssetsClaim;
   /** Live-Data claims (spec 3.12), when the page carries BINDs. */
   live?: ProofLiveClaim;
+  /** CUSTOM claims, when the page carries CUSTOM blocks. */
+  custom?: ProofCustomClaim;
 }
 
 export interface AssembledDocument {
@@ -1624,6 +1645,7 @@ export function assembleWithProof(options: {
       ...(built.effects ? { effects: built.effects } : {}),
       ...(built.assets ? { assets: built.assets } : {}),
       ...(built.live ? { live: built.live } : {}),
+      ...(built.custom ? { custom: built.custom } : {}),
     };
     proof.build = buildHashOf(built.doc, proof);
 

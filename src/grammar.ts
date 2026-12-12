@@ -20,7 +20,7 @@
 export const SPEC_VERSION = "3.20";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.1";
+export const COMPILER_VERSION = "3.20.2";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -266,7 +266,7 @@ export const BODY_COMMANDS: string[] = [
   "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS",
   "PLAYGROUND", "PRESET",
   "EFFECT",
-  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP",
+  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP", "CUSTOM",
 ];
 
 /** Values allowed for BUTTON VARIANT. */
@@ -786,6 +786,18 @@ export const COMMANDS: CommandSpec[] = [
     children: ["IMAGE"],
     example: 'MOSAIC\n    IMAGE\n        SOURCE "/photos/studio.jpg"\n        ALT "The studio floor"\n        CAPTION "The studio"\n    END\n    IMAGE\n        SOURCE "/photos/coach.jpg"\n        ALT "Coach spotting a lift"\n        CAPTION "Coaching"\n    END\nEND',
     description: "Mosaic image grid (spec 3.11): IMAGE tiles (SOURCE/ALT/CAPTION) in an asymmetric dense grid — the first tile spans two rows, later tiles span columns — with the CAPTION as an overlay title. Holds IMAGE blocks only; non-IMAGE children or an empty mosaic are KL3117. Tiles keep IMAGE alt/caption semantics in the mirror.",
+  },
+  {
+    name: "CUSTOM",
+    kind: "propBlock",
+    props: [
+      { name: "HEIGHT", type: "string", required: false, description: "Iframe height, e.g. \"320px\" (default \"320px\"; a bare number means px; %, vh, vw, em, rem and ch also accepted). KL3175 when malformed. The canvas placeholder approximates non-px heights at 320px." },
+      { name: "TITLE", type: "string", required: false, description: "Accessible name for the sandboxed iframe (default \"Custom block: <name>\")." },
+      { name: "INPUT", type: "string", required: false, description: "Declares one editable input name for tooling, e.g. INPUT \"title\". Repeatable; names are unique slugs (KL3175 otherwise). Inputs are declarations only — the CODE is verbatim and never templated by the compiler." },
+      { name: "CODE", type: "string", required: true, description: "The verbatim custom HTML/CSS/JS, as one quoted string. Required, exactly once (KL3175 otherwise). Secret-key patterns and javascript:/vbscript:/data:text/html URLs are refused (KL3174)." },
+    ],
+    example: 'CUSTOM "my-widget"\n    HEIGHT "320px"\n    INPUT "title"\n    CODE "<div class=\\"box\\">Hello</div>"\nEND CUSTOM',
+    description: "Custom-code escape hatch: author-supplied HTML/CSS/JS that Kelik does NOT verify. The HTML target renders it in a sandboxed iframe (sandbox=\"allow-scripts\", never allow-same-origin, so it cannot reach the parent page, its DOM, cookies or storage) with the code attribute-escaped into srcdoc and a TITLE accessible name; the canvas target draws a labelled placeholder box and never executes it. Every CUSTOM block warns KL3173: the code is sandboxed and unverified, and Kelik guarantees (links, prices, accessibility, budgets, mirror equivalence) cover the rest of the page, not the block. The proof record lists the block count and names marked unverified, and kelik verify re-derives them from the data-kelik-custom markers and checks the sandbox contract. Secret keys never belong in CUSTOM code — it ships in the page (KL3174). Prefer a declarative construct (SHOP, TABS, COUNTDOWN, COMPONENT) whenever one fits; CUSTOM is for the widget none of them can express.",
   },
   {
     name: "SHOP",
@@ -1342,7 +1354,7 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3153", meaning: "Invalid extension setting (spec 3.15): a setting names an unknown component/prop, has a bad type, a CHOICE without choices, an invalid default, or a component uses a {{prop}} placeholder it does not declare (error, with a fix)." },
   { code: "KL3154", meaning: "Invalid extension data schema (spec 3.15): a declared table/field name or type is invalid, CHOICE fields lack choices, or seed rows use undeclared fields (error, with a fix)." },
   { code: "KL3155", meaning: "Unsafe extension package (spec 3.15): forbidden file types (extensions ship no code), path traversal, symlinks, duplicate entries, or size/count limits exceeded (error, with a fix)." },
-  { code: "KL3156", meaning: "Forbidden construct in an extension (spec 3.15): plugin: commands, INCLUDE, PLAYGROUND, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes — extensions are declarative and cannot execute code, read files, take payments or relax budgets (error, with a fix)." },
+  { code: "KL3156", meaning: "Forbidden construct in an extension (spec 3.15): plugin: commands, INCLUDE, PLAYGROUND, CUSTOM, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes — extensions are declarative and cannot execute code, read files, take payments or relax budgets (error, with a fix)." },
   { code: "KL3157", meaning: "Extension permission audit failure (spec 3.15): a component touches data, form destinations, external hosts, live refresh or particle budgets its manifest does not declare — including a manifest that declares read-only while a component writes (error, with a fix; declared-but-unused permissions warn)." },
   { code: "KL3158", meaning: "Extensions registry problem (spec 3.15): the marketplace index is invalid, a package URL is not https, a download fails, or the downloaded bytes do not match the registry's pinned sha256 hash (error)." },
   { code: "KL3159", meaning: "Extension install refused (spec 3.15): permissions not approved, a community package not acknowledged, the gauntlet or site build gate failed, a downgrade was attempted, or the same version arrived with different bytes than the pinned hash — the site is unchanged (error)." },
@@ -1359,6 +1371,9 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3170", meaning: "Invalid checkout field (spec 3.19): missing LABEL, unknown TYPE, select without OPTIONS, duplicate CHECKOUTFIELD id (error)." },
   { code: "KL3171", meaning: "Invalid display currency (spec 3.19): FXRATE code not an ISO code, missing SYMBOL, malformed or non-positive RATE, duplicate code (error)." },
   { code: "KL3172", meaning: "Invalid product extra (spec 3.19): sale price not below price or bad sale window, malformed WEIGHT/LOWSTOCK, unknown TYPE/TAXSTATUS, grouped/external product misconfigured, linked SKU unknown or self-referencing, downloadable without DOWNLOAD id or shop DOWNLOADS endpoint, or a public file URL as DOWNLOAD (error)." },
+  { code: "KL3173", meaning: "Unverified custom code (warning): a CUSTOM block ships author-supplied HTML/CSS/JS that Kelik does not verify. It runs sandboxed (allow-scripts only, never allow-same-origin) on the HTML target and as a labelled placeholder on canvas; guarantees cover the rest of the page. The proof record marks the block unverified." },
+  { code: "KL3174", meaning: "Forbidden CUSTOM code (error): the CODE contains a secret-key pattern (sk_live/sk_test/rk_/whsec_, private key, cloud/GitHub/Slack/Google token shapes) or a javascript:/vbscript:/data:text/html URL. Sandboxed code still ships in the page, so secrets stay in the owner's backend/hosting environment." },
+  { code: "KL3175", meaning: "Malformed CUSTOM block (error): missing/invalid block name, missing or duplicate CODE, unknown or duplicate HEIGHT/TITLE prop, malformed HEIGHT, or an invalid/duplicate INPUT name." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
   { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

@@ -43,6 +43,8 @@ export interface ProofReportPage {
   totalBytes: number | null;
   budget: { limit: number; within: boolean; relaxed?: string } | null;
   buildHash: string | null;
+  /** CUSTOM blocks on the page, marked unverified (null when none). */
+  custom: { count: number; names: string[]; unverified: true } | null;
   claims: VerifyClaim[];
   /** Recorded accessibility checks (truthful record, not a WCAG certificate). */
   a11yChecks: { name: string; ok: boolean }[];
@@ -99,6 +101,7 @@ export function buildProofReport(
               ...(proof.budgetRelaxed ? { relaxed: proof.budgetRelaxed } : {}),
             },
       buildHash: proof?.build ?? null,
+      custom: proof?.custom ?? null,
       claims: report.claims,
       a11yChecks: proof ? expandA11yChecks(proof.a11y?.checks) : [],
     };
@@ -137,6 +140,11 @@ function renderReport(
         );
       }
       if (page.buildHash !== null) facts.push(`Build ${escapeHtml(page.buildHash.slice(0, 12))}…`);
+      if (page.custom !== null) {
+        facts.push(
+          `${page.custom.count} unverified custom block(s) (${page.custom.names.map(escapeHtml).join(", ")}) — sandboxed, outside the guarantees above, which cover the rest of the page`,
+        );
+      }
       const claimRows = page.claims
         .map(
           (claim) =>

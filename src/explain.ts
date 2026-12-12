@@ -542,6 +542,11 @@ function summariseBlock(node: BodyNode): ExplainBlock {
       return { kind: "SLOT", summary: `The "${node.name}" slot where page content goes in a layout.` };
     case "Pages":
       return { kind: "PAGES", summary: "Navigation generated from the project page list." };
+    case "Custom":
+      return {
+        kind: "CUSTOM",
+        summary: `A custom-code block "${node.name}" — unverified author HTML/CSS/JS running in a sandboxed iframe (allow-scripts only); Kelik guarantees cover the rest of the page, not this block.`,
+      };
     default:
       // Interaction constructs (audit milestone) get a generic
       // summary until that milestone adds their own cases.
@@ -711,6 +716,9 @@ const GUIDANCE: Record<string, string> = {
   KL3169: "Fix the tax setup: TAX needs NAME and a percent RATE like \"20\"; TAXDISPLAY is \"incl\" or \"excl\".",
   KL3170: "Fix the checkout field: LABEL is required, TYPE is text/email/tel/textarea/select/checkbox/date, and select fields need OPTIONS.",
   KL3171: "Fix the display currency: FXRATE keyed by a 3-letter ISO code with SYMBOL and a positive merchant-set RATE.",
+  KL3173: "Nothing to fix: the CUSTOM block is sandboxed and unverified by design — review its code yourself, because Kelik guarantees cover the rest of the page, not this block.",
+  KL3174: "Remove the secret key or script URL from the CUSTOM code. Sandboxed code still ships in the page; secrets stay in your own backend/hosting environment.",
+  KL3175: 'Fix the CUSTOM block: CUSTOM "name", optional HEIGHT "320px" / TITLE "...", INPUT "name" declarations, and exactly one CODE "..." line.',
   KL3172: "Fix the product extra named in the message: sale price below price, whole-gram WEIGHT, known TYPE/TAXSTATUS, real linked SKUs, and downloadable products need a DOWNLOAD file id plus a shop DOWNLOADS endpoint.",
   KL3118: "Give the HOVERREVEAL card exactly one CARDOVERLAY child DIV with the revealed content.",
   KL3119: "Put PEEK on a CAROUSEL: CAROUSEL PEEK (or PEEK \"true\").",

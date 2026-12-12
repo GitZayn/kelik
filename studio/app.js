@@ -936,7 +936,15 @@ function renderShop() {
       .map(([label, count]) => `<a class="btn btn-small" href="#shop-${label.toLowerCase().replace(/[^a-z]+/g, "-")}">${label}${count !== "" ? ` (${count})` : ""}</a>`).join("") +
     `</nav>` +
     `<h3 id="shop-products">${editing ? `Edit product — ${esc(editing.name || editing.sku)}` : "Add a product"}</h3>` +
-    (hasShop ? "" : `<p class="prop-empty">No SHOP block on this page yet — adding the first product creates one with Cash on Delivery and customer accounts on. Add card/PayPal/WhatsApp routes in the Source tab.</p>`) +
+     (hasShop ? "" : `<h3>Shop setup</h3><p class="prop-empty">No shop on this page yet. Set up the shop, then add your first product below — the shop is created with it. An empty shop cannot publish. Payment secrets never enter Kelik: use public payment links only; orders and customer data live on your backend.</p>` +
+    `<form id="shopSetupForm" class="shop-form">` +
+    `<label>Store name <input name="store" type="text" placeholder="${esc(state.projectName)}"></label>` +
+    `<label>Currency <select name="currency"><option>£</option><option>$</option><option>€</option><option>Rs</option></select></label>` +
+    `<label>WhatsApp number <input name="whatsapp" type="tel" placeholder="+44 7123 456789"></label>` +
+    `<label>Stripe / PayPal public payment link <input name="paylink" type="url" placeholder="https://buy.stripe.com/…"></label>` +
+    `<label><input name="cod" type="checkbox" checked> Cash on Delivery</label>` +
+    `<label><input name="accounts" type="checkbox" checked> Customer accounts</label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit">Save shop setup</button></div></form>`) +
     `<form id="productForm" class="shop-form">` +
     `<label>Product name <input name="name" type="text" required value="${esc(editing?.name ?? "")}" placeholder="Blue mug"></label>` +
     `<label>Price <input name="price" type="text" inputmode="decimal" required value="${esc(editing?.price ?? "")}" placeholder="12.50"></label>` +
@@ -1112,6 +1120,14 @@ function renderShop() {
     try { localStorage.setItem("kelik-shop-role", event.target.value); } catch (e) { /* ignore */ }
     renderShop();
     toast(`Acting as ${event.target.value} in local mode`);
+  });
+  const setupForm = $("#shopSetupForm");
+  if (setupForm) setupForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const f = event.target;
+    if (/sk_live|sk_test|secret/i.test(f.paylink.value)) { toast("That looks like a secret key — never paste secret keys into Kelik. Use a public payment link."); return; }
+    localStorage.setItem("kelik-shop-setup", JSON.stringify({ store: f.store.value, currency: f.currency.value, whatsapp: f.whatsapp.value, paylink: f.paylink.value, cod: f.cod.checked, accounts: f.accounts.checked }));
+    toast("Shop setup saved — now add your first product below");
   });
   $("#productForm").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1747,6 +1763,193 @@ function applySourceEdit(edit, { select = null, keepProps = false, message = nul
   if (message) toast(message);
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Parity with editor Studio 3.20.1: Pages, Themes, Database, risk     */
+/* alerts. Hosted Studio runs in-browser: sample/local data is         */
+/* labelled as such; nothing here claims a live backend.               */
+/* ------------------------------------------------------------------ */
+
+const THEME_PRESETS = [{"id":"editorial","name":"Editorial","description":"Magazine layout: narrow reading column, large serif headlines, left-aligned, hairline rules, square corners.","palette":{"brand":"#7A1F2B","accent":"#B7791F","paper":"#FCFAF5","ink":"#1F1B16","surface":"#F1EADF","muted":"#6B5D4F"},"fonts":{"heading":"Georgia, 'Times New Roman', Times, serif","body":"Georgia, 'Times New Roman', Times, serif"},"radius":"2px","buttonRadius":"2px","shadow":"none","sectionPadding":"80px 0","headingTracking":"-0.01em","layout":{"containerWidth":"860px","baseSize":"19px","h1Size":"64px","h2Size":"42px","h3Size":"26px","headingAlign":"left","headingWeight":"700","navSize":"15px","header":"border","cardPadding":"28px","eyebrowTracking":"0.22em"}},{"id":"bold-commerce","name":"Bold Commerce","description":"Shop-first layout: wide canvas, huge condensed centred headlines, pill buttons, chunky shadowed cards.","palette":{"brand":"#D64541","accent":"#6C3483","paper":"#FFF9F5","ink":"#2B1A24","surface":"#FDEEE6","muted":"#7A5A63"},"fonts":{"heading":"'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"24px","buttonRadius":"999px","shadow":"card","sectionPadding":"48px 0","headingTracking":"0.01em","layout":{"containerWidth":"1320px","baseSize":"18px","h1Size":"76px","h2Size":"52px","h3Size":"30px","headingAlign":"center","headingWeight":"800","navSize":"17px","header":"brand","cardPadding":"20px","eyebrowTracking":"0.08em"}},{"id":"minimal-portfolio","name":"Minimal Portfolio","description":"Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.","palette":{"brand":"#111111","accent":"#E4572E","paper":"#FFFFFF","ink":"#111111","surface":"#F4F4F4","muted":"#5F5F5F"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"0px","buttonRadius":"0px","shadow":"none","sectionPadding":"96px 0","headingTracking":"-0.03em","layout":{"containerWidth":"980px","baseSize":"17px","h1Size":"40px","h2Size":"30px","h3Size":"20px","headingAlign":"left","headingWeight":"500","navSize":"14px","header":"plain","cardPadding":"32px","eyebrowTracking":"0.3em"}},{"id":"warm-local","name":"Warm Local Business","description":"Friendly local layout: centred serif headings, rounded cards, soft shadows, generous spacing.","palette":{"brand":"#A45A43","accent":"#7A7C46","paper":"#FDF8F1","ink":"#33231C","surface":"#F6EBDD","muted":"#7C6659"},"fonts":{"heading":"Georgia, 'Times New Roman', Times, serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"28px","buttonRadius":"999px","shadow":"soft","sectionPadding":"64px 0","headingTracking":"0em","layout":{"containerWidth":"1120px","baseSize":"18px","h1Size":"54px","h2Size":"40px","h3Size":"26px","headingAlign":"center","headingWeight":"600","navSize":"16px","header":"plain","cardPadding":"30px","eyebrowTracking":"0.14em"}},{"id":"dark-studio","name":"Dark Studio","description":"Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.","palette":{"brand":"#2E7CF6","accent":"#B6F09C","paper":"#0B1220","ink":"#EAF1FF","surface":"#141E33","muted":"#9DB2D8"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"16px","buttonRadius":"999px","shadow":"soft","sectionPadding":"72px 0","headingTracking":"-0.02em","dark":true,"layout":{"containerWidth":"1280px","baseSize":"18px","h1Size":"68px","h2Size":"44px","h3Size":"26px","headingAlign":"left","headingWeight":"800","navSize":"15px","header":"dark","cardPadding":"26px","eyebrowTracking":"0.18em"}},{"id":"classic-corporate","name":"Classic Corporate","description":"Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.","palette":{"brand":"#1D3A8F","accent":"#0E7C7B","paper":"#F8FAFC","ink":"#1E2A38","surface":"#EAF0F6","muted":"#5B6B7C"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"8px","buttonRadius":"8px","shadow":"card","sectionPadding":"44px 0","headingTracking":"-0.015em","layout":{"containerWidth":"1200px","baseSize":"17px","h1Size":"48px","h2Size":"36px","h3Size":"24px","headingAlign":"left","headingWeight":"700","navSize":"16px","header":"brand","cardPadding":"22px","eyebrowTracking":"0.1em"}}];
+
+function riskConfirm(title, lines) {
+  return confirm(title + "\n\n" + lines.join("\n") + "\n\nContinue?");
+}
+
+function applyThemeToSource(source, preset) {
+  const p = preset.palette, l = preset.layout;
+  const style = [
+    "  STYLE",
+    `    BACKGROUND "${p.paper}"`,
+    `    COLOR "${p.ink}"`,
+    `    SIZE "${l.baseSize}"`,
+    `    WIDTH "${l.containerWidth}"`,
+    `    FONT "${preset.fonts.body.split(",")[0].replace(/'/g, "")}"`,
+    "    BUTTON",
+    `      BACKGROUND "${p.brand}"`,
+    `      COLOR "#FFFFFF"`,
+    `      RADIUS "${preset.buttonRadius}"`,
+    "    END BUTTON",
+    "    LINK",
+    `      COLOR "${p.brand}"`,
+    "    END LINK",
+    "  END STYLE",
+  ].join("\n");
+  if (/^  STYLE$[\s\S]*?^  END STYLE$/m.test(source)) {
+    return source.replace(/^  STYLE$[\s\S]*?^  END STYLE$/m, style);
+  }
+  return source.replace(/^  BODY$/m, style + "\n  BODY");
+}
+
+function renderPages() {
+  const panel = $("#tab-pages");
+  panel.innerHTML =
+    `<p><strong>Pages</strong> — every page of this site. Add a page (blank or a copy), duplicate, or delete. New pages join the menu automatically when published.</p>` +
+    state.pages.map((page, i) =>
+      `<p class="shop-row"><span><strong>${esc(page.name)}</strong> — ${esc(page.path)}${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}</span>` +
+      `<span class="shop-row-actions">` +
+      `<button class="btn btn-small" type="button" data-open-page="${i}">Open in Builder</button>` +
+      `<button class="btn btn-small" type="button" data-duplicate-page="${i}">Duplicate</button>` +
+      `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-page="${i}" ${i === 0 || state.pages.length === 1 ? "disabled" : ""}>Delete</button>` +
+      `</span></p>`).join("") +
+    `<h3>Add a page</h3><form id="addPageForm" class="shop-form">` +
+    `<label>Page title <input name="title" type="text" required placeholder="Contact"></label>` +
+    `<label>Start from <select name="from"><option value="blank">Blank page</option>` +
+    state.pages.map((page, i) => `<option value="${i}">Copy of ${esc(page.name)}</option>`).join("") +
+    `</select></label><div class="shop-actions"><button class="btn btn-primary" type="submit">Add page</button></div></form>`;
+  panel.querySelectorAll("[data-open-page]").forEach((btn) => btn.addEventListener("click", () => {
+    state.current = Number(btn.dataset.openPage); state.selected = 0; refresh();
+    toast("Page open — edit it in the Builder on the left");
+  }));
+  panel.querySelectorAll("[data-duplicate-page]").forEach((btn) => btn.addEventListener("click", () => {
+    const src = state.pages[Number(btn.dataset.duplicatePage)];
+    const name = src.name + " copy";
+    state.pages.push({ name, ...uniquePageIdentity(name), source: src.source });
+    refresh(); renderPages(); toast(`Duplicated as "${name}"`);
+  }));
+  panel.querySelectorAll("[data-delete-page]").forEach((btn) => btn.addEventListener("click", () => {
+    const i = Number(btn.dataset.deletePage);
+    const page = state.pages[i];
+    const linked = state.pages.some((other, j) => j !== i && other.source.includes(page.path));
+    if (linked) { toast(`Cannot delete "${page.name}" — another page links to ${page.path}. Remove that link first.`); return; }
+    if (!riskConfirm(`Delete the page "${page.name}"?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + page.path + " will get a not-found page.", "This cannot be undone after publishing."])) return;
+    state.pages.splice(i, 1);
+    state.current = Math.min(state.current, state.pages.length - 1);
+    refresh(); renderPages(); toast("Page deleted");
+  }));
+  $("#addPageForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const title = event.target.title.value.trim();
+    const from = event.target.from.value;
+    const source = from === "blank" ? blankPageSource(title) : state.pages[Number(from)].source;
+    state.pages.push({ name: title, ...uniquePageIdentity(title), source });
+    state.current = state.pages.length - 1; state.selected = 0;
+    refresh(); renderPages();
+    toast(`Page "${title}" added — it opens in the Builder; publish when ready`);
+  });
+}
+
+function renderThemes() {
+  const panel = $("#tab-themes");
+  const current = localStorage.getItem("kelik-hosted-theme") || "";
+  panel.innerHTML =
+    `<p><strong>Themes</strong> — six layout themes. Each changes the layout, type scale, header and rhythm, not only colours. Applying a theme rewrites the page style on every page; your words and photos stay. Preview updates instantly; publish is verify-gated, and version history can roll back.</p>` +
+    `<div class="theme-grid">` +
+    THEME_PRESETS.map((preset) =>
+      `<article class="theme-card"><div class="theme-swatch" style="background:${preset.palette.paper};color:${preset.palette.ink};border:1px solid ${preset.palette.surface}">` +
+      `<span style="background:${preset.palette.brand};color:#fff;padding:2px 10px;border-radius:${preset.buttonRadius};font-size:12px">Button</span>` +
+      `<strong style="display:block;font-size:20px;margin-top:8px">${esc(preset.name)}</strong>` +
+      `<span style="color:${preset.palette.muted};font-size:13px">${esc(preset.layout.containerWidth)} · headings ${esc(preset.layout.headingAlign)}</span></div>` +
+      `<p>${esc(preset.description)}</p>` +
+      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply theme"}</button></article>`).join("") +
+    `</div>` +
+    `<h3>Your own theme</h3>` +
+    `<p>Import a <code>kelik-theme.json</code> file (validated before anything changes; scripts and unsafe values are refused), or export the current theme to reuse elsewhere.</p>` +
+    `<div class="shop-actions"><label class="btn btn-small">Import theme <input id="themeImport" type="file" accept="application/json,.json" hidden></label>` +
+    `<button class="btn btn-small" type="button" id="themeExport">Export current theme</button></div>` +
+    `<p id="themeNote" class="prop-empty"></p>`;
+  panel.querySelectorAll("[data-apply-theme]").forEach((btn) => btn.addEventListener("click", () => {
+    const preset = THEME_PRESETS.find((t) => t.id === btn.dataset.applyTheme);
+    if (!riskConfirm(`Apply the "${preset.name}" theme?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is.", "You can roll back from Inbox & versions after publishing."])) return;
+    for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+    localStorage.setItem("kelik-hosted-theme", preset.id);
+    refresh(); renderThemes();
+    toast(`"${preset.name}" theme applied — check the preview, then publish`);
+  }));
+  $("#themeExport").addEventListener("click", () => {
+    const preset = THEME_PRESETS.find((t) => t.id === current) || THEME_PRESETS[0];
+    download("kelik-theme.json", JSON.stringify({ kelikTheme: 1, ...preset }, null, 2), "application/json");
+    toast("Theme exported as kelik-theme.json");
+  });
+  $("#themeImport").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const hex = /^#[0-9a-fA-F]{6}$/;
+      const ok = data && data.kelikTheme === 1 && typeof data.name === "string" &&
+        data.palette && ["brand", "accent", "paper", "ink", "surface", "muted"].every((k) => hex.test(data.palette[k] || "")) &&
+        data.layout && /^\d+px$/.test(data.layout.containerWidth || "") &&
+        !JSON.stringify(data).match(/<script|javascript:|https?:\/\//i);
+      if (!ok) throw new Error("That file is not a valid, safe Kelik theme — nothing was changed.");
+      if (!riskConfirm(`Import and apply "${data.name}"?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is."])) return;
+      const preset = { ...THEME_PRESETS[0], ...data, id: "imported" };
+      for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+      localStorage.setItem("kelik-hosted-theme", "imported");
+      refresh(); renderThemes(); toast(`Theme "${data.name}" imported and applied`);
+    } catch (err) {
+      $("#themeNote").textContent = err instanceof Error ? err.message : "Theme import failed — nothing was changed.";
+    }
+  });
+}
+
+function renderDatabase() {
+  const panel = $("#tab-database");
+  const selected = localStorage.getItem("kelik-hosted-db") || "";
+  const options = [
+    ["github", "GitHub repository", "Data lives in your own repo; publish is verify-gated."],
+    ["supabase", "Supabase", "Postgres with row-level security; keys stay in your project."],
+    ["mysql", "MySQL / Postgres", "Your server, your connection string — never stored by Kelik."],
+    ["local", "Local (this browser)", "Sample mode for trying Studio. Not for a live site."],
+  ];
+  panel.innerHTML =
+    `<p><strong>Database</strong> — where this site's data lives. Kelik never stores your data, logins or API keys; the database is yours and stays in your account.</p>` +
+    (selected
+      ? `<p>Selected database: <strong>${esc(options.find((o) => o[0] === selected)?.[1] || selected)}</strong>. This selection is permanent until you switch it below.</p>`
+      : `<p class="prop-empty">No database selected yet — pick one. Sample data in this hosted Studio is labelled sample and never leaves your browser.</p>`) +
+    options.map(([id, label, note]) =>
+      `<p class="shop-row"><span><strong>${label}</strong> — ${note}</span>` +
+      `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-select-db="${id}" ${selected === id ? "disabled" : ""}>${selected === id ? "Selected" : selected ? "Switch to this" : "Select"}</button></span></p>`).join("") +
+    (selected ? `<h3>Remove database</h3><p>Removing the database disconnects this site from its data.</p>
+      <div class="shop-actions"><button class="btn btn-small" type="button" id="dbExport">Export database first</button>
+      <button class="btn btn-small btn-danger-ghost" type="button" id="dbDisconnect">Disconnect database</button></div>
+      <p id="dbNote" class="prop-empty"></p>` : "");
+  const exportDb = () => {
+    download("kelik-database-export.json", JSON.stringify({ exportedAt: new Date().toISOString(), database: selected, note: "Hosted Studio sample export — your real data exports from your own backend.", pages: state.pages.map((p) => p.name) }, null, 2), "application/json");
+    toast("Database export downloaded");
+  };
+  panel.querySelectorAll("[data-select-db]").forEach((btn) => btn.addEventListener("click", () => {
+    const id = btn.dataset.selectDb;
+    if (selected && selected !== id) {
+      if (!riskConfirm("Switch database?", ["Export your database first — switching without exporting can lose data.", "The current connection will break and live data will stop until you reconnect and publish again.", "Your data stays in the old database; Kelik does not move it for you."])) return;
+      if (confirm("Export your database before switching? OK = export now, Cancel = continue without exporting.")) exportDb();
+    }
+    localStorage.setItem("kelik-hosted-db", id);
+    renderDatabase(); toast("Database selected — connect it in the editor backend to go live");
+  }));
+  const exportBtn = $("#dbExport");
+  if (exportBtn) exportBtn.addEventListener("click", exportDb);
+  const disconnectBtn = $("#dbDisconnect");
+  if (disconnectBtn) disconnectBtn.addEventListener("click", () => {
+    if (confirm("Export your database first? OK = export now, Cancel = continue without exporting.")) exportDb();
+    if (!riskConfirm("Disconnect this database?", ["If you have not exported, your data may be lost.", "The connection will break, live data will stop, and you will need to reconnect the database afterwards.", "The site must be published again after reconnecting."])) return;
+    const typed = prompt('Type DISCONNECT to confirm removing the database.');
+    if (typed !== "DISCONNECT") { $("#dbNote").textContent = "Not disconnected — confirmation did not match. Nothing changed."; return; }
+    localStorage.removeItem("kelik-hosted-db");
+    renderDatabase(); toast("Database disconnected");
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Tabs                                                                */
 /* ------------------------------------------------------------------ */
@@ -1755,12 +1958,15 @@ function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "shop", "inbox", "settings", "source"].forEach((tab) => {
+  ["diagnostics", "qa", "deploy", "data", "pages", "themes", "shop", "database", "inbox", "settings", "source"].forEach((tab) => {
     $(`#tab-${tab}`).hidden = tab !== name;
   });
   if (name === "qa") renderQa();
   if (name === "deploy") renderDeploy();
   if (name === "data") renderData();
+  if (name === "pages") renderPages();
+  if (name === "themes") renderThemes();
+  if (name === "database") renderDatabase();
   if (name === "shop") renderShop();
   if (name === "inbox") renderInbox();
   if (name === "settings") renderSettings();

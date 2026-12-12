@@ -393,7 +393,7 @@ const END_LABELS: Record<string, string | null> = {
   PayButton: "PAYBUTTON", DataTable: "DATATABLE", DataForm: "DATAFORM",
   DataStats: "DATASTATS", Plugin: null,
   Counter: "COUNTER", FormStep: "STEP", Steps: "STEPS", Mosaic: "MOSAIC", Shop: "SHOP",
-  Consent: "CONSENT", BackToTop: "BACKTOTOP",
+  Consent: "CONSENT", BackToTop: "BACKTOTOP", Custom: "CUSTOM",
 };
 
 const KIND_TO_COMMAND: Record<string, string> = {
@@ -406,7 +406,7 @@ const KIND_TO_COMMAND: Record<string, string> = {
   Schedule: "SCHEDULE", Payment: "PAYMENT", Account: "ACCOUNT",
   Font: "FONT", Data: "DATA",
   Counter: "COUNTER", Steps: "STEPS", Mosaic: "MOSAIC", Shop: "SHOP",
-  Consent: "CONSENT", BackToTop: "BACKTOTOP",
+  Consent: "CONSENT", BackToTop: "BACKTOTOP", Custom: "CUSTOM",
 };
 
 /**

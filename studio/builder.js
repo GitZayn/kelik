@@ -51,6 +51,11 @@ import {
   setSectionText,
   snapSpacing,
   validateBlockProps,
+  applyCustomCss,
+  listSiteClasses,
+  readCustomCss,
+  setSectionClasses,
+  setSectionId,
 } from "./lib/index.js";
 
 const CONTAINER_KINDS = new Set([
@@ -290,6 +295,7 @@ export function createBuilder(host, els) {
 
   function insertAt(blockId, atIndex) {
     const def = BLOCK_PALETTE.find((b) => b.id === blockId);
+    if (blockId === "custom-code" && !confirm("Add a Custom code block?\n\nCustom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.\n\nContinue?")) return;
     host.applyEdit(() => addBlock(host.getSource(), blockId, atIndex).source, {
       select: atIndex,
       message: `${def ? def.name : "Block"} added — edit it in the Block panel`,
@@ -626,10 +632,44 @@ export function createBuilder(host, els) {
       }`
           : `<p class="prop-note">Style props apply to container blocks (SECTION, DIV, FOOTER…). This ${esc(blockInfo.kind)} block's text is editable above.</p>`
       }
+    </div>
+    <div class="prop-group">
+      <h3>Class &amp; ID</h3>
+      <div class="prop-row"><label for="prop-CLASS">Classes</label>
+      <input class="prop-input" id="prop-CLASS" data-class-field type="text" list="site-classes" value="${esc((values.CLASS ?? "").split(/\s+/).filter((n) => n && !n.startsWith("studio-")).join(" "))}" placeholder="my-box featured"></div>
+      <datalist id="site-classes">${listSiteClasses(host.getSource()).filter((n) => !n.startsWith("studio-")).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <p class="prop-note">Your own classes for this block — reuse a class to style many blocks the same way.</p>
+      <div class="prop-row"><label for="prop-ID">ID</label>
+      <input class="prop-input" id="prop-ID" data-id-field type="text" value="${esc(values.ID ?? "")}" placeholder="about-us"></div>
+      <p class="prop-note">Unique on this page. Link to it with #${esc(values.ID || "your-id")}.</p>
+      <p class="prop-note" data-class-error role="alert"></p>
+      <h3>Custom CSS (this page)</h3>
+      <textarea class="prop-input" data-custom-css rows="5" spellcheck="false" placeholder=".my-box { color: #123456; padding: 24px; }">${esc(readCustomCss(host.getSource()))}</textarea>
+      <p class="prop-note">Scoped to your classes and stored in the page source. !important and external imports are refused; verify still checks contrast and speed.</p>
+      <button class="btn btn-small" type="button" data-apply-css>Apply custom CSS</button>
     </div>`;
 
     els.propPanel.querySelectorAll("[data-block-act]").forEach((btn) => {
       btn.addEventListener("click", () => blockAction(btn.dataset.blockAct, index));
+    });
+
+    const classError = els.propPanel.querySelector("[data-class-error]");
+    const classField = els.propPanel.querySelector("[data-class-field]");
+    if (classField) classField.addEventListener("change", () => {
+      try { host.applyEdit(() => setSectionClasses(host.getSource(), index, classField.value), { keepProps: true }); }
+      catch (err) { if (classError) classError.textContent = err.message; }
+    });
+    const idField = els.propPanel.querySelector("[data-id-field]");
+    if (idField) idField.addEventListener("change", () => {
+      try { host.applyEdit(() => setSectionId(host.getSource(), index, idField.value), { keepProps: true }); renderProps(); }
+      catch (err) { if (classError) classError.textContent = err.message; }
+    });
+    const cssBtn = els.propPanel.querySelector("[data-apply-css]");
+    if (cssBtn) cssBtn.addEventListener("click", () => {
+      const css = els.propPanel.querySelector("[data-custom-css]").value;
+      if (!confirm("Apply custom CSS to this page?\n\nIt is scoped to your classes. Custom CSS can still hurt contrast or layout — verify checks the page before publishing.\n\nContinue?")) return;
+      try { host.applyEdit(() => applyCustomCss(host.getSource(), css), { keepProps: true, message: "Custom CSS applied" }); }
+      catch (err) { if (classError) classError.textContent = err.message; }
     });
 
     els.propPanel.querySelectorAll("[data-text-path]").forEach((input) => {

@@ -59,6 +59,7 @@ import {
 } from "../live/model.js";
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
 import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
+import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import {
   autoWidgetId,
@@ -1676,6 +1677,8 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       return renderMosaic(node, ctx);
     case "Shop":
       return renderShopHtml(shopConfigFromNode(node));
+    case "Custom":
+      return renderCustom(node);
     case "Consent":
       return renderConsent(node, inForm, ctx);
     case "BackToTop":
@@ -1991,6 +1994,25 @@ function renderOpenHours(node: Extract<BodyNode, { kind: "OpenHours" }>, ctx: Re
 }
 
 /**
+ * CUSTOM custom-code block: a sandboxed iframe whose srcdoc is the
+ * author's verbatim code, attribute-escaped. sandbox="allow-scripts"
+ * ONLY — never allow-same-origin — so the code runs in an opaque
+ * origin and cannot reach the parent page, its DOM, cookies or
+ * storage. TITLE is the iframe's accessible name; the fallback text
+ * is the block's one visible/mirror token (the code's own rendered
+ * text is unverified and outside the proof token stream).
+ */
+function renderCustom(node: Extract<BodyNode, { kind: "Custom" }>): string {
+  const height = customHeight(node);
+  return (
+    `<iframe data-kelik-custom="${escapeAttr(node.name)}" title="${escapeAttr(customTitle(node))}" ` +
+    `sandbox="allow-scripts" srcdoc="${escapeAttr(node.code)}" ` +
+    `style="display:block;width:100%;height:${height};border:0" loading="lazy">` +
+    `${escapeHtml(customFallbackLabel(node))}</iframe>`
+  );
+}
+
+/**
  * Visible-text tokens of the page from the AST side, mirroring
  * renderNode's semantics exactly (same fallbacks, same table
  * handling), for the proof record's mirror-equivalence hash.
@@ -2265,6 +2287,11 @@ export function astVisibleTokens(
         tokens.push(`Opening hours: ${propString(node.props, "HOURS") ?? ""}`);
         return;
       }
+      case "Custom":
+        // The iframe fallback text; the unverified code's own
+        // rendered text is outside the mirror/proof token stream.
+        tokens.push(customFallbackLabel(node));
+        return;
     }
   };
   // Spec 3.6: the skip-to-content link is the first body element.
@@ -2518,6 +2545,7 @@ export function generateHtmlFull(
         live: ast.page
           ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
           : undefined,
+        custom: proofCustomClaim(ast),
         parts: {
           css: css ? byteLen(`<style>${css}</style>`) : 0,
           js: js ? byteLen(`<script>${js}</script>`) : 0,

@@ -91,6 +91,7 @@ import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
 import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
+import { customFallbackLabel, customHeightPx, customTitle, proofCustomClaim } from "../custom.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
 import {
   REVEAL_KINDS,
@@ -544,6 +545,8 @@ export type SceneNode =
       fx?: FxScene;
       /** Spec 3.11 card click action, serialized like btn ix. */
       ix?: string;
+      /** CUSTOM placeholder: the block name (mirror data-kelik-custom). */
+      custom?: string;
     } & IxFields)
   | ({
       t: "car";
@@ -2278,6 +2281,23 @@ function sceneNode(
         h: 240 + rows * 360 + 720,
       };
     }
+    case "Custom": {
+      // CUSTOM code never executes on canvas: a labelled
+      // placeholder box reserving the block's height. The label is
+      // the same visible/mirror token as the HTML iframe fallback.
+      const box: SceneNode = {
+        t: "box",
+        k: "stack",
+        custom: node.name,
+        aria: customTitle(node),
+        st: { bg: "#F3F4F6", bd: "1px dashed #9CA3AF", rad: 8, pt: 16, pr: 16, pb: 16, pl: 16 },
+        c: [
+          { t: "p", x: customFallbackLabel(node) },
+          { t: "spacer", h: Math.max(0, customHeightPx(node) - 64) },
+        ],
+      };
+      return box;
+    }
     case "Tabs": {
       xc.tabs += 1;
       const id = propString(node.props, "ID") ?? autoWidgetId("tabs", xc.tabs);
@@ -3064,6 +3084,11 @@ function mirrorNode(node: SceneNode, ctx: MirrorContext): string {
         return `<ul${ix}>${items}</ul>`;
       }
       const inner = bgImg + node.c.map((c) => mirrorNode(c, ctx)).join("");
+      if (node.custom !== undefined) {
+        // CUSTOM placeholder mirror: same marker the HTML iframe
+        // carries, so verify re-derives the claim on both targets.
+        return `<div data-kelik-custom="${escapeAttr(node.custom)}"${ix}>${inner}</div>`;
+      }
       if (node.k === "nav") return `<nav${ix}>${inner}</nav>`;
       if (node.k === "header") return `<header${ix}>${inner}</header>`;
       if (node.k === "section") return `<section${ix}>${inner}</section>`;
@@ -5155,6 +5180,7 @@ export function generateCanvasFull(
         live: ast.page
           ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
           : undefined,
+        custom: proofCustomClaim(ast),
       };
     },
   });

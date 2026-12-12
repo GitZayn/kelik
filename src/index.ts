@@ -30,7 +30,7 @@ export {
   type EditSpan,
   type SpanEditResult,
 } from "./edit.js";
-export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
+export { verifyDocument, deriveCustom, type VerifyClaim, type VerifyReport } from "./verify.js";
 // Speed budget (3.20): total page weight + request measurement.
 export {
   extractSubresourceUrls,
@@ -89,6 +89,7 @@ export {
   NAMED_COLOR_NAMES,
   BADGE_URL,
   type ProofRecord,
+  type ProofCustomClaim,
   type ProofWeightClaim,
   type ContrastPair,
   type SceneLike,
@@ -230,8 +231,15 @@ export {
   moveSection,
   roundTrip,
   serializeProject,
+  applyCustomCss,
+  listPageIds,
+  listSiteClasses,
+  readCustomCss,
+  setSectionClasses,
+  setSectionId,
   setSectionProp,
   setSectionText,
+  validateClassNames,
   type DataTableInfo,
   type SectionInfo,
   type SectionStyleProps,
