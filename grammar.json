@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.18",
-  "compilerVersion": "3.18.0",
+  "specVersion": "3.19",
+  "compilerVersion": "3.19.0",
   "language": "Kelik",
   "commands": [
     {
@@ -3761,25 +3761,43 @@
           "name": "CURRENCY",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. Currency symbol shown with every price (default \"£\")."
+          "description": "Spec 3.17. Currency symbol shown with every price (default £)."
+        },
+        {
+          "name": "CURRENCYCODE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. ISO code of the charged base currency, e.g. GBP. Display currencies convert from this."
+        },
+        {
+          "name": "STORENAME",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Shop name used in order/status/abandoned-cart messages."
+        },
+        {
+          "name": "COUNTRY",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Default delivery country code (ISO) for shipping zones and tax rates."
         },
         {
           "name": "WHATSAPP",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. Merchant WhatsApp number in international digits (e.g. \"447700900123\"); enables the WhatsApp order route sending the full cart. KL3163 when malformed."
+          "description": "Spec 3.17. Merchant WhatsApp number in international digits; enables the WhatsApp order route sending the full cart. KL3163 when malformed."
         },
         {
           "name": "STRIPE",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. The merchant's own Stripe Payment Link (https://buy.stripe.com/...). Card checkout hands off to Stripe's hosted page; card data never touches Kelik and no secret key belongs in source. KL3163 otherwise."
+          "description": "Spec 3.17. The merchant own Stripe Payment Link (https://buy.stripe.com/...). Card data never touches Kelik; no secret key belongs in source. KL3163 otherwise."
         },
         {
           "name": "PAYPAL",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. The merchant's PayPal payment link (https://paypal.me/... or https://www.paypal.com/...). KL3163 otherwise."
+          "description": "Spec 3.17. The merchant PayPal payment link. KL3163 otherwise."
         },
         {
           "name": "COD",
@@ -3791,19 +3809,67 @@
           "name": "ORDERS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. https endpoint receiving order JSON (feeds the Studio orders inbox). KL3163 when not https."
+          "description": "Spec 3.17. https endpoint on the merchant backend receiving order JSON (feeds the Studio orders inbox). KL3163 when not https."
         },
         {
           "name": "ACCOUNTS",
           "type": "boolean",
           "required": false,
-          "description": "Spec 3.17. TRUE enables optional customer accounts (sign-in, order history, saved details). Guest checkout is always available."
+          "description": "Spec 3.17. TRUE enables optional customer accounts. Guest checkout is always available."
         },
         {
           "name": "AUTH",
           "type": "string",
           "required": false,
-          "description": "Spec 3.18. https endpoint on the merchant's own backend for customer sign-in/sign-up. Passwords go only to that backend, never to Kelik; without it the account form explains accounts are not connected and guest checkout still works. KL3163 when not https."
+          "description": "Spec 3.18. https endpoint on the merchant own backend for customer sign-in/sign-up. Passwords go only there, never to Kelik. KL3163 when not https."
+        },
+        {
+          "name": "TAXINCLUDED",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE when entered prices already include tax (tax is extracted, never added twice)."
+        },
+        {
+          "name": "TAXDISPLAY",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Show prices incl or excl tax. Display only; the charged total is identical. KL3169 otherwise."
+        },
+        {
+          "name": "REVIEWS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. https merchant-backend endpoint receiving verified-buyer reviews. KL3163 when not https."
+        },
+        {
+          "name": "DOWNLOADS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. https merchant-backend endpoint issuing short-lived secure download links after payment. Required when a product is DOWNLOADABLE (KL3172)."
+        },
+        {
+          "name": "REFUNDS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. https merchant-backend endpoint executing gateway refunds with the merchant own secret keys. Without it refunds are recorded manual."
+        },
+        {
+          "name": "MAIL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. https merchant mail endpoint (SMTP settings live in that backend) for order-status and abandoned-cart email."
+        },
+        {
+          "name": "ABANDONED",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. https merchant-backend endpoint receiving consented abandoned-cart snapshots for reminders."
+        },
+        {
+          "name": "ABANDONEDDELAY",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Hours before an abandoned-cart reminder is due (default 24)."
         },
         {
           "name": "CLASS",
@@ -3814,10 +3880,14 @@
       ],
       "children": [
         "PRODUCT",
-        "DISCOUNT"
+        "DISCOUNT",
+        "SHIPPING",
+        "TAX",
+        "CHECKOUTFIELD",
+        "FXRATE"
       ],
       "example": "SHOP \"main\"\n    CURRENCY \"£\"\n    WHATSAPP \"447700900123\"\n    COD TRUE\n    PRODUCT \"mug-blue\"\n        NAME \"Blue mug\"\n        PRICE \"12.50\"\n        STOCK \"20\"\n    END\n    DISCOUNT \"WELCOME10\"\n        PERCENT \"10\"\n    END\nEND SHOP",
-      "description": "E-commerce shop (spec 3.17): product grid, cart, discount codes and checkout in one block. Guarantees: the price shown is the price charged (a CHECKOUTPRICE differing from PRICE is KL3162), stock 0 renders out-of-stock and cannot be ordered, totals are integer-exact, and a shop with no checkout route (STRIPE/PAYPAL/COD/WHATSAPP) fails with KL3164 instead of shipping a dead checkout button. Money goes direct to the merchant; Kelik never sees card data."
+      "description": "E-commerce shop (language construct, spec 3.17; extended 3.19): product grid with search/filter/sort, variable products, cart, discount codes, shipping zones/methods, tax rates, checkout fields, display currencies and checkout in one block. Managing products/orders/customers/reports visually is the CMS/Studio layer built on this language. Guarantees: shown price = charged price (KL3162, per variation too), stock 0 cannot be ordered, totals incl. shipping and tax are integer-exact, downloadable products need a merchant download endpoint (KL3172), and a shop with no checkout route fails KL3164. Money goes direct to the merchant; Kelik never sees card data, secret keys, or customer data."
     },
     {
       "name": "PRODUCT",
@@ -3832,14 +3902,32 @@
         {
           "name": "PRICE",
           "type": "string",
-          "required": true,
-          "description": "Spec 3.17. Price in major units, e.g. \"12.50\". KL3161 when malformed or missing."
+          "required": false,
+          "description": "Spec 3.17. Price in major units, e.g. 12.50. Required unless the product has VARIATION blocks or is grouped. KL3161 when malformed."
+        },
+        {
+          "name": "SALEPRICE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Sale price below PRICE, optionally windowed by SALEFROM/SALETO. Shown price = charged price in and out of the window."
+        },
+        {
+          "name": "SALEFROM",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Sale start date YYYY-MM-DD."
+        },
+        {
+          "name": "SALETO",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Sale end date YYYY-MM-DD (inclusive)."
         },
         {
           "name": "CHECKOUTPRICE",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. Optional checkout price assertion; when present it must equal PRICE exactly or the build fails KL3162 (shown price = charged price)."
+          "description": "Spec 3.17. Optional checkout price assertion; must equal PRICE exactly or the build fails KL3162."
         },
         {
           "name": "PHOTO",
@@ -3857,17 +3945,259 @@
           "name": "STOCK",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. Units in stock; \"0\" renders out-of-stock and blocks ordering. Omit for unlimited. KL3161 when malformed."
+          "description": "Spec 3.17. Units in stock; 0 renders out-of-stock and blocks ordering. Omit for unlimited."
         },
         {
           "name": "DESCRIPTION",
           "type": "string",
           "required": false,
           "description": "Spec 3.17. Short product description."
+        },
+        {
+          "name": "TYPE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. simple, variable, grouped or external. Variable is implied by VARIATION blocks."
+        },
+        {
+          "name": "CATEGORIES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of categories for filter/search and related products."
+        },
+        {
+          "name": "TAGS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of tags for filter/search."
+        },
+        {
+          "name": "WEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Weight in grams for weight-based shipping."
+        },
+        {
+          "name": "SHIPPINGCLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Shipping class slug matched by SHIPPING CLASS methods/fees."
+        },
+        {
+          "name": "TAXCLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Tax class slug matched by TAX blocks (default standard)."
+        },
+        {
+          "name": "TAXSTATUS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. taxable (default), shipping or none."
+        },
+        {
+          "name": "VIRTUAL",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE = no shipping needed (service)."
+        },
+        {
+          "name": "DOWNLOADABLE",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE = digital file delivered by secure link from the merchant DOWNLOADS endpoint after payment."
+        },
+        {
+          "name": "DOWNLOAD",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Merchant-backend file id for a downloadable product — never a public file URL (KL3172)."
+        },
+        {
+          "name": "RELATED",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of related product SKUs (defaults to same-category)."
+        },
+        {
+          "name": "UPSELL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of upgrade product SKUs shown on the card."
+        },
+        {
+          "name": "CROSSSELL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of add-on SKUs shown with the cart."
+        },
+        {
+          "name": "FEATURED",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE badges the product and sorts it first by default."
+        },
+        {
+          "name": "BACKORDERS",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE allows ordering at stock 0 as a backorder."
+        },
+        {
+          "name": "LOWSTOCK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Low-stock threshold for the Only N left note and Studio alerts."
+        },
+        {
+          "name": "SOLDINDIVIDUALLY",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE limits the cart to one unit."
+        },
+        {
+          "name": "GROUP",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of child SKUs for a grouped product."
+        },
+        {
+          "name": "EXTERNALURL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. https buy URL for an external/affiliate product."
+        },
+        {
+          "name": "EXTERNALBUTTON",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Button label for an external product."
         }
       ],
-      "example": "PRODUCT \"mug-blue\"\n    NAME \"Blue mug\"\n    PRICE \"12.50\"\n    STOCK \"20\"\nEND",
-      "description": "One product inside SHOP (spec 3.17), keyed by its quoted SKU. Duplicate SKUs are KL3161."
+      "children": [
+        "ATTRIBUTE",
+        "VARIATION"
+      ],
+      "example": "PRODUCT \"tee\"\n    NAME \"T-shirt\"\n    CATEGORIES \"Clothing\"\n    ATTRIBUTE \"Size\"\n        VALUES \"S, M, L\"\n    END ATTRIBUTE\n    VARIATION \"tee-m\"\n        OPTIONS \"Size=M\"\n        PRICE \"18.00\"\n        STOCK \"5\"\n    END VARIATION\nEND PRODUCT",
+      "description": "One product inside SHOP, keyed by its quoted SKU. Simple, variable (ATTRIBUTE + VARIATION blocks, each variation with own price/stock/photo), grouped, external, virtual and downloadable forms. Duplicate SKUs are KL3161; malformed variations KL3167."
+    },
+    {
+      "name": "ATTRIBUTE",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "VALUES",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Comma list of values, e.g. S, M, L. Variations must choose from these (KL3167)."
+        },
+        {
+          "name": "HIDDEN",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE hides the attribute list on the card (variation pickers still show)."
+        }
+      ],
+      "example": "ATTRIBUTE \"Size\"\n    VALUES \"S, M, L\"\nEND ATTRIBUTE",
+      "description": "A product attribute inside PRODUCT (spec 3.19), e.g. Size or Colour. With VARIATION blocks it becomes the option picker."
+    },
+    {
+      "name": "VARIATION",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "OPTIONS",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Attribute choices as Name=Value pairs separated by semicolons, e.g. Size=M; Colour=Red. Every ATTRIBUTE must be chosen exactly once (KL3167)."
+        },
+        {
+          "name": "PRICE",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. This variation own price in major units. Shown price = charged price."
+        },
+        {
+          "name": "SALEPRICE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. This variation sale price (windowed by the product SALEFROM/SALETO)."
+        },
+        {
+          "name": "CHECKOUTPRICE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Must equal this variation PRICE or the build fails KL3162."
+        },
+        {
+          "name": "STOCK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. This variation own stock; 0 blocks ordering that variation only."
+        },
+        {
+          "name": "PHOTO",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. This variation own photo, swapped in when chosen."
+        },
+        {
+          "name": "ALT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Variation photo alt text."
+        },
+        {
+          "name": "DESCRIPTION",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Variation description."
+        },
+        {
+          "name": "WEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Variation weight in grams."
+        },
+        {
+          "name": "SHIPPINGCLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Variation shipping class slug."
+        },
+        {
+          "name": "TAXCLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Variation tax class slug."
+        },
+        {
+          "name": "VIRTUAL",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE = this variation needs no shipping."
+        },
+        {
+          "name": "DOWNLOADABLE",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE = this variation is a digital download."
+        },
+        {
+          "name": "DOWNLOAD",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Merchant-backend file id for this variation."
+        },
+        {
+          "name": "BACKORDERS",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE allows backordering this variation."
+        }
+      ],
+      "example": "VARIATION \"tee-m-red\"\n    OPTIONS \"Size=M; Colour=Red\"\n    PRICE \"18.00\"\n    STOCK \"5\"\nEND VARIATION",
+      "description": "One purchasable variation of a variable PRODUCT (spec 3.19) with its own SKU, price, stock and photo. The chosen variation price shown is the price charged; its stock alone gates ordering (KL3167/KL3162)."
     },
     {
       "name": "DISCOUNT",
@@ -3877,17 +4207,247 @@
           "name": "PERCENT",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. Percentage off the subtotal, e.g. \"10\". Exactly one of PERCENT/AMOUNT (KL3165)."
+          "description": "Spec 3.17. Percentage off the eligible subtotal. Exactly one of PERCENT/AMOUNT (KL3165)."
         },
         {
           "name": "AMOUNT",
           "type": "string",
           "required": false,
-          "description": "Spec 3.17. Fixed amount off in major units, e.g. \"5.00\". Exactly one of PERCENT/AMOUNT (KL3165)."
+          "description": "Spec 3.17. Fixed amount off in major units. Exactly one of PERCENT/AMOUNT (KL3165)."
+        },
+        {
+          "name": "EXPIRES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Expiry date YYYY-MM-DD (inclusive); expired codes discount nothing."
+        },
+        {
+          "name": "MINSPEND",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Minimum subtotal for the code."
+        },
+        {
+          "name": "MAXSPEND",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Maximum subtotal for the code."
+        },
+        {
+          "name": "USAGELIMIT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Maximum total uses, counted and enforced by the merchant backend."
+        },
+        {
+          "name": "PRODUCTS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of SKUs the code applies to."
+        },
+        {
+          "name": "CATEGORIES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of categories the code applies to."
+        },
+        {
+          "name": "FREESHIPPING",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE also waives the chosen shipping charge."
         }
       ],
       "example": "DISCOUNT \"WELCOME10\"\n    PERCENT \"10\"\nEND",
-      "description": "A discount code inside SHOP (spec 3.17). Codes are case-insensitive; duplicate codes are KL3165."
+      "description": "A discount code inside SHOP. Codes are case-insensitive; duplicate codes are KL3165. Limits (expiry, spend, product/category scope, free shipping) are honoured in exact cart arithmetic."
+    },
+    {
+      "name": "SHIPPING",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "ZONE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Zone name this method belongs to, e.g. UK."
+        },
+        {
+          "name": "NAME",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Method name shown at checkout, e.g. Standard delivery."
+        },
+        {
+          "name": "TYPE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. flat (default), free, pickup or weight."
+        },
+        {
+          "name": "COUNTRIES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of ISO country codes for the zone; * or omit for everywhere."
+        },
+        {
+          "name": "POSTCODES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of postcode prefixes narrowing the zone."
+        },
+        {
+          "name": "PRICE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Flat price (or weight-method base price) in major units."
+        },
+        {
+          "name": "FREEOVER",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Merchandise total (after discount) at/above which shipping is free."
+        },
+        {
+          "name": "PERKG",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Weight methods: charge per started kilogram."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Shipping class this method serves (carts containing that class)."
+        },
+        {
+          "name": "CLASSFEE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Extra fee per unit of the shipping class in the cart."
+        },
+        {
+          "name": "TAXABLE",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE taxes this shipping charge (TAX blocks with ONSHIPPING)."
+        },
+        {
+          "name": "TAXCLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Tax class for the shipping charge (default standard)."
+        }
+      ],
+      "example": "SHIPPING \"uk-standard\"\n    ZONE \"UK\"\n    NAME \"Standard delivery\"\n    TYPE \"flat\"\n    COUNTRIES \"GB\"\n    PRICE \"4.99\"\n    FREEOVER \"50.00\"\nEND SHIPPING",
+      "description": "One shipping method in a zone inside SHOP (spec 3.19): flat, free-over-threshold, local pickup or weight-based, optionally scoped by shipping class. Virtual/downloadable-only carts never pay shipping; a physical cart with no eligible method cannot check out. Malformed methods are KL3168."
+    },
+    {
+      "name": "TAX",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "NAME",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Rate name shown in totals, e.g. VAT."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Tax class this rate applies to (default standard); products pick a class with TAXCLASS."
+        },
+        {
+          "name": "RATE",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Percent rate, e.g. 20 or 5.5. Stored as integer basis points; arithmetic is exact."
+        },
+        {
+          "name": "COUNTRIES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. ISO country codes this rate applies in; * or omit for everywhere."
+        },
+        {
+          "name": "POSTCODES",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Postcode prefixes narrowing the rate."
+        },
+        {
+          "name": "COMPOUND",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE stacks this rate on top of earlier rates for the class."
+        },
+        {
+          "name": "ONSHIPPING",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE also applies this rate to taxable shipping charges."
+        }
+      ],
+      "example": "TAX \"uk-vat\"\n    NAME \"VAT\"\n    CLASS \"standard\"\n    RATE \"20\"\n    COUNTRIES \"GB\"\n    ONSHIPPING TRUE\nEND TAX",
+      "description": "One tax rate inside SHOP (spec 3.19). With TAXINCLUDED the tax inside entered prices is extracted, never added twice; TAXDISPLAY only changes what is shown. Malformed rates are KL3169."
+    },
+    {
+      "name": "CHECKOUTFIELD",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "LABEL",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Field label shown at checkout."
+        },
+        {
+          "name": "TYPE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. text (default), email, tel, textarea, select, checkbox or date."
+        },
+        {
+          "name": "REQUIRED",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.19. TRUE blocks checkout until filled."
+        },
+        {
+          "name": "PLACEHOLDER",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Placeholder text."
+        },
+        {
+          "name": "OPTIONS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.19. Comma list of choices for select fields."
+        }
+      ],
+      "example": "CHECKOUTFIELD \"gift-note\"\n    LABEL \"Gift note\"\n    TYPE \"textarea\"\nEND CHECKOUTFIELD",
+      "description": "A custom checkout field inside SHOP (spec 3.19), keyed by its quoted id. Values travel with the order JSON to the merchant backend. Malformed fields are KL3170."
+    },
+    {
+      "name": "FXRATE",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "SYMBOL",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Display currency symbol, e.g. $."
+        },
+        {
+          "name": "RATE",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.19. Merchant-set rate: 1 base major unit = RATE display major units. Display only — charging stays in the base currency and the page says so."
+        }
+      ],
+      "example": "FXRATE \"USD\"\n    SYMBOL \"$\"\n    RATE \"1.27\"\nEND FXRATE",
+      "description": "A display currency inside SHOP (spec 3.19), keyed by ISO code, converted at the merchant own rate with exact rational arithmetic. Malformed rates are KL3171."
     },
     {
       "name": "CONSENT",
@@ -6287,6 +6847,30 @@
     {
       "code": "KL3166",
       "meaning": "Secret key in site config (spec 3.17): a secret API key (sk_live/sk_test/rk_/whsec_) was placed in SHOP config. Secret keys stay in the merchant's own backend/hosting environment; only hosted payment links and publishable keys belong in a site (error)."
+    },
+    {
+      "code": "KL3167",
+      "meaning": "Invalid variable product (spec 3.19): ATTRIBUTE without values, duplicate attribute/variation SKU, VARIATION OPTIONS not choosing every attribute exactly once from its values, or a variation with missing/malformed PRICE/STOCK (error)."
+    },
+    {
+      "code": "KL3168",
+      "meaning": "Invalid shipping method (spec 3.19): missing NAME, unknown TYPE, malformed PRICE/FREEOVER/PERKG/CLASSFEE or country code, weight method without PERKG, duplicate SHIPPING id (error)."
+    },
+    {
+      "code": "KL3169",
+      "meaning": "Invalid tax setup (spec 3.19): TAX missing NAME/RATE, malformed RATE or country code, duplicate TAX id, or TAXDISPLAY not incl/excl (error)."
+    },
+    {
+      "code": "KL3170",
+      "meaning": "Invalid checkout field (spec 3.19): missing LABEL, unknown TYPE, select without OPTIONS, duplicate CHECKOUTFIELD id (error)."
+    },
+    {
+      "code": "KL3171",
+      "meaning": "Invalid display currency (spec 3.19): FXRATE code not an ISO code, missing SYMBOL, malformed or non-positive RATE, duplicate code (error)."
+    },
+    {
+      "code": "KL3172",
+      "meaning": "Invalid product extra (spec 3.19): sale price not below price or bad sale window, malformed WEIGHT/LOWSTOCK, unknown TYPE/TAXSTATUS, grouped/external product misconfigured, linked SKU unknown or self-referencing, downloadable without DOWNLOAD id or shop DOWNLOADS endpoint, or a public file URL as DOWNLOAD (error)."
     },
     {
       "code": "KL4001",
