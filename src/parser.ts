@@ -42,6 +42,9 @@ import type {
   ShopNode,
   ShopProductNode,
   ShopDiscountNode,
+  ShopAttributeNode,
+  ShopVariationNode,
+  ShopBlockNode,
   PayButtonNode,
   PaymentNode,
   StylesNode,
@@ -3544,7 +3547,13 @@ class Parser {
     return { kind: "Mosaic", props, tiles, span: spanBetween(opener.span, last.span) };
   }
 
-  /** Parse SHOP (spec 3.17): shop props, then PRODUCT/DISCOUNT blocks. */
+  /**
+   * Parse SHOP (spec 3.17, extended 3.19): shop props, then
+   * PRODUCT / DISCOUNT / SHIPPING / TAX / CHECKOUTFIELD / FXRATE
+   * blocks. PRODUCT itself holds prop lines plus ATTRIBUTE and
+   * VARIATION blocks. Shop constructs belong to the Kelik
+   * language; managing them visually is the CMS/Studio layer.
+   */
   private parseShop(): ShopNode {
     const opener = this.advance(); // SHOP
     this.blockStack.push("END SHOP");
@@ -3558,10 +3567,18 @@ class Parser {
     }
     this.expectEndOfLine("SHOP", opener);
     const props = this.parsePreludeProps(new Set([
-      "CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "AUTH", "CLASS",
+      "CURRENCY", "CURRENCYCODE", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS",
+      "ACCOUNTS", "AUTH", "CLASS", "TAXINCLUDED", "TAXDISPLAY", "REVIEWS",
+      "DOWNLOADS", "REFUNDS", "MAIL", "ABANDONED", "ABANDONEDDELAY",
+      "STORENAME", "COUNTRY",
     ]));
     const products: ShopProductNode[] = [];
     const discounts: ShopDiscountNode[] = [];
+    const shipping: ShopBlockNode[] = [];
+    const taxes: ShopBlockNode[] = [];
+    const checkoutFields: ShopBlockNode[] = [];
+    const fxRates: ShopBlockNode[] = [];
+    const childKinds = new Set(["PRODUCT", "DISCOUNT", "SHIPPING", "TAX", "CHECKOUTFIELD", "FXRATE"]);
     let last: Token = opener;
     let closed = false;
     for (;;) {
@@ -3573,10 +3590,10 @@ class Parser {
         closed = true;
         break;
       }
-      if (this.isWord(token, "PRODUCT") || this.isWord(token, "DISCOUNT")) {
-        const kindWord = this.wordOf(token) as string;
+      const word = this.wordOf(token);
+      if (word !== null && childKinds.has(word)) {
         const subOpener = this.advance();
-        this.blockStack.push(`END ${kindWord}`);
+        this.blockStack.push(`END ${word}`);
         let name = "";
         let nameSpan: SourceSpan | undefined;
         const nameToken = this.peek();
@@ -3585,28 +3602,110 @@ class Parser {
           name = tokenText(nameToken);
           nameSpan = nameToken.span;
         } else {
-          this.report("KL3160", `Expected a quoted ${kindWord === "PRODUCT" ? "SKU" : "code"} after ${kindWord}`, nameToken.span);
+          const what = word === "PRODUCT" || word === "SHIPPING" ? "SKU/id"
+            : word === "DISCOUNT" ? "code" : "id";
+          this.report("KL3160", `Expected a quoted ${what} after ${word}`, nameToken.span);
         }
-        this.expectEndOfLine(kindWord, subOpener);
-        const body = this.parsePropBlockBody(kindWord, subOpener);
-        this.blockStack.pop();
-        const span = spanBetween(subOpener.span, body.last.span);
-        if (kindWord === "PRODUCT") {
-          products.push({ sku: name, props: body.props, span, ...(nameSpan ? { skuSpan: nameSpan } : {}) });
+        this.expectEndOfLine(word, subOpener);
+        if (word === "PRODUCT") {
+          const body = this.parseShopProductBody(subOpener);
+          this.blockStack.pop();
+          const span = spanBetween(subOpener.span, body.last.span);
+          products.push({
+            sku: name, props: body.props, attributes: body.attributes,
+            variations: body.variations, span,
+            ...(nameSpan ? { skuSpan: nameSpan } : {}),
+          });
+          last = { ...token, span };
         } else {
-          discounts.push({ code: name, props: body.props, span, ...(nameSpan ? { codeSpan: nameSpan } : {}) });
+          const body = this.parsePropBlockBody(word, subOpener);
+          this.blockStack.pop();
+          const span = spanBetween(subOpener.span, body.last.span);
+          if (word === "DISCOUNT") {
+            discounts.push({ code: name, props: body.props, span, ...(nameSpan ? { codeSpan: nameSpan } : {}) });
+          } else {
+            const block: ShopBlockNode = { id: name, props: body.props, span, ...(nameSpan ? { idSpan: nameSpan } : {}) };
+            if (word === "SHIPPING") shipping.push(block);
+            else if (word === "TAX") taxes.push(block);
+            else if (word === "CHECKOUTFIELD") checkoutFields.push(block);
+            else fxRates.push(block);
+          }
+          last = { ...token, span };
         }
-        last = { ...token, span };
         continue;
       }
-      this.report("KL3160", "SHOP holds PRODUCT and DISCOUNT blocks only", token.span);
+      this.report("KL3160", "SHOP holds PRODUCT, DISCOUNT, SHIPPING, TAX, CHECKOUTFIELD and FXRATE blocks only", token.span);
       const child = this.parseBodyChild(this.wordOf(token) ?? "");
       if (child === null) this.skipToNextLine();
       else last = { ...token, span: child.span };
     }
     if (!closed) this.reportUnclosed("SHOP", "Unclosed SHOP block: missing END", opener.span);
     this.blockStack.pop();
-    return { kind: "Shop", id, props, products, discounts, span: spanBetween(opener.span, last.span), ...(idSpan ? { idSpan } : {}) };
+    return {
+      kind: "Shop", id, props, products, discounts, shipping, taxes,
+      checkoutFields, fxRates,
+      span: spanBetween(opener.span, last.span), ...(idSpan ? { idSpan } : {}),
+    };
+  }
+
+  /** PRODUCT body: prop lines plus ATTRIBUTE / VARIATION blocks (3.19). */
+  private parseShopProductBody(opener: Token): {
+    props: Prop[];
+    attributes: ShopAttributeNode[];
+    variations: ShopVariationNode[];
+    last: Token;
+  } {
+    const props: Prop[] = [];
+    const attributes: ShopAttributeNode[] = [];
+    const variations: ShopVariationNode[] = [];
+    let last: Token = opener;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) {
+        this.reportUnclosed("PRODUCT", "Unclosed PRODUCT block: missing END", opener.span);
+        return { props, attributes, variations, last };
+      }
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("PRODUCT");
+        return { props, attributes, variations, last };
+      }
+      const word = this.wordOf(token);
+      if (word === "ATTRIBUTE" || word === "VARIATION") {
+        const subOpener = this.advance();
+        this.blockStack.push(`END ${word}`);
+        let name = "";
+        let nameSpan: SourceSpan | undefined;
+        const nameToken = this.peek();
+        if (nameToken.kind === "String") {
+          this.advance();
+          name = tokenText(nameToken);
+          nameSpan = nameToken.span;
+        } else {
+          this.report(
+            "KL3167",
+            `Expected a quoted ${word === "ATTRIBUTE" ? "attribute name" : "variation SKU"} after ${word}`,
+            nameToken.span,
+          );
+        }
+        this.expectEndOfLine(word, subOpener);
+        const body = this.parsePropBlockBody(word, subOpener);
+        this.blockStack.pop();
+        const span = spanBetween(subOpener.span, body.last.span);
+        if (word === "ATTRIBUTE") {
+          attributes.push({ name, props: body.props, span, ...(nameSpan ? { nameSpan } : {}) });
+        } else {
+          variations.push({ sku: name, props: body.props, span, ...(nameSpan ? { skuSpan: nameSpan } : {}) });
+        }
+        last = { ...token, span };
+        continue;
+      }
+      const prop = this.parsePropLine();
+      if (prop !== null) {
+        props.push(prop);
+        last = { ...this.peek(), span: prop.span };
+      }
+    }
   }
 
   /** Parse CONSENT (spec 3.11): cookie-consent banner. */

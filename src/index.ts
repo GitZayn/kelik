@@ -31,12 +31,27 @@ export {
   type SpanEditResult,
 } from "./edit.js";
 export { verifyDocument, type VerifyClaim, type VerifyReport } from "./verify.js";
+// Kelik language layer: shop constructs + guarantees (spec 3.17/3.19).
+// Visual shop management is the CMS/Studio layer exported below.
 export {
-  cartTotals, formatMoney, inviteTeamMember, lowStockProducts, ordersForCustomer,
-  parseMoneyMinor, renderShopHtml, shopConfigFromNode, shopVisibleTokens, teamCan,
-  whatsappOrderUrl, TEAM_PERMISSIONS,
-  type CartLine, type CartTotals, type ShopConfig, type ShopDiscount, type ShopOrder,
-  type ShopProduct, type TeamAction, type TeamMember, type TeamRole,
+  abandonedReminderDue, abandonedReminderMessage, addOrderNote, canReview,
+  cartTotals, convertMinor, createRefund, createReview, customersFromOrders,
+  displayMoney, displayPriceMinor, downloadEntitlements, downloadLinkRequest,
+  effectivePriceMinor, filterProducts, findVariation, formatMoney,
+  inviteTeamMember, linkedProducts, lowStockProducts, lowStockVariations,
+  orderStatusEmail, ordersForCustomer, parseDecimalRational, parseMoneyMinor,
+  parseRateBps, parseVariationOptions, productInStock, productPriceRangeMinor,
+  refundableMinor, refundedMinor, renderShopHtml, reviewAggregate, salesReport,
+  salesReportCsv, searchCustomers, setRefundStatus, shippingQuotes,
+  shopCategories, shopConfigFromNode, shopTags, shopVisibleTokens, teamCan,
+  validateCheckoutFields, variationLabel, whatsappOrderUrl, TEAM_PERMISSIONS,
+  type AbandonedCart, type CartLine, type CartOptions, type CartTotals,
+  type DownloadEntitlement, type OrderNote, type OrderStatus, type ProductFilter,
+  type RefundStatus, type SalesReport, type ShippingMethodType, type ShopAttribute,
+  type ShopCheckoutField, type ShopConfig, type ShopCustomer, type ShopDiscount,
+  type ShopFxRate, type ShopOrder, type ShopProduct, type ShopProductType,
+  type ShopRefund, type ShopReview, type ShopShippingMethod, type ShopTaxRate,
+  type ShopVariation, type TaxLineTotal, type TeamAction, type TeamMember, type TeamRole,
 } from "./shop.js";
 export {
   parseBudget,
@@ -208,6 +223,41 @@ export {
 } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 
+// Kelik Builder (visual page builder inside Kelik Studio, the CMS
+// layer) — pure block model over .kelik language source.
+export {
+  BLOCK_PALETTE,
+  BuilderHistory,
+  SPACING_SCALE,
+  addBlock,
+  applyBlockProps,
+  builderBlock,
+  canRollback,
+  contrastVerdict,
+  createVersionHistory,
+  duplicateBlock,
+  listBlocks,
+  moveBlock,
+  parseSpacing,
+  publishGate,
+  publishVersion,
+  removeBlock,
+  rollbackVersion,
+  saveVersion,
+  setBlockImageAlt,
+  snapSpacing,
+  validateBlockProps,
+  type BlockProps,
+  type BuilderBlockDef,
+  type BuilderBlockInfo,
+  type BuilderIssue,
+  type ContrastVerdict,
+  type PublishGateInput,
+  type PublishGateResult,
+  type SavedVersion,
+  type VersionHistory,
+} from "./builder/kelik-builder.js";
+
 // Plugin SDK (spec 3.15) — third-party extensions: declarative
 // packages, permission-audited, proof-gated. See docs/PLUGINS.md.
 export {
@@ -309,23 +359,45 @@ export {
   type FigmaTodo,
 } from "./figma/index.js";
 
-// Studio Shop editing + operations (spec 3.18) — pure, browser-safe.
+// Kelik CMS/Studio layer: visual shop management + operations (spec 3.18/3.19),
+// built on the language constructs above — pure, browser-safe.
 export {
+  addOrderNoteInStudio,
   addProductToSource,
   assertCanChangePayments,
   assertCanEditProducts,
+  createManualOrder,
   deleteDiscountFromSource,
   deleteProductFromSource,
+  deleteShopBlockFromSource,
+  dueAbandonedCarts,
+  duplicateProductInSource,
+  importProductsCsvToSource,
   lowStockSummary,
+  moderateReview,
   ordersInbox,
+  productsFromCsv,
+  productsToCsv,
+  refundOrderInStudio,
+  searchOrders,
   setOrderStatus,
+  setOrderStatusWithEmail,
+  setRefundStatusInStudio,
+  setStockInSource,
   shopItemsFromSource,
   skuFromName,
+  studioCustomers,
+  studioSalesReport,
+  updateCustomerNote,
   updateProductInSource,
   upsertDiscountInSource,
   upsertProductInSource,
+  upsertShopBlockInSource,
   type StudioDiscountInput,
   type StudioProductInput,
+  type StudioShopBlockInput,
+  type StudioShopBlockKind,
+  type StudioVariationInput,
 } from "./studio/shop.js";
 export {
   SMTP_ENV_VARS,
