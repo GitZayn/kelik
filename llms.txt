@@ -22,7 +22,18 @@ Kelik is two distinct layers: the Kelik language (agent-safe
 programming language/compiler/engine: grammar, guarantees, MCP,
 CLI) and Kelik CMS/Studio (the visual admin app built on the
 language, with Kelik Builder and Shop management inside it).
-Present them separately. Spec 3.19 adds shop parity constructs
+Present them separately. Spec 3.20 adds the total-page-weight
+speed budget to the language (BUDGET counts document + measured
+local subresources + asset-variant bytes; KL3022 names the
+largest contributors and fails on an unmeasurable local file —
+behaviour change; KL3023 near-limit; KL3085 names request URLs;
+proof weight claim recomputed by kelik verify) plus the
+shareable proof report (kelik build --proof-report, kelik
+verify <dir> --report, MCP kelik_proof_report — 8 MCP tools),
+and a form inbox (new/replied/done, manage-enquiries role gate,
+honest local/backend labelling) with verify-gated version
+history/rollback to the CMS/Studio layer (SPEC §13.25). Spec
+3.19 adds shop parity constructs
 to the language (variable products, categories, shipping, tax,
 coupon limits, checkout fields, display currencies, downloadable
 products, verified-buyer reviews, abandoned-cart snapshots;
@@ -51,8 +62,8 @@ carts) to the CMS/Studio layer (SPEC §13.24, docs/BUILDER.md).
 - `kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--json]` — `--edit` (or HEAD EDIT TRUE) emits an editable canvas page (`<name>.edit.html`): click text to edit, Save downloads the updated .kelik source
 - `kelik check <input.kelik> [--target html|canvas] [--edit] [--lang en|ur] [--json]` — JSON diagnostics array (budget KL3022/KL3023 measured per target; --edit measures the edit output)
 - `kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]` — plain-English walkthrough: page summary, structure, heading outline, forms/links inventories, style + contrast ratios, accessibility/SEO checks, and ≤5 suggestions with the Kelik snippet that fixes each; best-effort on broken files (exit 0 when a PAGE could be read)
-- `kelik verify <file.html> [--json]` — recompute the embedded proof record from the file (PASS/FAIL per claim, exit 0/1)
-- `kelik build [dir]` — build a project from `kelik.json`
+- `kelik verify <file.html|dir> [--json] [--report[=proof-report.html]]` — recompute the embedded proof record(s) (PASS/FAIL per claim incl. total page weight, exit 0/1); --report writes the shareable proof report page
+- `kelik build [dir] [--proof-report]` — build a project from `kelik.json`; --proof-report also emits proof-report.html
 - `kelik ast <input.kelik>` — AST as JSON (kind Program, specVersion, spans)
 - `kelik grammar` — print grammar.json
 - `kelik migrate <input.kelik>` — report the spec version a file targets
@@ -68,7 +79,7 @@ carts) to the CMS/Studio layer (SPEC §13.24, docs/BUILDER.md).
 - `kelik qa [dir] [--out <qa-dir>] [--no-browser] [--json]` — Engine: deterministic QA (compile, proof, SEO, contrast, links, form) + headless-browser overflow/tap-target/broken-image/console checks with screenshots at 1300px and 390px
 - `kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]` — Engine: build + deploy (Vercel CLI when installed, never handles tokens; GitHub Pages workflow otherwise)
 - `kelik tools` — MCP-style tool manifest JSON for the engine loop (also docs/engine-tools.json)
-- `kelik mcp` / `kelik-mcp` — Kelik MCP server (v3.9): Model Context Protocol over stdio (JSON-RPC 2.0, zero runtime deps; protocols 2024-11-05/2025-03-26/2025-06-18). Tools: kelik_grammar (language card), kelik_compile (source/files → proof + diagnostics with fixes, never partial success), kelik_verify, kelik_explain, kelik_generate (brief → generate → repair → QA), kelik_repair, kelik_qa. Resources kelik://card + kelik://grammar. Fully local: no network, no file access beyond given inputs. Guide: docs/MCP.md; spec §13.10.
+- `kelik mcp` / `kelik-mcp` — Kelik MCP server (v3.9): Model Context Protocol over stdio (JSON-RPC 2.0, zero runtime deps; protocols 2024-11-05/2025-03-26/2025-06-18). Tools (8): kelik_grammar (language card), kelik_compile (source/files → proof + diagnostics with fixes, never partial success), kelik_verify, kelik_explain, kelik_generate (brief → generate → repair → QA), kelik_repair, kelik_qa, kelik_proof_report (shareable proof report page from emitted documents). Resources kelik://card + kelik://grammar. Fully local: no network, no file access beyond given inputs. Guide: docs/MCP.md; spec §13.10.
 - `kelik fmt <files...> [--check] [--json]` — Canonical formatter (v3.10): 4-space indent, uppercase keywords, named ENDs, grammar-table property order; comments preserved, idempotent. `--check` exits 1 with a diff summary; `-` formats stdin→stdout. API: formatSource, checkFormatted. Spec §13.11.
 - `kelik lsp` / `kelik-lsp` — Kelik language server (v3.10): LSP over stdio (zero runtime deps) — diagnostics with quick fixes (project-context aware), hover, completion, formatting. VS Code extension in editors/vscode. Guide: docs/LSP.md; spec §13.11.
 - `kelik add <name> [--registry <url>] [--dir <project>] [--json]` — install a registry COMPONENT into `components/` and record it in kelik.json (v3.10); pages `USE "<Component>"` it. `kelik registry list|search <term>` explores the built-in registry (navbar, hero, pricing, reviews, gallery, faq, contact-form, footer) or a remote https index. Guide: docs/REGISTRY.md; spec §13.12.
@@ -83,7 +94,7 @@ Exit codes: 0 success (warnings allowed), 1 compile/read errors,
 ```ts
 import { compile, parse, print, buildGrammarJson, applyFix } from "kelik";
 
-const grammar = buildGrammarJson();        // language definition (specVersion "3.19", defaultTarget "html")
+const grammar = buildGrammarJson();        // language definition (specVersion "3.20", defaultTarget "html")
 const result = compile(source);            // target: option > HEAD TARGET > "html"
 // result: { output, html, diagnostics, ast, target, stats, bytes, proof, parts, edit, editNote, editSpans }
 // compile(source, { edit: true }) -> editable canvas page; applySpanEdit() performs the same span edits as its runtime
@@ -115,12 +126,12 @@ const result = compile(source);            // target: option > HEAD TARGET > "ht
   prop blocks IMAGE/LINK/BUTTON/INPUT/VIDEO/SLIDE; FORM; plugin
   commands as `plugin:NAME`. Containers accept leading instance
   style props (BACKGROUND/PADDING/RADIUS/…) overriding element rules.
-- Files declare their spec with a `// kelik: 3.19` header comment. 1.x/2.x files still compile under 3.19; 1.x without HEAD TARGET produces html (1.x defaulted to canvas), and 2.x background bands now bleed edge-to-edge with an 860px default column — `kelik migrate` reports the changes and remedies (TARGET "canvas"; nest a band in a DIV; STYLE WIDTH).
+- Files declare their spec with a `// kelik: 3.20` header comment. 1.x/2.x files still compile under 3.20; 1.x without HEAD TARGET produces html (1.x defaulted to canvas), and 2.x background bands now bleed edge-to-edge with an 860px default column — `kelik migrate` reports the changes and remedies (TARGET "canvas"; nest a band in a DIV; STYLE WIDTH).
 - EXPLAIN + i18n (v2.2): `kelik explain` prints a measured plain-English walkthrough (sizes per target, budget status, outline, block summaries, forms/links, contrast ratios, pass/fail checks, ≤5 suggestions with fix snippets; JSON schema in SPEC §13.2) and works best-effort on broken files with per-diagnostic guidance. `--lang en|ur` on check/compile/explain localises diagnostics + explain headings from catalogs keyed by KL code (en complete; ur stub — untranslated messages fall back to English marked `fallback: true` in JSON; unknown lang = usage error). No new commands/props/codes; output unchanged apart from proof version fields.
 - Click-to-Edit (v2.1): `--edit` or `HEAD EDIT TRUE` emits an editable canvas page (`<name>.edit.html`) embedding the source + a span map (box id → string-literal span). Clicking text opens an inline editor; commits replace one literal (escaped) and shift later spans, so Save always downloads valid Kelik. Text-only (no adding/removing blocks); edit mode selects canvas, overriding TARGET "html" with a note; budgets count the `edit-runtime` part; `kelik verify` passes unedited — recompile saved sources. `#edit=<boxid>` opens a box's editor. Non-edit output is unchanged from 2.0 apart from proof version fields.
 - Targets (v2.0): selection is --target flag / kelik.json target, then HEAD TARGET "html"|"canvas", then "html" (invalid TARGET = KL3024). Canvas pages are indexable via a semantic mirror identical to the visible content (machine-verifiable with kelik verify; not a Google ranking guarantee — ranking equivalence is under measurement, see examples/seo-test). HTML target recommended for SEO-critical pages.
 - Canvas accessibility (v2.0): reading-order keyboard focus with drawn outlines, landmark mirror (header/nav/main/footer, real form controls), built-in Reader view rendering the mirror visibly.
-- Page-weight budgets (v1.2): `HEAD BUDGET "20KB"` (decimal units) fails compilation over budget (KL3022, largest contributors named) and warns within 10% (KL3023); `kelik.json` `"budget"` sets a project default. Every output embeds a deterministic proof record (sizes, build hash, visible/mirror hashes, request count, ALT/heading/WCAG-contrast checks, budget, badge) verifiable with `kelik verify`; `HEAD BADGE TRUE` renders the visible proof badge.
+- Page-weight budgets (v1.2; total weight v3.20): `HEAD BUDGET "20KB"` (decimal units) caps total page weight — document + measured local subresources (images/fonts/CSS) + asset-variant bytes; external files count toward REQUESTS, not bytes. Over budget fails KL3022 naming the largest contributors, within 10% warns KL3023, request overruns fail KL3085 naming the URLs, and a local file the build cannot measure fails KL3022 (never counted as zero). `kelik.json` `"budget"` sets a project default. Every output embeds a deterministic proof record (sizes, build hash, visible/mirror hashes, request count, ALT/heading/WCAG-contrast checks, budget, badge) verifiable with `kelik verify`; `HEAD BADGE TRUE` renders the visible proof badge.
 - Diagnostics use stable KL codes (KL1xxx lexer, KL2xxx parser,
   KL3xxx semantic, KL4xxx project) and often carry a
   machine-applicable `fix` (description + text edits).

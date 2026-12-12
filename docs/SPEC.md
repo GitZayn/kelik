@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.19
-**Status:** Stable for the v3.19 compiler (spec 3.19). Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.20
+**Status:** Stable for the v3.20 compiler (spec 3.20). Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.20 adds the total-page-weight speed budget (§6.7: BUDGET counts document + measured local subresources + asset-variant bytes; KL3022 names contributors and fails on an unmeasurable local file, KL3023 near-limit, KL3085 names request URLs; proof weight claim) and the shareable proof report (CLI + MCP `kelik_proof_report`, the 8th MCP tool) in the language layer, and the form inbox plus verify-gated version history/rollback in the CMS/Studio layer (§13.25). 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -647,6 +647,27 @@ proof, shell — measured from the code-generation parts). Output within
 still compiles; `kelik check` therefore warns near the limit and fails
 over it, measuring against the resolved target (§7.3: `--target`, then `HEAD TARGET`, then `html`).
 
+**Total page weight (v3.20).** The budget caps what a visitor
+actually downloads, not just the document: total page weight =
+document bytes + measured local subresource file sizes (images,
+video/audio, stylesheets, font preloads and `@font-face` files,
+scripts, CSS `url()`s, canvas scene sources) + asset-manifest
+typical-variant bytes. KL3022 reports the total, the budget, the
+overage and the largest contributors (document parts and local
+files alike); KL3023 likewise names contributors. **Behaviour
+change:** when a `BUDGET` is in force, a referenced local file
+whose size the build cannot measure (missing file) fails KL3022
+naming it — it is never silently counted as zero. External
+(http/https) file sizes are unknowable at build time, so external
+subresources count toward the request budget, not the byte
+budget; `srcset` variants are not summed (a browser downloads
+one variant; the manifest typical-variant bytes already count);
+lazy/below-fold media still counts (conservative); runtime-built
+URLs are not seen. The proof record carries the weight claim
+(total/document/local/manifest bytes, contributor summary) and
+`kelik verify` recomputes the page-weight claim from the emitted
+document. Measurement model: `src/budget.ts`.
+
 A project may set a default budget with `"budget": "20KB"` in
 `kelik.json` (§10.2); a page `BUDGET` overrides it. The proof record
 (§7.5) carries the effective budget and whether it was met, and
@@ -662,8 +683,8 @@ edit compile fails KL3022 naming it.
 external requests — the distinct absolute http(s) image/video URLs a
 browser fetches on load (the proof's `requests` count; anchors,
 relative resources and form posts do not count). Exceeding it is a
-compile error (KL3085, no output, stats still measured), exactly like
-KL3022. A malformed count is KL3087. A project default is
+compile error (KL3085, no output, stats still measured, offending
+URLs named since 3.20), exactly like KL3022. A malformed count is KL3087. A project default is
 `"requestBudget": 3` in `kelik.json` (§10.2); a page `REQUESTS`
 overrides it.
 
@@ -1877,8 +1898,8 @@ reused or renumbered within a major version (§12).
 | KL3019 | error    | semantic | Invalid style value: contains `<`, `>`, `{`, `}`, `;`, `url(` or `expression(` (§6.4). |
 | KL3020 | warning  | semantic | Misplaced structural command (v1.1): `CELL` outside `ROW`, `ROW` outside `TABLE`, a non-`ROW` child of `TABLE`, a non-`H3`/`LINK` child of `SIDEBAR`, or `SIDEBAR` not a direct child of `BODY` (§4.1 item 9). Rendering falls back gracefully. |
 | KL3021 | error    | semantic | Invalid `BUDGET` format (v1.2): expected a size such as `"20KB"` (§6.7). Carries a fix. |
-| KL3022 | error    | semantic | Budget exceeded (v1.2): emitted output larger than the effective `BUDGET`. Reports actual bytes, budget bytes, overage and largest contributors (§6.7). |
-| KL3023 | warning  | semantic | Near budget (v1.2): emitted output within 10% of the `BUDGET` limit (§6.7). |
+| KL3022 | error    | semantic | Budget exceeded (v1.2; total page weight v3.20): total page weight (document + measured local subresources + asset-variant bytes) larger than the effective `BUDGET`, or a referenced local file the build cannot measure while a budget is in force. Reports total bytes, budget bytes, overage and largest contributors (§6.7). |
+| KL3023 | warning  | semantic | Near budget (v1.2): total page weight within 10% of the `BUDGET` limit, contributors named (§6.7). |
 | KL3024 | error    | semantic | Invalid `TARGET` (v2.0): `HEAD TARGET` is not `"html"` or `"canvas"` (§6.2, §7.3). Carries a fix. |
 | KL3025 | warning  | semantic | Misplaced layout structure (v3.0): `COLUMNS` with fewer than 2 or more than 4 children or a non-`DIV`/`SECTION` child, `CAROUSEL` with no `SLIDE` or a non-`SLIDE` child, `SLIDE` outside `CAROUSEL`, or `STICKY` on a non-`HEADER` element (§4.1 item 10). Rendering falls back gracefully. |
 | KL3026 | error    | semantic | Invalid layout size (v3.0; strict since v3.10): malformed `IMAGE`/`SLIDE` sizes, `RADIUS`, `LETTERSPACING`, `MARGINTOP`/`MARGINBOTTOM`, page-level `WIDTH` outside 480–1600px, or any length property (`SIZE`, `WIDTH`, `HEIGHT`, `PADDING`, `MARGIN`, `GAP`, `LINEHEIGHT`, …) whose value is not a valid length with a supported unit (`px`, `%`, `em`, `rem`, `vw`, `vh`, `ch`, unitless `0`; `fr` in ratios) — `"17pixels"` is an error, never passed through (§6.2, §6.4). Carries a unit-suggestion fix. |
@@ -1936,7 +1957,7 @@ reused or renumbered within a major version (§12).
 | KL3082 | error | semantic | `RECORD` sets the same field twice (v3.10) (§13.5). Carries a remove-line fix. |
 | KL3083 | error | semantic | Field-reference type mismatch (v3.10): a `DATATABLE FILTER` value does not fit the declared field type, or a `status` filter is not `pending`/`approved`/`rejected`/`paid` (§13.5). Carries a fix. |
 | KL3084 | warning | semantic | Form label unusable (v3.10): an `INPUT` `NAME` is present but empty, blank or symbol-only, so the field has no usable label (§7.8). Carries a fix. |
-| KL3085 | error | semantic | Request budget exceeded (v3.10): the page loads more external requests than its `REQUESTS` budget allows (§6.7). |
+| KL3085 | error | semantic | Request budget exceeded (v3.10): the page loads more external requests than its `REQUESTS` budget allows; the offending URLs are named (v3.20) (§6.7). |
 | KL3086 | warning | semantic | Budget exceeded but explicitly relaxed (v3.10): the byte or request budget is over, with a `RELAXED` reason recorded in the proof (§6.7). |
 | KL3087 | error | semantic | Invalid `REQUESTS` format (v3.10): expected a count such as `"2"` (§6.7). Carries a fix. |
 | KL3088 | error | semantic | `RELAXED` without a reason (v3.10): `RELAXED` must carry a non-empty reason string (§6.7). Carries a fix. |
@@ -4068,6 +4089,8 @@ structured result (text content + `structuredContent`):
   returns repaired source and what changed.
 - `kelik_qa` — structured QA report (static checks always;
   headless-browser viewport checks only when `browser: true`).
+- `kelik_proof_report` (v3.20, the 8th tool) — shareable proof
+  report page from emitted documents (§13.25).
 
 **Resources.** `kelik://card` (language card, markdown) and
 `kelik://grammar` (grammar.json).
@@ -4837,12 +4860,19 @@ entry in `FIGMA-IMPORT.md` naming the Figma node.
    element opacity; justified text; mixed styles inside
    one text box; generic image layer names — each yields a
    report entry (and a source comment where a node was
-   skipped). The importer adds a standard enquiry form
-   (Web3Forms, key as a report TODO) on the contact or
-   last page and a `BUSINESS` block from contact text it
-   can see, so the project passes the same QA as a
-   generated site. The CLI runs a build check after writing
-   and reports the result honestly.
+   skipped). The importer never invents sections or forms:
+   a form appears only when the design itself contains form
+   elements. It does add a `BUSINESS` block from contact
+   text it can see (phone/email found in the design). A card
+   rectangle overlapping the bottom of an image band imports
+   as a section pulled over the band with a negative
+   `MARGINTOP` equal to the design overlap; a full-bleed
+   footer pattern/watermark image imports as the footer
+   `BACKGROUNDIMAGE` under a wash of the footer colour at
+   (1 − design opacity); hero and footer padding is derived
+   from the design geometry instead of fixed values. The CLI
+   runs a build check after writing and reports the result
+   honestly. Import is a starting point, never pixel-perfect.
 
 The mapper is pure and deterministic: the same Figma
 document produces a byte-identical project. Full guide:
@@ -5026,3 +5056,51 @@ including payments and invites; editor products, content, orders
 and discounts, never payments; viewer read-only — enforced
 server-side where a backend exists, labelled local mode
 otherwise. No shop, order or customer data is stored by Kelik.
+
+### 13.25 Speed budget, proof report, form inbox, version history (v3.20)
+
+Two layers, kept distinct. The **language layer** gains the
+total-page-weight speed budget (§6.7) and the **proof report**:
+one self-contained HTML page (zero external requests, no
+JavaScript, no timestamps — same pages in, same report out)
+summarising, per page, every guarantee `kelik verify` recomputes
+from the emitted document — "passes N of M guarantees". Only
+recomputed claims plus the proof's own recorded measurements
+(labelled as such) appear; a failing claim is shown failing, and
+a missing/tampered proof counts as failing, never silently
+dropped. Recorded accessibility findings are reported as
+recorded — verify proves the record truthful, it does not
+certify WCAG perfection, and the report says so. Entry points:
+`kelik build --proof-report` (emits `proof-report.html`),
+`kelik verify <dir> --report[=path]`, MCP `kelik_proof_report`,
+and the `buildProofReport()` API (`src/proof-report.ts`).
+
+The **CMS/Studio layer** (visual admin built on the language;
+no new language commands) gains:
+
+- **Form inbox** (`src/studio/inbox.ts`, Studio "Inbox &
+  versions" tab): site form enquiries with reply status
+  (new / replied / done), search/filter and counts. Role gating
+  uses the team matrix with the dedicated `manage-enquiries`
+  permission (owner + editor manage; viewer read-only),
+  enforced server-side where a backend exists. Sources are
+  labelled honestly: "local" rows live only in this browser;
+  "backend" rows come from the owner's own backend. Kelik
+  stores no enquiry data centrally; a Web3Forms form delivers
+  to the owner's email inbox and cannot be read back into
+  Studio, and the UI states that.
+- **Version history + rollback** (`src/studio/versions.ts`): a
+  snapshot is taken on publish; rollback restores a snapshot
+  only when the restored version passes the verify gate. If
+  verify fails, the current version is kept untouched and the
+  caller gets a clear error — a broken old version can never
+  replace a working site. Publishing and rolling back need the
+  `publish` permission (owner + editor; viewer read-only). The
+  Builder and the editor API enforce the same keep-current rule.
+- **Extensions registry**: the public registry content (two
+  gauntlet-verified extensions, hash-pinned packages) is ready;
+  Studio's gallery cache no longer serves stale entries.
+- **Figma import fidelity**: footer pattern
+  (`BACKGROUNDIMAGE` + `OVERLAY`), stats-overlap `MARGINTOP`
+  exactness and geometry padding improve, fixture-asserted.
+  Import is closer, never claimed pixel-perfect.

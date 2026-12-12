@@ -44,7 +44,11 @@ const studioDir = join(repo, "studio");
 const libDir = join(studioDir, "lib");
 const outDir = join(studioDir, "dist");
 
-const ENTRIES = ["index.js", "builder/studio-core.js"];
+// inbox/versions are imported by studio/app.js directly (not via
+// index.js), so they are entries in their own right.
+const ENTRIES = [
+  "index.js", "builder/studio-core.js", "studio/inbox.js", "studio/versions.js",
+];
 
 for (const entry of ENTRIES) {
   if (!existsSync(join(distDir, entry))) {
@@ -77,7 +81,9 @@ function importsOf(file) {
 // the browser lib honest: nothing here pretends to work offline.
 const PRUNED_PREFIXES = ["mcp/", "lsp/", "figma/", "plugins-sdk/"];
 const PRUNED_FILES = new Set(["registry.js"]);
-const STUDIO_BROWSER_FILES = new Set(["studio/shop.js", "studio/ops.js"]);
+const STUDIO_BROWSER_FILES = new Set([
+  "studio/shop.js", "studio/ops.js", "studio/inbox.js", "studio/versions.js",
+]);
 function isPruned(file) {
   const rel = relative(distDir, file).split("\\").join("/");
   if (PRUNED_FILES.has(rel)) return true;

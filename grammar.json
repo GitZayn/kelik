@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.19",
-  "compilerVersion": "3.19.0",
+  "specVersion": "3.20",
+  "compilerVersion": "3.20.0",
   "language": "Kelik",
   "commands": [
     {
@@ -61,7 +61,7 @@
           "name": "BUDGET",
           "type": "string",
           "required": false,
-          "description": "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget."
+          "description": "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when total page weight exceeds the budget: document + responsive-image variant bytes + measured local files the page references (images, fonts, media; 3.20 — a referenced local file the build cannot measure also fails KL3022). The diagnostic names the largest contributors. KL3021 when the format is invalid. A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget."
         },
         {
           "name": "REQUESTS",
@@ -5938,7 +5938,7 @@
       "name": "BUDGET",
       "type": "string",
       "required": false,
-      "description": "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when the emitted output exceeds the budget (KL3021 when the format is invalid). A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget."
+      "description": "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when total page weight exceeds the budget: document + responsive-image variant bytes + measured local files the page references (images, fonts, media; 3.20 — a referenced local file the build cannot measure also fails KL3022). The diagnostic names the largest contributors. KL3021 when the format is invalid. A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget."
     },
     {
       "name": "REQUESTS",
@@ -6322,11 +6322,11 @@
     },
     {
       "code": "KL3022",
-      "meaning": "Budget exceeded: the emitted output is larger than the page BUDGET (or the kelik.json default budget). The message reports actual bytes, budget bytes, overage and the largest contributors."
+      "meaning": "Budget exceeded: total page weight (document + image variants + measured local referenced files, 3.20) is larger than the page BUDGET (or the kelik.json default budget), or a referenced local file could not be measured. The message reports actual bytes, budget bytes, overage and the largest contributors."
     },
     {
       "code": "KL3023",
-      "meaning": "Near budget: the emitted output is within 10% of the BUDGET limit (warning; compilation still succeeds)."
+      "meaning": "Near budget: total page weight is within 10% of the BUDGET limit; the message names the largest contributors (warning; compilation still succeeds)."
     },
     {
       "code": "KL3024",
@@ -6562,7 +6562,7 @@
     },
     {
       "code": "KL3085",
-      "meaning": "Request budget exceeded (spec 3.10): the emitted page makes more external requests (distinct http(s) image/video URLs) than the REQUESTS budget (or the kelik.json \"requestBudget\" default) allows (error; output withheld, stats still measured)."
+      "meaning": "Request budget exceeded (spec 3.10): the emitted page makes more external requests (distinct http(s) image/video URLs) than the REQUESTS budget (or the kelik.json \"requestBudget\" default) allows; the message names the external contributors (error; output withheld, stats still measured)."
     },
     {
       "code": "KL3086",

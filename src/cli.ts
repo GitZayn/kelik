@@ -22,7 +22,7 @@
  * Compilation is deterministic: same input -> byte-identical output.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { chmodSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
@@ -131,6 +131,7 @@ import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
 import { parse, parseLayoutFile, parseStylesFile } from "./parser.js";
 import { verifyDocument } from "./verify.js";
+import { buildProofReport } from "./proof-report.js";
 import { explain, renderExplainText } from "./explain.js";
 import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
@@ -144,11 +145,11 @@ const USAGE = `Usage:
                                                    Check a file without writing output
   kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]
                                                    Plain-English walkthrough of a page
-  kelik verify <file.html> [--json]              Verify an emitted file against its proof record
+  kelik verify <file.html|dir> [--json] [--report[=proof-report.html]]  Verify emitted file(s) against their proof record(s); --report writes a shareable proof report page
   kelik a11y <input.kelik> [--json] [--strict]   Accessibility report: alt text, heading order, contrast, tap targets, landmarks, names (spec 3.7)
   kelik assets [dir|files...] [--out dir] [--manifest kelik-assets.json] [--widths 480,960,1440] [--quality 80] [--json]
                                                    Generate responsive image variants (webp + jpg) and the asset manifest (spec 3.7)
-  kelik build [dir] [--target html|canvas] [--out dir] [--admin]  Build a project (kelik.json pages, layouts, tokens; --admin also emits the site admin panel)
+  kelik build [dir] [--target html|canvas] [--out dir] [--admin] [--proof-report]  Build a project (kelik.json pages, layouts, tokens; --admin also emits the site admin panel; --proof-report also emits proof-report.html)
   kelik editor [dir] [--port 4317]               Kelik Studio on localhost: create, edit and publish sites (default dir: current folder)
   kelik live serve [dir] [--port 4319]           Live-Data demo: build + serve the site with /api/live/:table so edits go live with no rebuild (spec 3.12)
   kelik ast <input.kelik>                        Print the AST as JSON
@@ -545,6 +546,61 @@ function knownPagesFor(
   };
 }
 
+/**
+ * Measure local file sizes under a project/input directory for the
+ * speed budget (3.20): referenced local subresources count toward
+ * BUDGET. Skips build output, dependencies and VCS internals.
+ */
+function scanAssetSizes(root: string, excludeRelDirs: string[] = []): Record<string, number> {
+  const sizes: Record<string, number> = {};
+  const skip = new Set(["node_modules", ".git", "dist", ...excludeRelDirs]);
+  const walk = (at: string, rel: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(at, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (Object.keys(sizes).length >= 10000) return;
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!skip.has(entry.name) && !skip.has(relPath)) walk(path.join(at, entry.name), relPath);
+      } else if (entry.isFile()) {
+        try {
+          sizes[relPath] = statSync(path.join(at, entry.name)).size;
+        } catch {
+          /* unreadable file: left unmeasured */
+        }
+      }
+    }
+  };
+  walk(root, "");
+  return sizes;
+}
+
+/** Static folders copied verbatim into build output (3.20: fonts/ included). */
+const STATIC_FOLDERS = ["images", "assets", "fonts"] as const;
+
+function copyStaticFolders(dir: string, outDir: string): void {
+  for (const folder of STATIC_FOLDERS) {
+    const from = path.join(dir, folder);
+    if (!existsSync(from)) continue;
+    const copyTree = (srcDir: string, rel: string): void => {
+      for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+        const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) copyTree(path.join(srcDir, entry.name), relPath);
+        else if (entry.isFile()) {
+          const destination = path.join(outDir, folder, relPath);
+          mkdirSync(path.dirname(destination), { recursive: true });
+          writeFileSync(destination, readFileSync(path.join(srcDir, entry.name)));
+        }
+      }
+    };
+    copyTree(from, "");
+  }
+}
+
 function runCompile(
   source: string,
   target: Target | undefined,
@@ -562,9 +618,10 @@ function runCompile(
   knownPages?: KnownPages,
   live?: LiveProjectConfig | null,
   liveSnapshots?: Record<string, LiveRow[]>,
+  assetSizes?: Record<string, number>,
 ): CompileResult | null {
   try {
-    return compile(source, { target, plugins, defaultBudget, defaultRequestBudget, knownPages, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql, live, liveSnapshots });
+    return compile(source, { target, plugins, defaultBudget, defaultRequestBudget, knownPages, edit, sourceName, lang, dataRepos, expand, assets, supabase, sql, live, liveSnapshots, assetSizes });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Error: compiler failed: ${message}\n`);
@@ -735,6 +792,8 @@ async function commandCompile(args: string[]): Promise<number> {
     assetsLoaded.manifest,
     loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
     loaded.requestBudget, knownPagesFor(loaded.project, input), loaded.project?.live,
+    undefined,
+    scanAssetSizes(loaded.dir ?? path.dirname(path.resolve(input))),
   );
   if (result === null) return 1;
 
@@ -757,13 +816,16 @@ async function commandCompile(args: string[]): Promise<number> {
           bytes: result.stats.bytes,
           gzipBytes: result.stats.gzipBytes,
           requests: result.stats.requests,
+          totalBytes: result.stats.totalBytes,
+          totalRequests: result.stats.totalRequests,
+          localAssetBytes: result.stats.localAssetBytes,
           budget: {
             limit: result.stats.budgetLimit,
             ok: result.stats.budgetOk,
             overBy:
               result.stats.budgetLimit === null
                 ? null
-                : Math.max(0, result.stats.bytes - result.stats.budgetLimit),
+                : Math.max(0, result.stats.totalBytes - result.stats.budgetLimit),
           },
           proofBytes: result.stats.proofBytes,
           proof: result.proof,
@@ -855,6 +917,8 @@ async function commandCheck(args: string[]): Promise<number> {
     undefined,
     loaded.project?.supabase ?? undefined, loaded.project?.sql ?? undefined,
     loaded.requestBudget, knownPagesFor(loaded.project, input), loaded.project?.live,
+    undefined,
+    scanAssetSizes(loaded.dir ?? path.dirname(path.resolve(input))),
   );
   if (result === null) return 1;
 
@@ -1008,6 +1072,7 @@ async function commandLive(args: string[]): Promise<number> {
       project.supabase ?? undefined, project.sql ?? undefined,
       project.requestBudget, knownPagesFor(project, entryPath, item.pagePath),
       live, snapshots,
+      scanAssetSizes(dir, [project.outDir]),
     );
     if (result === null) return 1;
     printDiagnosticsHuman(result.diagnostics, source, entryPath);
@@ -1016,6 +1081,7 @@ async function commandLive(args: string[]): Promise<number> {
     if (!writeOutput(destination, result.html)) return 1;
     process.stdout.write(`Compiled ${entryPath} -> ${destination} (${result.bytes} bytes)\n`);
   }
+  copyStaticFolders(dir, path.join(dir, project.outDir));
 
   const token = process.env.KELIK_LIVE_TOKEN ?? randomBytes(16).toString("hex");
   const server = createLiveServer({
@@ -1042,10 +1108,13 @@ async function commandBuild(args: string[]): Promise<number> {
   let targetOverride: Target | undefined;
   let outOverride: string | undefined;
   let adminOverride = false;
+  let proofReport = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
     if (arg === "--admin") {
       adminOverride = true;
+    } else if (arg === "--proof-report") {
+      proofReport = true;
     } else if (arg === "--target") {
       const parsed = parseTarget(args[i + 1] ?? "");
       if (parsed === null) return usageError("--target needs a value (canvas or html)");
@@ -1064,7 +1133,7 @@ async function commandBuild(args: string[]): Promise<number> {
       outOverride = arg.slice("--out=".length);
       if (!outOverride) return usageError("--out needs a directory value");
     } else if (arg.startsWith("-")) {
-      return usageError(`unknown build option: ${arg} (expected --target or --out)`);
+      return usageError(`unknown build option: ${arg} (expected --target, --out, --admin or --proof-report)`);
     } else if (dir === ".") {
       dir = arg;
     } else {
@@ -1163,6 +1232,8 @@ async function commandBuild(args: string[]): Promise<number> {
       : [{ file: effectiveProject.entry, pagePath: undefined as string | undefined, outName: htmlName(effectiveProject.entry) }];
 
   let failures = 0;
+  const builtPages: { path: string; html: string }[] = [];
+  const buildAssetSizes = scanAssetSizes(dir, [outOverride ?? project.outDir]);
   const buildAssets = loadAssetManifest(undefined, dir);
   if (buildAssets.error) {
     process.stderr.write(`Error: ${buildAssets.error}\n`);
@@ -1196,6 +1267,7 @@ async function commandBuild(args: string[]): Promise<number> {
       effectiveProject.supabase ?? undefined, effectiveProject.sql ?? undefined,
       effectiveProject.requestBudget, knownPagesFor(effectiveProject, entryPath, item.pagePath),
       effectiveProject.live, liveSnapshots,
+      buildAssetSizes,
     );
     if (result === null) return 1;
 
@@ -1212,6 +1284,7 @@ async function commandBuild(args: string[]): Promise<number> {
       result.edit ? editHtmlName(item.file) : item.outName,
     );
     if (!writeOutput(destination, result.html)) return 1;
+    builtPages.push({ path: result.edit ? editHtmlName(item.file) : item.outName, html: result.html });
     process.stdout.write(
       `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""})\n`,
     );
@@ -1225,25 +1298,18 @@ async function commandBuild(args: string[]): Promise<number> {
       mkdirSync(path.dirname(destination), { recursive: true });
       writeFileSync(destination, content, "utf8");
     }
-    // Copy static asset folders (images/, assets/) into the
-    // output so templates and generated sites serve their photos
-    // without a manual step.
+    // Copy static asset folders (images/, assets/, fonts/) into
+    // the output so templates and generated sites serve their
+    // photos and self-hosted fonts without a manual step.
     const outDir = path.join(dir, outOverride ?? project.outDir);
-    for (const folder of ["images", "assets"]) {
-      const from = path.join(dir, folder);
-      if (!existsSync(from)) continue;
-      const copyTree = (srcDir: string, rel: string): void => {
-        for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
-          const relPath = rel ? `${rel}/${entry.name}` : entry.name;
-          if (entry.isDirectory()) copyTree(path.join(srcDir, entry.name), relPath);
-          else if (entry.isFile()) {
-            const destination = path.join(outDir, folder, relPath);
-            mkdirSync(path.dirname(destination), { recursive: true });
-            writeFileSync(destination, readFileSync(path.join(srcDir, entry.name)));
-          }
-        }
-      };
-      copyTree(from, "");
+    copyStaticFolders(dir, outDir);
+    if (proofReport) {
+      const report = buildProofReport(builtPages, { siteName: project.name });
+      const destination = path.join(outDir, "proof-report.html");
+      if (!writeOutput(destination, report.html)) return 1;
+      process.stdout.write(
+        `Proof report -> ${destination} (passes ${report.passed} of ${report.total} guarantees across ${builtPages.length} page(s))\n`,
+      );
     }
   }
   if (failures === 0 && (project.admin || adminOverride)) {
@@ -1502,52 +1568,148 @@ async function commandBench(args: string[]): Promise<number> {
 async function commandVerify(args: string[]): Promise<number> {
   let input: string | null = null;
   let json = false;
+  let reportPath: string | null = null;
   for (const arg of args) {
     if (arg === "--json") json = true;
-    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (arg === "--report") reportPath = "";
+    else if (arg.startsWith("--report=")) {
+      reportPath = arg.slice("--report=".length);
+      if (!reportPath) return usageError("--report needs an output path");
+    } else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
     else if (input === null) input = arg;
     else return usageError(`unexpected argument: ${arg}`);
   }
-  if (input === null) return usageError("verify needs an HTML file");
+  if (input === null) return usageError("verify needs an HTML file or a directory");
 
-  const { source, exitCode } = readInput(input);
-  if (source === null) return exitCode;
+  // A directory verifies every emitted .html page under it (the
+  // per-site proof report); a file keeps the original behaviour.
+  let isDirectory = false;
+  try {
+    isDirectory = statSync(input).isDirectory();
+  } catch {
+    isDirectory = false;
+  }
+  const pages: { path: string; html: string }[] = [];
+  if (isDirectory) {
+    const walk = (at: string, rel: string): void => {
+      for (const entry of readdirSync(at, { withFileTypes: true })) {
+        const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walk(path.join(at, entry.name), relPath);
+        else if (entry.isFile() && entry.name.endsWith(".html") && entry.name !== "proof-report.html") {
+          pages.push({ path: relPath, html: readFileSync(path.join(at, entry.name), "utf8") });
+        }
+      }
+    };
+    walk(input, "");
+    pages.sort((a, b) => a.path.localeCompare(b.path));
+    if (pages.length === 0) {
+      process.stderr.write(`Error: no .html pages found under ${input}\n`);
+      return 1;
+    }
+  } else {
+    const { source, exitCode } = readInput(input);
+    if (source === null) return exitCode;
+    pages.push({ path: path.basename(input), html: source });
+  }
 
-  const report = verifyDocument(source);
+  let writtenReport: string | null = null;
+  let proofReportSummary: { passed: number; total: number; ok: boolean } | null = null;
+  if (reportPath !== null) {
+    const siteName = isDirectory ? path.basename(path.resolve(input)) : path.basename(input, ".html");
+    const proofReport = buildProofReport(pages, { siteName });
+    writtenReport =
+      reportPath !== ""
+        ? reportPath
+        : isDirectory
+          ? path.join(input, "proof-report.html")
+          : path.join(path.dirname(input), "proof-report.html");
+    if (!writeOutput(writtenReport, proofReport.html)) return 1;
+    proofReportSummary = { passed: proofReport.passed, total: proofReport.total, ok: proofReport.ok };
+  }
 
+  if (!isDirectory) {
+    const report = verifyDocument(pages[0]?.html as string);
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            ok: report.ok,
+            file: input,
+            target: report.target,
+            bytes: report.bytes,
+            claims: report.claims.map((claim) => ({
+              name: claim.name,
+              ok: claim.ok,
+              detail: claim.detail,
+              ...(claim.expected !== undefined ? { expected: claim.expected } : {}),
+              ...(claim.actual !== undefined ? { actual: claim.actual } : {}),
+            })),
+            proof: report.proof,
+            ...(writtenReport !== null ? { report: writtenReport, guarantees: proofReportSummary } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return report.ok ? 0 : 1;
+    }
+    for (const claim of report.claims) {
+      process.stdout.write(`${claim.ok ? "PASS" : "FAIL"} ${claim.name}: ${claim.detail}\n`);
+    }
+    process.stdout.write(
+      report.ok
+        ? `Verified ${input}: all proof claims hold (${report.bytes} bytes, ${report.target} target)\n`
+        : `Verification FAILED for ${input}: ${report.claims.filter((c) => !c.ok).length} claim(s) failed\n`,
+    );
+    if (writtenReport !== null && proofReportSummary !== null) {
+      process.stdout.write(
+        `Proof report -> ${writtenReport} (passes ${proofReportSummary.passed} of ${proofReportSummary.total} guarantees)\n`,
+      );
+    }
+    return report.ok ? 0 : 1;
+  }
+
+  const proofReport = buildProofReport(pages, { siteName: path.basename(path.resolve(input)) });
   if (json) {
     process.stdout.write(
       `${JSON.stringify(
         {
-          ok: report.ok,
-          file: input,
-          target: report.target,
-          bytes: report.bytes,
-          claims: report.claims.map((claim) => ({
-            name: claim.name,
-            ok: claim.ok,
-            detail: claim.detail,
-            ...(claim.expected !== undefined ? { expected: claim.expected } : {}),
-            ...(claim.actual !== undefined ? { actual: claim.actual } : {}),
+          ok: proofReport.ok,
+          dir: input,
+          guarantees: { passed: proofReport.passed, total: proofReport.total },
+          pages: proofReport.pages.map((page) => ({
+            path: page.path,
+            ok: page.ok,
+            passed: page.passed,
+            total: page.total,
+            bytes: page.bytes,
+            totalBytes: page.totalBytes,
+            totalRequests: page.totalRequests,
+            claims: page.claims.map((claim) => ({ name: claim.name, ok: claim.ok, detail: claim.detail })),
           })),
-          proof: report.proof,
+          ...(writtenReport !== null ? { report: writtenReport } : {}),
         },
         null,
         2,
       )}\n`,
     );
-    return report.ok ? 0 : 1;
+    return proofReport.ok ? 0 : 1;
   }
-
-  for (const claim of report.claims) {
-    process.stdout.write(`${claim.ok ? "PASS" : "FAIL"} ${claim.name}: ${claim.detail}\n`);
+  for (const page of proofReport.pages) {
+    process.stdout.write(
+      `${page.ok ? "PASS" : "FAIL"} ${page.path}: ${page.passed} of ${page.total} guarantees (${page.bytes} bytes)\n`,
+    );
+    for (const claim of page.claims.filter((c) => !c.ok)) {
+      process.stdout.write(`  FAIL ${claim.name}: ${claim.detail}\n`);
+    }
   }
   process.stdout.write(
-    report.ok
-      ? `Verified ${input}: all proof claims hold (${report.bytes} bytes, ${report.target} target)\n`
-      : `Verification FAILED for ${input}: ${report.claims.filter((c) => !c.ok).length} claim(s) failed\n`,
+    proofReport.ok
+      ? `Verified ${input}: passes ${proofReport.passed} of ${proofReport.total} guarantees across ${pages.length} page(s)\n`
+      : `Verification FAILED for ${input}: passes ${proofReport.passed} of ${proofReport.total} guarantees across ${pages.length} page(s)\n`,
   );
-  return report.ok ? 0 : 1;
+  if (writtenReport !== null) process.stdout.write(`Proof report -> ${writtenReport}\n`);
+  return proofReport.ok ? 0 : 1;
 }
 
 /* ------------------------------------------------------------------ */
