@@ -57,8 +57,32 @@ export interface ThemePreset {
     headingTracking: string;
     /** Dark themes render on a dark paper colour. */
     dark?: boolean;
+    /**
+     * Layout personality (spec 3.20.1): themes differ in structure,
+     * not only colour — container width, type scale, heading
+     * alignment, header treatment, card rhythm.
+     */
+    layout: {
+        containerWidth: string;
+        baseSize: string;
+        h1Size: string;
+        h2Size: string;
+        h3Size: string;
+        headingAlign: "left" | "center";
+        headingWeight: string;
+        navSize: string;
+        header: "plain" | "brand" | "dark" | "border";
+        cardPadding: string;
+        eyebrowTracking: string;
+    };
 }
 export declare const THEME_PRESETS: ThemePreset[];
+/** Retired recolor-only themes (pre-3.20.1) map to the closest layout theme. */
+export declare const RETIRED_THEME_MAP: Record<string, string>;
+export declare function resolveThemePreset(id: string): {
+    preset: ThemePreset;
+    migratedFrom: string | null;
+} | null;
 export declare function themePreset(id: string): ThemePreset | null;
 export interface ContrastPairResult {
     label: string;
@@ -112,8 +136,10 @@ export interface ThemePlan {
     stylesSource: string | null;
     /** True when kelik.json must gain "styles": stylesPath. */
     setStylesPath: boolean;
-    /** Layout file → rewritten source (font changes), when layouts exist. */
+    /** Layout file → rewritten source, when layouts exist. */
     layoutSources: Record<string, string>;
+    /** Page file → rewritten source (STYLE layout personality). */
+    pageSources: Record<string, string>;
     fonts: {
         heading: string;
         body: string;
@@ -127,12 +153,8 @@ export declare function printStylesBlock(classes: ClassDefNode[], indent?: strin
 export declare function printStylesFile(classes: ClassDefNode[], headerNote: string): string;
 /** Merge theme classes into an existing styles file (same-named classes replaced). */
 export declare function mergeThemeStyles(existingSource: string | null, theme: ClassDefNode[]): string;
-/**
- * Rewrite layout fonts via span edits: STYLE-level FONT becomes
- * the body stack; H1/H2/H3/HEADER rule FONTs become the heading
- * stack (inserted when a rule exists without one). Returns null
- * when the layout has no STYLE block to edit.
- */
+export declare function themedStyleSource(source: string, preset: ThemePreset, palette: ThemePalette, themeClassDefs?: ClassDefNode[]): string | null;
+/** Back-compat wrapper: theme a layout file. */
 export declare function themedLayoutSource(source: string, fonts: {
     heading: string;
     body: string;
@@ -158,3 +180,35 @@ export declare function themeCandidate(project: KelikProject, files: FileProvide
     project: KelikProject;
     files: FileProvider;
 };
+export interface ThemeManifest {
+    kelikTheme: 1;
+    name: string;
+    description?: string;
+    palette: {
+        brand: string;
+        accent: string;
+        paper: string;
+        ink: string;
+        surface: string;
+        muted: string;
+    };
+    fonts: {
+        heading: string;
+        body: string;
+    };
+    radius: string;
+    buttonRadius: string;
+    shadow: "soft" | "card" | "none";
+    sectionPadding: string;
+    headingTracking: string;
+    dark?: boolean;
+    layout: ThemePreset["layout"];
+}
+/** Validate an imported theme manifest. Unsafe content is rejected, never sanitised silently. */
+export declare function validateThemeManifest(input: unknown): ThemePreset;
+export declare function themeManifest(preset: ThemePreset): ThemeManifest;
+/**
+ * Read kelik-theme.json from a theme .zip (stored or deflated
+ * entries). Any executable entry refuses the whole import.
+ */
+export declare function themeManifestFromZip(bytes: Buffer): unknown;

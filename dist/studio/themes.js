@@ -18,7 +18,8 @@
  * If no adjustment can satisfy every pair, the apply is
  * refused (KL3135) and nothing changes.
  */
-import { parseLayoutFile, parseStylesFile } from "../parser.js";
+import { parse, parseLayoutFile, parseStylesFile } from "../parser.js";
+import { inflateRawSync } from "node:zlib";
 import { contrastRatio } from "../proof.js";
 import { suggestContrastFix } from "../a11y.js";
 import { overlayProvider } from "../editor/model.js";
@@ -29,103 +30,85 @@ const SERIF = "Georgia, 'Times New Roman', Times, serif";
 const CONDENSED = "'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif";
 export const THEME_PRESETS = [
     {
-        id: "studio-ink",
-        name: "Studio Ink",
-        description: "Deep navy and warm paper with editorial serif headings — calm, premium, trustworthy.",
-        palette: { brand: "#1D3A8F", accent: "#C4902B", paper: "#FBFAF7", ink: "#16233F", surface: "#EEF1F8", muted: "#5A6B8C" },
-        fonts: { heading: SERIF, body: SANS },
-        radius: "18px",
-        buttonRadius: "999px",
-        shadow: "soft",
-        sectionPadding: "64px 0",
-        headingTracking: "-0.01em",
+        id: "editorial",
+        name: "Editorial",
+        description: "Magazine layout: narrow reading column, large serif headlines, left-aligned, hairline rules, square corners.",
+        palette: { brand: "#7A1F2B", accent: "#B7791F", paper: "#FCFAF5", ink: "#1F1B16", surface: "#F1EADF", muted: "#6B5D4F" },
+        fonts: { heading: SERIF, body: SERIF },
+        radius: "2px", buttonRadius: "2px", shadow: "none",
+        sectionPadding: "80px 0", headingTracking: "-0.01em",
+        layout: { containerWidth: "860px", baseSize: "19px", h1Size: "64px", h2Size: "42px", h3Size: "26px", headingAlign: "left", headingWeight: "700", navSize: "15px", header: "border", cardPadding: "28px", eyebrowTracking: "0.22em" },
     },
     {
-        id: "terracotta-warm",
-        name: "Terracotta Warm",
-        description: "Sun-baked clay, cream and olive — handmade warmth for makers, food and interiors.",
-        palette: { brand: "#A45A43", accent: "#7A7C46", paper: "#FDF8F1", ink: "#33231C", surface: "#F6EBDD", muted: "#7C6659" },
-        fonts: { heading: SERIF, body: SANS },
-        radius: "20px",
-        buttonRadius: "999px",
-        shadow: "soft",
-        sectionPadding: "60px 0",
-        headingTracking: "0em",
-    },
-    {
-        id: "forest-craft",
-        name: "Forest Craft",
-        description: "Deep green, moss and stone — grounded and honest for trades, gardens and the outdoors.",
-        palette: { brand: "#1E5B3F", accent: "#B7791F", paper: "#F7F8F3", ink: "#1C2A21", surface: "#E9EFE3", muted: "#5C6E60" },
-        fonts: { heading: SANS, body: SANS },
-        radius: "14px",
-        buttonRadius: "10px",
-        shadow: "card",
-        sectionPadding: "56px 0",
-        headingTracking: "-0.02em",
-    },
-    {
-        id: "mono-minimal",
-        name: "Mono Minimal",
-        description: "Black, white and one sharp accent — gallery-clean for portfolios and studios.",
-        palette: { brand: "#111111", accent: "#E4572E", paper: "#FFFFFF", ink: "#111111", surface: "#F4F4F4", muted: "#5F5F5F" },
-        fonts: { heading: SANS, body: SANS },
-        radius: "6px",
-        buttonRadius: "6px",
-        shadow: "none",
-        sectionPadding: "72px 0",
-        headingTracking: "-0.03em",
-    },
-    {
-        id: "sunset-bold",
-        name: "Sunset Bold",
-        description: "Vivid coral and plum on warm white — energetic for fitness, food and events.",
+        id: "bold-commerce",
+        name: "Bold Commerce",
+        description: "Shop-first layout: wide canvas, huge condensed centred headlines, pill buttons, chunky shadowed cards.",
         palette: { brand: "#D64541", accent: "#6C3483", paper: "#FFF9F5", ink: "#2B1A24", surface: "#FDEEE6", muted: "#7A5A63" },
         fonts: { heading: CONDENSED, body: SANS },
-        radius: "22px",
-        buttonRadius: "999px",
-        shadow: "soft",
-        sectionPadding: "60px 0",
-        headingTracking: "0.02em",
+        radius: "24px", buttonRadius: "999px", shadow: "card",
+        sectionPadding: "48px 0", headingTracking: "0.01em",
+        layout: { containerWidth: "1320px", baseSize: "18px", h1Size: "76px", h2Size: "52px", h3Size: "30px", headingAlign: "center", headingWeight: "800", navSize: "17px", header: "brand", cardPadding: "20px", eyebrowTracking: "0.08em" },
     },
     {
-        id: "slate-professional",
-        name: "Slate Professional",
-        description: "Slate blue and steel grey — precise and corporate for services and consultants.",
-        palette: { brand: "#2F5D8A", accent: "#0E7C7B", paper: "#F8FAFC", ink: "#1E2A38", surface: "#EAF0F6", muted: "#5B6B7C" },
+        id: "minimal-portfolio",
+        name: "Minimal Portfolio",
+        description: "Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.",
+        palette: { brand: "#111111", accent: "#E4572E", paper: "#FFFFFF", ink: "#111111", surface: "#F4F4F4", muted: "#5F5F5F" },
         fonts: { heading: SANS, body: SANS },
-        radius: "12px",
-        buttonRadius: "8px",
-        shadow: "card",
-        sectionPadding: "52px 0",
-        headingTracking: "-0.015em",
+        radius: "0px", buttonRadius: "0px", shadow: "none",
+        sectionPadding: "96px 0", headingTracking: "-0.03em",
+        layout: { containerWidth: "980px", baseSize: "17px", h1Size: "40px", h2Size: "30px", h3Size: "20px", headingAlign: "left", headingWeight: "500", navSize: "14px", header: "plain", cardPadding: "32px", eyebrowTracking: "0.3em" },
     },
     {
-        id: "blush-editorial",
-        name: "Blush Editorial",
-        description: "Soft blush, cocoa and gold serif — elegant for beauty, weddings and boutiques.",
-        palette: { brand: "#9C4A5E", accent: "#B08D3E", paper: "#FDF7F4", ink: "#38242B", surface: "#F8EAE4", muted: "#7D6268" },
+        id: "warm-local",
+        name: "Warm Local Business",
+        description: "Friendly local layout: centred serif headings, rounded cards, soft shadows, generous spacing.",
+        palette: { brand: "#A45A43", accent: "#7A7C46", paper: "#FDF8F1", ink: "#33231C", surface: "#F6EBDD", muted: "#7C6659" },
         fonts: { heading: SERIF, body: SANS },
-        radius: "24px",
-        buttonRadius: "999px",
-        shadow: "soft",
-        sectionPadding: "68px 0",
-        headingTracking: "0.01em",
+        radius: "28px", buttonRadius: "999px", shadow: "soft",
+        sectionPadding: "64px 0", headingTracking: "0em",
+        layout: { containerWidth: "1120px", baseSize: "18px", h1Size: "54px", h2Size: "40px", h3Size: "26px", headingAlign: "center", headingWeight: "600", navSize: "16px", header: "plain", cardPadding: "30px", eyebrowTracking: "0.14em" },
     },
     {
-        id: "midnight-neon",
-        name: "Midnight Neon",
-        description: "Near-black canvas, electric blue and lime — a dark theme for tech and nightlife.",
+        id: "dark-studio",
+        name: "Dark Studio",
+        description: "Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.",
         palette: { brand: "#2E7CF6", accent: "#B6F09C", paper: "#0B1220", ink: "#EAF1FF", surface: "#141E33", muted: "#9DB2D8" },
         fonts: { heading: SANS, body: SANS },
-        radius: "16px",
-        buttonRadius: "999px",
-        shadow: "soft",
-        sectionPadding: "64px 0",
-        headingTracking: "-0.02em",
-        dark: true,
+        radius: "16px", buttonRadius: "999px", shadow: "soft",
+        sectionPadding: "72px 0", headingTracking: "-0.02em", dark: true,
+        layout: { containerWidth: "1280px", baseSize: "18px", h1Size: "68px", h2Size: "44px", h3Size: "26px", headingAlign: "left", headingWeight: "800", navSize: "15px", header: "dark", cardPadding: "26px", eyebrowTracking: "0.18em" },
+    },
+    {
+        id: "classic-corporate",
+        name: "Classic Corporate",
+        description: "Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.",
+        palette: { brand: "#1D3A8F", accent: "#0E7C7B", paper: "#F8FAFC", ink: "#1E2A38", surface: "#EAF0F6", muted: "#5B6B7C" },
+        fonts: { heading: SANS, body: SANS },
+        radius: "8px", buttonRadius: "8px", shadow: "card",
+        sectionPadding: "44px 0", headingTracking: "-0.015em",
+        layout: { containerWidth: "1200px", baseSize: "17px", h1Size: "48px", h2Size: "36px", h3Size: "24px", headingAlign: "left", headingWeight: "700", navSize: "16px", header: "brand", cardPadding: "22px", eyebrowTracking: "0.1em" },
     },
 ];
+/** Retired recolor-only themes (pre-3.20.1) map to the closest layout theme. */
+export const RETIRED_THEME_MAP = {
+    "studio-ink": "classic-corporate",
+    "terracotta-warm": "warm-local",
+    "forest-craft": "warm-local",
+    "mono-minimal": "minimal-portfolio",
+    "sunset-bold": "bold-commerce",
+    "slate-professional": "classic-corporate",
+    "blush-editorial": "editorial",
+    "midnight-neon": "dark-studio",
+};
+export function resolveThemePreset(id) {
+    const direct = THEME_PRESETS.find((p) => p.id === id);
+    if (direct)
+        return { preset: direct, migratedFrom: null };
+    const mapped = RETIRED_THEME_MAP[id];
+    const preset = mapped ? THEME_PRESETS.find((p) => p.id === mapped) : undefined;
+    return preset ? { preset, migratedFrom: id } : null;
+}
 export function themePreset(id) {
     return THEME_PRESETS.find((p) => p.id === id) ?? null;
 }
@@ -312,7 +295,7 @@ export function themeClasses(preset, palette) {
             prop("COLOR", palette.brand, "brand"),
             prop("WEIGHT", "700"),
             prop("SIZE", "14px"),
-            prop("LETTERSPACING", "0.14em"),
+            prop("LETTERSPACING", preset.layout.eyebrowTracking),
         ]),
         classDef("hero-photo", [
             prop("RADIUS", preset.radius),
@@ -323,7 +306,7 @@ export function themeClasses(preset, palette) {
             prop("BACKGROUND", preset.dark ? palette.surface : "#FFFFFF"),
             prop("BORDER", `1px solid ${cardBorder}`),
             prop("RADIUS", preset.radius),
-            prop("PADDING", "26px"),
+            prop("PADDING", preset.layout.cardPadding),
             prop("SHADOW", preset.shadow),
         ], {
             hover: [prop("LIFT", "3px")],
@@ -404,63 +387,159 @@ export function mergeThemeStyles(existingSource, theme) {
     return printStylesFile([...theme, ...kept], "Project class library. Theme classes are managed by Kelik Studio (Themes); your own classes are kept.");
 }
 /**
- * Rewrite layout fonts via span edits: STYLE-level FONT becomes
- * the body stack; H1/H2/H3/HEADER rule FONTs become the heading
- * stack (inserted when a rule exists without one). Returns null
- * when the layout has no STYLE block to edit.
+ * Rewrite a page/layout STYLE block for a theme (spec 3.20.1):
+ * layout structure, not only colour — container width, type
+ * scale, heading alignment/weight, header treatment, nav size,
+ * button shape — plus fonts and the theme class library merged
+ * into STYLES when present. Content is never touched.
  */
-export function themedLayoutSource(source, fonts, themeClassDefs) {
-    const { layout } = parseLayoutFile(source);
-    const style = layout?.style ?? null;
-    if (style === null && !layout?.styles)
+function primaryFont(stack) {
+    return (stack.split(",")[0] ?? stack).trim().replace(/^'|'$/g, "");
+}
+export function themedStyleSource(source, preset, palette, themeClassDefs) {
+    const page = parse(source).ast?.page ?? null;
+    const layoutFile = page?.style ? null : parseLayoutFile(source).layout;
+    const style = page?.style ?? layoutFile?.style ?? null;
+    const styles = page?.styles ?? layoutFile?.styles ?? null;
+    if (style === null && page !== null) {
+        // No STYLE block yet: the theme installs one after HEAD so
+        // the layout personality applies to plain pages too.
+        const L = preset.layout;
+        const headerBg = L.header === "brand" ? palette.brand : L.header === "dark" ? "#0B1220" : palette.paper;
+        const headerFg = L.header === "brand" ? palette.onBrand : L.header === "dark" ? "#EAF1FF" : palette.ink;
+        const block = [
+            "STYLE",
+            `    BACKGROUND "${palette.paper}"`,
+            `    COLOR "${palette.ink}"`,
+            `    SIZE "${L.baseSize}"`,
+            `    WIDTH "${L.containerWidth}"`,
+            `    FONT "${escapeKelikString(primaryFont(preset.fonts.body))}"`,
+            "    HEADER",
+            `        BACKGROUND "${headerBg}"`,
+            `        COLOR "${headerFg}"`,
+            "    END",
+            "    NAV",
+            `        SIZE "${L.navSize}"`,
+            "    END",
+            "    H1",
+            `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
+            `        SIZE "${L.h1Size}"`,
+            `        ALIGN "${L.headingAlign}"`,
+            `        WEIGHT "${L.headingWeight}"`,
+            "    END",
+            "    H2",
+            `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
+            `        SIZE "${L.h2Size}"`,
+            `        ALIGN "${L.headingAlign}"`,
+            `        WEIGHT "${L.headingWeight}"`,
+            "    END",
+            "    H3",
+            `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
+            `        SIZE "${L.h3Size}"`,
+            "    END",
+            "    LINK",
+            `        COLOR "${palette.brand}"`,
+            "    END",
+            "    BUTTON",
+            `        BACKGROUND "${palette.brand}"`,
+            `        COLOR "${palette.onBrand}"`,
+            `        RADIUS "${preset.buttonRadius}"`,
+            "    END",
+            "END STYLE",
+            "",
+        ].join("\n");
+        const headEnd = page.head?.span.endLine ?? 1;
+        const lines = source.split("\n");
+        lines.splice(headEnd, 0, block);
+        return lines.join("\n");
+    }
+    if (style === null && !styles)
         return null;
+    const L = preset.layout;
     const edits = [];
-    const setFont = (props, stack, insertAt) => {
-        const existing = props.find((p) => p.name === "FONT");
-        if (existing?.valueSpan) {
+    const setProp = (props, name, value, insertAt) => {
+        const existing = props.find((p) => p.name === name);
+        if (existing?.token) {
+            // A TOKEN reference would override the literal; rewrite the line.
             edits.push({
-                line: existing.valueSpan.line,
-                column: existing.valueSpan.column,
-                endLine: existing.valueSpan.endLine,
-                endColumn: existing.valueSpan.endColumn,
-                newText: `"${escapeKelikString(stack)}"`,
+                line: existing.span.line, column: existing.span.column,
+                endLine: existing.span.endLine, endColumn: existing.span.endColumn,
+                newText: `${name} "${escapeKelikString(value)}"`,
+            });
+        }
+        else if (existing?.valueSpan) {
+            edits.push({
+                line: existing.valueSpan.line, column: existing.valueSpan.column,
+                endLine: existing.valueSpan.endLine, endColumn: existing.valueSpan.endColumn,
+                newText: `"${escapeKelikString(value)}"`,
             });
         }
         else if (insertAt) {
             edits.push({
-                line: insertAt.line,
-                column: insertAt.column,
-                endLine: insertAt.line,
-                endColumn: insertAt.column,
-                newText: `    FONT "${escapeKelikString(stack)}"\n`,
+                line: insertAt.line, column: insertAt.column,
+                endLine: insertAt.line, endColumn: insertAt.column,
+                newText: `    ${name} "${escapeKelikString(value)}"\n`,
             });
         }
     };
     if (style !== null) {
-        setFont(style.props, fonts.body, { line: style.span.line + 1, column: 1 });
+        const at = { line: style.span.line + 1, column: 1 };
+        setProp(style.props, "BACKGROUND", palette.paper, at);
+        setProp(style.props, "COLOR", palette.ink, at);
+        setProp(style.props, "SIZE", L.baseSize, at);
+        setProp(style.props, "WIDTH", L.containerWidth, at);
+        setProp(style.props, "FONT", primaryFont(preset.fonts.body), at);
+        const headerBg = L.header === "brand" ? palette.brand : L.header === "dark" ? "#0B1220" : palette.paper;
+        const headerFg = L.header === "brand" ? palette.onBrand : L.header === "dark" ? "#EAF1FF" : palette.ink;
         for (const rule of style.rules) {
-            if (["H1", "H2", "H3", "HEADER"].includes(rule.selector.toUpperCase())) {
-                setFont(rule.props, fonts.heading, { line: rule.span.line + 1, column: 1 });
+            const sel = rule.selector.toUpperCase();
+            const rat = { line: rule.span.line + 1, column: 1 };
+            if (sel === "H1" || sel === "H2" || sel === "H3") {
+                setProp(rule.props, "FONT", primaryFont(preset.fonts.heading), rat);
+                setProp(rule.props, "SIZE", sel === "H1" ? L.h1Size : sel === "H2" ? L.h2Size : L.h3Size, rat);
+                setProp(rule.props, "ALIGN", L.headingAlign, rat);
+                setProp(rule.props, "WEIGHT", L.headingWeight, rat);
+                setProp(rule.props, "COLOR", palette.ink, rat);
+            }
+            else if (sel === "HEADER") {
+                setProp(rule.props, "FONT", primaryFont(preset.fonts.heading), rat);
+                setProp(rule.props, "BACKGROUND", headerBg, rat);
+                setProp(rule.props, "COLOR", headerFg, rat);
+                if (L.header === "border")
+                    setProp(rule.props, "BORDERBOTTOM", `2px solid ${palette.ink}`, rat);
+            }
+            else if (sel === "NAV") {
+                setProp(rule.props, "SIZE", L.navSize, rat);
+                setProp(rule.props, "COLOR", headerFg, rat);
+            }
+            else if (sel === "LINK") {
+                setProp(rule.props, "COLOR", palette.brand, rat);
+            }
+            else if (sel === "BUTTON") {
+                setProp(rule.props, "BACKGROUND", palette.brand, rat);
+                setProp(rule.props, "COLOR", palette.onBrand, rat);
+                setProp(rule.props, "RADIUS", preset.buttonRadius, rat);
             }
         }
     }
-    // Merge theme classes into the layout's own STYLES library
-    // when it has one (same-named classes replaced, others kept).
-    if (themeClassDefs && layout?.styles) {
+    if (themeClassDefs && styles) {
         const themeNames = new Set(themeClassDefs.map((c) => c.name));
-        const kept = layout.styles.classes.filter((c) => !themeNames.has(c.name));
-        const span = layout.styles.span;
+        const kept = styles.classes.filter((c) => !themeNames.has(c.name));
+        const span = styles.span;
         edits.push({
-            line: span.line,
-            column: span.column,
-            endLine: span.endLine,
-            endColumn: span.endColumn,
-            newText: printStylesBlock([...themeClassDefs, ...kept]),
+            line: span.line, column: span.column,
+            endLine: span.endLine, endColumn: span.endColumn,
+            newText: printStylesBlock([...themeClassDefs, ...kept]) + "\n",
         });
     }
     if (edits.length === 0)
         return null;
     return applyFixEdits(source, edits);
+}
+/** Back-compat wrapper: theme a layout file. */
+export function themedLayoutSource(source, fonts, themeClassDefs) {
+    const preset = THEME_PRESETS[0];
+    return themedStyleSource(source, { ...preset, fonts }, resolveThemePalette(preset.palette).palette, themeClassDefs);
 }
 /**
  * Build the full theme plan for a project: resolved palette,
@@ -521,7 +600,7 @@ export function planTheme(project, files, preset, customPalette) {
                 }
             }
         }
-        const themed = themedLayoutSource(source, preset.fonts, classDefs);
+        const themed = themedStyleSource(source, preset, palette, classDefs);
         if (themed !== null)
             layoutSources[layoutPath] = themed;
     }
@@ -538,6 +617,15 @@ export function planTheme(project, files, preset, customPalette) {
         stylesSource = mergeThemeStyles(files.read(stylesPath), classDefs);
         setStylesPath = true;
     }
+    const pageSources = {};
+    for (const page of project.pages) {
+        const source = files.read(page.file);
+        if (source === null)
+            continue;
+        const themed = themedStyleSource(source, preset, palette, classDefs);
+        if (themed !== null && themed !== source)
+            pageSources[page.file] = themed;
+    }
     return {
         presetId: customPalette ? "custom" : preset.id,
         presetName: customPalette ? "Custom colours" : preset.name,
@@ -549,6 +637,7 @@ export function planTheme(project, files, preset, customPalette) {
         stylesSource,
         setStylesPath,
         layoutSources,
+        pageSources,
         fonts: preset.fonts,
     };
 }
@@ -559,7 +648,7 @@ export function planTheme(project, files, preset, customPalette) {
  * same changes through the store behind the build gate.
  */
 export function themeCandidate(project, files, plan) {
-    const overlay = { ...plan.layoutSources };
+    const overlay = { ...plan.layoutSources, ...plan.pageSources };
     if (plan.stylesSource !== null)
         overlay[plan.stylesPath] = plan.stylesSource;
     const candidate = {
@@ -569,5 +658,135 @@ export function themeCandidate(project, files, plan) {
         theme: { id: plan.presetId, name: plan.presetName },
     };
     return { project: candidate, files: overlayProvider(files, overlay) };
+}
+const PX = /^\d{1,4}px$/;
+const PADDING = /^\d{1,3}px( (\d{1,3}px|0))?$/;
+const EM = /^-?\d(\.\d+)?em$/;
+const SAFE_FONT = /^[A-Za-z0-9 ,'"-]+$/;
+function manifestError(message) {
+    throw new EditorError("KE-THEME", `That theme file was refused: ${message}`);
+}
+/** Validate an imported theme manifest. Unsafe content is rejected, never sanitised silently. */
+export function validateThemeManifest(input) {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+        manifestError("it is not a Kelik theme manifest (kelik-theme.json).");
+    }
+    const m = input;
+    const raw = JSON.stringify(m);
+    if (/<\s*script|javascript:|url\s*\(|expression\s*\(|@import/i.test(raw)) {
+        manifestError("it contains script or external-resource references. Themes are design tokens only.");
+    }
+    if (m.kelikTheme !== 1)
+        manifestError("missing \"kelikTheme\": 1.");
+    const name = typeof m.name === "string" ? m.name.trim() : "";
+    if (!name || name.length > 60)
+        manifestError("give the theme a name (up to 60 characters).");
+    const palette = (m.palette ?? {});
+    for (const key of ["brand", "accent", "paper", "ink", "surface", "muted"]) {
+        if (typeof palette[key] !== "string" || !isHexColour(palette[key])) {
+            manifestError(`palette.${key} must be a hex colour like #1D3A8F.`);
+        }
+    }
+    const fonts = (m.fonts ?? {});
+    for (const key of ["heading", "body"]) {
+        const value = fonts[key];
+        if (typeof value !== "string" || value.length > 120 || !SAFE_FONT.test(value)) {
+            manifestError(`fonts.${key} must be a plain font stack.`);
+        }
+    }
+    const layout = (m.layout ?? {});
+    for (const key of ["containerWidth", "baseSize", "h1Size", "h2Size", "h3Size", "navSize", "cardPadding"]) {
+        if (typeof layout[key] !== "string" || !PX.test(layout[key])) {
+            manifestError(`layout.${key} must be a pixel size like 1120px.`);
+        }
+    }
+    if (layout.headingAlign !== "left" && layout.headingAlign !== "center") {
+        manifestError("layout.headingAlign must be \"left\" or \"center\".");
+    }
+    if (!["plain", "brand", "dark", "border"].includes(String(layout.header))) {
+        manifestError("layout.header must be plain, brand, dark or border.");
+    }
+    if (typeof layout.headingWeight !== "string" || !/^[1-9]00$/.test(layout.headingWeight)) {
+        manifestError("layout.headingWeight must be 100-900.");
+    }
+    if (typeof layout.eyebrowTracking !== "string" || !EM.test(layout.eyebrowTracking)) {
+        manifestError("layout.eyebrowTracking must be like 0.14em.");
+    }
+    if (typeof m.radius !== "string" || !PX.test(m.radius))
+        manifestError("radius must be a pixel size.");
+    if (typeof m.buttonRadius !== "string" || !PX.test(m.buttonRadius))
+        manifestError("buttonRadius must be a pixel size.");
+    if (!["soft", "card", "none"].includes(String(m.shadow)))
+        manifestError("shadow must be soft, card or none.");
+    if (typeof m.sectionPadding !== "string" || !PADDING.test(m.sectionPadding))
+        manifestError("sectionPadding must be like \"64px 0\" or \"64px\".");
+    if (typeof m.headingTracking !== "string" || !EM.test(m.headingTracking))
+        manifestError("headingTracking must be like -0.01em.");
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "imported";
+    return {
+        id: `imported-${slug}`,
+        name,
+        description: typeof m.description === "string" ? m.description.slice(0, 200) : "Imported theme.",
+        palette: palette,
+        fonts: fonts,
+        radius: m.radius,
+        buttonRadius: m.buttonRadius,
+        shadow: m.shadow,
+        sectionPadding: m.sectionPadding,
+        headingTracking: m.headingTracking,
+        dark: m.dark === true,
+        layout: layout,
+    };
+}
+export function themeManifest(preset) {
+    return {
+        kelikTheme: 1,
+        name: preset.name,
+        description: preset.description,
+        palette: preset.palette,
+        fonts: preset.fonts,
+        radius: preset.radius,
+        buttonRadius: preset.buttonRadius,
+        shadow: preset.shadow,
+        sectionPadding: preset.sectionPadding,
+        headingTracking: preset.headingTracking,
+        dark: preset.dark === true,
+        layout: preset.layout,
+    };
+}
+/**
+ * Read kelik-theme.json from a theme .zip (stored or deflated
+ * entries). Any executable entry refuses the whole import.
+ */
+export function themeManifestFromZip(bytes) {
+    let offset = 0;
+    let manifest = null;
+    while (offset + 30 <= bytes.length) {
+        const signature = bytes.readUInt32LE(offset);
+        if (signature !== 0x04034b50)
+            break;
+        const method = bytes.readUInt16LE(offset + 8);
+        const compressedSize = bytes.readUInt32LE(offset + 18);
+        const nameLength = bytes.readUInt16LE(offset + 26);
+        const extraLength = bytes.readUInt16LE(offset + 28);
+        const name = bytes.subarray(offset + 30, offset + 30 + nameLength).toString("utf8");
+        const dataStart = offset + 30 + nameLength + extraLength;
+        const data = bytes.subarray(dataStart, dataStart + compressedSize);
+        if (/\.(js|mjs|cjs|html?|php|exe|sh|bat|ps1)$/i.test(name) || name.includes("..")) {
+            manifestError(`the zip contains "${name}". Theme zips may only carry kelik-theme.json and images.`);
+        }
+        if (/(^|\/)kelik-theme\.json$/i.test(name)) {
+            manifest = (method === 8 ? inflateRawSync(data) : data).toString("utf8");
+        }
+        offset = dataStart + compressedSize;
+    }
+    if (manifest === null)
+        manifestError("no kelik-theme.json found inside the zip.");
+    try {
+        return JSON.parse(manifest);
+    }
+    catch {
+        return manifestError("kelik-theme.json is not valid JSON.");
+    }
 }
 //# sourceMappingURL=themes.js.map

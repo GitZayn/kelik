@@ -33,3 +33,13 @@ export interface MenuUpdate {
  * must still build + verify (link checks catch broken menus).
  */
 export declare function applyMenus(store: EditorStore, items: MenuUpdate[]): Promise<MenuItem[]>;
+export declare function slugifyPageTitle(title: string): string;
+export interface AddPageInput {
+    title: string;
+    slug?: string;
+    /** Duplicate this page file instead of starting blank. */
+    duplicateOf?: string;
+    inMenu?: boolean;
+}
+export declare function addPage(store: EditorStore, input: AddPageInput): Promise<MenuItem[]>;
+export declare function deletePage(store: EditorStore, file: string): Promise<MenuItem[]>;
