@@ -325,6 +325,44 @@ function printBodyNode(node, level, out) {
             out.push(`${indent(level)}END MOSAIC`);
             return;
         }
+        case "Shop": {
+            out.push(`${indent(level)}SHOP ${quoted(node.id)}`);
+            printProps(node.props, level + 1, out);
+            for (const product of node.products) {
+                out.push(`${indent(level + 1)}PRODUCT ${quoted(product.sku)}`);
+                printProps(product.props, level + 2, out);
+                for (const attribute of product.attributes ?? []) {
+                    out.push(`${indent(level + 2)}ATTRIBUTE ${quoted(attribute.name)}`);
+                    printProps(attribute.props, level + 3, out);
+                    out.push(`${indent(level + 2)}END ATTRIBUTE`);
+                }
+                for (const variation of product.variations ?? []) {
+                    out.push(`${indent(level + 2)}VARIATION ${quoted(variation.sku)}`);
+                    printProps(variation.props, level + 3, out);
+                    out.push(`${indent(level + 2)}END VARIATION`);
+                }
+                out.push(`${indent(level + 1)}END PRODUCT`);
+            }
+            for (const discount of node.discounts) {
+                out.push(`${indent(level + 1)}DISCOUNT ${quoted(discount.code)}`);
+                printProps(discount.props, level + 2, out);
+                out.push(`${indent(level + 1)}END DISCOUNT`);
+            }
+            for (const [word, blocks] of [
+                ["SHIPPING", node.shipping ?? []],
+                ["TAX", node.taxes ?? []],
+                ["CHECKOUTFIELD", node.checkoutFields ?? []],
+                ["FXRATE", node.fxRates ?? []],
+            ]) {
+                for (const block of blocks) {
+                    out.push(`${indent(level + 1)}${word} ${quoted(block.id)}`);
+                    printProps(block.props, level + 2, out);
+                    out.push(`${indent(level + 1)}END ${word}`);
+                }
+            }
+            out.push(`${indent(level)}END SHOP`);
+            return;
+        }
         case "Consent": {
             out.push(`${indent(level)}CONSENT`);
             printProps(node.props, level + 1, out);
