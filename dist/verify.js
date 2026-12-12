@@ -1606,6 +1606,31 @@ export function verifyDocument(doc) {
                 problems.push("article:published_time meta is missing or altered");
             }
         }
+        if (proof.integrations.headExtras !== undefined) {
+            const claimed = proof.integrations.headExtras;
+            for (const link of claimed.links) {
+                const needle = `<link rel="${link.rel}" href="${link.href}"`;
+                if (!doc.includes(needle))
+                    problems.push(`head LINK "${link.rel}" "${link.href}" is missing or altered`);
+            }
+            for (const meta of claimed.meta) {
+                const needle = `<meta ${meta.kind}="${meta.key}" content="`;
+                if (!doc.includes(needle))
+                    problems.push(`head META ${meta.kind}:"${meta.key}" is missing or altered`);
+            }
+            for (const link of claimed.footerLinks) {
+                if (!doc.includes(`href="${link.href}"`))
+                    problems.push(`footer link "${link.label}" is missing or altered`);
+            }
+            for (const text of claimed.footerText) {
+                const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                if (!doc.includes(escaped))
+                    problems.push("footer text is missing or altered");
+            }
+            const canonicals = [...doc.matchAll(/<link rel="canonical"/g)].length;
+            if (canonicals > 1)
+                problems.push(`document has ${canonicals} canonical links; exactly one is allowed`);
+        }
         claims.push({
             name: "integrations",
             ok: problems.length === 0,

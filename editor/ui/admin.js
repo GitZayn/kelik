@@ -222,6 +222,7 @@
     { id: "shop", label: "Shop", icon: "◈" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
     { id: "menus", label: "Pages", icon: "≣" },
+    { id: "headfooter", label: "Head & Footer", icon: "⌗" },
     { id: "database", label: "Database", icon: "▤" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
@@ -304,6 +305,7 @@
     if (state.view === "shop") return renderShop(main);
     if (state.view === "extensions") return renderExtensions(main);
     if (state.view === "menus") return renderMenus(main);
+    if (state.view === "headfooter") return renderHeadFooter(main);
     if (state.view === "database") return renderDatabase(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
@@ -1130,6 +1132,196 @@
       clear(holder);
       holder.appendChild(alertBox("bad", "Publish could not load your site: " + ((e && e.message) || "unknown error") + ". Your live site is unchanged — reload Studio and try again."));
     });
+  }
+
+  /* ---------- Head & Footer (spec 3.20.4) ----------
+     Custom head links/meta (SEO, verification, feeds) and
+     footer links/text. Site-wide entries live in the layout
+     HEAD; per-page entries override. Risky tags (verification,
+     canonical, robots) need the English risk confirmation. */
+  function renderHeadFooter(main) {
+    main.appendChild(h("h1", { text: "Head & Footer" }));
+    main.appendChild(h("p", { class: "sub", text: "Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text. Site-wide entries apply to every page; page entries apply to one page and win over site-wide ones." }));
+    if (!state.siteId) { needSite(main); return; }
+    var holder = h("div", {}, [alertBox("info", "Loading head & footer…")]);
+    main.appendChild(holder);
+    siteApi("/head-footer").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error || "Could not load.")); return; }
+      drawHeadFooter(holder, data.headFooter);
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load head & footer."));
+    });
+  }
+
+  function drawHeadFooter(holder, view) {
+    clear(holder);
+    var msg = h("div", {});
+    holder.appendChild(msg);
+    var scopeSel = h("select", { class: "input" }, [
+      h("option", { value: "site", text: "Whole website (every page)" }),
+    ].concat(view.pages.map(function (p) {
+      return h("option", { value: "page:" + p.file, text: "Only this page: " + p.label });
+    })));
+    holder.appendChild(h("div", { class: "card" }, [
+      h("h3", { text: "Where do these apply?" }),
+      field("Scope", scopeSel, view.siteFile
+        ? "Site-wide entries are stored in your layout (" + view.siteFile + ") and inherited by every page."
+        : "This site has no layout, so site-wide entries are written to every page."),
+    ]));
+    var body = h("div", {});
+    holder.appendChild(body);
+
+    function currentData() {
+      if (scopeSel.value === "site") return JSON.parse(JSON.stringify(view.site));
+      var file = scopeSel.value.slice(5);
+      var page = view.pages.filter(function (p) { return p.file === file; })[0];
+      return JSON.parse(JSON.stringify(page ? page.data : { links: [], meta: [], footerLinks: [], footerText: [] }));
+    }
+
+    function rowEditor(title, hint, rows, fields, addLabel, blank) {
+      var card = h("div", { class: "card" }, [h("h3", { text: title }), h("p", { class: "sub", text: hint })]);
+      var list = h("div", {});
+      card.appendChild(list);
+      function draw() {
+        clear(list);
+        if (rows.length === 0) list.appendChild(h("p", { class: "sub", text: "None yet — add one below." }));
+        rows.forEach(function (row, i) {
+          var inputs = fields.map(function (f) {
+            var input;
+            if (f.options) {
+              input = h("select", { class: "input" }, f.options.map(function (o) {
+                return h("option", { value: o, text: o });
+              }));
+              input.value = row[f.key] || f.options[0];
+            } else {
+              input = textInput(row[f.key] || "", { placeholder: f.placeholder || "" });
+            }
+            input.addEventListener("input", function () { row[f.key] = input.value; });
+            input.addEventListener("change", function () { row[f.key] = input.value; });
+            return field(f.label, input);
+          });
+          list.appendChild(h("div", { class: "row" }, inputs.concat([
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Remove",
+              onclick: function () {
+                if (!window.confirm("Risk warning: remove this entry? Once published, search engines and visitors will no longer see it. You can re-add it later.")) return;
+                rows.splice(i, 1); draw();
+              },
+            }),
+          ])));
+        });
+      }
+      draw();
+      card.appendChild(h("button", {
+        class: "btn btn-ghost", type: "button", text: addLabel,
+        onclick: function () { rows.push(JSON.parse(JSON.stringify(blank))); draw(); },
+      }));
+      return card;
+    }
+
+    function drawBody() {
+      clear(body);
+      var data = currentData();
+      body.appendChild(rowEditor(
+        "Head links",
+        "rel + https address (+ optional type). Examples: alternate feed, icon, canonical, webmention. Stylesheets and scripts are refused here — they belong in Themes or a Custom code block.",
+        data.links,
+        [
+          { key: "rel", label: "rel", placeholder: "alternate" },
+          { key: "href", label: "Address (https)", placeholder: "https://example.com/feed.xml" },
+          { key: "type", label: "Type (optional)", placeholder: "application/rss+xml" },
+        ],
+        "Add head link",
+        { rel: "", href: "", type: "" }
+      ));
+      body.appendChild(rowEditor(
+        "Meta tags",
+        "For SEO and site verification. Kind name (robots, google-site-verification) or property (og:locale). Charset, viewport and refresh are refused.",
+        data.meta,
+        [
+          { key: "kind", label: "Kind", options: ["name", "property"] },
+          { key: "key", label: "Key", placeholder: "robots" },
+          { key: "content", label: "Content", placeholder: "index,follow" },
+        ],
+        "Add meta tag",
+        { kind: "name", key: "", content: "" }
+      ));
+      body.appendChild(rowEditor(
+        "Footer links",
+        "Shown in a footer nav at the end of the page. https, mailto:, tel: or site-relative addresses.",
+        data.footerLinks,
+        [
+          { key: "label", label: "Label", placeholder: "Privacy" },
+          { key: "href", label: "Address", placeholder: "https://example.com/privacy" },
+        ],
+        "Add footer link",
+        { label: "", href: "" }
+      ));
+      var textRows = data.footerText.map(function (t) { return { text: t }; });
+      body.appendChild(rowEditor(
+        "Footer text",
+        "Plain-text lines such as copyright or your address. No HTML — it is shown exactly as written.",
+        textRows,
+        [{ key: "text", label: "Text", placeholder: "Copyright 2026 Your Business" }],
+        "Add footer text",
+        { text: "" }
+      ));
+      body.appendChild(h("div", { class: "card" }, [
+        h("button", {
+          class: "btn", type: "button", text: "Save head & footer (draft)",
+          onclick: function () {
+            var payload = {
+              links: data.links.filter(function (r) { return r.rel.trim() !== "" || r.href.trim() !== ""; }),
+              meta: data.meta.filter(function (r) { return r.key.trim() !== "" || r.content.trim() !== ""; }),
+              footerLinks: data.footerLinks.filter(function (r) { return r.label.trim() !== "" || r.href.trim() !== ""; }),
+              footerText: textRows.map(function (r) { return r.text.trim(); }).filter(function (t) { return t !== ""; }),
+            };
+            var risky = payload.links.some(function (l) { return l.rel.trim().toLowerCase() === "canonical"; }) ||
+              payload.meta.some(function (m) { return /verification|robots/i.test(m.key); });
+            function save(riskConfirmed) {
+              var isSite = scopeSel.value === "site";
+              siteApi("/head-footer/apply", {
+                method: "POST",
+                body: {
+                  scope: isSite ? "site" : "page",
+                  file: isSite ? "" : scopeSel.value.slice(5),
+                  data: payload,
+                  riskConfirmed: riskConfirmed === true,
+                },
+              }).then(function (r) {
+                clear(msg);
+                if (r.code === "KE-RISK") { msg.appendChild(alertBox("bad", r.message)); return; }
+                if (!r.ok) { msg.appendChild(alertBox("bad", r.error || "Could not save.")); return; }
+                view = r.headFooter;
+                msg.appendChild(alertBox("ok", "Saved as a draft. Publish to make it live."));
+                drawBody();
+              }).catch(function (e) {
+                clear(msg);
+                msg.appendChild(alertBox("bad", e.message || "Could not save."));
+              });
+            }
+            if (risky) {
+              riskConfirm({
+                title: "Verification / SEO tag warning",
+                risks: [
+                  "Verification, canonical and robots tags control how search engines see this site.",
+                  "A wrong value can remove pages from search results or break site ownership verification.",
+                  "The change is a draft until you publish, and History on the Publish screen can roll back.",
+                ],
+                confirmLabel: "I understand — save",
+                onConfirm: function () { save(true); },
+              });
+            } else {
+              save(false);
+            }
+          },
+        }),
+      ]));
+    }
+    scopeSel.addEventListener("change", drawBody);
+    drawBody();
   }
 
   /* ---------- Settings ---------- */

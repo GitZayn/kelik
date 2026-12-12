@@ -7,6 +7,7 @@
  */
 import { getProp } from "./ast.js";
 import { stableStringify } from "./proof.js";
+import { headExtrasClaim } from "./head-extras.js";
 /**
  * The page's analytics provider: a GA4 measurement ID, "vercel"
  * (Vercel Web Analytics + Speed Insights, first-party scripts
@@ -248,7 +249,10 @@ export function proofIntegrationsClaim(ast) {
     const article = articleJsonLd(ast, title, descProp && typeof descProp.value === "string" ? descProp.value : undefined);
     if (article)
         claim.article = { headline: article.headline, datePublished: article.datePublished };
-    return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined
+    const extras = headExtrasClaim(ast);
+    if (extras)
+        claim.headExtras = extras;
+    return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined || claim.headExtras !== undefined
         ? claim
         : undefined;
 }

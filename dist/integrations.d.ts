@@ -6,7 +6,13 @@
  * the emitted document carries what the source declared.
  */
 import { type ProgramNode } from "./ast.js";
-/** The page's GA4 measurement ID, or null when absent/invalid. */
+import { type HeadExtrasClaim } from "./head-extras.js";
+/**
+ * The page's analytics provider: a GA4 measurement ID, "vercel"
+ * (Vercel Web Analytics + Speed Insights, first-party scripts
+ * served by the hosting platform — no cookies), or null when
+ * absent/invalid.
+ */
 export declare function analyticsId(ast: ProgramNode): string | null;
 /**
  * Canonical + social tags (spec 3.9): HEAD CANONICAL emits
@@ -71,5 +77,7 @@ export interface ProofIntegrationsClaim {
         headline: string;
         datePublished: string;
     };
+    /** Custom head links/meta + footer extras claim (spec 3.20.4). */
+    headExtras?: HeadExtrasClaim;
 }
 export declare function proofIntegrationsClaim(ast: ProgramNode): ProofIntegrationsClaim | undefined;

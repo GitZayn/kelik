@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
 **Version:** 3.20
-**Status:** Stable for the v3.20 compiler (spec 3.20). 3.20.3 (patch, spec stays 3.20) adds `ANALYTICS "vercel"` (Vercel Web Analytics + Speed Insights, §10.5); 3.20.2 adds the `CUSTOM` custom-code construct (§13.26: sandboxed, marked unverified in the proof, KL3173–KL3175) and hosted/editor Studio parity — full Builder elements, per-element class/id and scoped custom CSS in both Studios. Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.20 adds the total-page-weight speed budget (§6.7: BUDGET counts document + measured local subresources + asset-variant bytes; KL3022 names contributors and fails on an unmeasurable local file, KL3023 near-limit, KL3085 names request URLs; proof weight claim) and the shareable proof report (CLI + MCP `kelik_proof_report`, the 8th MCP tool) in the language layer, and the form inbox plus verify-gated version history/rollback in the CMS/Studio layer (§13.25). 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Status:** Stable for the v3.20 compiler (spec 3.20). 3.20.4 (patch, spec stays 3.20) adds custom head links/meta + footer extras in HEAD (LINK/META/FOOTERLINK/FOOTERTEXT, KL3176) with a Head & Footer screen in both Studios; 3.20.3 adds `ANALYTICS "vercel"` (Vercel Web Analytics + Speed Insights, §10.5); 3.20.2 adds the `CUSTOM` custom-code construct (§13.26: sandboxed, marked unverified in the proof, KL3173–KL3175) and hosted/editor Studio parity — full Builder elements, per-element class/id and scoped custom CSS in both Studios. Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.20 adds the total-page-weight speed budget (§6.7: BUDGET counts document + measured local subresources + asset-variant bytes; KL3022 names contributors and fails on an unmeasurable local file, KL3023 near-limit, KL3085 names request URLs; proof weight claim) and the shareable proof report (CLI + MCP `kelik_proof_report`, the 8th MCP tool) in the language layer, and the form inbox plus verify-gated version history/rollback in the CMS/Studio layer (§13.25). 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -5145,3 +5145,37 @@ CSS (`.class` rules only; `!important` and external imports
 refused). Adding a Custom code block or applying custom CSS
 shows an English risk warning first; publish stays
 verify-gated.
+
+### 13.27 Head & Footer extras (v3.20.4, spec 3.20)
+
+HEAD gains four repeatable constructs so users manage their own
+head links/meta and footer content in source: `LINK "rel"
+"https://…" ["type"]`, `META "name:key" "content"` /
+`META "property:key" "content"` (bare key = name; og:/twitter:/
+article: = property), `FOOTERLINK "Label" "href"` and
+`FOOTERTEXT "…"`. In a layout HEAD they apply site-wide; a page
+entry with the same identity (LINK rel+href, META kind+key,
+FOOTERLINK label+href) wins, FOOTERTEXT lines accumulate.
+Validation (**KL3176**): head-link hrefs are absolute https
+without credentials; rel is allowlisted (canonical, alternate,
+author, help, license, next, prev, search, me, webmention,
+pingback, dns-prefetch, preconnect, icon, apple-touch-icon,
+manifest, amphtml, archives, bookmark, tag) — stylesheet,
+import and script-bearing rels are refused, so code can never
+be smuggled through a `<link>` (CUSTOM is the marked-unverified
+route). A second canonical (with CANONICAL or another LINK) is
+refused. Meta keys charset/viewport/refresh/content-type are
+reserved, duplicate keys refused, content plain text ≤500
+chars. Footer hrefs are https/mailto:/tel:/site-relative only;
+footer text is plain text ≤300 chars, escaped, never raw HTML.
+Max 50 of each kind. The proof record claims the extras under
+integrations.headExtras; `kelik verify` recomputes their
+presence and refuses a document with more than one canonical.
+
+Both Studios carry a **Head & Footer** screen (editor sidebar,
+hosted tab): scope whole-website or one page, add/remove rows
+for head links, meta tags, footer links and footer text.
+Verification/canonical/robots changes require the English
+risk confirmation (server-enforced KE-RISK in the editor API);
+saves are build-gated drafts — a refused build leaves sources
+unchanged.
