@@ -88,6 +88,7 @@ import {
 import { buildSupabaseRuntime } from "../data/supabase/runtime.js";
 import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
+import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
@@ -851,7 +852,7 @@ export type SceneNode =
        * panel overlays the region and the data runtime mounts in it. */
       t: "data";
       table: string;
-      view: "table" | "form" | "stats" | "call" | "pay";
+      view: "table" | "form" | "stats" | "call" | "pay" | "shop";
       title: string;
       note: string;
       /** Field labels in schema order (static text). */
@@ -883,6 +884,8 @@ export type SceneNode =
       prm?: Record<string, string>;
       /** PAYBUTTON static href + runtime attrs (spec 3.7, view "pay"). */
       href?: string;
+      /** SHOP panel HTML (spec 3.17, view "shop"): compiler-rendered. */
+      shopHtml?: string;
       pl?: string;
       pa?: string;
       po?: string;
@@ -950,6 +953,7 @@ const EMPTY_SCENE_CTX: SceneBuildCtx = {
     hasBackToTop: false,
     hasSteps: false,
     hasMosaic: false,
+    hasShop: false,
     hasHoverReveal: false,
     hasVideoHero: false,
     hasVideoLightbox: false,
@@ -2258,6 +2262,22 @@ function sceneNode(
         h: 64,
       };
     }
+    case "Shop": {
+      const config = shopConfigFromNode(node);
+      const rows = Math.max(1, Math.ceil(config.products.length / 3));
+      return {
+        t: "data",
+        table: "",
+        view: "shop",
+        title: "",
+        note: "",
+        labels: shopVisibleTokens(config),
+        fields: [],
+        tail: "",
+        shopHtml: renderShopHtml(config),
+        h: 240 + rows * 360 + 720,
+      };
+    }
     case "Tabs": {
       xc.tabs += 1;
       const id = propString(node.props, "ID") ?? autoWidgetId("tabs", xc.tabs);
@@ -2888,6 +2908,10 @@ function mirrorNode(node: SceneNode, ctx: MirrorContext): string {
       if (node.view === "pay") {
         return `<section><p><a href="${escapeAttr(node.href ?? "#")}">${escapeHtml(node.tail)}</a></p></section>`;
       }
+      if (node.view === "shop") {
+        // Shop mirror (spec 3.17): identical compiler-rendered HTML.
+        return node.shopHtml ?? "";
+      }
       const head = `<h2>${escapeHtml(node.title)}</h2><p>${escapeHtml(node.note)}</p>`;
       if (node.view === "table") {
         const ths = node.labels.map((l) => `<th>${escapeHtml(l)}</th>`).join("");
@@ -3204,6 +3228,7 @@ interface RuntimeFeatures {
   counter: boolean;
   steps: boolean;
   mosaic: boolean;
+  shop: boolean;
   consent: boolean;
   top: boolean;
   wizard: boolean;
@@ -3272,6 +3297,7 @@ function runtimeFeatures(scene: SceneNode[], theme: Theme, hasFonts = false): Ru
     counter: false,
     steps: false,
     mosaic: false,
+    shop: false,
     consent: false,
     top: false,
     wizard: false,
@@ -3288,7 +3314,7 @@ function runtimeFeatures(scene: SceneNode[], theme: Theme, hasFonts = false): Ru
   const walk = (nodes: SceneNode[]): void => {
     for (const n of nodes) {
       if (n.t === "code") feat.code = true;
-      if (n.t === "data") feat.data = true;
+      if (n.t === "data") { feat.data = true; if (n.view === "shop") feat.shop = true; }
       if ((n.t === "h" || n.t === "p" || n.t === "li") && n.ac) {
         feat.accent = true;
         // Spec 3.9: gradient ACCENT text needs the gradient runtime.
@@ -3962,6 +3988,10 @@ function buildDataPanels(){DPANELS=[];var nodes=dataNodesOf(S,[]);nodes.forEach(
   var cb=kdEl('button','kd-btn kd-primary',n.tail);cb.type='button';cb.setAttribute('data-kelik-call',n.act||'');
   if(n.prm)Object.keys(n.prm).forEach(function(k){cb.setAttribute('data-param-'+k,n.prm[k])});
   sec.appendChild(cb);var cst=kdEl('p','kd-status','');cst.setAttribute('role','status');sec.appendChild(cst);
+  document.body.appendChild(sec);DPANELS.push(sec);return;
+ }
+ if(n.view==='shop'){
+  sec.innerHTML=n.shopHtml||'';
   document.body.appendChild(sec);DPANELS.push(sec);return;
  }
  if(n.view==='pay'){
@@ -4672,6 +4702,7 @@ export function sceneVisibleTokens(scene: readonly SceneNode[]): string[] {
         return;
       case "data":
         if (node.view === "call" || node.view === "pay") tokens.push(node.tail);
+        else if (node.view === "shop") tokens.push(...node.labels);
         else tokens.push(node.title, node.note, ...node.labels, node.tail);
         return;
       case "bind":
@@ -4984,7 +5015,8 @@ export function assembleCanvas(
   const dataCss = feat0.data
     ? DATA_CSS +
       `.kelik-data-panel{position:absolute;z-index:1;overflow:auto;box-sizing:border-box;margin:0;color:${theme.fg};background:${theme.bg}}` +
-      `#zo{z-index:2}body.kelik-reader .kelik-data-panel{display:none}.kd-signin{color:${theme.fg}}`
+      `#zo{z-index:2}body.kelik-reader .kelik-data-panel{display:none}.kd-signin{color:${theme.fg}}` +
+      (feat0.shop ? SHOP_CSS : "")
     : "";
   html += `<style>${fontCss}${options.edit ? shellCss(feat0.callbar, theme.bg) + EDIT_CSS + dataCss : shellCss(feat0.callbar, theme.bg) + dataCss}</style>`;
   html += `<noscript><style>${options.edit ? NOSCRIPT_CSS + "#kelik-editbar{display:none}" : NOSCRIPT_CSS}</style></noscript>`;
@@ -5016,7 +5048,7 @@ export function assembleCanvas(
     });
     html += `<script>var S=${sceneJson};var T=${themeJson};var ED=${editDataJson};${runtime}${READER_JS}${EDIT_JS}</script>`;
   } else {
-    html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${READER_JS}</script>`;
+    html += `<script>var S=${sceneJson};var T=${themeJson};${runtime}${feat.shop ? SHOP_RUNTIME_JS : ""}${READER_JS}</script>`;
   }
   // Kelik Data (spec 3.3): schema config + the fixed data runtime.
   // The canvas runtime above has already built the DOM panels the
