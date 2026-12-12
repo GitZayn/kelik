@@ -1,6 +1,6 @@
 {
-  "specVersion": "3.16",
-  "compilerVersion": "3.16.0",
+  "specVersion": "3.17",
+  "compilerVersion": "3.17.0",
   "language": "Kelik",
   "commands": [
     {
@@ -1566,7 +1566,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "BODY\n    H1 \"Hello\"\nEND BODY",
       "description": "Page content. Required (KL3012 when missing); closed by END BODY."
@@ -1836,7 +1837,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "HEADER\n    H1 \"Site name\"\nEND",
       "description": "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."
@@ -1896,7 +1898,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND",
       "description": "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."
@@ -1956,7 +1959,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND",
       "description": "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."
@@ -2016,7 +2020,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "SECTION\n    H2 \"Services\"\nEND",
       "description": "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."
@@ -2076,7 +2081,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "FOOTER\n    P \"Copyright 2026\"\nEND",
       "description": "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."
@@ -2136,7 +2142,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "DIV\n    P \"Grouped content\"\nEND",
       "description": "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."
@@ -2228,7 +2235,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND",
       "description": "List container; ITEM children render as list items."
@@ -3133,7 +3141,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "FORM \"Contact Form\"\n    ACTION \"web3forms\"\n    SUBJECT \"Website enquiry\"\n    INPUT\n        TYPE \"TEXT\"\n        NAME \"Full Name\"\n    END\n    BUTTON\n        TEXT \"Send\"\n        ACTION \"SUBMIT_FORM\"\n    END\nEND",
       "description": "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it. Leading prop lines (spec 3.5) configure delivery: ACTION \"web3forms\" or an https endpoint makes the generated page POST the fields as JSON (honeypot included, success shown only on a confirmed 2xx response); without ACTION the form does not deliver and warns KL3041. Instance style props (COLUMNS/GAP) may also lead the block."
@@ -3261,7 +3270,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "TAB \"Manual\"\n    P \"Manual lessons.\"\nEND",
       "description": "One tab panel (spec 3.7): TAB \"Label\" plus panel content. Only inside TABS (KL3048 elsewhere)."
@@ -3420,7 +3430,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "MODAL \"book\"\n    TITLE \"Book a lesson\"\n    P \"Call 07729 820644 or send the form.\"\nEND",
       "description": "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror."
@@ -3690,7 +3701,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "STEP \"Your goals\"\n    INPUT\n        TYPE \"PILLS\"\n        NAME \"Goals\"\n        OPTIONS \"Strength|Fitness|Weight loss\"\n    END\nEND",
       "description": "One step of a STEPS multi-step FORM wizard (spec 3.11): STEP \"Label\" groups fields; the wizard validates the step before advancing. Inside a STEPS process list, STEP \"Title\" is one numbered item. A STEP anywhere else is KL3113 (form) or KL3117 (process)."
@@ -3740,6 +3752,136 @@
       ],
       "example": "MOSAIC\n    IMAGE\n        SOURCE \"/photos/studio.jpg\"\n        ALT \"The studio floor\"\n        CAPTION \"The studio\"\n    END\n    IMAGE\n        SOURCE \"/photos/coach.jpg\"\n        ALT \"Coach spotting a lift\"\n        CAPTION \"Coaching\"\n    END\nEND",
       "description": "Mosaic image grid (spec 3.11): IMAGE tiles (SOURCE/ALT/CAPTION) in an asymmetric dense grid — the first tile spans two rows, later tiles span columns — with the CAPTION as an overlay title. Holds IMAGE blocks only; non-IMAGE children or an empty mosaic are KL3117. Tiles keep IMAGE alt/caption semantics in the mirror."
+    },
+    {
+      "name": "SHOP",
+      "kind": "container",
+      "props": [
+        {
+          "name": "CURRENCY",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Currency symbol shown with every price (default \"£\")."
+        },
+        {
+          "name": "WHATSAPP",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Merchant WhatsApp number in international digits (e.g. \"447700900123\"); enables the WhatsApp order route sending the full cart. KL3163 when malformed."
+        },
+        {
+          "name": "STRIPE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. The merchant's own Stripe Payment Link (https://buy.stripe.com/...). Card checkout hands off to Stripe's hosted page; card data never touches Kelik and no secret key belongs in source. KL3163 otherwise."
+        },
+        {
+          "name": "PAYPAL",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. The merchant's PayPal payment link (https://paypal.me/... or https://www.paypal.com/...). KL3163 otherwise."
+        },
+        {
+          "name": "COD",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.17. TRUE enables Cash on Delivery checkout."
+        },
+        {
+          "name": "ORDERS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. https endpoint receiving order JSON (feeds the Studio orders inbox). KL3163 when not https."
+        },
+        {
+          "name": "ACCOUNTS",
+          "type": "boolean",
+          "required": false,
+          "description": "Spec 3.17. TRUE enables optional customer accounts (sign-in, order history, saved details). Guest checkout is always available."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.4. Apply style classes from STYLES."
+        }
+      ],
+      "children": [
+        "PRODUCT",
+        "DISCOUNT"
+      ],
+      "example": "SHOP \"main\"\n    CURRENCY \"£\"\n    WHATSAPP \"447700900123\"\n    COD TRUE\n    PRODUCT \"mug-blue\"\n        NAME \"Blue mug\"\n        PRICE \"12.50\"\n        STOCK \"20\"\n    END\n    DISCOUNT \"WELCOME10\"\n        PERCENT \"10\"\n    END\nEND SHOP",
+      "description": "E-commerce shop (spec 3.17): product grid, cart, discount codes and checkout in one block. Guarantees: the price shown is the price charged (a CHECKOUTPRICE differing from PRICE is KL3162), stock 0 renders out-of-stock and cannot be ordered, totals are integer-exact, and a shop with no checkout route (STRIPE/PAYPAL/COD/WHATSAPP) fails with KL3164 instead of shipping a dead checkout button. Money goes direct to the merchant; Kelik never sees card data."
+    },
+    {
+      "name": "PRODUCT",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "NAME",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.17. Product name shown in the grid, cart and order."
+        },
+        {
+          "name": "PRICE",
+          "type": "string",
+          "required": true,
+          "description": "Spec 3.17. Price in major units, e.g. \"12.50\". KL3161 when malformed or missing."
+        },
+        {
+          "name": "CHECKOUTPRICE",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Optional checkout price assertion; when present it must equal PRICE exactly or the build fails KL3162 (shown price = charged price)."
+        },
+        {
+          "name": "PHOTO",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Product photo URL or path."
+        },
+        {
+          "name": "ALT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Photo alt text (defaults to NAME)."
+        },
+        {
+          "name": "STOCK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Units in stock; \"0\" renders out-of-stock and blocks ordering. Omit for unlimited. KL3161 when malformed."
+        },
+        {
+          "name": "DESCRIPTION",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Short product description."
+        }
+      ],
+      "example": "PRODUCT \"mug-blue\"\n    NAME \"Blue mug\"\n    PRICE \"12.50\"\n    STOCK \"20\"\nEND",
+      "description": "One product inside SHOP (spec 3.17), keyed by its quoted SKU. Duplicate SKUs are KL3161."
+    },
+    {
+      "name": "DISCOUNT",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "PERCENT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Percentage off the subtotal, e.g. \"10\". Exactly one of PERCENT/AMOUNT (KL3165)."
+        },
+        {
+          "name": "AMOUNT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.17. Fixed amount off in major units, e.g. \"5.00\". Exactly one of PERCENT/AMOUNT (KL3165)."
+        }
+      ],
+      "example": "DISCOUNT \"WELCOME10\"\n    PERCENT \"10\"\nEND",
+      "description": "A discount code inside SHOP (spec 3.17). Codes are case-insensitive; duplicate codes are KL3165."
     },
     {
       "name": "CONSENT",
@@ -3833,7 +3975,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "CONSENT\n    TEXT \"We use cookies to measure visits. Analytics only runs if you accept.\"\n    PRIVACYURL \"/privacy.html\"\nEND",
       "description": "Cookie-consent banner (spec 3.11): Accept/Refuse buttons store the visitor's choice (localStorage + cookie); ANALYTICS loads only after acceptance — before any choice, and after refusal, no analytics request is made. Without JavaScript the banner text and privacy link stay visible and no analytics runs. More than one CONSENT per page is KL3116."
@@ -4288,7 +4431,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "COMPONENT \"PriceCard\"\n    PROP \"title\" TEXT REQUIRED\n    PROP \"price\" TEXT \"Ask for a quote\"\n    DIV\n        H3 \"{{title}}\"\n        P \"{{price}}\"\n        SLOT \"content\"\n    END DIV\nEND COMPONENT",
       "description": "A reusable, parameterised body template (spec 3.8). Page-level block (direct child of PAGE). PROP lines declare parameters (PROP \"name\" TYPE [\"default\"] [REQUIRED]); the remaining body commands form the template. {{name}} placeholders in leaf text and string prop values are substituted when the component is instantiated with USE; the single SLOT \"content\" is replaced by the USE block's children. Expansion happens at compile time (like INCLUDE), so both targets render identical output and diagnostics inside a template point at the template. Duplicate components are KL3070; prop problems KL3071; cycles/multiple SLOTs KL3072."
@@ -4348,7 +4492,8 @@
         "MOSAIC",
         "CONSENT",
         "BACKTOTOP",
-        "BIND"
+        "BIND",
+        "SHOP"
       ],
       "example": "USE \"PriceCard\"\n    title \"Manual lessons\"\n    price \"£38/hr\"\n    P \"First lesson half price.\"\nEND USE",
       "description": "Instantiate a COMPONENT (spec 3.8): USE \"PriceCard\" followed by lowercase prop lines (title \"…\") and optional slot children, closed by END USE. A bare USE \"Name\" line works when every prop has a default. Unknown components are KL3070 (with a did-you-mean fix); unknown/missing props are KL3071; providing slot children to a component without a SLOT is KL3072. Components may USE other components (depth 16, cycles refused)."
@@ -6108,6 +6253,30 @@
     {
       "code": "KL3159",
       "meaning": "Extension install refused (spec 3.15): permissions not approved, a community package not acknowledged, the gauntlet or site build gate failed, a downgrade was attempted, or the same version arrived with different bytes than the pinned hash — the site is unchanged (error)."
+    },
+    {
+      "code": "KL3160",
+      "meaning": "Invalid shop structure (spec 3.17): SHOP holds PRODUCT/DISCOUNT blocks only, or a PRODUCT/DISCOUNT is missing its quoted SKU/code (error)."
+    },
+    {
+      "code": "KL3161",
+      "meaning": "Invalid product (spec 3.17): missing NAME/PRICE, malformed PRICE/STOCK, or a duplicate SKU (error)."
+    },
+    {
+      "code": "KL3162",
+      "meaning": "Price guarantee (spec 3.17): CHECKOUTPRICE differs from PRICE — the price shown must be the price charged (error)."
+    },
+    {
+      "code": "KL3163",
+      "meaning": "Invalid checkout route (spec 3.17): STRIPE is not a Stripe Payment Link, PAYPAL is not a PayPal link, WHATSAPP is not international digits, or ORDERS is not https (error)."
+    },
+    {
+      "code": "KL3164",
+      "meaning": "Dead checkout (spec 3.17): the shop has products but no checkout route (STRIPE, PAYPAL, COD or WHATSAPP), or no products at all (error)."
+    },
+    {
+      "code": "KL3165",
+      "meaning": "Invalid discount (spec 3.17): a DISCOUNT needs exactly one of PERCENT (1-100) or AMOUNT, and codes must be unique (error)."
     },
     {
       "code": "KL4001",
