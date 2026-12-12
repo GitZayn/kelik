@@ -241,4 +241,11 @@ table.plain th, table.plain td { text-align: left; padding: 9px 10px; border-bot
   }
   .bottom-tabs button.active { background: #eef4ff; color: var(--brand-dark); font-weight: 700; }
   .bottom-tabs .tab-ico { display: block; font-size: 19px; line-height: 1.1; }
+  /* Wide tables (Publish History, Activity log) must fit a phone:
+     tighter cells and wrapping content instead of pushing the
+     last column off-screen. */
+  table.plain { font-size: 13.5px; }
+  table.plain th { padding: 8px 5px; white-space: nowrap; }
+  table.plain td { padding: 8px 5px; overflow-wrap: break-word; }
+  table.plain .btn, table.plain .badge { white-space: normal; }
 }

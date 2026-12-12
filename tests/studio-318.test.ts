@@ -248,6 +248,48 @@ describe("publish screen guards (3.18)", () => {
     expect(admin).toContain("Publish could not load your site");
     expect(admin).toContain("entry.totalBytes || 0");
   });
+  it("h() accepts a single child — Publish History cell regression", () => {
+    // Root cause of the tutorial-capture failure: the History table
+    // passed one element (Live badge / rollback button) as h()'s
+    // children, and (children || []).forEach threw once a site had
+    // any publish history. Extract the real helper and exercise it
+    // against a minimal fake document.
+    const start = admin.indexOf("function h(tag, attrs, children) {");
+    const end = admin.indexOf("\n  function field(", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    type FakeEl = { tag: string; children: unknown[]; className: string; textContent: string; setAttribute: () => void; addEventListener: () => void; appendChild: (c: unknown) => void };
+    const fakeDocument = {
+      createElement: (tag: string): FakeEl => {
+        const el: FakeEl = {
+          tag,
+          children: [],
+          className: "",
+          textContent: "",
+          setAttribute: () => undefined,
+          addEventListener: () => undefined,
+          appendChild: (c: unknown) => {
+            el.children.push(c);
+          },
+        };
+        return el;
+      },
+      createTextNode: (text: string) => ({ text }),
+    };
+    const makeH = new Function("document", `${admin.slice(start, end)}\nreturn h;`) as (
+      doc: typeof fakeDocument,
+    ) => (tag: string, attrs: Record<string, string>, children?: unknown) => FakeEl;
+    const h = makeH(fakeDocument);
+    const badge = h("span", { class: "badge badge-live", text: "Live" });
+    // The exact pre-fix call shape: a lone element, not an array.
+    expect(h("td", {}, badge).children).toEqual([badge]);
+    expect(h("td", {}, "Live").children).toEqual([{ text: "Live" }]);
+    expect(h("td", {}, [badge, null, "x"]).children).toEqual([badge, { text: "x" }]);
+    expect(h("td", {}).children).toEqual([]);
+    expect(h("td", {}, null).children).toEqual([]);
+    // And the History call site itself now passes an array.
+    expect(admin).toContain('h("td", {}, [idx === 0');
+  });
   it("studio shop tab is editable, not read-only", () => {
     const app = readFileSync(new URL("../studio/app.js", import.meta.url), "utf8");
     expect(app).toContain("Add a product");

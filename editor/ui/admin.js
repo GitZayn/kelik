@@ -37,7 +37,12 @@
         else el.setAttribute(k, attrs[k]);
       });
     }
-    (children || []).forEach(function (c) {
+    // Children may be an array, a single node/string, or nothing.
+    // A lone element must never crash a screen (the Publish History
+    // cell passed one element and broke the whole screen once a
+    // site had been published).
+    var kids = Array.isArray(children) ? children : children === null || children === undefined ? [] : [children];
+    kids.forEach(function (c) {
       if (c === null || c === undefined) return;
       el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
     });
@@ -1066,7 +1071,7 @@
             h("td", { text: (entry.summary || "Published") + (entry.rollbackOf ? " (went back)" : "") + " — " + (entry.by || "") }),
             h("td", { text: Math.round((entry.totalBytes || 0) / 1024) + " KB" }),
             h("td", { text: (entry.claimsPassed || 0) + "/" + (entry.claimsTotal || 0) }),
-            h("td", {}, idx === 0 ? h("span", { class: "badge badge-live", text: "Live" }) : h("button", {
+            h("td", {}, [idx === 0 ? h("span", { class: "badge badge-live", text: "Live" }) : h("button", {
               class: "btn btn-small btn-ghost", type: "button", text: "Go back to this",
               onclick: function () {
                 if (!window.confirm("Go back to the version from " + new Date(entry.at).toLocaleString() + "?")) return;
@@ -1079,7 +1084,7 @@
                 }
                 rollback();
               },
-            })),
+            })]),
           ]));
         });
         historyCard.appendChild(tbl);

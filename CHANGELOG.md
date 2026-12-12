@@ -30,6 +30,11 @@
   checks).
 - **Publish screen** no longer errors on open: history/audit
   shapes are guarded and load failures show a plain message.
+  The History table's Live/rollback cell passed a single element
+  to the `h()` DOM helper, which assumed an array and threw
+  "(children || []).forEach is not a function" for every site
+  with publish history; the cell now passes an array and `h()`
+  normalises a lone child instead of crashing the screen.
 - **Media library** groups responsive variants under their
   original photo even when the asset manifest is missing.
 - Showcase shop gains clearly-labelled test Stripe/PayPal
