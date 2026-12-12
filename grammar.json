@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.3",
+  "compilerVersion": "3.20.4",
   "language": "Kelik",
   "commands": [
     {
@@ -108,6 +108,30 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042."
+        },
+        {
+          "name": "LINK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.20.4. Repeatable custom head link: LINK \"alternate\" \"https://example.com/feed.xml\" \"application/rss+xml\" (rel, href, optional MIME type). rel must be allowlisted (canonical, alternate, author, help, license, next, prev, search, me, webmention, pingback, dns-prefetch, preconnect, icon, apple-touch-icon, manifest, amphtml, archives, bookmark, tag); stylesheet/import/script-bearing rels are refused. href must be absolute https without credentials. A second canonical (with CANONICAL or another LINK) is refused. Invalid entries are KL3176. In a layout HEAD the links apply site-wide; a page LINK with the same rel+href overrides."
+        },
+        {
+          "name": "META",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.20.4. Repeatable custom meta tag: META \"name:robots\" \"index,follow\" or META \"property:og:locale\" \"en_GB\" (a bare key is a name; og:/twitter:/article: keys are properties). For SEO and site-verification tags. charset/viewport/refresh are reserved/refused; duplicate keys are refused; content is plain text up to 500 chars. Invalid entries are KL3176. Layout HEAD = site-wide, page wins per key."
+        },
+        {
+          "name": "FOOTERLINK",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.20.4. Repeatable footer link: FOOTERLINK \"Privacy\" \"https://example.com/privacy\" — https, mailto:, tel: or site-relative hrefs only. Rendered in a footer nav at the end of the page (external links rel=noopener). Invalid entries are KL3176. Layout HEAD = site-wide."
+        },
+        {
+          "name": "FOOTERTEXT",
+          "type": "string",
+          "required": false,
+          "description": "Spec 3.20.4. Repeatable plain-text footer line (copyright, address), escaped — never raw HTML. Up to 300 chars. Invalid entries are KL3176. Layout HEAD = site-wide."
         },
         {
           "name": "PUBLISHED",
@@ -6034,6 +6058,30 @@
       "description": "Spec 3.9. Absolute https URL of the social-share image, emitted as og:image / twitter:image when CANONICAL is present. Anything that is not an absolute https URL is KL3042."
     },
     {
+      "name": "LINK",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.20.4. Repeatable custom head link: LINK \"alternate\" \"https://example.com/feed.xml\" \"application/rss+xml\" (rel, href, optional MIME type). rel must be allowlisted (canonical, alternate, author, help, license, next, prev, search, me, webmention, pingback, dns-prefetch, preconnect, icon, apple-touch-icon, manifest, amphtml, archives, bookmark, tag); stylesheet/import/script-bearing rels are refused. href must be absolute https without credentials. A second canonical (with CANONICAL or another LINK) is refused. Invalid entries are KL3176. In a layout HEAD the links apply site-wide; a page LINK with the same rel+href overrides."
+    },
+    {
+      "name": "META",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.20.4. Repeatable custom meta tag: META \"name:robots\" \"index,follow\" or META \"property:og:locale\" \"en_GB\" (a bare key is a name; og:/twitter:/article: keys are properties). For SEO and site-verification tags. charset/viewport/refresh are reserved/refused; duplicate keys are refused; content is plain text up to 500 chars. Invalid entries are KL3176. Layout HEAD = site-wide, page wins per key."
+    },
+    {
+      "name": "FOOTERLINK",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.20.4. Repeatable footer link: FOOTERLINK \"Privacy\" \"https://example.com/privacy\" — https, mailto:, tel: or site-relative hrefs only. Rendered in a footer nav at the end of the page (external links rel=noopener). Invalid entries are KL3176. Layout HEAD = site-wide."
+    },
+    {
+      "name": "FOOTERTEXT",
+      "type": "string",
+      "required": false,
+      "description": "Spec 3.20.4. Repeatable plain-text footer line (copyright, address), escaped — never raw HTML. Up to 300 chars. Invalid entries are KL3176. Layout HEAD = site-wide."
+    },
+    {
       "name": "PUBLISHED",
       "type": "string",
       "required": false,
@@ -6930,6 +6978,10 @@
     {
       "code": "KL3175",
       "meaning": "Malformed CUSTOM block (error): missing/invalid block name, missing or duplicate CODE, unknown or duplicate HEIGHT/TITLE prop, malformed HEIGHT, or an invalid/duplicate INPUT name."
+    },
+    {
+      "code": "KL3176",
+      "meaning": "Invalid head/footer extra (spec 3.20.4): LINK with a non-allowlisted rel (stylesheet/import/script-bearing rels refused), non-https or credentialed href, bad MIME type, duplicate link or duplicate canonical; META with a malformed/reserved key (charset, viewport, refresh), duplicate key, or markup/overlong content; FOOTERLINK with a bad label or unsafe href; FOOTERTEXT with markup or overlong text; more than 50 of any kind (error)."
     },
     {
       "code": "KL4001",

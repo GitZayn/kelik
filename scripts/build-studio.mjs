@@ -82,7 +82,7 @@ function importsOf(file) {
 const PRUNED_PREFIXES = ["mcp/", "lsp/", "figma/", "plugins-sdk/"];
 const PRUNED_FILES = new Set(["registry.js"]);
 const STUDIO_BROWSER_FILES = new Set([
-  "studio/shop.js", "studio/ops.js", "studio/inbox.js", "studio/versions.js",
+  "studio/shop.js", "studio/ops.js", "studio/inbox.js", "studio/versions.js", "studio/head-footer-pure.js",
 ]);
 function isPruned(file) {
   const rel = relative(distDir, file).split("\\").join("/");
@@ -283,7 +283,7 @@ const PATCHES = {
       .filter(
         (line) =>
           !/from\s+"\.\/(mcp|lsp|figma|plugins-sdk)\//.test(line) &&
-          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js)/.test(line),
+          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js|head-footer-pure\.js)/.test(line),
       )
       .join("\n"),
   "project.js": (source) => {

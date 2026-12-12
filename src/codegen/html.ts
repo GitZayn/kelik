@@ -61,6 +61,7 @@ import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from ".
 import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
+import { footerExtrasHtml, headExtras, headExtrasTags } from "../head-extras.js";
 import {
   autoWidgetId,
   clickActionAttr,
@@ -2297,6 +2298,10 @@ export function astVisibleTokens(
   // Spec 3.6: the skip-to-content link is the first body element.
   tokens.push("Skip to content");
   for (const child of ast.page?.body?.children ?? []) walk(child);
+  // Footer extras (spec 3.20.4) render after the body children.
+  const extras = headExtras(ast);
+  for (const link of extras.footerLinks) tokens.push(link.label);
+  for (const text of extras.footerText) tokens.push(text);
   if (badgeText) tokens.push(badgeText);
   return tokens;
 }
@@ -2336,6 +2341,8 @@ export function assembleHtml(
   // Canonical + social tags (spec 3.9).
   html += canonicalTags(ast, title, description);
   html += articleTags(ast);
+  // Custom head links/meta (spec 3.20.4), validated in semantic.
+  html += headExtrasTags(ast);
   // Proof record (spec 1.2): mirrored in a meta tag and a comment.
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
@@ -2415,6 +2422,7 @@ export function assembleHtml(
   const skipTarget = mainAuthorId ?? "k-main";
   let body = `<a class="k-skip" href="#${escapeAttr(skipTarget)}">Skip to content</a>`;
   body += renderFlow(children, false, ctx);
+  body += footerExtrasHtml(ast);
   if (options.badgeText) {
     body += `<footer class="kelik-badge"><a href="${BADGE_URL}">${escapeHtml(options.badgeText)}</a></footer>`;
   }

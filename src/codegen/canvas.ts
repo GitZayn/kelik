@@ -90,6 +90,7 @@ import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
 import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
+import { footerExtrasHtml, headExtrasTags } from "../head-extras.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
 import { customFallbackLabel, customHeightPx, customTitle, proofCustomClaim } from "../custom.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
@@ -5008,6 +5009,7 @@ export function assembleCanvas(
   // Canonical + social tags (spec 3.9).
   html += canonicalTags(ast, title, description);
   html += articleTags(ast);
+  html += headExtrasTags(ast);
   // Proof record: mirrored in a meta tag and a comment.
   html += proofMetaTag(options.proofJson ?? "");
   html += proofCommentTag(options.proofJson ?? "");
@@ -5058,6 +5060,7 @@ export function assembleCanvas(
   }
   const mirrorDiv = `<div class="kelik-mirror" id="kelik-text" tabindex="-1">${mirror}</div>`;
   html += mirrorDiv;
+  html += footerExtrasHtml(ast);
   const sceneJson = embedJson(scene);
   const themeJson = embedJson(theme);
   const feat = runtimeFeatures(scene, theme, fontDefs.length > 0);
