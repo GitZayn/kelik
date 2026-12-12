@@ -138,17 +138,38 @@ function mixHex(hex: string, target: "#000000" | "#FFFFFF", amount: number): str
   return `#${[mix(rgb.r), mix(rgb.g), mix(rgb.b)].map((v) => v.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
 }
 
-/** Adjust a text colour until it passes 4.5:1 on the background. */
+/**
+ * Adjust a colour until it passes 4.5:1 on the background, in
+ * small steps so the result stays as close to the design colour
+ * as the proof allows (e.g. heading blue #0089D1 on white, 3.82:1,
+ * becomes the nearest passing blue instead of a slate). Callers
+ * report the adjustment in FIGMA-IMPORT.md.
+ */
 function ensureContrast(fg: string, bg: string): { color: string; adjusted: boolean } {
   if (!hexToRgb(fg) || !hexToRgb(bg)) return { color: fg, adjusted: false };
   let color = fg;
   let adjusted = false;
   const darken = luminance(bg) > luminance(fg);
-  for (let i = 0; i < 16 && (contrastRatio(color, bg) ?? 0) < 4.5; i += 1) {
-    color = mixHex(color, darken ? "#000000" : "#FFFFFF", 0.18);
+  for (let i = 0; i < 40 && (contrastRatio(color, bg) ?? 0) < 4.5; i += 1) {
+    color = mixHex(color, darken ? "#000000" : "#FFFFFF", 0.06);
     adjusted = true;
   }
   return { color, adjusted };
+}
+
+/** Darken/lighten a background until white (or ink) text passes on it. */
+function bandBackground(fill: string): { bg: string; fg: string; adjusted: boolean } {
+  if ((contrastRatio("#FFFFFF", fill) ?? 0) >= 4.5) return { bg: fill, fg: "#FFFFFF", adjusted: false };
+  if ((contrastRatio("#14213D", fill) ?? 0) >= 4.5 && luminance(fill) > 0.35) {
+    return { bg: fill, fg: "#14213D", adjusted: false };
+  }
+  // Saturated mid-tone band (e.g. footer blue #2A73E8 at 4.45:1
+  // under white): keep white text, darken the band a shade.
+  let bg = fill;
+  for (let i = 0; i < 40 && (contrastRatio("#FFFFFF", bg) ?? 0) < 4.5; i += 1) {
+    bg = mixHex(bg, "#000000", 0.04);
+  }
+  return { bg, fg: "#FFFFFF", adjusted: bg !== fill };
 }
 
 function visiblePaints(paints: FigmaPaint[] | undefined): FigmaPaint[] {
@@ -259,6 +280,8 @@ interface MapCtx {
   headingSizes: { h1: number; h2: number; h3: number };
   bodyFont: string;
   headingFont: string;
+  /** Dominant saturated heading colour (contrast-adjusted), or null. */
+  headingColor: string | null;
   bodySize: number;
   siteName: string;
 }
@@ -301,7 +324,14 @@ function collectPalette(root: FigmaNode, todos: FigmaTodo[]): Record<string, str
   walk(root, (node) => {
     if (node.visible === false) return;
     const fill = solidFill(node);
-    if (fill && hexToRgb(fill)) counts.set(fill, (counts.get(fill) ?? 0) + 1);
+    if (fill && hexToRgb(fill)) {
+      // Weight by painted area (sqrt, capped): a full-width blue
+      // top bar / footer band is the brand colour even when grey
+      // body text has more nodes.
+      const box = node.absoluteBoundingBox;
+      const area = box ? Math.min(40, Math.sqrt(Math.max(0, box.width * box.height)) / 60) : 1;
+      counts.set(fill, (counts.get(fill) ?? 0) + 1 + area);
+    }
     if (node.type === "TEXT") {
       const textFill = solidFill(node);
       if (textFill && hexToRgb(textFill)) counts.set(textFill, (counts.get(textFill) ?? 0) + 2);
@@ -326,11 +356,12 @@ function collectPalette(root: FigmaNode, todos: FigmaTodo[]): Record<string, str
   return { brand, accent, paper, ink };
 }
 
-function collectType(root: FigmaNode, fontNotes: Set<string>): { headingSizes: MapCtx["headingSizes"]; bodyFont: string; headingFont: string; bodySize: number } {
+function collectType(root: FigmaNode, fontNotes: Set<string>, todos: FigmaTodo[], paper: string): { headingSizes: MapCtx["headingSizes"]; bodyFont: string; headingFont: string; bodySize: number; headingColor: string | null } {
   const byLevel: Record<"h1" | "h2" | "h3", number[]> = { h1: [], h2: [], h3: [] };
   const bodySizes: number[] = [];
   const fonts = new Map<string, number>();
   const headingFonts = new Map<string, number>();
+  const headingColors = new Map<string, number>();
   walk(root, (node) => {
     if (node.type !== "TEXT" || node.visible === false) return;
     const size = node.style?.fontSize ?? 16;
@@ -341,6 +372,12 @@ function collectType(root: FigmaNode, fontNotes: Set<string>): { headingSizes: M
     else if (size >= 20) byLevel.h3.push(size);
     else bodySizes.push(size);
     if (size >= 20 && family) headingFonts.set(family, (headingFonts.get(family) ?? 0) + 1);
+    if (size >= 28) {
+      const fill = solidFill(node);
+      if (fill && hexToRgb(fill) && saturation(fill) > 0.25) {
+        headingColors.set(fill, (headingColors.get(fill) ?? 0) + 1);
+      }
+    }
   });
   const dominant = (sizes: number[], fallback: number): number => {
     if (sizes.length === 0) return fallback;
@@ -359,6 +396,20 @@ function collectType(root: FigmaNode, fontNotes: Set<string>): { headingSizes: M
     bodyFont: fontStack(topFont(fonts), fontNotes) ?? "Arial, sans-serif",
     headingFont: fontStack(topFont(headingFonts) ?? topFont(fonts), fontNotes) ?? "Arial, sans-serif",
     bodySize: clampPx(dominant(bodySizes, 17), 15, 20),
+    headingColor: (() => {
+      const top = topFont(headingColors);
+      if (!top) return null;
+      const fixed = ensureContrast(top, paper);
+      if (fixed.adjusted) {
+        todos.push({
+          nodeId: "",
+          nodeName: "(headings)",
+          kind: "contrast",
+          message: `Heading colour ${top} is ${contrastRatio(top, paper)?.toFixed(2) ?? "?"}:1 on ${paper}, below the 4.5:1 proof; headings use the nearest passing shade ${fixed.color}.`,
+        });
+      }
+      return fixed.color;
+    })(),
   };
 }
 
@@ -686,8 +737,12 @@ function mapColumns(ctx: MapCtx, node: FigmaNode, children: FigmaNode[], bg: str
     const props: string[] = [];
     const gap = node.itemSpacing;
     if (gap !== undefined && Math.round(gap) !== 24) props.push(`GAP "${clampPx(gap, 0, 64)}px"`);
+    const isStatRow = group.length === 2 &&
+      group[0]?.type === "TEXT" && STAT_NUMBER.test((group[0].characters ?? "").trim()) &&
+      (group[0].style?.fontSize ?? 0) >= 24 && group[1]?.type === "TEXT";
+    if (isStatRow) props.push(`RATIOS "auto,1fr"`, `VALIGN "center"`);
     const widths = group.map((c) => c.absoluteBoundingBox?.width ?? 0);
-    if (widths.every((w) => w > 0)) {
+    if (!isStatRow && widths.every((w) => w > 0)) {
       const max = Math.max(...widths);
       const min = Math.min(...widths);
       if (max / min > 1.15) {
@@ -704,6 +759,93 @@ function mapColumns(ctx: MapCtx, node: FigmaNode, children: FigmaNode[], bg: str
   return lines;
 }
 
+function boxArea(node: FigmaNode): number {
+  const b = node.absoluteBoundingBox;
+  return b ? Math.max(0, b.width * b.height) : 0;
+}
+
+function overlaps(a: FigmaNode, b: FigmaNode): boolean {
+  const x = a.absoluteBoundingBox;
+  const y = b.absoluteBoundingBox;
+  if (!x || !y) return false;
+  const cx = x.x + x.width / 2;
+  const cy = x.y + x.height / 2;
+  return cx >= y.x && cx <= y.x + y.width && cy >= y.y && cy <= y.y + y.height;
+}
+
+/**
+ * Hero overlay: a frame whose image fill (its own, or a child
+ * covering most of the frame) sits BEHIND heading/body text.
+ * Maps to SECTION/DIV BACKGROUNDIMAGE + OVERLAY + BGALT so the
+ * text renders over the image — never stacked below it.
+ */
+function heroImageChild(node: FigmaNode, children: FigmaNode[]): FigmaNode | null {
+  const texts = textDescendants(node);
+  if (texts.length === 0) return null;
+  if (hasImageFill(node)) return node;
+  const area = boxArea(node);
+  for (const child of children) {
+    if (!hasImageFill(child)) continue;
+    const covers = area > 0 && boxArea(child) >= area * 0.6;
+    const textOver = texts.some((t) => overlaps(t, child));
+    if (covers && textOver) return child;
+  }
+  return null;
+}
+
+/** Small saturated square/circle holding an icon glyph (service icons). */
+function isIconBadge(node: FigmaNode, children: FigmaNode[]): boolean {
+  const box = node.absoluteBoundingBox;
+  if (!box || box.width > 96 || box.height > 96 || box.width < 24 || box.height < 24) return false;
+  if (Math.abs(box.width - box.height) > box.width * 0.35) return false;
+  const fill = solidFill(node) ?? solidFill(children[0] ?? node);
+  if (!fill || saturation(fill) < 0.3) return false;
+  if (/icon/i.test(node.name)) return true;
+  return children.some((c) => hasImageFill(c) || UNSUPPORTED_TYPES.has(c.type)) && textDescendants(node).length === 0;
+}
+
+const STAT_NUMBER = /^[\d][\d,]*\s*(%|\+|k|K|m|M)?$/;
+
+/**
+ * Inline stat rows: a big number text immediately followed by its
+ * label (side by side in the design, or stacked in the layer list)
+ * becomes one COLUMNS row — number left, label right — instead of
+ * two stacked blocks.
+ */
+function mapStatPairs(ctx: MapCtx, children: FigmaNode[], bg: string, mapOne: (n: FigmaNode) => string[]): string[] | null {
+  // Pre-scan first: mapping is not side-effect free (H1 use,
+  // TODOs), so never map speculatively and throw the result away.
+  const hasPair = children.some((child, i) => {
+    const next = children[i + 1];
+    return child.type === "TEXT" && STAT_NUMBER.test((child.characters ?? "").trim()) &&
+      (child.style?.fontSize ?? 0) >= 24 && next?.type === "TEXT" &&
+      !STAT_NUMBER.test((next.characters ?? "").trim());
+  });
+  if (!hasPair) return null;
+  const lines: string[] = [];
+  let paired = false;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i] as FigmaNode;
+    const next = children[i + 1];
+    const isStat = child.type === "TEXT" && STAT_NUMBER.test((child.characters ?? "").trim()) &&
+      (child.style?.fontSize ?? 0) >= 24;
+    if (isStat && next && next.type === "TEXT" && !STAT_NUMBER.test((next.characters ?? "").trim())) {
+      paired = true;
+      lines.push(...block("COLUMNS", null, [
+        `GAP "16px"`,
+        `RATIOS "auto,1fr"`,
+        `VALIGN "center"`,
+        ...block("DIV", null, mapOne(child)),
+        ...block("DIV", null, mapOne(next)),
+      ]));
+      i += 1;
+    } else {
+      lines.push(...mapOne(child));
+    }
+  }
+  return paired ? lines : null;
+}
+
 function mapContainer(ctx: MapCtx, node: FigmaNode, bg: string, asSection: boolean): string[] {
   const children = visibleChildren(node);
   const buttonText = isButtonLike(node);
@@ -711,13 +853,65 @@ function mapContainer(ctx: MapCtx, node: FigmaNode, bg: string, asSection: boole
 
   if (hasImageFill(node) && children.length === 0) return mapImage(ctx, node);
 
+  if (isIconBadge(node, children)) {
+    const fill = solidFill(node) ?? solidFill(children[0] ?? node) ?? "#FF6600";
+    const box = node.absoluteBoundingBox;
+    const size = clampPx(box?.width ?? 54, 32, 96);
+    const iconChild = children.find((c) => hasImageFill(c)) ??
+      children.flatMap((c) => visibleChildren(c)).find((c) => hasImageFill(c));
+    const iconFile = iconChild ? ctx.imageFiles.get(iconChild.id) : undefined;
+    const inner: string[] = iconFile && iconChild
+      ? block("IMAGE", null, [`SOURCE ${q(iconFile)}`, `ALT ${q(cleanName(node.name) || "Service icon")}`, `WIDTH "${size - 16}px"`])
+      : [];
+    if (inner.length === 0) {
+      todo(ctx, node, "icon", `Icon badge (${fill}) kept as a coloured square; its glyph artwork could not be exported as an image — export the glyph in Figma and place it inside.`);
+    }
+    return block("DIV", null, [
+      colorProp(ctx, "BACKGROUND", fill),
+      `PADDING "8px"`,
+      `WIDTH "${size}px"`,
+      ...(inner.length === 0 ? [`HEIGHT "${size}px"`] : inner),
+    ]);
+  }
+
+  const hero = heroImageChild(node, children);
+  if (hero) {
+    const file = ctx.imageFiles.get(hero.id);
+    if (file) {
+      const rest = children.filter((c) => c !== hero);
+      const darkBg = "#1F2937"; // OVERLAY "dark" wash over the photo
+      const lines: string[] = [];
+      for (const child of rest) {
+        if (UNSUPPORTED_TYPES.has(child.type)) continue; // carousel arrows etc.
+        lines.push(...mapNode(ctx, child, darkBg));
+      }
+      const heading = textDescendants(node).find((t) => (t.style?.fontSize ?? 0) >= 40);
+      const centered = heading?.style?.textAlignHorizontal === "CENTER";
+      const heroProps = [
+        `BACKGROUNDIMAGE ${q(file)}`,
+        `BGALT ${q(isGenericName(hero.name) ? `${ctx.siteName} hero image` : cleanName(hero.name))}`,
+        `OVERLAY "dark"`,
+        `COLOR "#FFFFFF"`,
+        `PADDING "96px 24px"`,
+        ...(centered ? [`ALIGN "center"`] : []),
+      ];
+      return asSection
+        ? block("SECTION", null, [...heroProps, ...lines])
+        : block("DIV", null, [...heroProps, ...lines]);
+    }
+    if (!ctx.imageNodeIds.includes(hero.id)) ctx.imageNodeIds.push(hero.id);
+    todo(ctx, hero, "image", "Hero background image could not be exported; the heading is stacked below a placeholder area until the image file is added.");
+  }
+
   const { props, childBg } = boxProps(ctx, node, bg);
   const lines: string[] = [];
 
   if (node.layoutMode === "HORIZONTAL" && children.length > 1) {
     lines.push(...mapColumns(ctx, node, children, childBg));
   } else if (node.layoutMode === "VERTICAL") {
-    for (const child of children) lines.push(...mapNode(ctx, child, childBg));
+    const stats = mapStatPairs(ctx, children, childBg, (n) => mapNode(ctx, n, childBg));
+    if (stats) lines.push(...stats);
+    else for (const child of children) lines.push(...mapNode(ctx, child, childBg));
   } else if (children.length > 0) {
     const rows = visualRows(children);
     if (rows.some((r) => r.length > 1)) {
@@ -807,32 +1001,123 @@ function isFooterFrame(node: FigmaNode): boolean {
   return CONTAINER_TYPES.has(node.type) && /footer/i.test(node.name);
 }
 
-function headerLines(ctx: MapCtx, header: FigmaNode | null): string[] {
+/** Thin contact strip above the header (phone/email on a brand band). */
+function isTopBarFrame(node: FigmaNode): boolean {
+  if (!CONTAINER_TYPES.has(node.type)) return false;
+  const box = node.absoluteBoundingBox;
+  const named = /^(top|top ?bar|contact ?bar|utility ?bar)$/i.test(cleanName(node.name));
+  if (!named) return false;
+  if (box && box.height > 80) return false;
+  return textDescendants(node).length > 0;
+}
+
+/**
+ * Band background of a header/footer/top-bar frame: its own solid
+ * fill, else the largest solid-filled child rectangle (designs
+ * often paint the band as a background rect behind the content).
+ */
+function bandFill(node: FigmaNode | null): string | null {
+  if (!node) return null;
+  const own = solidFill(node);
+  if (own && hexToRgb(own)) return own;
+  let best: { fill: string; area: number } | null = null;
+  const nodeBox = node.absoluteBoundingBox;
+  for (const child of visibleChildren(node)) {
+    if (child.type === "TEXT" || hasImageFill(child)) continue;
+    const fill = solidFill(child);
+    if (!fill || !hexToRgb(fill)) continue;
+    const area = boxArea(child);
+    // The band rect spans (nearly) the whole frame; small filled
+    // chips/buttons inside must not become the band colour.
+    const spans = !nodeBox || area >= boxArea(node) * 0.5 ||
+      (child.absoluteBoundingBox?.width ?? 0) >= nodeBox.width * 0.8;
+    if (spans && (!best || area > best.area)) best = { fill, area };
+  }
+  return best?.fill ?? null;
+}
+
+/** First exported logo-like image inside a frame (not a hero photo). */
+function logoImage(ctx: MapCtx, node: FigmaNode | null): { file: string; width: number } | null {
+  if (!node) return null;
+  let found: { file: string; width: number } | null = null;
+  walk(node, (n) => {
+    if (found || n === node || !hasImageFill(n)) return;
+    const box = n.absoluteBoundingBox;
+    if (box && (box.width > 420 || box.height > 160)) return; // hero/banner
+    const file = ctx.imageFiles.get(n.id);
+    if (file) found = { file, width: clampPx(box?.width ?? 180, 96, 260) };
+  });
+  return found;
+}
+
+/**
+ * Split a composite "header" frame (top bar + logo/nav + hero
+ * banner in one frame, a common free-positioned pattern) into
+ * its parts. Returns body-bound children (hero) in order.
+ */
+function splitCompositeHeader(header: FigmaNode | null): { topBar: FigmaNode | null; hero: FigmaNode[]; rest: FigmaNode[] } {
+  if (!header) return { topBar: null, hero: [], rest: [] };
+  const children = visibleChildren(header);
+  const topBar = children.find((c) => isTopBarFrame(c)) ?? null;
+  const hero = children.filter((c) => c !== topBar && heroImageChild(c, visibleChildren(c)) !== null);
+  const rest = children.filter((c) => c !== topBar && !hero.includes(c));
+  return { topBar, hero, rest };
+}
+
+function topBarLines(ctx: MapCtx, topBar: FigmaNode | null): string[] {
+  if (!topBar) return [];
+  const fill = bandFill(topBar) ?? ctx.tokens.brand ?? "#0B57D0";
+  const band = bandBackground(fill);
+  if (band.adjusted) {
+    todo(ctx, topBar, "contrast", `Top contact bar colour ${fill} darkened to ${band.bg} so its white text passes 4.5:1.`);
+  }
+  const texts = textDescendants(topBar)
+    .map((t) => (t.characters ?? "").trim().replace(/\s+/g, " "))
+    .filter((t) => t !== "");
+  const line = [...new Set(texts)].join("  ·  ");
+  if (line === "") return [];
+  return block("DIV", null, [
+    `BACKGROUND ${q(band.bg)}`,
+    `COLOR ${q(band.fg)}`,
+    `PADDING "8px 24px"`,
+    `SIZE "14px"`,
+    `P ${q(line)}`,
+  ]);
+}
+
+function headerLines(ctx: MapCtx, header: FigmaNode | null, headerBg: string, headerFg: string): string[] {
   const brand = ctx.siteName;
+  const logo = logoImage(ctx, header);
+  const brandLines = logo
+    ? block("IMAGE", null, [`SOURCE ${q(logo.file)}`, `ALT ${q(`${brand} logo`)}`, `WIDTH "${logo.width}px"`])
+    : null;
   if (!header) {
     return block("HEADER", null, [
-      ...block("LINK", null, [`TEXT ${q(brand)}`, `URL "index.html"`, `SIZE "20px"`, `WEIGHT "800"`, `COLOR "#FFFFFF"`]),
+      ...block("LINK", null, [`TEXT ${q(brand)}`, `URL "index.html"`, `SIZE "20px"`, `WEIGHT "800"`, `COLOR ${q(headerFg)}`]),
       ...block("NAV", null, [`ARIA "Primary"`, "PAGES"]),
     ]);
   }
   const texts = textDescendants(header).map((t) => (t.characters ?? "").trim().replace(/\s+/g, " ")).filter((t) => t !== "");
   const brandText = texts.find((t) => slugifyName(t) === slugifyName(brand)) ?? texts[0] ?? brand;
   const children: string[] = [
-    ...block("LINK", null, [`TEXT ${q(brandText)}`, `URL "index.html"`, `SIZE "20px"`, `WEIGHT "800"`, `COLOR "#FFFFFF"`]),
+    ...(brandLines ?? block("LINK", null, [`TEXT ${q(brandText)}`, `URL "index.html"`, `SIZE "20px"`, `WEIGHT "800"`, `COLOR ${q(headerFg)}`])),
     ...block("NAV", null, [`ARIA "Primary"`, "PAGES"]),
   ];
   const buttonText = visibleChildren(header).map((c) => isButtonLike(c)).find((t) => t !== null);
   if (buttonText) {
     const label = (buttonText.characters ?? "").trim();
+    const fill = solidFill(visibleChildren(header).find((c) => isButtonLike(c)) ?? header) ?? ctx.tokens.brand ?? "#0B57D0";
+    const band = bandBackground(fill);
     children.push(...block("LINK", null, [
       `TEXT ${q(label)}`,
       `URL ${q(buttonUrl(ctx, label, header))}`,
-      colorProp(ctx, "BACKGROUND", ctx.tokens.brand ?? "#0B57D0"),
-      `COLOR "#FFFFFF"`,
-      `RADIUS "999px"`,
-      `PADDING "14px 22px"`,
+      `BACKGROUND ${q(band.bg)}`,
+      `COLOR ${q(band.fg)}`,
+      `RADIUS "4px"`,
+      `PADDING "12px 22px"`,
     ]));
   }
+  void headerBg;
   return block("HEADER", null, children);
 }
 
@@ -843,15 +1128,39 @@ function footerLines(ctx: MapCtx, footer: FigmaNode | null): string[] {
       ...block("NAV", null, [`ARIA "Footer"`, "PAGES"]),
     ]);
   }
-  const texts = textDescendants(footer).map((t) => (t.characters ?? "").trim().replace(/\s+/g, " ")).filter((t) => t !== "");
-  const lines: string[] = [];
   const seen = new Set<string>();
-  for (const text of texts) {
-    if (seen.has(text)) continue;
-    seen.add(text);
-    if (ctx.pages.some((p) => slugifyName(p.title) === slugifyName(text))) continue;
-    lines.push(`P ${q(text)}`);
+  const take = (texts: string[]): string[] => texts.filter((t) => {
+    if (t === "" || seen.has(t)) return false;
+    if (ctx.pages.some((p) => slugifyName(p.title) === slugifyName(t))) return false;
+    seen.add(t);
+    return true;
+  });
+  // Column groups (Info / Company / Services / Contact …) keep
+  // their grouping; the band rect and photo overlay are skipped.
+  const groups = visibleChildren(footer).filter((c) =>
+    CONTAINER_TYPES.has(c.type) && textDescendants(c).length > 0 && !hasImageFill(c));
+  const lines: string[] = [];
+  const logo = logoImage(ctx, footer);
+  if (groups.length >= 2) {
+    const cells: string[] = [];
+    for (const group of groups.slice(0, 4)) {
+      const texts = take(textDescendants(group).map((t) => (t.characters ?? "").trim().replace(/\s+/g, " ")));
+      if (texts.length === 0) continue;
+      const cell: string[] = [];
+      if (logo && cells.length === 0) {
+        cell.push(...block("IMAGE", null, [`SOURCE ${q(logo.file)}`, `ALT ${q(`${ctx.siteName} logo`)}`, `WIDTH "${Math.min(logo.width, 220)}px"`]));
+      }
+      const [first, ...rest] = texts as [string, ...string[]];
+      if (rest.length > 0 && first.length <= 40) cell.push(`H3 ${q(first)}`, ...rest.map((t) => `P ${q(t)}`));
+      else cell.push(...texts.map((t) => `P ${q(t)}`));
+      cells.push(...block("DIV", null, cell));
+    }
+    if (cells.length > 0) {
+      lines.push(...block("COLUMNS", null, [`GAP "32px"`, ...cells]));
+    }
   }
+  const remaining = take(textDescendants(footer).map((t) => (t.characters ?? "").trim().replace(/\s+/g, " ")));
+  for (const text of remaining) lines.push(`P ${q(text)}`);
   if (lines.length === 0) lines.push(`P ${q(`Copyright ${ctx.siteName}. All rights reserved.`)}`);
   lines.push(...block("NAV", null, [`ARIA "Footer"`, "PAGES"]));
   return block("FOOTER", null, lines);
@@ -861,8 +1170,26 @@ function footerLines(ctx: MapCtx, footer: FigmaNode | null): string[] {
 /* Layout + styles files                                               */
 /* ------------------------------------------------------------------ */
 
-function layoutFile(ctx: MapCtx, header: FigmaNode | null, footer: FigmaNode | null): string {
+function layoutFile(ctx: MapCtx, header: FigmaNode | null, footer: FigmaNode | null, topBar: FigmaNode | null): string {
   const onBrand = (contrastRatio("#FFFFFF", ctx.tokens.brand ?? "#0B57D0") ?? 0) >= 4.5 ? "#FFFFFF" : ctx.tokens.ink ?? "#14213D";
+  // Header/footer keep the design's own band colours (a bright
+  // blue footer stays blue), contrast-adjusted only as far as
+  // the proof requires, with the adjustment reported.
+  const headerFill = bandFill(header);
+  const headerBand = headerFill ? bandBackground(headerFill) : null;
+  // A design header with no painted band sits on the page paper.
+  const headerBg = headerBand?.bg ?? (header ? ctx.tokens.paper ?? "#FFFFFF" : ctx.tokens.ink ?? "#14213D");
+  const headerFg = headerBand?.fg ?? (header ? ctx.tokens.ink ?? "#14213D" : "#FFFFFF");
+  const footerFill = bandFill(footer);
+  const footerBand = footerFill ? bandBackground(footerFill) : null;
+  const footerBg = footerBand?.bg ?? ctx.tokens.ink ?? "#14213D";
+  const footerFg = footerBand?.fg ?? "#FFFFFF";
+  if (footerBand?.adjusted && footer) {
+    todo(ctx, footer, "contrast", `Footer background ${footerFill} darkened to ${footerBg} so white footer text passes 4.5:1.`);
+  }
+  if (headerBand?.adjusted && header) {
+    todo(ctx, header, "contrast", `Header background ${headerFill} darkened to ${headerBg} so header text passes 4.5:1.`);
+  }
   const lines = [
     `// kelik: ${SPEC_VERSION}`,
     `// Shared layout imported from Figma by kelik figma: header and footer`,
@@ -881,15 +1208,16 @@ function layoutFile(ctx: MapCtx, header: FigmaNode | null, footer: FigmaNode | n
       `SPACING "16px"`,
       ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(onBrand)}`, `RADIUS "999px"`, `SHADOW "soft"`]),
       ...block("LINK", null, [`COLOR TOKEN "brand"`]),
-      ...block("HEADER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `STICKY "true"`]),
+      ...block("HEADER", null, [`BACKGROUND ${q(headerBg)}`, `COLOR ${q(headerFg)}`, `STICKY "true"`]),
       ...block("H1", null, [`SIZE "${ctx.headingSizes.h1}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.12"`, `FONT ${q(ctx.headingFont)}`]),
-      ...block("H2", null, [`SIZE "${ctx.headingSizes.h2}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.2"`, `FONT ${q(ctx.headingFont)}`]),
+      ...block("H2", null, [`SIZE "${ctx.headingSizes.h2}px"`, `WEIGHT "800"`, `LINEHEIGHT "1.2"`, `FONT ${q(ctx.headingFont)}`, ...(ctx.headingColor ? [`COLOR ${q(ctx.headingColor)}`] : [])]),
       ...block("H3", null, [`SIZE "${ctx.headingSizes.h3}px"`, `WEIGHT "700"`, `LINEHEIGHT "1.3"`, `FONT ${q(ctx.headingFont)}`]),
-      ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `PADDING "48px 0 32px"`]),
+      ...block("FOOTER", null, [`BACKGROUND ${q(footerBg)}`, `COLOR ${q(footerFg)}`, `PADDING "48px 0 32px"`]),
     ]).map((l, i, arr) => (i === arr.length - 1 ? "END STYLE" : l)),
     "",
     "BODY",
-    ...indent(headerLines(ctx, header), 1),
+    ...indent(topBarLines(ctx, topBar), 1),
+    ...indent(headerLines(ctx, header, headerBg, headerFg), 1),
     ...indent(block("MAIN", null, [`SLOT "content"`]), 1),
     ...indent(footerLines(ctx, footer), 1),
     "END BODY",
@@ -962,9 +1290,31 @@ function businessBlock(ctx: MapCtx, frame: FigmaNode): string[] {
 function pageFile(ctx: MapCtx, page: FigmaPageInfo, frame: FigmaNode, withForm: boolean): string {
   ctx.h1Used = false;
   const children = visibleChildren(frame);
-  const header = children.find((c) => isHeaderFrame(c)) ?? null;
-  const footer = children.find((c) => isFooterFrame(c)) ?? null;
-  const bodyChildren = children.filter((c) => c !== header && c !== footer);
+  // Duplicate header/footer frames stacked at the same spot: the
+  // LAST in layer order paints on top in Figma, so it is the one
+  // visitors see — import that one and exclude every copy from
+  // the body (importing the first gave a slate footer where the
+  // design shows blue).
+  const headers = children.filter((c) => isHeaderFrame(c));
+  const footers = children.filter((c) => isFooterFrame(c));
+  const header = headers[headers.length - 1] ?? null;
+  const footer = footers[footers.length - 1] ?? null;
+  if (footers.length > 1 && footer) {
+    todo(ctx, footer, "layout", `${footers.length} footer frames are stacked in the design; the topmost (last in layer order) was imported. Delete the hidden copies in Figma to avoid confusion.`);
+  }
+  const split = splitCompositeHeader(header);
+  const topBars = children.filter((c) => isTopBarFrame(c));
+  const excluded = new Set<FigmaNode>([...headers, ...footers, ...topBars]);
+  // Free-positioned frames are rarely in reading order in the
+  // layer list (footer first is common): sort the body by visual
+  // position so sections, cards and images keep design order.
+  const byPosition = (a: FigmaNode, b: FigmaNode): number => {
+    const ay = a.absoluteBoundingBox?.y ?? 0;
+    const by = b.absoluteBoundingBox?.y ?? 0;
+    if (Math.abs(ay - by) > 8) return ay - by;
+    return (a.absoluteBoundingBox?.x ?? 0) - (b.absoluteBoundingBox?.x ?? 0);
+  };
+  const bodyChildren = [...split.hero, ...children.filter((c) => !excluded.has(c))].sort(byPosition);
   const body: string[] = [];
   const paper = ctx.tokens.paper ?? "#FFFFFF";
   const frameFill = solidFill(frame);
@@ -1021,14 +1371,22 @@ function firstPageFrames(document: FigmaNode): FigmaNode[] {
 }
 
 function collectImageNodeIds(frames: FigmaNode[]): string[] {
-  const ids: string[] = [];
+  const nodes: FigmaNode[] = [];
   for (const frame of frames) {
     walk(frame, (node) => {
       if (node.visible === false) return;
-      if (hasImageFill(node) && !ids.includes(node.id)) ids.push(node.id);
+      if (hasImageFill(node) && !nodes.some((n) => n.id === node.id)) nodes.push(node);
     });
   }
-  return ids;
+  // Visual order (top→bottom, left→right): exported file names
+  // and the report follow the design, not layer-list shuffle.
+  nodes.sort((a, b) => {
+    const ay = a.absoluteBoundingBox?.y ?? 0;
+    const by = b.absoluteBoundingBox?.y ?? 0;
+    if (Math.abs(ay - by) > 8) return ay - by;
+    return (a.absoluteBoundingBox?.x ?? 0) - (b.absoluteBoundingBox?.x ?? 0);
+  });
+  return nodes.map((n) => n.id);
 }
 
 /**
@@ -1046,7 +1404,7 @@ export function mapFigmaFile(file: { name?: string; document: FigmaNode }, optio
   }
   const siteName = cleanName(options.fileName ?? file.name ?? "Figma Site") || "Figma Site";
   const tokens = collectPalette(file.document, todos);
-  const type = collectType(file.document, fontNotes);
+  const type = collectType(file.document, fontNotes, todos, tokens.paper ?? "#FFFFFF");
 
   const pages: FigmaPageInfo[] = [];
   const usedSlugs = new Set<string>();
@@ -1092,13 +1450,18 @@ export function mapFigmaFile(file: { name?: string; document: FigmaNode }, optio
     headingSizes: type.headingSizes,
     bodyFont: type.bodyFont,
     headingFont: type.headingFont,
+    headingColor: type.headingColor,
     bodySize: type.bodySize,
     siteName,
   };
 
   const firstChildren = visibleChildren(frames[0] as FigmaNode);
-  const header = firstChildren.find((c) => isHeaderFrame(c)) ?? null;
-  const footer = firstChildren.find((c) => isFooterFrame(c)) ?? null;
+  const headerFrames = firstChildren.filter((c) => isHeaderFrame(c));
+  const footerFrames = firstChildren.filter((c) => isFooterFrame(c));
+  const header = headerFrames[headerFrames.length - 1] ?? null;
+  const footer = footerFrames[footerFrames.length - 1] ?? null;
+  const topBar = splitCompositeHeader(header).topBar ??
+    firstChildren.filter((c) => isTopBarFrame(c)).at(-1) ?? null;
 
   const files: Record<string, string> = {};
   const formPageIndex = Math.max(
@@ -1109,7 +1472,7 @@ export function mapFigmaFile(file: { name?: string; document: FigmaNode }, optio
   pages.forEach((page, i) => {
     files[page.file] = pageFile(ctx, page, frames[i] as FigmaNode, i === formIndex);
   });
-  files["layouts/main.kelik"] = layoutFile(ctx, header, footer);
+  files["layouts/main.kelik"] = layoutFile(ctx, header, footer, topBar);
   files["styles.kelik"] = stylesFile(ctx);
   files["kelik.json"] = stableJson({
     name: slugifyName(siteName),

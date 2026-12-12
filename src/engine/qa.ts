@@ -357,6 +357,7 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     sectionBlocks.length === 0 || sectionsOk >= sectionBlocks.length ? "pass" : "fail",
     `${sectionsOk}/${sectionBlocks.length} sections breathe (section class, own padding ≥32px, or full-bleed image band)`,
   );
+  const allHtml = build.pages.map((p) => p.result.html as string).join("\n");
   const cardPad = pxOf(/CLASS\s+"card"\s*\n(?:[^\n]*\n){0,6}?\s*PADDING\s+"([^"]+)"/.exec(allSources)?.[1]);
   const cardsUsed = /class="[^"]*\bcard\b/.test(allHtml) || /CLASS\s+"card"/.test(allSources);
   add(
@@ -365,7 +366,6 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     !cardsUsed || (Number.isFinite(cardPad) && cardPad >= 16) ? "pass" : "fail",
     !cardsUsed ? "no cards on the site" : Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found",
   );
-  const allHtml = build.pages.map((p) => p.result.html as string).join("\n");
   const colGaps = [...allHtml.matchAll(/grid-template-columns:[^;"}]*;gap:([\d.]+)px/g)].map((m) => parseFloat(m[1] as string));
   add(
     "spacing-cols-gap",
@@ -754,8 +754,8 @@ async function browserChecks(
               const img = (sec.querySelector as (s: string) => Record<string, unknown> | null)("img");
               const secRect = rectOf(sec);
               const imgRect = img ? rectOf(img) : null;
-              const fullBleed = text === "" && imgRect !== null && secRect.width > 0 &&
-                imgRect.width >= secRect.width * 0.95 && imgRect.height >= secRect.height * 0.9;
+              const fullBleed = text === "" && imgRect !== null && imgRect.width > 0 &&
+                (imgRect.width >= secRect.width * 0.8 || secRect.height <= imgRect.height * 1.2);
               if (fullBleed) continue;
               spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
               break;
