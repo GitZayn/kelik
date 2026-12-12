@@ -43,6 +43,12 @@ export interface ProofReportPage {
         relaxed?: string;
     } | null;
     buildHash: string | null;
+    /** CUSTOM blocks on the page, marked unverified (null when none). */
+    custom: {
+        count: number;
+        names: string[];
+        unverified: true;
+    } | null;
     claims: VerifyClaim[];
     /** Recorded accessibility checks (truthful record, not a WCAG certificate). */
     a11yChecks: {

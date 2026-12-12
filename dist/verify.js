@@ -242,6 +242,63 @@ function semverCompare(a, b) {
     return 0;
 }
 /**
+ * Blank CUSTOM iframe srcdoc payloads before marker scans: the
+ * unverified code is attribute-escaped, but plain marker strings
+ * inside it (data-countdown=, url(...)) must not be mistaken for
+ * page markers — guarantees cover the rest of the page.
+ */
+function blankCustomSrcdoc(doc) {
+    return doc.replace(/\bsrcdoc="[^"]*"/gi, 'srcdoc=""');
+}
+/**
+ * Re-derive the CUSTOM claim from a document's data-kelik-custom
+ * markers (HTML iframe / canvas mirror placeholder), and check the
+ * sandbox contract on the HTML target: every custom iframe carries
+ * sandbox="allow-scripts" exactly (never allow-same-origin), a
+ * srcdoc payload and a non-empty title. Canvas placeholders must
+ * not carry an iframe at all — custom code never executes there.
+ */
+export function deriveCustom(doc, target) {
+    const scope = blankCustomSrcdoc(doc)
+        .replace(/<script[\s\S]*?<\/script>/g, "")
+        .replace(/<style[\s\S]*?<\/style>/g, "");
+    const names = [];
+    const problems = [];
+    if (target === "html") {
+        for (const m of scope.matchAll(/<iframe\b[^>]*\bdata-kelik-custom="([^"]*)"[^>]*>/gi)) {
+            const tag = m[0];
+            const name = decodeEntities(m[1]);
+            names.push(name);
+            const sandbox = /\bsandbox="([^"]*)"/i.exec(tag)?.[1];
+            if (sandbox !== "allow-scripts") {
+                problems.push(`custom block "${name}" sandbox is ${sandbox === undefined ? "missing" : `"${sandbox}"`}, expected exactly "allow-scripts" (never allow-same-origin)`);
+            }
+            if (!/\bsrcdoc="/i.test(tag)) {
+                problems.push(`custom block "${name}" iframe has no srcdoc payload`);
+            }
+            const title = /\btitle="([^"]*)"/i.exec(tag)?.[1];
+            if (title === undefined || decodeEntities(title).trim() === "") {
+                problems.push(`custom block "${name}" iframe has no title (accessible name)`);
+            }
+        }
+        // A data-kelik-custom marker that is not on an iframe is not a
+        // sandboxed block — the claim must not count it as one.
+        const markers = (scope.match(/\bdata-kelik-custom="/g) ?? []).length;
+        if (markers !== names.length) {
+            problems.push(`${markers - names.length} data-kelik-custom marker(s) not on a sandboxed iframe`);
+        }
+    }
+    else {
+        for (const m of scope.matchAll(/<div\b[^>]*\bdata-kelik-custom="([^"]*)"[^>]*>/gi)) {
+            names.push(decodeEntities(m[1]));
+        }
+        if (/<iframe\b[^>]*\bdata-kelik-custom="/i.test(scope)) {
+            problems.push("canvas document carries a custom-code iframe (custom code must never execute on canvas)");
+        }
+    }
+    return { count: names.length, names, problems };
+}
+/**
  * Re-derive the Safe Interactions claim (spec 3.6) from a
  * document's markers, mirroring interactions/model.ts inventory
  * semantics: count = ONCLICK controllers + widgets (tabs,
@@ -256,7 +313,7 @@ export function deriveInteractions(doc, target) {
     // the same attribute names in selectors (e.g. [data-reveal=slide]),
     // so strip script/style before counting.
     const scope = target === "html"
-        ? doc.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "")
+        ? blankCustomSrcdoc(doc).replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "")
         : doc;
     const countOf = (re) => (scope.match(re) ?? []).length;
     if (target === "html") {
@@ -438,7 +495,7 @@ export function deriveEffects(doc, target) {
     let count = 0;
     const particleCounts = [];
     if (target === "html") {
-        const scope = doc
+        const scope = blankCustomSrcdoc(doc)
             .replace(/<script[\s\S]*?<\/script>/g, "")
             .replace(/<style[\s\S]*?<\/style>/g, "");
         for (const m of scope.matchAll(/data-kelik-fx="([^"]*)"/g)) {
@@ -1236,6 +1293,41 @@ export function verifyDocument(doc) {
                         : `responsive image count differs: proof ${claimed.images}, document ${derivedImages}`,
                 expected: derivedImages,
                 actual: claimed?.images ?? null,
+            });
+        }
+    }
+    // CUSTOM claims: re-derive count/names from data-kelik-custom
+    // markers and check the sandbox contract. The blocks themselves
+    // are unverified by design — this claim proves the proof record
+    // says so honestly and the sandbox is intact, while every other
+    // claim above covers the rest of the page.
+    {
+        const derived = deriveCustom(doc, target);
+        const claimed = proof.custom;
+        const problems = [...derived.problems];
+        if (derived.count > 0 && claimed === undefined) {
+            problems.push("document carries CUSTOM blocks but the proof claims none");
+        }
+        if (claimed !== undefined) {
+            if (claimed.count !== derived.count) {
+                problems.push(`count differs: proof ${claimed.count}, document ${derived.count}`);
+            }
+            if (JSON.stringify(claimed.names) !== JSON.stringify(derived.names)) {
+                problems.push(`names differ: proof [${claimed.names.join(", ")}], document [${derived.names.join(", ")}]`);
+            }
+            if (claimed.unverified !== true) {
+                problems.push("proof does not mark CUSTOM blocks unverified");
+            }
+        }
+        if (derived.count > 0 || claimed !== undefined) {
+            claims.push({
+                name: "custom",
+                ok: problems.length === 0,
+                detail: problems.length === 0
+                    ? `${derived.count} unverified custom block(s): ${derived.names.join(", ")} — sandboxed (allow-scripts only), guarantees cover the rest of the page`
+                    : problems.join("; "),
+                expected: { count: derived.count, names: derived.names, unverified: true },
+                actual: claimed ?? null,
             });
         }
     }

@@ -38,6 +38,19 @@ export interface VerifyReport {
     claims: VerifyClaim[];
 }
 /**
+ * Re-derive the CUSTOM claim from a document's data-kelik-custom
+ * markers (HTML iframe / canvas mirror placeholder), and check the
+ * sandbox contract on the HTML target: every custom iframe carries
+ * sandbox="allow-scripts" exactly (never allow-same-origin), a
+ * srcdoc payload and a non-empty title. Canvas placeholders must
+ * not carry an iframe at all — custom code never executes there.
+ */
+export declare function deriveCustom(doc: string, target: "canvas" | "html"): {
+    count: number;
+    names: string[];
+    problems: string[];
+};
+/**
  * Re-derive the Safe Interactions claim (spec 3.6) from a
  * document's markers, mirroring interactions/model.ts inventory
  * semantics: count = ONCLICK controllers + widgets (tabs,

@@ -284,6 +284,16 @@ function printBodyNode(node, level, out) {
             }
             return;
         }
+        case "Custom": {
+            out.push(`${indent(level)}CUSTOM ${quoted(node.name)}`);
+            printProps(node.props, level + 1, out);
+            for (const input of node.inputs) {
+                out.push(`${indent(level + 1)}INPUT ${quoted(input)}`);
+            }
+            out.push(`${indent(level + 1)}CODE ${quoted(node.code)}`);
+            out.push(`${indent(level)}END CUSTOM`);
+            return;
+        }
         case "OpenHours": {
             out.push(`${indent(level)}OPENHOURS`);
             printProps(node.props, level + 1, out);
