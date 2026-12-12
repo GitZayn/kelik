@@ -92,16 +92,30 @@ const FIXTURE: FigmaFileResponse = {
           serviceCard(3, "Robotic Demolition", 980),
           serviceCard(4, "Concrete Cutting", 1390),
         ]),
-        frame("stats", "Stats", 237, 3100, 1430, 476, [
-          text("sth", "Heading", "Providing a Full Range Of High Services & Solutions in the Region.", 45, 299, 3172, BLUE),
-          text("n1", "1,756", "1,756", 40, 298, 3381, ORANGE),
-          text("l1", "Projects", "Projects Completed In The Last 10+ Years", 18, 410, 3392),
-          text("n2", "100%", "100%", 40, 298, 3443, ORANGE),
-          text("l2", "Happy", "Happy Customers Who Trusted Us", 18, 410, 3454),
+        // Stats overlap pattern (real Pristine geometry): a
+        // 718px image band, a white card starting 115px before
+        // the band ends, card content + side image on the card.
+        frame("stats", "Stats", 0, 3100, 1920, 1079, [
+          img("statsband", "image 6", 0, 3100, 1920, 718),
+          { id: "statswash", name: "image 7", type: "RECTANGLE", fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 0.65 } }], absoluteBoundingBox: { x: 0, y: 3100, width: 1920, height: 718 } },
+          img("play", "play", 938, 3437, 45, 45),
+          {
+            id: "statscard", name: "Rectangle", type: "RECTANGLE", fills: [WHITE],
+            effects: [{ type: "DROP_SHADOW", offset: { x: 0, y: 4 }, radius: 4, color: { r: 0, g: 0, b: 0, a: 0.25 } }],
+            absoluteBoundingBox: { x: 237, y: 3703, width: 1430, height: 476 },
+          },
+          text("sth", "Heading", "Providing a Full Range Of High Services & Solutions in the Region.", 45, 299, 3772, BLUE),
+          text("n1", "1,756", "1,756", 40, 298, 3984, ORANGE),
+          text("l1", "Projects", "Projects Completed In The Last 10+ Years", 18, 410, 3995),
+          text("n2", "100%", "100%", 40, 298, 4046, ORANGE),
+          text("l2", "Happy", "Happy Customers Who Trusted Us", 18, 410, 4057),
+          img("statsside", "image 8", 1023, 3703, 644, 476),
         ], WHITE),
         // Topmost footer: bright blue, paints over the slate copy.
         frame("f2", "footer", 0, 4299, 1920, 562, [
           { id: "f2bg", name: "Rectangle", type: "RECTANGLE", fills: [FOOTER_BLUE], absoluteBoundingBox: { x: 0, y: 4299, width: 1920, height: 561 } },
+          // Pattern/watermark at 24% opacity over the blue band.
+          { id: "fpattern", name: "image 10", type: "RECTANGLE", fills: [{ type: "IMAGE", imageRef: "fpattern", opacity: 0.24 }], absoluteBoundingBox: { x: 0, y: 4299, width: 1920, height: 561 } },
           frame("fc1", "Info", 160, 4362, 409, 200, [
             img("flogo", "image 11", 160, 4362, 254, 71),
             text("finfo", "Info", "We are committed to providing you with a quicker response time.", 18, 160, 4466, WHITE),
@@ -128,6 +142,10 @@ const IMAGE_FILES = new Map<string, string>([
   ["s1glyph", "images/icon-1.png"], ["s2glyph", "images/icon-2.png"],
   ["s3glyph", "images/icon-3.png"], ["s4glyph", "images/icon-4.png"],
   ["flogo", "images/logo-footer.png"],
+  ["fpattern", "images/footer-pattern.png"],
+  ["statsband", "images/stats-band.png"],
+  ["statsside", "images/stats-side.png"],
+  ["play", "images/play.png"],
 ]);
 
 describe("figma import defect fixes", () => {
@@ -180,6 +198,36 @@ describe("figma import defect fixes", () => {
     expect(page).toContain('RATIOS "auto,1fr"');
     expect(page).toContain("1,756");
     expect(page).toContain("Projects Completed In The Last 10+ Years");
+  });
+
+  it("stats card overlaps the image band by the design amount (115px)", () => {
+    // Band 3100..3818, card top 3703 → overlap 115px, pulled up
+    // with a negative margin over a BACKGROUNDIMAGE band; the
+    // translucent wash rect is represented by OVERLAY, not stacked.
+    expect(page).toContain('BACKGROUNDIMAGE "images/stats-band.png"');
+    expect(page).toContain('MARGINTOP "-115px"');
+    expect(page).toContain('SOURCE "images/stats-side.png"');
+    expect(page).toContain('SOURCE "images/play.png"');
+    expect(page.indexOf("stats-band")).toBeLessThan(page.indexOf('MARGINTOP "-115px"'));
+    expect(result.todos.some((t) => /overlaps the image band above it by 115px/.test(t.message))).toBe(true);
+  });
+
+  it("footer pattern/watermark imports as background image under a footer-colour wash", () => {
+    // Pattern at 24% over the blue band ≡ image under a wash of
+    // the (contrast-adjusted) footer colour at 76% opacity.
+    expect(layout).toContain('BACKGROUNDIMAGE "images/footer-pattern.png"');
+    expect(layout).toMatch(/OVERLAY "rgba\(\d+,\d+,\d+,0\.76\)"/);
+    expect(layout).toContain('BGALT "Decorative pattern over the footer background"');
+    expect(result.todos.some((t) => /Footer background pattern imported/.test(t.message))).toBe(true);
+  });
+
+  it("hero and footer padding come from design geometry, not fixed values", () => {
+    // Banner 191..994, heading top 450, sub bottom 720 →
+    // padding 259 top / 274 bottom (was fixed 96/96, collapsing
+    // an 803px hero to ~420px).
+    expect(page).toContain('PADDING "259px 24px 274px"');
+    // Footer 4299..4861, content 4362..4816 → 63 top / 45 bottom.
+    expect(layout).toContain('PADDING "63px 0 45px"');
   });
 
   it("never invents a form the design does not contain", () => {

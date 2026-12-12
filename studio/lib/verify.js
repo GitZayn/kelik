@@ -23,6 +23,7 @@
  */
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { BADGE_URL, a11yChecks, badgeTextFor, expandA11yChecks, buildHashOf, byteLen, contrastPairsCanvas, contrastPairsHtml, decodeEntities, extractAlt, extractFormLabels, extractHeadings, extractProof, extractResourceUrls, extractTokens, externalRequestCount, gzipLen, hashTokens, headingsOk, stableStringify, tapTargetsCanvas, tapTargetsHtml, } from "./proof.js";
+import { extractSubresourceUrls } from "./budget.js";
 import { sceneContrastFlags, sceneResourceUrls, sceneVisibleTokens, } from "./codegen/canvas.js";
 import { tableSchemaHash } from "./data/schema.js";
 import { extractLiveConfig, isLiveUrlAllowed, snapshotHashOf, validateLiveRows, } from "./live/model.js";
@@ -1027,8 +1028,9 @@ export function verifyDocument(doc) {
     }
     else {
         const [limit, claimedOk] = proof.budget;
-        // Spec 3.6: typical-variant asset bytes count toward the budget.
-        const assetBytes = proof.assets?.bytes ?? 0;
+        // Spec 3.6: typical-variant asset bytes count toward the
+        // budget; 3.20: measured local-file bytes count too.
+        const assetBytes = (proof.assets?.bytes ?? 0) + (proof.weight?.local ?? 0);
         const within = bytes + assetBytes <= limit;
         // Spec 3.10: an exceeded budget verifies only when the proof
         // records an explicit BUDGET RELAXED reason; the tuple itself
@@ -1044,6 +1046,25 @@ export function verifyDocument(doc) {
                     : `${bytes} bytes${assetBytes > 0 ? ` + ${assetBytes} asset bytes` : ""} EXCEEDS the ${limit}-byte budget`,
             expected: [limit, within],
             actual: proof.budget,
+        });
+    }
+    // Page-weight claim (3.20): the total-request count and the
+    // weight arithmetic recompute from the document. The local byte
+    // total is build-measured (files are not in the document) — the
+    // build hash covers it, so it cannot be edited after the fact
+    // without failing verification, but verify cannot re-read files.
+    if (proof.weight !== undefined) {
+        const recomputedRequests = extractSubresourceUrls(doc).length;
+        const recomputedTotal = bytes + (proof.assets?.bytes ?? 0) + proof.weight.local;
+        const ok = proof.weight.requests === recomputedRequests && proof.weight.total === recomputedTotal;
+        claims.push({
+            name: "page-weight",
+            ok,
+            detail: ok
+                ? `total page weight ${proof.weight.total} bytes (document ${bytes} + local files ${proof.weight.local} build-measured${proof.assets ? ` + image variants ${proof.assets.bytes}` : ""}), ${recomputedRequests} subresource request(s)`
+                : `claimed weight total ${proof.weight.total} bytes / ${proof.weight.requests} request(s), recomputed ${recomputedTotal} bytes / ${recomputedRequests} request(s)`,
+            expected: { total: recomputedTotal, requests: recomputedRequests },
+            actual: proof.weight,
         });
     }
     // Spec 3.10 request budget: same truthfulness + relaxation

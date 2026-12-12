@@ -34,6 +34,7 @@ import {
   installPluginFromRegistry,
   insertPluginComponent,
   listPlugins,
+  pluginGallery,
   uninstallPlugin,
 } from "../src/studio/plugins.js";
 
@@ -404,6 +405,37 @@ describe("marketplace", () => {
     });
     expect(offline.cached).toBe(true);
     expect(latestEntries(offline.index)).toHaveLength(1);
+  });
+
+  it("gallery: missing registry is graceful, then cached index is labelled offline", async () => {
+    const store = new LocalStore(tmpProject());
+    const index = indexFor("c".repeat(64));
+    // Registry repo does not exist yet (404) and no cache: empty
+    // gallery + a plain problem, never a throw or a fake list.
+    const missing = await pluginGallery(store, {
+      registryUrl: "https://example.com/index.json",
+      fetchBytes: async () => ({ ok: false, status: 404, bytes: async () => Buffer.from("Not Found") }),
+    });
+    expect(missing.entries).toEqual([]);
+    expect(missing.cached).toBe(false);
+    expect(missing.problems.join(" ")).toMatch(/Cannot fetch the extensions registry/);
+    // Online once (cache written under the site root by default),
+    // then offline: same entries, labelled cached.
+    const online = await pluginGallery(store, {
+      registryUrl: "https://example.com/index.json",
+      fetchBytes: async () => ({ ok: true, status: 200, bytes: async () => Buffer.from(JSON.stringify(index)) }),
+    });
+    expect(online.cached).toBe(false);
+    expect(online.entries).toHaveLength(1);
+    const offline = await pluginGallery(store, {
+      registryUrl: "https://example.com/index.json",
+      fetchBytes: async () => {
+        throw new Error("network down");
+      },
+    });
+    expect(offline.cached).toBe(true);
+    expect(offline.entries).toHaveLength(1);
+    expect(offline.problems.join(" ")).toMatch(/last downloaded index/);
   });
 });
 

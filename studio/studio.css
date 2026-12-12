@@ -447,3 +447,12 @@ pre.snippet {
 .shop-table { border-collapse: collapse; width: 100%; min-width: 0; }
 .shop-table th, .shop-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .shop-form textarea { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; width: 100%; box-sizing: border-box; }
+
+/* Form inbox + version history (3.20): status chips, 44px role
+   picker, long emails/messages wrap anywhere — zero overflow. */
+.inbox-status { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; font-weight: 700; }
+.inbox-status[data-status="new"] { background: #fff7e6; color: #5f4500; }
+.inbox-status[data-status="replied"] { background: #eef4ff; color: #0b3d66; }
+.inbox-status[data-status="done"] { background: #eef6f1; color: #0b4d36; }
+#tab-inbox select { min-height: 44px; font: inherit; max-width: 100%; }
+#tab-inbox a { overflow-wrap: anywhere; }
