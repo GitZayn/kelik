@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
-**Version:** 3.18
-**Status:** Stable for the v3.18 compiler (spec 3.18). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Version:** 3.19
+**Status:** Stable for the v3.19 compiler (spec 3.19). Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -2000,13 +2000,19 @@ reused or renumbered within a major version (§12).
 | KL3157 | error | extensions | Permission audit failure: a component touches data, form destinations, external hosts, live refresh or particle budgets its manifest does not declare — including read-only declarations that write (v3.15; declared-but-unused permissions warn). |
 | KL3158 | error | extensions | Extensions registry problem: invalid marketplace index, non-https package URL, failed download, or bytes not matching the pinned sha256 hash (v3.15). |
 | KL3159 | error | extensions | Extension install refused: permissions not approved, community package not acknowledged, gauntlet or build-gate failure, downgrade, or same version with different bytes than the pinned hash — the site is unchanged (v3.15). |
-| KL3160 | error | parser | Invalid shop structure: SHOP holds PRODUCT/DISCOUNT only, or a missing quoted SKU/code (v3.17, §13.21). |
+| KL3160 | error | parser | Invalid shop structure: SHOP holds PRODUCT/DISCOUNT/SHIPPING/TAX/CHECKOUTFIELD/FXRATE only, or a missing quoted SKU/code/id (v3.17, §13.21; extended v3.19 §13.23). |
 | KL3161 | error | semantic | Invalid product: missing NAME/PRICE, malformed PRICE/STOCK, duplicate SKU (v3.17). |
 | KL3162 | error | semantic | Price guarantee: CHECKOUTPRICE differs from PRICE — shown price must equal charged price (v3.17). |
 | KL3163 | error | semantic | Invalid checkout route: STRIPE/PAYPAL link, WHATSAPP number or ORDERS endpoint malformed (v3.17). |
 | KL3164 | error | semantic | Dead checkout: no products, or no checkout route (v3.17). |
 | KL3165 | error | semantic | Invalid discount: exactly one of PERCENT/AMOUNT, unique codes (v3.17). |
 | KL3166 | error | semantic | Secret key in SHOP config: secret keys stay in the merchant's own backend; only hosted links/publishable keys in a site (v3.17). |
+| KL3167 | error | semantic | Invalid variable product: ATTRIBUTE/VARIATION options, duplicate variation SKU, malformed variation PRICE/STOCK (v3.19, §13.23). |
+| KL3168 | error | semantic | Invalid shipping method: NAME/TYPE/money/country codes, weight method without PERKG (v3.19). |
+| KL3169 | error | semantic | Invalid tax setup: TAX NAME/RATE/country codes, TAXDISPLAY not incl/excl (v3.19). |
+| KL3170 | error | semantic | Invalid checkout field: LABEL/TYPE/select OPTIONS (v3.19). |
+| KL3171 | error | semantic | Invalid display currency: FXRATE ISO code/SYMBOL/RATE, CURRENCYCODE (v3.19). |
+| KL3172 | error | semantic | Invalid product extra: sale window/price, WEIGHT, TYPE/TAXSTATUS, grouped/external/linked SKUs, downloadable delivery (v3.19). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -4895,3 +4901,107 @@ and a custom-domain wizard emitting exact A/CNAME/TXT records
 provider) with live DNS-over-HTTPS propagation checks. The
 media library groups responsive variants under their original
 photo even when the asset manifest is missing.
+
+### 13.23 Shop parity constructs (v3.19)
+
+Layer boundary: the constructs in this section belong to the Kelik
+*language* (grammar, compiler guarantees, MCP, CLI). Managing them
+visually — products, orders, refunds, customers, reports, reviews —
+belongs to Kelik CMS/Studio, the app built on the language; Studio
+edits language source through the same build gate. Internal gap
+audit: `docs/SHOP-GAP-AUDIT.md` (never name competitors in public
+copy).
+
+`PRODUCT` gains `TYPE` (simple/variable/grouped/external),
+`SALEPRICE` with `SALEFROM`/`SALETO`, `CATEGORIES`, `TAGS`, `WEIGHT`
+(grams), `SHIPPINGCLASS`, `TAXCLASS`, `TAXSTATUS`, `VIRTUAL`,
+`DOWNLOADABLE` + `DOWNLOAD` (merchant-backend file id, never a public
+URL), `RELATED`/`UPSELL`/`CROSSSELL`, `FEATURED`, `BACKORDERS`,
+`LOWSTOCK`, `SOLDINDIVIDUALLY`, `GROUP`, `EXTERNALURL`/
+`EXTERNALBUTTON`, plus `ATTRIBUTE "name"` blocks (`VALUES`) and
+`VARIATION "sku"` blocks (`OPTIONS "Size=M; Colour=Red"`, own
+`PRICE`/`SALEPRICE`/`CHECKOUTPRICE`/`STOCK`/`PHOTO`/`WEIGHT`/class/
+virtual/downloadable/backorders). A variation must choose every
+attribute exactly once from its values (KL3167); its shown price is
+its charged price (KL3162) and its stock alone gates ordering.
+The catalogue renders search, category/tag filter, sort and
+in-stock filter; related products fall back to same-category.
+
+`SHOP` gains `CURRENCYCODE`, `STORENAME`, `COUNTRY`, `TAXINCLUDED`,
+`TAXDISPLAY` (`incl`/`excl`, display only) and merchant-backend
+endpoints `REVIEWS`, `DOWNLOADS`, `REFUNDS`, `MAIL`, `ABANDONED`
+(+ `ABANDONEDDELAY` hours), all https or KL3163. Child blocks:
+`SHIPPING "id"` (zone methods: `ZONE`, `NAME`, `TYPE`
+flat/free/pickup/weight, `COUNTRIES`, `POSTCODES`, `PRICE`,
+`FREEOVER`, `PERKG`, `CLASS`/`CLASSFEE`, `TAXABLE`/`TAXCLASS`;
+KL3168), `TAX "id"` (`NAME`, `CLASS`, `RATE` percent stored as
+integer basis points, `COUNTRIES`, `POSTCODES`, `COMPOUND`,
+`ONSHIPPING`; KL3169), `CHECKOUTFIELD "id"` (`LABEL`, `TYPE`,
+`REQUIRED`, `PLACEHOLDER`, `OPTIONS`; KL3170) and `FXRATE "USD"`
+(`SYMBOL`, merchant `RATE`; display only, charging stays in the base
+currency and the page says so; KL3171). `DISCOUNT` gains `EXPIRES`,
+`MINSPEND`, `MAXSPEND`, `USAGELIMIT` (counted by the merchant
+backend), `PRODUCTS`/`CATEGORIES` scope and `FREESHIPPING`.
+
+Cart arithmetic is integer-minor exact end to end: subtotal −
+discount (eligible lines only) + shipping + tax, tax added only
+when entered prices exclude it; tax-included prices have their tax
+extracted, never added twice; discount allocation across tax
+classes is largest-remainder exact; virtual/downloadable-only carts
+pay no shipping; a physical cart with no eligible shipping method
+cannot check out. Downloadable products require a shop `DOWNLOADS`
+endpoint (KL3172) — after payment the merchant backend issues a
+short-lived secure link; no file URL ever appears in the page.
+Reviews are verified-buyer only (email must match a paid order
+containing the product, re-checked by the merchant backend) with
+pending/approved moderation. Refunds are recorded with status and
+capped at paid − earlier refunds; gateway execution happens only
+through the merchant `REFUNDS` endpoint with its own secret keys,
+otherwise the refund is manual. Order notes are internal or
+customer-visible; status-change and abandoned-cart email use the
+merchant mail endpoint / SMTP settings (passwords stay in that
+backend), abandoned snapshots are consent-gated, and no shop, order
+or customer data is stored by Kelik. Studio (CMS layer) derives
+customers and sales reports (revenue/orders/top products/date
+range, CSV) from merchant-backend orders, creates manual orders
+with the same exact math, and imports/exports products as CSV.
+
+### 13.24 Kelik Builder and Studio Shop screens (v3.19, CMS/Studio layer)
+
+This section belongs to Kelik CMS/Studio, the visual admin app
+built on the Kelik language — not to the language itself. No new
+language commands are introduced; everything below edits or reads
+language source and merchant-backend data through the contracts
+above.
+
+**Kelik Builder** is Studio's visual page builder. Its block
+palette inserts ordinary language blocks (heading, text, image,
+button, columns, section, product grid, form, video, spacer,
+testimonial, pricing, FAQ, gallery, countdown, contact & map,
+shop) by drag-and-drop or click; blocks reorder by drag or
+keyboard, and the property panel edits text, colours (live
+contrast verdict against KL3051), 8-point spacing, alignment and
+image alt. Preview switches Desktop / Tablet / Mobile-390;
+undo/redo covers every edit including Shop-tab source edits.
+Save records a version of the page's `.kelik` source; Publish
+proceeds only when compilation has zero errors, the proof record
+verifies and no Builder validation fails; rollback restores a
+saved version. The pure model is `src/builder/kelik-builder.ts`;
+the surface is `studio/builder.js` + `studio/builder.css`.
+
+**Studio Shop screens** manage the §13.21–13.23 constructs
+visually over the pure models in `src/studio/shop.ts`: products
+and discount codes (source edits through the build gate), orders
+(search, status with customer-email model, internal/customer
+notes), customers derived from orders (search, notes), sales
+reports (gross/net, refunds, discounts, shipping, tax, top
+products, by-day table, CSV), refunds (recorded from an order,
+status tracked, executed by the merchant `REFUNDS` endpoint or
+manually), review moderation (verified-buyer reviews held
+pending until approved) and abandoned carts (consent-gated,
+reminder due after `ABANDONEDDELAY`, message preview, mark
+recovered). Role gating uses the team matrix: owner everything
+including payments and invites; editor products, content, orders
+and discounts, never payments; viewer read-only — enforced
+server-side where a backend exists, labelled local mode
+otherwise. No shop, order or customer data is stored by Kelik.
