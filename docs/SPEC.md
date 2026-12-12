@@ -4780,8 +4780,17 @@ entry in `FIGMA-IMPORT.md` naming the Figma node.
    pages under `src/` (Home/Landing/single-frame → `index`;
    slug collisions get numeric suffixes). Recognisable
    nav/header and footer frames move into the shared
-   `layouts/main.kelik` (brand link + `PAGES` nav + optional
-   CTA pill; footer text + `PAGES` nav).
+   `layouts/main.kelik` (logo image or brand link + `PAGES`
+   nav + optional CTA pill; footer columns + `PAGES` nav),
+   keeping the design's header/footer band colours
+   (contrast-adjusted only as far as the proof requires,
+   reported). A thin top contact bar becomes a band above
+   the header; a composite header frame (top bar + logo/nav
+   + hero banner) is split into its parts. Duplicate
+   header/footer frames stacked at one spot import the
+   topmost (last in layer order — the one visitors see) and
+   exclude every copy from the body. Body sections sort by
+   visual position, not layer order.
 3. **Mapping.** Auto-layout HORIZONTAL frames become
    `COLUMNS` (2–4 per row, `GAP` from itemSpacing, `RATIOS`
    from child widths, `VALIGN`/`JUSTIFY` from axis
@@ -4808,6 +4817,18 @@ entry in `FIGMA-IMPORT.md` naming the Figma node.
    approximated, reported); image fills export to
    `images/` with layer-name ALT text and design aspect
    ratios; failed exports become labelled SVG placeholders.
+   A frame whose image fill sits behind heading/body text
+   (hero/banner) maps to `BACKGROUNDIMAGE` + `OVERLAY` +
+   `BGALT` — text over the photo, never stacked below it.
+   Small saturated icon badges keep their colour square and
+   glyph image; a big stat number plus its label becomes one
+   inline `COLUMNS` row (`RATIOS "auto,1fr"`); generic image
+   layer names borrow the nearest card heading for the file
+   name, and images collect in visual order, so card photos
+   cannot shuffle between cards. The dominant saturated
+   heading colour lands on the layout `H2` rule,
+   contrast-adjusted to the nearest passing shade and
+   reported (e.g. `#0089D1` → `#0079B8` on white).
    Fonts map to the closest named stack with fallbacks;
    substitutions are reported.
 4. **Approximations.** Vectors, boolean operations, stars,

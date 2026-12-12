@@ -36,6 +36,22 @@ visual admin/Builder/Shop app built on the language).
   Model `src/builder/kelik-builder.ts`, surface
   `studio/builder.js` + `studio/builder.css`, docs
   `docs/BUILDER.md`.
+- **Figma import + QA fixes (live-test defects).** Hero frames
+  (image fill behind heading text) map to `BACKGROUNDIMAGE` +
+  `OVERLAY` + `BGALT` so text overlays the photo; composite
+  header frames split into blue top contact bar, logo image,
+  nav and hero; header/footer keep the design's band colours
+  (duplicate stacked footers: the topmost in layer order wins);
+  heading colour is collected and contrast-adjusted to the
+  nearest passing shade, reported in `FIGMA-IMPORT.md`;
+  orange icon badges, inline stat rows (number + label), and
+  card images named/assigned by card heading + visual position
+  instead of layer order. QA: binary assets travel the file
+  map base64-marked (utf8 reads corrupted every JPEG, so QA
+  reported all images broken and deploy wrote corrupt copies);
+  the browser probe scrolls and awaits lazy image loads, and
+  full-bleed image sections are exempt from the section-padding
+  check. Regression suite: `tests/figma-import-fixes.test.ts`.
 - **CMS/Studio: Shop screens.** The Shop tab now wires
   customers (derived from orders, search, notes), sales reports
   (gross/net/refunds/discounts/shipping/tax, top products, by
