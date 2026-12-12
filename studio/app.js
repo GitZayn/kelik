@@ -980,6 +980,72 @@ function renderData() {
       .join("");
 }
 
+
+/* Shop & Team (spec 3.17): products from source, orders inbox from
+   this browser's order store, low-stock flags, team invites.
+   Local mode is labelled: with a backend, roles are enforced
+   server-side; here they only shape what Studio shows. */
+function shopProductsFromSource(source) {
+  const products = [];
+  const re = /PRODUCT\s+"([^"]+)"([\s\S]*?)END PRODUCT/g;
+  let m;
+  while ((m = re.exec(source)) !== null) {
+    const body = m[2];
+    const get = (name) => {
+      const hit = new RegExp(name + '\\s+"([^"]*)"').exec(body);
+      return hit ? hit[1] : "";
+    };
+    products.push({ sku: m[1], name: get("NAME"), price: get("PRICE"), stock: get("STOCK") });
+  }
+  return products;
+}
+
+function renderShop() {
+  const panel = $("#tab-shop");
+  const source = currentPage().source;
+  const products = shopProductsFromSource(source);
+  let orders = [];
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("kelik-orders-"))
+      .forEach((k) => { orders = orders.concat(JSON.parse(localStorage.getItem(k) || "[]")); });
+  } catch (e) { /* local store unavailable */ }
+  orders.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  let team = [];
+  try { team = JSON.parse(localStorage.getItem("kelik-team") || "[]"); } catch (e) { team = []; }
+  const low = products.filter((p) => p.stock !== "" && Number(p.stock) <= 3);
+  panel.innerHTML =
+    `<p><strong>Shop</strong> on ${esc(currentPage().name)} — local mode: orders and team below live in this browser. With a backend connected, the same roles (owner / editor / viewer) are enforced server-side, and payment settings stay owner-only.</p>` +
+    (products.length === 0
+      ? `<p class="prop-empty">No SHOP products on this page yet. Add a <code>SHOP</code> block with PRODUCT lines in the Source tab — price and stock guarantees are checked on every build.</p>`
+      : `<h3>Products (${products.length})</h3>` +
+        products.map((p) => `<p>${esc(p.name || p.sku)} — ${esc(p.price)}${p.stock !== "" ? ` · stock ${esc(p.stock)}` : ""}${p.stock === "0" ? " · <strong>out of stock</strong>" : ""}</p>`).join("") +
+        (low.length ? `<p><strong>Low stock:</strong> ${low.map((p) => `${esc(p.name || p.sku)} (${esc(p.stock)} left)`).join(", ")}</p>` : `<p>Stock healthy — nothing low.</p>`)) +
+    `<h3>Orders inbox (${orders.length})</h3>` +
+    (orders.length === 0
+      ? `<p class="prop-empty">No orders yet. Orders placed on the published shop appear here (or at your ORDERS endpoint).</p>`
+      : orders.map((o) => `<p>${esc(o.id)} · ${esc(o.method)} · ${esc(o.total || "")} · <strong>${esc(o.status)}</strong>${o.customerEmail ? ` · ${esc(o.customerEmail)}` : " · guest"}</p>`).join("")) +
+    `<h3>Team</h3>` +
+    `<p>Owner: everything, including payments and settings. Editor: products, content, orders and discounts — never payments. Viewer: read-only.</p>` +
+    (team.length ? team.map((t) => `<p>${esc(t.email)} — ${esc(t.role)} (${esc(t.status)})</p>`).join("") : `<p class="prop-empty">No team members invited yet.</p>`) +
+    `<form id="teamInviteForm"><label>Invite by email <input name="email" type="email" required placeholder="editor@example.co.uk"></label> ` +
+    `<label>Role <select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option></select></label> ` +
+    `<button class="btn btn-small" type="submit">Invite</button></form>`;
+  const form = $("#teamInviteForm");
+  if (form) {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const email = form.email.value.trim().toLowerCase();
+      const role = form.role.value;
+      if (team.some((t) => t.email === email)) { toast(email + " is already on the team"); return; }
+      team.push({ email, role, status: "invited" });
+      try { localStorage.setItem("kelik-team", JSON.stringify(team)); } catch (e) { /* ignore */ }
+      toast("Invited " + email + " as " + role);
+      renderShop();
+    });
+  }
+}
+
 function renderSource() {
   if (document.activeElement !== els.sourceEditor) {
     els.sourceEditor.value = currentPage().source;
@@ -1021,12 +1087,13 @@ function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "source"].forEach((tab) => {
+  ["diagnostics", "qa", "deploy", "data", "shop", "source"].forEach((tab) => {
     $(`#tab-${tab}`).hidden = tab !== name;
   });
   if (name === "qa") renderQa();
   if (name === "deploy") renderDeploy();
   if (name === "data") renderData();
+  if (name === "shop") renderShop();
   if (name === "source") renderSource();
   if (name === "diagnostics") renderDiagnostics();
 }
