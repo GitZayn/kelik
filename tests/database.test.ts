@@ -490,13 +490,28 @@ describe("database choice: Studio API", () => {
     expect(healthJson.health.tables[0]?.rows).toBe(1);
     expect(healthJson.health.lastSync).not.toBeNull();
 
-    // Switch to Local: data copied + verified, MySQL untouched.
+    // Database locked after one-time setup (3.20.5): switch and
+    // disconnect are refused; export/import into same DB only.
     const migrate = await authed("POST", "/api/site/main/database/migrate", { backend: "local", riskConfirmed: true });
-    const migrateJson = migrate.json as { ok: boolean; report: { tables: { match: boolean }[] } };
-    expect(migrateJson.ok).toBe(true);
-    expect(migrateJson.report.tables[0]?.match).toBe(true);
-    const localRows = readLocalTable(path.join(dir, ".kelik-history/live-store.json"), "prices").rows;
-    expect(localRows[0]?.price).toBe("45");
+    const migrateJson = migrate.json as { ok: boolean; code: string; message: string };
+    expect(migrateJson.ok).toBe(false);
+    expect(migrateJson.code).toBe("KE-DB-LOCKED");
+    expect(migrateJson.message).toMatch(/starting over|start over/);
+    const disconnect = await authed("POST", "/api/site/main/database/disconnect", { confirm: "DISCONNECT", riskConfirmed: true });
+    expect((disconnect.json as { code: string }).code).toBe("KE-DB-LOCKED");
+    const installOther = await authed("POST", "/api/site/main/database/install", { backend: "local" });
+    expect((installOther.json as { code: string }).code).toBe("KE-DB-LOCKED");
+    // Auto tables were created at setup.
+    for (const t of ["kelik_studio_logins", "kelik_pages", "kelik_orders", "kelik_form_inbox", "kelik_settings", "kelik_versions"]) {
+      expect(fake.tables.has(t)).toBe(true);
+    }
+    // Import into the same locked database works with risk confirm.
+    const exported = await authed("POST", "/api/site/main/database/export", {});
+    const payload = (exported.json as { export: unknown }).export;
+    const noRisk = await authed("POST", "/api/site/main/database/import", { export: payload });
+    expect((noRisk.json as { code: string }).code).toBe("KE-RISK");
+    const imported = await authed("POST", "/api/site/main/database/import", { export: payload, riskConfirmed: true });
+    expect((imported.json as { ok: boolean }).ok).toBe(true);
     expect((await sqlReadRows(fake, "mysql", PRICES, "kelik_"))[0]?.price).toBe("45");
   });
 
