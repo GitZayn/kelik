@@ -17,7 +17,7 @@ export { print } from "./printer.js";
 export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEFAULT_TARGET } from "./grammar.js";
 export { buildScene, buildSceneWithEdit, focusOrder } from "./codegen/canvas.js";
 export { applySpanEdit, escapeKelikString, kelikLiteral, makeEditSpan, pageEditEnabled, shiftSpansAfterEdit, spanOffsets, unescapeKelikLiteral, EDIT_JS_HELPERS, } from "./edit.js";
-export { verifyDocument } from "./verify.js";
+export { verifyDocument, deriveCustom } from "./verify.js";
 // Speed budget (3.20): total page weight + request measurement.
 export { extractSubresourceUrls, isExternalUrl, largestWeightContributors, measurePageWeight, normaliseLocalPath, } from "./budget.js";
 // Shareable proof report page (3.20).
@@ -39,7 +39,7 @@ export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProjec
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
-export { SNIPPETS, blankPageSource, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, setSectionProp, setSectionText, } from "./builder/studio-core.js";
+export { SNIPPETS, blankPageSource, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, applyCustomCss, listPageIds, listSiteClasses, readCustomCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
