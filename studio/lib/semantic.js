@@ -15,6 +15,7 @@ import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, BUSINESS_TYPES, BUTTON_
 import { closestMatch } from "./fixes.js";
 import { getProp, walkBody } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
+import { headExtras, validateHeadExtras } from "./head-extras.js";
 import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
 import { EFFECT_HOST_TAGS, EFFECT_KINDS, EFFECT_OPTIONS, PARTICLE_MAX_COUNT, PARTICLE_PAGE_MAX, containerEffects, effectChildren, resolveEffect, revealTargets, } from "./effects/model.js";
 import { ID_VERBS, REVEAL_KINDS, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseHours, parseShowIf, } from "./interactions/model.js";
@@ -2556,6 +2557,9 @@ class Analyzer {
     checkDuplicateProps(props, context) {
         const seen = new Set();
         for (const prop of props) {
+            // Spec 3.20.4: LINK/META/FOOTERLINK/FOOTERTEXT repeat by design.
+            if (context === "HEAD" && ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name))
+                continue;
             if (seen.has(prop.name)) {
                 this.reportWarning("KL3007", `Duplicate property ${prop.name} in ${context}: the first value wins`, prop.span);
             }
@@ -2679,8 +2683,9 @@ class Analyzer {
         }
         const analytics = getProp(head.props, "ANALYTICS");
         if (analytics !== undefined &&
-            (typeof analytics.value !== "string" || !/^G-[A-Z0-9]{4,}$/i.test(analytics.value.trim()))) {
-            this.reportError("KL3042", `Invalid ANALYTICS "${String(analytics.value)}": expected a Google Analytics 4 measurement ID such as "G-ABC123XYZ"`, analytics.span);
+            (typeof analytics.value !== "string" ||
+                (!/^G-[A-Z0-9]{4,}$/i.test(analytics.value.trim()) && !/^vercel$/i.test(analytics.value.trim())))) {
+            this.reportError("KL3042", `Invalid ANALYTICS "${String(analytics.value)}": expected a Google Analytics 4 measurement ID such as "G-ABC123XYZ", or "vercel" for Vercel Web Analytics + Speed Insights`, analytics.span);
         }
         // Spec 3.9: CANONICAL / OGIMAGE must be absolute https URLs.
         for (const name of ["CANONICAL", "OGIMAGE"]) {
@@ -2700,6 +2705,11 @@ class Analyzer {
             if (Number.isNaN(parsed)) {
                 this.reportError("KL3131", `Invalid PUBLISHED "${String(published.value)}": expected an ISO date such as "2026-12-11" or a datetime such as "2026-12-11T09:00:00Z"`, published.span);
             }
+        }
+        // Spec 3.20.4: custom head links/meta + footer extras.
+        const extrasProblems = validateHeadExtras(headExtras({ page }), getProp(head.props, "CANONICAL") !== undefined);
+        for (const problem of extrasProblems) {
+            this.reportError("KL3176", problem.message, problem.prop.span);
         }
     }
     // ------------------------------------------------------------------
