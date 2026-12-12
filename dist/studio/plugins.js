@@ -577,7 +577,13 @@ export async function installPluginZip(store, bytes, options) {
 export async function pluginGallery(store, options = {}) {
     const loaded = await loadMarketplaceIndex({
         registryUrl: options.registryUrl,
-        projectDir: options.projectDir,
+        // Default to the site root so the registry index is cached
+        // on disk: without this the Studio route never passed a
+        // projectDir and the offline/cached gallery could not work.
+        // A missing registry (404) or no connection then serves the
+        // last downloaded index labelled cached, or an empty gallery
+        // with the KL3158 problem shown — never a crash or fake list.
+        projectDir: options.projectDir ?? store.siteRoot?.(),
         fetchBytes: options.fetchBytes,
     });
     const records = readRecords(store);
@@ -600,7 +606,13 @@ export async function pluginGallery(store, options = {}) {
 export async function installPluginFromRegistry(store, name, options) {
     const loaded = await loadMarketplaceIndex({
         registryUrl: options.registryUrl,
-        projectDir: options.projectDir,
+        // Default to the site root so the registry index is cached
+        // on disk: without this the Studio route never passed a
+        // projectDir and the offline/cached gallery could not work.
+        // A missing registry (404) or no connection then serves the
+        // last downloaded index labelled cached, or an empty gallery
+        // with the KL3158 problem shown — never a crash or fake list.
+        projectDir: options.projectDir ?? store.siteRoot?.(),
         fetchBytes: options.fetchBytes,
     });
     const entry = latestEntries(loaded.index).find((e) => e.name === name);
@@ -621,7 +633,13 @@ export async function installPluginFromRegistry(store, name, options) {
 export async function inspectPluginFromRegistry(store, name, options = {}) {
     const loaded = await loadMarketplaceIndex({
         registryUrl: options.registryUrl,
-        projectDir: options.projectDir,
+        // Default to the site root so the registry index is cached
+        // on disk: without this the Studio route never passed a
+        // projectDir and the offline/cached gallery could not work.
+        // A missing registry (404) or no connection then serves the
+        // last downloaded index labelled cached, or an empty gallery
+        // with the KL3158 problem shown — never a crash or fake list.
+        projectDir: options.projectDir ?? store.siteRoot?.(),
         fetchBytes: options.fetchBytes,
     });
     const entry = latestEntries(loaded.index).find((e) => e.name === name);
