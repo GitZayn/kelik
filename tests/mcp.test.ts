@@ -6,7 +6,8 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { handleLine, handleMessage, DEFAULT_PROTOCOL } from "../src/mcp/server.js";
@@ -285,6 +286,31 @@ describe("MCP tools", () => {
 describe("MCP stdio subprocess", () => {
   const binPath = new URL("../dist/mcp/bin.js", import.meta.url).pathname;
   const hasBuild = existsSync(binPath);
+
+  it.skipIf(!hasBuild)("committed dist is complete: every relative import resolves", () => {
+    // CI runs `npm test` before `npm run build`, against the dist/
+    // committed to the repo. A src file whose dist output was never
+    // pushed (dist/shop.js, 2026-12-12) makes the MCP bin crash with
+    // ERR_MODULE_NOT_FOUND and exit 1. Guard: walk dist, every
+    // relative import must point at a file that exists.
+    const distDir = resolve(dirname(binPath), "..");
+    const missing: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith(".js")) {
+          const code = readFileSync(full, "utf8");
+          for (const m of code.matchAll(/from\s+"(\.[^"]+)"/g)) {
+            const target = resolve(dirname(full), m[1] as string);
+            if (!existsSync(target)) missing.push(`${full} -> ${m[1]}`);
+          }
+        }
+      }
+    };
+    walk(distDir);
+    expect(missing).toEqual([]);
+  });
 
   it.skipIf(!hasBuild)("serves a full session over real stdio", async () => {
     const child = spawn("node", [binPath], { stdio: ["pipe", "pipe", "pipe"] });

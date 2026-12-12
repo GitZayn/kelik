@@ -768,9 +768,26 @@ async function browserChecks(
             for (let i = 0; i + 1 < pills.length; i += 1) {
               const a = rectOf(pills[i] as Record<string, unknown>);
               const b = rectOf(pills[i + 1] as Record<string, unknown>);
+              // Consecutive in DOM order is not always adjacent on
+              // screen: pills in neighbouring columns/sections can
+              // sit above or left of the previous one. Only judge
+              // pairs that actually follow each other visually —
+              // same row left-to-right, or stacked top-to-bottom —
+              // plus true rect overlap wherever it happens.
+              const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (overlapX > 0 && overlapY > 0) {
+                spacingIssues.push(`pill buttons overlap by ${Math.round(Math.min(overlapX, overlapY))}px`);
+                continue;
+              }
               const sameRow = Math.abs(a.top - b.top) < 4;
-              const gap = sameRow ? b.left - a.right : b.top - a.bottom;
-              if (gap < 8) spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+              if (sameRow && b.left >= a.right) {
+                const gap = b.left - a.right;
+                if (gap < 8) spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+              } else if (!sameRow && b.top >= a.bottom && overlapX > 0) {
+                const gap = b.top - a.bottom;
+                if (gap < 8) spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+              }
             }
             for (const card of g.document.querySelectorAll(".card,.review-card")) {
               const c = card as Record<string, unknown>;
