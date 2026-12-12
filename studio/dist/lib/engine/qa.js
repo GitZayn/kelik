@@ -77,7 +77,7 @@ const __kelikPath = (() => {
 const path = __kelikPath;
 import { verifyDocument } from "../verify.js";
 import { contrastRatio, formatSize } from "../proof.js";
-import { buildProject } from "./project-io.js";
+import { buildProject, decodeBinary } from "./project-io.js";
 import { extractLiveConfig, isLiveUrlAllowed } from "../live/model.js";
 export const QA_VIEWPORTS = [
     { id: "desktop-1300", width: 1300, height: 900 },
@@ -142,6 +142,14 @@ function staticChecks(files, build) {
         });
         add("images-alt", "Every image has alt text", missingAlt.length === 0 ? "pass" : "fail", imgs.length === 0 ? "no images" : `${imgs.length - missingAlt.length}/${imgs.length} images have alt text`, page.path);
         const brokenLocal = [];
+        for (const m of html.matchAll(/url\(["']?([^"')]+)["']?\)/gi)) {
+            const src = m[1];
+            if (/^(https?:|data:|#)/i.test(src))
+                continue;
+            const local = src.replace(/^\//, "").split(/[?#]/)[0];
+            if (local && files[local] === undefined && !brokenLocal.includes(local))
+                brokenLocal.push(local);
+        }
         for (const tag of imgs) {
             const src = attr(tag, "src");
             if (!src || /^(https?:|data:)/i.test(src))
@@ -160,7 +168,7 @@ function staticChecks(files, build) {
         });
         add("links-internal", "Internal links resolve", deadLinks.length === 0 ? "pass" : "fail", deadLinks.length === 0 ? "all internal links resolve" : `dead: ${[...new Set(deadLinks)].join(", ")}`, page.path);
         const sections = html.match(/<section\b[^>]*>[\s\S]*?<\/section>/gi) ?? [];
-        const emptySections = sections.filter((s) => stripTags(s) === "");
+        const emptySections = sections.filter((s) => stripTags(s) === "" && !/<img\b/i.test(s));
         add("empty-sections", "No empty sections", emptySections.length === 0 ? "pass" : "fail", emptySections.length === 0 ? `${sections.length} section(s) have content` : `${emptySections.length} empty section(s)`, page.path);
         const proof = page.result.proof;
         if (proof) {
@@ -217,11 +225,12 @@ function staticChecks(files, build) {
         if (/<form\b/i.test(html))
             formFound = true;
     }
-    add("form", "Enquiry form present and deliverable", formFound && formDeliverable ? "pass" : formFound ? "warn" : "fail", formFound
+    add("form", "Enquiry form present and deliverable", formFound && formDeliverable ? "pass" : "warn", // no form is a design choice, never a fail
+    formFound
         ? formDeliverable
             ? "form posts to a configured endpoint"
             : "form exists but cannot deliver yet (missing/placeholder endpoint key — see TODO.md)"
-        : "no <form> on any page");
+        : "no <form> on any page (fine if the design has none — never invent one)");
     add("schema", "LocalBusiness structured data present", schemaFound ? "pass" : "warn", schemaFound ? "schema.org JSON-LD emitted from BUSINESS" : "no BUSINESS block — add one for local search");
     // Spacing discipline (spec 3.9 spacing audit): generated sites
     // must carry their spacing system in source + compiled CSS, so
@@ -240,22 +249,39 @@ function staticChecks(files, build) {
         : "no SPACING in generated STYLE — page would fall back to UA margins");
     const sectionClass = /CLASS\s+"section"\s*\n\s*PADDING\s+"([^"]+)"/.exec(allSources);
     const sectionPad = pxOf(sectionClass?.[1]);
-    // Every SECTION block must open with the section class.
-    const sectionHeads = [...allSources.matchAll(/^\s*SECTION\s*\n([^\n]*)/gm)].map((m) => m[1]);
-    const sectionsWithClass = sectionHeads.filter((line) => /CLASS\s+"section(-alt)?"/.test(line)).length;
-    add("spacing-section", "Section padding ≥ 32px on every section", Number.isFinite(sectionPad) && sectionPad >= 32 && sectionsWithClass >= sectionHeads.length ? "pass" : "fail", `section padding ${Number.isFinite(sectionPad) ? `${sectionPad}px` : "unset"}; ${sectionsWithClass}/${sectionHeads.length} sections carry the section class`);
-    const cardPad = pxOf(/CLASS\s+"card"\s*\n(?:[^\n]*\n){0,6}?\s*PADDING\s+"([^"]+)"/.exec(allSources)?.[1]);
-    add("spacing-card", "Card padding ≥ 16px", Number.isFinite(cardPad) && cardPad >= 16 ? "pass" : "fail", Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found");
+    // A section breathes when it carries the section class, its own
+    // PADDING ≥ 32px, or it is a full-bleed image band (PADDING "0px"
+    // around a lone IMAGE, or a BACKGROUNDIMAGE hero with its own
+    // padding) — flagging those was a false positive on imported
+    // designs. Split sources into SECTION blocks to judge each one.
+    const sectionBlocks = allSources.split(/^\s*SECTION\s*$/m).slice(1);
+    const sectionOk = (block) => {
+        const head = block.split("\n").slice(0, 8).join("\n");
+        if (/CLASS\s+"section(-alt)?"/.test(head))
+            return Number.isFinite(sectionPad) && sectionPad >= 32;
+        const pad = pxOf(/PADDING\s+"([^"]+)"/.exec(head)?.[1]);
+        if (Number.isFinite(pad) && pad >= 32)
+            return true;
+        const fullBleed = /BACKGROUNDIMAGE/.test(head) || (/PADDING\s+"0(px)?(\s|")/.test(head) && /\bIMAGE\b/.test(block));
+        return fullBleed;
+    };
+    const sectionsOk = sectionBlocks.filter(sectionOk).length;
+    add("spacing-section", "Section padding ≥ 32px on every section", sectionBlocks.length === 0 || sectionsOk >= sectionBlocks.length ? "pass" : "fail", `${sectionsOk}/${sectionBlocks.length} sections breathe (section class, own padding ≥32px, or full-bleed image band)`);
     const allHtml = build.pages.map((p) => p.result.html).join("\n");
+    const cardPad = pxOf(/CLASS\s+"card"\s*\n(?:[^\n]*\n){0,6}?\s*PADDING\s+"([^"]+)"/.exec(allSources)?.[1]);
+    const cardsUsed = /class="[^"]*\bcard\b/.test(allHtml) || /CLASS\s+"card"/.test(allSources);
+    add("spacing-card", "Card padding ≥ 16px", !cardsUsed || (Number.isFinite(cardPad) && cardPad >= 16) ? "pass" : "fail", !cardsUsed ? "no cards on the site" : Number.isFinite(cardPad) ? `card padding ${cardPad}px` : "no card class padding found");
     const colGaps = [...allHtml.matchAll(/grid-template-columns:[^;"}]*;gap:([\d.]+)px/g)].map((m) => parseFloat(m[1]));
     add("spacing-cols-gap", "Column gaps ≥ 16px", colGaps.length === 0 || colGaps.every((g) => g >= 16) ? "pass" : "fail", colGaps.length === 0 ? "no column grids" : `gaps: ${[...new Set(colGaps)].join(", ")}px`);
-    add("spacing-pill", "Pill buttons carry separation margins", /main a\.pill\{[^}]*margin:/.test(allHtml) ? "pass" : "fail", /main a\.pill\{[^}]*margin:/.test(allHtml) ? "compiler pill gutter present" : "pill margin rule missing — adjacent buttons would touch");
+    const pillsUsed = /class="[^"]*\bpill\b/.test(allHtml);
+    add("spacing-pill", "Pill buttons carry separation margins", !pillsUsed || /main a\.pill\{[^}]*margin:/.test(allHtml) ? "pass" : "fail", !pillsUsed ? "no pill buttons on the site" : /main a\.pill\{[^}]*margin:/.test(allHtml) ? "compiler pill gutter present" : "pill margin rule missing — adjacent buttons would touch");
     if (/class="callbar"/.test(allHtml)) {
         add("spacing-callbar", "Callbar labels stay on one line", /\.callbar a[^{]*\{[^}]*white-space:nowrap/.test(allHtml) ? "pass" : "fail", /\.callbar a[^{]*\{[^}]*white-space:nowrap/.test(allHtml)
             ? "callbar nowrap + reserved body padding"
             : "callbar labels can wrap and outgrow the reserved padding");
     }
-    add("spacing-footer-nav", "Footer nav wraps instead of clipping", /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail", /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing");
+    const footerNavUsed = /<footer[\s\S]*?<nav\b/i.test(allHtml);
+    add("spacing-footer-nav", "Footer nav wraps instead of clipping", !footerNavUsed || /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "pass" : "fail", !footerNavUsed ? "no footer nav on the site" : /footer nav\{[^}]*flex-wrap:wrap/.test(allHtml) ? "footer nav is a wrapping flex row" : "footer nav wrap rule missing");
     // Spec 3.11 Effects guarantees: reduced-motion safety, particle
     // budget, no-JS visibility and transform/opacity-only motion.
     const fxUsed = /data-kelik-fx=|data-fx-reveal=|data-fx-words=/.test(allHtml);
@@ -352,6 +378,10 @@ const MIME = {
     ".svg": "image/svg+xml",
     ".txt": "text/plain",
     ".xml": "application/xml",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
 };
 function distFiles(files, build) {
     const dist = {};
@@ -360,8 +390,8 @@ function distFiles(files, build) {
             dist[page.path] = page.result.html;
     }
     for (const [name, content] of Object.entries(files)) {
-        if (/\.(svg|png|jpe?g|webp|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
-            dist[name] = content;
+        if (/\.(svg|png|jpe?g|webp|gif|ico|avif|bmp|woff2?|ttf|otf|eot|pdf|mp4|webm|mp3|wav|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
+            dist[name] = decodeBinary(content) ?? content;
         }
     }
     return dist;
@@ -422,6 +452,32 @@ async function browserChecks(files, build, options) {
                 });
                 tab.on("pageerror", (err) => consoleErrors.push(String(err).slice(0, 160)));
                 await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+                // Lazy images below the fold have not loaded yet at this
+                // point; probing now would miss real breakage (and, with
+                // corrupted bytes, flagged everything). Scroll the whole
+                // page, then await every image's load/error (bounded), so
+                // the broken-image verdict is about images that truly fail.
+                await tab.evaluate(async () => {
+                    const g = globalThis;
+                    const step = Math.max(200, g.innerHeight);
+                    for (let y = 0; y < g.document.documentElement.scrollHeight; y += step) {
+                        g.scrollTo(0, y);
+                        await new Promise((r) => g.setTimeout(r, 60));
+                    }
+                    g.scrollTo(0, 0);
+                    const waits = [];
+                    for (const img of g.document.querySelectorAll("img")) {
+                        if (img.complete === true)
+                            continue;
+                        waits.push(new Promise((resolve) => {
+                            const done = () => resolve();
+                            img.addEventListener("load", done);
+                            img.addEventListener("error", done);
+                            g.setTimeout(done, 4000);
+                        }));
+                    }
+                    await Promise.all(waits);
+                }).catch(() => undefined);
                 await tab.waitForTimeout(150);
                 // The probe runs inside the browser; DOM types are accessed
                 // through globalThis casts so the Node-targeted tsconfig
@@ -483,19 +539,52 @@ async function browserChecks(files, build, options) {
                     const styleOf = (el) => g.getComputedStyle(el);
                     for (const section of g.document.querySelectorAll("main section")) {
                         const st = styleOf(section);
-                        if (parseFloat(st.paddingTop) < 24 || parseFloat(st.paddingBottom) < 24) {
-                            spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
-                            break;
-                        }
+                        if (parseFloat(st.paddingTop) >= 24 && parseFloat(st.paddingBottom) >= 24)
+                            continue;
+                        // Full-bleed image band: a lone image filling the
+                        // section edge-to-edge is the design, not cramped
+                        // spacing. Hero bands (background image) carry their
+                        // text over the image and are judged by their own
+                        // padding above.
+                        const sec = section;
+                        const text = String(sec.textContent ?? "").trim();
+                        const img = sec.querySelector("img");
+                        const secRect = rectOf(sec);
+                        const imgRect = img ? rectOf(img) : null;
+                        const fullBleed = text === "" && imgRect !== null && imgRect.width > 0 &&
+                            (imgRect.width >= secRect.width * 0.8 || secRect.height <= imgRect.height * 1.2);
+                        if (fullBleed)
+                            continue;
+                        spacingIssues.push(`section padding ${st.paddingTop}/${st.paddingBottom} < 24px`);
+                        break;
                     }
                     const pills = [...g.document.querySelectorAll("main a.pill")];
                     for (let i = 0; i + 1 < pills.length; i += 1) {
                         const a = rectOf(pills[i]);
                         const b = rectOf(pills[i + 1]);
+                        // Consecutive in DOM order is not always adjacent on
+                        // screen: pills in neighbouring columns/sections can
+                        // sit above or left of the previous one. Only judge
+                        // pairs that actually follow each other visually —
+                        // same row left-to-right, or stacked top-to-bottom —
+                        // plus true rect overlap wherever it happens.
+                        const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                        const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                        if (overlapX > 0 && overlapY > 0) {
+                            spacingIssues.push(`pill buttons overlap by ${Math.round(Math.min(overlapX, overlapY))}px`);
+                            continue;
+                        }
                         const sameRow = Math.abs(a.top - b.top) < 4;
-                        const gap = sameRow ? b.left - a.right : b.top - a.bottom;
-                        if (gap < 8)
-                            spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+                        if (sameRow && b.left >= a.right) {
+                            const gap = b.left - a.right;
+                            if (gap < 8)
+                                spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+                        }
+                        else if (!sameRow && b.top >= a.bottom && overlapX > 0) {
+                            const gap = b.top - a.bottom;
+                            if (gap < 8)
+                                spacingIssues.push(`pill buttons ${Math.round(gap)}px apart (< 8px)`);
+                        }
                     }
                     for (const card of g.document.querySelectorAll(".card,.review-card")) {
                         const c = card;
@@ -630,6 +719,29 @@ async function browserChecks(files, build, options) {
                     viewport: viewport.id,
                 });
                 if (options.outDir) {
+                    // Full-page screenshots must show lazy images too:
+                    // scroll through once more and await loads before shooting.
+                    await tab.evaluate(async () => {
+                        const g = globalThis;
+                        const step = Math.max(200, g.innerHeight);
+                        for (let y = 0; y < g.document.documentElement.scrollHeight; y += step) {
+                            g.scrollTo(0, y);
+                            await new Promise((r) => g.setTimeout(r, 80));
+                        }
+                        g.scrollTo(0, 0);
+                        const decodes = [];
+                        for (const img of g.document.querySelectorAll("img")) {
+                            img.loading = "eager";
+                            const decode = img.decode;
+                            if (decode)
+                                decodes.push(decode.call(img).catch(() => undefined));
+                        }
+                        await Promise.race([
+                            Promise.all(decodes),
+                            new Promise((r) => g.setTimeout(r, 4000)),
+                        ]);
+                        await new Promise((r) => g.setTimeout(r, 250));
+                    }).catch(() => undefined);
                     const shotName = `${page.path.replace(/\.html$/, "")}-${viewport.id}.png`;
                     const shotPath = path.join(options.outDir, "screenshots", shotName);
                     mkdirSync(path.dirname(shotPath), { recursive: true });
