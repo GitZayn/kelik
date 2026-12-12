@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.19`. Keywords are
+   them). Start the file with `// kelik: 3.20`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -87,9 +87,12 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    budget, proofBytes, proof, parts, diagnostics }`. Target
    selection: `--target` flag, then the page's `HEAD TARGET`, then
    `html` (the spec-2.0 default; see below). A page may cap its own weight with `HEAD BUDGET "20KB"`
-   (decimal units): over budget is KL3022 (the message names the
-   largest byte contributors — shrink those), within 10% warns
-   KL3023. `kelik check` measures the resolved target;
+   (decimal units): since 3.20 the budget caps **total page
+   weight** — document + measured local subresources (images,
+   fonts, CSS) + asset-variant bytes. Over budget is KL3022 (the
+   message names the largest contributors — shrink those), within
+   10% warns KL3023, and a local file the build cannot measure
+   fails KL3022 rather than counting as zero. `kelik check` measures the resolved target;
    `--target canvas` measures the canvas output.
    **Click-to-Edit (2.1):** `kelik compile page.kelik --edit`
    writes `page.edit.html`, an editable canvas page (click text to
@@ -358,10 +361,17 @@ Compiled output is therefore diffable and cacheable, and `stats`
 (`bytes`, `gzipBytes`, `requests`, `budgetLimit`, `budgetOk`,
 `proofBytes`) is a reliable page-weight signal for `kelik bench`.
 
-**Budgets and proofs (1.2).** `HEAD BUDGET "20KB"` (decimal units;
-`KiB`/`MiB` binary) makes page weight a contract: KL3022 fails the
-compile over budget with the largest contributors named, KL3023
-warns within 10%. A `kelik.json` `"budget"` sets the project
+**Budgets and proofs (1.2; total weight 3.20).** `HEAD BUDGET
+"20KB"` (decimal units; `KiB`/`MiB` binary) makes total page
+weight a contract — document plus measured local subresources
+and asset-variant bytes; external files count toward `REQUESTS`,
+not bytes. KL3022 fails the compile over budget with the largest
+contributors named (and fails on a local file the build cannot
+measure), KL3023 warns within 10%, KL3085 names the request URLs
+over the request budget. The proof record carries the weight
+claim; `kelik verify` recomputes it, and `kelik build
+--proof-report` / `kelik verify <dir> --report` / MCP
+`kelik_proof_report` render the shareable proof report. A `kelik.json` `"budget"` sets the project
 default. Every output embeds a proof record (comment + meta):
 sizes, a deterministic build hash, visible/mirror text hashes
 (equal = no cloaking), external-request count, ALT/heading/WCAG
@@ -431,11 +441,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.19 — line-oriented; one command per line; blocks close with
+Kelik 3.20 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.19`. Exactly one `PAGE` per file.
+with `// kelik: 3.20`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -533,9 +543,12 @@ gtag snippet (KL3042 on a malformed id). Page-level `BUSINESS`
 emits schema.org LocalBusiness JSON-LD, sorted keys, both targets.
 Never invent business facts — undeclared fields are not emitted.
 
-**Budget & proof (1.2):** `BUDGET "20KB"` in HEAD caps emitted size
-per target (decimal units, KiB/MiB binary; over = KL3022 error with
-largest contributors, within 10% = KL3023 warning; `kelik.json`
+**Budget & proof (1.2; total weight 3.20):** `BUDGET "20KB"` in
+HEAD caps total page weight per target — document + measured
+local subresources + asset-variant bytes (decimal units, KiB/MiB
+binary; over = KL3022 error naming largest contributors, an
+unmeasurable local file also fails KL3022, within 10% = KL3023
+warning, request overruns = KL3085 naming URLs; `kelik.json`
 `"budget"` = project default). `BADGE TRUE` renders a footer badge
 "Built with Kelik · {size} · verified". Every output embeds a
 deterministic proof record (sizes, build hash, mirror-equivalence
@@ -731,9 +744,15 @@ layout. Each user supplies their OWN free Figma token
 written into projects. Vectors, blur, blend modes and
 non-linear gradients are never silently dropped: they become
 `// TODO(figma):` comments plus `FIGMA-IMPORT.md` entries
-naming the node. The importer adds a working enquiry form
-(Web3Forms, key TODO) and a `BUSINESS` block from contact
-text it can see. API: `importFigma()`, `mapFigmaFile()`,
+naming the node. The importer never invents sections or
+forms: a form appears only when the design itself contains
+form elements. It does add a `BUSINESS` block from contact
+text it can see (phone/email found in the design). A card
+overlapping an image band imports with a negative top margin,
+a footer pattern/watermark imports as a background image
+under a footer-colour wash, and hero/footer padding comes
+from the design geometry — closer, never pixel-perfect.
+API: `importFigma()`, `mapFigmaFile()`,
 `parseFigmaFileKey()`. Full guide: docs/FIGMA.md; SPEC §13.20.
 
 **Safe interactions (3.7):** no author JavaScript ever runs.
@@ -826,13 +845,17 @@ reports, reviews, team owner/editor/viewer) edits language source
 through the build gate; customer accounts optional, guest checkout
 always. SPEC §13.21–13.23; internal audit docs/SHOP-GAP-AUDIT.md.
 
-**Layers (3.19):** the Kelik language (agent-safe programming
+**Layers (3.20):** the Kelik language (agent-safe programming
 language/compiler/engine: grammar, guarantees, MCP, CLI) and
 Kelik CMS/Studio (visual admin app built on the language) are
 distinct layers — present them separately, never blurred.
 Kelik Builder (block palette, drag-and-drop, property panel,
-undo/redo, verify-gated publish) and the Studio Shop screens
+undo/redo, verify-gated publish), the Studio Shop screens
 (customers, reports, refunds, review moderation, abandoned
-carts, role-gated owner/editor/viewer) belong to the CMS/Studio
-layer (§13.24, docs/BUILDER.md); blocks and shop edits save as
-ordinary `.kelik` language source underneath.
+carts), the form inbox (new/replied/done, `manage-enquiries`
+role gate, honest local/backend labelling) and version history
+with verify-gated rollback belong to the CMS/Studio layer
+(§13.24–13.25, docs/BUILDER.md); blocks and shop edits save as
+ordinary `.kelik` language source underneath. The speed budget
+(total page weight) and proof report belong to the language
+layer (§6.7, §13.25).

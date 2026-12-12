@@ -74,11 +74,25 @@ The command runs a build check before it finishes and tells
 you the result. `// TODO(figma):` comments in the page
 sources mark the exact spots that need your eye.
 
-## What maps exactly
+## What maps well
 
 - **Auto-layout frames** → sections and `COLUMNS` with your
   gaps, padding and alignment. Designs built with
-  auto-layout import closest to pixel-perfect.
+  auto-layout import closest to the design — never
+  pixel-perfect: Kelik pages are responsive, so spacing and
+  heights are approximated and every approximation is listed
+  in the report.
+- **Overlap cards** → a card overlapping the bottom of an
+  image band (stats over a photo, for example) imports as a
+  section pulled over the band with a negative top margin
+  equal to the design overlap.
+- **Footer pattern/watermark** → a full-bleed pattern image
+  behind the footer columns imports as the footer background
+  image under a wash of the footer colour, matching the
+  design's pattern opacity.
+- **Hero/footer height** → padding is taken from the design
+  geometry (how far the text sits inside the frame), so tall
+  banners and footers keep close to their design height.
 - **Text** → `H1`/`H2`/`H3`/`P` by size (≥40 H1, ≥28 H2,
   ≥20 H3), keeping size, weight, colour, alignment and line
   height. One H1 per page is enforced for accessibility;

@@ -172,9 +172,9 @@ in the UI:
   correct, plain sites with long TODO lists — by design.
 - Pack copy is a starting point for owner review, not finished
   marketing copy. Specific claims are never generated.
-- Kelik targets brochure/lead-generation sites. WooCommerce-scale
-  commerce and complex web apps remain WordPress/framework
-  territory (Kelik Data covers small-business records: orders,
-  bookings, enquiries).
+- Kelik targets brochure/lead-generation sites and guaranteed
+  shops (spec 3.17–3.19). Very large catalogues and complex web
+  apps remain framework territory (Kelik Data covers
+  small-business records: orders, bookings, enquiries).
 - Deploy depends on external accounts (Vercel/GitHub). The
   engine prepares and verifies everything up to that step.

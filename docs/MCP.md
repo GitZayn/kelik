@@ -64,6 +64,7 @@ negotiates protocol revisions 2024-11-05, 2025-03-26 and 2025-06-18.
 | `kelik_generate` | Full Generation Engine from a business `brief`: validate → generate → repair → QA → compiled summary. Missing data becomes owner TODOs — prices are never invented. |
 | `kelik_repair` | Apply compiler-issued fixes until clean; returns repaired source and what changed. |
 | `kelik_qa` | Structured QA report: compile cleanliness, budgets, SEO/meta, accessibility, form wiring, honesty checks. `browser: true` adds headless viewport checks (overflow, tap targets). |
+| `kelik_proof_report` | Shareable proof report (3.20, the 8th tool): pass emitted documents (`pages: [{path, html}]`) and get one self-contained HTML page summarising every guarantee `kelik_verify` recomputes per page — failures shown as failures, total page weight included. Same report as `kelik build --proof-report` / `kelik verify <dir> --report`. |
 
 Resources: `kelik://card` (language card, markdown) and
 `kelik://grammar` (grammar.json).
@@ -81,6 +82,8 @@ crashes on a bad call.
 4. `kelik_qa` — quality gate.
 5. `kelik_compile` with `output: "full"`, then `kelik_verify` —
    proof the output is what the compiler claims.
+6. `kelik_proof_report` — the shareable page of every recomputed
+   guarantee, for the site owner or client.
 
 Deploy stays a human-approved CLI step (`kelik deploy`) and is
 deliberately not an MCP tool.

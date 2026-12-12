@@ -136,11 +136,21 @@ authors are pushed to fix it.
 
 **Checked**
 
-- Byte budget (`BUDGET` / kelik.json `budget`): exceeding it is
-  a hard compile error (KL3022), as before; output is not
-  emitted.
+- Byte budget (`BUDGET` / kelik.json `budget`): since 3.20 this
+  caps **total page weight** — document bytes plus measured
+  local subresources (images, fonts, CSS `url()`s, video) plus
+  asset-manifest variant bytes. Exceeding it is a hard compile
+  error (KL3022) naming the largest contributors; output is not
+  emitted. A local file the build cannot measure fails KL3022
+  when a budget is set — never silently counted as zero
+  (behaviour change in 3.20). Near the limit (≥90% used) warns
+  KL3023 with contributors. External file sizes are unknowable
+  at build time: they count toward the request budget, not
+  bytes. The proof record carries the weight claim and
+  `kelik verify` recomputes it (page-weight claim).
 - Request budget (`REQUESTS` / kelik.json `requestBudget`,
-  v3.10): exceeding it is a hard error (KL3085). Requests are
+  v3.10): exceeding it is a hard error (KL3085) naming the
+  offending URLs (3.20). Requests are
   counted exactly as the proof counts them: distinct absolute
   `http(s)` URLs in resource-loading positions (image/video
   sources). Anchor hrefs are navigation, relative resources
