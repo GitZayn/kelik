@@ -15,6 +15,7 @@ import { EFFECTS_CSS } from "../effects/runtime.js";
 import { programHasBinds } from "../live/model.js";
 import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
+import { SHOP_CSS } from "../shop.js";
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS = {
     BACKGROUND: "background",
@@ -1458,6 +1459,9 @@ export function generateCss(ast) {
     // PLAYGROUND (spec 3.9): editor/preview chrome, gated on use.
     if (used.has("PLAYGROUND"))
         css += PLAYGROUND_CSS;
+    // Shop (spec 3.17): cart/checkout CSS only when a SHOP exists.
+    if (ixInv.hasShop)
+        css += SHOP_CSS;
     return css;
 }
 const PLAYGROUND_CSS = "[data-kelik-playground]{border:1px solid rgba(127,127,127,.35);border-radius:14px;padding:24px;margin:24px 0}" +

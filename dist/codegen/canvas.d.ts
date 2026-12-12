@@ -663,7 +663,7 @@ export type SceneNode = {
      * panel overlays the region and the data runtime mounts in it. */
     t: "data";
     table: string;
-    view: "table" | "form" | "stats" | "call" | "pay";
+    view: "table" | "form" | "stats" | "call" | "pay" | "shop";
     title: string;
     note: string;
     /** Field labels in schema order (static text). */
@@ -700,6 +700,8 @@ export type SceneNode = {
     prm?: Record<string, string>;
     /** PAYBUTTON static href + runtime attrs (spec 3.7, view "pay"). */
     href?: string;
+    /** SHOP panel HTML (spec 3.17, view "shop"): compiler-rendered. */
+    shopHtml?: string;
     pl?: string;
     pa?: string;
     po?: string;
