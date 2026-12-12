@@ -74,7 +74,8 @@ function printProp(prop: Prop, level: number): string {
   // Spec 3.10: DESTINATION "name" "url" (name in Prop.arg).
   if (prop.arg !== undefined) {
     const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : quoted(prop.value);
-    return `${indent(level)}${prop.name} ${quoted(prop.arg)} ${value}`;
+    const third = prop.arg2 !== undefined ? ` ${quoted(prop.arg2)}` : "";
+    return `${indent(level)}${prop.name} ${quoted(prop.arg)} ${value}${third}`;
   }
   // Spec 3.10: BUDGET/REQUESTS RELAXED "reason" (value "" = no cap of its own).
   if (prop.relaxed !== undefined) {

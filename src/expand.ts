@@ -648,7 +648,18 @@ function expandOneInclude(
 function mergeProps(base: Prop[], override: Prop[]): Prop[] {
   const merged = [...base];
   for (const prop of override) {
-    const index = merged.findIndex((p) => p.name === prop.name);
+    // Spec 3.20.4: repeatable head extras merge by identity
+    // (LINK rel+href, META key, FOOTERLINK label+href), so a
+    // layout's site-wide entries survive and a page entry with
+    // the same identity wins. FOOTERTEXT lines accumulate.
+    const repeatable = ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name);
+    const index = repeatable
+      ? prop.name === "FOOTERTEXT"
+        ? -1
+        : merged.findIndex(
+            (p) => p.name === prop.name && p.arg === prop.arg && (prop.name === "META" || p.value === prop.value),
+          )
+      : merged.findIndex((p) => p.name === prop.name);
     if (index >= 0) merged[index] = prop;
     else merged.push(prop);
   }

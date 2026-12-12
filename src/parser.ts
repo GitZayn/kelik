@@ -888,13 +888,15 @@ class Parser {
 
     // Spec 3.10: `DESTINATION "crm" "https://…"` — a named form
     // delivery destination. The name lands in Prop.arg, the
-    // endpoint (or "web3forms") in Prop.value.
-    if (name === "DESTINATION") {
+    // endpoint (or "web3forms") in Prop.value. Spec 3.20.4:
+    // LINK/META/FOOTERLINK take the same two-string shape (LINK
+    // an optional third string, the MIME type, in Prop.arg2).
+    if (name === "DESTINATION" || name === "LINK" || name === "META" || name === "FOOTERLINK") {
       const nameToken = this.peek();
       if (nameToken.kind !== "String") {
         this.report(
           "KL2001",
-          `Expected a quoted destination name after DESTINATION, found ${describe(nameToken)}`,
+          `Expected a quoted first value after ${name}, found ${describe(nameToken)}`,
           nameToken.span,
         );
         this.skipToNextLine();
@@ -905,19 +907,27 @@ class Parser {
       if (urlToken.kind !== "String") {
         this.report(
           "KL2001",
-          `Expected a quoted endpoint URL (or "web3forms") after DESTINATION "${tokenText(nameToken)}", found ${describe(urlToken)}`,
+          `Expected a quoted second value after ${name} "${tokenText(nameToken)}", found ${describe(urlToken)}`,
           urlToken.span,
         );
         this.skipToNextLine();
         return null;
       }
       this.advance();
-      this.expectEndOfLine(name, urlToken);
+      let arg2: string | undefined;
+      let last: Token = urlToken;
+      if (name === "LINK" && this.peek().kind === "String") {
+        const typeToken = this.advance();
+        arg2 = tokenText(typeToken);
+        last = typeToken;
+      }
+      this.expectEndOfLine(name, last);
       return {
         name,
         value: tokenText(urlToken),
         arg: tokenText(nameToken),
-        span: spanBetween(nameToken.span, urlToken.span),
+        ...(arg2 !== undefined ? { arg2 } : {}),
+        span: spanBetween(nameToken.span, last.span),
         valueSpan: urlToken.span,
       };
     }

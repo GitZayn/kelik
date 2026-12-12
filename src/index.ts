@@ -453,6 +453,14 @@ export {
   type SmtpSettings,
   type UpdateStatus,
 } from "./studio/ops.js";
+export {
+  HEAD_FOOTER_EMPTY,
+  applyHeadFooterToSource,
+  headFooterFromSource,
+  headFooterLines,
+  validateHeadFooterData,
+  type HeadFooterData,
+} from "./studio/head-footer-pure.js";
 
 // Kelik CMS/Studio layer: form inbox + version history (3.20),
 // built on the language — pure, browser-safe. Enquiries are

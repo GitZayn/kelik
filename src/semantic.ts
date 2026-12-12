@@ -52,6 +52,7 @@ import type {
   PropBlockNode,
 } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
+import { headExtras, validateHeadExtras } from "./head-extras.js";
 import type { PluginRegistry } from "./plugins.js";
 import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
 import {
@@ -2871,6 +2872,8 @@ class Analyzer {
   private checkDuplicateProps(props: Prop[], context: string): void {
     const seen = new Set<string>();
     for (const prop of props) {
+      // Spec 3.20.4: LINK/META/FOOTERLINK/FOOTERTEXT repeat by design.
+      if (context === "HEAD" && ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name)) continue;
       if (seen.has(prop.name)) {
         this.reportWarning(
           "KL3007",
@@ -3065,6 +3068,14 @@ class Analyzer {
           published.span,
         );
       }
+    }
+    // Spec 3.20.4: custom head links/meta + footer extras.
+    const extrasProblems = validateHeadExtras(
+      headExtras({ page } as ProgramNode),
+      getProp(head.props, "CANONICAL") !== undefined,
+    );
+    for (const problem of extrasProblems) {
+      this.reportError("KL3176", problem.message, problem.prop.span);
     }
   }
 

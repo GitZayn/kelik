@@ -8,6 +8,7 @@
 
 import { getProp, type ProgramNode } from "./ast.js";
 import { stableStringify } from "./proof.js";
+import { headExtrasClaim, type HeadExtrasClaim } from "./head-extras.js";
 
 /**
  * The page's analytics provider: a GA4 measurement ID, "vercel"
@@ -246,6 +247,8 @@ export interface ProofIntegrationsClaim {
   business?: { type: string; name: string };
   /** BlogPosting schema claim (spec 3.13), when PUBLISHED is declared. */
   article?: { headline: string; datePublished: string };
+  /** Custom head links/meta + footer extras claim (spec 3.20.4). */
+  headExtras?: HeadExtrasClaim;
 }
 
 export function proofIntegrationsClaim(ast: ProgramNode): ProofIntegrationsClaim | undefined {
@@ -259,7 +262,9 @@ export function proofIntegrationsClaim(ast: ProgramNode): ProofIntegrationsClaim
   const descProp = ast.page?.head ? getProp(ast.page.head.props, "DESCRIPTION") : undefined;
   const article = articleJsonLd(ast, title, descProp && typeof descProp.value === "string" ? descProp.value : undefined);
   if (article) claim.article = { headline: article.headline, datePublished: article.datePublished };
-  return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined
+  const extras = headExtrasClaim(ast);
+  if (extras) claim.headExtras = extras;
+  return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined || claim.headExtras !== undefined
     ? claim
     : undefined;
 }
