@@ -104,15 +104,49 @@ SQL API.
 | `tests/studio.test.ts` | Studio round-trip stability |
 | `docs/ROBUSTNESS.md` | Feature → module → tests audit |
 
+## Kelik Builder (visual page builder in Studio)
+
+Kelik the language (compiler/engine) and Kelik Studio (the CMS
+built on it) are distinct layers; **Kelik Builder** is Studio's
+visual page builder, and the UI labels it that way. Builder's
+block palette (heading, text, image, button, columns, section,
+product grid, form, video, spacer, testimonial, pricing, FAQ,
+gallery, countdown, contact & map, shop) inserts ordinary Kelik
+language blocks — drag-and-drop or click to add, drag to reorder,
+duplicate/remove, click a block in the list or the live preview to
+edit text, colours (live contrast verdict: pass ≥4.5:1, warn
+3–4.5:1 per KL3051, fail below 3:1), 8-point spacing (presets +
+snap), alignment and image alt in the side panel. Desktop /
+Tablet / Mobile-390 preview, undo/redo (Ctrl+Z / Ctrl+Shift+Z,
+typing coalesced), keyboard block operations (Enter, Alt+arrows,
+Delete, Ctrl+D) with focus-ring-only styling.
+
+Save writes the page's `.kelik` language source and records a
+saved version; **Publish proceeds only when the gate passes** —
+zero compile errors, the proof record verifies, and no Builder
+validation failure — then marks that version published and
+downloads the compiled page (deploy stays the Deploy plan's job).
+Rollback restores the previous saved version. The pure model is
+`src/builder/kelik-builder.ts`, the Studio surface is
+`studio/builder.js` + `studio/builder.css`, tests are
+`tests/builder.test.ts`.
+
 ## Honest limits
 
 - **SQL backends are mock-verified**, not run against a live
   MySQL/Postgres server in CI. The generated `SETUP.md`
   carries the owner's deploy steps; `kelik db status`
   verifies the deployed API + database reachability.
-- **Studio drag-and-drop** reorders section cards with HTML5
-  DnD; it is not a free-form pixel canvas. Breakpoint edits
-  write generated classes, keeping source deterministic.
+- **Studio drag-and-drop** (Kelik Builder) adds and reorders
+  block cards with HTML5 DnD; it is not a free-form pixel canvas,
+  and blocks are top-level page nodes (no nesting blocks inside
+  blocks). Breakpoint edits write generated classes, keeping
+  source deterministic. Preview click-to-select maps compiled
+  top-level elements to blocks and stays inert when counts do not
+  line up. Contact & map links out to a maps URL — the language
+  has no map-embed command. Saved/published versions live in the
+  browser (localStorage) plus the downloaded `.kelik`/HTML files;
+  there is no server-side version store yet.
 - **Role simulator** previews what owner/staff/public see;
   it does not authenticate or enforce — enforcement is the
   backend's job (RLS / generated API / GitHub visibility).

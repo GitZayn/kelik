@@ -1,5 +1,55 @@
 # Changelog
 
+## [3.19.0] — Kelik Builder + shop parity + Studio Shop screens (2026-12-12)
+
+Two distinct layers, presented separately everywhere: the Kelik
+**language** (agent-safe programming language/compiler/engine:
+grammar, guarantees, MCP, CLI) and **Kelik CMS/Studio** (the
+visual admin/Builder/Shop app built on the language).
+
+- **Language: shop parity constructs (spec 3.19, §13.23).**
+  Variable products (`ATTRIBUTE`/`VARIATION`, per-variation price
+  and stock), grouped/external/virtual/downloadable product
+  types, sale windows, categories/tags with catalogue
+  search/filter/sort, `SHIPPING` zones/methods/classes, `TAX`
+  classes/rates (integer basis points, incl/excl display),
+  coupon limits (expiry, min/max spend, usage limit, product/
+  category scope, free shipping), `CHECKOUTFIELD` custom fields,
+  `FXRATE` display currencies (charging stays in the base
+  currency), related/upsell/cross-sell, verified-buyer reviews,
+  consent-gated abandoned-cart snapshots, order notes, refunds
+  capped at paid minus earlier refunds, and status/abandoned
+  email models. Guarantees KL3167–KL3172; cart totals are
+  integer-minor exact including shipping and tax. Internal gap
+  audit: `docs/SHOP-GAP-AUDIT.md`.
+- **CMS/Studio: Kelik Builder.** Visual page builder inside
+  Studio: block palette (heading, text, image, button, columns,
+  section, product grid, form, video, spacer, testimonial,
+  pricing, FAQ, gallery, countdown, contact & map, shop),
+  drag-and-drop or click to add, drag to reorder, duplicate/
+  remove, click-to-edit in the list or live preview, colours
+  with a live contrast verdict, 8-point spacing presets,
+  alignment and image alt, Desktop/Tablet/Mobile-390 preview,
+  undo/redo, keyboard block operations, saved versions,
+  rollback, and publish only when compile + proof verify pass.
+  Blocks save as ordinary `.kelik` language source underneath.
+  Model `src/builder/kelik-builder.ts`, surface
+  `studio/builder.js` + `studio/builder.css`, docs
+  `docs/BUILDER.md`.
+- **CMS/Studio: Shop screens.** The Shop tab now wires
+  customers (derived from orders, search, notes), sales reports
+  (gross/net/refunds/discounts/shipping/tax, top products, by
+  day, CSV download), refunds (record from an order, status
+  tracking, manual or merchant-backend gateway route), review
+  moderation (approve/pending/reject/spam, approved averages)
+  and abandoned carts (due reminders, message preview, WhatsApp
+  route, mark recovered) to the pure models in
+  `src/studio/shop.ts`, plus order search/status/notes. All
+  role-gated: owner everything, editor products/orders/
+  discounts (never payments or invites), viewer read-only;
+  shop-tab source edits now record into Builder undo history
+  instead of resetting it.
+
 ## [3.18.0] — Studio Shop editing, accounts UI, SMTP/update/domain (2026-12-12)
 
 - **Studio bundle fixed.** `scripts/build-studio.mjs` prunes

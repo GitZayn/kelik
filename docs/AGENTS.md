@@ -72,7 +72,7 @@ prints). Architecture + Studio contract: docs/ENGINE.md.
    [language card](#language-card) at the end of this file.
 2. **Write source.** One command per line, blocks closed with `END`
    (named closers like `END BODY` are preferred — the printer emits
-   them). Start the file with `// kelik: 3.18`. Keywords are
+   them). Start the file with `// kelik: 3.19`. Keywords are
    case-insensitive on input; write them UPPERCASE.
 3. **Check with JSON diagnostics.**
    `kelik check page.kelik --json` prints a JSON array (empty when
@@ -431,11 +431,11 @@ applicable migration notes.
 
 ## Language card
 
-Kelik 3.18 — line-oriented; one command per line; blocks close with
+Kelik 3.19 — line-oriented; one command per line; blocks close with
 `END` (named: `END BODY`); strings are double-quoted (`\"`, `\\`,
 `\n` escapes); `//` starts a comment; keywords case-insensitive
 (write UPPERCASE); numbers must be quoted (`"16px"`). Start files
-with `// kelik: 3.18`. Exactly one `PAGE` per file.
+with `// kelik: 3.19`. Exactly one `PAGE` per file.
 
 **Structure** (inside PAGE, each at most once, any order):
 `HEAD` (props: TITLE, DESCRIPTION, LANGUAGE, AUTHOR, BUDGET, BADGE,
@@ -810,11 +810,29 @@ Targets: `html` (default) and `canvas` — selection: `--target` >
 <!-- LANGUAGE CARD END -->
 
 
-**Shop (3.17/3.18):** `SHOP "id"` with `PRODUCT "sku"` / `DISCOUNT
-"CODE"` blocks builds a guaranteed shop (price/stock/checkout
-checks KL3160–KL3165). Configure the merchant's own Stripe
-Payment Link / PayPal link / WhatsApp / COD — never a secret
-key, never invented prices. Team roles owner/editor/viewer;
-customer accounts optional with `AUTH "https://…"` on the
-merchant's own backend, guest checkout always. Studio edits
-products/discounts through the build gate. SPEC §13.21–13.22.
+**Shop (spec 3.19):**
+language layer — `SHOP "id"` with `PRODUCT` (simple/variable via
+`ATTRIBUTE`+`VARIATION`, grouped, external, virtual, downloadable),
+`DISCOUNT`, `SHIPPING` (zones/methods/classes), `TAX` (classes/rates,
+incl/excl display), `CHECKOUTFIELD` and `FXRATE` (display currency)
+blocks builds a guaranteed shop (KL3160–KL3172; shown price =
+charged price per variation, integer-exact totals incl. shipping
+and tax). Configure the merchant's own Stripe Payment Link / PayPal
+link / WhatsApp / COD and merchant-backend endpoints (ORDERS/AUTH/
+REVIEWS/DOWNLOADS/REFUNDS/MAIL/ABANDONED) — never a secret key,
+never invented prices, no customer data with Kelik. CMS/Studio
+layer — visual management (products, orders, refunds, customers,
+reports, reviews, team owner/editor/viewer) edits language source
+through the build gate; customer accounts optional, guest checkout
+always. SPEC §13.21–13.23; internal audit docs/SHOP-GAP-AUDIT.md.
+
+**Layers (3.19):** the Kelik language (agent-safe programming
+language/compiler/engine: grammar, guarantees, MCP, CLI) and
+Kelik CMS/Studio (visual admin app built on the language) are
+distinct layers — present them separately, never blurred.
+Kelik Builder (block palette, drag-and-drop, property panel,
+undo/redo, verify-gated publish) and the Studio Shop screens
+(customers, reports, refunds, review moderation, abandoned
+carts, role-gated owner/editor/viewer) belong to the CMS/Studio
+layer (§13.24, docs/BUILDER.md); blocks and shop edits save as
+ordinary `.kelik` language source underneath.

@@ -59,3 +59,48 @@ Later: abandoned-cart reminders, verified reviews, multi-currency,
 sale countdowns, JazzCash/Easypaisa, Autopilot shop (best-sellers up,
 slow stock sale suggestions), shipping/tax rules, live webhook order
 confirmation per provider.
+
+## Update system (Zain asked 2026-12-12: new version users ko admin panel par WordPress ki tarah kese milega)
+Now: npm update -g kelik (CLI users); Studio has no update banner yet.
+Build: Studio checks latest version, banner "Kelik 3.18 available" + changelog; one-click update where hosting allows, else exact command shown; update runs verify gate before switching, auto-rollback if verify fails; security updates opt-in auto; site content/data untouched by engine updates (separate layers). Safer than WP: no plugin breakage, proof-checked switch.
+- Domain Setup Wizard (Zain 2026-12-12): Studio step-by-step custom domain — exact DNS records to copy-paste, live propagation check, auto SSL, www redirect, admin subdomain, email SPF/DKIM records for SMTP. 3.18 with SMTP + update banner.
+- Website "Hosting & Domain" chapter (Zain 2026-12-12, goes with next site deploy + shop \n fix): FIRST the normal simple way (one place: domain + site + Studio + data, step by step, which files live where — generated site files on hosting, .kelik source + Studio config with owner, data in chosen backend, secrets only in backend/hosting env never in site files); THEN separate section/chapter for split setup (site on IONOS/shared, Studio on Vercel, data on Supabase/GitHub/MySQL — how they stay connected via live-data + verify-gated publish). Plain language for non-technical users.
+
+## WordPress plugin converter (Zain asked 2026-12-12)
+Idea: user brings a WP plugin, Kelik auto-converts it to a Kelik extension they can use. Honest scope: WP plugins are PHP + WordPress hooks/DB, cannot run as-is in Kelik. Converter tiers: (1) common simple plugins (contact forms, sliders, galleries, SEO meta, social buttons, popups) -> auto-convert to native Kelik extension, verify-gated; (2) medium (booking, memberships, Woo add-ons) -> convert settings/data + rebuild behaviour as Kelik feature, report gaps; (3) complex/custom PHP -> analysis report + agent-assisted rebuild, never blind execution. Security: converted code runs as sandboxed Kelik extension behind build gate, no PHP execution, no eval of plugin code. Data migration: plugin settings/content imported where readable. Position: bring your plugins, leave the breakage.
+
+## Programme + layering (Zain, 2026-12-12 — locked)
+
+**Two distinct layers, never blurred** in website chapters, docs
+or the tutorial:
+1. **Kelik language** — the agent-safe programming
+   language/compiler/engine: grammar, guarantees, MCP, CLI.
+   Agents and developers write `.kelik` source; the compiler
+   proves price/stock/shipping/tax, accessibility, budgets and
+   proof records at build time.
+2. **Kelik CMS/Studio** — the visual admin app built ON the
+   language: Kelik Builder (visual page builder), Shop
+   management (products, orders, customers, reports, refunds,
+   reviews, abandoned carts), blog/media/menus/themes, team
+   roles, SMTP/update/domain operations. Studio edits language
+   source through the same build gate; it never invents a second
+   document model.
+Website, docs and tutorial present the layers separately
+(language chapters vs CMS/Studio chapters). Competitor names are
+never used in website/user-facing copy.
+
+**Programme (shipped / next):**
+- 3.17 Shop v1 + multi-user foundation — shipped.
+- 3.18 Studio Shop editing, accounts UI, SMTP/update/domain —
+  shipped.
+- 3.19 Shop parity constructs in the language (variable
+  products, categories, shipping, tax, coupons, checkout fields,
+  FX display, downloadable, reviews, related, abandoned cart;
+  KL3167–KL3172) + Kelik Builder in Studio + Studio Shop screens
+  (customers/reports/refunds/reviews/abandoned, role-gated) —
+  this release.
+- Next candidates (Zain picks order): safe Code view in Studio,
+  extensions repo live, proof report page, MCP deploy, repair
+  memory, importers, templates marketplace, privacy-friendly
+  analytics, Autopilot first step (goal-driven + self-healing),
+  4.0 = Kelik Cloud + Autopilot (reserved).
