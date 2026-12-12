@@ -1047,23 +1047,45 @@ class Analyzer {
    * IMAGE sizes, BUTTON/LINK WIDTH).
    */
 
-  /** SHOP guarantees (spec 3.17, KL3160-KL3165). */
+  /**
+   * SHOP guarantees (spec 3.17 KL3160-KL3166; 3.19 KL3167-KL3172).
+   * Language layer: these checks are the compiler's. Visual shop
+   * management is CMS/Studio, which re-runs this same gate.
+   */
   private checkShop(node: Extract<BodyNode, { kind: "Shop" }>): void {
     const str = (props: Prop[], name: string): string | undefined => {
       const found = getProp(props, name);
       return typeof found?.value === "string" ? found.value : undefined;
     };
+    const bool = (props: Prop[], name: string): boolean => {
+      const found = getProp(props, name);
+      if (!found) return false;
+      return typeof found.value === "boolean"
+        ? found.value
+        : String(found.value).trim().toUpperCase() !== "FALSE";
+    };
     const money = (raw: string): number | null => {
       const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw.trim());
       return m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0") || 0) : null;
     };
-    this.checkUnknownProps(node.props, new Set(["CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "AUTH", "CLASS"]), "SHOP");
-    // Hard rule: secret keys never enter site config or output.
-    for (const p of node.props) {
-      if (typeof p.value === "string" && /\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/.test(p.value)) {
-        this.reportError("KL3166", `SHOP ${p.name} contains a secret key — secret keys stay in your own backend/hosting environment, never in site config. Use a hosted payment link or publishable key only`, p.valueSpan ?? p.span);
+    const list = (raw: string | undefined): string[] =>
+      (raw ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const dateOk = (raw: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
+    const secretRe = /\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/;
+    const scanSecrets = (props: Prop[], where: string): void => {
+      for (const p of props) {
+        if (typeof p.value === "string" && secretRe.test(p.value)) {
+          this.reportError("KL3166", `${where} ${p.name} contains a secret key — secret keys stay in your own backend/hosting environment, never in site config. Use a hosted payment link or publishable key only`, p.valueSpan ?? p.span);
+        }
       }
-    }
+    };
+
+    this.checkUnknownProps(node.props, new Set([
+      "CURRENCY", "CURRENCYCODE", "STORENAME", "COUNTRY", "WHATSAPP", "STRIPE", "PAYPAL",
+      "COD", "ORDERS", "ACCOUNTS", "AUTH", "CLASS", "TAXINCLUDED", "TAXDISPLAY",
+      "REVIEWS", "DOWNLOADS", "REFUNDS", "MAIL", "ABANDONED", "ABANDONEDDELAY",
+    ]), "SHOP");
+    scanSecrets(node.props, "SHOP");
     this.checkDuplicateProps(node.props, "SHOP");
     if (node.products.length === 0) {
       this.reportError("KL3164", "SHOP has no products: add PRODUCT blocks with NAME and PRICE", node.span);
@@ -1080,30 +1102,64 @@ class Analyzer {
     if (whatsapp !== undefined && !/^\+?\d{7,15}$/.test(whatsapp.replace(/[\s-]/g, ""))) {
       this.reportError("KL3163", `WHATSAPP "${whatsapp}" is not an international number: use digits with country code, e.g. "447700900123"`, getProp(node.props, "WHATSAPP")?.valueSpan ?? node.span);
     }
-    const orders = str(node.props, "ORDERS");
-    if (orders !== undefined && !/^https:\/\//.test(orders.trim())) {
-      this.reportError("KL3163", `ORDERS "${orders}" must be an https endpoint receiving order JSON`, getProp(node.props, "ORDERS")?.valueSpan ?? node.span);
+    for (const endpointProp of ["ORDERS", "AUTH", "REVIEWS", "DOWNLOADS", "REFUNDS", "MAIL", "ABANDONED"]) {
+      const endpoint = str(node.props, endpointProp);
+      if (endpoint !== undefined && endpoint !== "" && !/^https:\/\//.test(endpoint.trim())) {
+        this.reportError("KL3163", `${endpointProp} "${endpoint}" must be an https endpoint on the merchant's own backend (shop data goes only there, never to Kelik)`, getProp(node.props, endpointProp)?.valueSpan ?? node.span);
+      }
     }
-    const auth = str(node.props, "AUTH");
-    if (auth !== undefined && !/^https:\/\//.test(auth.trim())) {
-      this.reportError("KL3163", `AUTH "${auth}" must be an https endpoint on the merchant's own backend (customer passwords go only there, never to Kelik)`, getProp(node.props, "AUTH")?.valueSpan ?? node.span);
+    const taxDisplay = str(node.props, "TAXDISPLAY");
+    if (taxDisplay !== undefined && !["incl", "excl"].includes(taxDisplay.trim().toLowerCase())) {
+      this.reportError("KL3169", `TAXDISPLAY "${taxDisplay}" must be "incl" or "excl"`, getProp(node.props, "TAXDISPLAY")?.valueSpan ?? node.span);
     }
-    const cod = getProp(node.props, "COD");
-    const codOn = cod !== undefined && String(cod.value).toUpperCase() !== "FALSE";
+    const currencyCode = str(node.props, "CURRENCYCODE");
+    if (currencyCode !== undefined && currencyCode !== "" && !/^[A-Za-z]{3}$/.test(currencyCode.trim())) {
+      this.reportError("KL3171", `CURRENCYCODE "${currencyCode}" must be a 3-letter ISO code such as "GBP"`, getProp(node.props, "CURRENCYCODE")?.valueSpan ?? node.span);
+    }
+    const country = str(node.props, "COUNTRY");
+    if (country !== undefined && country !== "" && !/^[A-Za-z]{2}$/.test(country.trim())) {
+      this.reportError("KL3168", `COUNTRY "${country}" must be a 2-letter ISO country code such as "GB"`, getProp(node.props, "COUNTRY")?.valueSpan ?? node.span);
+    }
+    const abandonedDelay = str(node.props, "ABANDONEDDELAY");
+    if (abandonedDelay !== undefined && !/^\d+$/.test(abandonedDelay.trim())) {
+      this.reportError("KL3163", `ABANDONEDDELAY "${abandonedDelay}" must be whole hours`, getProp(node.props, "ABANDONEDDELAY")?.valueSpan ?? node.span);
+    }
+    const codOn = bool(node.props, "COD");
     if (node.products.length > 0 && !stripe && !paypal && !whatsapp && !codOn) {
       this.reportError("KL3164", "SHOP has no checkout route: add STRIPE, PAYPAL, WHATSAPP or COD TRUE so the checkout button is never dead", node.span);
     }
+
+    const productSkus = new Set(node.products.map((p) => p.sku));
     const skus = new Set<string>();
+    const variationSkus = new Set<string>();
     for (const product of node.products) {
-      this.checkUnknownProps(product.props, new Set(["NAME", "PRICE", "CHECKOUTPRICE", "PHOTO", "ALT", "STOCK", "DESCRIPTION"]), "PRODUCT");
+      this.checkUnknownProps(product.props, new Set([
+        "NAME", "PRICE", "SALEPRICE", "SALEFROM", "SALETO", "CHECKOUTPRICE", "PHOTO", "ALT",
+        "STOCK", "DESCRIPTION", "TYPE", "CATEGORIES", "TAGS", "WEIGHT", "SHIPPINGCLASS",
+        "TAXCLASS", "TAXSTATUS", "VIRTUAL", "DOWNLOADABLE", "DOWNLOAD", "RELATED", "UPSELL",
+        "CROSSSELL", "FEATURED", "BACKORDERS", "LOWSTOCK", "SOLDINDIVIDUALLY", "GROUP",
+        "EXTERNALURL", "EXTERNALBUTTON",
+      ]), "PRODUCT");
+      scanSecrets(product.props, "PRODUCT");
       if (!product.sku.trim()) this.reportError("KL3161", "PRODUCT is missing its SKU", product.span);
       if (skus.has(product.sku)) this.reportError("KL3161", `Duplicate product SKU "${product.sku}"`, product.skuSpan ?? product.span);
       skus.add(product.sku);
       if (!str(product.props, "NAME")) this.reportError("KL3161", `PRODUCT "${product.sku}" is missing NAME`, product.span);
+      const variations = product.variations ?? [];
+      const type = (str(product.props, "TYPE") ?? (variations.length > 0 ? "variable" : "simple")).toLowerCase();
+      if (!["simple", "variable", "grouped", "external"].includes(type)) {
+        this.reportError("KL3172", `PRODUCT "${product.sku}" TYPE "${type}" must be simple, variable, grouped or external`, getProp(product.props, "TYPE")?.valueSpan ?? product.span);
+      }
+      if (type === "variable" && variations.length === 0) {
+        this.reportError("KL3167", `PRODUCT "${product.sku}" is variable but has no VARIATION blocks`, product.span);
+      }
       const priceRaw = str(product.props, "PRICE");
       const price = priceRaw === undefined ? null : money(priceRaw);
-      if (price === null) {
+      if (variations.length === 0 && type !== "grouped" && price === null) {
         this.reportError("KL3161", `PRODUCT "${product.sku}" has a missing or malformed PRICE: use major units such as "12.50"`, getProp(product.props, "PRICE")?.valueSpan ?? product.span);
+      }
+      if (priceRaw !== undefined && price === null) {
+        this.reportError("KL3161", `PRODUCT "${product.sku}" PRICE "${priceRaw}" is malformed: use major units such as "12.50"`, getProp(product.props, "PRICE")?.valueSpan ?? product.span);
       }
       const checkoutRaw = str(product.props, "CHECKOUTPRICE");
       if (checkoutRaw !== undefined && price !== null) {
@@ -1112,14 +1168,164 @@ class Analyzer {
           this.reportError("KL3162", `PRODUCT "${product.sku}": CHECKOUTPRICE "${checkoutRaw}" differs from PRICE "${priceRaw}" — the price shown must be the price charged`, getProp(product.props, "CHECKOUTPRICE")?.valueSpan ?? product.span);
         }
       }
+      const saleRaw = str(product.props, "SALEPRICE");
+      if (saleRaw !== undefined) {
+        const sale = money(saleRaw);
+        if (sale === null || (price !== null && sale >= price)) {
+          this.reportError("KL3172", `PRODUCT "${product.sku}" SALEPRICE "${saleRaw}" must be below PRICE`, getProp(product.props, "SALEPRICE")?.valueSpan ?? product.span);
+        }
+      }
+      const saleFrom = str(product.props, "SALEFROM");
+      const saleTo = str(product.props, "SALETO");
+      if ((saleFrom !== undefined && !dateOk(saleFrom)) || (saleTo !== undefined && !dateOk(saleTo))
+        || (saleFrom && saleTo && saleFrom > saleTo)) {
+        this.reportError("KL3172", `PRODUCT "${product.sku}" sale window must be SALEFROM/SALETO dates (YYYY-MM-DD) with FROM not after TO`, product.span);
+      }
       const stock = str(product.props, "STOCK");
       if (stock !== undefined && !/^\d+$/.test(stock.trim())) {
         this.reportError("KL3161", `PRODUCT "${product.sku}" STOCK "${stock}" is not a whole number of units`, getProp(product.props, "STOCK")?.valueSpan ?? product.span);
       }
+      for (const numericProp of ["WEIGHT", "LOWSTOCK"]) {
+        const value = str(product.props, numericProp);
+        if (value !== undefined && !/^\d+$/.test(value.trim())) {
+          this.reportError("KL3172", `PRODUCT "${product.sku}" ${numericProp} "${value}" must be a whole number${numericProp === "WEIGHT" ? " of grams" : ""}`, getProp(product.props, numericProp)?.valueSpan ?? product.span);
+        }
+      }
+      const taxStatus = (str(product.props, "TAXSTATUS") ?? "taxable").toLowerCase();
+      if (!["taxable", "shipping", "none"].includes(taxStatus)) {
+        this.reportError("KL3172", `PRODUCT "${product.sku}" TAXSTATUS "${taxStatus}" must be taxable, shipping or none`, getProp(product.props, "TAXSTATUS")?.valueSpan ?? product.span);
+      }
+      if (type === "grouped") {
+        const group = list(str(product.props, "GROUP"));
+        if (group.length === 0) {
+          this.reportError("KL3172", `PRODUCT "${product.sku}" is grouped but GROUP lists no child SKUs`, product.span);
+        }
+        for (const child of group) {
+          if (child === product.sku || !productSkus.has(child)) {
+            this.reportError("KL3172", `PRODUCT "${product.sku}" GROUP child "${child}" is not another product in this shop`, getProp(product.props, "GROUP")?.valueSpan ?? product.span);
+          }
+        }
+      }
+      if (type === "external") {
+        const url = str(product.props, "EXTERNALURL") ?? "";
+        if (!/^https:\/\//.test(url.trim())) {
+          this.reportError("KL3172", `PRODUCT "${product.sku}" is external but EXTERNALURL is not an https buy URL`, getProp(product.props, "EXTERNALURL")?.valueSpan ?? product.span);
+        }
+      }
+      for (const linkProp of ["RELATED", "UPSELL", "CROSSSELL"]) {
+        for (const linked of list(str(product.props, linkProp))) {
+          if (linked === product.sku || !productSkus.has(linked)) {
+            this.reportError("KL3172", `PRODUCT "${product.sku}" ${linkProp} "${linked}" is not another product in this shop`, getProp(product.props, linkProp)?.valueSpan ?? product.span);
+          }
+        }
+      }
+      const downloadable = bool(product.props, "DOWNLOADABLE")
+        || variations.some((v) => bool(v.props, "DOWNLOADABLE"));
+      if (downloadable) {
+        if (!str(node.props, "DOWNLOADS")) {
+          this.reportError("KL3172", `PRODUCT "${product.sku}" is downloadable but the SHOP has no DOWNLOADS endpoint — a paid file must be deliverable by secure link from the merchant backend`, product.span);
+        }
+        const downloadId = str(product.props, "DOWNLOAD") ?? "";
+        const variationIds = variations.map((v) => str(v.props, "DOWNLOAD") ?? "");
+        if (!downloadId && variationIds.every((x) => !x)) {
+          this.reportError("KL3172", `PRODUCT "${product.sku}" is downloadable but has no DOWNLOAD file id`, product.span);
+        }
+        for (const id of [downloadId, ...variationIds]) {
+          if (/^https?:\/\//i.test(id.trim())) {
+            this.reportError("KL3172", `PRODUCT "${product.sku}" DOWNLOAD must be a merchant-backend file id, never a public file URL anyone could share`, product.span);
+          }
+        }
+      }
+
+      /* Attributes + variations (KL3167, price guarantee KL3162). */
+      const attributes = product.attributes ?? [];
+      const attributeValues = new Map<string, string[]>();
+      for (const attribute of attributes) {
+        this.checkUnknownProps(attribute.props, new Set(["VALUES", "HIDDEN"]), "ATTRIBUTE");
+        scanSecrets(attribute.props, "ATTRIBUTE");
+        const values = list(str(attribute.props, "VALUES"));
+        if (!attribute.name.trim() || values.length === 0) {
+          this.reportError("KL3167", `PRODUCT "${product.sku}" ATTRIBUTE "${attribute.name}" needs a name and VALUES`, attribute.span);
+        }
+        if (attributeValues.has(attribute.name)) {
+          this.reportError("KL3167", `PRODUCT "${product.sku}" declares ATTRIBUTE "${attribute.name}" twice`, attribute.nameSpan ?? attribute.span);
+        }
+        if (new Set(values).size !== values.length) {
+          this.reportError("KL3167", `PRODUCT "${product.sku}" ATTRIBUTE "${attribute.name}" has duplicate values`, attribute.span);
+        }
+        attributeValues.set(attribute.name, values);
+      }
+      const optionCombos = new Set<string>();
+      for (const variation of variations) {
+        this.checkUnknownProps(variation.props, new Set([
+          "OPTIONS", "PRICE", "SALEPRICE", "CHECKOUTPRICE", "STOCK", "PHOTO", "ALT",
+          "DESCRIPTION", "WEIGHT", "SHIPPINGCLASS", "TAXCLASS", "VIRTUAL", "DOWNLOADABLE",
+          "DOWNLOAD", "BACKORDERS",
+        ]), "VARIATION");
+        scanSecrets(variation.props, "VARIATION");
+        if (!variation.sku.trim()) {
+          this.reportError("KL3167", `PRODUCT "${product.sku}" has a VARIATION missing its SKU`, variation.span);
+        }
+        if (variationSkus.has(variation.sku) || skus.has(variation.sku)) {
+          this.reportError("KL3167", `Duplicate variation SKU "${variation.sku}"`, variation.skuSpan ?? variation.span);
+        }
+        variationSkus.add(variation.sku);
+        const optionsRaw = str(variation.props, "OPTIONS") ?? "";
+        const options = new Map<string, string>();
+        for (const part of optionsRaw.split(";")) {
+          const eq = part.indexOf("=");
+          if (eq > 0) options.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+        }
+        if (attributes.length === 0) {
+          this.reportError("KL3167", `VARIATION "${variation.sku}" needs ATTRIBUTE blocks on PRODUCT "${product.sku}" to choose from`, variation.span);
+        }
+        for (const [name, values] of attributeValues) {
+          const chosen = options.get(name);
+          if (chosen === undefined || !values.includes(chosen)) {
+            this.reportError("KL3167", `VARIATION "${variation.sku}" must choose one ${name} from: ${values.join(", ")}`, getProp(variation.props, "OPTIONS")?.valueSpan ?? variation.span);
+          }
+        }
+        for (const name of options.keys()) {
+          if (!attributeValues.has(name)) {
+            this.reportError("KL3167", `VARIATION "${variation.sku}" chooses unknown attribute "${name}"`, getProp(variation.props, "OPTIONS")?.valueSpan ?? variation.span);
+          }
+        }
+        const combo = [...options.entries()].sort().map(([k, v]) => `${k}=${v}`).join(";");
+        if (optionCombos.has(combo)) {
+          this.reportError("KL3167", `PRODUCT "${product.sku}" has two variations for ${combo}`, variation.span);
+        }
+        optionCombos.add(combo);
+        const vPriceRaw = str(variation.props, "PRICE");
+        const vPrice = vPriceRaw === undefined ? null : money(vPriceRaw);
+        if (vPrice === null) {
+          this.reportError("KL3167", `VARIATION "${variation.sku}" has a missing or malformed PRICE: use major units such as "18.00"`, getProp(variation.props, "PRICE")?.valueSpan ?? variation.span);
+        }
+        const vCheckoutRaw = str(variation.props, "CHECKOUTPRICE");
+        if (vCheckoutRaw !== undefined && vPrice !== null && money(vCheckoutRaw) !== vPrice) {
+          this.reportError("KL3162", `VARIATION "${variation.sku}": CHECKOUTPRICE "${vCheckoutRaw}" differs from PRICE "${vPriceRaw}" — the price shown must be the price charged`, getProp(variation.props, "CHECKOUTPRICE")?.valueSpan ?? variation.span);
+        }
+        const vSaleRaw = str(variation.props, "SALEPRICE");
+        if (vSaleRaw !== undefined && (money(vSaleRaw) === null || (vPrice !== null && (money(vSaleRaw) as number) >= vPrice))) {
+          this.reportError("KL3172", `VARIATION "${variation.sku}" SALEPRICE "${vSaleRaw}" must be below its PRICE`, getProp(variation.props, "SALEPRICE")?.valueSpan ?? variation.span);
+        }
+        const vStock = str(variation.props, "STOCK");
+        if (vStock !== undefined && !/^\d+$/.test(vStock.trim())) {
+          this.reportError("KL3167", `VARIATION "${variation.sku}" STOCK "${vStock}" is not a whole number of units`, getProp(variation.props, "STOCK")?.valueSpan ?? variation.span);
+        }
+        const vWeight = str(variation.props, "WEIGHT");
+        if (vWeight !== undefined && !/^\d+$/.test(vWeight.trim())) {
+          this.reportError("KL3172", `VARIATION "${variation.sku}" WEIGHT "${vWeight}" must be whole grams`, getProp(variation.props, "WEIGHT")?.valueSpan ?? variation.span);
+        }
+      }
     }
+
     const codes = new Set<string>();
     for (const discount of node.discounts) {
-      this.checkUnknownProps(discount.props, new Set(["PERCENT", "AMOUNT"]), "DISCOUNT");
+      this.checkUnknownProps(discount.props, new Set([
+        "PERCENT", "AMOUNT", "EXPIRES", "MINSPEND", "MAXSPEND", "USAGELIMIT",
+        "PRODUCTS", "CATEGORIES", "FREESHIPPING",
+      ]), "DISCOUNT");
+      scanSecrets(discount.props, "DISCOUNT");
       const code = discount.code.trim().toUpperCase();
       if (!code) this.reportError("KL3165", "DISCOUNT is missing its code", discount.span);
       if (codes.has(code)) this.reportError("KL3165", `Duplicate discount code "${discount.code}"`, discount.codeSpan ?? discount.span);
@@ -1134,6 +1340,121 @@ class Analyzer {
       }
       if (amount !== undefined && money(amount) === null) {
         this.reportError("KL3165", `DISCOUNT "${discount.code}" AMOUNT "${amount}" is malformed: use major units such as "5.00"`, getProp(discount.props, "AMOUNT")?.valueSpan ?? discount.span);
+      }
+      const expires = str(discount.props, "EXPIRES");
+      if (expires !== undefined && !dateOk(expires)) {
+        this.reportError("KL3165", `DISCOUNT "${discount.code}" EXPIRES "${expires}" must be a date (YYYY-MM-DD)`, getProp(discount.props, "EXPIRES")?.valueSpan ?? discount.span);
+      }
+      for (const spendProp of ["MINSPEND", "MAXSPEND"]) {
+        const spend = str(discount.props, spendProp);
+        if (spend !== undefined && money(spend) === null) {
+          this.reportError("KL3165", `DISCOUNT "${discount.code}" ${spendProp} "${spend}" is malformed money`, getProp(discount.props, spendProp)?.valueSpan ?? discount.span);
+        }
+      }
+      const usage = str(discount.props, "USAGELIMIT");
+      if (usage !== undefined && !/^\d+$/.test(usage.trim())) {
+        this.reportError("KL3165", `DISCOUNT "${discount.code}" USAGELIMIT "${usage}" must be a whole number`, getProp(discount.props, "USAGELIMIT")?.valueSpan ?? discount.span);
+      }
+      for (const sku of list(str(discount.props, "PRODUCTS"))) {
+        if (!productSkus.has(sku)) {
+          this.reportError("KL3165", `DISCOUNT "${discount.code}" PRODUCTS "${sku}" is not a product in this shop`, getProp(discount.props, "PRODUCTS")?.valueSpan ?? discount.span);
+        }
+      }
+    }
+
+    const shippingIds = new Set<string>();
+    for (const method of node.shipping ?? []) {
+      this.checkUnknownProps(method.props, new Set([
+        "ZONE", "NAME", "TYPE", "COUNTRIES", "POSTCODES", "PRICE", "FREEOVER",
+        "PERKG", "CLASS", "CLASSFEE", "TAXABLE", "TAXCLASS",
+      ]), "SHIPPING");
+      scanSecrets(method.props, "SHIPPING");
+      if (!method.id.trim() || shippingIds.has(method.id)) {
+        this.reportError("KL3168", `SHIPPING id "${method.id}" is missing or duplicated`, method.idSpan ?? method.span);
+      }
+      shippingIds.add(method.id);
+      if (!str(method.props, "NAME")) {
+        this.reportError("KL3168", `SHIPPING "${method.id}" is missing NAME`, method.span);
+      }
+      const type = (str(method.props, "TYPE") ?? "flat").toLowerCase();
+      if (!["flat", "free", "pickup", "weight"].includes(type)) {
+        this.reportError("KL3168", `SHIPPING "${method.id}" TYPE "${type}" must be flat, free, pickup or weight`, getProp(method.props, "TYPE")?.valueSpan ?? method.span);
+      }
+      if (type === "weight" && str(method.props, "PERKG") === undefined) {
+        this.reportError("KL3168", `SHIPPING "${method.id}" is weight-based but has no PERKG price`, method.span);
+      }
+      for (const moneyProp of ["PRICE", "FREEOVER", "PERKG", "CLASSFEE"]) {
+        const value = str(method.props, moneyProp);
+        if (value !== undefined && money(value) === null) {
+          this.reportError("KL3168", `SHIPPING "${method.id}" ${moneyProp} "${value}" is malformed money`, getProp(method.props, moneyProp)?.valueSpan ?? method.span);
+        }
+      }
+      for (const code of list(str(method.props, "COUNTRIES"))) {
+        if (code !== "*" && !/^[A-Za-z]{2}$/.test(code)) {
+          this.reportError("KL3168", `SHIPPING "${method.id}" COUNTRIES "${code}" is not a 2-letter ISO country code`, getProp(method.props, "COUNTRIES")?.valueSpan ?? method.span);
+        }
+      }
+    }
+
+    const taxIds = new Set<string>();
+    for (const rate of node.taxes ?? []) {
+      this.checkUnknownProps(rate.props, new Set([
+        "NAME", "CLASS", "RATE", "COUNTRIES", "POSTCODES", "COMPOUND", "ONSHIPPING",
+      ]), "TAX");
+      scanSecrets(rate.props, "TAX");
+      if (!rate.id.trim() || taxIds.has(rate.id)) {
+        this.reportError("KL3169", `TAX id "${rate.id}" is missing or duplicated`, rate.idSpan ?? rate.span);
+      }
+      taxIds.add(rate.id);
+      if (!str(rate.props, "NAME")) {
+        this.reportError("KL3169", `TAX "${rate.id}" is missing NAME`, rate.span);
+      }
+      const rateRaw = str(rate.props, "RATE");
+      if (rateRaw === undefined || !/^\d+(?:\.\d{1,3})?$/.test(rateRaw.trim()) || Number(rateRaw) > 100) {
+        this.reportError("KL3169", `TAX "${rate.id}" RATE "${rateRaw ?? ""}" must be a percent such as "20" or "5.5"`, getProp(rate.props, "RATE")?.valueSpan ?? rate.span);
+      }
+      for (const code of list(str(rate.props, "COUNTRIES"))) {
+        if (code !== "*" && !/^[A-Za-z]{2}$/.test(code)) {
+          this.reportError("KL3169", `TAX "${rate.id}" COUNTRIES "${code}" is not a 2-letter ISO country code`, getProp(rate.props, "COUNTRIES")?.valueSpan ?? rate.span);
+        }
+      }
+    }
+
+    const fieldIds = new Set<string>();
+    for (const field of node.checkoutFields ?? []) {
+      this.checkUnknownProps(field.props, new Set(["LABEL", "TYPE", "REQUIRED", "PLACEHOLDER", "OPTIONS"]), "CHECKOUTFIELD");
+      scanSecrets(field.props, "CHECKOUTFIELD");
+      if (!field.id.trim() || fieldIds.has(field.id)) {
+        this.reportError("KL3170", `CHECKOUTFIELD id "${field.id}" is missing or duplicated`, field.idSpan ?? field.span);
+      }
+      fieldIds.add(field.id);
+      if (!str(field.props, "LABEL")) {
+        this.reportError("KL3170", `CHECKOUTFIELD "${field.id}" is missing LABEL`, field.span);
+      }
+      const type = (str(field.props, "TYPE") ?? "text").toLowerCase();
+      if (!["text", "email", "tel", "textarea", "select", "checkbox", "date"].includes(type)) {
+        this.reportError("KL3170", `CHECKOUTFIELD "${field.id}" TYPE "${type}" must be text, email, tel, textarea, select, checkbox or date`, getProp(field.props, "TYPE")?.valueSpan ?? field.span);
+      }
+      if (type === "select" && list(str(field.props, "OPTIONS")).length === 0) {
+        this.reportError("KL3170", `CHECKOUTFIELD "${field.id}" is a select but has no OPTIONS`, field.span);
+      }
+    }
+
+    const fxCodes = new Set<string>();
+    for (const fx of node.fxRates ?? []) {
+      this.checkUnknownProps(fx.props, new Set(["SYMBOL", "RATE"]), "FXRATE");
+      scanSecrets(fx.props, "FXRATE");
+      const code = fx.id.trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(code) || fxCodes.has(code)) {
+        this.reportError("KL3171", `FXRATE "${fx.id}" must be a unique 3-letter ISO currency code`, fx.idSpan ?? fx.span);
+      }
+      fxCodes.add(code);
+      if (!str(fx.props, "SYMBOL")) {
+        this.reportError("KL3171", `FXRATE "${fx.id}" is missing SYMBOL`, fx.span);
+      }
+      const rateRaw = str(fx.props, "RATE") ?? "";
+      if (!/^\d+(?:\.\d+)?$/.test(rateRaw.trim()) || Number(rateRaw) <= 0) {
+        this.reportError("KL3171", `FXRATE "${fx.id}" RATE "${rateRaw}" must be a positive merchant-set rate such as "1.27"`, getProp(fx.props, "RATE")?.valueSpan ?? fx.span);
       }
     }
   }

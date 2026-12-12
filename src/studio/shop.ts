@@ -1,25 +1,61 @@
 /**
- * Studio Shop (spec 3.17): product/order/team management over the
- * same shop model the compiler verifies (src/shop.ts). Studio
- * edits products in source (so the build gate re-verifies price
- * and stock guarantees on every publish), reads orders for the
- * inbox, flags low stock, and manages team invites. Role checks
- * use TEAM_PERMISSIONS — enforced server-side where a backend
+ * Kelik CMS/Studio — Shop management (spec 3.17/3.18, extended
+ * 3.19): the visual admin layer built ON the Kelik language.
+ * Shop constructs and guarantees belong to the language
+ * (src/shop.ts, grammar, compiler); this module is how Studio
+ * manages them — products/variations, shipping/tax/checkout
+ * fields, orders, refunds, customers, reports, reviews and
+ * team invites — over the same model the compiler verifies.
+ * Studio edits source (so the build gate re-verifies price,
+ * stock, shipping and tax guarantees on every publish), reads
+ * orders from the merchant backend for the inbox, and derives
+ * customers/reports from those orders. Role checks use
+ * TEAM_PERMISSIONS — enforced server-side where a backend
  * exists; local mode is labelled and never trusted for payments.
+ * No shop/order/customer data is stored by Kelik.
  */
 
 import {
+  abandonedReminderDue,
+  abandonedReminderMessage,
+  addOrderNote,
+  cartTotals,
+  createRefund,
+  customersFromOrders,
   inviteTeamMember,
   lowStockProducts,
+  lowStockVariations,
+  orderStatusEmail,
+  parseMoneyMinor,
+  reviewAggregate,
+  salesReport,
+  salesReportCsv,
+  searchCustomers,
+  setRefundStatus,
   teamCan,
+  type AbandonedCart,
+  type CartLine,
+  type CartOptions,
+  type OrderStatus,
+  type SalesReport,
   type ShopConfig,
+  type ShopCustomer,
   type ShopOrder,
+  type ShopRefund,
+  type ShopReview,
   type TeamMember,
   type TeamRole,
 } from "../shop.js";
 
-export { inviteTeamMember, lowStockProducts, teamCan };
-export type { ShopOrder, TeamMember, TeamRole };
+export {
+  abandonedReminderDue, abandonedReminderMessage, customersFromOrders,
+  inviteTeamMember, lowStockProducts, lowStockVariations, reviewAggregate,
+  salesReport, salesReportCsv, searchCustomers, teamCan,
+};
+export type {
+  AbandonedCart, OrderStatus, SalesReport, ShopCustomer, ShopOrder,
+  ShopRefund, ShopReview, TeamMember, TeamRole,
+};
 
 /** Orders inbox rows, newest first, with status transitions. */
 export function ordersInbox(orders: ShopOrder[]): ShopOrder[] {
@@ -86,6 +122,24 @@ export function lowStockSummary(config: ShopConfig, threshold = 3): string {
 
 /* ---------------- Product / discount editing (spec 3.18) ---------------- */
 
+export interface StudioVariationInput {
+  sku: string;
+  /** "Size=M; Colour=Red" */
+  options: string;
+  price: string;
+  salePrice?: string;
+  stock?: string;
+  photo?: string;
+  alt?: string;
+  weight?: string;
+  shippingClass?: string;
+  taxClass?: string;
+  virtual?: boolean;
+  downloadable?: boolean;
+  download?: string;
+  backorders?: boolean;
+}
+
 export interface StudioProductInput {
   sku: string;
   name: string;
@@ -94,12 +148,46 @@ export interface StudioProductInput {
   photo?: string;
   alt?: string;
   description?: string;
+  /* --- spec 3.19 --- */
+  type?: string;
+  salePrice?: string;
+  saleFrom?: string;
+  saleTo?: string;
+  categories?: string;
+  tags?: string;
+  weight?: string;
+  shippingClass?: string;
+  taxClass?: string;
+  taxStatus?: string;
+  virtual?: boolean;
+  downloadable?: boolean;
+  download?: string;
+  related?: string;
+  upsell?: string;
+  crossSell?: string;
+  featured?: boolean;
+  backorders?: boolean;
+  lowStock?: string;
+  soldIndividually?: boolean;
+  group?: string;
+  externalUrl?: string;
+  externalButton?: string;
+  attributes?: { name: string; values: string; hidden?: boolean }[];
+  variations?: StudioVariationInput[];
 }
 
 export interface StudioDiscountInput {
   code: string;
   percent?: string;
   amount?: string;
+  /* --- spec 3.19 coupon limits --- */
+  expires?: string;
+  minSpend?: string;
+  maxSpend?: string;
+  usageLimit?: string;
+  products?: string;
+  categories?: string;
+  freeShipping?: boolean;
 }
 
 export function skuFromName(name: string): string {
@@ -108,15 +196,67 @@ export function skuFromName(name: string): string {
 }
 
 function productBlock(p: StudioProductInput): string {
-  const lines = [
-    `        PRODUCT ${quote(p.sku)}`,
-    `            NAME ${quote(p.name)}`,
-    `            PRICE ${quote(p.price)}`,
-  ];
-  if (p.photo) lines.push(`            PHOTO ${quote(p.photo)}`);
-  if (p.alt) lines.push(`            ALT ${quote(p.alt)}`);
-  if (p.stock !== undefined && p.stock !== "") lines.push(`            STOCK ${quote(p.stock)}`);
-  if (p.description) lines.push(`            DESCRIPTION ${quote(p.description)}`);
+  const lines = [`        PRODUCT ${quote(p.sku)}`, `            NAME ${quote(p.name)}`];
+  const push = (name: string, value: string | undefined): void => {
+    if (value !== undefined && value !== "") lines.push(`            ${name} ${quote(value)}`);
+  };
+  const pushBool = (name: string, value: boolean | undefined): void => {
+    if (value) lines.push(`            ${name} TRUE`);
+  };
+  push("TYPE", p.type);
+  if (p.price) lines.push(`            PRICE ${quote(p.price)}`);
+  push("SALEPRICE", p.salePrice);
+  push("SALEFROM", p.saleFrom);
+  push("SALETO", p.saleTo);
+  push("PHOTO", p.photo);
+  push("ALT", p.alt);
+  push("STOCK", p.stock);
+  push("DESCRIPTION", p.description);
+  push("CATEGORIES", p.categories);
+  push("TAGS", p.tags);
+  push("WEIGHT", p.weight);
+  push("SHIPPINGCLASS", p.shippingClass);
+  push("TAXCLASS", p.taxClass);
+  push("TAXSTATUS", p.taxStatus);
+  pushBool("VIRTUAL", p.virtual);
+  pushBool("DOWNLOADABLE", p.downloadable);
+  push("DOWNLOAD", p.download);
+  push("RELATED", p.related);
+  push("UPSELL", p.upsell);
+  push("CROSSSELL", p.crossSell);
+  pushBool("FEATURED", p.featured);
+  pushBool("BACKORDERS", p.backorders);
+  push("LOWSTOCK", p.lowStock);
+  pushBool("SOLDINDIVIDUALLY", p.soldIndividually);
+  push("GROUP", p.group);
+  push("EXTERNALURL", p.externalUrl);
+  push("EXTERNALBUTTON", p.externalButton);
+  for (const attribute of p.attributes ?? []) {
+    lines.push(`            ATTRIBUTE ${quote(attribute.name)}`);
+    lines.push(`                VALUES ${quote(attribute.values)}`);
+    if (attribute.hidden) lines.push("                HIDDEN TRUE");
+    lines.push("            END ATTRIBUTE");
+  }
+  for (const variation of p.variations ?? []) {
+    lines.push(`            VARIATION ${quote(variation.sku)}`);
+    lines.push(`                OPTIONS ${quote(variation.options)}`);
+    lines.push(`                PRICE ${quote(variation.price)}`);
+    const vpush = (name: string, value: string | undefined): void => {
+      if (value !== undefined && value !== "") lines.push(`                ${name} ${quote(value)}`);
+    };
+    vpush("SALEPRICE", variation.salePrice);
+    vpush("STOCK", variation.stock);
+    vpush("PHOTO", variation.photo);
+    vpush("ALT", variation.alt);
+    vpush("WEIGHT", variation.weight);
+    vpush("SHIPPINGCLASS", variation.shippingClass);
+    vpush("TAXCLASS", variation.taxClass);
+    if (variation.virtual) lines.push("                VIRTUAL TRUE");
+    if (variation.downloadable) lines.push("                DOWNLOADABLE TRUE");
+    vpush("DOWNLOAD", variation.download);
+    if (variation.backorders) lines.push("                BACKORDERS TRUE");
+    lines.push("            END VARIATION");
+  }
   lines.push("        END PRODUCT");
   return lines.join("\n");
 }
@@ -125,13 +265,34 @@ function discountBlock(d: StudioDiscountInput): string {
   const lines = [`        DISCOUNT ${quote(d.code.trim().toUpperCase())}`];
   if (d.percent) lines.push(`            PERCENT ${quote(d.percent)}`);
   else if (d.amount) lines.push(`            AMOUNT ${quote(d.amount)}`);
+  const push = (name: string, value: string | undefined): void => {
+    if (value !== undefined && value !== "") lines.push(`            ${name} ${quote(value)}`);
+  };
+  push("EXPIRES", d.expires);
+  push("MINSPEND", d.minSpend);
+  push("MAXSPEND", d.maxSpend);
+  push("USAGELIMIT", d.usageLimit);
+  push("PRODUCTS", d.products);
+  push("CATEGORIES", d.categories);
+  if (d.freeShipping) lines.push("            FREESHIPPING TRUE");
   lines.push("        END DISCOUNT");
   return lines.join("\n");
 }
 
 function validateProduct(p: StudioProductInput): void {
   if (!p.name.trim()) throw new Error("Product name is required");
-  if (!/^\d+(?:\.\d{1,2})?$/.test(p.price.trim())) throw new Error("Price must look like 12.50");
+  const hasVariations = (p.variations ?? []).length > 0;
+  if (!hasVariations && p.type !== "grouped" && !/^\d+(?:\.\d{1,2})?$/.test(p.price.trim())) {
+    throw new Error("Price must look like 12.50");
+  }
+  for (const variation of p.variations ?? []) {
+    if (!variation.sku.trim() || !variation.options.trim()) {
+      throw new Error("Each variation needs a SKU and options such as Size=M");
+    }
+    if (!/^\d+(?:\.\d{1,2})?$/.test(variation.price.trim())) {
+      throw new Error(`Variation "${variation.sku}" price must look like 18.00`);
+    }
+  }
   if (p.stock !== undefined && p.stock !== "" && !/^\d+$/.test(p.stock.trim())) {
     throw new Error("Stock must be a whole number of units (0 means out of stock)");
   }
@@ -218,26 +379,464 @@ export function shopItemsFromSource(source: string): {
   const productRe = /PRODUCT\s+"([^"]+)"([\s\S]*?)END PRODUCT/g;
   let m: RegExpExecArray | null;
   const get = (body: string, name: string): string => {
-    const hit = new RegExp(`${name}\\s+"([^"]*)"`).exec(body);
+    const hit = new RegExp(`^\\s*${name}\\s+"([^"]*)"`, "m").exec(body);
     return hit ? (hit[1] as string) : "";
   };
+  const getBool = (body: string, name: string): boolean =>
+    new RegExp(`^\\s*${name}\\s+TRUE`, "m").test(body);
   while ((m = productRe.exec(source)) !== null) {
     const body = m[2] as string;
+    const attributes: NonNullable<StudioProductInput["attributes"]> = [];
+    const attributeRe = /ATTRIBUTE\s+"([^"]+)"([\s\S]*?)END ATTRIBUTE/g;
+    let am: RegExpExecArray | null;
+    while ((am = attributeRe.exec(body)) !== null) {
+      attributes.push({
+        name: am[1] as string,
+        values: get(am[2] as string, "VALUES"),
+        hidden: getBool(am[2] as string, "HIDDEN"),
+      });
+    }
+    const variations: StudioVariationInput[] = [];
+    const variationRe = /VARIATION\s+"([^"]+)"([\s\S]*?)END VARIATION/g;
+    let vm: RegExpExecArray | null;
+    while ((vm = variationRe.exec(body)) !== null) {
+      const vbody = vm[2] as string;
+      variations.push({
+        sku: vm[1] as string,
+        options: get(vbody, "OPTIONS"),
+        price: get(vbody, "PRICE"),
+        salePrice: get(vbody, "SALEPRICE"),
+        stock: get(vbody, "STOCK"),
+        photo: get(vbody, "PHOTO"),
+        alt: get(vbody, "ALT"),
+        weight: get(vbody, "WEIGHT"),
+        shippingClass: get(vbody, "SHIPPINGCLASS"),
+        taxClass: get(vbody, "TAXCLASS"),
+        virtual: getBool(vbody, "VIRTUAL"),
+        downloadable: getBool(vbody, "DOWNLOADABLE"),
+        download: get(vbody, "DOWNLOAD"),
+        backorders: getBool(vbody, "BACKORDERS"),
+      });
+    }
+    // Product-level props live outside ATTRIBUTE/VARIATION blocks.
+    const ownBody = body
+      .replace(/ATTRIBUTE\s+"[^"]+"[\s\S]*?END ATTRIBUTE/g, "")
+      .replace(/VARIATION\s+"[^"]+"[\s\S]*?END VARIATION/g, "");
     products.push({
       sku: m[1] as string,
-      name: get(body, "NAME"),
-      price: get(body, "PRICE"),
-      photo: get(body, "PHOTO"),
-      alt: get(body, "ALT"),
-      stock: get(body, "STOCK"),
-      description: get(body, "DESCRIPTION"),
+      name: get(ownBody, "NAME"),
+      price: get(ownBody, "PRICE"),
+      photo: get(ownBody, "PHOTO"),
+      alt: get(ownBody, "ALT"),
+      stock: get(ownBody, "STOCK"),
+      description: get(ownBody, "DESCRIPTION"),
+      type: get(ownBody, "TYPE"),
+      salePrice: get(ownBody, "SALEPRICE"),
+      saleFrom: get(ownBody, "SALEFROM"),
+      saleTo: get(ownBody, "SALETO"),
+      categories: get(ownBody, "CATEGORIES"),
+      tags: get(ownBody, "TAGS"),
+      weight: get(ownBody, "WEIGHT"),
+      shippingClass: get(ownBody, "SHIPPINGCLASS"),
+      taxClass: get(ownBody, "TAXCLASS"),
+      taxStatus: get(ownBody, "TAXSTATUS"),
+      virtual: getBool(ownBody, "VIRTUAL"),
+      downloadable: getBool(ownBody, "DOWNLOADABLE"),
+      download: get(ownBody, "DOWNLOAD"),
+      related: get(ownBody, "RELATED"),
+      upsell: get(ownBody, "UPSELL"),
+      crossSell: get(ownBody, "CROSSSELL"),
+      featured: getBool(ownBody, "FEATURED"),
+      backorders: getBool(ownBody, "BACKORDERS"),
+      lowStock: get(ownBody, "LOWSTOCK"),
+      soldIndividually: getBool(ownBody, "SOLDINDIVIDUALLY"),
+      group: get(ownBody, "GROUP"),
+      externalUrl: get(ownBody, "EXTERNALURL"),
+      externalButton: get(ownBody, "EXTERNALBUTTON"),
+      attributes,
+      variations,
     });
   }
   const discounts: StudioDiscountInput[] = [];
   const discountRe = /DISCOUNT\s+"([^"]+)"([\s\S]*?)END DISCOUNT/g;
   while ((m = discountRe.exec(source)) !== null) {
     const body = m[2] as string;
-    discounts.push({ code: m[1] as string, percent: get(body, "PERCENT"), amount: get(body, "AMOUNT") });
+    discounts.push({
+      code: m[1] as string,
+      percent: get(body, "PERCENT"),
+      amount: get(body, "AMOUNT"),
+      expires: get(body, "EXPIRES"),
+      minSpend: get(body, "MINSPEND"),
+      maxSpend: get(body, "MAXSPEND"),
+      usageLimit: get(body, "USAGELIMIT"),
+      products: get(body, "PRODUCTS"),
+      categories: get(body, "CATEGORIES"),
+      freeShipping: getBool(body, "FREESHIPPING"),
+    });
   }
   return { products, discounts, hasShop: /^\s*SHOP\s+"/m.test(source) };
+}
+
+/* ---------------- Shipping / tax / checkout fields / currencies ----------------
+ * Studio edits these language constructs in source; the compiler
+ * gate (KL3168-KL3171) re-verifies every edit before publish. */
+
+export type StudioShopBlockKind = "SHIPPING" | "TAX" | "CHECKOUTFIELD" | "FXRATE";
+
+export interface StudioShopBlockInput {
+  id: string;
+  /** Prop name -> value; TRUE/FALSE strings write boolean props. */
+  props: Record<string, string>;
+}
+
+function shopBlockText(kind: StudioShopBlockKind, input: StudioShopBlockInput): string {
+  const lines = [`        ${kind} ${quote(input.id)}`];
+  for (const [name, value] of Object.entries(input.props)) {
+    if (value === "") continue;
+    if (value === "TRUE" || value === "FALSE") lines.push(`            ${name} ${value}`);
+    else lines.push(`            ${name} ${quote(value)}`);
+  }
+  lines.push(`        END ${kind}`);
+  return lines.join("\n");
+}
+
+export function upsertShopBlockInSource(
+  source: string,
+  actor: TeamMember,
+  kind: StudioShopBlockKind,
+  input: StudioShopBlockInput,
+): string {
+  if (!teamCan(actor.role, "edit-products")) {
+    throw new Error(`Role "${actor.role}" is read-only and cannot edit shop settings`);
+  }
+  if (!input.id.trim()) throw new Error(`${kind} needs an id`);
+  const existing = new RegExp(
+    `^[ \\t]*${kind}\\s+${quote(input.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?^[ \\t]*END ${kind}[ \\t]*$`,
+    "m",
+  );
+  if (existing.test(source)) return source.replace(existing, shopBlockText(kind, input));
+  const endShop = source.search(/^\s*END SHOP\s*$/m);
+  if (endShop < 0) throw new Error("No SHOP block in this page — add a product first");
+  return source.slice(0, endShop) + shopBlockText(kind, input) + "\n" + source.slice(endShop);
+}
+
+export function deleteShopBlockFromSource(
+  source: string,
+  actor: TeamMember,
+  kind: StudioShopBlockKind,
+  id: string,
+): string {
+  if (!teamCan(actor.role, "edit-products")) {
+    throw new Error(`Role "${actor.role}" is read-only and cannot edit shop settings`);
+  }
+  const re = new RegExp(
+    `^[ \\t]*${kind}\\s+${quote(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?^[ \\t]*END ${kind}[ \\t]*\\n?`,
+    "m",
+  );
+  if (!re.test(source)) throw new Error(`${kind} "${id}" was not found in this page`);
+  return source.replace(re, "");
+}
+
+/** Duplicate a product under a new SKU (variations get suffixed SKUs). */
+export function duplicateProductInSource(
+  source: string,
+  actor: TeamMember,
+  sku: string,
+  newSku: string,
+): string {
+  assertCanEditProducts(actor);
+  const { products } = shopItemsFromSource(source);
+  const original = products.find((p) => p.sku === sku);
+  if (!original) throw new Error(`Product "${sku}" was not found in this page`);
+  if (products.some((p) => p.sku === newSku)) throw new Error(`Product "${newSku}" already exists`);
+  const copy: StudioProductInput = {
+    ...original,
+    sku: newSku,
+    name: `${original.name} copy`,
+    variations: (original.variations ?? []).map((v) => ({ ...v, sku: `${v.sku}-copy` })),
+  };
+  return upsertProductInSource(source, actor, copy);
+}
+
+/** Adjust stock in source (product or one variation); build gate re-checks. */
+export function setStockInSource(
+  source: string,
+  actor: TeamMember,
+  sku: string,
+  stock: number,
+  variationSku?: string,
+): string {
+  assertCanEditProducts(actor);
+  if (!Number.isInteger(stock) || stock < 0) throw new Error("Stock must be a whole number of units");
+  const { products } = shopItemsFromSource(source);
+  const product = products.find((p) => p.sku === sku);
+  if (!product) throw new Error(`Product "${sku}" was not found in this page`);
+  if (variationSku) {
+    const variation = (product.variations ?? []).find((v) => v.sku === variationSku);
+    if (!variation) throw new Error(`Variation "${variationSku}" was not found on "${sku}"`);
+    variation.stock = String(stock);
+  } else {
+    product.stock = String(stock);
+  }
+  return updateProductInSource(source, actor, product);
+}
+
+/* ---------------- Orders: search, notes, refunds, status mail ---------------- */
+
+export function searchOrders(
+  orders: ShopOrder[],
+  filter: { query?: string; status?: OrderStatus; from?: string; to?: string } = {},
+): ShopOrder[] {
+  const query = (filter.query ?? "").trim().toLowerCase();
+  return ordersInbox(orders).filter((order) => {
+    if (filter.status && order.status !== filter.status) return false;
+    const day = order.createdAt.slice(0, 10);
+    if (filter.from && day < filter.from) return false;
+    if (filter.to && day > filter.to) return false;
+    if (!query) return true;
+    const haystack = [
+      order.id, order.customerEmail ?? "", order.customerName ?? "",
+      order.customerPhone ?? "", order.status, order.method,
+      ...order.lines.map((l) => `${l.sku} ${l.name}`),
+    ].join(" ").toLowerCase();
+    return haystack.includes(query);
+  });
+}
+
+function assertCanManageOrders(actor: TeamMember): void {
+  if (!teamCan(actor.role, "manage-orders")) {
+    throw new Error(`Role "${actor.role}" cannot manage orders`);
+  }
+}
+
+export function addOrderNoteInStudio(
+  orders: ShopOrder[],
+  actor: TeamMember,
+  orderId: string,
+  note: { text: string; visibility?: "internal" | "customer" },
+): ShopOrder[] {
+  assertCanManageOrders(actor);
+  return orders.map((o) =>
+    o.id === orderId ? addOrderNote(o, { ...note, author: actor.email }) : o);
+}
+
+/**
+ * Change an order status and build the customer email model.
+ * Sending uses the merchant mail endpoint / SMTP settings —
+ * Kelik never sends from a central server.
+ */
+export function setOrderStatusWithEmail(
+  orders: ShopOrder[],
+  actor: TeamMember,
+  config: ShopConfig,
+  orderId: string,
+  status: OrderStatus,
+): { orders: ShopOrder[]; email: ReturnType<typeof orderStatusEmail> } {
+  assertCanManageOrders(actor);
+  const next = orders.map((o) => (o.id === orderId ? { ...o, status } : o));
+  const order = next.find((o) => o.id === orderId);
+  return { orders: next, email: order ? orderStatusEmail(config, order, status) : null };
+}
+
+/**
+ * Record a refund from Studio. With a merchant REFUNDS endpoint
+ * this returns the gateway request that backend executes with
+ * its own secret keys; without one the refund is manual.
+ */
+export function refundOrderInStudio(
+  orders: ShopOrder[],
+  actor: TeamMember,
+  config: ShopConfig,
+  orderId: string,
+  input: { amount: string; reason?: string; restock?: boolean },
+): { orders: ShopOrder[]; refund: ShopRefund; gatewayRequest: { endpoint: string; body: Record<string, unknown> } | null } {
+  assertCanManageOrders(actor);
+  const order = orders.find((o) => o.id === orderId);
+  if (!order) throw new Error(`Order "${orderId}" was not found`);
+  const amountMinor = parseMoneyMinor(input.amount);
+  if (amountMinor === null) throw new Error("Refund amount must look like 12.50");
+  const result = createRefund(order, {
+    amountMinor,
+    reason: input.reason,
+    restock: input.restock,
+    createdBy: actor.email,
+    gatewayEndpoint: config.refundsEndpoint || undefined,
+  });
+  return {
+    orders: orders.map((o) => (o.id === orderId ? result.order : o)),
+    refund: result.refund,
+    gatewayRequest: result.gatewayRequest,
+  };
+}
+
+export function setRefundStatusInStudio(
+  orders: ShopOrder[],
+  actor: TeamMember,
+  orderId: string,
+  refundId: string,
+  status: ShopRefund["status"],
+): ShopOrder[] {
+  assertCanManageOrders(actor);
+  return orders.map((o) => (o.id === orderId ? setRefundStatus(o, refundId, status) : o));
+}
+
+/** Manual order (phone/invoice) priced by the same exact cart math. */
+export function createManualOrder(
+  config: ShopConfig,
+  actor: TeamMember,
+  input: {
+    lines: CartLine[];
+    customerEmail?: string;
+    customerName?: string;
+    customerPhone?: string;
+    address?: string;
+    discountCode?: string;
+    options?: CartOptions;
+    now?: Date;
+  },
+): ShopOrder {
+  assertCanManageOrders(actor);
+  const totals = cartTotals(config, input.lines, input.discountCode, input.options);
+  const createdAt = (input.now ?? new Date()).toISOString();
+  return {
+    id: `ord-manual-${createdAt}`,
+    customerEmail: input.customerEmail?.trim().toLowerCase() || null,
+    customerName: input.customerName ?? "",
+    customerPhone: input.customerPhone ?? "",
+    address: input.address ?? "",
+    country: input.options?.country ?? config.country ?? "",
+    postcode: input.options?.postcode ?? "",
+    lines: totals.lines,
+    subtotalMinor: totals.subtotalMinor,
+    discountMinor: totals.discountMinor,
+    discountCode: input.discountCode ?? "",
+    shippingMinor: totals.shippingMinor,
+    shippingName: totals.shippingName,
+    taxMinor: totals.taxMinor,
+    totalMinor: totals.totalMinor,
+    currency: config.currencyCode ?? config.currency,
+    notes: [],
+    refunds: [],
+    status: "new",
+    method: "manual",
+    createdAt,
+  };
+}
+
+/* ---------------- Customers, reports, reviews, abandoned carts ---------------- */
+
+/** Customer list for Studio, derived from merchant-backend orders. */
+export function studioCustomers(orders: ShopOrder[], query = ""): ShopCustomer[] {
+  return searchCustomers(customersFromOrders(orders), query);
+}
+
+export function updateCustomerNote(
+  customers: ShopCustomer[],
+  actor: TeamMember,
+  email: string,
+  notes: string,
+): ShopCustomer[] {
+  assertCanManageOrders(actor);
+  const clean = email.trim().toLowerCase();
+  return customers.map((c) => (c.email === clean ? { ...c, notes } : c));
+}
+
+/** Sales report for Studio (revenue/orders/top products/date range). */
+export function studioSalesReport(
+  orders: ShopOrder[],
+  range: { from?: string; to?: string } = {},
+): SalesReport {
+  return salesReport(orders, range);
+}
+
+export function moderateReview(
+  reviews: ShopReview[],
+  actor: TeamMember,
+  reviewId: string,
+  status: ShopReview["status"],
+): ShopReview[] {
+  assertCanManageOrders(actor);
+  return reviews.map((r) => (r.id === reviewId ? { ...r, status } : r));
+}
+
+export function dueAbandonedCarts(
+  carts: AbandonedCart[],
+  delayHours: number,
+  now: Date = new Date(),
+): AbandonedCart[] {
+  return carts.filter((cart) => abandonedReminderDue(cart, delayHours, now));
+}
+
+/* ---------------- Product CSV import/export ---------------- */
+
+const CSV_COLUMNS = [
+  "sku", "name", "price", "salePrice", "stock", "categories", "tags",
+  "weight", "shippingClass", "taxClass", "description", "photo", "alt",
+] as const;
+
+function csvCell(value: string): string {
+  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+export function productsToCsv(products: StudioProductInput[]): string {
+  const rows = [CSV_COLUMNS.join(",")];
+  for (const p of products) {
+    rows.push(CSV_COLUMNS.map((column) => csvCell(String(p[column] ?? ""))).join(","));
+  }
+  return rows.join("\n");
+}
+
+export function productsFromCsv(csv: string): StudioProductInput[] {
+  const lines = csv.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length < 2) return [];
+  const parseRow = (line: string): string[] => {
+    const cells: string[] = [];
+    let current = "";
+    let quoted = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i] as string;
+      if (quoted) {
+        if (ch === '"' && line[i + 1] === '"') { current += '"'; i += 1; }
+        else if (ch === '"') quoted = false;
+        else current += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ",") { cells.push(current); current = ""; }
+      else current += ch;
+    }
+    cells.push(current);
+    return cells;
+  };
+  const header = parseRow(lines[0] as string).map((h) => h.trim());
+  return lines.slice(1).map((line) => {
+    const cells = parseRow(line);
+    const get = (column: string): string => cells[header.indexOf(column)]?.trim() ?? "";
+    return {
+      sku: get("sku") || skuFromName(get("name")),
+      name: get("name"),
+      price: get("price"),
+      salePrice: get("salePrice"),
+      stock: get("stock"),
+      categories: get("categories"),
+      tags: get("tags"),
+      weight: get("weight"),
+      shippingClass: get("shippingClass"),
+      taxClass: get("taxClass"),
+      description: get("description"),
+      photo: get("photo"),
+      alt: get("alt"),
+    };
+  }).filter((p) => p.name !== "");
+}
+
+export function importProductsCsvToSource(
+  source: string,
+  actor: TeamMember,
+  csv: string,
+): string {
+  assertCanEditProducts(actor);
+  let next = source;
+  for (const product of productsFromCsv(csv)) {
+    next = upsertProductInSource(next, actor, product);
+  }
+  return next;
 }
