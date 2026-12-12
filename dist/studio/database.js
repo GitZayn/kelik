@@ -28,6 +28,7 @@
 import { sqlColumnsFor, sqlCreateTable, sqlCreateUsers, sqlIdent, sqlTableName, sqlUsersTableName, } from "../data/sql/sqlgen.js";
 import { snapshotHashOf } from "../live/model.js";
 import { ensureRowIds, validateLiveWrite } from "../live/write.js";
+import { autoTablePlan, runAutoTables } from "./auto-tables.js";
 export const DATABASE_BACKENDS = [
     { kind: "github", label: "GitHub", bestFor: "Free and simple — your data lives as files in a GitHub repository." },
     { kind: "supabase", label: "Supabase", bestFor: "Free tier with logins and realtime — a hosted Postgres with an API." },
@@ -229,6 +230,14 @@ export function planSqlInstall(tables, dialect, prefix, existing) {
     if (!existing.has(usersName)) {
         steps.push({ describe: `Create the users table (${usersName})`, sql: sqlCreateUsers(dialect, prefix) });
     }
+    // Auto tables (3.20.5): user creates an empty database only;
+    // Kelik creates logins/pages/posts/media/shop/inbox/settings/
+    // versions automatically, additively and idempotently.
+    for (const auto of autoTablePlan(dialect, prefix)) {
+        if (!existing.has(auto.name)) {
+            steps.push({ describe: `Create the ${auto.label} table (${auto.name})`, sql: auto.sql });
+        }
+    }
     for (const table of tables) {
         const sqlName = sqlTableName(prefix, table.name);
         const columns = sqlColumnsFor(table, dialect);
@@ -288,15 +297,19 @@ export async function runSqlInstall(tables, dialect, conn, open = openSqlExecuto
         executor = await open(dialect, conn);
         const existing = await readSqlSchema(executor, dialect, conn);
         const plan = planSqlInstall(tables, dialect, conn.tablePrefix, existing);
+        const auto = await runAutoTables(executor, dialect, conn.tablePrefix, new Set(existing.keys()));
+        if (!auto.ok)
+            return { ok: false, message: auto.message, plan, progress: auto.progress };
         for (const step of plan.steps) {
+            if (auto.progress.some((p) => step.sql === autoTablePlan(dialect, conn.tablePrefix).find((a) => a.name === p.step)?.sql))
+                continue;
             await executor.query(step.sql, []);
         }
         return {
             ok: true,
-            message: plan.steps.length === 0
-                ? "Your tables are already up to date — nothing needed changing."
-                : `Your database is ready — installation complete (${plan.steps.length} step(s) applied).`,
+            message: auto.message,
             plan,
+            progress: auto.progress,
         };
     }
     catch (err) {

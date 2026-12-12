@@ -28,6 +28,7 @@
 import type { DataTableSchema } from "../data/schema.js";
 import { type SqlDialect } from "../data/sql/sqlgen.js";
 import { type LiveRow } from "../live/model.js";
+import { type SetupProgress } from "./auto-tables.js";
 export type DatabaseBackendKind = "github" | "supabase" | "mysql" | "postgres" | "local";
 export declare const DATABASE_BACKENDS: {
     kind: DatabaseBackendKind;
@@ -114,6 +115,7 @@ export declare function runSqlInstall(tables: DataTableSchema[], dialect: SqlDia
     ok: boolean;
     message: string;
     plan?: SqlInstallPlan;
+    progress?: SetupProgress[];
 }>;
 /**
  * Replace a table's rows (the liveWrite SQL path). DELETE then

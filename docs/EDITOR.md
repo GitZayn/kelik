@@ -199,3 +199,15 @@ can be lost and reconnecting is needed, and requires an
 understand checkbox (typed DISCONNECT for disconnect). Theme
 apply, publish overwrite, rollback and deletes warn the same
 way. Cancel always keeps everything as it is.
+
+
+## Studio logins (3.20.5)
+
+One Studio, one website: each website has its own Studio, its
+own database, its own logins and its own one-time setup. My
+Sites is only a launcher for separate Studios. Database setup
+comes first; the owner login is then created and stored hashed
+in that database (never plain text, never Kelik-central).
+Local/GitHub logins are labelled local-only with a warning.
+Owner recovery is a one-time code shown once at setup; Kelik
+cannot reset a lost login.
