@@ -109,6 +109,8 @@ export declare class EditorApi {
     private writeShopSource;
     private shopSettingsBody;
     private shopRoutes;
+    private builderPage;
+    private builderRoutes;
     /** All DATA schemas across the site's pages (+ blog posts). */
     private siteDataTables;
     /** RECORD snapshot rows for one table (the install seed). */
@@ -135,7 +137,12 @@ export declare class EditorApi {
     private syncDatabaseOnPublish;
     private syncBlogLive;
 }
-/** Point relative asset URLs at the preview-asset route. */
+/**
+ * Point relative asset URLs at the preview-asset route. Covers
+ * every project folder (assets/, images/, fonts/ — imported
+ * sites keep their own layout), never page links (.html),
+ * anchors, or absolute/data URLs.
+ */
 export declare function rewritePreviewAssets(html: string, siteId: string): string;
 /**
  * Inject the click-to-edit bridge into a compiled preview page.
