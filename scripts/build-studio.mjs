@@ -26,7 +26,7 @@
  *     Studio never calls those paths; it uses generateSite,
  *     repairProjectFiles, deployPlan and its own QA panel.
  *
- * Finally writes studio/dist/ (index.html + app.js + studio.css +
+ * Finally writes studio/dist/ (index.html + app.js + builder.js/css + studio.css +
  * lib/) as the deployable folder, and fails the build if any lib
  * module still references a node: import or Buffer.from.
  *
@@ -428,7 +428,7 @@ if (problems.length > 0) {
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
-for (const name of ["index.html", "app.js", "studio.css"]) {
+for (const name of ["index.html", "app.js", "studio.css", "builder.js", "builder.css"]) {
   const from = join(studioDir, name);
   if (!existsSync(from)) throw new Error(`studio/${name} is missing`);
   copyFileSync(from, join(outDir, name));

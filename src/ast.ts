@@ -806,10 +806,30 @@ export interface BackToTopNode {
   span: SourceSpan;
 }
 
-/** One PRODUCT inside SHOP (spec 3.17): props NAME/PRICE/PHOTO/ALT/STOCK/DESCRIPTION/CHECKOUTPRICE. */
-export interface ShopProductNode { sku: string; props: Prop[]; span: SourceSpan; skuSpan?: SourceSpan }
-/** One DISCOUNT inside SHOP (spec 3.17): props PERCENT or AMOUNT. */
+/** One ATTRIBUTE inside PRODUCT (spec 3.19): props VALUES (comma list), VISIBLE. */
+export interface ShopAttributeNode { name: string; props: Prop[]; span: SourceSpan; nameSpan?: SourceSpan }
+/** One VARIATION inside PRODUCT (spec 3.19): OPTIONS plus own PRICE/STOCK/PHOTO/etc. */
+export interface ShopVariationNode { sku: string; props: Prop[]; span: SourceSpan; skuSpan?: SourceSpan }
+/**
+ * One PRODUCT inside SHOP (spec 3.17, extended 3.19): props
+ * NAME/PRICE/SALEPRICE/PHOTO/ALT/STOCK/DESCRIPTION/CHECKOUTPRICE/
+ * CATEGORIES/TAGS/WEIGHT/SHIPPINGCLASS/TAXCLASS/TAXSTATUS/VIRTUAL/
+ * DOWNLOADABLE/DOWNLOAD/RELATED/UPSELL/CROSSSELL/FEATURED/
+ * BACKORDERS/LOWSTOCK/SOLDINDIVIDUALLY/TYPE/GROUP/EXTERNALURL/
+ * EXTERNALBUTTON, plus ATTRIBUTE and VARIATION child blocks.
+ */
+export interface ShopProductNode {
+  sku: string;
+  props: Prop[];
+  attributes?: ShopAttributeNode[];
+  variations?: ShopVariationNode[];
+  span: SourceSpan;
+  skuSpan?: SourceSpan;
+}
+/** One DISCOUNT inside SHOP (spec 3.17): PERCENT or AMOUNT plus 3.19 limits. */
 export interface ShopDiscountNode { code: string; props: Prop[]; span: SourceSpan; codeSpan?: SourceSpan }
+/** Generic named SHOP child block (3.19): SHIPPING/TAX/CHECKOUTFIELD/FXRATE. */
+export interface ShopBlockNode { id: string; props: Prop[]; span: SourceSpan; idSpan?: SourceSpan }
 /**
  * SHOP (spec 3.17): e-commerce block. Props CURRENCY, WHATSAPP,
  * STRIPE (hosted payment link), PAYPAL (link), COD, ORDERS
@@ -822,6 +842,14 @@ export interface ShopNode {
   props: Prop[];
   products: ShopProductNode[];
   discounts: ShopDiscountNode[];
+  /** SHIPPING method blocks (spec 3.19). */
+  shipping?: ShopBlockNode[];
+  /** TAX rate blocks (spec 3.19). */
+  taxes?: ShopBlockNode[];
+  /** CHECKOUTFIELD blocks (spec 3.19). */
+  checkoutFields?: ShopBlockNode[];
+  /** FXRATE display-currency blocks (spec 3.19). */
+  fxRates?: ShopBlockNode[];
   span: SourceSpan;
   idSpan?: SourceSpan;
 }
