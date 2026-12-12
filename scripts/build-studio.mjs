@@ -333,6 +333,13 @@ const PATCHES = {
       ].join("\n"),
     );
     out = replaceImport(out, "node:path", PATH_SHIM);
+    // Binary file-map entries: decode base64 to bytes without Buffer.
+    // (Disk materialisation is stubbed above; this keeps the pure
+    // decodeBinary helper working for in-browser file maps.)
+    out = out.replace(
+      'Buffer.from(content.slice(BINARY_PREFIX.length), "base64")',
+      "Uint8Array.from(atob(content.slice(BINARY_PREFIX.length)), (ch) => ch.charCodeAt(0))",
+    );
     return out;
   },
   "engine/deploy.js": (source) => {

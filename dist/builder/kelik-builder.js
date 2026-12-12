@@ -1,0 +1,746 @@
+/**
+ * Kelik Builder — the visual page builder inside Kelik Studio.
+ *
+ * Layering (kept explicit in every label the UI shows): Kelik the
+ * *language* is the agent-safe programming language / compiler /
+ * engine; Kelik Studio is the CMS built on top of it, and Kelik
+ * Builder is Studio's visual editor. Builder never invents a second
+ * document model — every block is ordinary Kelik language source
+ * (a top-level BODY node), every edit goes through the studio-core
+ * parse → mutate → print path, and Save writes the `.kelik` source
+ * file underneath. Publish is gated on the language layer's own
+ * checks: compile diagnostics plus the proof record `kelik verify`
+ * recomputes.
+ *
+ * This module is the pure model: block palette, block operations,
+ * undo/redo history, colour-contrast and 8-point spacing validation,
+ * and the save / publish / rollback version model. It imports only
+ * studio-core and the proof contrast maths — no DOM, no Node — so it
+ * runs identically in tests and in the browser Studio.
+ */
+import { contrastRatio } from "../proof.js";
+import { deleteSection, duplicateSection, getSectionStyleProps, insertSnippet, listSections, moveSection, setSectionProp, setSectionText, } from "./studio-core.js";
+function block(id, name, description, category, lines) {
+    return { id, name, description, category, source: `${lines.join("\n")}\n` };
+}
+/**
+ * The Kelik Builder palette. Every block is a SECTION (so colour,
+ * spacing and alignment props always apply) wrapping plain Kelik
+ * commands, uses 8-point spacing throughout, carries alt text on
+ * every image, and compiles with zero errors on any page — the test
+ * suite inserts each block into a page and compiles the result.
+ * Placeholder prices/photos are the owner's to replace; Builder
+ * never presents them as real facts.
+ */
+export const BLOCK_PALETTE = [
+    block("heading", "Heading", "A section heading with a supporting line.", "Content", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Your heading here"',
+        '    P "One short supporting line under the heading."',
+        "END SECTION",
+    ]),
+    block("text", "Text", "A paragraph of body text.", "Content", [
+        "SECTION",
+        '    PADDING "32px 24px"',
+        '    P "Write your text here. Keep it short, clear and in your own words — visitors skim, so lead with the point."',
+        "END SECTION",
+    ]),
+    block("image", "Image", "A photo with alt text and a caption.", "Media", [
+        "SECTION",
+        '    PADDING "32px 24px"',
+        "    IMAGE",
+        '        SOURCE "images/your-photo.jpg"',
+        '        ALT "Describe this photo for screen readers"',
+        '        CAPTION "A short caption for the photo"',
+        '        RADIUS "16px"',
+        "    END IMAGE",
+        "END SECTION",
+    ]),
+    block("button", "Button", "One clear call to action.", "Content", [
+        "SECTION",
+        '    PADDING "32px 24px"',
+        '    ALIGN "center"',
+        "    LINK",
+        '        TEXT "Get started"',
+        '        URL "#get-in-touch"',
+        '        BACKGROUND "#0B3D66"',
+        '        COLOR "#FFFFFF"',
+        '        PADDING "16px 24px"',
+        '        RADIUS "8px"',
+        "    END LINK",
+        "END SECTION",
+    ]),
+    block("columns", "Columns", "Two side-by-side columns.", "Layout", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        "    COLUMNS",
+        "        DIV",
+        '            BACKGROUND "#F5F8FC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        '            H3 "First column"',
+        '            P "What belongs in the first column."',
+        "        END DIV",
+        "        DIV",
+        '            BACKGROUND "#F5F8FC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        '            H3 "Second column"',
+        '            P "What belongs in the second column."',
+        "        END DIV",
+        "    END COLUMNS",
+        "END SECTION",
+    ]),
+    block("section", "Section", "A coloured band with heading, text and action.", "Layout", [
+        "SECTION",
+        '    BACKGROUND "#0B3D66"',
+        '    COLOR "#FFFFFF"',
+        '    PADDING "64px 24px"',
+        '    ALIGN "center"',
+        '    H2 "A section that stands out"',
+        '    P "One clear sentence about what you offer and who it is for."',
+        "    LINK",
+        '        TEXT "Get started"',
+        '        URL "#get-in-touch"',
+        '        BACKGROUND "#F59E0B"',
+        '        COLOR "#1A1A1A"',
+        '        PADDING "16px 24px"',
+        '        RADIUS "8px"',
+        "    END LINK",
+        "END SECTION",
+    ]),
+    block("product-grid", "Product grid", "Product cards with prices (display only).", "Commerce", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Products"',
+        "    COLUMNS",
+        "        DIV",
+        '            BACKGROUND "#FFFFFF"',
+        '            BORDER "1px solid #D9E2EC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        "            IMAGE",
+        '                SOURCE "images/product-one.jpg"',
+        '                ALT "First product photo"',
+        '                RADIUS "8px"',
+        "            END IMAGE",
+        '            H3 "First product"',
+        '            TEXT "£10.00"',
+        '            P "A short line about this product."',
+        "        END DIV",
+        "        DIV",
+        '            BACKGROUND "#FFFFFF"',
+        '            BORDER "1px solid #D9E2EC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        "            IMAGE",
+        '                SOURCE "images/product-two.jpg"',
+        '                ALT "Second product photo"',
+        '                RADIUS "8px"',
+        "            END IMAGE",
+        '            H3 "Second product"',
+        '            TEXT "£15.00"',
+        '            P "A short line about this product."',
+        "        END DIV",
+        "        DIV",
+        '            BACKGROUND "#FFFFFF"',
+        '            BORDER "1px solid #D9E2EC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        "            IMAGE",
+        '                SOURCE "images/product-three.jpg"',
+        '                ALT "Third product photo"',
+        '                RADIUS "8px"',
+        "            END IMAGE",
+        '            H3 "Third product"',
+        '            TEXT "£20.00"',
+        '            P "A short line about this product."',
+        "        END DIV",
+        "    END COLUMNS",
+        "END SECTION",
+    ]),
+    block("form", "Form", "Enquiry form (point ACTION at your own endpoint).", "Engagement", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Get in touch"',
+        '    P "Tell us what you need and we will reply within one working day."',
+        '    FORM "Send an enquiry"',
+        "        // TODO: replace this endpoint with your own form endpoint,",
+        '        // or use ACTION "web3forms" with your KEY.',
+        '        ACTION "https://example.com/api/enquiries"',
+        '        SUBJECT "Website enquiry"',
+        "        INPUT",
+        '            TYPE "TEXT"',
+        '            NAME "Your name"',
+        "            REQUIRED TRUE",
+        "        END INPUT",
+        "        INPUT",
+        '            TYPE "EMAIL"',
+        '            NAME "Email address"',
+        "            REQUIRED TRUE",
+        "        END INPUT",
+        "        INPUT",
+        '            TYPE "TEXTAREA"',
+        '            NAME "Message"',
+        '            PLACEHOLDER "How can we help?"',
+        "        END INPUT",
+        "        BUTTON",
+        '            TEXT "Send enquiry"',
+        '            ACTION "SUBMIT_FORM"',
+        "        END BUTTON",
+        "    END FORM",
+        "END SECTION",
+    ]),
+    block("video", "Video", "A video with a poster frame and title.", "Media", [
+        "SECTION",
+        '    PADDING "32px 24px"',
+        "    VIDEO",
+        '        SOURCE "videos/your-video.mp4"',
+        '        POSTER "images/video-poster.jpg"',
+        '        TITLE "Describe this video"',
+        "    END VIDEO",
+        "END SECTION",
+    ]),
+    block("spacer", "Spacer", "Breathing room between blocks (8-point steps).", "Layout", [
+        "SECTION",
+        '    PADDING "32px 24px"',
+        "END SECTION",
+    ]),
+    block("testimonial", "Testimonial", "One customer quote.", "Content", [
+        "SECTION",
+        '    BACKGROUND "#F5F8FC"',
+        '    PADDING "48px 24px"',
+        '    ALIGN "center"',
+        '    P "\\"Brilliant from start to finish — clear, calm and professional.\\""',
+        '    TEXT "— A happy customer"',
+        "END SECTION",
+    ]),
+    block("pricing", "Pricing", "Three price cards with feature lists.", "Commerce", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Prices"',
+        '    P "Clear pricing, agreed before we start."',
+        "    COLUMNS",
+        "        DIV",
+        '            BACKGROUND "#FFFFFF"',
+        '            BORDER "1px solid #D9E2EC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        '            H3 "Starter"',
+        '            TEXT "£50"',
+        "            LIST",
+        '                ITEM "First feature"',
+        '                ITEM "Second feature"',
+        '                ITEM "Email support"',
+        "            END LIST",
+        "            LINK",
+        '                TEXT "Choose Starter"',
+        '                URL "#get-in-touch"',
+        '                PADDING "16px 24px"',
+        "            END LINK",
+        "        END DIV",
+        "        DIV",
+        '            BACKGROUND "#0B3D66"',
+        '            COLOR "#FFFFFF"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        '            H3 "Standard"',
+        '            TEXT "£100"',
+        "            LIST",
+        '                ITEM "Everything in Starter"',
+        '                ITEM "Priority booking"',
+        '                ITEM "Phone support"',
+        "            END LIST",
+        "            LINK",
+        '                TEXT "Choose Standard"',
+        '                URL "#get-in-touch"',
+        '                BACKGROUND "#F59E0B"',
+        '                COLOR "#1A1A1A"',
+        '                PADDING "16px 24px"',
+        '                RADIUS "8px"',
+        "            END LINK",
+        "        END DIV",
+        "        DIV",
+        '            BACKGROUND "#FFFFFF"',
+        '            BORDER "1px solid #D9E2EC"',
+        '            RADIUS "16px"',
+        '            PADDING "24px"',
+        '            H3 "Premium"',
+        '            TEXT "£200"',
+        "            LIST",
+        '                ITEM "Everything in Standard"',
+        '                ITEM "Same-week start"',
+        '                ITEM "Dedicated contact"',
+        "            END LIST",
+        "            LINK",
+        '                TEXT "Choose Premium"',
+        '                URL "#get-in-touch"',
+        '                PADDING "16px 24px"',
+        "            END LINK",
+        "        END DIV",
+        "    END COLUMNS",
+        "END SECTION",
+    ]),
+    block("faq", "FAQ", "Collapsible questions and answers.", "Content", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Common questions"',
+        "    ACCORDION",
+        '        ITEM "How do I book?"',
+        '            P "Send the enquiry form or call us, and we will agree a time that suits you."',
+        "        END ITEM",
+        '        ITEM "How much does it cost?"',
+        '            P "Prices are listed on this page and agreed before we start — no hidden extras."',
+        "        END ITEM",
+        '        ITEM "Which areas do you cover?"',
+        '            P "We cover the local area and nearby towns. Ask us about your postcode."',
+        "        END ITEM",
+        "    END ACCORDION",
+        "END SECTION",
+    ]),
+    block("gallery", "Gallery", "A photo gallery with alt text on every photo.", "Media", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Gallery"',
+        "    MOSAIC",
+        "        IMAGE",
+        '            SOURCE "images/gallery-one.jpg"',
+        '            ALT "First gallery photo"',
+        '            CAPTION "First photo"',
+        "        END IMAGE",
+        "        IMAGE",
+        '            SOURCE "images/gallery-two.jpg"',
+        '            ALT "Second gallery photo"',
+        '            CAPTION "Second photo"',
+        "        END IMAGE",
+        "        IMAGE",
+        '            SOURCE "images/gallery-three.jpg"',
+        '            ALT "Third gallery photo"',
+        '            CAPTION "Third photo"',
+        "        END IMAGE",
+        "    END MOSAIC",
+        "END SECTION",
+    ]),
+    block("countdown", "Countdown", "A countdown to a date you set.", "Engagement", [
+        "SECTION",
+        '    BACKGROUND "#14213D"',
+        '    COLOR "#FFFFFF"',
+        '    PADDING "48px 24px"',
+        '    ALIGN "center"',
+        '    COUNTDOWN "2027-12-24T09:00"',
+        '        LABEL "Our offer ends in"',
+        '        DONE "This offer has ended"',
+        "    END COUNTDOWN",
+        "END SECTION",
+    ]),
+    block("contact-map", "Contact & map", "Address, phone, email and a maps link.", "Engagement", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Visit us"',
+        '    P "Your business, 1 Example Street, Your Town. Replace this with your real address."',
+        "    LINK",
+        '        TEXT "Call us"',
+        '        URL "tel:+447000000000"',
+        '        PADDING "16px 24px"',
+        "    END LINK",
+        "    LINK",
+        '        TEXT "Email us"',
+        '        URL "mailto:hello@example.com"',
+        '        PADDING "16px 24px"',
+        "    END LINK",
+        "    LINK",
+        '        TEXT "Open in Maps"',
+        '        URL "https://maps.google.com/?q=Example+Street"',
+        '        PADDING "16px 24px"',
+        "    END LINK",
+        "END SECTION",
+    ]),
+    block("shop", "Shop", "Products with cart and checkout (Cash on Delivery on).", "Commerce", [
+        "SECTION",
+        '    PADDING "48px 24px"',
+        '    H2 "Shop"',
+        '    SHOP "main"',
+        '        CURRENCY "£"',
+        "        COD TRUE",
+        "        ACCOUNTS TRUE",
+        '        PRODUCT "first-product"',
+        '            NAME "First product"',
+        '            PRICE "10.00"',
+        '            STOCK "10"',
+        '            DESCRIPTION "A short line about this product."',
+        "        END PRODUCT",
+        '        PRODUCT "second-product"',
+        '            NAME "Second product"',
+        '            PRICE "15.00"',
+        '            STOCK "10"',
+        '            DESCRIPTION "A short line about this product."',
+        "        END PRODUCT",
+        "    END SHOP",
+        "END SECTION",
+    ]),
+];
+/** Look up a palette block by id. Throws on an unknown id. */
+export function builderBlock(id) {
+    const def = BLOCK_PALETTE.find((b) => b.id === id);
+    if (def === undefined) {
+        throw new Error(`Unknown Kelik Builder block "${id}": expected one of ${BLOCK_PALETTE.map((b) => b.id).join(", ")}`);
+    }
+    return def;
+}
+/** List the page's blocks in order, with style props and image alt. */
+export function listBlocks(source) {
+    return listSections(source).map((section) => {
+        let style = {};
+        try {
+            style = getSectionStyleProps(source, section.index).base;
+        }
+        catch {
+            style = {};
+        }
+        const alt = section.texts.find((t) => t.path.endsWith("#prop:ALT"));
+        return {
+            ...section,
+            style,
+            hasImage: alt !== undefined,
+            imageAlt: alt?.text ?? null,
+        };
+    });
+}
+/**
+ * Add a palette block at position `atIndex` (default: end of page;
+ * clamped to the block range). Returns the new `.kelik` source and
+ * the index the block landed at.
+ */
+export function addBlock(source, blockId, atIndex) {
+    const def = builderBlock(blockId);
+    const count = listSections(source).length;
+    const at = Math.max(0, Math.min(atIndex ?? count, count));
+    return { source: insertSnippet(source, at, def.source), index: at };
+}
+/** Move the block at `from` so it ends up at index `to`. */
+export function moveBlock(source, from, to) {
+    return moveSection(source, from, to);
+}
+/** Duplicate the block at `index`; the copy lands right after it. */
+export function duplicateBlock(source, index) {
+    return duplicateSection(source, index);
+}
+/** Remove the block at `index`. */
+export function removeBlock(source, index) {
+    return deleteSection(source, index);
+}
+/**
+ * Apply side-panel style props to a block. Only the props present
+ * are written; an empty string removes that prop. Container blocks
+ * only (every palette block is one) — studio-core throws otherwise.
+ */
+export function applyBlockProps(source, index, props) {
+    let next = source;
+    if (props.background !== undefined)
+        next = setSectionProp(next, index, "BACKGROUND", props.background);
+    if (props.color !== undefined)
+        next = setSectionProp(next, index, "COLOR", props.color);
+    if (props.padding !== undefined)
+        next = setSectionProp(next, index, "PADDING", props.padding);
+    if (props.align !== undefined)
+        next = setSectionProp(next, index, "ALIGN", props.align);
+    return next;
+}
+/** Set the first image alt text inside a block. Throws if none. */
+export function setBlockImageAlt(source, index, alt) {
+    const section = listSections(source)[index];
+    if (section === undefined) {
+        throw new RangeError(`Block index ${index} is out of range`);
+    }
+    const altText = section.texts.find((t) => t.path.endsWith("#prop:ALT"));
+    if (altText === undefined) {
+        throw new Error(`Block ${index} (${section.kind}) has no image alt text to edit`);
+    }
+    return setSectionText(source, index, altText.path, alt);
+}
+/* ------------------------------------------------------------------ */
+/* Undo / redo                                                         */
+/* ------------------------------------------------------------------ */
+/**
+ * Undo/redo over `.kelik` source snapshots. `push` records a new
+ * state (identical states are ignored, so a debounced text edit
+ * followed by its change event is one step); rapid pushes with the
+ * same `coalesceKey` merge into one step, so typing does not flood
+ * the stack. Any push clears the redo stack.
+ */
+export class BuilderHistory {
+    present;
+    limit;
+    past = [];
+    future = [];
+    lastKey = null;
+    lastAt = 0;
+    constructor(present, limit = 100) {
+        this.present = present;
+        this.limit = limit;
+    }
+    get current() {
+        return this.present;
+    }
+    get canUndo() {
+        return this.past.length > 0;
+    }
+    get canRedo() {
+        return this.future.length > 0;
+    }
+    push(next, options = {}) {
+        if (next === this.present)
+            return;
+        const now = options.now ?? Date.now();
+        const coalesce = options.coalesceKey !== undefined &&
+            options.coalesceKey === this.lastKey &&
+            now - this.lastAt < 1500;
+        if (!coalesce) {
+            this.past.push(this.present);
+            if (this.past.length > this.limit)
+                this.past.splice(0, this.past.length - this.limit);
+        }
+        this.present = next;
+        this.future = [];
+        this.lastKey = options.coalesceKey ?? null;
+        this.lastAt = now;
+    }
+    /** Step back; returns the restored source, or null at the start. */
+    undo() {
+        const previous = this.past.pop();
+        if (previous === undefined)
+            return null;
+        this.future.push(this.present);
+        this.present = previous;
+        this.lastKey = null;
+        return previous;
+    }
+    /** Step forward; returns the restored source, or null at the end. */
+    redo() {
+        const next = this.future.pop();
+        if (next === undefined)
+            return null;
+        this.past.push(this.present);
+        this.present = next;
+        this.lastKey = null;
+        return next;
+    }
+    /** Start over from a new source (page switch, import, rollback). */
+    reset(source) {
+        this.present = source;
+        this.past = [];
+        this.future = [];
+        this.lastKey = null;
+    }
+}
+/* ------------------------------------------------------------------ */
+/* Contrast + spacing validation                                       */
+/* ------------------------------------------------------------------ */
+/** The 8-point spacing scale Builder offers and validates against. */
+export const SPACING_SCALE = [
+    0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128,
+];
+/**
+ * Contrast verdict for a text/background pair, following the Kelik
+ * guarantees (KL3051): 4.5:1 passes for body text; 3:1–4.5:1 only
+ * passes for large text, so Builder warns; below 3:1 fails outright
+ * and blocks publish. Unmeasurable colours fail closed.
+ */
+export function contrastVerdict(foreground, background) {
+    const ratio = contrastRatio(foreground, background);
+    if (ratio === null) {
+        return {
+            ratio: null,
+            level: "fail",
+            message: `Colour pair ${foreground} on ${background} cannot be measured — use a hex colour such as #0B3D66.`,
+        };
+    }
+    if (ratio >= 4.5) {
+        return { ratio, level: "pass", message: `Contrast ${ratio}:1 — passes WCAG AA for body text.` };
+    }
+    if (ratio >= 3) {
+        return {
+            ratio,
+            level: "warn",
+            message: `Contrast ${ratio}:1 — below the 4.5:1 body-text minimum (KL3051); only large headings pass at this level.`,
+        };
+    }
+    return {
+        ratio,
+        level: "fail",
+        message: `Contrast ${ratio}:1 — below 3:1, unreadable even for large text. Pick a darker text colour or lighter background.`,
+    };
+}
+/** Parse a padding value into px numbers; null when not plain px. */
+export function parseSpacing(value) {
+    const tokens = value.trim().split(/\s+/).filter((t) => t !== "");
+    if (tokens.length === 0 || tokens.length > 4)
+        return null;
+    const numbers = [];
+    for (const token of tokens) {
+        const match = /^(\d+(?:\.\d+)?)px$/.exec(token) ?? (token === "0" ? ["0", "0"] : null);
+        if (match === null)
+            return null;
+        numbers.push(Number(match[1]));
+    }
+    return numbers;
+}
+/** Snap every px value in a padding string to the 8-point scale. */
+export function snapSpacing(value) {
+    const numbers = parseSpacing(value);
+    if (numbers === null)
+        return null;
+    return numbers.map((n) => `${Math.max(0, Math.round(n / 8) * 8)}px`).join(" ");
+}
+/**
+ * Validate side-panel props for one block. Colour checks measure the
+ * pair the visitor sees: a missing side falls back to the page
+ * defaults (ink text on white), matching how the compiler bands
+ * text. Missing image alt fails (KL3014 is a compile error);
+ * off-scale spacing warns with the snapped value.
+ */
+export function validateBlockProps(props) {
+    const issues = [];
+    // A section over a background image (imported heroes, video bands)
+    // has no flat background colour to measure against — white text on
+    // the default-white fallback would false-fail at 1:1 and block
+    // publish forever. The language layer's contrast proof (KL3051,
+    // overlay-aware) already gates those sections at compile time.
+    if (props.backgroundImage !== true &&
+        (props.color !== undefined || props.background !== undefined)) {
+        const foreground = props.color?.trim() ? props.color.trim() : "#1F2937";
+        const background = props.background?.trim() ? props.background.trim() : "#FFFFFF";
+        const verdict = contrastVerdict(foreground, background);
+        if (verdict.level !== "pass") {
+            issues.push({
+                level: verdict.level,
+                field: props.color?.trim() ? "color" : "background",
+                message: verdict.message,
+            });
+        }
+    }
+    if (props.padding !== undefined && props.padding.trim() !== "") {
+        const numbers = parseSpacing(props.padding);
+        if (numbers === null) {
+            issues.push({
+                level: "fail",
+                field: "padding",
+                message: `Padding "${props.padding}" is not plain px spacing — use values such as "48px 24px".`,
+            });
+        }
+        else if (numbers.some((n) => n % 8 !== 0)) {
+            issues.push({
+                level: "warn",
+                field: "padding",
+                message: `Padding "${props.padding}" is off the 8-point scale — snapped value: "${snapSpacing(props.padding)}".`,
+            });
+        }
+    }
+    if (props.align !== undefined &&
+        props.align !== "" &&
+        !["left", "center", "right"].includes(props.align)) {
+        issues.push({
+            level: "fail",
+            field: "align",
+            message: `Alignment "${props.align}" is not left, center or right.`,
+        });
+    }
+    if (props.hasImage === true && (props.alt === undefined || props.alt.trim() === "")) {
+        issues.push({
+            level: "fail",
+            field: "alt",
+            message: "This block has an image with no alt text (KL3014) — describe the photo for screen readers.",
+        });
+    }
+    return issues;
+}
+export function createVersionHistory() {
+    return { versions: [], currentId: null, publishedId: null, nextId: 1 };
+}
+/**
+ * Record a saved version. Saving the identical source twice in a
+ * row is a no-op (returns the same history), so Save is idempotent.
+ */
+export function saveVersion(history, source, options = {}) {
+    const current = history.versions.find((v) => v.id === history.currentId);
+    if (current !== undefined && current.source === source)
+        return history;
+    const version = {
+        id: history.nextId,
+        savedAt: (options.now ?? new Date()).toISOString(),
+        label: options.label ?? `Saved version ${history.nextId}`,
+        source,
+    };
+    return {
+        versions: [...history.versions, version],
+        currentId: version.id,
+        publishedId: history.publishedId,
+        nextId: history.nextId + 1,
+    };
+}
+/**
+ * The publish gate: a page publishes only when the Kelik language
+ * layer proves it — zero compile errors, the embedded proof record
+ * verifies (the same recomputation `kelik verify` runs), and no
+ * Builder validation failure (contrast below 3:1, missing alt,
+ * malformed spacing/alignment). Warnings publish, but are named.
+ */
+export function publishGate(input) {
+    const reasons = [];
+    const warnings = [];
+    for (const d of input.diagnostics) {
+        if (d.severity === "error")
+            reasons.push(`Compile error ${d.code}: ${d.message}`);
+        else
+            warnings.push(`${d.code}: ${d.message}`);
+    }
+    if (input.verifyOk !== true) {
+        reasons.push(input.verifyOk === null
+            ? "No compiled page to verify — fix the compile errors first."
+            : "Proof record does not verify — the compiled page does not match its guarantees.");
+    }
+    for (const issue of input.issues) {
+        if (issue.level === "fail")
+            reasons.push(issue.message);
+        else
+            warnings.push(issue.message);
+    }
+    return { ok: reasons.length === 0, reasons, warnings };
+}
+/**
+ * Publish the current source if the gate passes: saves it as a
+ * version (when changed) and marks that version published. On a
+ * failing gate the history is returned untouched — nothing is
+ * saved, nothing is marked published.
+ */
+export function publishVersion(history, source, gate, options = {}) {
+    if (!gate.ok)
+        return { history, published: false };
+    const saved = saveVersion(history, source, { label: "Published", now: options.now });
+    return {
+        history: { ...saved, publishedId: saved.currentId },
+        published: true,
+    };
+}
+/**
+ * Roll back to the previous saved version. Returns the restored
+ * `.kelik` source and the history with `currentId` moved back, or
+ * null when there is no earlier saved version.
+ */
+export function rollbackVersion(history) {
+    const at = history.versions.findIndex((v) => v.id === history.currentId);
+    if (at <= 0)
+        return null;
+    const previous = history.versions[at - 1];
+    return {
+        history: { ...history, currentId: previous.id },
+        source: previous.source,
+        version: previous,
+    };
+}
+/** True when an earlier saved version exists to roll back to. */
+export function canRollback(history) {
+    return history.versions.findIndex((v) => v.id === history.currentId) > 0;
+}
+//# sourceMappingURL=kelik-builder.js.map

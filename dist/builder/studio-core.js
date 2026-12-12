@@ -11,9 +11,17 @@
  * AST types. No Node.js imports, no filesystem, no DOM — it runs
  * identically under Node (tests) and in the browser (Studio UI).
  *
- * Sections: a "section" is one top-level BODY child of a page. Studio
- * lists, reorders, duplicates and deletes sections, inserts snippet
- * fragments, and edits the texts and style props inside a section.
+ * Sections: a "section" is one top-level BODY child of a page —
+ * except a MAIN landmark, whose children are the sections (imported
+ * and generated pages wrap their content sections in MAIN, and each
+ * one must stay individually selectable, movable and styleable in
+ * Builder; an empty MAIN stays a section itself so it remains
+ * visible). Studio lists, reorders, duplicates and deletes sections,
+ * inserts snippet fragments, and edits the texts and style props
+ * inside a section. Structural edits act on the section's real
+ * parent list (BODY or MAIN), so the landmark structure survives:
+ * HEADER / FOOTER / NAV / MAIN never land inside MAIN, and a snippet
+ * dropped between the last MAIN section and the FOOTER joins MAIN.
  *
  * Text paths: `listSections` returns, per section, every editable text
  * with a stable path of the form `<nodePath>#<field>`:
@@ -66,12 +74,62 @@ function bodyChildren(ast) {
     }
     return page.body.children;
 }
-function sectionAt(children, index) {
-    const node = children[index];
-    if (node === undefined) {
-        throw new RangeError(`Section index ${index} is out of range: the page has ${children.length} section(s)`);
+function isMain(node) {
+    return node.kind === "Container" && node.tag === "MAIN";
+}
+/** Landmarks that must never be nested inside MAIN. */
+const LANDMARK_TAGS = new Set(["HEADER", "FOOTER", "NAV", "MAIN"]);
+function isLandmark(node) {
+    return node.kind === "Container" && LANDMARK_TAGS.has(node.tag);
+}
+/**
+ * Flatten the page into sections: BODY children in order, with a
+ * non-empty MAIN replaced by its children (see module header).
+ */
+function sectionEntries(ast) {
+    const body = bodyChildren(ast);
+    const entries = [];
+    body.forEach((child, i) => {
+        if (isMain(child) && child.kind === "Container" && child.children.length > 0) {
+            child.children.forEach((node, j) => {
+                entries.push({ node, parent: child.children, indexInParent: j, inMain: true });
+            });
+        }
+        else {
+            entries.push({ node: child, parent: body, indexInParent: i, inMain: false });
+        }
+    });
+    return entries;
+}
+function entryAt(entries, index) {
+    const entry = entries[index];
+    if (entry === undefined) {
+        throw new RangeError(`Section index ${index} is out of range: the page has ${entries.length} section(s)`);
     }
-    return node;
+    return entry;
+}
+/** The MAIN node owning an in-MAIN entry, as a BODY child position. */
+function mainPosition(ast, entry) {
+    return bodyChildren(ast).findIndex((child) => child.kind === "Container" && child.children === entry.parent);
+}
+/**
+ * Insert nodes immediately before a section, in its real parent.
+ * Landmarks aimed inside MAIN land in BODY just before MAIN instead.
+ */
+function insertBeforeEntry(ast, entry, nodes) {
+    if (entry.inMain && nodes.some(isLandmark)) {
+        bodyChildren(ast).splice(mainPosition(ast, entry), 0, ...nodes);
+        return;
+    }
+    entry.parent.splice(entry.indexInParent, 0, ...nodes);
+}
+/** Insert nodes immediately after a section (landmark rule as above). */
+function insertAfterEntry(ast, entry, nodes) {
+    if (entry.inMain && nodes.some(isLandmark)) {
+        bodyChildren(ast).splice(mainPosition(ast, entry) + 1, 0, ...nodes);
+        return;
+    }
+    entry.parent.splice(entry.indexInParent + 1, 0, ...nodes);
 }
 function cloneNode(node) {
     return JSON.parse(JSON.stringify(node));
@@ -250,47 +308,62 @@ function upsertProp(props, name, value, span) {
 /* ------------------------------------------------------------------ */
 /* Section listing and structural edits                                */
 /* ------------------------------------------------------------------ */
-/** List the top-level BODY children of a page source as sections. */
+/**
+ * List a page source's sections: BODY children in order, with a
+ * non-empty MAIN flattened into its child sections.
+ */
 export function listSections(source) {
     const { ast } = parse(source);
     if (ast === null || ast.page === null || ast.page.body === null)
         return [];
-    return ast.page.body.children.map((node, index) => {
+    return sectionEntries(ast).map((entry, index) => {
         const texts = [];
-        collectTexts(node, "self", texts);
-        const label = firstHeading(node) ?? texts[0]?.text ?? kindOf(node);
-        return { index, kind: kindOf(node), label: label.trim(), texts };
+        collectTexts(entry.node, "self", texts);
+        const label = firstHeading(entry.node) ?? texts[0]?.text ?? kindOf(entry.node);
+        return { index, kind: kindOf(entry.node), label: label.trim(), inMain: entry.inMain, texts };
     });
 }
 /**
  * Move the section at `from` so it ends up at index `to` in the
- * resulting order. Returns the printed source.
+ * resulting flattened order. Moving across the MAIN boundary
+ * reparents the section (a content section dragged above the HEADER
+ * leaves MAIN; one dragged into the MAIN range joins it), except
+ * landmarks, which stay at BODY level. Returns the printed source.
  */
 export function moveSection(source, from, to) {
     const ast = parseOrThrow(source);
-    const children = bodyChildren(ast);
-    const node = sectionAt(children, from);
-    if (!Number.isInteger(to) || to < 0 || to >= children.length) {
-        throw new RangeError(`Target index ${to} is out of range: the page has ${children.length} section(s)`);
+    const entries = sectionEntries(ast);
+    const fromEntry = entryAt(entries, from);
+    if (!Number.isInteger(to) || to < 0 || to >= entries.length) {
+        throw new RangeError(`Target index ${to} is out of range: the page has ${entries.length} section(s)`);
     }
-    children.splice(from, 1);
-    children.splice(to, 0, node);
+    const [node] = fromEntry.parent.splice(fromEntry.indexInParent, 1);
+    const rest = sectionEntries(ast);
+    const target = rest[to];
+    if (target === undefined) {
+        const last = rest[rest.length - 1];
+        if (last === undefined)
+            bodyChildren(ast).push(node);
+        else
+            insertAfterEntry(ast, last, [node]);
+    }
+    else {
+        insertBeforeEntry(ast, target, [node]);
+    }
     return print(ast);
 }
 /** Delete the section at `index`. Returns the printed source. */
 export function deleteSection(source, index) {
     const ast = parseOrThrow(source);
-    const children = bodyChildren(ast);
-    sectionAt(children, index);
-    children.splice(index, 1);
+    const entry = entryAt(sectionEntries(ast), index);
+    entry.parent.splice(entry.indexInParent, 1);
     return print(ast);
 }
 /** Duplicate the section at `index`, inserting the copy after it. */
 export function duplicateSection(source, index) {
     const ast = parseOrThrow(source);
-    const children = bodyChildren(ast);
-    const node = sectionAt(children, index);
-    children.splice(index + 1, 0, cloneNode(node));
+    const entry = entryAt(sectionEntries(ast), index);
+    entry.parent.splice(entry.indexInParent + 1, 0, cloneNode(entry.node));
     return print(ast);
 }
 /**
@@ -300,7 +373,6 @@ export function duplicateSection(source, index) {
  */
 export function insertSnippet(source, atIndex, snippetBodySource) {
     const ast = parseOrThrow(source);
-    const children = bodyChildren(ast);
     const { children: fragment, diagnostics } = parseBodyFragment(snippetBodySource);
     const error = diagnostics.find((d) => d.severity === "error");
     if (error !== undefined) {
@@ -309,8 +381,25 @@ export function insertSnippet(source, atIndex, snippetBodySource) {
     if (fragment.length === 0) {
         throw new Error("Snippet is empty: it contains no body commands");
     }
-    const at = Math.max(0, Math.min(atIndex, children.length));
-    children.splice(at, 0, ...fragment.map((node) => cloneNode(node)));
+    const nodes = fragment.map((node) => cloneNode(node));
+    const entries = sectionEntries(ast);
+    const at = Math.max(0, Math.min(atIndex, entries.length));
+    const target = entries[at];
+    if (target === undefined) {
+        const last = entries[entries.length - 1];
+        if (last === undefined)
+            bodyChildren(ast).push(...nodes);
+        else
+            insertAfterEntry(ast, last, nodes);
+    }
+    else if (!target.inMain && at > 0 && entries[at - 1]?.inMain && !nodes.some(isLandmark)) {
+        // Dropped between the last MAIN section and what follows it
+        // (usually the FOOTER): the new section joins MAIN.
+        insertAfterEntry(ast, entries[at - 1], nodes);
+    }
+    else {
+        insertBeforeEntry(ast, target, nodes);
+    }
     return print(ast);
 }
 /* ------------------------------------------------------------------ */
@@ -322,7 +411,7 @@ export function insertSnippet(source, atIndex, snippetBodySource) {
  */
 export function setSectionText(source, sectionIndex, textPath, newText) {
     const ast = parseOrThrow(source);
-    const section = sectionAt(bodyChildren(ast), sectionIndex);
+    const section = entryAt(sectionEntries(ast), sectionIndex).node;
     const hashAt = textPath.lastIndexOf("#");
     if (hashAt === -1) {
         throw new Error(`Text path "${textPath}" is malformed: expected "<nodePath>#<field>"`);
@@ -402,7 +491,7 @@ function appliedClassNames(section) {
 /** Read a section's style props, split into base / mobile / tablet. */
 export function getSectionStyleProps(source, sectionIndex) {
     const ast = parseOrThrow(source);
-    const section = sectionAt(bodyChildren(ast), sectionIndex);
+    const section = entryAt(sectionEntries(ast), sectionIndex).node;
     const base = section.kind === "Container" || section.kind === "Form"
         ? propsRecord(section.props ?? [])
         : {};
@@ -477,7 +566,7 @@ export function setSectionProp(source, sectionIndex, propName, value, breakpoint
     }
     const ast = parseOrThrow(source);
     const page = ast.page;
-    const section = sectionAt(bodyChildren(ast), sectionIndex);
+    const section = entryAt(sectionEntries(ast), sectionIndex).node;
     if (section.kind !== "Container" && section.kind !== "Form") {
         throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: style props need a container section (SECTION, DIV, …)`);
     }

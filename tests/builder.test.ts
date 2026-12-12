@@ -32,7 +32,7 @@ import {
   snapSpacing,
   validateBlockProps,
 } from "../src/builder/kelik-builder.js";
-import { blankPageSource, roundTrip } from "../src/builder/studio-core.js";
+import { blankPageSource, roundTrip, setSectionText } from "../src/builder/studio-core.js";
 
 function compileErrors(source: string): string[] {
   return compile(source)
@@ -417,5 +417,138 @@ describe("save / publish gate / rollback", () => {
     });
     expect(brokenGate.ok).toBe(false);
     expect(brokenGate.reasons.join(" ")).toContain("Contrast");
+  });
+});
+
+describe("imported MAIN-wrapped pages", () => {
+  // The shape an imported design lands in: top bar, HEADER, the
+  // content SECTIONs wrapped in a MAIN landmark, FOOTER. Every
+  // section must be its own Builder block — not one giant MAIN block.
+  const IMPORTED = [
+    'PAGE "Imported"',
+    "  HEAD",
+    '    TITLE "Imported"',
+    "  END HEAD",
+    "  BODY",
+    "    DIV",
+    '      BACKGROUND "#0079B8"',
+    '      COLOR "#FFFFFF"',
+    '      P "Call us"',
+    "    END",
+    "    HEADER",
+    "      NAV",
+    '        ARIA "Main"',
+    "        LINK",
+    '          TEXT "Home"',
+    '          URL "index.html"',
+    "        END",
+    "      END",
+    "    END",
+    "    MAIN",
+    "      SECTION",
+    '        BACKGROUND "#0B3D66"',
+    '        COLOR "#FFFFFF"',
+    '        H1 "Hero heading"',
+    '        P "Hero supporting line."',
+    "      END SECTION",
+    "      SECTION",
+    '        H2 "Services"',
+    '        P "What we do."',
+    "      END SECTION",
+    "      SECTION",
+    '        H2 "Latest news"',
+    '        P "News line."',
+    "      END SECTION",
+    "    END",
+    "    FOOTER",
+    '      P "Copyright"',
+    "    END",
+    "  END BODY",
+    "END PAGE",
+    "",
+  ].join("\n");
+
+  it("lists each MAIN child section as its own block", () => {
+    const blocks = listBlocks(IMPORTED);
+    expect(blocks.map((b) => b.kind)).toEqual([
+      "DIV", "HEADER", "SECTION", "SECTION", "SECTION", "FOOTER",
+    ]);
+    expect(blocks.map((b) => b.inMain)).toEqual([false, false, true, true, true, false]);
+    expect(blocks[2]?.label).toBe("Hero heading");
+    expect(blocks[2]?.style.BACKGROUND).toBe("#0B3D66");
+    expect(compileErrors(IMPORTED)).toEqual([]);
+  });
+
+  it("edits hero text and one section background without touching the rest", () => {
+    const hero = listBlocks(IMPORTED)[2];
+    const heading = hero?.texts.find((t) => t.text === "Hero heading");
+    expect(heading).toBeDefined();
+    let source = setSectionText(IMPORTED, 2, heading?.path as string, "Edited hero heading");
+    source = applyBlockProps(source, 3, { background: "#FFF3E0" });
+    const blocks = listBlocks(source);
+    expect(blocks[2]?.label).toBe("Edited hero heading");
+    expect(blocks[3]?.style.BACKGROUND).toBe("#FFF3E0");
+    expect(blocks[2]?.style.BACKGROUND).toBe("#0B3D66");
+    expect(blocks[4]?.style.BACKGROUND).toBeUndefined();
+    // The colour went on the section, not on MAIN itself.
+    expect(source).not.toMatch(/MAIN\s*\n\s*BACKGROUND/);
+    expect(compileErrors(source)).toEqual([]);
+  });
+
+  it("moves, duplicates and removes sections inside MAIN", () => {
+    const moved = moveBlock(IMPORTED, 4, 2);
+    expect(listBlocks(moved).map((b) => b.label)).toEqual([
+      "Call us", "Home", "Latest news", "Hero heading", "Services", "Copyright",
+    ]);
+    expect(listBlocks(moved).every((b, i) => b.inMain === (i >= 2 && i <= 4))).toBe(true);
+
+    const duplicated = duplicateBlock(IMPORTED, 3);
+    expect(listBlocks(duplicated)).toHaveLength(7);
+    expect(listBlocks(duplicated)[4]?.label).toBe("Services");
+    expect(listBlocks(duplicated)[4]?.inMain).toBe(true);
+
+    const removed = removeBlock(IMPORTED, 3);
+    expect(listBlocks(removed).map((b) => b.label)).not.toContain("Services");
+    expect(compileErrors(removed)).toEqual([]);
+  });
+
+  it("a palette block dropped before the FOOTER joins MAIN", () => {
+    const footerIndex = listBlocks(IMPORTED).length - 1;
+    const { source, index } = addBlock(IMPORTED, "heading", footerIndex);
+    const blocks = listBlocks(source);
+    expect(index).toBe(footerIndex);
+    expect(blocks[index]?.label).toContain("Your heading here");
+    expect(blocks[index]?.inMain).toBe(true);
+    expect(blocks.at(-1)?.kind).toBe("FOOTER");
+    expect(compileErrors(source)).toEqual([]);
+  });
+
+  it("landmarks never land inside MAIN when dragged into its range", () => {
+    const moved = moveBlock(IMPORTED, 1, 4); // HEADER dragged deep into MAIN
+    const blocks = listBlocks(moved);
+    const header = blocks.find((b) => b.kind === "HEADER");
+    expect(header?.inMain).toBe(false);
+    expect(blocks[4]?.kind).toBe("HEADER");
+    // In the source it sits at BODY level, after MAIN, before FOOTER.
+    expect(moved.indexOf("HEADER")).toBeGreaterThan(moved.indexOf("MAIN"));
+    expect(moved.indexOf("HEADER")).toBeLessThan(moved.indexOf("FOOTER"));
+    expect(compileErrors(moved)).toEqual([]);
+  });
+});
+
+describe("background-image sections and the publish gate", () => {
+  it("white text over a background image does not false-fail contrast", () => {
+    // Imported hero shape: COLOR #FFFFFF, BACKGROUNDIMAGE + OVERLAY,
+    // no flat BACKGROUND. Defaulting the missing background to white
+    // measured 1:1 and blocked publish on an unedited imported page.
+    const issues = validateBlockProps({
+      color: "#FFFFFF",
+      background: undefined,
+      backgroundImage: true,
+    });
+    expect(issues).toEqual([]);
+    // Without the flag the same pair still fails, as it should.
+    const flat = validateBlockProps({ color: "#FFFFFF", background: undefined });
+    expect(flat.some((i) => i.level === "fail")).toBe(true);
   });
 });

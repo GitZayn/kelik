@@ -162,6 +162,7 @@ export function createBuilder(host, els) {
         align: b.style.ALIGN,
         alt: b.imageAlt ?? undefined,
         hasImage: b.hasImage,
+        backgroundImage: Boolean(b.style.BACKGROUNDIMAGE),
       }),
     );
   }
@@ -507,6 +508,7 @@ export function createBuilder(host, els) {
       align: values.ALIGN,
       alt: blockInfo.imageAlt ?? undefined,
       hasImage: blockInfo.hasImage,
+      backgroundImage: Boolean(values.BACKGROUNDIMAGE),
     });
     const snapped = values.PADDING ? snapSpacing(values.PADDING) : null;
     const offScale = snapped !== null && snapped !== values.PADDING.trim();
@@ -734,13 +736,16 @@ export function createBuilder(host, els) {
       let candidates = [...doc.body.children].filter(
         (el) =>
           !["SCRIPT", "STYLE", "LINK"].includes(el.tagName) &&
-          !el.classList.contains("k-skip"),
+          !el.classList.contains("k-skip") &&
+          !el.classList.contains("kelik-badge"),
       );
-      candidates = candidates.flatMap((el) =>
-        el.tagName === "MAIN"
-          ? [...el.children].filter((c) => !["SCRIPT", "STYLE"].includes(c.tagName))
-          : [el],
-      );
+      candidates = candidates.flatMap((el) => {
+        if (el.tagName !== "MAIN") return [el];
+        const kids = [...el.children].filter(
+          (c) => !["SCRIPT", "STYLE"].includes(c.tagName),
+        );
+        return kids.length > 0 ? kids : [el];
+      });
       if (candidates.length !== blocks.length || blocks.length === 0) return;
       if (!doc.getElementById("kelik-builder-style")) {
         const style = doc.createElement("style");

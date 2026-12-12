@@ -692,11 +692,19 @@ export function snapSpacing(value: string): string | null {
  * off-scale spacing warns with the snapped value.
  */
 export function validateBlockProps(
-  props: BlockProps & { alt?: string; hasImage?: boolean },
+  props: BlockProps & { alt?: string; hasImage?: boolean; backgroundImage?: boolean },
 ): BuilderIssue[] {
   const issues: BuilderIssue[] = [];
 
-  if (props.color !== undefined || props.background !== undefined) {
+  // A section over a background image (imported heroes, video bands)
+  // has no flat background colour to measure against — white text on
+  // the default-white fallback would false-fail at 1:1 and block
+  // publish forever. The language layer's contrast proof (KL3051,
+  // overlay-aware) already gates those sections at compile time.
+  if (
+    props.backgroundImage !== true &&
+    (props.color !== undefined || props.background !== undefined)
+  ) {
     const foreground = props.color?.trim() ? props.color.trim() : "#1F2937";
     const background = props.background?.trim() ? props.background.trim() : "#FFFFFF";
     const verdict = contrastVerdict(foreground, background);
