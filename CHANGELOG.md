@@ -1,5 +1,37 @@
 # Changelog
 
+## [3.20.5] — Studio logins in the website's own database (2026-12-13)
+
+- **One Studio, one website:** every website gets its own Studio
+  instance — its own database, its own logins, its own one-time
+  setup. My Sites is only a launcher listing separate Studios;
+  accounts, sessions and data never mix between websites.
+- **Database setup first:** first-time setup order is database
+  (one time per website), then the owner login, stored hashed
+  (scrypt) in that database (`<prefix>studio_logins` on
+  MySQL/Postgres/Supabase) — never plain text, never in a Kelik
+  central database. Local/GitHub backends are clearly labelled
+  local-only with an English warning (a public data repository
+  must never hold password hashes).
+- **Owner recovery:** one-time recovery code shown once at
+  setup, stored hashed, burned on use. Kelik cannot reset a
+  lost login — no central account exists.
+- **Database locked after setup:** the selected database is
+  permanent for that website — no switch, no disconnect in
+  Studio. Only export and import (into the same database, with
+  English risk alert) are allowed. Changing database (for
+  example SQL to Supabase) means starting over with a new
+  website setup from scratch, warned clearly at setup time.
+- **Auto tables:** the user only creates an empty database and
+  gives the connection — Kelik auto-creates all tables (Studio
+  logins, pages, posts, media, shop products/orders/customers,
+  form inbox, settings, versions) additively with per-table
+  setup progress and a success check; re-running is safe, a
+  failure stops with a plain English alert and resumes safely.
+- Editor + hosted Studio Database screens show the setup order,
+  isolation copy and login state (hosted sample never fakes a
+  real login creation).
+
 ## [3.20.4] — Head & Footer manager (2026-12-13)
 
 - **Custom head links/meta + footer in HEAD:** repeatable
