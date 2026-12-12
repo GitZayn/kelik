@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.20.1] — Studio Shop screen in the editor (2026-12-12)
+
+- **CMS/Studio bug fix: Shop was missing from the editor Studio
+  sidebar.** Shop management existed in the hosted Studio demo
+  but the `kelik editor` Studio (and per-site admin) had no Shop
+  entry at all, so a site without a `SHOP` block had no setup
+  flow and a site with one had no management screens there.
+  Shop is now always in the sidebar: no shop yet shows the
+  setup flow (store name, currency/country, Cash on Delivery,
+  WhatsApp orders, Stripe/PayPal public payment links, orders
+  endpoint, tax basics, first product — an empty shop cannot
+  publish, KL3164); shop on shows settings, products, discount
+  codes, shipping and tax blocks, and orders/customers/reports
+  screens with honest empty states (orders live on the merchant
+  backend, never in Kelik). Every edit writes page source
+  through the build gate; a failed gate leaves the source
+  untouched. Payment settings stay owner-only and secret-key
+  patterns are refused. Model: `enableShopInSource`,
+  `updateShopSettingsInSource`, `shopSettingsFromSource`,
+  `shopBlocksFromSource` in `src/studio/shop.ts`; routes
+  `/api/site/:id/shop*` in the editor API.
+
 ## [3.20.0] — Speed budget + proof report + form inbox + version history (2026-12-12)
 
 Two distinct layers, presented separately everywhere: the Kelik
