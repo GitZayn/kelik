@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.1",
+  "compilerVersion": "3.20.2",
   "language": "Kelik",
   "commands": [
     {
@@ -1567,7 +1567,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "BODY\n    H1 \"Hello\"\nEND BODY",
       "description": "Page content. Required (KL3012 when missing); closed by END BODY."
@@ -1838,7 +1839,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "HEADER\n    H1 \"Site name\"\nEND",
       "description": "Page header container. With a BACKGROUND (rule or instance props) it is a full-bleed band: the background spans the viewport width, the content stays in the content column. STICKY \"true\" pins it while scrolling (spec 3.0). On screens narrower than 760px a header with a NAV collapses to a hamburger menu (spec 3.1): brand (shrunk to fit, never clipped), menu button, and the NAV links plus any pill CTA inside the opened panel; the mirror and Reader view always expose the same links. Containers accept leading style prop lines (BACKGROUND, PADDING, …) that style that one instance."
@@ -1899,7 +1901,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "NAV\n    LINK\n        TEXT \"Home\"\n        URL \"/\"\n    END\nEND",
       "description": "Navigation container, typically holding LINK blocks. Inside HEADER it becomes the hamburger panel on narrow screens (spec 3.1); elsewhere on narrow screens its links lay out as a tidy wrapped chip row instead of a ragged multi-line wrap."
@@ -1960,7 +1963,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "MAIN\n    SECTION\n        P \"Content\"\n    END\nEND",
       "description": "Main content container. Transparent for layout: SECTION bands inside MAIN still bleed full-width (spec 3.0)."
@@ -2021,7 +2025,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "SECTION\n    H2 \"Services\"\nEND",
       "description": "Content section container. With a BACKGROUND it is a full-bleed band at page level (background edge-to-edge, content in the column); nested inside COLUMNS or a DIV it renders as an inset card instead. BACKGROUNDIMAGE + OVERLAY + BGALT make a hero band (spec 3.0)."
@@ -2082,7 +2087,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "FOOTER\n    P \"Copyright 2026\"\nEND",
       "description": "Page footer container. With a BACKGROUND it is a full-bleed band like SECTION (spec 3.0)."
@@ -2143,7 +2149,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "DIV\n    P \"Grouped content\"\nEND",
       "description": "Generic grouping container. Leading style props (BACKGROUND, BORDER, RADIUS, PADDING, SHADOW, WIDTH, …) make it a card; COLOR/SIZE/ALIGN on a DIV are inherited by its text."
@@ -2236,7 +2243,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND",
       "description": "List container; ITEM children render as list items."
@@ -3142,7 +3150,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "FORM \"Contact Form\"\n    ACTION \"web3forms\"\n    SUBJECT \"Website enquiry\"\n    INPUT\n        TYPE \"TEXT\"\n        NAME \"Full Name\"\n    END\n    BUTTON\n        TEXT \"Send\"\n        ACTION \"SUBMIT_FORM\"\n    END\nEND",
       "description": "Form container with an optional quoted title. INPUT children submit with the form; BUTTON ACTION \"SUBMIT_FORM\" submits it. Leading prop lines (spec 3.5) configure delivery: ACTION \"web3forms\" or an https endpoint makes the generated page POST the fields as JSON (honeypot included, success shown only on a confirmed 2xx response); without ACTION the form does not deliver and warns KL3041. Instance style props (COLUMNS/GAP) may also lead the block."
@@ -3271,7 +3280,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "TAB \"Manual\"\n    P \"Manual lessons.\"\nEND",
       "description": "One tab panel (spec 3.7): TAB \"Label\" plus panel content. Only inside TABS (KL3048 elsewhere)."
@@ -3431,7 +3441,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "MODAL \"book\"\n    TITLE \"Book a lesson\"\n    P \"Call 07729 820644 or send the form.\"\nEND",
       "description": "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror."
@@ -3702,7 +3713,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "STEP \"Your goals\"\n    INPUT\n        TYPE \"PILLS\"\n        NAME \"Goals\"\n        OPTIONS \"Strength|Fitness|Weight loss\"\n    END\nEND",
       "description": "One step of a STEPS multi-step FORM wizard (spec 3.11): STEP \"Label\" groups fields; the wizard validates the step before advancing. Inside a STEPS process list, STEP \"Title\" is one numbered item. A STEP anywhere else is KL3113 (form) or KL3117 (process)."
@@ -3752,6 +3764,38 @@
       ],
       "example": "MOSAIC\n    IMAGE\n        SOURCE \"/photos/studio.jpg\"\n        ALT \"The studio floor\"\n        CAPTION \"The studio\"\n    END\n    IMAGE\n        SOURCE \"/photos/coach.jpg\"\n        ALT \"Coach spotting a lift\"\n        CAPTION \"Coaching\"\n    END\nEND",
       "description": "Mosaic image grid (spec 3.11): IMAGE tiles (SOURCE/ALT/CAPTION) in an asymmetric dense grid — the first tile spans two rows, later tiles span columns — with the CAPTION as an overlay title. Holds IMAGE blocks only; non-IMAGE children or an empty mosaic are KL3117. Tiles keep IMAGE alt/caption semantics in the mirror."
+    },
+    {
+      "name": "CUSTOM",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "HEIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Iframe height, e.g. \"320px\" (default \"320px\"; a bare number means px; %, vh, vw, em, rem and ch also accepted). KL3175 when malformed. The canvas placeholder approximates non-px heights at 320px."
+        },
+        {
+          "name": "TITLE",
+          "type": "string",
+          "required": false,
+          "description": "Accessible name for the sandboxed iframe (default \"Custom block: <name>\")."
+        },
+        {
+          "name": "INPUT",
+          "type": "string",
+          "required": false,
+          "description": "Declares one editable input name for tooling, e.g. INPUT \"title\". Repeatable; names are unique slugs (KL3175 otherwise). Inputs are declarations only — the CODE is verbatim and never templated by the compiler."
+        },
+        {
+          "name": "CODE",
+          "type": "string",
+          "required": true,
+          "description": "The verbatim custom HTML/CSS/JS, as one quoted string. Required, exactly once (KL3175 otherwise). Secret-key patterns and javascript:/vbscript:/data:text/html URLs are refused (KL3174)."
+        }
+      ],
+      "example": "CUSTOM \"my-widget\"\n    HEIGHT \"320px\"\n    INPUT \"title\"\n    CODE \"<div class=\\\"box\\\">Hello</div>\"\nEND CUSTOM",
+      "description": "Custom-code escape hatch: author-supplied HTML/CSS/JS that Kelik does NOT verify. The HTML target renders it in a sandboxed iframe (sandbox=\"allow-scripts\", never allow-same-origin, so it cannot reach the parent page, its DOM, cookies or storage) with the code attribute-escaped into srcdoc and a TITLE accessible name; the canvas target draws a labelled placeholder box and never executes it. Every CUSTOM block warns KL3173: the code is sandboxed and unverified, and Kelik guarantees (links, prices, accessibility, budgets, mirror equivalence) cover the rest of the page, not the block. The proof record lists the block count and names marked unverified, and kelik verify re-derives them from the data-kelik-custom markers and checks the sandbox contract. Secret keys never belong in CUSTOM code — it ships in the page (KL3174). Prefer a declarative construct (SHOP, TABS, COUNTDOWN, COMPONENT) whenever one fits; CUSTOM is for the widget none of them can express."
     },
     {
       "name": "SHOP",
@@ -4542,7 +4586,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "CONSENT\n    TEXT \"We use cookies to measure visits. Analytics only runs if you accept.\"\n    PRIVACYURL \"/privacy.html\"\nEND",
       "description": "Cookie-consent banner (spec 3.11): Accept/Refuse buttons store the visitor's choice (localStorage + cookie); ANALYTICS loads only after acceptance — before any choice, and after refusal, no analytics request is made. Without JavaScript the banner text and privacy link stay visible and no analytics runs. More than one CONSENT per page is KL3116."
@@ -4998,7 +5043,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "COMPONENT \"PriceCard\"\n    PROP \"title\" TEXT REQUIRED\n    PROP \"price\" TEXT \"Ask for a quote\"\n    DIV\n        H3 \"{{title}}\"\n        P \"{{price}}\"\n        SLOT \"content\"\n    END DIV\nEND COMPONENT",
       "description": "A reusable, parameterised body template (spec 3.8). Page-level block (direct child of PAGE). PROP lines declare parameters (PROP \"name\" TYPE [\"default\"] [REQUIRED]); the remaining body commands form the template. {{name}} placeholders in leaf text and string prop values are substituted when the component is instantiated with USE; the single SLOT \"content\" is replaced by the USE block's children. Expansion happens at compile time (like INCLUDE), so both targets render identical output and diagnostics inside a template point at the template. Duplicate components are KL3070; prop problems KL3071; cycles/multiple SLOTs KL3072."
@@ -5059,7 +5105,8 @@
         "CONSENT",
         "BACKTOTOP",
         "BIND",
-        "SHOP"
+        "SHOP",
+        "CUSTOM"
       ],
       "example": "USE \"PriceCard\"\n    title \"Manual lessons\"\n    price \"£38/hr\"\n    P \"First lesson half price.\"\nEND USE",
       "description": "Instantiate a COMPONENT (spec 3.8): USE \"PriceCard\" followed by lowercase prop lines (title \"…\") and optional slot children, closed by END USE. A bare USE \"Name\" line works when every prop has a default. Unknown components are KL3070 (with a did-you-mean fix); unknown/missing props are KL3071; providing slot children to a component without a SLOT is KL3072. Components may USE other components (depth 16, cycles refused)."
@@ -6806,7 +6853,7 @@
     },
     {
       "code": "KL3156",
-      "meaning": "Forbidden construct in an extension (spec 3.15): plugin: commands, INCLUDE, PLAYGROUND, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes — extensions are declarative and cannot execute code, read files, take payments or relax budgets (error, with a fix)."
+      "meaning": "Forbidden construct in an extension (spec 3.15): plugin: commands, INCLUDE, PLAYGROUND, CUSTOM, CALL, PAYBUTTON, budget RELAXED, USE of unshipped components, or non-https/mailto/tel URL schemes — extensions are declarative and cannot execute code, read files, take payments or relax budgets (error, with a fix)."
     },
     {
       "code": "KL3157",
@@ -6871,6 +6918,18 @@
     {
       "code": "KL3172",
       "meaning": "Invalid product extra (spec 3.19): sale price not below price or bad sale window, malformed WEIGHT/LOWSTOCK, unknown TYPE/TAXSTATUS, grouped/external product misconfigured, linked SKU unknown or self-referencing, downloadable without DOWNLOAD id or shop DOWNLOADS endpoint, or a public file URL as DOWNLOAD (error)."
+    },
+    {
+      "code": "KL3173",
+      "meaning": "Unverified custom code (warning): a CUSTOM block ships author-supplied HTML/CSS/JS that Kelik does not verify. It runs sandboxed (allow-scripts only, never allow-same-origin) on the HTML target and as a labelled placeholder on canvas; guarantees cover the rest of the page. The proof record marks the block unverified."
+    },
+    {
+      "code": "KL3174",
+      "meaning": "Forbidden CUSTOM code (error): the CODE contains a secret-key pattern (sk_live/sk_test/rk_/whsec_, private key, cloud/GitHub/Slack/Google token shapes) or a javascript:/vbscript:/data:text/html URL. Sandboxed code still ships in the page, so secrets stay in the owner's backend/hosting environment."
+    },
+    {
+      "code": "KL3175",
+      "meaning": "Malformed CUSTOM block (error): missing/invalid block name, missing or duplicate CODE, unknown or duplicate HEIGHT/TITLE prop, malformed HEIGHT, or an invalid/duplicate INPUT name."
     },
     {
       "code": "KL4001",

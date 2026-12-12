@@ -3075,6 +3075,29 @@
         panelHolder.appendChild(field("Text colour", fg));
         panelHolder.appendChild(field("Padding", pad, "8-point spacing, such as 48px 24px."));
         panelHolder.appendChild(field("Alignment", align));
+        var cls = textInput(((block.style && block.style.CLASS) || "").split(/\s+/).filter(function (n) { return n && n.indexOf("studio-") !== 0; }).join(" "), { placeholder: "my-box featured" });
+        var idf = textInput((block.style && block.style.ID) || "", { placeholder: "about-us" });
+        panelHolder.appendChild(field("Classes", cls, "Your own classes. Reuse: " + ((data.siteClasses || []).filter(function (n) { return n.indexOf("studio-") !== 0; }).join(", ") || "none yet")));
+        panelHolder.appendChild(field("ID", idf, "Unique on this page — link to it with #your-id."));
+        panelHolder.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Save class & ID",
+          onclick: function () {
+            op({ op: "classes", index: selected, value: cls.value }, "Classes saved as a draft.").then(function () {
+              op({ op: "id", index: selected, value: idf.value }, "ID saved as a draft.");
+            });
+          },
+        }));
+        var css = h("textarea", { class: "input", rows: "5", placeholder: ".my-box { color: #123456; padding: 24px; }" });
+        css.value = data.customCss || "";
+        panelHolder.appendChild(field("Custom CSS (this page)", css, "Scoped to your classes, stored in the page source. !important and external imports are refused."));
+        panelHolder.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Apply custom CSS",
+          onclick: function () {
+            if (window.confirm("Risk warning: apply custom CSS to this page? It is scoped to your classes, but can still hurt contrast or layout. Verify checks the page before publishing.")) {
+              op({ op: "custom-css", index: selected, value: css.value }, "Custom CSS saved as a draft.");
+            }
+          },
+        }));
         panelHolder.appendChild(h("button", {
           class: "btn btn-small", type: "button", text: "Save style",
           onclick: function () {
@@ -3133,6 +3156,7 @@
         return h("button", {
           class: "card pick-card", type: "button",
           onclick: function () {
+            if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
             op({ op: "add", blockId: b.id, to: selected >= 0 ? selected + 1 : data.blocks.length },
               b.name + " block added as a draft.");
           },
