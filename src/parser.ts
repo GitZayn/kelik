@@ -39,6 +39,9 @@ import type {
   MosaicNode,
   ConsentNode,
   BackToTopNode,
+  ShopNode,
+  ShopProductNode,
+  ShopDiscountNode,
   PayButtonNode,
   PaymentNode,
   StylesNode,
@@ -125,7 +128,7 @@ const BODY_COMMANDS: ReadonlySet<string> = new Set([
   "FORM", "DATATABLE", "DATAFORM", "INCLUDE", "SLOT", "PAGES", "TABS",
   "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "PAYBUTTON",
   "PLAYGROUND", "PRESET", "EFFECT",
-  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND",
+  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP",
 ]);
 
 /**
@@ -2462,6 +2465,7 @@ class Parser {
     if (word === "STEP") return this.parseStep();
     if (word === "STEPS") return this.parseSteps();
     if (word === "MOSAIC") return this.parseMosaic();
+    if (word === "SHOP") return this.parseShop();
     if (word === "CONSENT") return this.parseConsent();
     if (word === "BACKTOTOP") return this.parseBackToTop();
     if (word === "CALL") return this.parseCall();
@@ -3538,6 +3542,71 @@ class Parser {
     if (!closed) this.reportUnclosed("MOSAIC", "Unclosed MOSAIC block: missing END", opener.span);
     this.blockStack.pop();
     return { kind: "Mosaic", props, tiles, span: spanBetween(opener.span, last.span) };
+  }
+
+  /** Parse SHOP (spec 3.17): shop props, then PRODUCT/DISCOUNT blocks. */
+  private parseShop(): ShopNode {
+    const opener = this.advance(); // SHOP
+    this.blockStack.push("END SHOP");
+    let id = "shop";
+    let idSpan: SourceSpan | undefined;
+    const idToken = this.peek();
+    if (idToken.kind === "String") {
+      this.advance();
+      id = tokenText(idToken);
+      idSpan = idToken.span;
+    }
+    this.expectEndOfLine("SHOP", opener);
+    const props = this.parsePreludeProps(new Set([
+      "CURRENCY", "WHATSAPP", "STRIPE", "PAYPAL", "COD", "ORDERS", "ACCOUNTS", "CLASS",
+    ]));
+    const products: ShopProductNode[] = [];
+    const discounts: ShopDiscountNode[] = [];
+    let last: Token = opener;
+    let closed = false;
+    for (;;) {
+      this.skipNewlines();
+      if (this.atEof) break;
+      const token = this.peek();
+      if (this.isWord(token, "END")) {
+        last = this.consumeEnd("SHOP");
+        closed = true;
+        break;
+      }
+      if (this.isWord(token, "PRODUCT") || this.isWord(token, "DISCOUNT")) {
+        const kindWord = this.wordOf(token) as string;
+        const subOpener = this.advance();
+        this.blockStack.push(`END ${kindWord}`);
+        let name = "";
+        let nameSpan: SourceSpan | undefined;
+        const nameToken = this.peek();
+        if (nameToken.kind === "String") {
+          this.advance();
+          name = tokenText(nameToken);
+          nameSpan = nameToken.span;
+        } else {
+          this.report("KL3160", `Expected a quoted ${kindWord === "PRODUCT" ? "SKU" : "code"} after ${kindWord}`, nameToken.span);
+        }
+        this.expectEndOfLine(kindWord, subOpener);
+        const body = this.parsePropBlockBody(kindWord, subOpener);
+        this.blockStack.pop();
+        const span = spanBetween(subOpener.span, body.last.span);
+        if (kindWord === "PRODUCT") {
+          products.push({ sku: name, props: body.props, span, ...(nameSpan ? { skuSpan: nameSpan } : {}) });
+        } else {
+          discounts.push({ code: name, props: body.props, span, ...(nameSpan ? { codeSpan: nameSpan } : {}) });
+        }
+        last = { ...token, span };
+        continue;
+      }
+      this.report("KL3160", "SHOP holds PRODUCT and DISCOUNT blocks only", token.span);
+      const child = this.parseBodyChild(this.wordOf(token) ?? "");
+      if (child === null) this.skipToNextLine();
+      else last = { ...token, span: child.span };
+    }
+    if (!closed) this.reportUnclosed("SHOP", "Unclosed SHOP block: missing END", opener.span);
+    this.blockStack.pop();
+    return { kind: "Shop", id, props, products, discounts, span: spanBetween(opener.span, last.span), ...(idSpan ? { idSpan } : {}) };
   }
 
   /** Parse CONSENT (spec 3.11): cookie-consent banner. */

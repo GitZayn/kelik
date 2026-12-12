@@ -806,6 +806,26 @@ export interface BackToTopNode {
   span: SourceSpan;
 }
 
+/** One PRODUCT inside SHOP (spec 3.17): props NAME/PRICE/PHOTO/ALT/STOCK/DESCRIPTION/CHECKOUTPRICE. */
+export interface ShopProductNode { sku: string; props: Prop[]; span: SourceSpan; skuSpan?: SourceSpan }
+/** One DISCOUNT inside SHOP (spec 3.17): props PERCENT or AMOUNT. */
+export interface ShopDiscountNode { code: string; props: Prop[]; span: SourceSpan; codeSpan?: SourceSpan }
+/**
+ * SHOP (spec 3.17): e-commerce block. Props CURRENCY, WHATSAPP,
+ * STRIPE (hosted payment link), PAYPAL (link), COD, ORDERS
+ * (order endpoint), ACCOUNTS (customer accounts). Holds PRODUCT
+ * and DISCOUNT blocks. Card data never touches Kelik.
+ */
+export interface ShopNode {
+  kind: "Shop";
+  id: string;
+  props: Prop[];
+  products: ShopProductNode[];
+  discounts: ShopDiscountNode[];
+  span: SourceSpan;
+  idSpan?: SourceSpan;
+}
+
 export type BodyNode =
   | LeafNode
   | ContainerNode
@@ -830,6 +850,7 @@ export type BodyNode =
   | MosaicNode
   | ConsentNode
   | BackToTopNode
+  | ShopNode
   | CallNode
   | PayButtonNode
   | UseNode;
