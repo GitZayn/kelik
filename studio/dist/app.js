@@ -53,6 +53,9 @@ import {
   normaliseDomain,
   isValidDomain,
   checkPropagation,
+  applyHeadFooterToSource,
+  headFooterFromSource,
+  validateHeadFooterData,
 } from "./lib/index.js";
 import {
   ENQUIRY_STATUSES,
@@ -1612,6 +1615,104 @@ function loadSmtp() {
   }
 }
 
+/* Head & Footer (spec 3.20.4): custom head links/meta + footer
+   links/text, same model as editor Studio. Site-wide writes
+   every page; page scope writes the current page. */
+function renderHeadFooter() {
+  const panel = $("#tab-headfooter");
+  const data = headFooterFromSource(currentPage().source);
+  const row = (kind, fields, values) =>
+    `<div class="shop-row hf-row" data-kind="${kind}">` +
+    fields.map((f) =>
+      f.options
+        ? `<label>${esc(f.label)} <select data-field="${f.key}">${f.options.map((o) => `<option value="${o}"${values[f.key] === o ? " selected" : ""}>${o}</option>`).join("")}</select></label>`
+        : `<label>${esc(f.label)} <input data-field="${f.key}" type="text" value="${esc(values[f.key] ?? "")}" placeholder="${esc(f.placeholder ?? "")}"></label>`,
+    ).join("") +
+    `<button class="btn btn-small" type="button" data-hf-remove>Remove</button></div>`;
+  const section = (title, hint, kind, fields, rows, blank) =>
+    `<h3>${esc(title)}</h3><p>${esc(hint)}</p><div data-hf-list="${kind}">` +
+    (rows.length ? rows.map((r) => row(kind, fields, r)).join("") : `<p class="prop-empty">None yet — add one below.</p>`) +
+    `</div><button class="btn" type="button" data-hf-add="${kind}">Add</button>`;
+  panel.innerHTML =
+    `<h3>Head &amp; Footer</h3>` +
+    `<p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
+    `<label>Scope <select id="hfScope"><option value="page">Only this page: ${esc(currentPage().name)}</option><option value="site">Whole website (every page)</option></select></label>` +
+    section("Head links", "rel + https address (+ optional type). Stylesheets and scripts are refused here.", "links",
+      [{ key: "rel", label: "rel", placeholder: "alternate" }, { key: "href", label: "Address (https)", placeholder: "https://example.com/feed.xml" }, { key: "type", label: "Type (optional)", placeholder: "application/rss+xml" }],
+      data.links) +
+    section("Meta tags", "Kind name (robots, google-site-verification) or property (og:locale). Charset, viewport and refresh are refused.", "meta",
+      [{ key: "kind", label: "Kind", options: ["name", "property"] }, { key: "key", label: "Key", placeholder: "robots" }, { key: "content", label: "Content", placeholder: "index,follow" }],
+      data.meta) +
+    section("Footer links", "Shown in a footer nav. https, mailto:, tel: or site-relative addresses.", "footerLinks",
+      [{ key: "label", label: "Label", placeholder: "Privacy" }, { key: "href", label: "Address", placeholder: "https://example.com/privacy" }],
+      data.footerLinks) +
+    section("Footer text", "Plain-text lines such as copyright. No HTML.", "footerText",
+      [{ key: "text", label: "Text", placeholder: "Copyright 2026 Your Business" }],
+      data.footerText.map((text) => ({ text }))) +
+    `<div class="shop-actions"><button class="btn btn-primary" type="button" id="hfSave">Save head &amp; footer</button></div>` +
+    `<p id="hfStatus" role="status"></p>`;
+
+  const blanks = {
+    links: { rel: "", href: "", type: "" },
+    meta: { kind: "name", key: "", content: "" },
+    footerLinks: { label: "", href: "" },
+    footerText: { text: "" },
+  };
+  const fieldsOf = {
+    links: [{ key: "rel", label: "rel" }, { key: "href", label: "Address (https)" }, { key: "type", label: "Type (optional)" }],
+    meta: [{ key: "kind", label: "Kind", options: ["name", "property"] }, { key: "key", label: "Key" }, { key: "content", label: "Content" }],
+    footerLinks: [{ key: "label", label: "Label" }, { key: "href", label: "Address" }],
+    footerText: [{ key: "text", label: "Text" }],
+  };
+  panel.querySelectorAll("[data-hf-add]").forEach((btn) => btn.addEventListener("click", () => {
+    const kind = btn.dataset.hfAdd;
+    const list = panel.querySelector(`[data-hf-list="${kind}"]`);
+    const empty = list.querySelector(".prop-empty");
+    if (empty) empty.remove();
+    list.insertAdjacentHTML("beforeend", row(kind, fieldsOf[kind], blanks[kind]));
+    wireRemove();
+  }));
+  const wireRemove = () => panel.querySelectorAll("[data-hf-remove]").forEach((btn) => {
+    btn.onclick = () => {
+      if (!confirm("Risk warning: remove this entry? Once published, search engines and visitors will no longer see it. You can re-add it later.")) return;
+      btn.closest(".hf-row").remove();
+    };
+  });
+  wireRemove();
+
+  $("#hfSave").addEventListener("click", () => {
+    const collect = (kind) => [...panel.querySelectorAll(`.hf-row[data-kind="${kind}"]`)].map((el) => {
+      const out = {};
+      el.querySelectorAll("[data-field]").forEach((input) => { out[input.dataset.field] = input.value.trim(); });
+      return out;
+    });
+    const payload = {
+      links: collect("links").filter((r) => r.rel !== "" || r.href !== ""),
+      meta: collect("meta").filter((r) => r.key !== "" || r.content !== ""),
+      footerLinks: collect("footerLinks").filter((r) => r.label !== "" || r.href !== ""),
+      footerText: collect("footerText").map((r) => r.text).filter((t) => t !== ""),
+    };
+    const problems = validateHeadFooterData(payload);
+    const status = $("#hfStatus");
+    if (problems.length > 0) { status.textContent = `Refused: ${problems.join(" ")} Nothing was saved.`; return; }
+    const risky = payload.links.some((l) => l.rel.toLowerCase() === "canonical") ||
+      payload.meta.some((m) => /verification|robots/i.test(m.key));
+    if (risky && !riskConfirm("Verification / SEO tag warning", [
+      "Verification, canonical and robots tags control how search engines see this site.",
+      "A wrong value can remove pages from search results or break site ownership verification.",
+    ])) { status.textContent = "Not saved — risk not confirmed. Nothing changed."; return; }
+    const scope = $("#hfScope").value;
+    const targets = scope === "site" ? state.pages : [currentPage()];
+    for (const page of targets) page.source = applyHeadFooterToSource(page.source, payload);
+    refresh();
+    renderHeadFooter();
+    $("#hfStatus").textContent = scope === "site"
+      ? "Saved to every page. Publish/deploy to make it live."
+      : `Saved to ${currentPage().name}. Publish/deploy to make it live.`;
+    toast("Head & footer saved");
+  });
+}
+
 function renderSettings() {
   const panel = $("#tab-settings");
   const smtp = loadSmtp();
@@ -1913,16 +2014,21 @@ function renderDatabase() {
     ["local", "Local (this browser)", "Sample mode for trying Studio. Not for a live site."],
   ];
   panel.innerHTML =
-    `<p><strong>Database</strong> — where this site's data lives. Kelik never stores your data, logins or API keys; the database is yours and stays in your account.</p>` +
+    `<p><strong>Database</strong> — where this site's data lives. Kelik never stores your data, logins or API keys; the database is yours and stays in your account.</p>
+    <p><strong>One Studio, one website:</strong> this Studio belongs to this website only — its own database, its own logins, its own one-time setup. My Sites is only a launcher for separate Studios; accounts and data never mix between websites.</p>
+    <p><strong>Setup order:</strong> 1) Create an empty database and give the connection — Kelik auto-creates all tables (logins, pages, posts, media, shop orders/products/customers, form inbox, settings, versions), safely re-runnable. 2) Create the owner login — stored hashed in that database, never plain text, never in a Kelik central database. 3) This website's Studio is ready.</p>` +
     (selected
-      ? `<p>Selected database: <strong>${esc(options.find((o) => o[0] === selected)?.[1] || selected)}</strong>. This selection is permanent until you switch it below.</p>`
+      ? `<p>Selected database: <strong>${esc(options.find((o) => o[0] === selected)?.[1] || selected)}</strong>. This selection is locked for this website — it cannot be changed or disconnected. Export/import only; changing database means starting over.</p>`
       : `<p class="prop-empty">No database selected yet — pick one. Sample data in this hosted Studio is labelled sample and never leaves your browser.</p>`) +
     options.map(([id, label, note]) =>
       `<p class="shop-row"><span><strong>${label}</strong> — ${note}</span>` +
-      `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-select-db="${id}" ${selected === id ? "disabled" : ""}>${selected === id ? "Selected" : selected ? "Switch to this" : "Select"}</button></span></p>`).join("") +
-    (selected ? `<h3>Remove database</h3><p>Removing the database disconnects this site from its data.</p>
-      <div class="shop-actions"><button class="btn btn-small" type="button" id="dbExport">Export database first</button>
-      <button class="btn btn-small btn-danger-ghost" type="button" id="dbDisconnect">Disconnect database</button></div>
+      `<span class="shop-row-actions"><button class="btn btn-small" type="button" data-select-db="${id}" ${selected ? "disabled" : ""}>${selected === id ? "Selected (locked)" : selected ? "Locked" : "Select"}</button></span></p>`).join("") +
+    `<h3>Studio logins for this website</h3>` +
+    (selected && selected !== "local" && selected !== "github"
+      ? `<p>Owner login will be stored hashed in this website's selected database. In this hosted sample, connect the editor backend to create it for real — nothing is faked here. Save the one-time recovery code at setup; Kelik cannot reset a lost login.</p>`
+      : `<p><strong>Local-only logins (this browser/computer).</strong> ${selected === "github" ? "Your data repository is public, so password hashes must never be stored there." : "No database is connected for logins yet — database setup comes first."} Local-only logins do not travel with the website. Connect MySQL, Postgres or Supabase to store logins in your database.</p>`) +
+    (selected ? `<h3>Export or import</h3><p>This database is locked for this website. Export a copy any time, or import a Kelik export into this same database in the editor backend. To use a different database, start over with a new website setup from scratch.</p>
+      <div class="shop-actions"><button class="btn btn-small" type="button" id="dbExport">Export database</button></div>
       <p id="dbNote" class="prop-empty"></p>` : "");
   const exportDb = () => {
     download("kelik-database-export.json", JSON.stringify({ exportedAt: new Date().toISOString(), database: selected, note: "Hosted Studio sample export — your real data exports from your own backend.", pages: state.pages.map((p) => p.name) }, null, 2), "application/json");
@@ -1930,24 +2036,11 @@ function renderDatabase() {
   };
   panel.querySelectorAll("[data-select-db]").forEach((btn) => btn.addEventListener("click", () => {
     const id = btn.dataset.selectDb;
-    if (selected && selected !== id) {
-      if (!riskConfirm("Switch database?", ["Export your database first — switching without exporting can lose data.", "The current connection will break and live data will stop until you reconnect and publish again.", "Your data stays in the old database; Kelik does not move it for you."])) return;
-      if (confirm("Export your database before switching? OK = export now, Cancel = continue without exporting.")) exportDb();
-    }
     localStorage.setItem("kelik-hosted-db", id);
     renderDatabase(); toast("Database selected — connect it in the editor backend to go live");
   }));
   const exportBtn = $("#dbExport");
   if (exportBtn) exportBtn.addEventListener("click", exportDb);
-  const disconnectBtn = $("#dbDisconnect");
-  if (disconnectBtn) disconnectBtn.addEventListener("click", () => {
-    if (confirm("Export your database first? OK = export now, Cancel = continue without exporting.")) exportDb();
-    if (!riskConfirm("Disconnect this database?", ["If you have not exported, your data may be lost.", "The connection will break, live data will stop, and you will need to reconnect the database afterwards.", "The site must be published again after reconnecting."])) return;
-    const typed = prompt('Type DISCONNECT to confirm removing the database.');
-    if (typed !== "DISCONNECT") { $("#dbNote").textContent = "Not disconnected — confirmation did not match. Nothing changed."; return; }
-    localStorage.removeItem("kelik-hosted-db");
-    renderDatabase(); toast("Database disconnected");
-  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1958,7 +2051,7 @@ function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "pages", "themes", "shop", "database", "inbox", "settings", "source"].forEach((tab) => {
+  ["diagnostics", "qa", "deploy", "data", "pages", "themes", "shop", "database", "inbox", "headfooter", "settings", "source"].forEach((tab) => {
     $(`#tab-${tab}`).hidden = tab !== name;
   });
   if (name === "qa") renderQa();
@@ -1969,6 +2062,7 @@ function switchTab(name) {
   if (name === "database") renderDatabase();
   if (name === "shop") renderShop();
   if (name === "inbox") renderInbox();
+  if (name === "headfooter") renderHeadFooter();
   if (name === "settings") renderSettings();
   if (name === "source") renderSource();
   if (name === "diagnostics") renderDiagnostics();
