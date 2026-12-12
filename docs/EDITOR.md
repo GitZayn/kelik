@@ -138,6 +138,22 @@ site or bypass proof/verify. Full guide:
 docs/STUDIO-POWER.md; spec: SPEC §13.17
 (KL3130–KL3137).
 
+## Shop section (3.20.1)
+
+Studio's left menu always carries **Shop** — including on a
+site with no `SHOP` block yet, where it shows the setup flow:
+store name, currency/country, checkout routes (Cash on
+Delivery, WhatsApp orders, your own Stripe/PayPal public
+payment links), an optional orders endpoint on your own
+backend, tax basics, and the first product (an empty shop
+cannot publish, KL3164). With the shop on, the same screen
+manages settings, products, discount codes, shipping and tax
+blocks, and shows orders/customers/reports with honest empty
+states — orders live on the merchant backend, never in Kelik.
+Every edit writes page source through the build gate; a failed
+gate leaves the source untouched. Payment settings are
+owner-only and secret-key patterns are refused.
+
 ## Limits (honest)
 
 - Header/footer text shared by all pages (the layout) is edited

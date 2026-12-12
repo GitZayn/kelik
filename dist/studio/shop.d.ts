@@ -190,3 +190,34 @@ export declare function dueAbandonedCarts(carts: AbandonedCart[], delayHours: nu
 export declare function productsToCsv(products: StudioProductInput[]): string;
 export declare function productsFromCsv(csv: string): StudioProductInput[];
 export declare function importProductsCsvToSource(source: string, actor: TeamMember, csv: string): string;
+export interface StudioShopSettings {
+    storeName: string;
+    currency: string;
+    currencyCode: string;
+    country: string;
+    whatsapp: string;
+    stripe: string;
+    paypal: string;
+    cod: boolean;
+    accounts: boolean;
+    orders: string;
+    auth: string;
+    taxIncluded: boolean;
+    taxDisplay: string;
+}
+export declare const SHOP_SETTINGS_DEFAULTS: StudioShopSettings;
+/** Current SHOP settings declared in page source (defaults when none). */
+export declare function shopSettingsFromSource(source: string): StudioShopSettings;
+/** SHIPPING / TAX blocks currently declared in page source. */
+export declare function shopBlocksFromSource(source: string): {
+    shipping: StudioShopBlockInput[];
+    tax: StudioShopBlockInput[];
+};
+/**
+ * Turn the shop on for a page: insert a SHOP block before END BODY
+ * (owner-only, like every payment change). A page that already has
+ * a shop gets its settings updated instead — never a second block.
+ */
+export declare function enableShopInSource(source: string, actor: TeamMember, settings: StudioShopSettings): string;
+/** Rewrite the SHOP leading props; products/discounts untouched. */
+export declare function updateShopSettingsInSource(source: string, actor: TeamMember, settings: StudioShopSettings): string;

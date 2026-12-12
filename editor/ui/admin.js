@@ -1,7 +1,8 @@
 /* Kelik Studio — unified shell UI (spec 3.11).
    Sections: My Sites, Create Website (brief wizard), Edit
-   (click-to-edit), Admin (lists/colours/settings), Publish &
-   History, Settings. First-run onboarding wizard included.
+   (click-to-edit), Shop (setup/products/orders), Admin
+   (lists/colours/settings), Publish & History, Settings.
+   First-run onboarding wizard included.
    All user content is rendered with textContent — never innerHTML. */
 (function () {
   "use strict";
@@ -217,6 +218,7 @@
     { id: "themes", label: "Themes", icon: "◑" },
     { id: "posts", label: "Posts", icon: "✒" },
     { id: "media", label: "Media", icon: "▣" },
+    { id: "shop", label: "Shop", icon: "◈" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
     { id: "menus", label: "Menus", icon: "≣" },
     { id: "database", label: "Database", icon: "▤" },
@@ -297,6 +299,7 @@
     if (state.view === "themes") return renderThemes(main);
     if (state.view === "posts") return renderPosts(main);
     if (state.view === "media") return renderMedia(main);
+    if (state.view === "shop") return renderShop(main);
     if (state.view === "extensions") return renderExtensions(main);
     if (state.view === "menus") return renderMenus(main);
     if (state.view === "database") return renderDatabase(main);
@@ -2455,6 +2458,259 @@
     }).catch(function (e) {
       clear(holder);
       holder.appendChild(alertBox("bad", e.message || "Could not load the menu."));
+    });
+  }
+
+  /* ---------- Shop (spec 3.20.1) ----------
+     Shop is always in the sidebar. No SHOP block yet -> setup
+     flow (turn on, payments, first product). Shop on -> products,
+     discounts, shipping/tax, settings, and the orders/customers/
+     reports screens with honest empty states (orders live on the
+     merchant backend, never in Kelik). */
+  function renderShop(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Shop" }));
+    main.appendChild(h("p", { class: "sub", text: "Sell from this website: products, checkout, shipping, tax and orders. Money goes directly to you — Kelik never sees card details or secret keys." }));
+    var holder = h("div", {}, [alertBox("info", "Loading shop…")]);
+    main.appendChild(holder);
+    siteApi("/shop").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      function say(ok, text) { clear(msg); msg.appendChild(alertBox(ok ? "ok" : "bad", text)); }
+      function post(path, body, doneText) {
+        return siteApi(path, { method: "POST", body: body }).then(function (r) {
+          if (!r.ok) { say(false, r.error); return false; }
+          if (doneText) say(true, doneText);
+          return true;
+        });
+      }
+      var s = data.settings || {};
+
+      /* --- setup / settings card (always shown) --- */
+      var storeName = textInput(s.storeName || "");
+      var currency = textInput(s.currency || "£");
+      var currencyCode = textInput(s.currencyCode || "GBP");
+      var country = textInput(s.country || "GB");
+      var whatsapp = textInput(s.whatsapp || "", { placeholder: "447700900123" });
+      var stripe = textInput(s.stripe || "", { placeholder: "https://buy.stripe.com/…" });
+      var paypal = textInput(s.paypal || "", { placeholder: "https://www.paypal.com/…" });
+      var orders = textInput(s.orders || "", { placeholder: "https://your-backend.example/orders" });
+      var cod = h("input", { type: "checkbox" }); cod.checked = s.cod !== false;
+      var accounts = h("input", { type: "checkbox" }); accounts.checked = s.accounts !== false;
+      var taxIncluded = h("input", { type: "checkbox" }); taxIncluded.checked = s.taxIncluded !== false;
+      var taxDisplay = h("select", { class: "input" }, [
+        h("option", { value: "incl", text: "Prices include tax" }),
+        h("option", { value: "excl", text: "Prices exclude tax" }),
+      ]);
+      taxDisplay.value = s.taxDisplay || "incl";
+      function settingsBody() {
+        return {
+          storeName: storeName.value, currency: currency.value,
+          currencyCode: currencyCode.value, country: country.value,
+          whatsapp: whatsapp.value, stripe: stripe.value, paypal: paypal.value,
+          cod: cod.checked, accounts: accounts.checked, orders: orders.value,
+          auth: s.auth || "", taxIncluded: taxIncluded.checked,
+          taxDisplay: taxDisplay.value,
+        };
+      }
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: data.hasShop ? "Shop settings & payments" : "Turn on the shop for this site" }),
+        h("p", { class: "sub", text: data.hasShop
+          ? "Checkout routes and tax basics. Payment links are your own public links — secret keys stay in your own hosting, never here."
+          : "No shop on this site yet. Pick at least one checkout route and fill in your first product below, then turn it on. It is saved as a draft — publish when you are ready." }),
+        field("Shop name", storeName),
+        h("div", { class: "grid-2" }, [
+          field("Currency symbol", currency),
+          field("Currency code", currencyCode, "Such as GBP, USD, PKR."),
+          field("Country code", country, "Such as GB, US, PK."),
+        ]),
+        h("label", { class: "check-line" }, [cod, " Cash on Delivery"]),
+        h("label", { class: "check-line" }, [accounts, " Customer accounts (guest checkout always works)"]),
+        field("WhatsApp order number", whatsapp, "International digits. Orders arrive as a WhatsApp message with the full cart."),
+        field("Stripe payment link", stripe, "Your own public payment link. Card details never touch Kelik."),
+        field("PayPal payment link", paypal),
+        field("Orders endpoint (optional)", orders, "Your own backend address that receives order details. Kelik does not store orders."),
+        h("label", { class: "check-line" }, [taxIncluded, " Entered prices already include tax"]),
+        field("Tax display", taxDisplay),
+        h("button", {
+          class: "btn", type: "button",
+          text: data.hasShop ? "Save shop settings" : "Turn on the shop",
+          onclick: function () {
+            var body = settingsBody();
+            if (!data.hasShop) {
+              if (!pName.value.trim() || !pPrice.value.trim()) {
+                say(false, "Fill in your first product below (name and price), then turn the shop on — an empty shop cannot publish.");
+                return;
+              }
+              body.product = {
+                sku: "", name: pName.value, price: pPrice.value,
+                salePrice: pSale.value, stock: pStock.value, photo: pPhoto.value,
+                alt: pAlt.value, description: pDesc.value, categories: pCats.value,
+                tags: "", weight: "",
+              };
+            }
+            post(data.hasShop ? "/shop/settings" : "/shop/enable", body,
+              data.hasShop ? "Shop settings saved as a draft. Publish to make them live." : "Shop turned on as a draft with your first product. Publish when you are ready.")
+              .then(function (ok) { if (ok && !data.hasShop) renderShell(); });
+          },
+        }),
+      ]));
+
+      /* --- products --- */
+      var pName = textInput("");
+      var pPrice = textInput("", { placeholder: "12.50" });
+      var pSale = textInput("", { placeholder: "optional" });
+      var pStock = textInput("", { placeholder: "optional" });
+      var pPhoto = textInput("", { placeholder: "images/mug.jpg" });
+      var pAlt = textInput("");
+      var pDesc = textInput("");
+      var pCats = textInput("", { placeholder: "Kitchen, Gifts" });
+      var productCard = h("div", { class: "card" }, [
+        h("h3", { text: "Products" }),
+      ]);
+      if (!data.products.length) {
+        productCard.appendChild(h("p", { class: "sub", text: data.hasShop ? "No products yet — add your first one." : "Turn the shop on above, then add products here." }));
+      }
+      data.products.forEach(function (p) {
+        productCard.appendChild(h("div", { class: "spread" }, [
+          h("div", {}, [
+            h("strong", { text: p.name || p.sku }),
+            h("div", { class: "sub", text: (s.currency || "£") + p.price + (p.salePrice ? " (sale " + (s.currency || "£") + p.salePrice + ")" : "") + (p.stock !== "" && p.stock !== undefined ? " · stock " + p.stock : "") + (p.stock === "0" ? " · out of stock" : "") }),
+          ]),
+          h("div", { class: "row" }, [
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Edit",
+              onclick: function () {
+                pName.value = p.name || ""; pPrice.value = p.price || "";
+                pSale.value = p.salePrice || ""; pStock.value = p.stock || "";
+                pPhoto.value = p.photo || ""; pAlt.value = p.alt || "";
+                pDesc.value = p.description || ""; pCats.value = p.categories || "";
+                pName.dataset.sku = p.sku;
+                say(true, "Editing " + (p.name || p.sku) + " — change the fields and save.");
+              },
+            }),
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+              onclick: function () {
+                if (!window.confirm("Delete \"" + (p.name || p.sku) + "\" from the draft shop?")) return;
+                post("/shop/product/delete", { sku: p.sku }).then(function (ok) { if (ok) renderShell(); });
+              },
+            }),
+          ]),
+        ]));
+      });
+      productCard.appendChild(h("h3", { text: "Add / edit a product" }));
+      productCard.appendChild(field("Product name", pName));
+      productCard.appendChild(h("div", { class: "grid-2" }, [
+        field("Price", pPrice, "Such as 12.50 — the price shown is the price charged."),
+        field("Sale price", pSale),
+        field("Stock", pStock, "0 means out of stock and cannot be ordered."),
+        field("Categories", pCats),
+      ]));
+      productCard.appendChild(field("Photo path", pPhoto, "From your Media library, such as images/mug.jpg."));
+      productCard.appendChild(field("Photo description", pAlt));
+      productCard.appendChild(field("Description", pDesc));
+      productCard.appendChild(h("button", {
+        class: "btn", type: "button", text: "Save product",
+        onclick: function () {
+          post("/shop/product", {
+            sku: pName.dataset.sku || "", name: pName.value, price: pPrice.value,
+            salePrice: pSale.value, stock: pStock.value, photo: pPhoto.value,
+            alt: pAlt.value, description: pDesc.value, categories: pCats.value,
+            tags: "", weight: "",
+          }).then(function (ok) { if (ok) renderShell(); });
+        },
+      }));
+      holder.appendChild(productCard);
+
+      /* --- discounts --- */
+      var dCode = textInput("", { placeholder: "WELCOME10" });
+      var dPercent = textInput("", { placeholder: "10" });
+      var discountCard = h("div", { class: "card" }, [h("h3", { text: "Discount codes" })]);
+      if (!data.discounts.length) discountCard.appendChild(h("p", { class: "sub", text: "No discount codes yet." }));
+      data.discounts.forEach(function (d) {
+        discountCard.appendChild(h("div", { class: "spread" }, [
+          h("div", { text: d.code + " — " + (d.percent ? d.percent + "% off" : (s.currency || "£") + d.amount + " off") }),
+          h("button", {
+            class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+            onclick: function () {
+              post("/shop/discount/delete", { code: d.code }).then(function (ok) { if (ok) renderShell(); });
+            },
+          }),
+        ]));
+      });
+      discountCard.appendChild(h("div", { class: "grid-2" }, [
+        field("Code", dCode),
+        field("Percent off", dPercent),
+      ]));
+      discountCard.appendChild(h("button", {
+        class: "btn", type: "button", text: "Save discount code",
+        onclick: function () {
+          post("/shop/discount", { code: dCode.value, percent: dPercent.value, amount: "", expires: "", minSpend: "" })
+            .then(function (ok) { if (ok) renderShell(); });
+        },
+      }));
+      holder.appendChild(discountCard);
+
+      /* --- shipping & tax basics --- */
+      function blockCard(title, kind, blocks, fields) {
+        var card = h("div", { class: "card" }, [h("h3", { text: title })]);
+        if (!blocks.length) card.appendChild(h("p", { class: "sub", text: "Nothing set yet." }));
+        blocks.forEach(function (b) {
+          var summary = Object.keys(b.props).map(function (k) { return k.toLowerCase() + " " + b.props[k]; }).join(" · ");
+          card.appendChild(h("div", { class: "spread" }, [
+            h("div", {}, [h("strong", { text: b.id }), h("div", { class: "sub", text: summary })]),
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+              onclick: function () {
+                post("/shop/block", { kind: kind, id: b.id, props: {}, delete: true })
+                  .then(function (ok) { if (ok) renderShell(); });
+              },
+            }),
+          ]));
+        });
+        var idInput = textInput("", { placeholder: kind === "SHIPPING" ? "uk-standard" : "vat-standard" });
+        card.appendChild(field("Name", idInput));
+        var inputs = {};
+        fields.forEach(function (f) {
+          inputs[f[0]] = textInput("", { placeholder: f[2] || "" });
+          card.appendChild(field(f[1], inputs[f[0]]));
+        });
+        card.appendChild(h("button", {
+          class: "btn", type: "button", text: "Save",
+          onclick: function () {
+            var props = {};
+            fields.forEach(function (f) { if (inputs[f[0]].value.trim()) props[f[0]] = inputs[f[0]].value.trim(); });
+            post("/shop/block", { kind: kind, id: idInput.value, props: props, delete: false })
+              .then(function (ok) { if (ok) renderShell(); });
+          },
+        }));
+        return card;
+      }
+      holder.appendChild(blockCard("Shipping", "SHIPPING", data.shipping || [], [
+        ["NAME", "Shown to customers", "Standard delivery"],
+        ["PRICE", "Price", "3.99"],
+        ["FREEOVER", "Free over (optional)", "50.00"],
+        ["COUNTRIES", "Countries (optional)", "GB"],
+      ]));
+      holder.appendChild(blockCard("Tax rates", "TAX", data.tax || [], [
+        ["NAME", "Shown to customers", "VAT"],
+        ["RATE", "Rate percent", "20"],
+        ["COUNTRIES", "Countries (optional)", "GB"],
+      ]));
+
+      /* --- orders / customers / reports / reviews / abandoned --- */
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Orders" }),
+        h("p", { class: "sub", text: data.ordersNote || "No orders yet." }),
+        h("h3", { text: "Customers & reports" }),
+        h("p", { class: "sub", text: "Customers, sales reports, refunds, verified-buyer reviews and abandoned carts are worked out from your orders on your own backend. Kelik stores none of that data, so these screens fill in once your orders endpoint is connected and orders arrive." }),
+      ]));
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load the shop."));
     });
   }
 
