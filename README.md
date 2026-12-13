@@ -11,13 +11,19 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.20.12 implements spec 3.20. Kelik is two distinct
+Compiler 3.20.13 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
 Kelik Builder and Shop management inside it). Release status:
-npm `latest` is **3.20.11**; **3.20.12 is in this repo, pending
-publish**. New in 3.20.12: 69 Builder blocks, repeater/group/
+npm `latest` is **3.20.11**; **3.20.13 is in this repo, pending
+publish**. New in 3.20.13: one header, one footer for the whole
+website — the shared layout (defined once in Studio Appearance →
+Site editor / Head & Footer) now applies automatically to every
+page, post, archive, single, 404, search and shop page; editing
+it once updates all pages, a page hides it only explicitly with
+`LAYOUT "none"`, and a page's own duplicate HEADER/FOOTER never
+doubles the site chrome. 3.20.12 was: 69 Builder blocks, repeater/group/
 relationship fields, entry pages, sending booking reminders,
 real Trash, hosted Studio server connect. 3.20.11 was: Studio depth release — Appearance grouping (Themes/
 Customizer/Menus/Widgets/Global Styles/Head & Footer), Posts
@@ -166,7 +172,7 @@ Why that matters, in order:
 
 Kelik was created by Zain (Zee Developers). The language is specified in
 [`docs/SPEC.md`](docs/SPEC.md) (spec 3.20); the compiler in this
-repo is version 3.20.12 (npm `latest`: 3.20.11, see above).
+repo is version 3.20.13 (npm `latest`: 3.20.11, see above).
 
 Nothing here is claimed on trust: features ship behind the test suite,
 deterministic proof records and QA gates described below, and
@@ -183,7 +189,7 @@ kelik compile your-page.kelik
 kelik editor        # Kelik Studio on localhost
 ```
 
-From this repo (3.20.12, pending publish):
+From this repo (3.20.13, pending publish):
 
 ```sh
 npm install

@@ -42,7 +42,7 @@ import { apiDoc, edgeFunctionScaffold } from "./data/supabase/functions.js";
 import { generateSeedSql, generateSqlSchema } from "./data/sql/sqlgen.js";
 import { generateSqlApiFiles } from "./data/sql/api-template.js";
 import { generateAdminSource } from "./builder/admin.js";
-import { expandProgram } from "./expand.js";
+import { defaultLayoutName, expandProgram } from "./expand.js";
 import { GitHubClient, GitHubError, splitRepo, writeTableFile } from "./data/github.js";
 import { countSealedPending, countUnsealed, emptyTableFile, extractDataSchema, extractApis, extractFunctions, extractSchedules, extractTriggers, isAesGcmValue, isSupabaseSecretKey, isValidSealKey, parseTableFile, parseTableFileDetailed, schemaFileJson, schemaSealKey, schemaVerifier, seedRecords, tableFileJson, tableSchemaHash, tableSchemaObject, validateRecordValues, visibleRecords, } from "./data/schema.js";
 import { checkVerifier, decryptFieldAny, deriveDataKeys, deriveSealPublicKey, generateSealKeypair, makeVerifier, passwordPolicyError, rotateRecordKeys, unsealRecord, } from "./data/crypto.js";
@@ -394,6 +394,9 @@ function expandOptionsFor(project, dir, sourceFile, pagePath) {
             const rel = project?.layouts[name] ?? path.join("layouts", `${name}.kelik`);
             return readResolved(path.resolve(projectDir, rel));
         },
+        // Same header/footer on every page: the shared layout applies
+        // automatically; LAYOUT "none" is the explicit hide.
+        defaultLayout: defaultLayoutName(project?.layouts ?? {}, readResolved(path.resolve(projectDir, "layouts", "main.kelik")) !== null),
         tokens: project?.tokens ?? {},
         projectStyles: (() => {
             if (!project?.styles)
