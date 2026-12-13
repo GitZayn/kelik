@@ -20,7 +20,7 @@
 export const SPEC_VERSION = "3.20";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.9";
+export const COMPILER_VERSION = "3.20.10";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -177,7 +177,7 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "SPACING", type: "string", required: false, description: "Spec 3.4. Page-level STYLE property: trailing space the renderer adds after each box, image, button and pill, e.g. \"0px\" for exact CSS-style spacing driven only by margins and padding. Unset keeps the legacy rhythm (10–18px)." },
   { name: "RATIOS", type: "string", required: false, description: "Spec 3.4. On COLUMNS: column widths as a comma list of fr shares, fixed px widths or \"auto\" (natural content width), e.g. \"1.05fr,0.95fr\" or \"700px,412px\". Unset splits evenly." },
   { name: "VALIGN", type: "string", required: false, description: "Spec 3.4. On COLUMNS: vertical alignment of the columns against the tallest one: \"top\" (default), \"center\" or \"bottom\"." },
-  { name: "JUSTIFY", type: "string", required: false, description: "Spec 3.4. On COLUMNS with RATIOS \"auto,auto\": \"space-between\" pushes the first column to the left edge and the last to the right edge (natural widths). Default packs from the left." },
+  { name: "JUSTIFY", type: "string", required: false, description: "Main-axis alignment of flex/grid children (CSS justify-content): \"start\" | \"center\" | \"end\" | \"space-between\" | \"space-around\" | \"space-evenly\". On COLUMNS with RATIOS \"auto,auto\", \"space-between\" pushes the first column to the left edge and the last to the right edge." },
   { name: "ANCHOR", type: "string", required: false, description: "Spec 3.4. On a DIV that follows another element: \"bottom\" overlays the box against the previous sibling's bottom edge (like a caption card over a photo), combined with ANCHOROFFSET and INSET. The overlay does not advance the flow." },
   { name: "ANCHOROFFSET", type: "string", required: false, description: "Spec 3.4. With ANCHOR \"bottom\": distance from the previous sibling's bottom edge to the overlay's bottom edge, e.g. \"16px\"." },
   { name: "INSET", type: "string", required: false, description: "Spec 3.4. With ANCHOR \"bottom\": left/right inset of the overlay inside the previous sibling, e.g. \"16px\"." },
@@ -189,7 +189,7 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. Icon box size for ICON, e.g. \"17px\" (default \"17px\")." },
   { name: "MINWIDTH", type: "string", required: false, description: "Spec 3.4. On LINK or BUTTON: minimum pill/button width, e.g. \"200px\" (CSS min-width)." },
   { name: "SLIDEWIDTH", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: fixed slide width, e.g. \"330px\"; slides scroll by one card and the next card peeks in. Unset divides the width by VISIBLE." },
-  { name: "WRAP", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a DIV: \"true\" lays children inline, wrapping to the next line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere." },
+  { name: "WRAP", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a container: \"true\" lays children out as flex, wrapping to the next line; \"wrap-reverse\" wraps in reverse; \"false\" keeps one line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere." },
   { name: "DOTCOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: inactive dot colour, e.g. \"rgba(255,255,255,0.25)\"." },
   { name: "DOTACTIVECOLOR", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: active dot colour, e.g. \"#e8262f\"." },
   { name: "BTNBACKGROUND", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: prev/next button background colour." },
@@ -232,7 +232,7 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "SIZESMALL", type: "string", required: false, description: "Spec 3.4. Font-size override at <=760px." },
   { name: "WIDTHSMALL", type: "string", required: false, description: "Spec 3.4. WIDTH override at <=760px." },
   { name: "HEIGHTSMALL", type: "string", required: false, description: "Spec 3.4. HEIGHT override at <=760px (e.g. a logo plate that shrinks on small screens)." },
-  { name: "BGSIZE", type: "string", required: false, description: "Spec 3.4. Background-image fit on a box with BACKGROUND-IMAGE: \"cover\" | \"contain\" (CSS background-size)." },
+  { name: "BGSIZE", type: "string", required: false, description: "Spec 3.4. Background-image fit on a box with BACKGROUNDIMAGE: \"cover\" | \"contain\" | \"auto\" (CSS background-size)." },
   { name: "ID", type: "string", required: false, description: "Spec 3.7. Element identity for interactions: ONCLICK \"TOGGLE <id>\" shows/hides this element. Ids start with a letter and use letters, digits, - and _; duplicates are KL3047." },
   { name: "REVEAL", type: "string", required: false, values: ["fade", "slide", "zoom"], description: "Spec 3.7. Animate this element in when it scrolls into view: \"fade\", \"slide\" or \"zoom\". Content is fully visible without JavaScript and under prefers-reduced-motion. Other values are KL3048." },
   { name: "SHOWIF", type: "string", required: false, description: "Spec 3.7. Inside a FORM: show this element only while another field matches, e.g. SHOWIF \"Experience EQUALS Yes\" (operators EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). Hidden fields are disabled so they never submit. Unknown fields are KL3047." },
@@ -260,6 +260,12 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "MAXWIDTH", type: "string", required: false, description: "Maximum element width, e.g. \"1100px\" (CSS max-width)." },
   { name: "ZINDEX", type: "string", required: false, description: "Stacking order, e.g. \"2\" (CSS z-index)." },
   { name: "ONCLICK", type: "string", required: false, description: "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047." },
+  { name: "PADDINGTOP", type: "string", required: false, description: "Top padding, e.g. \"24px\" (CSS padding-top). Overrides the top side of PADDING; units px/%/em/rem/vw." },
+  { name: "PADDINGRIGHT", type: "string", required: false, description: "Right padding, e.g. \"24px\" (CSS padding-right). Overrides the right side of PADDING." },
+  { name: "PADDINGBOTTOM", type: "string", required: false, description: "Bottom padding, e.g. \"24px\" (CSS padding-bottom). Overrides the bottom side of PADDING." },
+  { name: "PADDINGLEFT", type: "string", required: false, description: "Left padding, e.g. \"24px\" (CSS padding-left). Overrides the left side of PADDING." },
+  { name: "DIRECTION", type: "string", required: false, values: ["row", "column", "row-reverse", "column-reverse"], description: "Flex direction of a flex container (CSS flex-direction): \"row\" | \"column\" | \"row-reverse\" | \"column-reverse\". Pair with DISPLAY \"flex\" (WRAP \"true\" also turns flex on)." },
+  { name: "ALIGNITEMS", type: "string", required: false, values: ["start", "center", "end", "stretch", "baseline"], description: "Cross-axis alignment of flex/grid children (CSS align-items): \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\"." },
 ];
 
 /** Commands that may appear as body content (inside BODY, containers and FORM). */

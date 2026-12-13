@@ -1,0 +1,480 @@
+/**
+ * Kelik Studio — Menus screen model (shared, browser-safe).
+ *
+ * Multiple named menus, each assignable to a location (header,
+ * footer, sidebar, mobile), with nested items and custom links
+ * alongside page links. This sits above the older page-list menu
+ * (studio/menus.ts, which orders pages for PAGES navigation):
+ * a menu here is an explicit link tree the owner controls.
+ *
+ * Applying a menu writes a plain NAV block stamped with
+ * `ID "kelik-menu-<location>"` into each page, so the next save
+ * replaces exactly that block. Nested items render as a DIV
+ * group under their parent link. Unassigning a location removes
+ * its stamped block and nothing else.
+ */
+
+import {
+  findBlocks,
+  findMarkedBlock,
+  indentFragment,
+  quoteKelik,
+  removeBlock,
+  replaceBlock,
+} from "./source-blocks.js";
+
+export type MenuLocation = "header" | "footer" | "sidebar" | "mobile";
+
+export const MENU_LOCATIONS: { id: MenuLocation; label: string; hint: string }[] = [
+  { id: "header", label: "Header", hint: "Main navigation in the page header." },
+  { id: "footer", label: "Footer", hint: "Links in the page footer." },
+  { id: "sidebar", label: "Sidebar", hint: "A link column before the main content." },
+  { id: "mobile", label: "Mobile", hint: "A second navigation block for small screens; your theme decides when it shows." },
+];
+
+export interface SiteMenuItem {
+  id: string;
+  label: string;
+  /** Page path ("about.html") or custom address. */
+  url: string;
+  kind: "page" | "custom";
+  children: SiteMenuItem[];
+}
+
+export interface SiteMenu {
+  id: string;
+  name: string;
+  items: SiteMenuItem[];
+}
+
+export interface SiteMenusState {
+  menus: SiteMenu[];
+  /** Location → menu id (null = nothing assigned). */
+  locations: Record<MenuLocation, string | null>;
+}
+
+export const SITE_MENUS_EMPTY: SiteMenusState = {
+  menus: [],
+  locations: { header: null, footer: null, sidebar: null, mobile: null },
+};
+
+export const MENU_MAX_DEPTH = 3;
+
+let itemCounter = 0;
+export function menuItemId(): string {
+  itemCounter += 1;
+  return `item-${Date.now().toString(36)}-${itemCounter}`;
+}
+
+export function validateMenuUrl(url: string): string | null {
+  const value = url.trim();
+  if (value === "") return "Give the menu item an address.";
+  if (/^(javascript|vbscript|data):/i.test(value)) return "That address is not allowed in a menu.";
+  if (/^(https?:\/\/|mailto:|tel:|#)/i.test(value)) return null;
+  if (/^[a-z0-9][a-z0-9\-._~\/]*$/i.test(value) && !value.includes("..")) return null;
+  return "Use a page address like about.html, a full https:// address, mailto:, tel: or a #anchor.";
+}
+
+export function validateSiteMenus(state: SiteMenusState): string[] {
+  const problems: string[] = [];
+  const menuIds = new Set<string>();
+  for (const menu of state.menus) {
+    if (menu.name.trim() === "" || menu.name.length > 80) problems.push("Every menu needs a name (up to 80 characters).");
+    if (menuIds.has(menu.id)) problems.push(`Two menus share the id "${menu.id}".`);
+    menuIds.add(menu.id);
+    const itemIds = new Set<string>();
+    const walk = (items: SiteMenuItem[], depth: number) => {
+      if (depth > MENU_MAX_DEPTH) {
+        problems.push(`Menu "${menu.name}" nests deeper than ${MENU_MAX_DEPTH} levels.`);
+        return;
+      }
+      for (const item of items) {
+        if (item.label.trim() === "" || item.label.length > 80) {
+          problems.push(`A menu item in "${menu.name}" needs a label (up to 80 characters).`);
+        }
+        const urlProblem = validateMenuUrl(item.url);
+        if (urlProblem) problems.push(`"${item.label || "Menu item"}": ${urlProblem}`);
+        if (itemIds.has(item.id)) problems.push(`Menu "${menu.name}" has a duplicated item.`);
+        itemIds.add(item.id);
+        walk(item.children, depth + 1);
+      }
+    };
+    walk(menu.items, 1);
+  }
+  for (const location of MENU_LOCATIONS) {
+    const assigned = state.locations[location.id];
+    if (assigned !== null && !menuIds.has(assigned)) {
+      problems.push(`The ${location.label.toLowerCase()} location points at a menu that no longer exists.`);
+    }
+  }
+  return problems;
+}
+
+/* ---------------- CRUD ---------------- */
+
+export function createMenu(state: SiteMenusState, name: string): SiteMenusState {
+  const trimmed = name.trim();
+  if (trimmed === "" || trimmed.length > 80) throw new Error("Give the menu a name (up to 80 characters).");
+  const base = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "menu";
+  let id = base;
+  for (let n = 2; state.menus.some((m) => m.id === id); n += 1) id = `${base}-${n}`;
+  return { ...state, menus: [...state.menus, { id, name: trimmed, items: [] }] };
+}
+
+export function renameMenu(state: SiteMenusState, menuId: string, name: string): SiteMenusState {
+  const trimmed = name.trim();
+  if (trimmed === "" || trimmed.length > 80) throw new Error("Give the menu a name (up to 80 characters).");
+  return { ...state, menus: state.menus.map((m) => (m.id === menuId ? { ...m, name: trimmed } : m)) };
+}
+
+export function deleteMenu(state: SiteMenusState, menuId: string): SiteMenusState {
+  const locations = { ...state.locations };
+  for (const location of MENU_LOCATIONS) {
+    if (locations[location.id] === menuId) locations[location.id] = null;
+  }
+  return { menus: state.menus.filter((m) => m.id !== menuId), locations };
+}
+
+export function assignMenu(state: SiteMenusState, location: MenuLocation, menuId: string | null): SiteMenusState {
+  if (menuId !== null && !state.menus.some((m) => m.id === menuId)) {
+    throw new Error("That menu was not found — reload and try again.");
+  }
+  return { ...state, locations: { ...state.locations, [location]: menuId } };
+}
+
+/** Build a menu from the site's page list (the PAGES order). */
+export function menuFromPages(
+  name: string,
+  pages: { label: string; path: string; inMenu?: boolean }[],
+): SiteMenu {
+  return {
+    id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "menu",
+    name,
+    items: pages
+      .filter((p) => p.inMenu !== false)
+      .map((p) => ({ id: menuItemId(), label: p.label, url: p.path, kind: "page" as const, children: [] })),
+  };
+}
+
+function mapMenu(state: SiteMenusState, menuId: string, fn: (menu: SiteMenu) => SiteMenu): SiteMenusState {
+  if (!state.menus.some((m) => m.id === menuId)) throw new Error("That menu was not found — reload and try again.");
+  return { ...state, menus: state.menus.map((m) => (m.id === menuId ? fn(m) : m)) };
+}
+
+function findItemList(items: SiteMenuItem[], parentId: string | null): SiteMenuItem[] | null {
+  if (parentId === null) return items;
+  for (const item of items) {
+    if (item.id === parentId) return item.children;
+    const found = findItemList(item.children, parentId);
+    if (found) return found;
+  }
+  return null;
+}
+
+function depthOf(items: SiteMenuItem[], itemId: string, depth = 1): number {
+  for (const item of items) {
+    if (item.id === itemId) return depth;
+    const found = depthOf(item.children, itemId, depth + 1);
+    if (found > 0) return found;
+  }
+  return 0;
+}
+
+export function addMenuItem(
+  state: SiteMenusState,
+  menuId: string,
+  input: { label: string; url: string; kind?: "page" | "custom"; parentId?: string | null },
+): SiteMenusState {
+  const label = input.label.trim();
+  if (label === "" || label.length > 80) throw new Error("Give the menu item a label (up to 80 characters).");
+  const urlProblem = validateMenuUrl(input.url);
+  if (urlProblem) throw new Error(urlProblem);
+  return mapMenu(state, menuId, (menu) => {
+    const items = JSON.parse(JSON.stringify(menu.items)) as SiteMenuItem[];
+    const parentId = input.parentId ?? null;
+    if (parentId !== null && depthOf(items, parentId) >= MENU_MAX_DEPTH) {
+      throw new Error(`Menus nest at most ${MENU_MAX_DEPTH} levels deep.`);
+    }
+    const list = findItemList(items, parentId);
+    if (!list) throw new Error("That parent menu item was not found — reload and try again.");
+    list.push({
+      id: menuItemId(),
+      label,
+      url: input.url.trim(),
+      kind: input.kind ?? (/^(https?:|mailto:|tel:)/i.test(input.url.trim()) ? "custom" : "page"),
+      children: [],
+    });
+    return { ...menu, items };
+  });
+}
+
+export function updateMenuItem(
+  state: SiteMenusState,
+  menuId: string,
+  itemId: string,
+  patch: { label?: string; url?: string },
+): SiteMenusState {
+  if (patch.label !== undefined && (patch.label.trim() === "" || patch.label.length > 80)) {
+    throw new Error("Give the menu item a label (up to 80 characters).");
+  }
+  if (patch.url !== undefined) {
+    const problem = validateMenuUrl(patch.url);
+    if (problem) throw new Error(problem);
+  }
+  return mapMenu(state, menuId, (menu) => {
+    const items = JSON.parse(JSON.stringify(menu.items)) as SiteMenuItem[];
+    const walk = (list: SiteMenuItem[]): boolean => {
+      for (const item of list) {
+        if (item.id === itemId) {
+          if (patch.label !== undefined) item.label = patch.label.trim();
+          if (patch.url !== undefined) item.url = patch.url.trim();
+          return true;
+        }
+        if (walk(item.children)) return true;
+      }
+      return false;
+    };
+    if (!walk(items)) throw new Error("That menu item was not found — reload and try again.");
+    return { ...menu, items };
+  });
+}
+
+export function removeMenuItem(state: SiteMenusState, menuId: string, itemId: string): SiteMenusState {
+  return mapMenu(state, menuId, (menu) => {
+    const strip = (list: SiteMenuItem[]): SiteMenuItem[] =>
+      list.filter((i) => i.id !== itemId).map((i) => ({ ...i, children: strip(i.children) }));
+    return { ...menu, items: strip(menu.items) };
+  });
+}
+
+/** Move an item up/down among its siblings, or indent/outdent it. */
+export function moveMenuItem(
+  state: SiteMenusState,
+  menuId: string,
+  itemId: string,
+  direction: "up" | "down" | "indent" | "outdent",
+): SiteMenusState {
+  return mapMenu(state, menuId, (menu) => {
+    const items = JSON.parse(JSON.stringify(menu.items)) as SiteMenuItem[];
+    // Locate the item with its parent list and grandparent list.
+    interface Spot { list: SiteMenuItem[]; index: number; parent: SiteMenuItem | null; parentList: SiteMenuItem[] | null }
+    let spot: Spot | null = null;
+    const walk = (list: SiteMenuItem[], parent: SiteMenuItem | null, parentList: SiteMenuItem[] | null) => {
+      list.forEach((item, index) => {
+        if (item.id === itemId) spot = { list, index, parent, parentList };
+        walk(item.children, item, list);
+      });
+    };
+    walk(items, null, null);
+    if (!spot) throw new Error("That menu item was not found — reload and try again.");
+    const { list, index, parent, parentList } = spot as Spot;
+    if (direction === "up" && index > 0) {
+      [list[index - 1], list[index]] = [list[index] as SiteMenuItem, list[index - 1] as SiteMenuItem];
+    } else if (direction === "down" && index < list.length - 1) {
+      [list[index + 1], list[index]] = [list[index] as SiteMenuItem, list[index + 1] as SiteMenuItem];
+    } else if (direction === "indent" && index > 0) {
+      if (depthOf(items, itemId) >= MENU_MAX_DEPTH) {
+        throw new Error(`Menus nest at most ${MENU_MAX_DEPTH} levels deep.`);
+      }
+      const [item] = list.splice(index, 1);
+      (list[index - 1] as SiteMenuItem).children.push(item as SiteMenuItem);
+    } else if (direction === "outdent" && parent && parentList) {
+      const [item] = list.splice(index, 1);
+      const parentIndex = parentList.findIndex((i) => i.id === parent.id);
+      parentList.splice(parentIndex + 1, 0, item as SiteMenuItem);
+    }
+    return { ...menu, items };
+  });
+}
+
+/** Flatten a menu for display: item + depth, in order. */
+export function flattenMenu(menu: SiteMenu): { item: SiteMenuItem; depth: number }[] {
+  const out: { item: SiteMenuItem; depth: number }[] = [];
+  const walk = (items: SiteMenuItem[], depth: number) => {
+    for (const item of items) {
+      out.push({ item, depth });
+      walk(item.children, depth + 1);
+    }
+  };
+  walk(menu.items, 1);
+  return out;
+}
+
+/* ---------------- Rendering / applying ---------------- */
+
+function renderItems(items: SiteMenuItem[], indent: string): string[] {
+  const lines: string[] = [];
+  for (const item of items) {
+    const link = [
+      `${indent}LINK`,
+      `${indent}    TEXT ${quoteKelik(item.label)}`,
+      `${indent}    URL ${quoteKelik(item.url)}`,
+      `${indent}END`,
+    ];
+    if (item.children.length === 0) {
+      lines.push(...link);
+    } else {
+      lines.push(
+        `${indent}DIV`,
+        ...link.map((l) => `    ${l}`),
+        ...renderItems(item.children, `${indent}    `),
+        `${indent}END`,
+      );
+    }
+  }
+  return lines;
+}
+
+/** The NAV block a location assignment writes into a page. */
+export function renderMenuBlock(menu: SiteMenu, location: MenuLocation, indent = "", marker?: string): string {
+  const lines = [
+    `${indent}NAV`,
+    `${indent}    ID ${quoteKelik(marker ?? `kelik-menu-${location}`)}`,
+    ...renderItems(menu.items, `${indent}    `),
+    `${indent}END`,
+  ];
+  return lines.join("\n");
+}
+
+/**
+ * Apply one location assignment to a page source. `menu` null
+ * removes the stamped block. Returns notes for anything skipped
+ * (for example a header menu on a page with no header).
+ */
+export function applyMenuToSource(
+  source: string,
+  location: MenuLocation,
+  menu: SiteMenu | null,
+): { source: string; notes: string[] } {
+  const notes: string[] = [];
+  const marker = `kelik-menu-${location}`;
+  const marked = findMarkedBlock(source, marker);
+  if (menu === null) {
+    return { source: marked ? removeBlock(source, marked) : source, notes };
+  }
+  if (marked) {
+    return { source: replaceBlock(source, marked, renderMenuBlock(menu, location, marked.indent)), notes };
+  }
+
+  if (location === "header" || location === "mobile") {
+    const header = findBlocks(source, "HEADER")[0];
+    if (!header) {
+      notes.push(`No header on this page, so the ${location} menu was not placed here.`);
+      return { source, notes };
+    }
+    // Adopt the header's existing NAV for the header location so
+    // applying a menu replaces it instead of duplicating it.
+    if (location === "header") {
+      const navs = findBlocks(source, "NAV").filter((n) => n.start > header.start && n.end < header.end);
+      const existing = navs[0];
+      if (existing) {
+        return { source: replaceBlock(source, existing, renderMenuBlock(menu, location, existing.indent)), notes };
+      }
+    }
+    const lines = source.split("\n");
+    lines.splice(header.end, 0, renderMenuBlock(menu, location, `${header.indent}    `));
+    return { source: lines.join("\n"), notes };
+  }
+
+  if (location === "footer") {
+    const footer = findBlocks(source, "FOOTER")[0];
+    if (footer) {
+      const navs = findBlocks(source, "NAV").filter((n) => n.start > footer.start && n.end < footer.end);
+      const existing = navs[0];
+      if (existing) {
+        return { source: replaceBlock(source, existing, renderMenuBlock(menu, location, existing.indent)), notes };
+      }
+      const lines = source.split("\n");
+      lines.splice(footer.end, 0, renderMenuBlock(menu, location, `${footer.indent}    `));
+      return { source: lines.join("\n"), notes };
+    }
+    const lines = source.split("\n");
+    const bodyEnd = lines.findIndex((l) => /^\s*END BODY\s*$/.test(l));
+    if (bodyEnd === -1) {
+      notes.push("No footer or body end on this page, so the footer menu was not placed here.");
+      return { source, notes };
+    }
+    lines.splice(bodyEnd, 0, "    FOOTER", renderMenuBlock(menu, location, "        "), "    END");
+    return { source: lines.join("\n"), notes };
+  }
+
+  // Sidebar: a marked SECTION before MAIN (SIDEBAR only holds
+  // headings/links; a section holds nested menus too).
+  const lines = source.split("\n");
+  const mainAt = lines.findIndex((l) => /^\s*MAIN\s*$/.test(l));
+  const bodyAt = lines.findIndex((l) => /^\s*BODY\s*$/.test(l));
+  const at = mainAt !== -1 ? mainAt : bodyAt + 1;
+  if (bodyAt === -1) {
+    notes.push("No body on this page, so the sidebar menu was not placed here.");
+    return { source, notes };
+  }
+  const block = [
+    "    SECTION",
+    `        ID ${quoteKelik(marker)}`,
+    indentFragment(renderMenuBlock(menu, location), "        "),
+    "    END",
+  ].join("\n");
+  lines.splice(at, 0, block);
+  return { source: lines.join("\n"), notes };
+}
+
+/** Apply every location assignment to one page source. */
+export function applyMenusToSource(
+  source: string,
+  state: SiteMenusState,
+): { source: string; notes: string[] } {
+  const problems = validateSiteMenus(state);
+  if (problems.length > 0) throw new Error(problems[0]);
+  let out = source;
+  const notes: string[] = [];
+  for (const location of MENU_LOCATIONS) {
+    const menuId = state.locations[location.id];
+    const menu = menuId === null ? null : state.menus.find((m) => m.id === menuId) ?? null;
+    const result = applyMenuToSource(out, location.id, menu);
+    out = result.source;
+    notes.push(...result.notes);
+  }
+  return { source: out, notes };
+}
+
+/** Coerce untrusted JSON into menus state. */
+export function parseSiteMenus(value: unknown): SiteMenusState {
+  const out: SiteMenusState = JSON.parse(JSON.stringify(SITE_MENUS_EMPTY)) as SiteMenusState;
+  if (value === null || typeof value !== "object") return out;
+  const record = value as Record<string, unknown>;
+  const parseItems = (rows: unknown, depth: number): SiteMenuItem[] => {
+    if (!Array.isArray(rows) || depth > MENU_MAX_DEPTH) return [];
+    const items: SiteMenuItem[] = [];
+    for (const row of rows.slice(0, 100)) {
+      if (row === null || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      if (typeof r.label !== "string" || typeof r.url !== "string") continue;
+      if (validateMenuUrl(r.url) !== null) continue;
+      items.push({
+        id: typeof r.id === "string" ? r.id.slice(0, 80) : menuItemId(),
+        label: r.label.slice(0, 80),
+        url: r.url.slice(0, 500),
+        kind: r.kind === "custom" ? "custom" : "page",
+        children: parseItems(r.children, depth + 1),
+      });
+    }
+    return items;
+  };
+  if (Array.isArray(record.menus)) {
+    for (const row of record.menus.slice(0, 50)) {
+      if (row === null || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      if (typeof r.id !== "string" || typeof r.name !== "string") continue;
+      out.menus.push({ id: r.id.slice(0, 80), name: r.name.slice(0, 80), items: parseItems(r.items, 1) });
+    }
+  }
+  if (record.locations !== null && typeof record.locations === "object") {
+    const locations = record.locations as Record<string, unknown>;
+    for (const location of MENU_LOCATIONS) {
+      const assigned = locations[location.id];
+      out.locations[location.id] =
+        typeof assigned === "string" && out.menus.some((m) => m.id === assigned) ? assigned : null;
+    }
+  }
+  return out;
+}

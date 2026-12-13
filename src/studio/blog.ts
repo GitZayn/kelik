@@ -1,7 +1,7 @@
 /**
  * Kelik Studio — Blog CMS (spec 3.13, Studio Power Pack).
  *
- * The WordPress-posts analogue, Kelik-style: posts are a typed
+ * Posts, Kelik-style: posts are a typed
  * collection (`blog/posts.json`, validated against the post
  * schema below — the same discipline as DATA FIELDs), and the
  * build generates real Kelik pages from them: a blog index
@@ -28,6 +28,7 @@ import { buildSiteModel, overlayProvider } from "../editor/model.js";
 import { EditorError } from "../editor/edits.js";
 import type { LiveRow } from "../live/model.js";
 import { resolveThemePalette } from "./themes.js";
+import { COMMENTS_FILE, parseCommentsFile, publicComments, type PublicComment } from "./comments.js";
 
 export const POSTS_FILE = "blog/posts.json";
 export const BLOG_INDEX_FILE = "src/blog.kelik";
@@ -53,6 +54,8 @@ export interface Post {
   seoTitle: string;
   seoDescription: string;
   updatedAt: string;
+  /** Featured posts sort first on the blog index and in feeds. */
+  featured?: boolean;
 }
 
 export interface BlogProblem {
@@ -87,7 +90,17 @@ function asString(value: unknown): string {
 
 function asStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter((v) => v !== "");
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of value) {
+    if (typeof v !== "string") continue;
+    const item = v.trim().replace(/\s+/g, " ");
+    const key = item.toLowerCase();
+    if (item === "" || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
 }
 
 /** Normalise one raw post object into a Post (no validation). */
@@ -108,12 +121,13 @@ function normalisePost(raw: Record<string, unknown>): Post {
     seoTitle: asString(raw.seoTitle).trim(),
     seoDescription: asString(raw.seoDescription).trim(),
     updatedAt: asString(raw.updatedAt).trim(),
+    featured: raw.featured === true,
   };
 }
 
 const POST_FIELDS = new Set([
   "slug", "title", "body", "excerpt", "cover", "coverAlt", "categories",
-  "tags", "author", "status", "publishAt", "seoTitle", "seoDescription", "updatedAt",
+  "tags", "author", "status", "publishAt", "seoTitle", "seoDescription", "updatedAt", "featured",
 ]);
 
 /**
@@ -271,6 +285,7 @@ export function visiblePosts(posts: Post[], now: Date): Post[] {
   return posts
     .filter((p) => isVisiblePost(p, now))
     .sort((a, b) => {
+      if (!!a.featured !== !!b.featured) return a.featured ? -1 : 1;
       const at = Date.parse(a.publishAt ?? a.updatedAt) || 0;
       const bt = Date.parse(b.publishAt ?? b.updatedAt) || 0;
       return bt - at || a.slug.localeCompare(b.slug);
@@ -318,6 +333,7 @@ export function postDisplayRow(post: Post, blog?: ProjectBlog): LiveRow {
     categories: post.categories.join(", "),
     tags: post.tags.join(", "),
     author: post.author,
+    featured: post.featured ? "Featured" : "",
   };
 }
 
@@ -570,6 +586,12 @@ function blogStylesBlock(colours: BlogStyleColours): string[] {
       `PADDING "6px 0 6px 16px"`,
     ]),
     ...block("CLASS", "post-cover", [`RADIUS "18px"`, `SHADOW "soft"`]),
+    ...block("CLASS", "post-comment", [
+      `BORDER ${q("1px solid #E3E7EF")}`,
+      `RADIUS "14px"`,
+      `PADDING "16px 20px"`,
+      `MARGINBOTTOM "14px"`,
+    ]),
   ]);
 }
 
@@ -629,6 +651,7 @@ function dataDeclaration(project: KelikProject, rows: LiveRow[]): string[] {
     ["categories", "TEXT", false],
     ["tags", "TEXT", false],
     ["author", "TEXT", false],
+    ["featured", "TEXT", false],
   ];
   const children: string[] = [
     ...extraProps,
@@ -715,12 +738,28 @@ function blogIndexSource(
   return page.join("\n");
 }
 
+function commentLines(comments: PublicComment[], depth = 0): string[] {
+  const lines: string[] = [];
+  for (const comment of comments) {
+    lines.push(
+      ...block("DIV", null, [
+        `CLASS "post-comment"`,
+        ...classedLeaf("P", `${comment.author} · ${dateLabel(comment.createdAt, comment.createdAt)}`, "post-meta"),
+        `P ${q(comment.body)}`,
+        ...(depth < 3 ? commentLines(comment.replies, depth + 1) : []),
+      ]),
+    );
+  }
+  return lines;
+}
+
 function postPageSource(
   project: KelikProject,
   files: FileProvider,
   blog: ProjectBlog,
   post: Post,
   neighbours: { newer: Post | null; older: Post | null },
+  comments: PublicComment[] = [],
 ): string {
   const colours = blogColours(project);
   const layout = layoutName(project);
@@ -797,6 +836,9 @@ function postPageSource(
       `URL ${q(relFrom(postPath(post), blog.path))}`,
     ]),
   );
+  if (comments.length > 0) {
+    children.push(`H2 "Comments"`, ...commentLines(comments));
+  }
   children.push(...navLines);
 
   const page = [
@@ -946,11 +988,12 @@ export function prepareBlog(project: KelikProject, files: FileProvider, now: Dat
 
   const overlay: Record<string, string> = {};
   overlay[BLOG_INDEX_FILE] = blogIndexSource(project, files, blog, rows);
+  const commentStore = parseCommentsFile(files.read(COMMENTS_FILE)).store;
   visible.forEach((post, i) => {
     overlay[postFile(post)] = postPageSource(project, files, blog, post, {
       newer: i > 0 ? (visible[i - 1] as Post) : null,
       older: i < visible.length - 1 ? (visible[i + 1] as Post) : null,
-    });
+    }, publicComments(commentStore, post.slug));
   });
 
   const basePages: ProjectPageEntry[] =

@@ -973,6 +973,10 @@ class Analyzer {
         parts.every((p) => p.toLowerCase() === "auto" || isSize(p, { negative: true }));
       expected = `1-4 sizes such as "8px" or "0px auto"`;
       fallback = "8px";
+    } else if (["PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT"].includes(name)) {
+      ok = isSize(value);
+      expected = `a size such as "24px" (units: px, %, em, rem, vw)`;
+      fallback = "0px";
     } else if (["MARGINTOP", "MARGINBOTTOM", "MARGINLEFT", "MARGINRIGHT"].includes(name)) {
       ok = lower === "auto" || isSize(value, { negative: true });
       expected = `a size such as "24px" (negative values overlap, e.g. "-70px")`;
@@ -1471,7 +1475,8 @@ class Analyzer {
       "BORDER", "BORDERLEFT", "BORDERRIGHT", "BORDERTOP", "BORDERBOTTOM", "BTNBORDER", "TAGBORDER",
     ]);
     const lengthProps = new Set([
-      "SIZE", "WIDTH", "HEIGHT", "PADDING", "PADDINGSMALL", "MARGIN", "MARGINTOP", "MARGINBOTTOM",
+      "SIZE", "WIDTH", "HEIGHT", "PADDING", "PADDINGSMALL", "PADDINGTOP", "PADDINGRIGHT",
+      "PADDINGBOTTOM", "PADDINGLEFT", "MARGIN", "MARGINTOP", "MARGINBOTTOM",
       "MARGINLEFT", "MARGINRIGHT", "RADIUS", "GAP", "LINEHEIGHT", "LETTERSPACING", "RATIOS",
       "GUTTER", "SPACING", "SLIDEWIDTH", "ICONSIZE", "MINWIDTH", "ANCHOROFFSET", "INSET", "BLUR",
       "TRACKPAD", "LABELSIZE", "LIFT", "MINHEIGHT", "SIZESMALL", "WIDTHSMALL", "HEIGHTSMALL", "ICONGAP",
@@ -3555,10 +3560,12 @@ class Analyzer {
     enumCheck("HOVERREVEAL", ["true", "false"]);
     enumCheck("CARDOVERLAY", ["true", "false"]);
     enumCheck("VALIGN", ["top", "center", "bottom"]);
-    enumCheck("JUSTIFY", ["start", "space-between"]);
+    enumCheck("JUSTIFY", ["start", "center", "end", "space-between", "space-around", "space-evenly", "flex-start", "flex-end"]);
+    enumCheck("DIRECTION", ["row", "column", "row-reverse", "column-reverse"]);
+    enumCheck("ALIGNITEMS", ["start", "center", "end", "stretch", "baseline", "flex-start", "flex-end"]);
     enumCheck("ANCHOR", ["bottom", "top"]);
     enumCheck("MARKER", ["bullet", "check"]);
-    enumCheck("WRAP", ["true", "false"]);
+    enumCheck("WRAP", ["true", "false", "wrap", "nowrap", "wrap-reverse"]);
     enumCheck("FULL", ["true", "false"]);
     enumCheck("FONTSTYLE", ["italic", "normal"]);
     enumCheck("NOWRAP", ["true", "false"]);
@@ -3567,7 +3574,7 @@ class Analyzer {
     enumCheck("DISABLED", ["true", "false"]);
     enumCheck("OVERFLOW", ["hidden", "visible"]);
     enumCheck("HIDE", ["small", "mid"]);
-    enumCheck("BGSIZE", ["cover", "contain"]);
+    enumCheck("BGSIZE", ["cover", "contain", "auto"]);
     const sticky = getProp(props, "STICKY");
     if (sticky !== undefined && owner !== null && owner !== "HEADER") {
       const value = typeof sticky.value === "string" ? sticky.value.trim().toLowerCase() : "";
