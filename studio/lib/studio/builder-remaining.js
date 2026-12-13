@@ -25,7 +25,7 @@
  * "0.2"). A bare number means that section itself.
  */
 import { parse, parseBodyFragment, parseLayoutFile } from "../parser.js";
-import { CSS_PANEL_PROPS, validateClassNames } from "../builder/studio-core.js";
+import { CSS_PANEL_PROPS, uniquifyFragmentIds, validateClassNames } from "../builder/studio-core.js";
 import { quoteKelik } from "./source-blocks.js";
 function normalizeRef(address) {
     if (typeof address === "number")
@@ -1009,6 +1009,76 @@ export function moveBlock(source, from, toContainer, toIndex) {
     const insertAt = anchorLine > range.end ? anchorLine - removedCount : anchorLine;
     rest.splice(Math.max(0, Math.min(insertAt, rest.length)), 0, ...blockLines);
     return rest.join("\n");
+}
+/* ------------------------------------------------------------------ */
+/* Element delete + palette insert into a container                    */
+/* ------------------------------------------------------------------ */
+/**
+ * Delete ONE element inside a block (e.g. the supporting line under
+ * a heading) without touching its siblings or the block around it.
+ * `path: "self"` deletes the whole section, same as removeBlock.
+ * Locked elements (or a locked ancestor section) refuse.
+ */
+export function removeElement(source, address) {
+    assertUnlocked(source, address, "delete");
+    const { node } = resolveBlock(source, address);
+    const lines = source.split("\n");
+    const range = blockLineRange(lines, node);
+    lines.splice(range.start, range.end - range.start + 1);
+    return lines.join("\n");
+}
+/**
+ * Insert a Kelik body fragment (a palette block) INSIDE a container
+ * element — a Section, Container (DIV), column, … — at child
+ * position `toIndex` (default: appended last). This is how palette
+ * blocks nest: drag Heading onto a Section and the heading lands
+ * inside it, not after it. Refuses non-containers, landmarks, and
+ * list/tab/accordion parents that only accept their own item kind.
+ */
+export function insertFragmentIntoContainer(source, fragmentSource, toContainer, toIndex) {
+    assertUnlocked(source, toContainer, "edit");
+    const fragment = uniquifyFragmentIds(fragmentSource, source);
+    const { children, diagnostics } = parseBodyFragment(fragment);
+    const error = diagnostics.find((d) => d.severity === "error");
+    if (error !== undefined) {
+        throw new Error(`Block does not parse: ${error.code} ${error.message}`);
+    }
+    if (children.length === 0)
+        throw new Error("Block is empty: it contains no elements.");
+    const target = resolveBlock(source, toContainer);
+    const container = target.node;
+    if (!isContainerTarget(container)) {
+        throw new Error(`A ${kindOf(container)} cannot hold other blocks — drop the block on a section, container or column instead.`);
+    }
+    for (const child of children) {
+        if (child.kind === "Container" && LANDMARK_TAGS.has(child.tag)) {
+            throw new Error(`The ${child.tag} belongs at the top level of the page, not inside another block. Nothing was added.`);
+        }
+        if (container.kind === "Container" && container.tag === "LIST" && !(child.kind === "Leaf" && child.tag === "ITEM")) {
+            throw new Error("A list can only hold list items. Nothing was added.");
+        }
+        if (container.kind === "Tabs" && child.kind !== "Tab") {
+            throw new Error("Tabs can only hold tab panels. Nothing was added.");
+        }
+        if (container.kind === "Accordion" && child.kind !== "AccordionItem") {
+            throw new Error("An accordion can only hold its items. Nothing was added.");
+        }
+    }
+    const lines = source.split("\n");
+    const existing = childList(container);
+    const at = Math.max(0, Math.min(toIndex ?? existing.length, existing.length));
+    const anchorChild = existing[at];
+    const containerIndent = indentOf(lines[container.span.line - 1] ?? "");
+    const targetIndent = existing.length > 0
+        ? indentOf(lines[existing[0].span.line - 1] ?? "")
+        : `${containerIndent}    `;
+    const anchorLine = anchorChild
+        ? blockLineRange(lines, anchorChild).start
+        : container.span.endLine - 1; // before the container's END line
+    const fragmentLines = fragment.replace(/\n+$/, "").split("\n");
+    const fromIndent = indentOf(fragmentLines.find((l) => l.trim() !== "") ?? "");
+    lines.splice(anchorLine, 0, ...reindent(fragmentLines, fromIndent, targetIndent));
+    return lines.join("\n");
 }
 function baseName(file) {
     return (file.split("/").pop() ?? file).replace(/\.[^.]+$/, "");

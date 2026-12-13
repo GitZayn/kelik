@@ -120,3 +120,46 @@ describe("header/footer builder model", () => {
     expect(problems.some((p) => p.includes("picture"))).toBe(true);
   });
 });
+
+describe("header/footer item Advanced: class, id, custom CSS", () => {
+  it("compiles on every page with the class defined in STYLES", () => {
+    const design = defaultHeaderFooterDesign("Acme");
+    const logo = design.header.columns[0]!.items[0]!;
+    logo.className = "my-logo";
+    logo.htmlId = "site-logo";
+    logo.customCss = "color: #123456; padding: 8px";
+    expect(validateHeaderFooterDesign(design)).toEqual([]);
+    const layout = layoutFromDesign(design, "Acme");
+    expect(layout).toContain('CLASS "my-logo"');
+    expect(layout).toContain('ID "site-logo"');
+    expect(layout).toContain('COLOR "#123456"');
+    const result = compile(page("Home", "Hello"), {
+      target: "html",
+      expand: {
+        defaultLayout: "main",
+        resolveLayout: (name: string) =>
+          name === "main" ? { source: layout, file: "layouts/main.kelik" } : null,
+        pagePath: "index.html",
+        pages: [
+          { file: "index.kelik", path: "index.html", label: "Home" },
+          { file: "contact.kelik", path: "contact.html", label: "Contact" },
+        ],
+      },
+    });
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(result.html).toContain("my-logo");
+    expect(result.html).toContain("site-logo");
+  });
+
+  it("refuses bad class/id and CSS without a class", () => {
+    const design = defaultHeaderFooterDesign("Acme");
+    const item = design.footer.columns[0]!.items[0]!;
+    item.className = "9bad";
+    item.htmlId = "also bad";
+    item.customCss = "color: red !important";
+    const problems = validateHeaderFooterDesign(design).join(" ");
+    expect(problems).toMatch(/class name/);
+    expect(problems).toMatch(/id/);
+    expect(problems).toMatch(/Custom CSS/);
+  });
+});
