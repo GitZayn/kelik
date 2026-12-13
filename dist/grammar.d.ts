@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export declare const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export declare const COMPILER_VERSION = "3.20.10";
+export declare const COMPILER_VERSION = "3.20.11";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export declare const TARGETS: string[];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -69,6 +69,27 @@ export declare const BUSINESS_PROPS: PropSpec[];
 export declare const FORM_PROPS: PropSpec[];
 /** Properties allowed inside STYLE and STYLE element rules. All optional strings. */
 export declare const STYLE_PROPS: PropSpec[];
+/** Transform/placement/reveal-timing style props, also accepted directly on IMAGE/SLIDE/LINK/BUTTON/INPUT/VIDEO blocks. */
+export declare const EFFECT_STYLE_PROPS: PropSpec[];
+/** Values allowed for CURSOR. */
+export declare const CURSORS: string[];
+/** Values allowed for PLACEMENT (CSS position; POSITION is IMAGE object-position). */
+export declare const PLACEMENTS: string[];
+/** QUERY loop sort keys and orders. */
+export declare const QUERY_SORTS: string[];
+export declare const QUERY_ORDERS: string[];
+/** Placeholder fields of QUERY "posts" when no DATA "posts" table is declared. */
+export declare const QUERY_POST_FIELDS: string[];
+/** Placeholder fields of QUERY "products" when no DATA "products" table is declared. */
+export declare const QUERY_PRODUCT_FIELDS: string[];
+/**
+ * TRANSITION value check shared shape with semantic validation:
+ * comma parts of [property] duration [easing] [delay], durations
+ * in ms/s, easings named or cubic-bezier()/steps(). Anything else
+ * (url(), javascript:, unknown tokens) is dropped here and
+ * reported by semantic analysis (KL3010/KL3019).
+ */
+export declare function isValidTransition(value: string): boolean;
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
 export declare const BODY_COMMANDS: string[];
 /** Values allowed for BUTTON VARIANT. */
@@ -136,6 +157,12 @@ export interface GrammarJson {
     shadowPresets: string[];
     textTransforms: string[];
     imagePositions: string[];
+    cursors: string[];
+    placements: string[];
+    querySorts: string[];
+    queryOrders: string[];
+    queryPostFields: string[];
+    queryProductFields: string[];
     businessTypes: string[];
     formProps: PropSpec[];
     businessProps: PropSpec[];

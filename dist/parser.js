@@ -51,7 +51,7 @@ const BODY_COMMANDS = new Set([
     "FORM", "DATATABLE", "DATAFORM", "INCLUDE", "SLOT", "PAGES", "TABS",
     "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "PAYBUTTON",
     "PLAYGROUND", "PRESET", "EFFECT",
-    "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP", "CUSTOM",
+    "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
 ]);
 /**
  * STYLE property names a container may carry as leading instance
@@ -91,6 +91,10 @@ const CONTAINER_PROP_NAMES = new Set([
     "OPACITY", "MAXWIDTH", "ZINDEX",
     "PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT",
     "DIRECTION", "ALIGNITEMS",
+    // Transform / placement / reveal-timing props.
+    "TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR",
+    "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM",
+    "REVEALDURATION", "REVEALDELAY",
 ]);
 /** FORM delivery prop names (spec 3.5; DESTINATION spec 3.10), allowed as leading FORM prop lines. */
 const FORM_PROP_NAMES = new Set([
@@ -1907,7 +1911,7 @@ class Parser {
         };
     }
     /**
-     * Parse a BIND content binding (spec 3.12):
+     * Parse a BIND content binding (spec 3.12) or a QUERY loop:
      *
      *   BIND "prices" LIVE
      *       TEMPLATE
@@ -1918,20 +1922,33 @@ class Parser {
      *       REFRESH "60"
      *   END BIND
      *
-     * The header LIVE flag is optional (a LIVE prop line, or the
+     *   QUERY "posts" LIMIT "3" SORT "date" ORDER "desc"
+     *       TEMPLATE
+     *           H3 "{title}"
+     *       END TEMPLATE
+     *   END QUERY
+     *
+     * QUERY normalises onto the same Bind node (the BIND machinery
+     * renders its snapshot rows) carrying a QUERY "true" marker prop
+     * plus LIMIT/SORT/ORDER; semantic analysis and codegen apply the
+     * compile-time sort/limit and never refresh it at runtime. QUERY
+     * header props (LIMIT/SORT/ORDER/EMPTY/CLASS/ID) may sit on the
+     * header line or as prop lines in the body, like BIND props.
+     * The BIND header LIVE flag is optional (a LIVE prop line, or the
      * table's own DATA … LIVE, also makes the binding live). The
-     * TEMPLATE block holds one row's body nodes; prop lines
-     * (EMPTY/REFRESH/CLASS/ID/LIVE) may appear before or after it.
-     * Placeholder and placement validation is semantic
-     * (KL3121–KL3130); the parser only shapes the block.
+     * TEMPLATE block holds one row's body nodes; prop lines may
+     * appear before or after it. Placeholder and placement
+     * validation is semantic (KL3121–KL3130, KL3177); the parser
+     * only shapes the block.
      */
-    parseBind() {
-        const opener = this.advance(); // BIND
-        this.blockStack.push("END BIND");
+    parseBind(kind) {
+        const opener = this.advance(); // BIND / QUERY
+        this.blockStack.push(`END ${kind}`);
         let last = opener;
         let table = "";
         let tableSpan;
         let live = false;
+        const props = [];
         const nameToken = this.peek();
         if (nameToken.kind === "String") {
             this.advance();
@@ -1940,16 +1957,42 @@ class Parser {
             last = nameToken;
         }
         else {
-            this.report("KL2001", `Expected a quoted table name after BIND, found ${describe(nameToken)}`, nameToken.span);
+            this.report("KL2001", kind === "QUERY"
+                ? `Expected a quoted source after QUERY ("posts", "products" or a DATA table name), found ${describe(nameToken)}`
+                : `Expected a quoted table name after BIND, found ${describe(nameToken)}`, nameToken.span);
             this.skipToNextLine();
         }
-        if (this.isWord(this.peek(), "LIVE")) {
+        if (kind === "BIND" && this.isWord(this.peek(), "LIVE")) {
             live = true;
             last = this.advance();
         }
+        if (kind === "QUERY" && table !== "") {
+            // Normalisation marker (see above); span is the QUERY word.
+            props.push({ name: "QUERY", value: "true", span: opener.span, valueSpan: opener.span });
+            // Header props: LIMIT "3" SORT "date" ORDER "desc" …
+            for (;;) {
+                const word = this.wordOf(this.peek());
+                if (word === null || !["LIMIT", "SORT", "ORDER", "EMPTY", "CLASS", "ID"].includes(word))
+                    break;
+                const propToken = this.advance();
+                const valueToken = this.peek();
+                if (valueToken.kind !== "String" && valueToken.kind !== "Boolean" &&
+                    valueToken.kind !== "Keyword" && valueToken.kind !== "Identifier") {
+                    this.report("KL2001", `Expected a value after ${word} in QUERY header, found ${describe(valueToken)}`, valueToken.span);
+                    break;
+                }
+                this.advance();
+                props.push({
+                    name: word,
+                    value: valueToken.kind === "Boolean" ? tokenBoolean(valueToken) : tokenText(valueToken),
+                    span: spanBetween(propToken.span, valueToken.span),
+                    valueSpan: valueToken.span,
+                });
+                last = valueToken;
+            }
+        }
         if (table !== "")
-            last = this.expectEndOfLine("BIND", last);
-        const props = [];
+            last = this.expectEndOfLine(kind, last);
         let template = [];
         let closed = false;
         for (;;) {
@@ -1959,7 +2002,7 @@ class Parser {
             const token = this.peek();
             const word = this.wordOf(token);
             if (word === "END") {
-                last = this.consumeEnd("BIND");
+                last = this.consumeEnd(kind);
                 closed = true;
                 break;
             }
@@ -1982,7 +2025,7 @@ class Parser {
             }
         }
         if (!closed)
-            this.reportUnclosed("BIND", "Unclosed BIND block: missing END BIND", opener.span);
+            this.reportUnclosed(kind, `Unclosed ${kind} block: missing END ${kind}`, opener.span);
         this.blockStack.pop();
         return {
             kind: "Bind",
@@ -2307,10 +2350,12 @@ class Parser {
         if (word === "DATATABLE" || word === "DATAFORM" || word === "DATASTATS")
             return this.parseDataView(word);
         if (word === "BIND")
-            return this.parseBind();
+            return this.parseBind("BIND");
+        if (word === "QUERY")
+            return this.parseBind("QUERY");
         if (word === "TEMPLATE") {
             const opener = this.advance();
-            this.report("KL3126", 'TEMPLATE blocks belong inside BIND — wrap this TEMPLATE in a BIND "table" block', opener.span);
+            this.report("KL3126", 'TEMPLATE blocks belong inside BIND or QUERY — wrap this TEMPLATE in a BIND "table" or QUERY "posts" block', opener.span);
             this.skipToNextLine();
             this.parseChildren("TEMPLATE", opener);
             return null;
