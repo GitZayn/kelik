@@ -28,7 +28,7 @@ const errors = (src: string) =>
 describe("Builder CSS panel (3.20.9)", () => {
   it("panel covers spacing, typography, colours, size, border, effects", () => {
     const groups = CSS_PANEL_GROUPS.map((g) => g.id);
-    expect(groups).toEqual(["spacing", "typography", "colours", "background", "size", "flex", "border", "effects", "motion", "position"]);
+    expect(groups).toEqual(["size", "spacing", "typography", "colours", "background", "flex", "border", "effects", "motion", "position"]);
     const props = CSS_PANEL_GROUPS.flatMap((g) => g.fields.map((f) => f.prop));
     for (const p of ["PADDING", "MARGIN", "FONT", "SIZE", "WEIGHT", "LINEHEIGHT", "COLOR", "BACKGROUND", "WIDTH", "MAXWIDTH", "HEIGHT", "GAP", "DISPLAY", "BORDER", "RADIUS", "SHADOW", "OPACITY", "ZINDEX", "REVEAL", "TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR", "REVEALDURATION", "REVEALDELAY", "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM"]) {
       expect(props).toContain(p);

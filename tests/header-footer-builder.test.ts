@@ -434,3 +434,78 @@ describe("POST header-footer-design/apply", () => {
     expect(readFileSync(path.join(dir, "layouts/main.kelik"), "utf8")).toBe(written);
   });
 });
+
+describe("header/footer column class/id/custom CSS", () => {
+  it("column advanced fields land on the column DIV in header and footer", () => {
+    const design = defaultHeaderFooterDesign("Acme Driving");
+    design.header.columns[0] = {
+      ...design.header.columns[0]!,
+      className: "brand-col",
+      htmlId: "header-brand-col",
+      customCss: "background: #123456; padding: 8px",
+    };
+    design.footer.columns[1] = {
+      ...design.footer.columns[1]!,
+      className: "footer-menu-col",
+      htmlId: "footer-menu-col",
+      customCss: "background: #654321",
+    };
+    expect(validateHeaderFooterDesign(design)).toEqual([]);
+    const layout = layoutFromDesign(design, "Acme Driving");
+    expect(layout).toContain('CLASS "brand-col"');
+    expect(layout).toContain('ID "header-brand-col"');
+    expect(layout).toContain('CLASS "footer-menu-col"');
+    expect(layout).toContain('BACKGROUND "#123456"');
+    expect(layout).toContain('BACKGROUND "#654321"');
+    const result = compile(page("Home", "Hello"), {
+      target: "html",
+      expand: {
+        defaultLayout: "main",
+        resolveLayout: (name: string) =>
+          name === "main" ? { source: layout, file: "layouts/main.kelik" } : null,
+      },
+    });
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(result.html).toContain('id="header-brand-col"');
+    expect(result.html).toContain("brand-col");
+    expect(result.html).toContain("#123456");
+    expect(result.html).toContain('id="footer-menu-col"');
+    expect(result.html).toContain("#654321");
+  });
+
+  it("a single styled column is wrapped so its CSS is not lost", () => {
+    const design = defaultHeaderFooterDesign("Acme");
+    design.header.columns = [{
+      id: "only",
+      items: [newChromeItem("logo", "Acme")],
+      className: "only-col",
+      htmlId: "only-col",
+      customCss: "padding: 20px",
+    }];
+    const layout = layoutFromDesign(design, "Acme");
+    expect(layout).toMatch(/DIV\n\s+CLASS "only-col"\n\s+ID "only-col"/);
+    expect(layout).toContain('PADDING "20px"');
+  });
+
+  it("column custom CSS without a class is refused, naming the column", () => {
+    const design = defaultHeaderFooterDesign("Acme");
+    design.footer.columns[0] = { ...design.footer.columns[0]!, customCss: "color: red" };
+    const problems = validateHeaderFooterDesign(design);
+    expect(problems.some((p) => p.includes("column 1") && p.includes("class"))).toBe(true);
+  });
+
+  it("both Studios ship identical column-select UI", () => {
+    const hosted = readFileSync("studio/header-footer-builder-ui.js", "utf8");
+    const editor = readFileSync("editor/ui/header-footer-builder-ui.js", "utf8");
+    expect(editor).toBe(hosted);
+    for (const hook of [
+      "data-hfb-colhead",
+      "data-hfb-preview-col",
+      "data-hfb-colfield",
+      "hfb-column-editor",
+      "selectColumn",
+    ]) {
+      expect(hosted, hook).toContain(hook);
+    }
+  });
+});

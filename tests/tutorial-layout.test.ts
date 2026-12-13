@@ -336,7 +336,7 @@ describe("html target: tutorial layout parity", () => {
     expect(html).toContain("aside a.active{background:#04AA6D");
     expect(html).toContain("th{background:#04AA6D");
     expect(html).toContain("button.dark{background:#282A35");
-    expect(html).toContain("@media(max-width:759px)");
+    expect(html).toContain("@media(max-width:760px)");
     // Header band + section band backgrounds from STYLE.
     expect(html).toContain("background:#282A35");
     expect(html).toContain("background:#FFF4A3");

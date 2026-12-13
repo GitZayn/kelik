@@ -458,9 +458,13 @@ END PAGE
     // by normalisedHash, and Live-Data adds no bytes to a page
     // without BIND (runtime, config and proof.live absent).
     // Fixture content and mirror unchanged.
+    // Recaptured for the MAK parity pack: canvas runtime gained
+    // fullbleed sections, overlay carousel controls, traffic list
+    // markers, header-nav nowrap shrink, row/col percentage widths
+    // and the unified 760px breakpoint.
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "ff455eff8c2cefe5b0d4c586c6605400771378e96be50956beff97cb935f9923",
+      "1cdb749e84b2c1974139bb3d83337cbee7eb95d4e0ae1ee2c8d1e366fe4f8c9f",
     );
   });
 });
