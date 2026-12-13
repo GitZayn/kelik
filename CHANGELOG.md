@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.20.8] — Database password optional (2026-12-13)
+
+- MySQL/Postgres database setup no longer blocks an empty
+  password: local databases (XAMPP/WAMP root) often have none.
+  The field is labelled "Password (optional)" with helper text
+  "Leave blank if your database has no password"; the server
+  accepts blank for test, table plan and installation.
+
 ## [3.20.7] — Verified badge toggle (2026-12-13)
 
 - The "Built with Kelik · verified" footer badge is now the owner's
