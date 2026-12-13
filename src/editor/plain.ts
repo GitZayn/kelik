@@ -105,3 +105,21 @@ export function applyFixEdits(source: string, edits: TextEdit[]): string {
   }
   return out;
 }
+
+/** Unique plain reasons for refusal messages — never repeat the
+ * same sentence (Zain saw it three times). Includes the file and
+ * technical detail once so the problem is specific. */
+export function dedupePlainReasons(problems: PlainDiagnostic[], limit = 3): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of problems) {
+    if (p.severity !== "error") continue;
+    const where = p.file ? ` (${p.file})` : "";
+    const text = `${p.plain}${where}`;
+    if (seen.has(p.plain)) continue;
+    seen.add(p.plain);
+    out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}

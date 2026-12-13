@@ -302,7 +302,10 @@ interface Ctx {
 }
 
 function pagePath(ctx: Ctx, kind: PageKind): string {
-  return ctx.pages.find((p) => p.kind === kind)?.path ?? "contact.html";
+  // Blank/minimal sites may only have the home page: never link
+  // to a page that was not generated (broken-link error on a
+  // fresh blank site). Fall back to the first generated page.
+  return ctx.pages.find((p) => p.kind === kind)?.path ?? ctx.pages[0]?.path ?? "index.html";
 }
 
 function ctaLinks(ctx: Ctx, level: number): string[] {

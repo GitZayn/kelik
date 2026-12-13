@@ -178,10 +178,29 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
       if (singleSite) {
         throw new EditorError("KE-FORBIDDEN", "This Studio is opened on a single site. Open the parent folder to create more sites.");
       }
+      // Nothing is required to create a website: no brief at all,
+      // an empty brief, and { blank: true } all succeed. Blank is
+      // the minimal project (home page + layout/styles, admin on)
+      // for people who want to build their own theme from scratch;
+      // an empty brief gets the full default site. Name/type
+      // default inside validateBrief ("My Website" /
+      // "generic-business").
+      const rawInput = (briefInput ?? {}) as Record<string, unknown>;
+      const blank = rawInput.blank === true;
+      const brief = JSON.parse(JSON.stringify(blank
+        ? {
+            // A name/type may ride along; both still default in
+            // validateBrief when absent, and typed-wrong values
+            // still error there.
+            ...("name" in rawInput ? { name: rawInput.name } : {}),
+            ...("type" in rawInput ? { type: rawInput.type } : {}),
+            pages: ["home"],
+          }
+        : rawInput)) as Record<string, unknown>;
+      const stagedFiles = blank ? [] : staged;
       // Rewrite staged photo references to their final asset paths.
-      const brief = JSON.parse(JSON.stringify(briefInput ?? {})) as Record<string, unknown>;
       const photos = Array.isArray(brief.photos) ? (brief.photos as Record<string, unknown>[]) : [];
-      const stagedById = new Map(staged.map((s) => [s.id, s]));
+      const stagedById = new Map(stagedFiles.map((s) => [s.id, s]));
       for (const photo of photos) {
         const src = typeof photo.src === "string" ? photo.src : "";
         if (src.startsWith("staging:")) {
@@ -217,7 +236,7 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
       const config = JSON.parse(readFileSync(kelikJsonPath, "utf8")) as Record<string, unknown>;
       config.admin = true;
       writeFileSync(kelikJsonPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-      for (const file of staged) {
+      for (const file of stagedFiles) {
         const destination = path.join(dir, "assets", file.filename);
         mkdirSync(path.dirname(destination), { recursive: true });
         writeFileSync(destination, file.bytes);
@@ -225,7 +244,7 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
       // Register the photos in the new site's media library
       // (spec 3.13): responsive variants + kelik-assets.json, so
       // the first publish already serves phone-sized images.
-      if (staged.length > 0) {
+      if (stagedFiles.length > 0) {
         try {
           const { LocalStore } = await import("./store.js");
           const { registerExistingUpload } = await import("../studio/media.js");
@@ -236,7 +255,7 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
             const alt = typeof photo.alt === "string" ? photo.alt : "";
             if (src) altByPath.set(src, alt);
           }
-          for (const file of staged) {
+          for (const file of stagedFiles) {
             const rel = `assets/${file.filename}`;
             await registerExistingUpload(store, rel, file.bytes, altByPath.get(rel) ?? "");
           }
@@ -245,7 +264,7 @@ export function startStudioServer(rootDir: string, options: StudioServerOptions 
           // with the originals if image processing is unavailable.
         }
       }
-      return { id, todos: result.todos };
+      return { id, name, blank, todos: result.todos };
     },
     authStore: new WorkspaceAuth(root),
   });
