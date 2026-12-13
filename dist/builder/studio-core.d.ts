@@ -138,8 +138,16 @@ export declare function insertSnippet(source: string, atIndex: number, snippetBo
  * from `listSections` for the same source. Returns printed source.
  */
 export declare function setSectionText(source: string, sectionIndex: number, textPath: string, newText: string): string;
+/** True when Builder can style this element (it carries props). */
+export declare function isStyleableKind(kind: string): boolean;
 /** Read a section's style props, split into base / mobile / tablet. */
 export declare function getSectionStyleProps(source: string, sectionIndex: number): SectionStyleProps;
+/**
+ * Read one element's style props (the section itself at path "self",
+ * or a nested heading/button/image/container at a node path like
+ * "0.2"), split into base / tablet / mobile / hover.
+ */
+export declare function getElementStyleProps(source: string, sectionIndex: number, nodePath: string): SectionStyleProps;
 /**
  * Set a style prop on a container section. Without `breakpoint` the
  * prop is written as an instance prop; with `"mobile"` / `"tablet"`
@@ -147,6 +155,12 @@ export declare function getSectionStyleProps(source: string, sectionIndex: numbe
  * (see the module header). An empty value removes the prop.
  */
 export declare function setSectionProp(source: string, sectionIndex: number, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover"): string;
+/**
+ * Set a style prop on one element (section or nested element at
+ * `nodePath`). Desktop writes an instance prop on that element;
+ * tablet/mobile/hover write its generated studio-* class variant.
+ */
+export declare function setElementProp(source: string, sectionIndex: number, nodePath: string, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover"): string;
 /** Parse and re-print a page source in canonical form. */
 export declare function roundTrip(source: string): string;
 /** List the DATA tables declared on a page, with their fields. */
@@ -176,12 +190,16 @@ export declare function listPageIds(source: string): string[];
  * are preserved.
  */
 export declare function setSectionClasses(source: string, sectionIndex: number, input: string): string;
+/** Set the user classes on one element (section or nested element). */
+export declare function setElementClasses(source: string, sectionIndex: number, nodePath: string, input: string): string;
 /**
  * Set the element id on a block. Ids are unique per page: a duplicate
  * is refused with the reason, so anchor links (#id) always land on
  * exactly one element.
  */
 export declare function setSectionId(source: string, sectionIndex: number, id: string): string;
+/** Set the element id on one element (section or nested element). */
+export declare function setElementId(source: string, sectionIndex: number, nodePath: string, id: string): string;
 /**
  * Scoped custom CSS: simple `.class { prop: value; }` rules are stored
  * as STYLES class definitions in the page source, so verify still
@@ -197,9 +215,18 @@ export interface CssPanelField {
     /** Kelik style prop written to source, e.g. "PADDING". */
     prop: string;
     label: string;
-    kind: "color" | "text" | "select";
+    /**
+     * color: picker + text. spacing: four linked side fields + unit
+     * (writes `sides` props). image: URL field + media picker.
+     * ratios: visual column-ratio presets + text.
+     */
+    kind: "color" | "text" | "select" | "spacing" | "image" | "ratios";
     placeholder?: string;
     options?: readonly string[];
+    /** Plain-language labels for select option values. */
+    optionLabels?: Readonly<Record<string, string>>;
+    /** Per-side props for a spacing field, top/right/bottom/left. */
+    sides?: readonly [string, string, string, string];
 }
 /** A labelled group of CSS panel controls. Shared by both Studios. */
 export interface CssPanelGroup {
@@ -217,6 +244,25 @@ export interface CssPanelGroup {
 export declare const CSS_PANEL_GROUPS: readonly CssPanelGroup[];
 /** Every prop the CSS panel may write. Anything else is refused. */
 export declare const CSS_PANEL_PROPS: ReadonlySet<string>;
+/** Units offered by the per-side spacing controls. */
+export declare const SPACING_UNITS: readonly string[];
+export interface SpacingSides {
+    top: string;
+    right: string;
+    bottom: string;
+    left: string;
+}
+/**
+ * Expand a spacing shorthand ("48px 24px") into four sides. A side
+ * prop (PADDINGTOP…) in `values` wins over the shorthand component.
+ */
+export declare function spacingSides(values: Record<string, string>, field: CssPanelField): SpacingSides;
+/**
+ * Props record for a per-side spacing edit: writes the four side
+ * props and clears the shorthand, so one side can differ per device
+ * without fighting the shorthand. All sides empty clears everything.
+ */
+export declare function spacingProps(field: CssPanelField, sides: SpacingSides): Record<string, string>;
 /** Device/state a CSS panel edit targets. */
 export type CssPanelDevice = "desktop" | "tablet" | "mobile" | "hover";
 /**
@@ -226,7 +272,7 @@ export type CssPanelDevice = "desktop" | "tablet" | "mobile" | "hover";
  * different padding, size or colour on each device. An empty value
  * removes that prop for that device only.
  */
-export declare function applyCssPanelProps(source: string, sectionIndex: number, props: Record<string, string>, device?: CssPanelDevice): string;
+export declare function applyCssPanelProps(source: string, sectionIndex: number, props: Record<string, string>, device?: CssPanelDevice, nodePath?: string): string;
 /**
  * Per-element custom CSS (declarations only, no selector). Stored in
  * the element's generated studio-* class — base for desktop, the
@@ -236,23 +282,45 @@ export declare function applyCssPanelProps(source: string, sectionIndex: number,
  * the same device live in the same variant and are kept); clear a
  * single value from its visual control.
  */
-export declare function applyElementCss(source: string, sectionIndex: number, css: string, device?: CssPanelDevice): string;
+export declare function applyElementCss(source: string, sectionIndex: number, css: string, device?: CssPanelDevice, nodePath?: string): string;
 /** This element's custom CSS for one device, as declarations text. */
-export declare function readElementCss(source: string, sectionIndex: number, device?: CssPanelDevice): string;
+export declare function readElementCss(source: string, sectionIndex: number, device?: CssPanelDevice, nodePath?: string): string;
+/** Per-device visibility of one element (true = visible). */
+export interface ElementVisibility {
+    desktop: boolean;
+    tablet: boolean;
+    mobile: boolean;
+}
 /** One row in the Builder navigator (layers) tree. */
 export interface NavigatorNode {
-    /** Section index for top-level rows; -1 for child rows. */
+    /** Section (top-level block) index this element belongs to. */
     index: number;
+    /** Node path inside the section: "self" or "0.2" (see header). */
+    path: string;
     kind: string;
     label: string;
     depth: number;
+    /** False for tab/accordion items, which carry no style props. */
+    styleable: boolean;
+    /** Eye state per device. */
+    visibility: ElementVisibility;
     children: NavigatorNode[];
 }
+/** Visibility (eye state) of one element per device. */
+export declare function getElementVisibility(source: string, sectionIndex: number, nodePath?: string): ElementVisibility;
+/**
+ * Show/hide one element on one device. Hiding writes DISPLAY "none"
+ * for that device only (instance prop on desktop, studio-* class
+ * variant on tablet/mobile); showing removes it (and a HIDE prop
+ * that would keep it hidden on that device).
+ */
+export declare function setElementVisibility(source: string, sectionIndex: number, nodePath: string, device: "desktop" | "tablet" | "mobile", visible: boolean): string;
 /**
  * Navigator (layers) tree: every top-level block with its nested
- * elements underneath, so the owner can see the page structure and
- * jump to a block. Child rows are structure only until nested
- * element selection ships (docs/BUILDER-GAP.md P1).
+ * elements underneath. Every row is selectable — clicking a nested
+ * heading, button or image selects that element (section index +
+ * node path) and the CSS panel styles it individually. The eye on
+ * each row shows per-device visibility.
  */
 export declare function listNavigator(source: string): NavigatorNode[];
 /**
