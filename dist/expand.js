@@ -16,6 +16,19 @@
 import { error, warning } from "./diagnostics.js";
 import { getProp, walkBody, } from "./ast.js";
 import { parseBodyFragment, parseLayoutFile } from "./parser.js";
+/**
+ * Pick the website's one shared layout: "main" when present,
+ * otherwise the first declared layout, otherwise a layouts/main.kelik
+ * file that exists even without a kelik.json entry.
+ */
+export function defaultLayoutName(layouts, mainLayoutFileExists = false) {
+    if (layouts["main"])
+        return "main";
+    const names = Object.keys(layouts);
+    if (names.length > 0)
+        return names[0];
+    return mainLayoutFileExists ? "main" : null;
+}
 const MAX_INCLUDE_DEPTH = 16;
 const MAX_COMPONENT_DEPTH = 16;
 /** Deep-clone an AST fragment (spans are plain data, JSON-safe). */
@@ -584,9 +597,17 @@ function fillSlot(nodes, content, state) {
     return out;
 }
 function applyLayout(page, options, registry, diagnostics) {
-    if (page.layout === null)
+    // Explicit opt-out: LAYOUT "none" is the only way a page hides
+    // the website's shared header/footer.
+    if (page.layout !== null && page.layout.name.trim().toLowerCase() === "none")
         return null;
-    const { name, span } = page.layout;
+    const effectiveLayout = page.layout ??
+        (options.defaultLayout
+            ? { name: options.defaultLayout, span: page.span }
+            : null);
+    if (effectiveLayout === null)
+        return null;
+    const { name, span } = effectiveLayout;
     const resolved = options.resolveLayout?.(name) ?? null;
     if (resolved === null) {
         diagnostics.push(error("KL3039", options.resolveLayout
@@ -624,8 +645,23 @@ function applyLayout(page, options, registry, diagnostics) {
     const layoutChildren = layout.body
         ? expandIncludes(layout.body.children, options, registry, diagnostics, [resolved.file], resolved.file)
         : [];
+    // One header, one footer: when the shared layout already carries
+    // a top-level HEADER/FOOTER, a page's own top-level copy is the
+    // same site chrome written twice — drop the page copy (with a
+    // warning) so every page shows the identical header/footer and
+    // editing the layout once updates the whole website.
+    const layoutChrome = new Set(layoutChildren
+        .filter((n) => n.kind === "Container" && (n.tag === "HEADER" || n.tag === "FOOTER"))
+        .map((n) => n.tag));
+    const ownContent = pageContent.filter((node) => {
+        if (node.kind === "Container" && layoutChrome.has(node.tag)) {
+            diagnostics.push(warning("KL3039", `This page has its own ${node.tag}, but the website's shared layout already provides the same ${node.tag.toLowerCase()} on every page — the page copy was left out. Edit the layout once to change it everywhere, or write LAYOUT "none" on this page to hide the shared header/footer here.`, node.span));
+            return false;
+        }
+        return true;
+    });
     const state = { slots: 0 };
-    const mergedChildren = fillSlot(layoutChildren, pageContent, state);
+    const mergedChildren = fillSlot(layoutChildren, ownContent, state);
     if (state.slots === 0) {
         diagnostics.push(error("KL3039", `Layout "${name}" has no SLOT: add SLOT "content" where the page content belongs`, span));
     }

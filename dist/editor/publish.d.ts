@@ -13,7 +13,7 @@
  * site stays exactly as it was. The client sees the plain-language
  * reason (plain.ts), never a half-built site.
  */
-import type { ExpandOptions } from "../expand.js";
+import { type ExpandOptions } from "../expand.js";
 import type { KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
 import { type PlainDiagnostic } from "./plain.js";

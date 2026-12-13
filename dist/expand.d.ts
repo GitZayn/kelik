@@ -38,6 +38,15 @@ export interface ProjectPage {
 export interface ExpandOptions {
     resolveInclude?: IncludeResolver;
     resolveLayout?: LayoutResolver;
+    /**
+     * Site chrome (Zain, 2026-12-13): the website's one shared
+     * layout — its header and footer are defined once and applied
+     * automatically to EVERY page (pages, posts, archive, single,
+     * 404, search, shop) that does not name its own LAYOUT. A page
+     * hides the shared header/footer only explicitly, with
+     * LAYOUT "none". Null/absent = no shared layout in this project.
+     */
+    defaultLayout?: string | null;
     /** Design tokens by name (kelik.json "tokens"). */
     tokens?: Record<string, string>;
     /** Project class library (spec 3.4, kelik.json "styles" file), merged under layout/page classes. */
@@ -59,6 +68,12 @@ export interface ExpandOptions {
     /** Diagnostics from loading externalComponents (parse errors etc.). */
     externalComponentDiagnostics?: Diagnostic[];
 }
+/**
+ * Pick the website's one shared layout: "main" when present,
+ * otherwise the first declared layout, otherwise a layouts/main.kelik
+ * file that exists even without a kelik.json entry.
+ */
+export declare function defaultLayoutName(layouts: Record<string, string>, mainLayoutFileExists?: boolean): string | null;
 /** Normalise a link URL / page path for ACTIVE comparison. */
 export declare function normalizePagePath(path: string): string;
 /**
