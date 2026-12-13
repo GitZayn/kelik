@@ -172,6 +172,16 @@ function expandOneUse(
   stack: string[],
 ): BodyNode[] {
   const component = components.get(node.component);
+  if (component === undefined && node.origin?.command === "EXTENSION") {
+    diagnostics.push(
+      warning(
+        "KL3178",
+        `EXTENSION "${node.component}" is not installed yet: install the extension that provides the "${node.component}" component, or declare COMPONENT "${node.component}" on this page. A placeholder is rendered until then.`,
+        node.nameSpan ?? node.span,
+      ),
+    );
+    return [placeholderLeaf(`Extension component "${node.component}" will appear here once it is installed.`, node.span)];
+  }
   if (component === undefined) {
     const suggestion = suggestName(node.component, [...components.keys()]);
     const diag = error(
@@ -606,6 +616,17 @@ function expandOneInclude(
     return [];
   }
   const resolved = options.resolveInclude?.(node.path, fromFile) ?? null;
+  if (resolved === null && node.origin?.command === "TEMPLATEPART") {
+    const partName = node.origin.arg ?? node.path;
+    diagnostics.push(
+      warning(
+        "KL3178",
+        `TEMPLATEPART "${partName}" could not be resolved: create ${node.path} with the part's body commands. A placeholder is rendered until then.`,
+        node.pathSpan ?? node.span,
+      ),
+    );
+    return [placeholderLeaf(`Template part "${partName}" will appear here once ${node.path} exists.`, node.span)];
+  }
   if (resolved === null) {
     diagnostics.push(
       error(
@@ -861,6 +882,11 @@ function makeLink(label: string, url: string, active: boolean, span: SourceSpan)
   return { kind: "Link", props, text: null, span };
 }
 
+/** Visible placeholder for a block whose target is not installed yet. */
+function placeholderLeaf(text: string, span: SourceSpan): BodyNode {
+  return { kind: "Leaf", tag: "P", text, span };
+}
+
 function expandPagesNodes(
   nodes: BodyNode[],
   options: ExpandOptions,
@@ -871,6 +897,16 @@ function expandPagesNodes(
     if (node.kind === "Pages") {
       const pages = options.pages ?? [];
       if (pages.length === 0) {
+        if (node.origin?.command === "PAGELIST") {
+          const empty = node.origin.props.find((p) => p.name === "EMPTY");
+          out.push(placeholderLeaf(
+            typeof empty?.value === "string" && empty.value.trim() !== ""
+              ? empty.value
+              : "Page list appears here once the project pages are known.",
+            node.span,
+          ));
+          continue;
+        }
         diagnostics.push(
           warning(
             "KL3039",
@@ -1015,6 +1051,7 @@ function allPropLists(page: PageNode): Prop[][] {
       node.kind === "Input" ||
       node.kind === "Video" ||
       node.kind === "Slide" ||
+      node.kind === "Audio" ||
       node.kind === "Custom"
     ) {
       lists.push(node.props ?? []);

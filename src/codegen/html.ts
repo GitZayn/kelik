@@ -117,15 +117,20 @@ import {
   proofMetaTag,
   type AssembledDocument,
 } from "../proof.js";
+import { isSafeCssValue, safeUrl } from "../safety.js";
 
 /** Helpers handed to plugin renderers. */
 export interface PluginHelpers {
   escapeHtml: (text: string) => string;
   escapeAttr: (text: string) => string;
+  /** Allowlist a URL for href/src (disallowed schemes and
+   * protocol-relative hosts become "#"). escapeAttr alone does
+   * not stop a javascript: href. */
+  safeUrl: (url: string) => string;
   getProp: typeof getProp;
 }
 
-export const pluginHelpers: PluginHelpers = { escapeHtml, escapeAttr, getProp };
+export const pluginHelpers: PluginHelpers = { escapeHtml, escapeAttr, safeUrl, getProp };
 
 /** Resolve a plugin command by its full or bare name. */
 export function pluginCommand(registry: PluginRegistry | undefined, node: PluginNode) {
@@ -160,18 +165,6 @@ function propTruthy(props: Prop[], name: string): boolean {
   if (!prop) return false;
   if (prop.value === true) return true;
   return typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE";
-}
-
-/**
- * Block URL schemes that execute script. Everything else (http,
- * https, mailto, tel, fragments, relative paths, data:image) passes
- * through and is attribute-escaped at emission.
- */
-function safeUrl(url: string): string {
-  const trimmed = url.trim();
-  if (/^(javascript|vbscript)\s*:/i.test(trimmed)) return "#";
-  if (/^data\s*:\s*text\/html/i.test(trimmed)) return "#";
-  return trimmed;
 }
 
 const LANGUAGES: Record<string, string> = {
@@ -246,12 +239,6 @@ const SHADOW_CSS: Record<string, string> = {
   card: "0 12px 34px rgba(0,0,0,0.35)",
   soft: "0 6px 18px rgba(0,0,0,0.18)",
 };
-
-function isSafeCssValue(value: string): boolean {
-  if (/[{};<>\n\r]/.test(value)) return false;
-  const lower = value.toLowerCase();
-  return !lower.includes("url(") && !lower.includes("expression(");
-}
 
 /**
  * Inline style for an element's instance props (spec 3.4 full
@@ -769,6 +756,16 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
       }
       return `<video controls preload="metadata" playsinline src="${escapeAttr(src)}"${poster}${label}${cls}${style}${ixAttrs(props, ctx)}></video>`;
     }
+    case "Audio": {
+      // Native controls, never autoplay; TITLE is the accessible
+      // name. No visible text token (like plain VIDEO).
+      const src = safeUrl(propString(props, "SOURCE") ?? propString(props, "SRC") ?? "");
+      const title = propString(props, "TITLE") ?? "Audio";
+      const loop = propTruthy(props, "LOOP") ? " loop" : "";
+      const style = instanceStyle(props, "AUDIO");
+      const cls = classAttr(node, props, ctx);
+      return `<audio controls preload="metadata" src="${escapeAttr(src)}" aria-label="${escapeAttr(title)}"${loop}${cls}${style}${ixAttrs(props, ctx)}></audio>`;
+    }
   }
 }
 
@@ -823,7 +820,9 @@ function renderBind(node: BindNode, ctx: RenderContext): string {
     : "";
   const empty =
     binding.snapshot.length === 0
-      ? `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
+      ? node.fallback !== undefined && node.fallback.length > 0
+        ? node.fallback.map((child) => renderNode(child, false, ctx, false)).join("")
+        : `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
       : `<p class="k-bind-empty" data-kelik-bind-empty hidden></p>`;
   const queryAttr = query ? ` data-kelik-query="${escapeAttr(binding.table)}"` : "";
   return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${queryAttr}${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
@@ -1706,7 +1705,8 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
         node.kind === "Button" ||
         node.kind === "Input" ||
         node.kind === "Video" ||
-        node.kind === "Slide"
+        node.kind === "Slide" ||
+        node.kind === "Audio"
       ) {
         return renderPropBlock(node, inForm, ctx);
       }
@@ -2227,7 +2227,11 @@ export function astVisibleTokens(
         const binding = liveByNode.get(node);
         if (binding !== undefined) {
           if (binding.snapshot.length === 0) {
-            tokens.push(binding.emptyText);
+            if (node.fallback !== undefined && node.fallback.length > 0) {
+              for (const child of node.fallback) walk(child);
+            } else {
+              tokens.push(binding.emptyText);
+            }
           } else {
             for (const row of binding.snapshot) {
               for (const child of substituteTemplate(node.template, row)) walk(child);

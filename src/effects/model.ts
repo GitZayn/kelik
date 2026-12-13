@@ -342,7 +342,7 @@ export function containerEffectKinds(container: ContainerNode): string[] {
  * are excluded — they never receive reveal attributes.
  */
 const REVEALABLE_KINDS: ReadonlySet<string> = new Set([
-  "Leaf", "Container", "Form", "Image", "Link", "Button", "Input", "Video",
+  "Leaf", "Container", "Form", "Image", "Link", "Button", "Input", "Video", "Audio",
   "Tabs", "Accordion", "Countdown", "OpenHours", "Playground",
   "DataTable", "DataForm", "DataStats", "Call", "PayButton",
   "Counter", "Steps", "Mosaic",

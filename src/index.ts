@@ -19,6 +19,8 @@ export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEF
 export { buildScene, buildSceneWithEdit, focusOrder, type FocusEntry, type SceneNode } from "./codegen/canvas.js";
 export {
   applySpanEdit,
+  embeddedSecretFindings,
+  redactEmbeddedSecrets,
   escapeKelikString,
   kelikLiteral,
   makeEditSpan,
@@ -28,6 +30,7 @@ export {
   unescapeKelikLiteral,
   EDIT_JS_HELPERS,
   type EditSpan,
+  type EmbeddedSecretFinding,
   type SpanEditResult,
 } from "./edit.js";
 export { verifyDocument, deriveCustom, type VerifyClaim, type VerifyReport } from "./verify.js";
@@ -956,6 +959,20 @@ export {
   BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey,
   validateReminderConfig, parseReminderConfig, dueReminders,
   markReminderSent, markRemindersSent, reminderMessage,
+  reminderEndpointProblem, reminderPayload,
+  sendDueReminders, sendBookingReminders,
   type ReminderChannel, type ReminderRule, type ReminderConfig,
-  type DueReminder,
+  type DueReminder, type ReminderFetch, type SendRemindersOptions,
+  type ReminderSendResult, type SendRemindersOutcome,
 } from "./studio/booking.js";
+export * from "./studio/media-attachment.js";
+export * from "./studio/theme-variations.js";
+export * from "./studio/template-generation.js";
+export * from "./studio/extension-hooks.js";
+export * from "./studio/application-passwords.js";
+export * from "./studio/post-autosave.js";
+export * from "./studio/host-probe.js";
+export * from "./studio/migration-import.js";
+export * from "./studio/hosted-content-api.js";
+export * from "./studio/payments.js";
+export * from "./studio/entry-pages.js";

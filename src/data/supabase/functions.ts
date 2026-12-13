@@ -86,18 +86,40 @@ export function edgeFunctionScaffold(fn: FunctionSchema, table: DataTableSchema 
     fn.auth === "required"
       ? `  // AUTH "required": a user JWT must verify, unless the caller
   // is the database itself (service-role key from a trigger/cron).
+  // NOTE: any signed-in user passes this check — caller.role
+  // carries their profiles role (or "authenticated" when they
+  // have no profile row); gate staff-only logic on it explicitly.
+  // The supabase client below uses the service-role key and
+  // bypasses row-level security, so never insert/update with
+  // caller-supplied ids or owner fields without checking them
+  // against caller.id first.
   const authHeader = req.headers.get("Authorization") ?? "";
   const bearer = authHeader.replace(/^Bearer\\s+/i, "");
   let caller: { id: string; role: string } | null = null;
-  if (bearer === serviceRoleKey && serviceRoleKey !== "") {
+  if (serviceRoleKey !== "" && timingSafeEqual(bearer, serviceRoleKey)) {
     caller = { id: "database", role: "service_role" };
   } else {
     const { data, error } = await supabase.auth.getUser(bearer);
     if (error || !data.user) return json({ error: "sign-in required" }, 401);
-    caller = { id: data.user.id, role: "authenticated" };
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", data.user.id)
+      .maybeSingle();
+    caller = { id: data.user.id, role: profile?.role ?? "authenticated" };
   }`
-      : `  // AUTH "none": public endpoint. Input is still validated below.
-  const caller = { id: "anonymous", role: "anon" };`;
+      : `  // AUTH "none": public endpoint. Input is still validated
+  // below, but anyone on the internet can call this — the
+  // supabase client uses the service-role key and bypasses
+  // row-level security, so the handler must treat every input
+  // field as attacker-controlled. Database-originated calls
+  // (trigger/cron) are still recognised by the service-role key.
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const bearer = authHeader.replace(/^Bearer\\s+/i, "");
+  const caller =
+    serviceRoleKey !== "" && timingSafeEqual(bearer, serviceRoleKey)
+      ? { id: "database", role: "service_role" }
+      : { id: "anonymous", role: "anon" };`;
   return `// Kelik Data (spec 3.8): FUNCTION "${fn.name}" — generated scaffold.
 // Table: ${fn.table}. Deploy: supabase functions deploy kelik-${fn.name}
 // Invoke from ON triggers / SCHEDULE jobs, or POST directly:
@@ -120,6 +142,15 @@ export interface ${pascal(fn.table)}Row {
 ${rowFields}
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  if (ea.length !== eb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ea.length; i++) diff |= (ea[i] as number) ^ (eb[i] as number);
+  return diff === 0;
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -140,7 +171,9 @@ ${authCheck}
 
   let payload: Record<string, unknown> = {};
   try {
-    payload = (await req.json()) as Record<string, unknown>;
+    const text = await req.text();
+    if (text.length > 65536) return json({ error: "request body too large" }, 413);
+    payload = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return json({ error: "expected a JSON body" }, 400);
   }

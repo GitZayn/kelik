@@ -66,6 +66,7 @@ import {
   extractSchedules,
   extractTriggers,
   isAesGcmValue,
+  isSupabaseSecretKey,
   isValidSealKey,
   parseTableFile,
   parseTableFileDetailed,
@@ -113,7 +114,7 @@ import { buildProject } from "./engine/project-io.js";
 import { testExtension } from "./plugins-sdk/gauntlet.js";
 import { permissionLines } from "./plugins-sdk/manifest.js";
 import { checkFormatted, formatSource } from "./fmt.js";
-import { getSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
+import { getSealKeyPair, pendingSealKeySlot, promotePendingSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
 import { startBriefServer } from "./brief-builder/server.js";
 import {
@@ -2529,7 +2530,12 @@ async function commandDbUserAdd(ctx: DbContext, emailRaw: string): Promise<numbe
   const usersPath = path.join(outRoot, "users.sql");
   const header = "-- Kelik Data (spec 3.8): API users. Run against your database once per user.\n-- Passwords are salted PBKDF2 hashes; the plaintext never leaves your machine.\n";
   const existing = existsSync(usersPath) ? readFileSync(usersPath, "utf8") : header;
-  writeFileSync(usersPath, `${existing.replace(/\n*$/, "\n")}${insert}\n`, "utf8");
+  writeFileSync(usersPath, `${existing.replace(/\n*$/, "\n")}${insert}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(usersPath, 0o600);
+  } catch {
+    /* best effort: the file holds password hashes */
+  }
   if (ctx.json) {
     process.stdout.write(`${JSON.stringify({ ok: true, backend: dialect, email, role, file: path.relative(ctx.dir, usersPath) }, null, 2)}\n`);
     return 0;
@@ -2564,7 +2570,7 @@ function commandDbCreateSupabase(ctx: DbContext): number {
     );
     return 1;
   }
-  if (/\bsb_secret_/.test(anonKey)) {
+  if (isSupabaseSecretKey(anonKey)) {
     process.stderr.write(
       "Error: that is a Supabase secret key. Kelik only ever uses the anon (public) key — row-level security is the boundary. Rotate the secret key in the Supabase dashboard: it must be treated as exposed.\n",
     );
@@ -3236,6 +3242,12 @@ async function commandDbSealkey(ctx: DbContext): Promise<number> {
         return 1;
       }
       const pair = await generateSealKeypair();
+      // Stage the new private key locally BEFORE publishing its
+      // public half, then promote it over the current pair. A
+      // crash after publishing can no longer strand submissions
+      // sealed to a key that existed only in memory; a failed
+      // publish leaves the current pair untouched.
+      storeSealKeyPair(ctx.dir, pendingSealKeySlot(repoFull), pair);
       const schema = await client.getFile(owner, name, "schema.json");
       if (schema === null) {
         await client.putFile(owner, name, "schema.json", schemaFileJson(ctx.tables, pair.publicKey), "Kelik Data schema");
@@ -3252,7 +3264,7 @@ async function commandDbSealkey(ctx: DbContext): Promise<number> {
           sha: schema.sha,
         });
       }
-      storeSealKeyPair(ctx.dir, repoFull, pair);
+      promotePendingSealKeyPair(ctx.dir, repoFull);
       const result = { repo: repoFull, publicKey: pair.publicKey, stored: ".kelik-secrets.json", sealedPendingBefore: counts.sealedPending };
       if (ctx.json) {
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
