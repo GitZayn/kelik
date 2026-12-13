@@ -28,9 +28,9 @@ const errors = (src: string) =>
 describe("Builder CSS panel (3.20.9)", () => {
   it("panel covers spacing, typography, colours, size, border, effects", () => {
     const groups = CSS_PANEL_GROUPS.map((g) => g.id);
-    expect(groups).toEqual(["spacing", "typography", "colours", "background", "size", "flex", "border", "effects"]);
+    expect(groups).toEqual(["spacing", "typography", "colours", "background", "size", "flex", "border", "effects", "motion", "position"]);
     const props = CSS_PANEL_GROUPS.flatMap((g) => g.fields.map((f) => f.prop));
-    for (const p of ["PADDING", "MARGIN", "FONT", "SIZE", "WEIGHT", "LINEHEIGHT", "COLOR", "BACKGROUND", "WIDTH", "MAXWIDTH", "HEIGHT", "GAP", "DISPLAY", "BORDER", "RADIUS", "SHADOW", "OPACITY", "ZINDEX", "REVEAL"]) {
+    for (const p of ["PADDING", "MARGIN", "FONT", "SIZE", "WEIGHT", "LINEHEIGHT", "COLOR", "BACKGROUND", "WIDTH", "MAXWIDTH", "HEIGHT", "GAP", "DISPLAY", "BORDER", "RADIUS", "SHADOW", "OPACITY", "ZINDEX", "REVEAL", "TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR", "REVEALDURATION", "REVEALDELAY", "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM"]) {
       expect(props).toContain(p);
     }
   });
@@ -87,7 +87,8 @@ describe("Builder CSS panel (3.20.9)", () => {
     expect(errors(next)).toEqual([]);
     expect(() => applyElementCss(SRC, 0, ".x { color: red; }")).toThrow(/declarations only/);
     expect(() => applyElementCss(SRC, 0, "color: red !important;")).toThrow(/!important/);
-    expect(() => applyElementCss(SRC, 0, "position: fixed;")).toThrow(/not supported/);
+    expect(applyElementCss(SRC, 0, "position: fixed; top: 0;")).toContain("PLACEMENT");
+    expect(() => applyElementCss(SRC, 0, "float: left;")).toThrow(/not supported/);
   });
 
   it("page custom CSS accepts the wider property set", () => {
