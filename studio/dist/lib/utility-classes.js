@@ -15,6 +15,10 @@ function colProps(n) {
     ];
 }
 export const UTILITY_CLASS_NAMES = [
+    "container",
+    "container-fluid",
+    "flex-row",
+    "flex-col",
     "row",
     ...Array.from({ length: 12 }, (_, i) => `col-${i + 1}`),
     ...Array.from({ length: 12 }, (_, i) => `col-md-${i + 1}`),
@@ -26,6 +30,53 @@ export function isUtilityClass(name) {
 }
 /** Synthetic class definition for a utility name, or null. */
 export function utilityClassDef(name) {
+    // Container system (default global CSS): responsive widths at
+    // Kelik's breakpoints — mobile ≤760px full width, tablet
+    // 761–1024px max 720px, desktop >1024px max 1140px, centred
+    // with side padding. Emitted only when a page uses the class;
+    // the owner's global CSS ships after this and overrides it.
+    if (name === "container" || name === "container-fluid") {
+        const fluid = name === "container-fluid";
+        return {
+            kind: "Class",
+            name,
+            props: [
+                prop("WIDTH", "100%"),
+                ...(fluid ? [] : [prop("MAXWIDTH", "1140px")]),
+                prop("MARGINLEFT", "auto"),
+                prop("MARGINRIGHT", "auto"),
+                prop("PADDINGLEFT", "24px"),
+                prop("PADDINGRIGHT", "24px"),
+            ],
+            variants: {
+                ...(fluid ? {} : { tablet: { props: [prop("MAXWIDTH", "720px")], span: SPAN } }),
+                mobile: {
+                    props: [
+                        ...(fluid ? [] : [prop("MAXWIDTH", "100%")]),
+                        prop("PADDINGLEFT", "16px"),
+                        prop("PADDINGRIGHT", "16px"),
+                    ],
+                    span: SPAN,
+                },
+            },
+            span: SPAN,
+            nameSpan: SPAN,
+        };
+    }
+    if (name === "flex-row" || name === "flex-col") {
+        return {
+            kind: "Class",
+            name,
+            props: [
+                prop("DISPLAY", "flex"),
+                prop("DIRECTION", name === "flex-row" ? "row" : "column"),
+                ...(name === "flex-row" ? [prop("WRAP", "true")] : []),
+            ],
+            variants: {},
+            span: SPAN,
+            nameSpan: SPAN,
+        };
+    }
     if (name === "row") {
         return {
             kind: "Class",
