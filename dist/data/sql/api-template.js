@@ -35,6 +35,7 @@ export function sqlApiConfig(tables, prefix = "") {
             content: prefix === "" ? "kelik_live_content" : `${prefix}live_content`,
             products: prefix === "" ? "kelik_live_products" : `${prefix}live_products`,
             orders: prefix === "" ? "kelik_live_orders" : `${prefix}live_orders`,
+            forms: prefix === "" ? "kelik_live_forms" : `${prefix}live_forms`,
         },
         tables: tables.map((table) => {
             const owner = table.fields.find((f) => f.owner);
@@ -114,7 +115,10 @@ function createKelikSqlApi(options) {
     function json(request, status, body) {
         return new Response(JSON.stringify(body), {
             status,
-            headers: { "Content-Type": "application/json", ...corsHeaders(request) },
+            // Live data must never be served from a browser/CDN cache:
+            // a Studio edit is visible on the next fetch, and orders /
+            // form enquiries are private.
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders(request) },
         });
     }
     function fail(request, status, code, message) {
@@ -257,13 +261,26 @@ function createKelikSqlApi(options) {
             },
         };
     }
-    async function run(sql, params) {
+    async function runMeta(sql, params) {
         const result = await query(sql, params);
-        if (Array.isArray(result))
-            return result;
-        if (result && Array.isArray(result.rows))
-            return result.rows;
-        return [];
+        if (Array.isArray(result)) {
+            return {
+                rows: result,
+                affected: typeof result.affectedRows === "number" ? result.affectedRows : null,
+            };
+        }
+        if (result && Array.isArray(result.rows)) {
+            const affected = typeof result.affectedRows === "number"
+                ? result.affectedRows
+                : typeof result.rowCount === "number"
+                    ? result.rowCount
+                    : null;
+            return { rows: result.rows, affected };
+        }
+        return { rows: [], affected: null };
+    }
+    async function run(sql, params) {
+        return (await runMeta(sql, params)).rows;
     }
     function columnsOf(table) {
         const cols = ["id", "created_at", "updated_at"];
@@ -805,20 +822,25 @@ function createKelikSqlApi(options) {
         await run(sql, params.list);
         return json(request, 200, { ok: true });
     }
-    /* ---- Built-in Live API: content, products, orders ----
+    /* ---- Built-in Live API: content, products, orders, forms ----
        The published site stays static. It reads published content
        and products from these routes and posts orders here; Studio
        (localhost and hosted, same screen) signs in with the owner
        login stored in this database and edits the same rows.
        Changing a price/product/content item therefore updates the
        live site on its next fetch — no rebuild, no redeploy.
-       Orders are never public: only owner/admin/editor roles read
-       or change them, and totals are recalculated server-side from
-       database prices (client totals are ignored). */
+       Orders and form enquiries are never public: only
+       owner/admin/editor/staff roles read or change them, and
+       order totals are recalculated server-side from database
+       prices (client totals are stored only as a claimed
+       breakdown, never trusted). Stock is reserved with a
+       conditional decrement before the order row is written, so
+       concurrent checkouts cannot both take the last item. */
     const liveTableNames = CONFIG.liveTables || {
         content: "kelik_live_content",
         products: "kelik_live_products",
         orders: "kelik_live_orders",
+        forms: "kelik_live_forms",
     };
     let liveTablesReady = null;
     function ensureLiveTables() {
@@ -829,23 +851,27 @@ function createKelikSqlApi(options) {
                 const stamp = DIALECT === "mysql" ? "TIMESTAMP DEFAULT CURRENT_TIMESTAMP" : "TIMESTAMPTZ DEFAULT now()";
                 await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.content) + " (" +
                     qid("id") + " " + text + " PRIMARY KEY, " + qid("slug") + " " + text + ", " +
-                    qid("title") + " " + text + ", " + qid("excerpt") + " " + longText + ", " +
+                    qid("title") + " " + longText + ", " + qid("excerpt") + " " + longText + ", " +
                     qid("body") + " " + longText + ", " + qid("photo") + " " + longText + ", " +
                     qid("status") + " " + text + ", " + qid("created_at") + " " + stamp + ", " +
                     qid("updated_at") + " " + stamp + ")", []);
                 await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.products) + " (" +
                     qid("id") + " " + text + " PRIMARY KEY, " + qid("sku") + " " + text + ", " +
-                    qid("name") + " " + text + ", " + qid("description") + " " + longText + ", " +
+                    qid("name") + " " + longText + ", " + qid("description") + " " + longText + ", " +
                     qid("price_minor") + " INTEGER, " + qid("stock") + " INTEGER, " +
                     qid("photo") + " " + longText + ", " + qid("status") + " " + text + ", " +
                     qid("created_at") + " " + stamp + ", " + qid("updated_at") + " " + stamp + ")", []);
                 await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.orders) + " (" +
-                    qid("id") + " " + text + " PRIMARY KEY, " + qid("customer_name") + " " + text + ", " +
-                    qid("customer_email") + " " + text + ", " + qid("customer_phone") + " " + text + ", " +
+                    qid("id") + " " + text + " PRIMARY KEY, " + qid("customer_name") + " " + longText + ", " +
+                    qid("customer_email") + " " + longText + ", " + qid("customer_phone") + " " + text + ", " +
                     qid("address") + " " + longText + ", " + qid("items_json") + " " + longText + ", " +
                     qid("total_minor") + " INTEGER, " + qid("currency") + " " + text + ", " +
                     qid("method") + " " + text + ", " + qid("status") + " " + text + ", " +
                     qid("created_at") + " " + stamp + ", " + qid("updated_at") + " " + stamp + ")", []);
+                await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.forms || "kelik_live_forms") + " (" +
+                    qid("id") + " " + text + " PRIMARY KEY, " + qid("fields_json") + " " + longText + ", " +
+                    qid("status") + " " + text + ", " + qid("created_at") + " " + stamp + ", " +
+                    qid("updated_at") + " " + stamp + ")", []);
             })().catch((err) => {
                 liveTablesReady = null;
                 throw err;
@@ -887,8 +913,15 @@ function createKelikSqlApi(options) {
     }
     function shapeLiveOrder(row) {
         let items = [];
+        let meta = {};
         try {
-            items = JSON.parse(String(row.items_json || "[]"));
+            const parsed = JSON.parse(String(row.items_json || "[]"));
+            if (Array.isArray(parsed))
+                items = parsed;
+            else if (parsed && Array.isArray(parsed.items)) {
+                items = parsed.items;
+                meta = parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {};
+            }
         }
         catch {
             items = [];
@@ -899,6 +932,30 @@ function createKelikSqlApi(options) {
             address: String(row.address || ""), items, totalMinor: Number(row.total_minor || 0),
             currency: String(row.currency || "GBP"), method: String(row.method || ""),
             status: String(row.status || "pending"), createdAt: row.created_at || null,
+            updatedAt: row.updated_at || null, meta,
+            country: String(meta.country || ""), postcode: String(meta.postcode || ""),
+            shippingMinor: Number(meta.shippingMinor || 0), taxMinor: Number(meta.taxMinor || 0),
+            discountMinor: Number(meta.discountMinor || 0),
+            clientTotalMinor: meta.clientTotalMinor === undefined ? null : Number(meta.clientTotalMinor),
+            checkoutFields: meta.checkoutFields && typeof meta.checkoutFields === "object" ? meta.checkoutFields : {},
+        };
+    }
+    function shapeLiveForm(row) {
+        let fields = {};
+        try {
+            const parsed = JSON.parse(String(row.fields_json || "{}"));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+                fields = parsed;
+        }
+        catch {
+            fields = {};
+        }
+        return {
+            id: String(row.id), fields,
+            name: String(fields.name || fields.fullname || fields.full_name || ""),
+            email: String(fields.email || ""), phone: String(fields.phone || fields.tel || ""),
+            message: String(fields.message || fields.enquiry || fields.details || ""),
+            status: String(row.status || "new"), createdAt: row.created_at || null,
             updatedAt: row.updated_at || null,
         };
     }
@@ -929,20 +986,71 @@ function createKelikSqlApi(options) {
             placeholders.join(", ") + ")", params.list);
     }
     async function handleLiveApi(request, segments, user) {
-        const isPublic = segments[0] === "live" && ["content", "products", "orders"].includes(segments[1] || "");
+        const isPublic = segments[0] === "live" && ["content", "products", "orders", "forms"].includes(segments[1] || "");
         const isAdmin = segments[0] === "admin" && segments[1] === "live" &&
-            ["content", "products", "orders"].includes(segments[2] || "");
+            ["content", "products", "orders", "forms"].includes(segments[2] || "");
         if (!isPublic && !isAdmin)
             return null;
         const kind = (isAdmin ? segments[2] : segments[1]);
         const id = isAdmin ? segments[3] : undefined;
+        // Refuse before touching the database: unauthenticated or
+        // wrong-method calls must not trigger table creation.
+        if (isAdmin && !liveAdmin(user)) {
+            return fail(request, user ? 403 : 401, "forbidden", "Sign in as the website owner or editor");
+        }
+        if (isPublic &&
+            !((request.method === "GET" && (kind === "content" || kind === "products") && segments.length === 2) ||
+                (request.method === "POST" && (kind === "orders" || kind === "forms") && segments.length === 2))) {
+            return fail(request, 405, "method", "Method not allowed");
+        }
         await ensureLiveTables();
-        if (isPublic && request.method === "GET" && kind !== "orders" && segments.length === 2) {
+        if (isPublic && request.method === "GET" && kind !== "orders" && kind !== "forms" && segments.length === 2) {
             const rows = await liveRows(kind === "content" ? liveTableNames.content : liveTableNames.products, true);
             return json(request, 200, {
                 [kind]: rows.map(kind === "content" ? shapeLiveContent : shapeLiveProduct),
                 version: rows.length,
             });
+        }
+        if (isPublic && request.method === "POST" && kind === "forms" && segments.length === 2) {
+            if (rateLimited(submitAttempts, clientIp(request) + "|live-forms", 30, 600000)) {
+                return fail(request, 429, "rate_limited", "Too many enquiries; wait a few minutes and try again");
+            }
+            let body;
+            try {
+                body = await readJson(request);
+            }
+            catch {
+                return fail(request, 400, "bad_json", "Request body must be JSON");
+            }
+            if (!body || typeof body !== "object" || Array.isArray(body)) {
+                return fail(request, 400, "validation", "Enquiry fields must be an object");
+            }
+            const fields = {};
+            for (const key of Object.keys(body)) {
+                if (key === "botcheck" || key === "access_key")
+                    continue;
+                if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key)) {
+                    return fail(request, 400, "validation", "Enquiry field names must be simple words: " + key.slice(0, 40));
+                }
+                const value = body[key];
+                if (value !== null && typeof value === "object") {
+                    return fail(request, 400, "validation", "Enquiry field " + key + " must be text");
+                }
+                fields[key] = liveText(value, 5000);
+            }
+            if (Object.keys(fields).length === 0 || Object.keys(fields).length > 30 ||
+                !Object.values(fields).some((value) => value !== "")) {
+                return fail(request, 400, "validation", "Enquiry needs at least one completed field");
+            }
+            const emailField = fields.email || fields.Email || "";
+            if (emailField && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailField)) {
+                return fail(request, 400, "validation", "Enquiry email must be a valid email address");
+            }
+            const formId = "frm-" + newId(undefined).slice(0, 24);
+            await liveUpsert(liveTableNames.forms || "kelik_live_forms", formId, {
+                fields_json: JSON.stringify(fields), status: "new",
+            });
+            return json(request, 201, { ok: true, id: formId, status: "new" });
         }
         if (isPublic && request.method === "POST" && kind === "orders" && segments.length === 2) {
             if (rateLimited(submitAttempts, clientIp(request) + "|live-orders", 30, 600000)) {
@@ -962,6 +1070,36 @@ function createKelikSqlApi(options) {
             const rawItems = Array.isArray(body?.items) ? body.items : Array.isArray(body?.lines) ? body.lines : [];
             if (!customerName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || rawItems.length === 0 || rawItems.length > 50) {
                 return fail(request, 400, "validation", "Order needs your name, a valid email and at least one item");
+            }
+            // Idempotency first (before stock checks): a retry of an
+            // accepted order must return it even though its stock is
+            // already reserved and now reads as out of stock.
+            const clientId = liveText(body?.id, 80);
+            const orderId = /^ord-[A-Za-z0-9_-]{8,60}$/.test(clientId)
+                ? clientId
+                : "ord-" + newId(undefined).slice(0, 24);
+            if (orderId === clientId) {
+                const requested = [];
+                for (const raw of rawItems) {
+                    const sku = liveText(raw?.sku, 120);
+                    const qty = Math.floor(Number(raw?.qty ?? raw?.quantity ?? 1));
+                    const found = requested.find((item) => item.sku === sku);
+                    if (found)
+                        found.qty += qty;
+                    else
+                        requested.push({ sku, qty });
+                }
+                const check = makeParams();
+                const existingRows = await run("SELECT * FROM " + qid(liveTableNames.orders) + " WHERE " + qid("id") + " = " + check.add(orderId), check.list);
+                if (existingRows[0]) {
+                    const existing = shapeLiveOrder(existingRows[0]);
+                    const sameItems = existing.items.length === requested.length &&
+                        requested.every((item) => existing.items.some((other) => other.sku === item.sku && Number(other.qty) === item.qty));
+                    if (existing.customerEmail.toLowerCase() === customerEmail && sameItems) {
+                        return json(request, 200, { ok: true, duplicate: true, order: existing });
+                    }
+                    return fail(request, 409, "duplicate_id", "That order id has already been used");
+                }
             }
             const items = [];
             let totalMinor = 0;
@@ -990,32 +1128,89 @@ function createKelikSqlApi(options) {
                     existingItem.lineMinor = unitMinor * existingItem.qty;
                 }
                 else {
-                    items.push({ sku, name: String(product.name || sku), qty, unitMinor, lineMinor: unitMinor * qty });
+                    items.push({ sku, name: String(product.name || sku), qty, unitMinor, lineMinor: unitMinor * qty, stock });
                 }
             }
-            const orderId = "ord-" + newId(undefined).slice(0, 24);
-            await liveUpsert(liveTableNames.orders, orderId, {
-                customer_name: customerName, customer_email: customerEmail, customer_phone: customerPhone,
-                address, items_json: JSON.stringify(items), total_minor: totalMinor,
-                currency: liveText(body?.currency, 12) || "GBP", method: liveText(body?.method, 40),
-                status: "pending",
-            });
+            if (!Number.isSafeInteger(totalMinor) || totalMinor < 0 || totalMinor > 2000000000) {
+                return fail(request, 400, "validation", "Order total is out of range");
+            }
+            const claimedMinor = (value) => {
+                const n = Math.round(Number(value));
+                return Number.isFinite(n) && Math.abs(n) <= 2000000000 ? n : 0;
+            };
+            const checkoutFields = {};
+            if (body?.checkoutFields && typeof body.checkoutFields === "object" && !Array.isArray(body.checkoutFields)) {
+                for (const key of Object.keys(body.checkoutFields).slice(0, 30)) {
+                    if (/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key)) {
+                        const value = body.checkoutFields[key];
+                        if (value === null || typeof value !== "object")
+                            checkoutFields[key] = liveText(value, 1000);
+                    }
+                }
+            }
+            // Claimed breakdown (shipping/tax/discount/client total)
+            // is stored for fulfilment only; total_minor above is the
+            // server-recalculated merchandise total from DB prices.
+            const meta = {
+                country: liveText(body?.country, 80), postcode: liveText(body?.postcode, 40),
+                discountCode: liveText(body?.discountCode, 80),
+                shippingMinor: claimedMinor(body?.shippingMinor), shippingName: liveText(body?.shippingName, 120),
+                taxMinor: claimedMinor(body?.taxMinor), discountMinor: claimedMinor(body?.discountMinor),
+                subtotalMinor: claimedMinor(body?.subtotalMinor),
+                clientTotalMinor: body?.totalMinor === undefined ? null : claimedMinor(body?.totalMinor),
+                checkoutFields,
+            };
+            // Reserve stock first with a conditional decrement: the
+            // database serialises the UPDATE, so of two concurrent
+            // checkouts for the last item exactly one affects a row.
+            const reserved = [];
+            const rollbackStock = async () => {
+                for (const item of reserved) {
+                    const params = makeParams();
+                    await run("UPDATE " + qid(liveTableNames.products) + " SET " + qid("stock") + " = " + qid("stock") +
+                        " + " + params.add(item.qty) + " WHERE " + qid("id") + " = " + params.add(item.sku) +
+                        " AND " + qid("stock") + " IS NOT NULL", params.list).catch(() => []);
+                }
+            };
             for (const item of items) {
+                if (item.stock === null)
+                    continue;
                 const params = makeParams();
-                await run("UPDATE " + qid(liveTableNames.products) + " SET " + qid("stock") + " = " + qid("stock") +
+                const result = await runMeta("UPDATE " + qid(liveTableNames.products) + " SET " + qid("stock") + " = " + qid("stock") +
                     " - " + params.add(item.qty) + " WHERE " + qid("id") + " = " + params.add(item.sku) +
                     " AND " + qid("stock") + " IS NOT NULL AND " + qid("stock") + " >= " + params.add(item.qty), params.list);
+                if (result.affected === 0) {
+                    await rollbackStock();
+                    return fail(request, 409, "out_of_stock", "Not enough stock for " + item.name);
+                }
+                reserved.push(item);
             }
-            return json(request, 201, { ok: true, order: { id: orderId, totalMinor, status: "pending", items } });
+            try {
+                await liveUpsert(liveTableNames.orders, orderId, {
+                    customer_name: customerName, customer_email: customerEmail, customer_phone: customerPhone,
+                    address, items_json: JSON.stringify({ items, meta }), total_minor: totalMinor,
+                    currency: liveText(body?.currency, 12) || "GBP", method: liveText(body?.method, 40),
+                    status: "pending",
+                });
+            }
+            catch (err) {
+                await rollbackStock();
+                throw err;
+            }
+            return json(request, 201, { ok: true, order: { id: orderId, totalMinor, status: "pending", items, meta } });
         }
         if (!isAdmin)
             return fail(request, 405, "method", "Method not allowed");
-        if (!liveAdmin(user))
-            return fail(request, user ? 403 : 401, "forbidden", "Sign in as the website owner or editor");
-        const tableName = kind === "content" ? liveTableNames.content : kind === "products" ? liveTableNames.products : liveTableNames.orders;
+        const tableName = kind === "content" ? liveTableNames.content
+            : kind === "products" ? liveTableNames.products
+                : kind === "forms" ? (liveTableNames.forms || "kelik_live_forms")
+                    : liveTableNames.orders;
         if (request.method === "GET" && !id) {
             const rows = await liveRows(tableName, false);
-            const shape = kind === "content" ? shapeLiveContent : kind === "products" ? shapeLiveProduct : shapeLiveOrder;
+            const shape = kind === "content" ? shapeLiveContent
+                : kind === "products" ? shapeLiveProduct
+                    : kind === "forms" ? shapeLiveForm
+                        : shapeLiveOrder;
             return json(request, 200, { [kind]: rows.map(shape) });
         }
         if (request.method === "DELETE" && id && kind !== "orders") {
@@ -1031,6 +1226,20 @@ function createKelikSqlApi(options) {
             catch {
                 return fail(request, 400, "bad_json", "Request body must be JSON");
             }
+            if (kind === "forms") {
+                if (request.method !== "PATCH")
+                    return fail(request, 405, "method", "Method not allowed");
+                const status = liveText(body?.status, 30).toLowerCase();
+                if (!["new", "replied", "done"].includes(status)) {
+                    return fail(request, 400, "validation", "Enquiry status must be new, replied or done");
+                }
+                const params = makeParams();
+                const existing = await run("SELECT * FROM " + qid(tableName) + " WHERE " + qid("id") + " = " + params.add(id), params.list);
+                if (!existing[0])
+                    return fail(request, 404, "not_found", "Enquiry not found");
+                await liveUpsert(tableName, id, { status });
+                return json(request, 200, { ok: true, form: shapeLiveForm({ ...existing[0], status }) });
+            }
             if (kind === "orders") {
                 const status = liveText(body?.status, 30).toLowerCase();
                 if (!["pending", "confirmed", "shipped", "delivered", "cancelled"].includes(status)) {
@@ -1042,6 +1251,16 @@ function createKelikSqlApi(options) {
                     return fail(request, 404, "not_found", "Order not found");
                 await liveUpsert(tableName, id, { status });
                 return json(request, 200, { ok: true, order: shapeLiveOrder({ ...existing[0], status }) });
+            }
+            // PATCH merges over the stored row (a status-only patch
+            // must not blank title/body/price); PUT is a full replace.
+            if (request.method === "PATCH") {
+                const params = makeParams();
+                const existing = await run("SELECT * FROM " + qid(tableName) + " WHERE " + qid("id") + " = " + params.add(id), params.list);
+                if (!existing[0])
+                    return fail(request, 404, "not_found", "Item not found");
+                const shaped = kind === "content" ? shapeLiveContent(existing[0]) : shapeLiveProduct(existing[0]);
+                body = { ...shaped, ...body };
             }
             const status = liveText(body?.status, 30).toLowerCase() || "published";
             if (!["draft", "published"].includes(status))
@@ -1066,7 +1285,8 @@ function createKelikSqlApi(options) {
                 const stockRaw = body?.stock;
                 const stock = stockRaw === null || stockRaw === undefined || stockRaw === "" ? null : Math.floor(Number(stockRaw));
                 if (!sku || sku !== id || !name || !Number.isInteger(priceMinor) || priceMinor < 0 ||
-                    (stock !== null && (!Number.isInteger(stock) || stock < 0))) {
+                    priceMinor > 100000000 ||
+                    (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > 1000000))) {
                     return fail(request, 400, "validation", "Product needs SKU, name, price and valid stock");
                 }
                 await liveUpsert(tableName, id, {
@@ -1196,7 +1416,7 @@ function vercelWrapper(dialect) {
             "  }",
             "  return async (sql, params) => {",
             "    const result = await pool.query(sql, params);",
-            "    return result.rows;",
+            "    const rows = result.rows; rows.affectedRows = result.rowCount; return rows;",
             "  };",
             "}",
         ]
@@ -1209,7 +1429,8 @@ function vercelWrapper(dialect) {
             "  }",
             "  return async (sql, params) => {",
             "    const [rows] = await pool.query(sql, params);",
-            "    return Array.isArray(rows) ? rows : [];",
+            "    if (Array.isArray(rows)) return rows;",
+            "    const out = []; out.affectedRows = rows && rows.affectedRows; return out;",
             "  };",
             "}",
         ];
@@ -1261,7 +1482,7 @@ function workerWrapper(dialect) {
             "  const pool = new Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1 });",
             "  return async (sql, params) => {",
             "    const result = await pool.query(sql, params);",
-            "    return result.rows;",
+            "    const rows = result.rows; rows.affectedRows = result.rowCount; return rows;",
             "  };",
             "}",
         ]
@@ -1271,7 +1492,8 @@ function workerWrapper(dialect) {
             "  const pool = mysql.createPool(env.HYPERDRIVE.connectionString);",
             "  return async (sql, params) => {",
             "    const [rows] = await pool.query(sql, params);",
-            "    return Array.isArray(rows) ? rows : [];",
+            "    if (Array.isArray(rows)) return rows;",
+            "    const out = []; out.affectedRows = rows && rows.affectedRows; return out;",
             "  };",
             "}",
         ];
@@ -1319,6 +1541,15 @@ export function generateSqlApiFiles(tables, dialect, target, prefix = "") {
     };
     if (target === "vercel") {
         files["api/kelik.mjs"] = vercelWrapper(dialect);
+        // The API base is …/api/kelik and every route hangs below it
+        // (/api/kelik/live/content, /api/kelik/auth/login, …). A lone
+        // api/kelik.mjs function only matches the exact path on
+        // Vercel, so sub-paths 404; the catch-all sibling routes them
+        // to the same handler (req.url keeps the full path, and the
+        // core strips the api/kelik prefix itself).
+        files["api/kelik/[...path].mjs"] =
+            "// Kelik Data: catch-all so /api/kelik/<route> reaches the API.\n" +
+                "export { default } from '../kelik.mjs';\n";
         files["package.json"] =
             "{\n" +
                 '  "name": "kelik-api",\n' +

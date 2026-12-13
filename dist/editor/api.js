@@ -50,7 +50,8 @@ import { applyExtensionSettings, insertExtension, installExtension, listExtensio
 import { addPage, applyMenus, deletePage, getMenus } from "../studio/menus.js";
 import { applyHeadFooter, applyNamedHeaderFooterDesignToStore, assignHeaderFooterToPage, getHeadFooter, getHeaderFooterLibrary } from "../studio/head-footer.js";
 import { applySiteTools, getSiteTools } from "../studio/site-tools-store.js";
-import { parseSiteTools } from "../studio/site-tools.js";
+import { parseSiteTools, siteToolsFromConfig } from "../studio/site-tools.js";
+import { themeGlobalStyles } from "../studio/theme-apply.js";
 import { applyBadge, getBadge } from "../studio/badge.js";
 import { SHOP_SETTINGS_DEFAULTS, deleteDiscountFromSource, deleteProductFromSource, deleteShopBlockFromSource, enableShopInSource, shopBlocksFromSource, shopItemsFromSource, shopSettingsFromSource, skuFromName, updateShopSettingsInSource, upsertDiscountInSource, upsertProductInSource, upsertShopBlockInSource, } from "../studio/shop.js";
 import { BLOCK_PALETTE, addBlock, addBlockIntoContainer, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
@@ -1042,6 +1043,15 @@ export class EditorApi {
             if (plan.setStylesPath)
                 config.styles = plan.stylesPath;
             config.theme = { id: plan.presetId, name: plan.presetName, appliedAt: new Date().toISOString() };
+            // Customizer / Global Styles follow the new theme (same as
+            // hosted Studio): the previous theme's colours/fonts must
+            // not stamp back over it on the next customizer save.
+            // Identity, custom CSS and uploaded fonts are preserved.
+            const siteTools = siteToolsFromConfig(config);
+            config.siteTools = {
+                ...siteTools,
+                globalStyles: themeGlobalStyles(plan.preset, plan.palette, siteTools.globalStyles),
+            };
             await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
             if (plan.stylesSource !== null)
                 await store.writeSource(plan.stylesPath, plan.stylesSource);
@@ -1615,7 +1625,7 @@ export class EditorApi {
             if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
                 throw new EditorError("KE-REQUEST", "The header/footer design was not understood.");
             }
-            const kinds = ["logo", "menu", "search", "cart", "social", "button", "text", "image"];
+            const kinds = ["logo", "menu", "search", "cart", "social", "button", "text", "image", "heading", "link", "phone", "email", "divider", "spacer", "copyright"];
             const parseColumns = (value) => {
                 if (!Array.isArray(value) || value.length > 4) {
                     throw new EditorError("KE-REQUEST", "The header/footer design was not understood.");

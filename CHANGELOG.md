@@ -1,11 +1,23 @@
 # Changelog
 
+## [3.20.25] — Studio parity, theme replace, Builder layouts (2026-12-14)
+
+- **Theme apply replaces cleanly**: applying a second theme no longer overlaps the first — old theme classes/inline styles at canonical indent are recognised and removed in both Studios, duplicate STYLE blocks heal, and Global Styles sync to the new theme (owner classes, content, custom CSS and uploaded fonts preserved).
+- **Menus add fixed** in localhost (validation + friendly errors, same in hosted).
+- **Builder layouts**: both Studios offer Inside Studio and Full page Builder layouts with a remembered toggle — full page gives the canvas the whole screen, inside keeps the Studio sidebar.
+- **One Studio design**: hosted Studio matches the localhost Studio screen for screen (same chrome, sidebar, Dashboard, Builder, Posts, Pages, Publish, Create Website, Live API), clearer spacing/typography, and a parity-lock guard test fails if the two Studios drift.
+- **QA walk fixes**: dashboard Open links with filters/sub-paths land on the right screen in both Studios, every hosted sidebar entry has an icon, tab titles follow the screen, editor form labels are associated with their controls, and unknown editor views no longer render blank.
+
 ## [3.20.24] — Live API without redeploy + clean URLs (2026-12-13)
 
 - **Live API**: the generated MySQL/Postgres API gains built-in content, products and orders routes. Published sites stay static (snapshot first paint/SEO/no-JS fallback) and fetch published content/products from the owner's database API; SHOP checkout posts orders to `/live/orders`, totals are recalculated server-side from database prices, unpublished/out-of-stock products are rejected, and stock decrements. Orders are private to owner/admin/editor/staff database logins. Tables auto-create (prefix-aware) in the owner's database; credentials and the signing secret live only in the API environment.
 - **Studio Live API screen in both Studios** (localhost and hosted, byte-identical shared module): test the API connection, sign in with the database owner/editor login (password never stored), edit/publish/delete content and products, and manage order status. Edits reach the published site on its next fetch — no rebuild, no redeploy.
 - **Clean URLs**: page addresses never show `.html` — `about.html` publishes at `/about/` (`about/index.html`), blog posts at `/blog/post/`, home at `/`. Internal links, canonicals, sitemap and RSS use the clean form, relative assets are rebased for the deeper folder, QA resolves clean links, and old `.html` addresses get static redirect pages.
+- `LIVECONTENT "slug"` places live content on a Kelik page (snapshot `TITLE`/`EXCERPT`/`BODY`/`PHOTO` props, KL3184); newly published products append to the shop grid; the generated Vercel API gains a catch-all route so `/api/kelik/live/…` sub-paths reach the handler; Studio slug/SKU are fixed once created (rename would duplicate the row).
 - `kelik.json` `sql.apiUrl` is validated as a public HTTPS API address (HTTP localhost only); secret-shaped keys are rejected.
+- **Builder complete**: palette 81 → 99 blocks (Map, Icon, Logo strip, Link, Team, Testimonials, Content carousel, Alert, Steps, Timeline, Divider with label, Breadcrumb, Back-to-top, Modal, Opening hours, Newsletter, Mobile call bar, Single product) and header/footer items 8 → 15 — every block compiles to a real feature in both Studios, no dead blocks.
+- **Theme apply replaces cleanly**: applying a second theme no longer overlaps the first (old class/inline styles at canonical indent are recognised and removed).
+- **Menus add fixed** in localhost (validation + friendly errors, same in hosted); **hosted Studio unified to the localhost design** — same chrome, sidebar, Dashboard (no longer blank), Builder, Posts, Pages, Publish, Create Website and Live API screens in both Studios.
 
 ## [3.20.23] — Install setup, reviews plugin, global CSS, custom fonts (2026-12-13)
 

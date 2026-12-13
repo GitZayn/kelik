@@ -70,6 +70,14 @@ export declare function addBlock(source: string, blockId: string, atIndex?: numb
  * wrapper is unwrapped when nesting, so a heading inside a
  * section is a heading, not a section inside a section.
  */
+/**
+ * Blocks that only work as a top-level page block: the map address
+ * is a prop of its own section, and the call bar / back-to-top
+ * button are page overlays the language rejects nested (KL3029).
+ * Dropping one onto a section/container is refused with the reason
+ * instead of silently losing the map or breaking the overlay.
+ */
+export declare const TOP_LEVEL_ONLY_BLOCKS: ReadonlySet<string>;
 export declare function addBlockIntoContainer(source: string, blockId: string, toContainer: BlockAddress, toIndex?: number): string;
 /** Move the block at `from` so it ends up at index `to`. */
 export declare function moveBlock(source: string, from: number, to: number): string;

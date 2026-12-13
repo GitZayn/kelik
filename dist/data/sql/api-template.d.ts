@@ -62,6 +62,7 @@ export interface SqlApiConfig {
         content: string;
         products: string;
         orders: string;
+        forms: string;
     };
 }
 /** Build the allowlist config embedded in the generated API. */

@@ -30,7 +30,11 @@ import { PACK_IDS } from "../engine/packs.js";
 const JSON_CAP = 256 * 1024;
 const UPLOAD_CAP = 9 * 1024 * 1024;
 const SECURITY_HEADERS = {
-    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    // connect-src https:/localhost-http + style 'unsafe-inline':
+    // the Live API screen fetches the owner's generated database
+    // API directly from the browser and injects its stylesheet;
+    // with connect-src 'self' it could never reach that API.
+    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "x-robots-tag": "noindex, nofollow",
