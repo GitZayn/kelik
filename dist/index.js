@@ -47,7 +47,7 @@ export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js
 export { DISPLAY_KEYS, PAGE_TYPES, DEVICE_KINDS, POPUP_PROP_NAMES, parseDisplayCondition, formatDisplayCondition, evaluateDisplay, deviceForWidth, pageTypeFromPath, parsePopupTriggers, parsePopupFrequency, parsePopupDevices, parsePopupReferrers, parsePopupSchedule, frequencyAllows, } from "./display/model.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
-export { BLOCK_PALETTE, BuilderHistory, SPACING_SCALE, addBlock, addBlockIntoContainer, applyBlockProps, builderBlock, canRollback, contrastVerdict, createVersionHistory, duplicateBlock, listBlocks, moveBlock, parseSpacing, publishGate, publishVersion, removeBlock, rollbackVersion, saveVersion, setBlockImageAlt, snapSpacing, validateBlockProps, } from "./builder/kelik-builder.js";
+export { BLOCK_PALETTE, BuilderHistory, TOP_LEVEL_ONLY_BLOCKS, SPACING_SCALE, addBlock, addBlockIntoContainer, applyBlockProps, builderBlock, canRollback, contrastVerdict, createVersionHistory, duplicateBlock, listBlocks, moveBlock, parseSpacing, publishGate, publishVersion, removeBlock, rollbackVersion, saveVersion, setBlockImageAlt, snapSpacing, validateBlockProps, } from "./builder/kelik-builder.js";
 // Plugin SDK (spec 3.15) — third-party extensions: declarative
 // packages, permission-audited, proof-gated. See docs/PLUGINS.md.
 export { CATEGORIES, DEFAULT_EXTENSIONS_REGISTRY, MANIFEST_FILE, canonicalJson, compareVersions, fetchMarketplacePackage, findPollutionKey, hostAllowed, latestEntries, loadMarketplaceIndex, loadPackage, loadPackageFromDir, loadPackageFromZip, packageHash, parseExtensionJson, permissionDiff, permissionLines, readZipPackage, safePackagePath, scaffoldExtension, testExtension, testPackage, validateManifest, validateMarketplaceIndex, validateSettingValue, writeZip, } from "./plugins-sdk/index.js";
@@ -70,7 +70,7 @@ export { SMTP_ENV_VARS, checkPropagation, compareKelikVersions, domainDnsRecords
 export { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, headFooterLines, validateHeadFooterData, } from "./studio/head-footer-pure.js";
 export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
 export { CHROME_ITEMS, applyHeaderFooterDesign, assignLayoutToPage, chromeColumnClasses, headerFooterSlug, layoutNameFromSource, pageLayoutAssignment, defaultHeaderFooterDesign, designFromTheme, footerLines, headerLines, layoutFromDesign, newChromeItem, validateHeaderFooterDesign, } from "./studio/header-footer-builder.js";
-export { THEME_MANAGED_CLASSES, applyThemeStructureToSource, installThemeStyles, themeChromeColoursOf, themeClassSpecs, themeMediaBackgroundOf, themeStructureOf, themeStylesBlockText, } from "./studio/theme-apply.js";
+export { THEME_MANAGED_CLASSES, applyThemeStructureToSource, installThemeStyles, themeChromeColoursOf, themeClassSpecs, themeGlobalStyles, themeMediaBackgroundOf, themeStructureOf, themeStylesBlockText, } from "./studio/theme-apply.js";
 // Kelik CMS/Studio layer: form inbox + version history (3.20),
 // built on the language — pure, browser-safe. Enquiries are
 // labelled local vs backend honestly (a Web3Forms form delivers

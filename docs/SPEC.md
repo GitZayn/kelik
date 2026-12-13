@@ -5385,3 +5385,46 @@ side padding, tablet 761–1024px max 720px, desktop >1024px max
 `.col-sm-N` (mobile) media queries. A site's own STYLES class
 of the same name layers over the default, and global custom
 CSS overrides both.
+
+### 13.32 Live API and clean URLs (v3.20.24, spec 3.20)
+
+The generated MySQL/Postgres API (spec 3.8) gains built-in Live
+API routes over auto-created, prefix-aware tables
+(`kelik_live_content`, `kelik_live_products`,
+`kelik_live_orders`, `kelik_live_forms`): public
+`GET /live/content|products` (published rows only),
+`POST /live/orders` (merchandise total recalculated server-side
+from database prices, conditional stock reservation, idempotent
+client order id) and `POST /live/forms`; owner/admin/editor/
+staff database logins manage everything under `/admin/live/…`
+(role re-read per request, `PUT` replaces, `PATCH` merges).
+Orders and enquiries are never public. `kelik.json` carries
+only the public `"sql": { "apiUrl": "https://…" }` (http for
+localhost only, no credentials/query/fragment; any other `sql`
+key is refused) — credentials and the signing secret live only
+in the API environment. A SHOP with no explicit `ORDERS`
+endpoint posts checkout to `/live/orders` and only reports
+success after the API accepts; a FORM with no `ACTION` posts to
+`/live/forms`. Both Studios carry the same Live API screen
+(byte-identical shared module); the password is never stored.
+Full contract: docs/LIVE-API.md.
+
+`LIVECONTENT "slug"` is the page construct for live content: a
+snapshot article (`TITLE` required; `EXCERPT`/`BODY`/`PHOTO`/
+`ALT`/`CLASS` optional) carrying the
+`data-kelik-live-content` hook the runtime fills from the
+database row with that slug — no rebuild, no redeploy. The
+snapshot is what visitors, search engines and no-JS browsers
+see, and what stays when the API is unreachable. Malformed
+slug, missing `TITLE` or a non-https/non-relative `PHOTO` is
+**KL3184**. Canvas draws the snapshot. Existing SHOP cards
+update by SKU; a newly published simple product with no card
+on the page is appended to the shop grid so it joins the cart.
+
+Clean URLs: a page listed as `about.html` publishes at
+`/about/` (output `about/index.html`), `blog/post.html` at
+`/blog/post/`, home at `/`; `404.html` stays at the root as the
+host error document and leaves the sitemap. Internal links,
+canonicals, sitemap and RSS use the clean form, relative
+references are rebased for the deeper folder, and each old
+`.html` address gets a static redirect page to the clean URL.

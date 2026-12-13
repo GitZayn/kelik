@@ -788,5 +788,19 @@ body:has(.shell.builder-full) .bottom-tabs{display:none!important}
 .builder-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .builder-head h1{margin:0}
 .builder-mode-toggle{display:inline-flex;gap:0;border:1px solid #c9d3dc;border-radius:8px;overflow:hidden;margin-left:auto}
-.builder-mode-toggle .builder-mode-btn{border:0;border-radius:0;background:#fff}
+.builder-mode-toggle .builder-mode-btn{border:0;border-radius:0;background:#fff;color:var(--brand)}
+.builder-mode-toggle .builder-mode-btn:hover{background:#f0f0f1;color:var(--brand-hover)}
 .builder-mode-toggle .builder-mode-btn[aria-pressed="true"]{background:var(--brand);color:#fff;font-weight:600}
+
+/* Live API screen (live-api.js) — in the stylesheet, not an
+   injected <style>: the localhost CSP blocks inline style
+   elements. Same rules in studio.css for the hosted Studio. */
+.kelik-live-api .card{margin:16px 0;padding:20px}
+.kelik-live-api .field{display:grid;gap:6px;margin:12px 0;min-width:0}
+.kelik-live-api .field>span{font-weight:600}
+.kelik-live-api input,.kelik-live-api textarea,.kelik-live-api select{width:100%;max-width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;background:#fff;color:#0f172a}
+.kelik-live-api textarea{resize:vertical}
+.kelik-live-api .btn{margin:6px 8px 6px 0}
+.kelik-live-api .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.kelik-live-api .snippet{overflow:auto;max-width:100%;box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere}
+.kelik-live-api a{overflow-wrap:anywhere}

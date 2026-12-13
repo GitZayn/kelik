@@ -990,8 +990,12 @@ class Analyzer {
         }
         for (const endpointProp of ["ORDERS", "AUTH", "REVIEWS", "DOWNLOADS", "REFUNDS", "MAIL", "ABANDONED"]) {
             const endpoint = str(node.props, endpointProp);
-            if (endpoint !== undefined && endpoint !== "" && !/^https:\/\//.test(endpoint.trim())) {
-                this.reportError("KL3163", `${endpointProp} "${endpoint}" must be an https endpoint on the merchant's own backend (shop data goes only there, never to Kelik)`, getProp(node.props, endpointProp)?.valueSpan ?? node.span);
+            // https, or http on localhost for a locally running Live
+            // API (the compiler injects ORDERS from sql.apiUrl, which
+            // itself allows http://localhost for development).
+            if (endpoint !== undefined && endpoint !== "" &&
+                !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/.test(endpoint.trim())) {
+                this.reportError("KL3163", `${endpointProp} "${endpoint}" must be an https endpoint on the merchant's own backend (http only for localhost; shop data goes only there, never to Kelik)`, getProp(node.props, endpointProp)?.valueSpan ?? node.span);
             }
         }
         const taxDisplay = str(node.props, "TAXDISPLAY");
@@ -1928,6 +1932,21 @@ class Analyzer {
             }
             if (node.kind === "Modal") {
                 this.checkUnknownProps(node.props, new Set([...STYLE_PROPS, "TITLE", "CLOSE", ...POPUP_PROP_NAMES]), "MODAL");
+            }
+            if (node.kind === "LiveContent") {
+                this.checkUnknownProps(node.props, new Set(["TITLE", "EXCERPT", "BODY", "PHOTO", "ALT", "CLASS", ...DISPLAY_PROP_NAMES]), "LIVECONTENT");
+                if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(node.slug)) {
+                    this.reportError("KL3184", `Invalid LIVECONTENT slug "${node.slug}": use the lowercase slug from Studio → Live API → Content, e.g. LIVECONTENT "welcome" (letters, numbers and hyphens)`, node.slugSpan ?? node.span);
+                }
+                const title = getProp(node.props, "TITLE");
+                if (title === undefined || typeof title.value !== "string" || title.value.trim() === "") {
+                    this.reportError("KL3184", `LIVECONTENT "${node.slug}" is missing its snapshot TITLE: add TITLE "…" — it is what visitors and search engines see before the live content loads`, node.span, missingPropFix(node.span, "TITLE", "LIVECONTENT"));
+                }
+                const photo = getProp(node.props, "PHOTO");
+                if (photo !== undefined && (typeof photo.value !== "string" ||
+                    !(/^(https:\/\/[^\s"'<>]+|\/[A-Za-z0-9._~/-]+|[A-Za-z0-9._~/-]+)$/.test(photo.value.trim())))) {
+                    this.reportError("KL3184", `Invalid LIVECONTENT PHOTO "${String(photo.value)}": use an https address or a site-relative image path such as "images/welcome.jpg"`, photo.valueSpan ?? photo.span);
+                }
             }
         };
         const visit = (nodes, inForm, formFields) => {
@@ -5893,7 +5912,8 @@ class Analyzer {
                     break;
                 }
                 case "Countdown":
-                case "OpenHours": {
+                case "OpenHours":
+                case "LiveContent": {
                     // Leaf widgets: validated by checkInteractions (KL3047–3049).
                     this.checkColourAndLengthProps(node.props, node.kind.toUpperCase());
                     break;

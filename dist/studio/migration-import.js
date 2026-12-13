@@ -202,7 +202,7 @@ export function parseWxr(xml, options = {}) {
         if (link) {
             try {
                 const from = new URL(link).pathname;
-                const to = postType === "page" ? `/${slug}.html` : `/blog/${slug}.html`;
+                const to = postType === "page" ? `/${slug}/` : `/blog/${slug}/`;
                 if (from !== to && from !== "/")
                     result.redirects.push({ from, to });
             }
@@ -271,7 +271,7 @@ export function parseHtmlPages(files, options = {}) {
             result.pages.push({ slug, title, body, status: "draft" });
         }
         const from = `/${file.filename.replace(/^\.\//, "")}`;
-        const to = options.asPosts ? `/blog/${slug}.html` : `/${slug}.html`;
+        const to = options.asPosts ? `/blog/${slug}/` : `/${slug}/`;
         if (from !== to)
             result.redirects.push({ from, to });
     }

@@ -19,6 +19,7 @@
 import { overlayProvider } from "../editor/model.js";
 import { bodyToKelikLines, dateLabel, excerptFromBody, relFrom } from "./blog.js";
 import { globalCssFromConfigJson, globalCssLines } from "../global-css.js";
+import { cleanAbsoluteUrl } from "../urls.js";
 import { archivePermalink, entryPermalink, getContentType, getTaxonomy, listEntries, resolveRelationship, termAndDescendants, } from "./content-types.js";
 /** Published entries of a type, newest first — the visibility gate. */
 export function visibleEntries(store, typeSlug) {
@@ -80,7 +81,7 @@ function pageSource(title, headProps, options, sectionChildren, generatedNote) {
 function canonical(options, path) {
     if (!options.siteUrl)
         return null;
-    return `${options.siteUrl.replace(/\/+$/, "")}/${path.replace(/index\.html$/, "")}`;
+    return cleanAbsoluteUrl(options.siteUrl, path);
 }
 function entryExcerpt(entry) {
     if (entry.excerpt)

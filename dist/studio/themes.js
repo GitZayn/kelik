@@ -493,9 +493,11 @@ function themeStyleBlockText(preset, palette) {
         "    END",
         "    P",
         `        LINEHEIGHT "${st.typography.bodyLineHeight}"`,
+        `        FONT "${escapeKelikString(primaryFont(preset.fonts.body))}"`,
         "    END",
         "    NAV",
         `        SIZE "${L.navSize}"`,
+        `        COLOR "${chrome.headerFg}"`,
         "    END",
         "    H1",
         `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
@@ -518,6 +520,11 @@ function themeStyleBlockText(preset, palette) {
         "    H3",
         `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
         `        SIZE "${L.h3Size}"`,
+        `        ALIGN "${L.headingAlign}"`,
+        `        WEIGHT "${L.headingWeight}"`,
+        `        LETTERSPACING "${headingTrackingCss(preset)}"`,
+        `        TRANSFORM "${st.typography.headingTransform}"`,
+        `        FONTSTYLE "${st.typography.headingStyle}"`,
         "    END",
         "    LINK",
         `        COLOR "${palette.brand}"`,
@@ -546,7 +553,6 @@ export function themedStyleSource(source, preset, palette, themeClassDefs) {
     }
     if (style === null && !styles)
         return null;
-    const L = preset.layout;
     const edits = [];
     if (style === null && page !== null) {
         // STYLES but no STYLE: install the theme STYLE after HEAD and
@@ -558,101 +564,20 @@ export function themedStyleSource(source, preset, palette, themeClassDefs) {
             newText: themeStyleBlockText(preset, palette) + "\n",
         });
     }
-    const setProp = (props, name, value, insertAt) => {
-        const existing = props.find((p) => p.name === name);
-        if (existing?.token) {
-            // A TOKEN reference would override the literal; rewrite the line.
-            edits.push({
-                line: existing.span.line, column: existing.span.column,
-                endLine: existing.span.endLine, endColumn: existing.span.endColumn,
-                newText: `${name} "${escapeKelikString(value)}"`,
-            });
-        }
-        else if (existing?.valueSpan) {
-            edits.push({
-                line: existing.valueSpan.line, column: existing.valueSpan.column,
-                endLine: existing.valueSpan.endLine, endColumn: existing.valueSpan.endColumn,
-                newText: `"${escapeKelikString(value)}"`,
-            });
-        }
-        else if (insertAt) {
-            edits.push({
-                line: insertAt.line, column: insertAt.column,
-                endLine: insertAt.line, endColumn: insertAt.column,
-                newText: `    ${name} "${escapeKelikString(value)}"\n`,
-            });
-        }
-    };
     if (style !== null) {
-        const at = { line: style.span.line + 1, column: 1 };
-        setProp(style.props, "BACKGROUND", palette.paper, at);
-        setProp(style.props, "COLOR", palette.ink, at);
-        setProp(style.props, "SIZE", L.baseSize, at);
-        setProp(style.props, "WIDTH", L.containerWidth, at);
-        setProp(style.props, "FONT", primaryFont(preset.fonts.body), at);
-        const st = themeStructure(preset);
-        const chrome = themeChromeColours(preset, palette);
-        const seen = new Set();
-        for (const rule of style.rules) {
-            seen.add(rule.selector.toUpperCase());
-            const sel = rule.selector.toUpperCase();
-            const rat = { line: rule.span.line + 1, column: 1 };
-            if (sel === "H1" || sel === "H2" || sel === "H3") {
-                setProp(rule.props, "FONT", primaryFont(preset.fonts.heading), rat);
-                setProp(rule.props, "SIZE", sel === "H1" ? L.h1Size : sel === "H2" ? L.h2Size : L.h3Size, rat);
-                setProp(rule.props, "ALIGN", L.headingAlign, rat);
-                setProp(rule.props, "WEIGHT", L.headingWeight, rat);
-                setProp(rule.props, "COLOR", palette.ink, rat);
-                setProp(rule.props, "LETTERSPACING", headingTrackingCss(preset), rat);
-                setProp(rule.props, "TRANSFORM", st.typography.headingTransform, rat);
-                setProp(rule.props, "FONTSTYLE", st.typography.headingStyle, rat);
-            }
-            else if (sel === "HEADER") {
-                setProp(rule.props, "FONT", primaryFont(preset.fonts.heading), rat);
-                setProp(rule.props, "BACKGROUND", chrome.headerBg, rat);
-                setProp(rule.props, "COLOR", chrome.headerFg, rat);
-                setProp(rule.props, "BORDERBOTTOM", chrome.headerBorder, rat);
-                setProp(rule.props, "ALIGN", st.header.align, rat);
-            }
-            else if (sel === "FOOTER") {
-                setProp(rule.props, "BACKGROUND", chrome.footerBg, rat);
-                setProp(rule.props, "COLOR", chrome.footerFg, rat);
-                setProp(rule.props, "BORDERTOP", chrome.footerBorder, rat);
-                setProp(rule.props, "ALIGN", st.footer.align, rat);
-            }
-            else if (sel === "P") {
-                setProp(rule.props, "LINEHEIGHT", st.typography.bodyLineHeight, rat);
-                setProp(rule.props, "FONT", primaryFont(preset.fonts.body), rat);
-            }
-            else if (sel === "NAV") {
-                setProp(rule.props, "SIZE", L.navSize, rat);
-                setProp(rule.props, "COLOR", chrome.headerFg, rat);
-            }
-            else if (sel === "LINK") {
-                setProp(rule.props, "COLOR", palette.brand, rat);
-            }
-            else if (sel === "BUTTON") {
-                setProp(rule.props, "BACKGROUND", palette.brand, rat);
-                setProp(rule.props, "COLOR", palette.onBrand, rat);
-                setProp(rule.props, "RADIUS", preset.buttonRadius, rat);
-            }
-        }
-        // Install header/footer/body rules the site does not have yet,
-        // so every theme's chrome actually renders (content untouched).
-        const missing = [];
-        if (!seen.has("HEADER"))
-            missing.push("    HEADER", `        BACKGROUND "${chrome.headerBg}"`, `        COLOR "${chrome.headerFg}"`, `        BORDERBOTTOM "${chrome.headerBorder}"`, `        ALIGN "${st.header.align}"`, `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`, "    END");
-        if (!seen.has("FOOTER"))
-            missing.push("    FOOTER", `        BACKGROUND "${chrome.footerBg}"`, `        COLOR "${chrome.footerFg}"`, `        BORDERTOP "${chrome.footerBorder}"`, `        ALIGN "${st.footer.align}"`, "    END");
-        if (!seen.has("P"))
-            missing.push("    P", `        LINEHEIGHT "${st.typography.bodyLineHeight}"`, `        FONT "${escapeKelikString(primaryFont(preset.fonts.body))}"`, "    END");
-        if (missing.length > 0) {
-            edits.push({
-                line: style.span.endLine, column: 1,
-                endLine: style.span.endLine, endColumn: 1,
-                newText: missing.join("\n") + "\n",
-            });
-        }
+        // Replace the STYLE block whole (same as hosted Studio):
+        // editing only the props this theme knows left the previous
+        // theme's other props/rules in place, overlapping the new
+        // design. Indent follows the page's own STYLE line.
+        const lines = source.split("\n");
+        const indent = lines[style.span.line - 1]?.match(/^[ \t]*/)?.[0] ?? "";
+        const block = themeStyleBlockText(preset, palette).trimEnd().split("\n")
+            .map((line) => (line === "" ? line : indent + line)).join("\n");
+        edits.push({
+            line: style.span.line, column: style.span.column,
+            endLine: style.span.endLine, endColumn: style.span.endColumn,
+            newText: block + "\n",
+        });
     }
     if (themeClassDefs && styles) {
         const themeNames = new Set(themeClassDefs.map((c) => c.name));
@@ -665,10 +590,18 @@ export function themedStyleSource(source, preset, palette, themeClassDefs) {
         let install = themeClassDefs;
         if (page !== null) {
             const referenced = new Set();
-            for (const match of source.matchAll(/CLASS "([^"]*)"/g)) {
-                for (const name of match[1].split(/\s+/).filter(Boolean))
-                    referenced.add(name);
-            }
+            // Usages only: scanning the STYLES definitions themselves
+            // kept every class a previous theme installed "referenced"
+            // forever, so stale definitions never left the page.
+            source.split("\n").forEach((line, index) => {
+                const lineNo = index + 1;
+                if (lineNo >= styles.span.line && lineNo <= styles.span.endLine)
+                    return;
+                for (const match of line.matchAll(/CLASS "([^"]*)"/g)) {
+                    for (const name of match[1].split(/\s+/).filter(Boolean))
+                        referenced.add(name);
+                }
+            });
             if (/^[ \t]*SHOP\s+"/m.test(source)) {
                 for (const name of ["k-shop-grid", "k-shop-card", "k-shop-price", "k-shop-photo", "k-shop-badge"])
                     referenced.add(name);
@@ -817,6 +750,7 @@ export function planTheme(project, files, preset, customPalette) {
     notes.push(`Homepage sections were reordered into the "${preset.name}" layout (${themeStructure(preset).homepageSections.map(themeSectionLabel).join(" → ")}); ` +
         "every section and word was kept. Shop and blog pages take this theme's grid, card and price/meta styling.");
     return {
+        preset,
         presetId: customPalette ? "custom" : preset.id,
         presetName: customPalette ? "Custom colours" : preset.name,
         palette,

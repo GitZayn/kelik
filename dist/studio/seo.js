@@ -132,7 +132,7 @@ export function seoReport(pages, origin = "") {
             add("description-duplicate", p, "warn", `${p} shares its meta description with ${dupDesc.filter((n) => n !== p).join(", ")}.`, "Write a different description for each page.");
         // Canonical + OG (compiler emits OG/Twitter from canonical+title+description)
         if (info.canonical.trim() === "")
-            add("canonical", p, "warn", `${p} has no canonical URL, so social-share (Open Graph) tags are not emitted either.`, origin ? `Set the canonical to ${origin.replace(/\/$/, "")}${info.path === "index.html" ? "/" : `/${info.path}`}.` : "Add your site address above, then set each page's canonical URL.");
+            add("canonical", p, "warn", `${p} has no canonical URL, so social-share (Open Graph) tags are not emitted either.`, origin ? `Set the canonical to ${cleanAbsoluteUrl(origin, info.path)}.` : "Add your site address above, then set each page's canonical URL.");
         else if (!isHttps(info.canonical))
             add("canonical", p, "fail", `${p} canonical is not an absolute https address: “${info.canonical}”.`, "Use the full https address of this page.");
         else if (origin && !info.canonical.startsWith(origin.replace(/\/$/, "") + "/") && info.canonical !== origin.replace(/\/$/, ""))
@@ -193,7 +193,7 @@ const EDITABLE = [
 export function applySeoToSource(source, edit) {
     for (const [label, value] of [["Canonical URL", edit.canonical], ["Share image", edit.ogImage]]) {
         if (value !== undefined && value.trim() !== "" && !isHttps(value))
-            throw new Error(`${label} must be a full https address, for example https://example.co.uk/page.html`);
+            throw new Error(`${label} must be a full https address, for example https://example.co.uk/page/`);
     }
     let lines = source.split("\n");
     const headStart = lines.findIndex((l) => /^\s*HEAD\s*$/.test(l));
@@ -268,9 +268,13 @@ function escapeXml(value) {
 export function buildSitemap(pages, origin = "") {
     const base = origin.trim().replace(/\/$/, "");
     const urls = [];
+    const seen = new Set();
     for (const page of pages) {
         const info = pageSeo(page);
         if (info.noindex)
+            continue;
+        // The 404 error document is not an indexable page.
+        if (/^404\.html?$/i.test(page.path.replace(/^\/+/, "")))
             continue;
         let url = cleanAbsoluteHref(info.canonical.trim());
         if (!isHttps(url)) {
@@ -278,6 +282,9 @@ export function buildSitemap(pages, origin = "") {
                 continue;
             url = cleanAbsoluteUrl(base, page.path);
         }
+        if (seen.has(url))
+            continue;
+        seen.add(url);
         const lastmod = /^\d{4}-\d{2}-\d{2}/.test(info.published) ? `\n    <lastmod>${escapeXml(info.published.slice(0, 10))}</lastmod>` : "";
         urls.push(`  <url>\n    <loc>${escapeXml(url)}</loc>${lastmod}\n  </url>`);
     }

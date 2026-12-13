@@ -19,9 +19,12 @@
  *     <img data-kelik-field="photo" src="snapshot.jpg" alt="">
  *   </article>
  *   <div data-kelik-live-products></div>  (simple live cards)
+ * A Kelik page emits the content hook with LIVECONTENT "slug".
  * Existing SHOP cards are updated by SKU (name/price/stock/
- * photo/description) and newly published simple products are
- * appended as cards; checkout posts to /live/orders through
+ * photo/description); a newly published simple product with no
+ * card on the page is appended to the shop grid (or to a
+ * data-kelik-live-products box when the page has one) so it can
+ * be added to the cart; checkout posts to /live/orders through
  * the shop's order endpoint (set by the compiler).
  */
 export declare function isLiveApiUrlAllowed(value: string): boolean;

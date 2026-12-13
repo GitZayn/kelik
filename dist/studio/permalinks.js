@@ -12,6 +12,7 @@
  * Static redirect pages work on any static hosting, which is
  * the honest Kelik way: no server rules required.
  */
+import { cleanPagePath } from "../urls.js";
 export const REDIRECT_STATUSES = [
     { id: 301, label: "301 — moved permanently", hint: "Search engines pass ranking to the new address. Use for renames." },
     { id: 302, label: "302 — moved temporarily", hint: "The old address will come back." },
@@ -202,6 +203,10 @@ function escapeHtml(value) {
 function relativeHref(fromPath, to) {
     if (isExternal(to))
         return to;
+    if (to === "") {
+        const depth = fromPath.split("/").filter(Boolean).length - 1;
+        return depth > 0 ? "../".repeat(depth) : "./";
+    }
     const fromDir = fromPath.split("/").slice(0, -1).filter(Boolean);
     const toParts = to.split("/").filter(Boolean);
     let common = 0;
@@ -212,7 +217,10 @@ function relativeHref(fromPath, to) {
 }
 /** One static redirect page (canonical + instant refresh + link). */
 export function redirectPageHtml(redirect) {
-    const cleanTo = isExternal(redirect.to) ? redirect.to : normaliseSitePath(redirect.to).replace(/\.html?$/i, "/");
+    // cleanPagePath maps index.html -> "" (home) and
+    // about/index.html -> "about/"; a plain .html strip would
+    // send home redirects to the non-existent /index/.
+    const cleanTo = isExternal(redirect.to) ? redirect.to : cleanPagePath(normaliseSitePath(redirect.to));
     const href = escapeHtml(relativeHref(normaliseSitePath(redirect.from), cleanTo));
     return [
         "<!DOCTYPE html>",
@@ -243,7 +251,7 @@ export function redirectOutputFiles(redirects) {
     if (redirects.length > 0) {
         files["_redirects"] =
             redirects
-                .map((r) => `/${normaliseSitePath(r.from)}  ${isExternal(r.to) ? r.to : `/${normaliseSitePath(r.to).replace(/\.html?$/i, "/")}`}  ${r.status}`)
+                .map((r) => `/${normaliseSitePath(r.from)}  ${isExternal(r.to) ? r.to : `/${cleanPagePath(normaliseSitePath(r.to))}`}  ${r.status}`)
                 .join("\n") + "\n";
         files["redirects.json"] = `${JSON.stringify({ redirects }, null, 2)}\n`;
     }

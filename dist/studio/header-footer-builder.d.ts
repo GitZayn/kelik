@@ -10,7 +10,7 @@
  * every page automatically. A theme's header/footer is only the
  * starting point — once edited here, the owner's design wins.
  */
-export type ChromeItemKind = "logo" | "menu" | "search" | "cart" | "social" | "button" | "text" | "image";
+export type ChromeItemKind = "logo" | "menu" | "search" | "cart" | "social" | "button" | "text" | "image" | "heading" | "link" | "phone" | "email" | "divider" | "spacer" | "copyright";
 export interface ChromeItem {
     id: string;
     kind: ChromeItemKind;

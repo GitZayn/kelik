@@ -19,6 +19,13 @@ export const CHROME_ITEMS = [
     { kind: "button", label: "Button", hint: "A call-to-action button." },
     { kind: "text", label: "Text", hint: "Any words — phone, opening hours…" },
     { kind: "image", label: "Image", hint: "A picture in the header or footer." },
+    { kind: "heading", label: "Heading", hint: "A column heading, e.g. Quick links." },
+    { kind: "link", label: "Link", hint: "One plain link to a page." },
+    { kind: "phone", label: "Phone", hint: "A tap-to-call phone number." },
+    { kind: "email", label: "Email", hint: "A tap-to-email address." },
+    { kind: "divider", label: "Divider", hint: "A ruled line between items." },
+    { kind: "spacer", label: "Spacer", hint: "Breathing room between items." },
+    { kind: "copyright", label: "Copyright", hint: "Your copyright line." },
 ];
 let counter = 0;
 function uid(prefix) {
@@ -36,6 +43,13 @@ export function newChromeItem(kind, siteName = "Your site") {
         case "button": return { ...base, text: "Get in touch", url: "contact.html" };
         case "text": return { ...base, text: "Your text here" };
         case "image": return { ...base, src: "", alt: "Image" };
+        case "heading": return { ...base, text: "Quick links" };
+        case "link": return { ...base, text: "About us", url: "about.html" };
+        case "phone": return { ...base, text: "Call 07000 000000", url: "tel:+447000000000" };
+        case "email": return { ...base, text: "hello@example.com", url: "mailto:hello@example.com" };
+        case "divider": return { ...base, text: "Divider" };
+        case "spacer": return { ...base, text: "Spacer" };
+        case "copyright": return { ...base, text: `© ${siteName}. All rights reserved.` };
     }
 }
 export function defaultHeaderFooterDesign(siteName = "Your site") {
@@ -200,6 +214,7 @@ function itemLines(item, indent, forceDrop) {
     // element the owner sees. NAV drops them in codegen and P is a leaf,
     // so menu/text (and a logo image+link pair) keep a wrapper DIV.
     const wrapped = item.kind === "menu" || item.kind === "text"
+        || item.kind === "heading" || item.kind === "copyright"
         || (item.kind === "logo" && Boolean(item.src));
     if (wrapped && (classes.length > 0 || htmlId)) {
         const inner = itemLines({ ...item, className: "", htmlId: "", customCss: item.customCss }, `${indent}    `, drop);
@@ -239,6 +254,23 @@ function itemLines(item, indent, forceDrop) {
             break;
         case "text":
             lines.push(`${indent}P ${q(item.text)}`);
+            break;
+        case "heading":
+            lines.push(`${indent}H3 ${q(item.text)}`);
+            break;
+        case "copyright":
+            lines.push(`${indent}P ${q(item.text)}`);
+            break;
+        case "link":
+        case "phone":
+        case "email":
+            lines.push(`${indent}LINK`, `${indent}    TEXT ${q(item.text)}`, `${indent}    URL ${q(item.url)}`, ...classId, `${indent}END`);
+            break;
+        case "divider":
+            lines.push(`${indent}DIV`, ...classId, `${indent}    BORDERTOP "1px solid #D9E2EC"`, `${indent}    MARGIN "16px 0"`, `${indent}END`);
+            break;
+        case "spacer":
+            lines.push(`${indent}DIV`, ...classId, `${indent}    HEIGHT "24px"`, `${indent}END`);
             break;
         case "image":
             if (item.src) {
@@ -530,7 +562,8 @@ export function validateHeaderFooterDesign(design) {
         columns.forEach((column, ci) => {
             checkAdvanced(column, where, `column ${ci + 1}`);
             for (const item of column.items) {
-                if ((item.kind === "button" || item.kind === "social" || item.kind === "cart") && !item.url.trim()) {
+                if ((item.kind === "button" || item.kind === "social" || item.kind === "cart"
+                    || item.kind === "link" || item.kind === "phone" || item.kind === "email") && !item.url.trim()) {
                     problems.push(`A ${item.kind} in the ${where.toLowerCase()} needs a link address.`);
                 }
                 if (item.kind === "image" && !item.src.trim()) {

@@ -168,6 +168,15 @@ export interface ApplyThemeStructureOptions {
  */
 export declare function applyThemeStructureToSource(source: string, preset: ThemeApplyPreset, palette: ThemeApplyPalette, options?: ApplyThemeStructureOptions): string;
 /**
+ * The Customizer / Global Styles values a theme apply installs,
+ * so the customizer and the applied theme can never disagree:
+ * without this, the previous theme's colours/fonts stayed in
+ * global styles and the next customizer save stamped them back
+ * over the new theme (the overlap Zain reported). The owner's
+ * identity, custom CSS and uploaded fonts are preserved.
+ */
+export declare function themeGlobalStyles<T = Record<string, unknown>>(preset: ThemeApplyPreset, palette: ThemeApplyPalette, previous?: unknown): T;
+/**
  * Install the theme classes this page actually uses into its
  * STYLES block (hosted Studio): referenced classes + the shop/
  * blog hook classes + EXTENDS bases. The owner's own classes are

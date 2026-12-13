@@ -210,6 +210,8 @@ export declare function resolveThemePalette(input: {
     muted?: string;
 }): ResolvedPalette;
 export interface ThemePlan {
+    /** The preset being applied (global-styles sync on apply). */
+    preset: ThemePreset;
     presetId: string;
     presetName: string;
     palette: ThemePalette;

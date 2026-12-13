@@ -9,6 +9,11 @@
  * lives inside its own folder. External URLs, assets with
  * other extensions, anchors, mailto:/tel:/data: are untouched
  * apart from that depth rebase for relative references.
+ * One exception: the host error document stays "404.html" at the
+ * site root (static hosts look for exactly that file and serve it
+ * with a 404 status); publishing it as "404/index.html" plus a
+ * redirect page at "404.html" would turn every missing URL into a
+ * 200 refresh to /404/.
  */
 export declare function cleanPagePath(pagePath: string): string;
 /** Output file for a page path: "about.html" -> "about/index.html". */

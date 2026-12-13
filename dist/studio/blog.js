@@ -1004,7 +1004,12 @@ function regeneratedSitemap(project, files, blog) {
     const origin = blog.siteUrl ?? originMatch?.[1];
     if (!origin)
         return null;
-    const urls = project.pages.map((p) => `  <url><loc>${xmlEscape(cleanAbsoluteUrl(origin, p.path))}</loc></url>`);
+    const seen = new Set();
+    const urls = project.pages
+        .filter((p) => !/^404\.html?$/i.test(p.path))
+        .map((p) => cleanAbsoluteUrl(origin, p.path))
+        .filter((url) => (seen.has(url) ? false : (seen.add(url), true)))
+        .map((url) => `  <url><loc>${xmlEscape(url)}</loc></url>`);
     return [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`,
