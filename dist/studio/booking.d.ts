@@ -12,8 +12,11 @@
  * Honest scope: slot maths and booking records are complete
  * here. In Studio they persist in this browser (local mode,
  * labelled as such); locking a slot for every visitor at once
- * and sending reminders need the owner's backend, which can run
- * this same model server-side.
+ * needs the owner's backend, which can run this same model
+ * server-side. Reminders can be *sent* from here too, but only
+ * to an https endpoint the owner configured themselves (their
+ * email/WhatsApp webhook) — with no owner endpoint, nothing is
+ * ever sent (see sendDueReminders).
  */
 export interface BookingService {
     id: string;
@@ -151,12 +154,14 @@ export declare function bookingFormSource(settings: BookingSettings, endpoint?: 
 /** Alias kept for readability at call sites. */
 export declare const validateSettings: typeof validateBookingSettings;
 /**
- * Reminder schedule. Honest scope: this model only *queues*
- * reminders — it works out which are due and writes the message.
- * Actually sending needs the owner's own email/WhatsApp endpoint
- * (or a tap on the wa.me link), exactly like confirmations.
+ * Reminder schedule + sending. The queue works out which
+ * reminders are due and writes the message; `sendDueReminders`
+ * then POSTs each one to the owner's own https email/WhatsApp
+ * webhook endpoint and marks it sent only when that endpoint
+ * answers 2xx. With no owner endpoint configured, nothing is
+ * sent at all — there is no Kelik sending service behind this.
  */
-export declare const BOOKING_REMINDER_NOTE = "Reminders are queued here only. Sending needs your own email or WhatsApp endpoint (or tapping the WhatsApp link) \u2014 nothing is sent automatically from this screen.";
+export declare const BOOKING_REMINDER_NOTE = "Reminders are queued here only until your own email or WhatsApp endpoint sends them (or you tap the WhatsApp link). With no endpoint configured, nothing is sent automatically.";
 export type ReminderChannel = "email" | "whatsapp";
 /** One reminder rule: send `channel` this many hours before start. */
 export interface ReminderRule {
@@ -169,10 +174,24 @@ export interface ReminderRule {
 export interface ReminderConfig {
     enabled: boolean;
     rules: ReminderRule[];
+    /**
+     * The owner's own https email/WhatsApp webhook endpoint.
+     * Sending happens only when this is set (see sendDueReminders);
+     * absent/empty means reminders stay queued and nothing is sent.
+     */
+    endpoint?: string;
 }
 export declare const DEFAULT_REMINDER_CONFIG: ReminderConfig;
 /** Stable key stored on a booking once a reminder has been sent. */
 export declare function reminderKey(rule: ReminderRule): string;
+/**
+ * Why an owner endpoint cannot be used, or null when it can.
+ * Sending is owner-endpoint-only, and the endpoint must be a
+ * public https URL: plain http would leak customer details, and
+ * loopback/private addresses would let a saved config point the
+ * server at its own internal services.
+ */
+export declare function reminderEndpointProblem(endpoint: string | undefined | null): string | null;
 export declare function validateReminderConfig(config: ReminderConfig): string[];
 /** Coerce untrusted JSON (saved settings) into a reminder config. */
 export declare function parseReminderConfig(value: unknown): ReminderConfig;
@@ -220,3 +239,77 @@ export declare function reminderMessage(booking: Booking, settings?: Pick<Bookin
         url: string;
     } | null;
 };
+/** The slice of fetch the sender needs — injectable for tests. */
+export type ReminderFetch = (url: string, init: {
+    method: string;
+    headers: Record<string, string>;
+    body: string;
+    signal?: AbortSignal;
+}) => Promise<{
+    status: number;
+    headers?: {
+        get(name: string): string | null;
+    };
+}>;
+export interface SendRemindersOptions {
+    /**
+     * The owner's https webhook endpoint. Falls back to
+     * `config.endpoint` in sendBookingReminders. When neither is
+     * set (or it is not a usable public https URL) nothing is
+     * sent and every reminder reports "skipped".
+     */
+    endpoint?: string;
+    /** Extra headers for the owner's webhook (e.g. its signing secret). Never persisted by this module. */
+    headers?: Record<string, string>;
+    fetchFn?: ReminderFetch;
+    /** Total attempts per reminder, 1–5 (default 3). Retries cover network errors, 429 and 5xx only. */
+    maxAttempts?: number;
+    /** First retry delay in ms; doubles each attempt, capped (default 1000). */
+    baseDelayMs?: number;
+    /** Per-attempt timeout in ms (default 10000). */
+    timeoutMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+    /** Business name/timezone for the message text. */
+    settings?: Pick<BookingSettings, "businessName" | "timezone">;
+}
+export interface ReminderSendResult {
+    bookingId: string;
+    key: string;
+    channel: ReminderChannel;
+    to: string;
+    status: "sent" | "failed" | "skipped";
+    /** Attempts actually made (0 when skipped before any send). */
+    attempts: number;
+    /** Last HTTP status seen, when the endpoint answered. */
+    httpStatus?: number;
+    /** Plain-English reason for failed/skipped. */
+    error?: string;
+}
+export interface SendRemindersOutcome {
+    /** Bookings with sent reminders marked (only on a 2xx answer). */
+    bookings: Booking[];
+    results: ReminderSendResult[];
+    sent: number;
+    failed: number;
+    skipped: number;
+}
+/** JSON body POSTed to the owner's endpoint for one reminder. */
+export declare function reminderPayload(due: DueReminder, settings?: Pick<BookingSettings, "businessName" | "timezone">): Record<string, unknown>;
+/**
+ * Send a due queue to the owner's endpoint, one POST per
+ * reminder, in queue order. A reminder is marked sent on the
+ * returned bookings only when the endpoint answers 2xx;
+ * failures stay queued for the next run. Without a usable
+ * owner endpoint nothing is sent at all (every result is
+ * "skipped" and the bookings come back unchanged).
+ */
+export declare function sendDueReminders(bookings: Booking[], due: DueReminder[], options?: SendRemindersOptions): Promise<SendRemindersOutcome>;
+/**
+ * The whole run in one call: work out what is due from the
+ * owner's reminder config and send it to the endpoint in that
+ * config (or `options.endpoint`). This is the function a
+ * server/cron calls; persist the returned bookings afterwards.
+ */
+export declare function sendBookingReminders(bookings: Booking[], config?: ReminderConfig, options?: SendRemindersOptions & {
+    now?: Date;
+}): Promise<SendRemindersOutcome>;

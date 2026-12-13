@@ -76,13 +76,19 @@ function validateFiles(files) {
         if (!ALLOWED_EXTENSIONS.has(ext)) {
             out.push(err("KL3155", `"${file.path}" is not an allowed extension file — packages may contain only .kelik components, .json, .md and .txt files. Extensions ship no code.`, "Remove the file. If you need behaviour, express it with Kelik components, settings and declared data.", file.path));
         }
-        // Text files must be valid UTF-8 (no binary smuggling).
+        // Text files must be valid UTF-8 (no binary smuggling) and
+        // carry no NUL/control bytes: the content hash frames files
+        // as path + NUL + bytes + NUL, so a NUL inside file content
+        // would let two different file sets hash identically.
         if (ALLOWED_EXTENSIONS.has(ext)) {
             try {
                 new TextDecoder("utf-8", { fatal: true }).decode(file.content);
             }
             catch {
                 out.push(err("KL3155", `"${file.path}" is not valid UTF-8 text.`, "Save the file as UTF-8 text.", file.path));
+            }
+            if (file.content.some((b) => b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d)) {
+                out.push(err("KL3155", `"${file.path}" contains NUL or control bytes — package files are plain text.`, "Remove the control bytes; components, JSON and docs need none.", file.path));
             }
         }
     }
@@ -174,6 +180,7 @@ function assemblePackage(files, origin) {
 export function loadPackageFromDir(dir) {
     const files = [];
     const diagnostics = [];
+    let totalBytes = 0;
     const walk = (current, rel) => {
         let entries;
         try {
@@ -201,6 +208,29 @@ export function loadPackageFromDir(dir) {
             const safe = safePackagePath(relPath);
             if (safe === null) {
                 diagnostics.push(err("KL3155", `"${relPath}" is not a safe package path.`, "Rename it to plain letters, digits, hyphens and slashes.", relPath));
+                continue;
+            }
+            // Enforce count/size caps from stat BEFORE reading: a
+            // multi-GB file in the folder must fail on its metadata,
+            // not after being loaded into memory.
+            if (files.length >= MAX_FILES) {
+                diagnostics.push(err("KL3155", `The package has more than ${MAX_FILES} files.`, "Ship only the manifest, component files, README and test fixtures.", relPath));
+                continue;
+            }
+            let size;
+            try {
+                size = statSync(path.join(current, entry.name)).size;
+            }
+            catch {
+                continue;
+            }
+            if (size > MAX_FILE_BYTES) {
+                diagnostics.push(err("KL3155", `"${relPath}" is ${(size / 1024).toFixed(0)} KB; one file may be at most 1 MB.`, "Extensions are small declarative files — split or trim it.", relPath));
+                continue;
+            }
+            totalBytes += size;
+            if (totalBytes > MAX_TOTAL_BYTES) {
+                diagnostics.push(err("KL3155", "The package is over 5 MB in total; the limit is 5 MB.", "Trim the package — components are text and should be kilobytes.", relPath));
                 continue;
             }
             files.push({ path: safe, content: readFileSync(path.join(current, entry.name)) });
@@ -267,6 +297,7 @@ export function readZipPackage(data, origin) {
             return fail("The zip central directory is corrupt.", "Re-create the package with kelik extension pack.");
         }
         const method = data.readUInt16LE(offset + 10);
+        const expectedCrc = data.readUInt32LE(offset + 16);
         const compressedSize = data.readUInt32LE(offset + 20);
         const uncompressedSize = data.readUInt32LE(offset + 24);
         const nameLen = data.readUInt16LE(offset + 28);
@@ -298,6 +329,10 @@ export function readZipPackage(data, origin) {
         }
         const localNameLen = data.readUInt16LE(localOffset + 26);
         const localExtraLen = data.readUInt16LE(localOffset + 28);
+        const localName = data.subarray(localOffset + 30, localOffset + 30 + localNameLen).toString("utf8");
+        if (localName !== rawName) {
+            return fail(`The zip entry for "${safe}" has a mismatched local header name.`, "Re-create the package with kelik extension pack.");
+        }
         const dataStart = localOffset + 30 + localNameLen + localExtraLen;
         const compressed = data.subarray(dataStart, dataStart + compressedSize);
         let content;
@@ -314,6 +349,9 @@ export function readZipPackage(data, origin) {
         }
         if (content.length !== uncompressedSize) {
             return fail(`"${safe}" decompressed to a different size than the zip declares.`, "Re-create the package with kelik extension pack.");
+        }
+        if (crc32(content) !== expectedCrc) {
+            return fail(`"${safe}" fails its zip CRC check (corrupt or tampered entry).`, "Re-create the package with kelik extension pack.");
         }
         files.push({ path: safe, content });
     }

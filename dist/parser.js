@@ -42,6 +42,7 @@ const PROP_BLOCK_KINDS = {
     INPUT: "Input",
     VIDEO: "Video",
     SLIDE: "Slide",
+    AUDIO: "Audio",
 };
 /** Words that start a body command (used to spot CALL prop blocks). */
 const BODY_COMMANDS = new Set([
@@ -52,6 +53,21 @@ const BODY_COMMANDS = new Set([
     "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "PAYBUTTON",
     "PLAYGROUND", "PRESET", "EFFECT",
     "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
+    "AUDIO", "PULLQUOTE", "FOOTNOTES", "NOTE", "PAGEBREAK", "READMORE",
+    "POSTTITLE", "POSTCONTENT", "POSTEXCERPT", "POSTIMAGE", "POSTDATE",
+    "POSTAUTHOR", "POSTCATEGORIES", "POSTTAGS", "POSTNAV",
+    "COMMENTS", "COMMENTFORM", "LOGINOUT", "PAGELIST", "ARCHIVES",
+    "CATEGORIES", "TAGCLOUD", "LATESTCOMMENTS", "CALENDAR", "RSS",
+    "AVATAR", "TEMPLATEPART", "EXTENSION",
+]);
+/** Builder block constructs normalised by parseBlockConstruct. */
+const BLOCK_CONSTRUCTS = new Set([
+    "PULLQUOTE", "FOOTNOTES", "NOTE", "PAGEBREAK", "READMORE",
+    "POSTTITLE", "POSTCONTENT", "POSTEXCERPT", "POSTIMAGE", "POSTDATE",
+    "POSTAUTHOR", "POSTCATEGORIES", "POSTTAGS", "POSTNAV",
+    "COMMENTS", "COMMENTFORM", "LOGINOUT", "PAGELIST", "ARCHIVES",
+    "CATEGORIES", "TAGCLOUD", "LATESTCOMMENTS", "CALENDAR", "RSS",
+    "AVATAR", "TEMPLATEPART", "EXTENSION",
 ]);
 /**
  * STYLE property names a container may carry as leading instance
@@ -94,7 +110,7 @@ const CONTAINER_PROP_NAMES = new Set([
     // Transform / placement / reveal-timing props.
     "TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR",
     "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM",
-    "REVEALDURATION", "REVEALDELAY",
+    "REVEALDURATION", "REVEALDELAY", "BREAKAFTER",
 ]);
 /** FORM delivery prop names (spec 3.5; DESTINATION spec 3.10), allowed as leading FORM prop lines. */
 const FORM_PROP_NAMES = new Set([
@@ -1480,8 +1496,8 @@ class Parser {
      * non-blank line is a lowercase prop line; children require the
      * block form with END USE).
      */
-    parseUse() {
-        const opener = this.advance(); // USE
+    parseUseAs(word) {
+        const opener = this.advance(); // USE / EXTENSION
         let last = opener;
         let component = "";
         let nameSpan;
@@ -1493,11 +1509,11 @@ class Parser {
             last = nameToken;
         }
         else {
-            this.report("KL2001", `Expected a quoted component name after USE, found ${describe(nameToken)}`, nameToken.span);
+            this.report("KL2001", `Expected a quoted component name after ${word}, found ${describe(nameToken)}`, nameToken.span);
             this.skipToNextLine();
         }
         if (component !== "")
-            last = this.expectEndOfLine("USE", last);
+            last = this.expectEndOfLine(word, last);
         const values = [];
         const children = [];
         // Block form when the next line starts a prop line or a body
@@ -1518,20 +1534,20 @@ class Parser {
             return (first !== undefined &&
                 this.wordOf(first) === "END" &&
                 second !== undefined &&
-                this.wordOf(second) === "USE");
+                this.wordOf(second) === word);
         })();
         if (isPropLine || emptyBlock) {
-            this.blockStack.push("END USE");
+            this.blockStack.push(`END ${word}`);
             for (;;) {
                 this.skipNewlines();
                 if (this.atEof) {
-                    this.reportUnclosed("USE", "Unclosed USE block: missing END USE", opener.span);
+                    this.reportUnclosed(word, `Unclosed ${word} block: missing END ${word}`, opener.span);
                     break;
                 }
                 const token = this.peek();
-                const word = this.wordOf(token);
-                if (word === "END") {
-                    last = this.consumeEnd("USE");
+                const childWord = this.wordOf(token);
+                if (childWord === "END") {
+                    last = this.consumeEnd(word);
                     break;
                 }
                 if (this.isUsePropStart(token)) {
@@ -1542,13 +1558,13 @@ class Parser {
                     }
                     continue;
                 }
-                const child = word === null ? null : this.parseBodyChild(word);
+                const child = childWord === null ? null : this.parseBodyChild(childWord);
                 if (child !== null) {
                     children.push(child);
                     last = { ...token, span: child.span };
                 }
                 else {
-                    this.report("KL2001", `Expected a prop line (name "value"), a body command or END USE inside USE, found ${describe(token)}`, token.span);
+                    this.report("KL2001", `Expected a prop line (name "value"), a body command or END ${word} inside ${word}, found ${describe(token)}`, token.span);
                     this.skipToNextLine();
                 }
             }
@@ -1598,6 +1614,16 @@ class Parser {
     isUsePropStart(token) {
         if (token === null)
             return false;
+        // Identifier-spelled body commands (QUERY, POSTTITLE, …) are
+        // slot children, never prop lines — but only in their exact
+        // uppercase spelling: a lowercase prop named e.g. `note` is a
+        // prop, not a NOTE child.
+        const startWord = this.wordOf(token);
+        if (startWord !== null &&
+            BODY_COMMANDS.has(startWord) &&
+            token.value === startWord) {
+            return false;
+        }
         if (token.kind === "Identifier")
             return true;
         if (token.kind !== "Keyword")
@@ -2361,7 +2387,7 @@ class Parser {
             return null;
         }
         if (word === "USE")
-            return this.parseUse();
+            return this.parseUseAs("USE");
         if (word === "INCLUDE")
             return this.parseInclude();
         if (word === "SLOT")
@@ -2401,6 +2427,8 @@ class Parser {
             return this.parseShop();
         if (word === "CUSTOM")
             return this.parseCustom();
+        if (BLOCK_CONSTRUCTS.has(word))
+            return this.parseBlockConstruct(word);
         if (word === "CONSENT")
             return this.parseConsent();
         if (word === "BACKTOTOP")
@@ -3923,6 +3951,492 @@ class Parser {
             children,
             span: spanBetween(opener.span, (closed ? endLast : last).span),
         };
+    }
+    /* ---------------------------------------------------------------- */
+    /* Builder block constructs                                          */
+    /*                                                                   */
+    /* Each construct normalises onto an existing node shape (the       */
+    /* QUERY → BIND pattern) and keeps a BlockOrigin marker carrying    */
+    /* the authored command + prop lines for semantic validation        */
+    /* (KL3178) and formatter END labels. Dynamic blocks become QUERY   */
+    /* loops over built-in snapshot sources, so rows, empty notes,      */
+    /* proof claims and both render targets reuse the BIND machinery.  */
+    /* ---------------------------------------------------------------- */
+    blockProp(props, name) {
+        const prop = props.find((p) => p.name === name);
+        return typeof prop?.value === "string" ? prop.value : undefined;
+    }
+    mkProp(name, value, span) {
+        return { name, value, span, valueSpan: span };
+    }
+    mkLeaf(tag, text, span) {
+        return { kind: "Leaf", tag, text, span };
+    }
+    mkContainer(tag, props, children, span, origin) {
+        return { kind: "Container", tag, props, children, span, ...(origin ? { origin } : {}) };
+    }
+    mkLink(text, url, span, extra = []) {
+        return {
+            kind: "Link",
+            props: [this.mkProp("TEXT", text, span), this.mkProp("URL", url, span), ...extra],
+            text: null,
+            span,
+        };
+    }
+    /** A QUERY loop over a built-in snapshot source, from a block construct. */
+    mkQuery(source, template, span, origin, opts) {
+        const props = [this.mkProp("QUERY", "true", span)];
+        if (opts.limit !== undefined)
+            props.push(this.mkProp("LIMIT", opts.limit, span));
+        if (opts.sort !== undefined)
+            props.push(this.mkProp("SORT", opts.sort, span));
+        if (opts.order !== undefined)
+            props.push(this.mkProp("ORDER", opts.order, span));
+        props.push(this.mkProp("EMPTY", opts.empty, span));
+        return { kind: "Bind", table: source, live: false, props, template, span, origin };
+    }
+    /** Parse `WORD` + prop lines + `END WORD` (the uniform block form). */
+    parseBlockProps(word) {
+        const opener = this.advance();
+        this.blockStack.push(`END ${word}`);
+        this.expectEndOfLine(word, opener);
+        const { props, last } = this.parsePropBlockBody(word, opener);
+        this.blockStack.pop();
+        return { props, span: spanBetween(opener.span, last.span) };
+    }
+    /**
+     * Parse one Builder block construct. `word` is the command name;
+     * the returned node is the normalised shape with origin set.
+     */
+    parseBlockConstruct(word) {
+        // Leaf forms first: PAGEBREAK, NOTE (misplaced; semantic KL3178),
+        // TEMPLATEPART "name".
+        if (word === "PAGEBREAK") {
+            const opener = this.advance();
+            const last = this.expectEndOfLine(word, opener);
+            const span = spanBetween(opener.span, last.span);
+            return this.mkContainer("DIV", [
+                this.mkProp("BORDERTOP", "1px solid #D9E2EC", span),
+                this.mkProp("MARGINTOP", "24px", span),
+                this.mkProp("MARGINBOTTOM", "24px", span),
+                this.mkProp("BREAKAFTER", "page", span),
+            ], [], span, { command: word, props: [] });
+        }
+        if (word === "NOTE") {
+            const opener = this.advance();
+            let text = "";
+            let last = opener;
+            const textToken = this.peek();
+            if (textToken.kind === "String") {
+                this.advance();
+                text = tokenText(textToken);
+                last = textToken;
+            }
+            else {
+                this.report("KL3178", `Expected a quoted footnote after NOTE, found ${describe(textToken)}`, textToken.span);
+                this.skipToNextLine();
+            }
+            if (text !== "")
+                last = this.expectEndOfLine(word, last);
+            const span = spanBetween(opener.span, last.span);
+            const leaf = this.mkLeaf("P", text, span);
+            leaf.origin = { command: word, props: [] };
+            return leaf;
+        }
+        if (word === "TEMPLATEPART") {
+            const opener = this.advance();
+            let name = "";
+            let nameSpan;
+            let last = opener;
+            const nameToken = this.peek();
+            if (nameToken.kind === "String") {
+                this.advance();
+                name = tokenText(nameToken).trim();
+                nameSpan = nameToken.span;
+                last = nameToken;
+            }
+            else {
+                this.report("KL3178", `Expected a quoted part name after TEMPLATEPART, found ${describe(nameToken)}`, nameToken.span);
+                this.skipToNextLine();
+            }
+            if (name !== "")
+                last = this.expectEndOfLine(word, last);
+            const span = spanBetween(opener.span, last.span);
+            return {
+                kind: "Include",
+                path: `partials/${name}.kelik`,
+                span,
+                ...(nameSpan ? { pathSpan: nameSpan } : {}),
+                origin: { command: word, arg: name, props: [] },
+            };
+        }
+        if (word === "EXTENSION") {
+            // Identical shape to USE; origin marks the placement so a
+            // missing component renders a placeholder + KL3178 warning
+            // instead of the USE unknown-component error.
+            const use = this.parseUseAs("EXTENSION");
+            use.origin = { command: word, arg: use.component, props: [] };
+            return use;
+        }
+        if (word === "PULLQUOTE") {
+            const opener = this.advance();
+            this.blockStack.push("END PULLQUOTE");
+            this.expectEndOfLine(word, opener);
+            const { children, last, closed } = this.parseChildren(word, opener);
+            if (!closed)
+                this.reportUnclosed(word, "Unclosed PULLQUOTE block: missing END PULLQUOTE", opener.span);
+            this.blockStack.pop();
+            const span = spanBetween(opener.span, last.span);
+            return this.mkContainer("DIV", [
+                this.mkProp("BORDERLEFT", "4px solid #0B3D66", span),
+                this.mkProp("PADDING", "16px 24px", span),
+                this.mkProp("SIZE", "24px", span),
+            ], children, span, { command: word, props: [] });
+        }
+        if (word === "FOOTNOTES") {
+            const opener = this.advance();
+            this.blockStack.push("END FOOTNOTES");
+            this.expectEndOfLine(word, opener);
+            const notes = [];
+            let last = opener;
+            let closed = false;
+            for (;;) {
+                this.skipNewlines();
+                if (this.atEof)
+                    break;
+                const token = this.peek();
+                const childWord = this.wordOf(token);
+                if (childWord === "END") {
+                    last = this.consumeEnd(word);
+                    closed = true;
+                    break;
+                }
+                if (childWord === "NOTE") {
+                    const note = this.parseBlockConstruct("NOTE");
+                    // Numbering is positional; the NOTE origin is dropped so
+                    // semantic analysis does not flag it as misplaced.
+                    delete note.origin;
+                    note.text = `${notes.length + 1}. ${note.text}`;
+                    notes.push(note);
+                    last = { ...token, span: note.span };
+                    continue;
+                }
+                this.report("KL3178", `FOOTNOTES holds NOTE lines only, found ${describe(token)}`, token.span);
+                this.skipToNextLine();
+            }
+            if (!closed)
+                this.reportUnclosed(word, "Unclosed FOOTNOTES block: missing END FOOTNOTES", opener.span);
+            this.blockStack.pop();
+            const span = spanBetween(opener.span, last.span);
+            return this.mkContainer("DIV", [
+                this.mkProp("BORDERTOP", "1px solid #D9E2EC", span),
+                this.mkProp("PADDING", "16px 0px", span),
+                this.mkProp("SIZE", "14px", span),
+            ], notes, span, { command: word, props: [] });
+        }
+        // Uniform prop-block forms.
+        const { props, span } = this.parseBlockProps(word);
+        const origin = { command: word, props };
+        const val = (name, fallback = "") => this.blockProp(props, name) ?? fallback;
+        switch (word) {
+            case "READMORE": {
+                const link = this.mkLink(val("TEXT", "Read more"), val("URL"), span, [
+                    this.mkProp("BACKGROUND", "#0B3D66", span),
+                    this.mkProp("COLOR", "#FFFFFF", span),
+                    this.mkProp("PADDING", "16px 24px", span),
+                    this.mkProp("RADIUS", "8px", span),
+                ]);
+                link.origin = origin;
+                return link;
+            }
+            case "POSTTITLE": {
+                const level = val("LEVEL", "1");
+                const tag = level === "2" ? "H2" : level === "3" ? "H3" : "H1";
+                return this.mkQuery("post", [this.mkLeaf(tag, "{title}", span)], span, origin, {
+                    limit: "1",
+                    empty: val("FALLBACK", "Your post title"),
+                });
+            }
+            case "POSTCONTENT":
+                return this.mkQuery("post", [this.mkLeaf("P", "{content}", span)], span, origin, {
+                    limit: "1",
+                    empty: val("FALLBACK", "Your post content will appear here once a post is supplied."),
+                });
+            case "POSTEXCERPT":
+                return this.mkQuery("post", [this.mkLeaf("P", "{excerpt}", span)], span, origin, {
+                    limit: "1",
+                    empty: val("FALLBACK", "A short excerpt of the post will appear here."),
+                });
+            case "POSTIMAGE": {
+                const image = {
+                    kind: "Image",
+                    props: [
+                        this.mkProp("SOURCE", "{cover}", span),
+                        this.mkProp("ALT", "{cover_alt}", span),
+                        this.mkProp("RADIUS", "16px", span),
+                    ],
+                    text: null,
+                    span,
+                };
+                const query = this.mkQuery("post", [image], span, origin, {
+                    limit: "1",
+                    empty: val("ALT", "Featured image for this post"),
+                });
+                // No post row yet: the placeholder image renders (Bind
+                // fallback) so the layout can be designed before a post
+                // exists; a supplied row replaces it with the real cover.
+                query.fallback = [{
+                        kind: "Image",
+                        props: [
+                            this.mkProp("SOURCE", val("FALLBACK", "images/your-photo.jpg"), span),
+                            this.mkProp("ALT", val("ALT", "Describe the featured photo"), span),
+                            this.mkProp("RADIUS", "16px", span),
+                        ],
+                        text: null,
+                        span,
+                    }];
+                return query;
+            }
+            case "POSTDATE":
+                return this.mkQuery("post", [this.mkLeaf("TEXT", `${val("PREFIX")}{date_label}`, span)], span, origin, { limit: "1", empty: `${val("PREFIX")}${val("FALLBACK", "Publication date")}` });
+            case "POSTAUTHOR":
+                return this.mkQuery("post", [this.mkLeaf("TEXT", `${val("PREFIX")}{author}`, span)], span, origin, { limit: "1", empty: `${val("PREFIX")}${val("FALLBACK", "Author name")}` });
+            case "POSTCATEGORIES":
+                return this.mkQuery("post", [this.mkLeaf("TEXT", `${val("PREFIX")}{categories}`, span)], span, origin, { limit: "1", empty: `${val("PREFIX")}${val("FALLBACK", "Categories")}` });
+            case "POSTTAGS":
+                return this.mkQuery("post", [this.mkLeaf("TEXT", `${val("PREFIX")}{tags}`, span)], span, origin, { limit: "1", empty: `${val("PREFIX")}${val("FALLBACK", "Tags")}` });
+            case "POSTNAV":
+                return this.mkQuery("post", [
+                    this.mkContainer("NAV", [this.mkProp("ARIA", "More posts", span)], [
+                        this.mkLink("← Previous: {prev_title}", "{prev_url}", span),
+                        this.mkLink("Next: {next_title} →", "{next_url}", span),
+                    ], span),
+                ], span, origin, { limit: "1", empty: val("EMPTY", "Previous and next post links appear here once a post is supplied.") });
+            case "COMMENTS":
+                return this.mkQuery("comments", [
+                    this.mkContainer("DIV", [
+                        this.mkProp("BACKGROUND", "#F5F8FC", span),
+                        this.mkProp("RADIUS", "16px", span),
+                        this.mkProp("PADDING", "24px", span),
+                        this.mkProp("MARGINBOTTOM", "16px", span),
+                    ], [
+                        this.mkLeaf("TEXT", "{author} · {date_label}", span),
+                        this.mkLeaf("P", "{body}", span),
+                    ], span),
+                ], span, origin, {
+                    limit: this.blockProp(props, "LIMIT"),
+                    empty: val("EMPTY", "No comments yet — be the first to reply."),
+                });
+            case "LATESTCOMMENTS":
+                return this.mkQuery("comments", [
+                    this.mkContainer("DIV", [this.mkProp("MARGINBOTTOM", "16px", span)], [
+                        this.mkLink("{author} on {post_title}", "{url}", span),
+                        this.mkLeaf("TEXT", "{date_label}", span),
+                        this.mkLeaf("P", "{body}", span),
+                    ], span),
+                ], span, origin, {
+                    limit: val("LIMIT", "5"),
+                    sort: "date",
+                    order: "desc",
+                    empty: val("EMPTY", "No comments yet."),
+                });
+            case "COMMENTFORM": {
+                const formProps = [];
+                const action = this.blockProp(props, "ACTION");
+                if (action !== undefined)
+                    formProps.push(this.mkProp("ACTION", action, span));
+                const key = this.blockProp(props, "KEY");
+                if (key !== undefined)
+                    formProps.push(this.mkProp("KEY", key, span));
+                const input = (type, name, required) => ({
+                    kind: "Input",
+                    props: [
+                        this.mkProp("TYPE", type, span),
+                        this.mkProp("NAME", name, span),
+                        ...(required ? [this.mkProp("REQUIRED", true, span)] : []),
+                    ],
+                    text: null,
+                    span,
+                });
+                const submit = {
+                    kind: "Button",
+                    props: [this.mkProp("TEXT", "Post comment", span), this.mkProp("ACTION", "SUBMIT_FORM", span)],
+                    text: null,
+                    span,
+                };
+                return {
+                    kind: "Form",
+                    title: val("TITLE", "Leave a comment"),
+                    props: formProps,
+                    children: [
+                        input("TEXT", "Your name", true),
+                        input("EMAIL", "Email address", true),
+                        input("TEXTAREA", "Comment", true),
+                        submit,
+                    ],
+                    span,
+                    origin,
+                };
+            }
+            case "LOGINOUT": {
+                const mode = val("MODE", "both").toLowerCase();
+                const children = [];
+                if (mode !== "logout")
+                    children.push(this.mkLink("Log in", val("LOGINURL", "/login"), span));
+                if (mode !== "login")
+                    children.push(this.mkLink("Log out", val("LOGOUTURL", "/logout"), span));
+                return this.mkContainer("NAV", [this.mkProp("ARIA", "Account", span)], children, span, origin);
+            }
+            case "PAGELIST":
+                return { kind: "Pages", span, origin };
+            case "ARCHIVES":
+                return this.mkQuery("archives", [this.mkLink("{label} ({count})", "{url}", span)], span, origin, {
+                    limit: this.blockProp(props, "LIMIT"),
+                    sort: "date",
+                    order: "desc",
+                    empty: val("EMPTY", "No archives yet — monthly post archives appear here."),
+                });
+            case "CATEGORIES":
+                return this.mkQuery("categories", [this.mkLink("{name} ({count})", "{url}", span)], span, origin, {
+                    limit: this.blockProp(props, "LIMIT"),
+                    sort: "title",
+                    order: "asc",
+                    empty: val("EMPTY", "No categories yet."),
+                });
+            case "TAGCLOUD":
+                return this.mkQuery("tags", [
+                    this.mkLink("{name}", "{url}", span, [
+                        this.mkProp("BACKGROUND", "#F5F8FC", span),
+                        this.mkProp("COLOR", "#0B3D66", span),
+                        this.mkProp("PADDING", "8px 16px", span),
+                        this.mkProp("RADIUS", "999px", span),
+                        this.mkProp("INLINE", true, span),
+                    ]),
+                ], span, origin, {
+                    limit: this.blockProp(props, "LIMIT"),
+                    sort: "title",
+                    order: "asc",
+                    empty: val("EMPTY", "No tags yet."),
+                });
+            case "CALENDAR": {
+                const month = val("MONTH");
+                const match = /^(\d{4})-(\d{2})$/.exec(month.trim());
+                const year = match ? Number(match[1]) : 0;
+                const mon = match ? Number(match[2]) : 0;
+                const valid = match !== null && mon >= 1 && mon <= 12;
+                const monthNames = [
+                    "January", "February", "March", "April", "May", "June",
+                    "July", "August", "September", "October", "November", "December",
+                ];
+                const title = val("TITLE", valid ? `${monthNames[mon - 1]} ${year}` : "Calendar");
+                const rows = [];
+                const header = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => this.mkLeaf("CELL", d, span));
+                rows.push(this.mkContainer("ROW", [], header, span));
+                if (valid) {
+                    const first = new Date(Date.UTC(year, mon - 1, 1));
+                    // Monday-first offset: getUTCDay() is 0=Sunday.
+                    const offset = (first.getUTCDay() + 6) % 7;
+                    const days = new Date(Date.UTC(year, mon, 0)).getUTCDate();
+                    let cells = [];
+                    for (let i = 0; i < offset; i++)
+                        cells.push(this.mkLeaf("CELL", "", span));
+                    for (let day = 1; day <= days; day++) {
+                        cells.push(this.mkLeaf("CELL", String(day), span));
+                        if (cells.length === 7) {
+                            rows.push(this.mkContainer("ROW", [], cells, span));
+                            cells = [];
+                        }
+                    }
+                    if (cells.length > 0) {
+                        while (cells.length < 7)
+                            cells.push(this.mkLeaf("CELL", "", span));
+                        rows.push(this.mkContainer("ROW", [], cells, span));
+                    }
+                }
+                return this.mkContainer("DIV", [], [
+                    this.mkLeaf("H3", title, span),
+                    this.mkContainer("TABLE", [], rows, span),
+                ], span, origin);
+            }
+            case "RSS": {
+                const feed = this.mkQuery("feed", [
+                    this.mkContainer("DIV", [this.mkProp("MARGINBOTTOM", "16px", span)], [
+                        this.mkLink("{title}", "{url}", span),
+                        this.mkLeaf("TEXT", "{date_label}", span),
+                    ], span),
+                ], span, origin, {
+                    limit: val("LIMIT", "5"),
+                    sort: "date",
+                    order: "desc",
+                    empty: val("EMPTY", "Latest feed entries appear here once the build supplies them."),
+                });
+                // The container carries the RSS origin; the inner query
+                // must not re-validate the same authored props.
+                delete feed.origin;
+                return this.mkContainer("DIV", [], [
+                    this.mkLink(val("TITLE", "Subscribe via RSS"), val("URL", "blog.xml"), span, [
+                        this.mkProp("BACKGROUND", "#0B3D66", span),
+                        this.mkProp("COLOR", "#FFFFFF", span),
+                        this.mkProp("PADDING", "16px 24px", span),
+                        this.mkProp("RADIUS", "8px", span),
+                    ]),
+                    feed,
+                ], span, origin);
+            }
+            case "AVATAR": {
+                const size = val("SIZE", "64px");
+                const name = val("NAME");
+                const source = this.blockProp(props, "SOURCE");
+                const children = [];
+                if (source !== undefined && source.trim() !== "") {
+                    children.push({
+                        kind: "Image",
+                        props: [
+                            this.mkProp("SOURCE", source, span),
+                            ...(this.blockProp(props, "ALT") !== undefined
+                                ? [this.mkProp("ALT", val("ALT"), span)]
+                                : []),
+                            this.mkProp("WIDTH", size, span),
+                            this.mkProp("HEIGHT", size, span),
+                            this.mkProp("RADIUS", "999px", span),
+                        ],
+                        text: null,
+                        span,
+                    });
+                }
+                else {
+                    const initials = name
+                        .trim()
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .map((part) => part[0].toUpperCase())
+                        .join("");
+                    children.push(this.mkContainer("DIV", [
+                        this.mkProp("BACKGROUND", "#0B3D66", span),
+                        this.mkProp("COLOR", "#FFFFFF", span),
+                        this.mkProp("RADIUS", "999px", span),
+                        this.mkProp("WIDTH", size, span),
+                        this.mkProp("HEIGHT", size, span),
+                        this.mkProp("ALIGN", "center", span),
+                        this.mkProp("PADDING", "16px 0px", span),
+                    ], [this.mkLeaf("TEXT", initials || "?", span)], span));
+                }
+                if (name.trim() !== "")
+                    children.push(this.mkLeaf("TEXT", name, span));
+                return this.mkContainer("DIV", [
+                    this.mkProp("DISPLAY", "flex", span),
+                    this.mkProp("GAP", "16px", span),
+                    this.mkProp("ALIGNITEMS", "center", span),
+                ], children, span, origin);
+            }
+            default: {
+                // Unreachable: dispatch only routes known constructs here.
+                const leaf = this.mkLeaf("P", "", span);
+                leaf.origin = origin;
+                return leaf;
+            }
+        }
     }
     parsePropBlock(word) {
         const kind = PROP_BLOCK_KINDS[word];

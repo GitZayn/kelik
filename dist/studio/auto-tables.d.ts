@@ -3,7 +3,8 @@
  * user only creates an empty database and gives the connection;
  * Kelik auto-creates every table the website's Studio needs —
  * logins/users, pages, posts, media, shop products/orders/
- * customers, form inbox, settings and versions — additively
+ * customers, form inbox, settings, versions and the custom
+ * content types/taxonomies/entries tables — additively
  * (CREATE TABLE IF NOT EXISTS + ADD COLUMN), so re-running
  * setup is safe and never destructive. Setup reports progress
  * per table and a final success check; a failure stops with a
@@ -17,6 +18,13 @@ export interface CoreTable {
     columns: [string, string, string][];
 }
 export declare const CORE_TABLES: CoreTable[];
+/**
+ * Custom content types (content-types.ts): the schema, its
+ * taxonomies and every entry live in the website's own
+ * database. Indexed columns serve admin lists; the full JSON
+ * shape rides in `data`, like pages/posts.
+ */
+export declare const CONTENT_TABLES: CoreTable[];
 export declare function coreTableName(prefix: string, name: string): string;
 export declare function sqlCreateCoreTable(dialect: "mysql" | "postgres", prefix: string, table: CoreTable): string;
 /** Every auto table for setup, in creation order (logins first). */

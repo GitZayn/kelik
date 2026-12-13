@@ -67,7 +67,8 @@ function asStringList(value) {
 /** Normalise one raw post object into a Post (no validation). */
 function normalisePost(raw) {
     const publishAt = typeof raw.publishAt === "string" && raw.publishAt.trim() !== "" ? raw.publishAt.trim() : null;
-    return {
+    const trashedAt = typeof raw.trashedAt === "string" && raw.trashedAt.trim() !== "" ? raw.trashedAt.trim() : null;
+    const post = {
         slug: asString(raw.slug).trim(),
         title: asString(raw.title).trim(),
         body: asString(raw.body),
@@ -77,17 +78,23 @@ function normalisePost(raw) {
         categories: asStringList(raw.categories),
         tags: asStringList(raw.tags),
         author: asString(raw.author).trim(),
-        status: raw.status === "published" ? "published" : "draft",
+        status: raw.status === "published" ? "published" : raw.status === "trash" ? "trash" : "draft",
         publishAt,
         seoTitle: asString(raw.seoTitle).trim(),
         seoDescription: asString(raw.seoDescription).trim(),
         updatedAt: asString(raw.updatedAt).trim(),
         featured: raw.featured === true,
     };
+    // trashedAt only rides along on trashed posts, so older
+    // stores round-trip without gaining a new field everywhere.
+    if (post.status === "trash" && trashedAt !== null)
+        post.trashedAt = trashedAt;
+    return post;
 }
 const POST_FIELDS = new Set([
     "slug", "title", "body", "excerpt", "cover", "coverAlt", "categories",
     "tags", "author", "status", "publishAt", "seoTitle", "seoDescription", "updatedAt", "featured",
+    "trashedAt",
 ]);
 /**
  * Parse + validate the post store. Invalid published posts are
@@ -133,6 +140,18 @@ export function parsePostsFile(raw) {
             problems.push({
                 code: "KL3132", severity: "error", slug: post.slug || undefined,
                 plain: `Post ${label} has unknown field(s) ${unknown.join(", ")} — the post store is typed; remove them.`,
+            });
+        }
+        if (record.status !== undefined && record.status !== "draft" && record.status !== "published" && record.status !== "trash") {
+            problems.push({
+                code: "KL3132", severity: "warning", slug: post.slug || undefined,
+                plain: `Post ${label} has an unknown status "${String(record.status)}" — it is treated as a private draft. Use draft, published or trash.`,
+            });
+        }
+        if (post.trashedAt !== undefined && !isIsoDateTime(post.trashedAt)) {
+            problems.push({
+                code: "KL3132", severity: "warning", slug: post.slug || undefined,
+                plain: `Post ${label} has an invalid trashed date "${post.trashedAt}".`,
             });
         }
         if (post.title === "") {
@@ -226,6 +245,15 @@ export function validatePostForSave(input, existing, now) {
             throw new EditorError("KE-BLOG", "Describe the cover photo (alt text) before publishing — screen readers and search engines need it.");
         }
     }
+    if (post.status === "trash") {
+        // Keep the original trash date on re-save; stamp it on entry.
+        if (post.trashedAt === undefined || !isIsoDateTime(post.trashedAt)) {
+            post.trashedAt = now.toISOString();
+        }
+    }
+    else {
+        delete post.trashedAt;
+    }
     post.updatedAt = now.toISOString();
     return post;
 }
@@ -241,9 +269,80 @@ export function isVisiblePost(post, now) {
     return !Number.isNaN(at) && at <= now.getTime();
 }
 export function displayStatus(post, now) {
+    if (post.status === "trash")
+        return "trash";
     if (post.status !== "published")
         return "draft";
     return isVisiblePost(post, now) ? "live" : "scheduled";
+}
+/** Counts per display status (trash counted separately, never as drafts). */
+export function postDisplayCounts(posts, now) {
+    const counts = {
+        all: 0, live: 0, scheduled: 0, draft: 0, trash: 0,
+    };
+    for (const post of posts) {
+        const display = displayStatus(post, now);
+        counts[display] += 1;
+        if (display !== "trash")
+            counts.all += 1;
+    }
+    return counts;
+}
+/* ------------------------------------------------------------------ */
+/* Trash: move to trash, restore, delete for good                      */
+/* ------------------------------------------------------------------ */
+function findPostOrThrow(posts, slug) {
+    const post = posts.find((p) => p.slug === slug);
+    if (!post)
+        throw new EditorError("KE-NOTFOUND", "That post was not found.");
+    return post;
+}
+/**
+ * Move a post to Trash. It stops showing on the site at once
+ * (the visibility gate never passes trash) but stays in the
+ * store, schedule date included, until restored or deleted.
+ * Trashing an already-trashed post is a no-op.
+ */
+export function movePostToTrash(posts, slug, now) {
+    const target = findPostOrThrow(posts, slug);
+    if (target.status === "trash")
+        return posts;
+    const stamp = now.toISOString();
+    return posts.map((p) => p.slug === slug ? { ...p, status: "trash", trashedAt: stamp, updatedAt: stamp } : p);
+}
+/**
+ * Restore a trashed post to Drafts. It stays private until
+ * published again — restoring never puts a post straight back
+ * live, even if it was published when trashed.
+ */
+export function restoreTrashedPost(posts, slug, now) {
+    const target = findPostOrThrow(posts, slug);
+    if (target.status !== "trash") {
+        throw new EditorError("KE-BLOG", `Post "${target.title}" is not in Trash, so there is nothing to restore.`);
+    }
+    return posts.map((p) => {
+        if (p.slug !== slug)
+            return p;
+        const restored = { ...p, status: "draft", updatedAt: now.toISOString() };
+        delete restored.trashedAt;
+        return restored;
+    });
+}
+/**
+ * Delete a post for good. Two-step, like comments: only a
+ * post already in Trash can be deleted permanently.
+ */
+export function deleteTrashedPost(posts, slug) {
+    const target = findPostOrThrow(posts, slug);
+    if (target.status !== "trash") {
+        throw new EditorError("KE-BLOG", `Move "${target.title}" to Trash first, then delete it for good from Trash. Nothing was deleted.`);
+    }
+    return posts.filter((p) => p.slug !== slug);
+}
+/** Delete every trashed post for good; returns how many went. */
+export function emptyPostTrash(posts) {
+    const next = posts.filter((p) => p.status !== "trash");
+    return { posts: next, removed: posts.length - next.length };
 }
 export function visiblePosts(posts, now) {
     return posts

@@ -66,6 +66,22 @@ export interface ProofReport {
     /** The shareable report page (self-contained HTML). */
     html: string;
 }
+/**
+ * Site-relative display path for a shareable report. Callers
+ * (CLI directory walk, MCP pages) may hand over absolute paths —
+ * `/home/<username>/site/dist/index.html`, `C:\Users\<username>\…`
+ * — and the report is meant to be shared, so anything absolute,
+ * drive/UNC/file:-prefixed or escaping via `..` collapses to its
+ * final segment. Genuine site-relative paths pass through.
+ */
+export declare function reportDisplayPath(raw: string): string;
+/**
+ * Redact a free-text fragment (claim detail, RELAXED reason)
+ * before it enters the shareable report: secret-shaped strings,
+ * URL credentials/query strings and absolute home paths must not
+ * ride along just because a verifier detail echoed a URL.
+ */
+export declare function redactReportText(text: string): string;
 export declare function buildProofReport(inputs: readonly ProofReportPageInput[], options?: {
     siteName?: string;
 }): ProofReport;

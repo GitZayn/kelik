@@ -54,17 +54,51 @@ function propBool(props, name) {
         return false;
     return prop.value === true || (typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE");
 }
-/** Static host of a URL template, or null for relative/prop-only. */
+/**
+ * Static host of a URL template, or null for relative/prop-only.
+ * Detection mirrors browser URL parsing (see safety.ts): controls
+ * are stripped before scheme detection, backslashes count as
+ * slashes, and protocol-relative forms (//host, \\host, /\host)
+ * resolve cross-origin — none of those may hide a host from the
+ * permissions screen. An http(s) URL must write its authority
+ * literally: no userinfo (https://wa.me@evil.example), no
+ * placeholder in or glued to the host (https://{{host}}.example,
+ * https://wa.me{{path}} — a setting value of "@evil.example" or
+ * ".evil.example" would move the destination).
+ */
 function staticHost(url) {
     const trimmed = url.trim();
-    const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+    const cleaned = trimmed.replace(/[\u0000-\u0020\u007f]/g, "");
+    const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned);
     const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : null;
-    const hostMatch = /^https?:\/\/([^/?#{\s]+)/i.exec(trimmed);
-    if (hostMatch)
-        return { host: hostMatch[1].toLowerCase(), propOnly: false, scheme };
+    const fail = (problem) => ({ host: null, propOnly: false, scheme, problem });
+    if (/[\u0000-\u001f\u007f]/.test(trimmed) || trimmed.includes("\\")) {
+        return fail("contains control characters or backslashes, which browsers reinterpret when resolving URLs");
+    }
+    if (/^[/\\]{2}/.test(cleaned)) {
+        return fail("is protocol-relative — it resolves to another origin without naming a scheme");
+    }
+    if (scheme === "http" || scheme === "https") {
+        const authorityMatch = /^https?:\/\/([^/?#]*)/i.exec(trimmed);
+        if (!authorityMatch) {
+            return fail(`uses "${scheme}:" without "//host" — browsers still resolve it cross-origin`);
+        }
+        const authority = authorityMatch[1];
+        if (authority.includes("@")) {
+            return fail("carries userinfo before the host (https://trusted@evil.example) — the real destination is the part after @");
+        }
+        if (authority.includes("{") || authority.includes("%")) {
+            return fail("does not write its host literally — a placeholder or percent-escape in the host can move the destination");
+        }
+        const host = authority.replace(/:\d+$/, "").toLowerCase();
+        if (!/^[a-z0-9][a-z0-9._-]*$/.test(host)) {
+            return fail(`has a malformed host "${authority}"`);
+        }
+        return { host, propOnly: false, scheme, problem: null };
+    }
     if (trimmed.startsWith("{{"))
-        return { host: null, propOnly: true, scheme: null };
-    return { host: null, propOnly: false, scheme };
+        return { host: null, propOnly: true, scheme: null, problem: null };
+    return { host: null, propOnly: false, scheme, problem: null };
 }
 const FORBIDDEN = {
     Plugin: "plugin: commands run compiler plugins — arbitrary code. Extensions are declarative Kelik only.",
@@ -120,7 +154,11 @@ export function auditPackage(pkg) {
         }
     }
     const checkHost = (url, kind, where, file) => {
-        const { host, propOnly, scheme } = staticHost(url);
+        const { host, propOnly, scheme, problem } = staticHost(url);
+        if (problem !== null) {
+            diagnostics.push(err("KL3156", `${where} URL "${url}" ${problem}.`, "Write the destination plainly: an https URL with its literal host, a mailto:/tel: link, or a page on the site.", file));
+            return;
+        }
         if (scheme !== null && scheme !== "http" && scheme !== "https" && scheme !== "mailto" && scheme !== "tel") {
             diagnostics.push(err("KL3156", `${where} uses the "${scheme}:" scheme in "${url}" — only https, http, mailto, tel and site-relative URLs are allowed.`, "Use an https URL, a mailto:/tel: link, or a page on the site.", file));
             return;
@@ -135,6 +173,24 @@ export function auditPackage(pkg) {
         (kind === "links" ? usedLinkHosts : usedMediaHosts).add(host);
         if (!hostAllowed(host, declared)) {
             diagnostics.push(err("KL3157", `${where} points at ${host}, which permissions.${kind === "links" ? "externalLinks" : "externalMedia"} does not declare.`, `Add "${host}" to permissions.${kind === "links" ? "externalLinks" : "externalMedia"} so owners see it before installing — or remove the reference.`, file));
+        }
+    };
+    /** Absolute-URL literal in a default/USE value: host must be declared somewhere. */
+    const checkLiteralUrl = (value, where, file) => {
+        // Only URL-shaped literals: plain text defaults ("Hours: 9-5")
+        // are not destinations.
+        if (!/^(https?|javascript|vbscript|data|file|blob):/i.test(value.trim())
+            && !/^[/\\]{2}/.test(value.trim())
+            && !value.includes("://"))
+            return;
+        const { host, problem, scheme } = staticHost(value);
+        if (problem !== null || (scheme !== null && scheme !== "http" && scheme !== "https" && scheme !== "mailto" && scheme !== "tel")) {
+            diagnostics.push(err("KL3156", `${where} is "${value}", which ${problem ?? `uses the "${scheme}:" scheme`}.`, "Use a plain https URL with its literal host, or a site-relative path.", file));
+        }
+        else if (host !== null
+            && !hostAllowed(host, manifest.permissions.externalLinks)
+            && !hostAllowed(host, manifest.permissions.externalMedia)) {
+            diagnostics.push(err("KL3157", `${where} points at ${host}, which neither permissions.externalLinks nor permissions.externalMedia declares.`, `Declare "${host}" in permissions so owners see it before installing, or make the value site-relative.`, file));
         }
     };
     const checkForm = (node, file) => {
@@ -202,6 +258,11 @@ export function auditPackage(pkg) {
     };
     for (const component of components) {
         const file = declaredComponents.get(component.name)?.file ?? component.name;
+        for (const prop of component.props) {
+            if (prop.defaultValue) {
+                checkLiteralUrl(prop.defaultValue, `${component.name} PROP "${prop.name}" default`, file);
+            }
+        }
         const propNames = new Set(component.props.map((p) => p.name));
         walkBody(component.body, (node) => {
             const forbidden = FORBIDDEN[node.kind];
@@ -270,38 +331,22 @@ export function auditPackage(pkg) {
                     }
                     break;
                 }
-                case "Link": {
-                    const url = propText(node.props, "URL");
-                    if (url)
-                        checkHost(url, "links", `${component.name} LINK`, file);
-                    break;
-                }
-                case "Image":
-                case "Slide": {
-                    const src = propText(node.props, "SOURCE") ?? propText(node.props, "SRC");
-                    if (src)
-                        checkHost(src, "media", `${component.name} ${node.kind.toUpperCase()}`, file);
-                    break;
-                }
-                case "Video": {
-                    const src = propText(node.props, "SOURCE");
-                    if (src)
-                        checkHost(src, "media", `${component.name} VIDEO`, file);
-                    break;
-                }
-                case "Container": {
-                    const bg = propText(node.props, "BACKGROUNDIMAGE");
-                    if (bg)
-                        checkHost(bg, "media", `${component.name} background image`, file);
-                    const videoBg = propText(node.props, "VIDEOBG");
-                    if (videoBg)
-                        checkHost(videoBg, "media", `${component.name} video hero`, file);
-                    break;
-                }
-                case "Consent": {
-                    const privacy = propText(node.props, "PRIVACYURL");
-                    if (privacy)
-                        checkHost(privacy, "links", `${component.name} consent privacy link`, file);
+                case "Shop": {
+                    // Products are not BodyNodes, so walkBody never reaches
+                    // their PHOTO / EXTERNALURL props — audit them here.
+                    for (const product of node.products) {
+                        const photo = propText(product.props, "PHOTO");
+                        if (photo)
+                            checkHost(photo, "media", `${component.name} PRODUCT "${product.sku}" photo`, file);
+                        const external = propText(product.props, "EXTERNALURL");
+                        if (external)
+                            checkHost(external, "links", `${component.name} PRODUCT "${product.sku}" external buy link`, file);
+                        for (const variation of product.variations ?? []) {
+                            const vPhoto = propText(variation.props, "PHOTO");
+                            if (vPhoto)
+                                checkHost(vPhoto, "media", `${component.name} VARIATION "${variation.sku}" photo`, file);
+                        }
+                    }
                     break;
                 }
                 case "Leaf": {
@@ -313,6 +358,30 @@ export function auditPackage(pkg) {
                 }
                 default:
                     break;
+            }
+            // Every URL-bearing prop on every node kind is host-checked,
+            // not just LINK/IMAGE: BUTTON URL, ICON, VIDEO POSTER/SRC,
+            // VIDEOPOSTER, BACKGROUNDIMAGE and friends fetch or navigate
+            // exactly the same way.
+            const nodeProps = node.props;
+            if (nodeProps) {
+                for (const p of nodeProps) {
+                    if (typeof p.value !== "string" || p.value.trim() === "")
+                        continue;
+                    if (p.name === "URL" || p.name === "PRIVACYURL") {
+                        checkHost(p.value, "links", `${component.name} ${node.kind} ${p.name}`, file);
+                    }
+                    else if (["SOURCE", "SRC", "ICON", "POSTER", "BACKGROUNDIMAGE", "VIDEOBG", "VIDEOPOSTER"].includes(p.name)) {
+                        checkHost(p.value, "media", `${component.name} ${node.kind} ${p.name}`, file);
+                    }
+                }
+            }
+            if (node.kind === "Use") {
+                for (const p of node.values) {
+                    if (typeof p.value === "string" && p.value.trim() !== "") {
+                        checkLiteralUrl(p.value, `${component.name} USE "${node.component}" value "${p.name}"`, file);
+                    }
+                }
             }
             // {{prop}} placeholders must name declared props.
             const texts = [];

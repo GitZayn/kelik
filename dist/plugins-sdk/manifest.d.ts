@@ -124,6 +124,8 @@ export declare function parseExtensionJson(text: string, label: string): {
 export declare function compareVersions(a: string, b: string): number;
 /** True when `host` matches a declared pattern (exact or *.suffix). */
 export declare function hostAllowed(host: string, patterns: string[]): boolean;
+/** Parse + validate a permissions object (manifest or registry index). */
+export declare function parsePermissions(raw: unknown, out: ExtensionDiagnostic[]): ExtensionPermissions;
 /**
  * Validate a parsed manifest. Returns the typed manifest when
  * there are no errors, plus every diagnostic found (validation

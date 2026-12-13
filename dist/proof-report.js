@@ -16,6 +16,42 @@
  */
 import { verifyDocument } from "./verify.js";
 import { expandA11yChecks } from "./proof.js";
+/**
+ * Site-relative display path for a shareable report. Callers
+ * (CLI directory walk, MCP pages) may hand over absolute paths —
+ * `/home/<username>/site/dist/index.html`, `C:\Users\<username>\…`
+ * — and the report is meant to be shared, so anything absolute,
+ * drive/UNC/file:-prefixed or escaping via `..` collapses to its
+ * final segment. Genuine site-relative paths pass through.
+ */
+export function reportDisplayPath(raw) {
+    const cleaned = raw.replace(/\\/g, "/").trim();
+    const segments = cleaned.split("/").filter((s) => s !== "" && s !== ".");
+    const base = segments[segments.length - 1] ?? "index.html";
+    const absolute = cleaned.startsWith("/") ||
+        /^[a-zA-Z]:/.test(cleaned) ||
+        /^file:/i.test(cleaned) ||
+        segments.includes("..");
+    if (absolute)
+        return base;
+    return segments.join("/") || base;
+}
+/**
+ * Redact a free-text fragment (claim detail, RELAXED reason)
+ * before it enters the shareable report: secret-shaped strings,
+ * URL credentials/query strings and absolute home paths must not
+ * ride along just because a verifier detail echoed a URL.
+ */
+export function redactReportText(text) {
+    return text
+        .replace(/\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/g, "[redacted]")
+        .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}/g, "[redacted]")
+        .replace(/\bsb_secret_[A-Za-z0-9_-]{10,}\b/g, "[redacted]")
+        .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1")
+        .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/gi, "$1")
+        .replace(/(?:\/home|\/Users)\/[^/\s"'<>]+/g, "/home/[redacted]")
+        .replace(/[a-zA-Z]:\\Users\\[^\\\s"'<>]+/g, "C:\\Users\\[redacted]");
+}
 function escapeHtml(text) {
     return text
         .replace(/&/g, "&amp;")
@@ -27,12 +63,15 @@ function formatBytes(bytes) {
     return `${bytes.toLocaleString("en-US")} bytes`;
 }
 export function buildProofReport(inputs, options = {}) {
-    const siteName = options.siteName?.trim() || "This site";
+    // A path-like site name (e.g. a home directory handed to
+    // `kelik verify --report`) must not publish the username.
+    const rawSiteName = options.siteName?.trim() || "This site";
+    const siteName = /[/\\]/.test(rawSiteName) ? reportDisplayPath(rawSiteName) : rawSiteName;
     const pages = inputs.map((input) => {
         const report = verifyDocument(input.html);
         const proof = report.proof;
         return {
-            path: input.path,
+            path: reportDisplayPath(input.path),
             ok: report.ok,
             passed: report.claims.filter((c) => c.ok).length,
             total: report.claims.length,
@@ -47,11 +86,18 @@ export function buildProofReport(inputs, options = {}) {
                 : {
                     limit: proof.budget[0],
                     within: proof.budget[1],
-                    ...(proof.budgetRelaxed ? { relaxed: proof.budgetRelaxed } : {}),
+                    ...(proof.budgetRelaxed ? { relaxed: redactReportText(proof.budgetRelaxed) } : {}),
                 },
             buildHash: proof?.build ?? null,
-            custom: proof?.custom ?? null,
-            claims: report.claims,
+            custom: proof?.custom
+                ? { ...proof.custom, names: proof.custom.names.map(redactReportText) }
+                : null,
+            // Claim details can echo URLs/hosts from the document;
+            // redact credentials, query strings and home paths before
+            // they enter a report meant for sharing. Lengths (bytes,
+            // gzip, weight) stay: they describe the published document
+            // itself, which any reader can measure.
+            claims: report.claims.map((c) => ({ ...c, detail: redactReportText(c.detail) })),
             a11yChecks: proof ? expandA11yChecks(proof.a11y?.checks) : [],
         };
     });

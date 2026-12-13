@@ -27,7 +27,13 @@ import type { LiveRow } from "../live/model.js";
 export declare const POSTS_FILE = "blog/posts.json";
 export declare const BLOG_INDEX_FILE = "src/blog.kelik";
 export declare const BLOG_PLACEHOLDER = "assets/blog-placeholder.svg";
-export type PostStatus = "draft" | "published";
+/**
+ * Stored post status. "trash" is a real server-side status:
+ * trashed posts stay in the store (recoverable via restore)
+ * but are never visible, scheduled or counted as drafts.
+ * Older stores without "trash" load unchanged.
+ */
+export type PostStatus = "draft" | "published" | "trash";
 export interface Post {
     slug: string;
     title: string;
@@ -48,6 +54,8 @@ export interface Post {
     updatedAt: string;
     /** Featured posts sort first on the blog index and in feeds. */
     featured?: boolean;
+    /** ISO datetime the post entered Trash; absent unless trashed. */
+    trashedAt?: string;
 }
 export interface BlogProblem {
     code: "KL3132" | "KL3133";
@@ -74,8 +82,33 @@ export declare function serialisePosts(posts: Post[]): string;
  */
 export declare function validatePostForSave(input: Record<string, unknown>, existing: Post[], now: Date): Post;
 export declare function isVisiblePost(post: Post, now: Date): boolean;
-export type DisplayStatus = "draft" | "scheduled" | "live";
+export type DisplayStatus = "draft" | "scheduled" | "live" | "trash";
 export declare function displayStatus(post: Post, now: Date): DisplayStatus;
+/** Counts per display status (trash counted separately, never as drafts). */
+export declare function postDisplayCounts(posts: Post[], now: Date): Record<DisplayStatus | "all", number>;
+/**
+ * Move a post to Trash. It stops showing on the site at once
+ * (the visibility gate never passes trash) but stays in the
+ * store, schedule date included, until restored or deleted.
+ * Trashing an already-trashed post is a no-op.
+ */
+export declare function movePostToTrash(posts: Post[], slug: string, now: Date): Post[];
+/**
+ * Restore a trashed post to Drafts. It stays private until
+ * published again — restoring never puts a post straight back
+ * live, even if it was published when trashed.
+ */
+export declare function restoreTrashedPost(posts: Post[], slug: string, now: Date): Post[];
+/**
+ * Delete a post for good. Two-step, like comments: only a
+ * post already in Trash can be deleted permanently.
+ */
+export declare function deleteTrashedPost(posts: Post[], slug: string): Post[];
+/** Delete every trashed post for good; returns how many went. */
+export declare function emptyPostTrash(posts: Post[]): {
+    posts: Post[];
+    removed: number;
+};
 export declare function visiblePosts(posts: Post[], now: Date): Post[];
 /** The public path of a post page, e.g. "blog/my-post.html". */
 export declare function postPath(post: Post): string;
