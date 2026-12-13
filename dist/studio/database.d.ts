@@ -42,7 +42,7 @@ export interface SqlConnectionInput {
     database: string;
     /** Username. */
     username: string;
-    /** Password (server-side only; never returned to the browser). */
+    /** Password (server-side only; never returned to the browser). Optional — blank for local databases with no password. */
     password: string;
     /** Database host. Default "localhost". */
     host: string;
