@@ -8,6 +8,7 @@ import { EditorError } from "../editor/edits.js";
 import { buildSite } from "../editor/publish.js";
 import { getMenus } from "./menus.js";
 import { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, validateHeadFooterData, } from "./head-footer-pure.js";
+import { applyHeaderFooterDesign, layoutFromDesign, validateHeaderFooterDesign, } from "./header-footer-builder.js";
 export { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, headFooterLines, validateHeadFooterData, } from "./head-footer-pure.js";
 function layoutFile(store) {
     const layouts = Object.values(store.project().layouts);
@@ -67,5 +68,33 @@ export async function applyHeadFooter(store, scope, data) {
         throw new EditorError("KE-HEADFOOTER", `That change was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your head and footer are unchanged.`);
     }
     return getHeadFooter(store);
+}
+/**
+ * Save the owner's custom header/footer design (Header Builder +
+ * Footer Builder) into the shared layout behind the build gate.
+ * Creates layouts/main.kelik when the site has no layout yet, so
+ * the design appears on every page. A refused build restores the
+ * previous layout.
+ */
+export async function applyHeaderFooterDesignToStore(store, design) {
+    const problems = validateHeaderFooterDesign(design);
+    if (problems.length > 0) {
+        throw new EditorError("KE-HEADFOOTER", `That design was refused: ${problems.join(" ")} Nothing was saved.`);
+    }
+    const file = layoutFile(store) ?? "layouts/main.kelik";
+    const original = store.files().read(file);
+    const siteName = store.project().name || "Your site";
+    const next = original
+        ? applyHeaderFooterDesign(original, design)
+        : layoutFromDesign(design, siteName);
+    await store.writeSource(file, next);
+    const result = buildSite(store.project(), store.files());
+    if (!result.ok) {
+        if (original !== null)
+            await store.writeSource(file, original);
+        const reasons = result.problems.filter((p) => p.severity === "error").map((p) => p.plain).slice(0, 3);
+        throw new EditorError("KE-HEADFOOTER", `That design was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your header and footer are unchanged.`);
+    }
+    return { file };
 }
 //# sourceMappingURL=head-footer.js.map

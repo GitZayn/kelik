@@ -1,0 +1,79 @@
+/**
+ * Kelik Studio — Header Builder + Footer Builder model (pure,
+ * browser-safe).
+ *
+ * The owner designs their own header and footer: drag logo, menu,
+ * search, cart, social links, buttons, text and images into
+ * columns, choose sticky/transparent, colours and spacing, and
+ * set how the mobile hamburger behaves. The design is written
+ * into the shared layout (layouts/main.kelik) so it appears on
+ * every page automatically. A theme's header/footer is only the
+ * starting point — once edited here, the owner's design wins.
+ */
+export type ChromeItemKind = "logo" | "menu" | "search" | "cart" | "social" | "button" | "text" | "image";
+export interface ChromeItem {
+    id: string;
+    kind: ChromeItemKind;
+    /** Visible label / text. */
+    text: string;
+    /** Link target (logo, button, cart, social). */
+    url: string;
+    /** Image source (logo/image). */
+    src: string;
+    alt: string;
+}
+export interface ChromeColumn {
+    id: string;
+    items: ChromeItem[];
+}
+export interface HeaderDesign {
+    columns: ChromeColumn[];
+    sticky: boolean;
+    transparent: boolean;
+    background: string;
+    color: string;
+    padding: string;
+    /** Mobile hamburger: breakpoint px, panel side, label. */
+    hamburgerBreakpoint: number;
+    hamburgerSide: "left" | "right";
+    hamburgerLabel: string;
+}
+export interface FooterDesign {
+    columns: ChromeColumn[];
+    background: string;
+    color: string;
+    padding: string;
+    bottomText: string;
+}
+export interface HeaderFooterDesign {
+    version: 1;
+    header: HeaderDesign;
+    footer: FooterDesign;
+}
+export declare const CHROME_ITEMS: {
+    kind: ChromeItemKind;
+    label: string;
+    hint: string;
+}[];
+export declare function newChromeItem(kind: ChromeItemKind, siteName?: string): ChromeItem;
+export declare function defaultHeaderFooterDesign(siteName?: string): HeaderFooterDesign;
+/** Starting point from a theme: theme colours/shape, owner edits after. */
+export declare function designFromTheme(theme: {
+    headerBackground?: string;
+    headerColor?: string;
+    footerBackground?: string;
+    footerColor?: string;
+    sticky?: boolean;
+}, siteName?: string): HeaderFooterDesign;
+export declare function headerLines(design: HeaderFooterDesign, indent?: string): string[];
+export declare function footerLines(design: HeaderFooterDesign, indent?: string): string[];
+/**
+ * Write the owner's header/footer design into the shared layout
+ * source. Everything else in the layout (head, styles, slot,
+ * call bar) is preserved. Every page using the layout shows the
+ * new header/footer automatically.
+ */
+export declare function applyHeaderFooterDesign(layoutSource: string, design: HeaderFooterDesign): string;
+/** A fresh shared layout carrying the owner's design. */
+export declare function layoutFromDesign(design: HeaderFooterDesign, siteName?: string): string;
+export declare function validateHeaderFooterDesign(design: HeaderFooterDesign): string[];

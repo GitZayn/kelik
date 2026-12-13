@@ -6,6 +6,7 @@
  */
 import type { EditorStore } from "../editor/store.js";
 import { type HeadFooterData } from "./head-footer-pure.js";
+import { type HeaderFooterDesign } from "./header-footer-builder.js";
 export { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, headFooterLines, validateHeadFooterData, type HeadFooterData, } from "./head-footer-pure.js";
 export interface HeadFooterScope {
     /** "site" = layout HEAD (or every page); "page" = one page file. */
@@ -29,3 +30,13 @@ export declare function getHeadFooter(store: EditorStore): HeadFooterView;
  * restores every touched file.
  */
 export declare function applyHeadFooter(store: EditorStore, scope: HeadFooterScope, data: HeadFooterData): Promise<HeadFooterView>;
+/**
+ * Save the owner's custom header/footer design (Header Builder +
+ * Footer Builder) into the shared layout behind the build gate.
+ * Creates layouts/main.kelik when the site has no layout yet, so
+ * the design appears on every page. A refused build restores the
+ * previous layout.
+ */
+export declare function applyHeaderFooterDesignToStore(store: EditorStore, design: HeaderFooterDesign): Promise<{
+    file: string;
+}>;
