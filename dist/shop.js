@@ -104,6 +104,10 @@ export function shopConfigFromNode(node) {
         mailEndpoint: prop(node.props, "MAIL") ?? "",
         abandonedEndpoint: prop(node.props, "ABANDONED") ?? "",
         abandonedDelayHours: intOrNull(prop(node.props, "ABANDONEDDELAY")) ?? 24,
+        className: (prop(node.props, "CLASS") ?? "")
+            .split(/\s+/)
+            .filter((name) => /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(name))
+            .join(" "),
         products: node.products.map((p) => {
             const variations = (p.variations ?? []).map((v) => ({
                 sku: v.sku,
@@ -1363,7 +1367,7 @@ export function renderShopHtml(config) {
         const inputType = ["text", "email", "tel", "number", "date"].includes(field.type) ? field.type : "text";
         return `<label class="k-shop-field">${label}<input type="${inputType}" data-kelik-field="${escapeShopAttr(field.id)}" placeholder="${escapeShopAttr(field.placeholder)}"></label>`;
     }).join("");
-    return (`<section class="k-shop" data-kelik-shop="${escapeShopAttr(config.id)}" data-kelik-shop-config="${data}">` +
+    return (`<section class="k-shop${config.className ? ` ${escapeShopAttr(config.className)}` : ""}" data-kelik-shop="${escapeShopAttr(config.id)}" data-kelik-shop-config="${data}">` +
         `<div class="k-shop-head"><h2>Shop</h2>` +
         `<button type="button" class="k-shop-cartbtn" data-kelik-cart-open>Cart (0)</button></div>` +
         toolbar +
@@ -1449,7 +1453,11 @@ export function renderShopHtml(config) {
         `<p class="k-shop-status" data-kelik-shop-status role="status"></p>` +
         `</div></section>`);
 }
-/** Shop CSS (8-point spacing, 44px tap targets, no click border). */
+/** Shop CSS (8-point spacing, 44px tap targets, no click border).
+ * Grid/card/photo/badge/price defaults are :where() rules
+ * (specificity 0): a theme's k-shop-grid/k-shop-card/k-shop-photo/
+ * k-shop-badge/k-shop-price classes in STYLES override them even
+ * though this built-in CSS is emitted after author classes. */
 export const SHOP_CSS = [
     ".k-shop{max-width:1100px;margin:0 auto;padding:24px 16px;box-sizing:border-box}",
     ".k-shop *{box-sizing:border-box;min-width:0}",
@@ -1462,13 +1470,13 @@ export const SHOP_CSS = [
     ".k-shop-tools .k-shop-field{flex:1 1 160px}",
     ".k-shop-check{display:flex;align-items:center;gap:8px;min-height:44px;font-weight:600}",
     ".k-shop-check input{width:24px;height:24px;flex:none}",
-    ".k-shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:24px}",
-    ".k-shop-card{display:flex;flex-direction:column;gap:8px}",
-    ".k-shop-photo{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px;display:block}",
-    ".k-shop-badge{margin:0;font-weight:800;text-transform:uppercase;letter-spacing:.04em}",
+    ":where(.k-shop-grid){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:24px}",
+    ":where(.k-shop-card){display:flex;flex-direction:column;gap:8px}",
+    ":where(.k-shop-photo){width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px;display:block}",
+    ":where(.k-shop-badge){margin:0;font-weight:800;text-transform:uppercase;letter-spacing:.04em}",
     ".k-shop-name{margin:8px 0 0}",
     ".k-shop-cats,.k-shop-desc,.k-shop-attr,.k-shop-taxnote,.k-shop-kind,.k-shop-note{margin:0;overflow-wrap:anywhere}",
-    ".k-shop-price{margin:0;font-weight:800;font-size:1.125rem}",
+    ":where(.k-shop-price){margin:0;font-weight:800;font-size:1.125rem}",
     ".k-shop-was{margin:0;opacity:.65}",
     ".k-shop-out{margin:0;font-weight:700;opacity:.65}",
     ".k-shop-add{margin-top:auto;align-self:flex-start}",

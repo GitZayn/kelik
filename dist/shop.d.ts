@@ -203,6 +203,8 @@ export interface ShopConfig {
     abandonedEndpoint?: string;
     /** Hours before an abandoned-cart reminder is due. */
     abandonedDelayHours?: number;
+    /** Author/theme classes from the SHOP CLASS prop, rendered on the shop section. */
+    className?: string;
 }
 /** Parse "24", "24.5", "24.50" to minor units; null when malformed. */
 export declare function parseMoneyMinor(raw: string): number | null;
@@ -614,7 +616,11 @@ export declare function shopVisibleTokens(config: ShopConfig): string[];
  * No-JS visitors still see products, prices and the WhatsApp route.
  */
 export declare function renderShopHtml(config: ShopConfig): string;
-/** Shop CSS (8-point spacing, 44px tap targets, no click border). */
+/** Shop CSS (8-point spacing, 44px tap targets, no click border).
+ * Grid/card/photo/badge/price defaults are :where() rules
+ * (specificity 0): a theme's k-shop-grid/k-shop-card/k-shop-photo/
+ * k-shop-badge/k-shop-price classes in STYLES override them even
+ * though this built-in CSS is emitted after author classes. */
 export declare const SHOP_CSS: string;
 /**
  * Cart/checkout runtime. Fixed compiler-owned string; shop data
