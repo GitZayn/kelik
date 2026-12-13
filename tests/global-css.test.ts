@@ -345,7 +345,7 @@ describe("editor Studio store (layout site)", () => {
 
     const built = buildSite(store.project(), store.files());
     expect(built.ok).toBe(true);
-    for (const out of ["index.html", "about.html"]) {
+    for (const out of ["index.html", "about/index.html"]) {
       expect(built.files[out]).toContain("data-kelik-global-css");
       expect(built.files[out]).toContain(".flex-row { display: flex; flex-direction: row; gap: 16px; }");
       expect(built.files[out]).not.toContain(".stale");

@@ -38,7 +38,11 @@ export const REDIRECT_STATUSES: { id: RedirectStatus; label: string; hint: strin
 export function normaliseSitePath(path: string): string {
   let p = path.trim().replace(/^https?:\/\/[^/]+/i, "");
   p = p.replace(/[?#].*$/, "").replace(/^\/+/, "").replace(/\/+$/, "");
-  if (p === "" || p === "index") return "index.html";
+  if (p === "" || p === "index" || p === "index.html") return "index.html";
+  // Clean public addresses: "about.html" and "about/" are the
+  // same page, stored in the internal .html spelling so page
+  // identity stays stable; publishing emits /about/.
+  if (!p.includes(".")) return `${p}.html`;
   return p;
 }
 
@@ -59,13 +63,13 @@ export function permalinkFor(
 ): string {
   const clean = slugifyPermalink(slug) || "page";
   if (structure === "plain") {
-    return options.blog ? `blog/post-${options.index ?? 1}.html` : `page-${options.index ?? 1}.html`;
+    return options.blog ? `blog/post-${options.index ?? 1}/` : `page-${options.index ?? 1}/`;
   }
   if (structure === "date-postname" && options.blog && options.date) {
     const [year, month] = options.date.split("-");
-    if (year && month) return `blog/${year}/${month}/${clean}.html`;
+    if (year && month) return `blog/${year}/${month}/${clean}/`;
   }
-  return options.blog ? `blog/${clean}.html` : `${clean}.html`;
+  return options.blog ? `blog/${clean}/` : `${clean}/`;
 }
 
 function isExternal(to: string): boolean {
@@ -253,12 +257,14 @@ function relativeHref(fromPath: string, to: string): string {
   const toParts = to.split("/").filter(Boolean);
   let common = 0;
   while (common < fromDir.length && common < toParts.length - 1 && fromDir[common] === toParts[common]) common += 1;
-  return [...Array.from({ length: fromDir.length - common }, () => ".."), ...toParts.slice(common)].join("/");
+  const joined = [...Array.from({ length: fromDir.length - common }, () => ".."), ...toParts.slice(common)].join("/");
+  return to.endsWith("/") && !joined.endsWith("/") ? `${joined}/` : joined;
 }
 
 /** One static redirect page (canonical + instant refresh + link). */
 export function redirectPageHtml(redirect: Redirect): string {
-  const href = escapeHtml(relativeHref(normaliseSitePath(redirect.from), redirect.to));
+  const cleanTo = isExternal(redirect.to) ? redirect.to : normaliseSitePath(redirect.to).replace(/\.html?$/i, "/");
+  const href = escapeHtml(relativeHref(normaliseSitePath(redirect.from), cleanTo));
   return [
     "<!DOCTYPE html>",
     '<html lang="en">',
@@ -289,7 +295,7 @@ export function redirectOutputFiles(redirects: Redirect[]): Record<string, strin
   if (redirects.length > 0) {
     files["_redirects"] =
       redirects
-        .map((r) => `/${normaliseSitePath(r.from)}  ${isExternal(r.to) ? r.to : `/${normaliseSitePath(r.to)}`}  ${r.status}`)
+        .map((r) => `/${normaliseSitePath(r.from)}  ${isExternal(r.to) ? r.to : `/${normaliseSitePath(r.to).replace(/\.html?$/i, "/")}`}  ${r.status}`)
         .join("\n") + "\n";
     files["redirects.json"] = `${JSON.stringify({ redirects }, null, 2)}\n`;
   }

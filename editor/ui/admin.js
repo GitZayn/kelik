@@ -35,6 +35,13 @@
     // Create screen: null = three entry cards only,
     // "wizard" = cards + the answer-questions wizard.
     createMode: null,
+    // Builder layout: "inside" (Studio sidebar visible) or
+    // "full" (Builder on its own full page). Both options,
+    // same toggle as the hosted Studio; choice is remembered.
+    builderMode: (function () {
+      try { return localStorage.getItem("kelik-builder-mode") === "full" ? "full" : "inside"; }
+      catch (e) { return "inside"; }
+    })(),
   };
 
   /* ---------- DOM helpers ---------- */
@@ -377,6 +384,7 @@
     { id: "publish", label: "Publish", icon: "publish", group: "System" },
     { id: "extensions", label: "Extensions", icon: "extensions", group: "System" },
     { id: "database", label: "Database", icon: "database", group: "System" },
+    { id: "api", label: "Live API", icon: "link", group: "System" },
     { id: "users", label: "Users", icon: "users", group: "System" },
     { id: "transfer", label: "Export / Import", icon: "transfer", group: "System" },
     { id: "admin", label: "Admin", icon: "shield", group: "System" },
@@ -568,7 +576,7 @@
         onclick: function () { state.view = n.id; renderShell(); },
       }, [navIcon(n.icon), h("span", { class: "tab-label", text: n.label.replace(" Website", "") })]);
     }));
-    app.appendChild(h("div", { class: "shell" }, [
+    app.appendChild(h("div", { class: "shell" + (state.view === "builder" && state.builderMode === "full" ? " builder-full" : "") }, [
       sidebar,
       h("div", { class: "content-wrap" }, [topbar, main]),
     ]));
@@ -608,6 +616,7 @@
     if (state.view === "menus") return renderMenus(main);
     if (state.view === "headfooter") return renderHeadFooter(main);
     if (state.view === "database") return renderDatabase(main);
+    if (state.view === "api") return window.KelikLiveApi.render(main);
     if (state.view === "inbox") return renderInbox(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
@@ -5328,7 +5337,31 @@
      verify-gated on the Publish screen. */
   function renderBuilder(main) {
     if (!state.siteId) return needSite(main);
-    main.appendChild(h("h1", { text: "Builder" }));
+    var modeBtns = ["inside", "full"].map(function (mode) {
+      return h("button", {
+        class: "btn btn-small builder-mode-btn", type: "button",
+        "data-builder-mode": mode,
+        "aria-pressed": state.builderMode === mode ? "true" : "false",
+        title: mode === "full"
+          ? "Builder on its own full page, no Studio sidebar — more room for the canvas"
+          : "Builder inside Studio, with the Studio sidebar",
+        text: mode === "full" ? "Full page" : "Inside Studio",
+        onclick: function () {
+          state.builderMode = mode;
+          try { localStorage.setItem("kelik-builder-mode", mode); } catch (e) { /* private mode */ }
+          var shell = document.querySelector(".shell");
+          if (shell) shell.classList.toggle("builder-full", mode === "full");
+          modeBtns.forEach(function (b) {
+            b.setAttribute("aria-pressed", b.getAttribute("data-builder-mode") === mode ? "true" : "false");
+          });
+          window.dispatchEvent(new Event("resize"));
+        },
+      });
+    });
+    main.appendChild(h("div", { class: "builder-head" }, [
+      h("h1", { text: "Builder" }),
+      h("div", { class: "builder-mode-toggle", role: "group", "aria-label": "Builder layout" }, modeBtns),
+    ]));
     main.appendChild(h("p", { class: "sub builder-steps", text: "Easy as 1-2-3:  1  Click anything on the page to select it (double-click text to type right there).   2  Change its words or look on the right, or drag a new block from the left onto the page (tapping it works too).   3  Everything saves as a draft by itself — press Publish when you are happy." }));
     var holder = h("div", {}, [alertBox("info", "Loading Builder…")]);
     main.appendChild(holder);
@@ -6942,6 +6975,7 @@
       toolbarRefs = { undo: undoBtn, redo: redoBtn, desktop: desktopBtn, tablet: tabletBtn, phone: phoneBtn, status: statusEl, zoomLabel: zoomLabelBtn };
 
       holder.appendChild(h("div", { class: "card builder-toolbar" }, [
+        h("button", { class: "btn btn-small btn-ghost", type: "button", text: "← Dashboard", onclick: function () { state.view = "dashboard"; renderShell(); } }),
         h("label", { class: "builder-page-pick" }, [h("span", { text: "Page" }), pageSelect]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Preview size" }, [desktopBtn, tabletBtn, phoneBtn]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Canvas zoom" }, [zoomOutBtn, zoomLabelBtn, zoomInBtn, zoom100Btn]),

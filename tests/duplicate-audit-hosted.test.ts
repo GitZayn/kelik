@@ -2,10 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/* Hosted Studio duplicate-entry audit: every screen panel is
- * reachable exactly once — a top tab button, an Appearance hub
- * card, or the Settings card for Site settings. No screen has
- * two entries and none is unreachable. */
+/* Hosted Studio duplicate-entry audit: the sidebar mirrors the
+ * localhost editor Studio NAV (same order, groups, labels).
+ * Every screen panel is reachable from the sidebar; the only
+ * shared screens are the ones serving two editor entries
+ * (Comments/Users, Admin/Account & badge, Publish/Deploy plan).
+ * My Sites and Extensions have no hosted screen yet and must
+ * not appear as dead buttons. */
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -22,14 +25,57 @@ const appearanceCards = [...cardsBlock.matchAll(/\["([a-z-]+)", "([^"]+)",/g)]
 const siteToolScreens = [...siteTools.matchAll(/\{ id: "([a-z]+)", label:/g)]
   .map((m) => m[1]);
 
-describe("hosted Studio: one entry per screen", () => {
-  it("Appearance hub screens have no top tab button", () => {
-    for (const tab of ["themes", "headfooter", "theme-library", "site-editor"]) {
-      expect(tabButtons, tab).not.toContain(tab);
-      expect(htmlPanels, tab).toContain(tab); // panel kept
-      expect(appearanceCards.map((c) => c.id), tab).toContain(tab);
+describe("hosted Studio: sidebar mirrors editor NAV", () => {
+  it("sidebar entries match editor order, groups and labels", () => {
+    const nav = html.split('<nav class="side-nav"')[1].split("</nav>")[0];
+    const entries = [...nav.matchAll(/data-(?:tab|nav)="([^"]+)">([^<]+)</g)]
+      .map((m) => `${m[2].replace(/&amp;/g, "&")} -> ${m[1]}`);
+    expect(entries).toEqual([
+      "Dashboard -> dashboard",
+      // My Sites: no hosted screen yet — omitted, not a dead button.
+      "Create Website -> create",
+      "Edit -> edit",
+      "Builder -> builder",
+      "Posts -> posts",
+      "Content types -> content-types",
+      "Pages -> pages",
+      "Media -> media-edit",
+      "Comments -> manage",
+      "Form Inbox -> inbox",
+      "Forms -> forms",
+      "SEO -> seo",
+      "Theme presets -> themes",
+      "Installed themes -> theme-library",
+      "Site editor -> site-editor",
+      "Customizer / Global Styles -> design",
+      "Menus -> sitemenus",
+      "Widgets -> widgets",
+      "Sections library -> library",
+      "Links -> links",
+      "Head & Footer -> headfooter",
+      "Shop -> shop",
+      "Booking -> booking",
+      "Publish -> deploy",
+      // Extensions: no hosted screen yet — omitted, not a dead button.
+      "Database -> database",
+      "Live API -> api",
+      "Users -> manage",
+      "Export / Import -> transfer",
+      "Admin -> settings",
+      "Site settings -> sitesettings",
+      "Account & badge -> settings",
+      "Data tables -> data",
+      "Site health -> health",
+      "Diagnostics -> diagnostics",
+      "QA -> qa",
+      "Deploy plan -> deploy",
+      "Source -> source",
+    ]);
+    for (const group of ["Content", "Appearance", "Commerce", "System"]) {
+      expect(nav).toContain(`<p class="side-group-label">${group}</p>`);
     }
-    expect(tabButtons).toContain("appearance");
+    expect(nav).not.toContain(">My Sites<");
+    expect(nav).not.toContain(">Extensions<");
   });
 
   it("site-tools injects panels only, never tab buttons", () => {
@@ -43,29 +89,32 @@ describe("hosted Studio: one entry per screen", () => {
     expect(siteTools).toContain("window.__kelikSiteToolsScreens");
   });
 
-  it("every panel is reachable exactly once", () => {
-    const entries = [
-      ...tabButtons,
-      ...appearanceCards.map((c) => c.id),
-      ...(app.includes('openStudioTab("sitesettings")') ? ["sitesettings"] : []),
-    ];
+  it("every panel is reachable from the sidebar; only shared screens repeat", () => {
     const panels = [...htmlPanels, ...siteToolScreens];
     for (const panel of panels) {
-      expect(entries.filter((e) => e === panel), panel).toHaveLength(1);
+      // The Appearance hub panel stays for deep links / command
+      // palette; its cards are the Appearance sidebar group now.
+      if (panel === "appearance") continue;
+      const count = tabButtons.filter((t) => t === panel).length;
+      expect(count, panel).toBe(["manage", "settings", "deploy"].includes(panel) ? 2 : 1);
     }
-    for (const entry of entries) {
+    for (const entry of tabButtons) {
       expect(panels, entry).toContain(entry);
     }
   });
 
-  it("Sections library and Links are Appearance cards; Site settings is a Settings card", () => {
+  it("Appearance screens and Site settings are sidebar entries; hub cards kept", () => {
     const byId = new Map(appearanceCards.map((c) => [c.id, c.label]));
     expect(byId.get("library")).toBe("Sections library");
     expect(byId.get("links")).toBe("Links");
     expect(byId.get("design")).toContain("Customizer");
     expect(byId.get("sitemenus")).toBe("Menus");
     expect(byId.get("widgets")).toBe("Widgets");
-    expect(tabButtons).not.toContain("sitesettings");
+    for (const tab of ["themes", "theme-library", "site-editor", "design",
+      "sitemenus", "widgets", "library", "links", "headfooter", "sitesettings"]) {
+      expect(tabButtons, tab).toContain(tab);
+    }
+    expect(tabButtons).not.toContain("appearance");
     expect(app).toContain('id="openSiteSettings"');
     expect(app).toContain('openStudioTab("sitesettings")');
   });
@@ -90,7 +139,8 @@ describe("hosted Studio: merged duplicates", () => {
     expect(manage).toContain("Users &amp; roles");
     expect(manage).toContain("Comments (");
     expect(manage).toContain("<h3>Media</h3>");
-    expect(html).toContain('data-tab="manage">Users, comments &amp; media<');
+    expect(html).toContain('data-tab="manage">Comments<');
+    expect(html).toContain('data-tab="manage">Users<');
     // Comment form defaults from the one live post store.
     expect(manage).toContain("hostedPostsLoad().posts[0]?.slug");
   });
@@ -105,16 +155,17 @@ describe("hosted Studio: merged duplicates", () => {
     expect(app).toContain("deserializeProject(text)"); // older pages-only exports
   });
 
-  it("honest labels: Data tables, Theme presets, Installed themes, Inbox & history", () => {
+  it("honest labels: Data tables, Theme presets, Installed themes, Form Inbox", () => {
     expect(html).toContain('data-tab="data">Data tables<');
-    expect(html).toContain('data-tab="api">API<');
+    expect(html).toContain('data-tab="api">Live API<');
     expect(html).not.toContain("Data &amp; API");
     const byId = new Map(appearanceCards.map((c) => [c.id, c.label]));
     expect(byId.get("themes")).toBe("Theme presets");
     expect(byId.get("theme-library")).toBe("Installed themes");
     expect(app).toContain("<strong>Theme presets</strong>");
-    // Version history has no other home, so the tab says so.
-    expect(html).toContain('data-tab="inbox">Inbox &amp; history<');
+    // Sidebar label matches the editor NAV; version history
+    // still lives on the same screen.
+    expect(html).toContain('data-tab="inbox">Form Inbox<');
     expect(app).toContain("<h3>Form inbox (");
     expect(app).toContain("<h3>Version history (");
     for (const source of [html, app, siteTools]) {

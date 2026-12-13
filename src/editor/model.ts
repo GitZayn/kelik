@@ -355,7 +355,7 @@ export function buildSiteModel(project: KelikProject, files: FileProvider): Site
   const pageEntries =
     project.pages.length > 0
       ? project.pages
-      : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+      : [{ file: project.entry, path: "index.html", label: "Home" }];
 
   const pages: PageModel[] = [];
   const tables: DataTableModel[] = [];

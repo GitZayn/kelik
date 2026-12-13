@@ -23,6 +23,7 @@ import { parseManifest } from "../assets/manifest.js";
 import { projectDataRepos } from "../project.js";
 import { prepareBlog } from "../studio/blog.js";
 import { parseRedirects, redirectOutputFiles } from "../studio/permalinks.js";
+import { legacyPagePath, legacyRedirectHtml, pageOutputPath } from "../urls.js";
 function resolveFrom(files, relPath) {
     const normalized = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
     const source = files.read(normalized);
@@ -210,7 +211,7 @@ export function buildSite(project, files, now = new Date()) {
     const effectiveFiles = ctx.files;
     const pageEntries = effectiveProject.pages.length > 0
         ? effectiveProject.pages
-        : [{ file: effectiveProject.entry, path: effectiveProject.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+        : [{ file: effectiveProject.entry, path: "index.html", label: "Home" }];
     const outFiles = {};
     const pages = [];
     const problems = [];
@@ -264,7 +265,11 @@ export function buildSite(project, files, now = new Date()) {
             }
         }
         if (ok && compiled.html !== null) {
-            outFiles[entry.path] = compiled.html;
+            outFiles[pageOutputPath(entry.path)] = compiled.html;
+            const legacy = legacyPagePath(entry.path);
+            const redirect = legacyRedirectHtml(entry.path);
+            if (legacy && redirect && !(legacy in outFiles))
+                outFiles[legacy] = redirect;
             totalBytes += compiled.bytes;
         }
         else {

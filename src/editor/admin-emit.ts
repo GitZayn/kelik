@@ -48,7 +48,7 @@ export function adminFiles(project: KelikProject): Record<string, string> {
   if (!project.admin) return {};
   const ui = editorUiDir();
   const files: Record<string, string> = {};
-  for (const name of ["index.html", "admin.css", "admin.js", "site-tools.js", "parity-remaining.js", "header-footer-builder-ui.js"]) {
+  for (const name of ["index.html", "admin.css", "admin.js", "site-tools.js", "parity-remaining.js", "header-footer-builder-ui.js", "live-api.js"]) {
     const file = path.join(ui, name);
     if (existsSync(file)) files[`admin/${name}`] = readFileSync(file, "utf8");
   }

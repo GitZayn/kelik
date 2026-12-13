@@ -18,6 +18,7 @@ import { verifyDocument } from "../verify.js";
 import { contrastRatio, formatSize } from "../proof.js";
 import { buildProject, decodeBinary, type ProjectBuild, type ProjectFiles } from "./project-io.js";
 import { extractLiveConfig, isLiveUrlAllowed, type LiveConfigBinding, type LiveRow } from "../live/model.js";
+import { cleanPagePath, legacyPagePath, legacyRedirectHtml, pageOutputPath } from "../urls.js";
 
 export type QaStatus = "pass" | "fail" | "warn" | "skip";
 
@@ -167,17 +168,29 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
       page.path,
     );
 
+    const resolveLocal = (src: string): string => {
+      const raw = src.split(/[?#]/)[0] as string;
+      const segments: string[] = raw.startsWith("/")
+        ? []
+        : cleanPagePath(page.path).split("/").filter(Boolean);
+      for (const segment of raw.replace(/^\//, "").split("/")) {
+        if (segment === "" || segment === ".") continue;
+        if (segment === "..") segments.pop();
+        else segments.push(segment);
+      }
+      return segments.join("/");
+    };
     const brokenLocal: string[] = [];
     for (const m of html.matchAll(/url\(["']?([^"')]+)["']?\)/gi)) {
       const src = m[1] as string;
       if (/^(https?:|data:|#)/i.test(src)) continue;
-      const local = src.replace(/^\//, "").split(/[?#]/)[0] as string;
+      const local = resolveLocal(src);
       if (local && files[local] === undefined && !brokenLocal.includes(local)) brokenLocal.push(local);
     }
     for (const tag of imgs) {
       const src = attr(tag, "src");
       if (!src || /^(https?:|data:)/i.test(src)) continue;
-      const local = src.replace(/^\//, "").split(/[?#]/)[0] as string;
+      const local = resolveLocal(src);
       if (files[local] === undefined) brokenLocal.push(local);
     }
     add(
@@ -191,8 +204,21 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     const hrefs = [...html.matchAll(/<a\b[^>]*href="([^"]*)"/gi)].map((m) => m[1] as string);
     const deadLinks = hrefs.filter((href) => {
       if (/^(https?:|mailto:|tel:|#)/i.test(href)) return false;
-      const target = href.replace(/^\//, "").split(/[?#]/)[0] as string;
-      return target !== "" && !pagePaths.has(target);
+      const rawTarget = href.split(/[?#]/)[0] as string;
+      // Resolve against the clean published folder: a page
+      // authored as about.html lives at /about/, so its links
+      // are ../contact/ etc. Compare clean page paths.
+      const segments: string[] = rawTarget.startsWith("/")
+        ? []
+        : cleanPagePath(page.path).split("/").filter(Boolean);
+      for (const segment of rawTarget.replace(/^\//, "").split("/")) {
+        if (segment === "" || segment === ".") continue;
+        if (segment === "..") segments.pop();
+        else segments.push(segment);
+      }
+      const target = segments.length === 0 ? "" : `${segments.join("/")}/`;
+      const cleanPaths = new Set([...pagePaths].map((p) => cleanPagePath(p)));
+      return !cleanPaths.has(target) && !pagePaths.has(rawTarget.replace(/^\//, ""));
     });
     add(
       "links-internal",
@@ -575,7 +601,12 @@ const MIME: Record<string, string> = {
 function distFiles(files: ProjectFiles, build: ProjectBuild): Record<string, string | Buffer> {
   const dist: Record<string, string | Buffer> = {};
   for (const page of build.pages) {
-    if (page.result.html !== null) dist[page.path] = page.result.html;
+    if (page.result.html !== null) {
+      dist[pageOutputPath(page.path)] = page.result.html;
+      const legacy = legacyPagePath(page.path);
+      const redirect = legacyRedirectHtml(page.path);
+      if (legacy && redirect) dist[legacy] = redirect;
+    }
   }
   for (const [name, content] of Object.entries(files)) {
     if (/\.(svg|png|jpe?g|webp|gif|ico|avif|bmp|woff2?|ttf|otf|eot|pdf|mp4|webm|mp3|wav|txt|xml|json)$/i.test(name) && !name.endsWith("kelik.json") && !name.endsWith("brief.json")) {
@@ -589,7 +620,7 @@ function startServer(dist: Record<string, string | Buffer>): Promise<{ server: S
   return new Promise((resolve) => {
     const server = createServer((req, res) => {
       const urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname).replace(/^\//, "");
-      const key = urlPath === "" ? "index.html" : urlPath;
+      const key = urlPath === "" ? "index.html" : urlPath.endsWith("/") ? `${urlPath}index.html` : urlPath;
       const content = dist[key];
       if (content === undefined) {
         res.writeHead(404, { "content-type": "text/plain" });
@@ -655,7 +686,7 @@ async function browserChecks(
         });
         tab.on("pageerror", (err) => consoleErrors.push(String(err).slice(0, 160)));
 
-        await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+        await tab.goto(`${origin}/${cleanPagePath(page.path)}`, { waitUntil: "load", timeout: 20000 });
         // Lazy images below the fold have not loaded yet at this
         // point; probing now would miss real breakage (and, with
         // corrupted bytes, flagged everything). Scroll the whole
@@ -1050,7 +1081,7 @@ async function liveBrowserChecks(
         });
       }
       const tab = await context.newPage();
-      await tab.goto(`${origin}/${page.path}`, { waitUntil: "load", timeout: 20000 });
+      await tab.goto(`${origin}/${cleanPagePath(page.path)}`, { waitUntil: "load", timeout: 20000 });
       await tab.waitForTimeout(600);
       const result = (await tab.evaluate((bindId: string) => {
         const g = globalThis as unknown as {

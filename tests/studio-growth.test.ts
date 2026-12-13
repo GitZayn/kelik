@@ -121,7 +121,7 @@ describe("SEO screen model", () => {
     const edited = applySeoToSource(BARE, {
       title: "Contact | Bloom & Co. Florist",
       description: "Send Bloom & Co. Florist an enquiry about bouquets, weddings and subscriptions in Leeds today.",
-      canonical: "https://bloom.example.co.uk/contact.html",
+      canonical: "https://bloom.example.co.uk/contact/",
       ogImage: "https://bloom.example.co.uk/share.jpg",
     });
     const result = compile(edited);
@@ -137,7 +137,7 @@ describe("SEO screen model", () => {
   it("fillCanonicals + sitemap/robots honour noindex and need a real origin", () => {
     const filled = fillCanonicals(seoPages, "https://bloom.example.co.uk");
     expect(pageSeo(filled[1] as SeoPageInput).canonical)
-      .toBe("https://bloom.example.co.uk/contact.html");
+      .toBe("https://bloom.example.co.uk/contact/");
     const hidden = applySeoToSource(BARE, { robots: "noindex,nofollow" });
     const sitemap = buildSitemap(
       [seoPages[0] as SeoPageInput, { name: "Contact", path: "contact.html", source: hidden }],

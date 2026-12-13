@@ -1072,3 +1072,6 @@ export * from "./studio/migration-import.js";
 export * from "./studio/hosted-content-api.js";
 export * from "./studio/payments.js";
 export * from "./studio/entry-pages.js";
+
+export { cleanAbsoluteHref, cleanAbsoluteUrl, cleanPageHref, cleanPagePath, legacyPagePath, legacyRedirectHtml, pageOutputPath, rewriteCleanUrls, rewriteReference } from "./urls.js";
+export { isLiveApiUrlAllowed, liveApiScript } from "./live/api-runtime.js";

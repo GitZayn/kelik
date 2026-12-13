@@ -865,6 +865,8 @@ export interface CanvasBuildOptions {
         config?: LiveProjectConfig | null;
         snapshots?: Record<string, LiveRow[]>;
     };
+    pagePath?: string;
+    liveApiUrl?: string;
 }
 /** Assemble the canvas-target document (proof payloads inserted verbatim). */
 export declare function assembleCanvas(ast: ProgramNode, registry?: PluginRegistry, options?: CanvasBuildOptions): {
@@ -882,7 +884,7 @@ export declare function generateCanvasFull(ast: ProgramNode, registry?: PluginRe
 } | null, assets?: AssetManifest, requestBudgetLimit?: number | null, live?: {
     config?: LiveProjectConfig | null;
     snapshots?: Record<string, LiveRow[]>;
-}, localAssetBytes?: number): AssembledDocument & {
+}, localAssetBytes?: number, pagePath?: string, liveApiUrl?: string): AssembledDocument & {
     spans: EditSpan[];
 };
 export declare function generateCanvas(ast: ProgramNode, registry?: PluginRegistry): string;

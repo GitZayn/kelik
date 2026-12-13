@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { buildProject, decodeBinary, type ProjectFiles } from "./project-io.js";
+import { legacyPagePath, legacyRedirectHtml, pageOutputPath } from "../urls.js";
 
 export type DeployTarget = "vercel" | "github-pages";
 
@@ -162,10 +163,19 @@ export function deployProject(
     const outDir = build.config.outDir;
     for (const page of build.pages) {
       if (page.result.html === null) continue;
-      const absolute = path.join(dir, outDir, page.path);
+      const outputPath = pageOutputPath(page.path);
+      const absolute = path.join(dir, outDir, outputPath);
       mkdirSync(path.dirname(absolute), { recursive: true });
       writeFileSync(absolute, page.result.html, "utf8");
-      writtenFiles.push(path.join(outDir, page.path));
+      writtenFiles.push(path.join(outDir, outputPath));
+      const legacy = legacyPagePath(page.path);
+      const redirect = legacyRedirectHtml(page.path);
+      if (legacy && redirect) {
+        const legacyAbsolute = path.join(dir, outDir, legacy);
+        mkdirSync(path.dirname(legacyAbsolute), { recursive: true });
+        writeFileSync(legacyAbsolute, redirect, "utf8");
+        writtenFiles.push(path.join(outDir, legacy));
+      }
     }
     for (const [name, content] of Object.entries(files)) {
       if (/^(assets|images)\//.test(name) || name === "sitemap.xml" || name === "robots.txt") {

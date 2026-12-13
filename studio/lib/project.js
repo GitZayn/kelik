@@ -75,6 +75,7 @@ const path = __kelikPath;
 import { error, spanAt } from "./diagnostics.js";
 import { parseBudget, parseRequestBudget } from "./proof.js";
 import { isLiveUrlAllowed } from "./live/model.js";
+import { isLiveApiUrlAllowed } from "./live/api-runtime.js";
 import { isSupabaseSecretKey } from "./data/schema.js";
 const PROJECT_FILE = "kelik.json";
 function defaultProject(dir) {
@@ -321,11 +322,15 @@ export function parseProjectJson(raw, dir = ".") {
         if (sql !== null && typeof sql === "object" && !Array.isArray(sql)) {
             const sq = sql;
             const apiUrl = sq.apiUrl;
-            if (typeof apiUrl === "string" && apiUrl.trim() !== "") {
+            const secretKey = ["password", "secret", "token", "databaseUrl", "connectionString"].find((k) => k in sq);
+            if (secretKey) {
+                diagnostics.push(error("KL3140", `\"sql.${secretKey}\" in ${PROJECT_FILE} is a secret — remove it. Only the public sql.apiUrl belongs in kelik.json; database credentials live in the API environment.`, spanAt(1, 1)));
+            }
+            else if (typeof apiUrl === "string" && isLiveApiUrlAllowed(apiUrl.trim())) {
                 project.sql = { apiUrl: apiUrl.trim().replace(/\/+$/, "") };
             }
             else {
-                diagnostics.push(error("KL4002", `"sql" in ${PROJECT_FILE} needs a non-empty "apiUrl" string (the generated API's public base URL — never a database connection string)`, spanAt(1, 1)));
+                diagnostics.push(error("KL4002", `"sql" in ${PROJECT_FILE} needs a public https "apiUrl" (http only for localhost; the generated API's public base URL — never a database connection string)`, spanAt(1, 1)));
             }
         }
         else {
@@ -491,9 +496,10 @@ function parseProjectBlog(blog, diagnostics) {
     if (description === null || pathValue === null || author === null || siteUrl === null) {
         return fail(`"blog" optional fields in ${PROJECT_FILE} (description, path, author, siteUrl) must be non-empty strings when present`);
     }
-    const blogPath = pathValue ?? "blog.html";
+    const rawBlogPath = (pathValue ?? "blog/").replace(/^\/+/, "");
+    const blogPath = rawBlogPath.endsWith("/") ? `${rawBlogPath.slice(0, -1)}.html` : rawBlogPath.includes(".") ? rawBlogPath : `${rawBlogPath}.html`;
     if (!/^[a-z0-9][a-z0-9\-/]*\.html$/i.test(blogPath) || blogPath.includes("..")) {
-        return fail(`"blog.path" in ${PROJECT_FILE} must be a relative .html path such as "blog.html"`);
+        return fail(`"blog.path" in ${PROJECT_FILE} must be a clean relative path such as "blog/" (the old "blog.html" spelling is still accepted and published clean)`);
     }
     if (siteUrl !== undefined && !/^https:\/\/[^\s"<>]+$/i.test(siteUrl)) {
         return fail(`"blog.siteUrl" in ${PROJECT_FILE} must be an absolute https URL such as "https://example.co.uk"`);

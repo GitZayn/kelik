@@ -48,7 +48,7 @@ let stderrText: string;
 
 function htmlFilesIn(directory: string): string[] {
   if (!existsSync(directory)) return [];
-  return readdirSync(directory).filter((f) => f.endsWith(".html"));
+  return (readdirSync(directory, { recursive: true }) as string[]).filter((f) => f.endsWith(".html") && !readFileSync(join(directory, f), "utf8").includes('http-equiv="refresh"'));
 }
 
 function readOnlyOutput(directory: string): string {

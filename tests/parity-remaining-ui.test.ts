@@ -111,11 +111,11 @@ describe("parity-remaining UI wiring", () => {
       expect(hostedIndex, tab).toContain(`data-tab="${tab}"`);
       expect(hostedApp, tab).toContain(tab);
     }
-    // Installed themes + Site editor live under the Appearance hub only
-    // (duplicate top tabs removed): panel + card, no tab button.
+    // Installed themes + Site editor are Appearance sidebar
+    // entries, same as the editor NAV: panel + sidebar button.
     for (const tab of ["theme-library", "site-editor"]) {
       expect(hostedIndex, tab).toContain(`id="tab-${tab}"`);
-      expect(hostedIndex, tab).not.toContain(`data-tab="${tab}"`);
+      expect(hostedIndex, tab).toContain(`data-tab="${tab}"`);
       expect(hostedApp, tab).toContain(tab);
     }
     expect(hostedApp).toContain("createRemainingScreens");

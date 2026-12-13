@@ -45,8 +45,8 @@ describe("spec 3.9 CANONICAL + OG", () => {
     for (const target of ["html", "canvas"] as const) {
       const r = compile(PG_PAGE, { target });
       expect(r.output).not.toBeNull();
-      expect(r.output).toContain('<link rel="canonical" href="https://kelik.zee-developers.co.uk/try.html">');
-      expect(r.output).toContain('<meta property="og:url" content="https://kelik.zee-developers.co.uk/try.html">');
+      expect(r.output).toContain('<link rel="canonical" href="https://kelik.zee-developers.co.uk/try/">');
+      expect(r.output).toContain('<meta property="og:url" content="https://kelik.zee-developers.co.uk/try/">');
       expect(r.output).toContain('<meta property="og:image" content="https://kelik.zee-developers.co.uk/og.png">');
       expect(r.output).toContain('<meta name="twitter:card" content="summary_large_image">');
     }

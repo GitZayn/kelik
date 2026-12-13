@@ -226,7 +226,7 @@ describe("editor publish pipeline", () => {
     const store = new LocalStore(dir);
     const result = buildSite(store.project(), store.files());
     expect(result.ok).toBe(true);
-    expect(Object.keys(result.files).sort()).toEqual(["index.html", "prices.html"]);
+    expect(Object.keys(result.files).sort()).toEqual(["index.html", "prices.html", "prices/index.html"]);
     expect(result.claimsPassed).toBe(result.claimsTotal);
     expect(result.claimsTotal).toBeGreaterThan(0);
   });
@@ -238,7 +238,7 @@ describe("editor publish pipeline", () => {
 
     const pub1 = await api.handle(authed("POST", "/api/site/demo-driving/publish", auth, { summary: "First" }));
     expect(pub1.status).toBe(200);
-    const distV1 = readFileSync(path.join(dir, "dist", "prices.html"), "utf8");
+    const distV1 = readFileSync(path.join(dir, "dist", "prices", "index.html"), "utf8");
     expect(distV1).toContain("£38");
     expect(existsSync(path.join(dir, "dist", "admin", "index.html"))).toBe(true);
     expect(existsSync(path.join(dir, "dist", "admin", "config.json"))).toBe(true);
@@ -257,12 +257,12 @@ describe("editor publish pipeline", () => {
     expect(edit.status).toBe(200);
     const pub2 = await api.handle(authed("POST", "/api/site/demo-driving/publish", auth, { summary: "Price rise" }));
     expect(pub2.status).toBe(200);
-    expect(readFileSync(path.join(dir, "dist", "prices.html"), "utf8")).toContain("£42");
+    expect(readFileSync(path.join(dir, "dist", "prices", "index.html"), "utf8")).toContain("£42");
 
     // Rollback to v1: dist must be byte-identical to v1.
     const rollback = await api.handle(authed("POST", "/api/site/demo-driving/rollback", auth, { id: entry1.id }));
     expect(rollback.status).toBe(200);
-    expect(readFileSync(path.join(dir, "dist", "prices.html"), "utf8")).toBe(distV1);
+    expect(readFileSync(path.join(dir, "dist", "prices", "index.html"), "utf8")).toBe(distV1);
 
     const history = await api.handle(authed("GET", "/api/site/demo-driving/history", auth));
     expect((history.json as { history: unknown[] }).history).toHaveLength(3);

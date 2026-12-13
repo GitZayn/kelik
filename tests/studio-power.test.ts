@@ -317,7 +317,7 @@ describe("blog CMS (spec 3.13)", () => {
     );
     const result = buildSite(store.project(), store.files());
     expect(result.ok).toBe(true);
-    const page = result.files["blog/hello.html"] as string;
+    const page = result.files["blog/hello/index.html"] as string;
     expect(page).toContain("BlogPosting");
     expect(page).toContain("article:published_time");
     expect(page).toContain("Hello &amp; welcome");
@@ -339,7 +339,7 @@ describe("blog CMS (spec 3.13)", () => {
     );
     const result = buildSite(store.project(), store.files());
     expect(result.ok).toBe(true);
-    const page = result.files["blog/evil.html"] as string;
+    const page = result.files["blog/evil/index.html"] as string;
     expect(page).not.toContain("<img src=x onerror");
     expect(page).not.toContain("javascript:alert");
     expect(page).toContain("&lt;/script&gt;");
@@ -355,7 +355,7 @@ describe("blog CMS (spec 3.13)", () => {
     const rss = renderRss(store.project(), store.files(), store.project().blog as NonNullable<ReturnType<typeof store.project>["blog"]>, prepared?.visible ?? []);
     expect(rss).toContain("<title>Fish &amp; Chips &lt;Deluxe&gt;</title>");
     expect(rss).toContain("<pubDate>");
-    expect(rss).toContain("https://demo.example.co.uk/blog/rss-one.html");
+    expect(rss).toContain("https://demo.example.co.uk/blog/rss-one/");
     expect(rss).not.toContain("<Deluxe>");
   });
 
@@ -690,7 +690,7 @@ describe("menus (spec 3.13)", () => {
     ]);
     const result = buildSite(store.project(), store.files());
     expect(result.ok).toBe(true);
-    const html = result.files["prices.html"] as string;
+    const html = result.files["prices/index.html"] as string;
     expect(html).toContain("Our prices");
     // Home hidden from the menu: the nav carries only Prices.
     const navSlice = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
@@ -827,10 +827,10 @@ describe("Studio Power API (spec 3.13)", () => {
       authed("POST", "/api/site/demo-plumbing/publish", auth, { summary: "Power pack test" }),
     );
     expect(published.status).toBe(200);
-    const distBlog = readFileSync(path.join(dir, "dist", "blog.html"), "utf8");
+    const distBlog = readFileSync(path.join(dir, "dist", "blog", "index.html"), "utf8");
     expect(distBlog).toContain("Spring boiler checks");
     expect(distBlog).not.toContain("Autumn secret launch");
-    expect(existsSync(path.join(dir, "dist", "blog", "spring-boiler-checks.html"))).toBe(true);
+    expect(existsSync(path.join(dir, "dist", "blog", "spring-boiler-checks", "index.html"))).toBe(true);
     expect(existsSync(path.join(dir, "dist", "blog", "autumn-secret-launch.html"))).toBe(false);
     const rss = readFileSync(path.join(dir, "dist", "blog.xml"), "utf8");
     expect(rss).toContain("Spring boiler checks");

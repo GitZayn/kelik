@@ -119,11 +119,25 @@ export function createMockSql(options?: {
         if (!matched) return false;
         continue;
       }
-      const eq = /[`"]?(\w+)[`"]?\s*=\s*(\?|\$\d+)/.exec(condition);
-      if (!eq) throw new Error(`mock-sql: unsupported condition ${condition}`);
-      const expected = cursor.next(eq[2] as string);
-      const actual = row[eq[1] as string];
-      if (String(actual ?? "") !== String(expected ?? "")) return false;
+      const notNull = /[`"]?(\w+)[`"]?\s+IS NOT NULL/i.exec(condition);
+      if (notNull) {
+        if (row[notNull[1] as string] === null || row[notNull[1] as string] === undefined) return false;
+        continue;
+      }
+      const cmp = /[`"]?(\w+)[`"]?\s*(>=|<=|>|<|=)\s*(\?|\$\d+)/.exec(condition);
+      if (!cmp) throw new Error(`mock-sql: unsupported condition ${condition}`);
+      const expected = cursor.next(cmp[3] as string);
+      const actual = row[cmp[1] as string];
+      if (cmp[2] === "=") {
+        if (String(actual ?? "") !== String(expected ?? "")) return false;
+      } else {
+        const a = Number(actual);
+        const b = Number(expected);
+        if (cmp[2] === ">=" && !(a >= b)) return false;
+        if (cmp[2] === "<=" && !(a <= b)) return false;
+        if (cmp[2] === ">" && !(a > b)) return false;
+        if (cmp[2] === "<" && !(a < b)) return false;
+      }
     }
     return true;
   }
@@ -132,8 +146,13 @@ export function createMockSql(options?: {
     calls.push({ sql, params: [...params] });
     const normalized = sql.replace(/\s+/g, " ").trim();
     if (/^SELECT 1/i.test(normalized)) return [{ ok: 1 }];
+    if (/^CREATE TABLE IF NOT EXISTS/i.test(normalized)) {
+      const m = /CREATE TABLE IF NOT EXISTS\s+[`"]([a-z0-9_]+)[`"]/i.exec(normalized);
+      if (m) tableOf(m[1] as string);
+      return [];
+    }
     const tableName = tableNameFrom(normalized);
-    if (tableName === "kelik_users") {
+    if (tableName === "kelik_users" || tableName.endsWith("users")) {
       const email = String(params[0] ?? "");
       const user = users.find((u) => u.email === email);
       return user ? [{ ...user }] : [];
@@ -163,12 +182,17 @@ export function createMockSql(options?: {
         const m = /[`"]?(\w+)[`"]?\s*=\s*(.+)$/.exec(part.trim());
         if (!m) throw new Error(`mock-sql: bad assignment ${part}`);
         const raw = (m[2] as string).trim();
-        const value = raw === "CURRENT_TIMESTAMP" || raw === "now()" ? stamp() : cursor.next(raw);
-        return { column: m[1] as string, value };
+        const arith = /[`"]?(\w+)[`"]?\s*([+-])\s*(\?|\$\d+)/.exec(raw);
+        const value = raw === "CURRENT_TIMESTAMP" || raw === "now()" ? stamp() : arith ? cursor.next(arith[3] as string) : cursor.next(raw);
+        return { column: m[1] as string, value, arithColumn: arith?.[1], arithOp: arith?.[2] };
       });
       for (const row of rows) {
         if (evalWhere(setMatch[2] as string, row, new ParamCursor(params.slice(cursorIndex(params, setMatch[1] as string))))) {
-          for (const a of assignments) row[a.column] = a.value;
+          for (const a of assignments) {
+            row[a.column] = a.arithColumn
+              ? Number(row[a.arithColumn] ?? 0) + (a.arithOp === "-" ? -Number(a.value) : Number(a.value))
+              : a.value;
+          }
         }
       }
       return [];
@@ -205,9 +229,9 @@ export function createMockSql(options?: {
         const dir = (orderMatch[2] as string).toUpperCase() === "DESC" ? -1 : 1;
         filtered.sort((a, b) => (String(a[column] ?? "") < String(b[column] ?? "") ? -dir : String(a[column] ?? "") > String(b[column] ?? "") ? dir : 0));
       }
-      const limitMatch = /LIMIT (\d+) OFFSET (\d+)/i.exec(normalized);
+      const limitMatch = /LIMIT (\d+)(?: OFFSET (\d+))?/i.exec(normalized);
       const sliced = limitMatch
-        ? filtered.slice(Number(limitMatch[2]), Number(limitMatch[2]) + Number(limitMatch[1]))
+        ? filtered.slice(Number(limitMatch[2] ?? 0), Number(limitMatch[2] ?? 0) + Number(limitMatch[1]))
         : filtered;
       return sliced.map((row) => ({ ...row }));
     }

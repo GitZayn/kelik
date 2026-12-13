@@ -30,7 +30,7 @@
  */
 
 import { gzipSync } from "node:zlib";
-import { error, hasErrors, warning, type Diagnostic } from "./diagnostics.js";
+import { error, hasErrors, spanAt, warning, type Diagnostic } from "./diagnostics.js";
 import { parse } from "./parser.js";
 import { analyze, type KnownPages } from "./semantic.js";
 import { generate, type Target } from "./codegen/index.js";
@@ -49,6 +49,7 @@ import {
   parseDisplayCondition,
   type DisplayContext,
 } from "./display/model.js";
+import { isLiveApiUrlAllowed } from "./live/api-runtime.js";
 import { largestWeightContributors, measurePageWeight, normaliseLocalPath, type PageWeight } from "./budget.js";
 
 export type { Target };
@@ -421,9 +422,26 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     // Spec 3.8: a kelik.json "sql" entry supplies the generated
     // API base URL for MYSQL/POSTGRES tables that omit it.
     if (options.sql) {
-      for (const table of ast.page.data) {
-        if (table.backend !== "mysql" && table.backend !== "postgres") continue;
-        if (!table.apiUrl) table.apiUrl = options.sql.apiUrl;
+      if (!isLiveApiUrlAllowed(options.sql.apiUrl)) {
+        all.push(error("KL4002", "\"sql.apiUrl\" must be the public https address of your generated Kelik API (http only for localhost) — never a database connection string or secret.", spanAt(1, 1)));
+      } else {
+        for (const table of ast.page.data) {
+          if (table.backend !== "mysql" && table.backend !== "postgres") continue;
+          if (!table.apiUrl) table.apiUrl = options.sql.apiUrl;
+        }
+        // Live orders: a SHOP with no explicit ORDERS endpoint
+        // posts checkout orders to the owner's Live API, where
+        // totals are recalculated from database prices.
+        walkBody(ast.page.body?.children ?? [], (node) => {
+          if (node.kind !== "Shop") return;
+          if (!node.props.some((prop) => prop.name.toUpperCase() === "ORDERS")) {
+            node.props.push({
+              name: "ORDERS",
+              value: `${(options.sql as {apiUrl:string}).apiUrl.replace(/\/+$/, "")}/live/orders`,
+              span: node.span,
+            });
+          }
+        });
       }
     }
     all.push(...analyze(ast, registry, { dataRepos: options.dataRepos, knownPages: deriveKnownPages(options), live: options.live }));
@@ -498,6 +516,14 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     requestBudget: requestBudgetLimit,
     live: options.live,
     liveSnapshots: options.liveSnapshots,
+    pagePath:
+      options.expand?.pagePath ??
+      options.knownPages?.currentPage ??
+      (options.sourceName ? options.sourceName.split(/[\\/]/).pop()?.replace(/\.kelik$/i, ".html") : undefined),
+    liveApiUrl:
+      options.sql && isLiveApiUrlAllowed(options.sql.apiUrl)
+        ? options.sql.apiUrl.replace(/\/+$/, "")
+        : undefined,
   };
   let generated = generate(ast, target, registry, budgetLimit, generateOptions);
   // Speed budget (3.20): when the caller measured local files,

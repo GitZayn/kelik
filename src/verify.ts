@@ -23,6 +23,7 @@
  */
 
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
+import { cleanAbsoluteHref, rewriteReference } from "./urls.js";
 import {
   BADGE_URL,
   a11yChecks,
@@ -1698,7 +1699,12 @@ export function verifyDocument(doc: string): VerifyReport {
         if (!doc.includes(needle)) problems.push(`head META ${meta.kind}:"${meta.key}" is missing or altered`);
       }
       for (const link of claimed.footerLinks) {
-        if (!doc.includes(`href="${link.href}"`)) problems.push(`footer link "${link.label}" is missing or altered`);
+        // Clean URLs: an authored /about.html footer link is
+        // published as /about/ (or ../about/ from a folder page).
+        const variants = [link.href, cleanAbsoluteHref(link.href), rewriteReference(link.href, 0), rewriteReference(link.href, 1)];
+        if (!variants.some((href) => doc.includes(`href="${href}"`) || doc.includes(`"href":"${href}"`))) {
+          problems.push(`footer link "${link.label}" is missing or altered`);
+        }
       }
       for (const text of claimed.footerText) {
         const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

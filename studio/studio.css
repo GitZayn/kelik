@@ -869,3 +869,27 @@ body[data-screen="admin"] .tab-panel[hidden] { display: none; }
 @media (max-width: 1024px) { .tab-panel input.classic-title { font-size: 21px; } }
 .tab-panel input.classic-title { font-size: 26px !important; }
 @media (max-width: 1024px) { .tab-panel input.classic-title { font-size: 21px !important; } }
+
+/* Clarity pass (Zain): same calm design as localhost Studio. */
+body{font-size:14px;background:#f3f5f7}
+.side-nav{width:216px;padding:12px 0 20px}
+.side-group-label{margin:20px 0 6px;padding:0 16px;font-size:10.5px;letter-spacing:.1em}
+.side-nav .tab-btn,.side-nav .side-btn{min-height:40px;padding:9px 14px 9px 13px;margin:1px 8px;width:calc(100% - 16px);border-radius:8px;border-left:0;font-size:14px}
+.side-nav .tab-btn.is-active,.side-nav .side-btn[aria-current="page"]{box-shadow:inset 3px 0 0 var(--accent)}
+.screen-title{font-size:26px;font-weight:650;letter-spacing:-.02em;padding:26px 30px 2px;max-width:1240px}
+body[data-screen="admin"] .tab-panel{margin:14px 30px 48px;padding:22px;max-width:1180px;border-radius:12px;border-color:#e2e6ea;box-shadow:0 1px 3px rgba(16,24,40,.05);font-size:14px}
+.tab-panel h2{font-size:17px}.tab-panel p{max-width:72ch}
+.btn{border-radius:8px;min-height:38px;padding:7px 16px;background:#fff;border-color:#c9d3dc}
+.btn-primary{background:var(--primary);border-color:var(--primary)}
+.btn-small{min-height:34px}
+.tab-panel input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]),.tab-panel select,.tab-panel textarea{border-radius:8px;min-height:40px;padding:8px 11px;font-size:14px}
+.tab-panel th,.tab-panel td{padding:12px 14px}
+.tab-panel .shop-card,.tab-panel .shop-order,.tab-panel .shop-stat,.tab-panel .theme-card,.tab-panel .data-table-card{border-radius:12px;padding:18px;box-shadow:none}
+.panel{border-radius:12px}
+@media(max-width:860px){.screen-title{padding:18px 14px 2px;font-size:23px}body[data-screen="admin"] .tab-panel{margin:10px 12px 32px;padding:16px}.side-nav .tab-btn,.side-nav .side-btn{width:auto;margin:0}}
+/* Builder layout choice (Zain): Inside Studio keeps the sidebar;
+   Full page hides sidebar/topbar so the canvas gets the room.
+   The toggle lives in the builder toolbar; choice is remembered. */
+body[data-screen="builder"][data-builder-mode="full"] .side-nav,body[data-screen="builder"][data-builder-mode="full"] .topbar{display:none}
+body[data-screen="builder"][data-builder-mode="full"] .layout{padding:14px}
+.builder-mode-toggle .seg-btn[aria-pressed="true"]{background:var(--primary);color:#fff;font-weight:600}

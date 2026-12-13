@@ -57,6 +57,12 @@ export interface SqlApiConfig {
     tables: SqlApiTableConfig[];
     /** Physical users table name (prefix-aware, spec 3.14). */
     usersTable: string;
+    /** Built-in Live API tables (content/products/orders). */
+    liveTables: {
+        content: string;
+        products: string;
+        orders: string;
+    };
 }
 /** Build the allowlist config embedded in the generated API. */
 export declare function sqlApiConfig(tables: DataTableSchema[], prefix?: string): SqlApiConfig;

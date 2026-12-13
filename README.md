@@ -11,12 +11,12 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.20.23 implements spec 3.20. Kelik is two distinct
+Compiler 3.20.24 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
 Kelik Builder and Shop management inside it). Release status:
-npm `latest` is **3.20.22**; **3.20.23 is in this repo, pending publish**. New in 3.20.23: install-time setup — database and site details are asked once at install, never again after opening; Google Reviews plugin (real reviews, EXCELLENT header, carousel); global custom CSS for the whole website with the responsive container/col system shipped by default; your own custom fonts (upload) plus the full Google Fonts list with full weights; Floating WhatsApp and Photo-card-with-badge Builder blocks; full-bleed sections truly edge-to-edge and header social icons no longer clipped. 3.20.22 was: menus apply fixed, header/footer columns selectable with class/CSS, flex-row col-1..col-12 utility classes, container/section width (full or custom) applies, multiple headers/footers with per-page assignment, mobile breakpoint unified at 760px. 3.20.21 was: Studio design depth, content carousel, social SVG icons, map embed, nested-nav hamburger. 3.20.20 was: header/footer save fixed (design no longer spliced into the layout STYLE block), Create Website is optional — answer questions, start blank, or build your own theme, no required fields, created sites open immediately and editing works without a database; custom CSS actually applies (Builder element CSS wins over inline props, header/footer class/CSS saved through the API); Builder Words save fixed. 3.20.19 was: Builder heading is just a heading (no forced supporting line), delete one element without deleting its block, Section/Container are the first palette elements and palette blocks dropped on them nest inside; plus the create-website WhatsApp fix — blank optional fields no longer block creation, WhatsApp field added to both Studios, numbers normalised (+/00/spaces/plain number), friendly errors. 3.20.17 was: Header Builder + Footer Builder — design your own custom header/footer, drag logo/menu/search/cart/social/button/text/image into columns, sticky/transparent, colours/spacing, mobile hamburger settings, applies to every page; theme header/footer is only the starting point. 3.20.16 was: display conditions and popup triggers/rules, align-self/order/mask and gradient/font pickers, full-page Builder canvas with zoom, themes that restructure the homepage with their own generated images. 3.20.15 was: a Builder anyone can use — drag blocks onto the page, section handles, replace photos by clicking, start by describing your business or importing a website address; and six complete themes, each with its own layout, header, footer, sections, images and type.
+npm `latest` is **3.20.23**; **3.20.24 is in this repo, pending publish**. New in 3.20.24: Live API — content, products and orders in your own MySQL/Postgres database update the published static site without rebuilding or redeploying, edited from the same Live API screen in both Studios (localhost + hosted); checkout orders are priced server-side from the database and stay private to owner/editor logins. Clean URLs everywhere: `/about/`, `/prices/`, `/blog/post/` — no `.html` in the address, with old `.html` links redirected. 3.20.23 was: install-time setup — database and site details are asked once at install, never again after opening; Google Reviews plugin (real reviews, EXCELLENT header, carousel); global custom CSS for the whole website with the responsive container/col system shipped by default; your own custom fonts (upload) plus the full Google Fonts list with full weights; Floating WhatsApp and Photo-card-with-badge Builder blocks; full-bleed sections truly edge-to-edge and header social icons no longer clipped. 3.20.22 was: menus apply fixed, header/footer columns selectable with class/CSS, flex-row col-1..col-12 utility classes, container/section width (full or custom) applies, multiple headers/footers with per-page assignment, mobile breakpoint unified at 760px. 3.20.21 was: Studio design depth, content carousel, social SVG icons, map embed, nested-nav hamburger. 3.20.20 was: header/footer save fixed (design no longer spliced into the layout STYLE block), Create Website is optional — answer questions, start blank, or build your own theme, no required fields, created sites open immediately and editing works without a database; custom CSS actually applies (Builder element CSS wins over inline props, header/footer class/CSS saved through the API); Builder Words save fixed. 3.20.19 was: Builder heading is just a heading (no forced supporting line), delete one element without deleting its block, Section/Container are the first palette elements and palette blocks dropped on them nest inside; plus the create-website WhatsApp fix — blank optional fields no longer block creation, WhatsApp field added to both Studios, numbers normalised (+/00/spaces/plain number), friendly errors. 3.20.17 was: Header Builder + Footer Builder — design your own custom header/footer, drag logo/menu/search/cart/social/button/text/image into columns, sticky/transparent, colours/spacing, mobile hamburger settings, applies to every page; theme header/footer is only the starting point. 3.20.16 was: display conditions and popup triggers/rules, align-self/order/mask and gradient/font pickers, full-page Builder canvas with zoom, themes that restructure the homepage with their own generated images. 3.20.15 was: a Builder anyone can use — drag blocks onto the page, section handles, replace photos by clicking, start by describing your business or importing a website address; and six complete themes, each with its own layout, header, footer, sections, images and type.
 website — the shared layout (defined once in Studio Appearance →
 Site editor / Head & Footer) now applies automatically to every
 page, post, archive, single, 404, search and shop page; editing
@@ -171,7 +171,7 @@ Why that matters, in order:
 
 Kelik was created by Zain (Zee Developers). The language is specified in
 [`docs/SPEC.md`](docs/SPEC.md) (spec 3.20); the compiler in this
-repo is version 3.20.23 (npm `latest`: 3.20.22, see above).
+repo is version 3.20.24 (npm `latest`: 3.20.23, see above).
 
 Nothing here is claimed on trust: features ship behind the test suite,
 deterministic proof records and QA gates described below, and
@@ -180,7 +180,7 @@ docs/ROBUSTNESS.md) record what is weak or missing.
 
 ## Quick start
 
-From npm (published `latest`, currently 3.20.22):
+From npm (published `latest`, currently 3.20.23):
 
 ```sh
 npm install -g kelik
@@ -188,7 +188,7 @@ kelik compile your-page.kelik
 kelik editor        # Kelik Studio on localhost
 ```
 
-From this repo (3.20.23, pending publish):
+From this repo (3.20.24, pending publish):
 
 ```sh
 npm install
@@ -1309,7 +1309,7 @@ the analyzer imports it and `grammar.json` serializes it.
 | 26 | AI Website Generation Engine (3.6): brief → generate → repair → QA → deploy, industry packs, MCP-style tool manifest | Done |
 | 27 | Playground (Kelik Studio) | Done — Studio shipped (`kelik editor` + hosted Studio; Builder, Shop, admin screens) |
 | 28 | Testing | Historical audited baseline at 3.7.0 milestone start: 696 passed / 1 failed (TextMate staleness) / 1 skipped — see `docs/ROBUSTNESS.md` (snapshot, not current counts) |
-| 29 | Release | Published on npm (`latest` 3.20.22); 3.20.23 in repo pending publish — see RELEASE.md |
+| 29 | Release | Published on npm (`latest` 3.20.23); 3.20.24 in repo pending publish — see RELEASE.md |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).

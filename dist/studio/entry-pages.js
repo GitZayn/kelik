@@ -411,7 +411,7 @@ export function prepareEntryPages(project, files, store, options = {}) {
     const generatedFiles = new Set(pages.map((p) => p.file));
     const basePages = project.pages.length > 0
         ? project.pages
-        : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+        : [{ file: project.entry, path: "index.html", label: "Home" }];
     const kept = basePages.filter((p) => !generatedPaths.has(p.path) && !generatedFiles.has(p.file));
     const added = pages.map((p) => ({
         file: p.file,

@@ -31,6 +31,11 @@ export function sqlApiConfig(tables, prefix = "") {
     prefix = sqlPrefix(prefix);
     return {
         usersTable: `${prefix === "" ? "kelik_" : prefix}users`,
+        liveTables: {
+            content: prefix === "" ? "kelik_live_content" : `${prefix}live_content`,
+            products: prefix === "" ? "kelik_live_products" : `${prefix}live_products`,
+            orders: prefix === "" ? "kelik_live_orders" : `${prefix}live_orders`,
+        },
         tables: tables.map((table) => {
             const owner = table.fields.find((f) => f.owner);
             return {
@@ -100,7 +105,7 @@ function createKelikSqlApi(options) {
             // submission and login should not be callable cross-site
             // from arbitrary pages when the owner set an origin).
             "Access-Control-Allow-Origin": allowedOrigin === "*" ? "*" : origin === allowedOrigin ? origin : allowedOrigin,
-            "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Authorization, Content-Type",
             "Access-Control-Max-Age": "86400",
             Vary: "Origin",
@@ -800,6 +805,279 @@ function createKelikSqlApi(options) {
         await run(sql, params.list);
         return json(request, 200, { ok: true });
     }
+    /* ---- Built-in Live API: content, products, orders ----
+       The published site stays static. It reads published content
+       and products from these routes and posts orders here; Studio
+       (localhost and hosted, same screen) signs in with the owner
+       login stored in this database and edits the same rows.
+       Changing a price/product/content item therefore updates the
+       live site on its next fetch — no rebuild, no redeploy.
+       Orders are never public: only owner/admin/editor roles read
+       or change them, and totals are recalculated server-side from
+       database prices (client totals are ignored). */
+    const liveTableNames = CONFIG.liveTables || {
+        content: "kelik_live_content",
+        products: "kelik_live_products",
+        orders: "kelik_live_orders",
+    };
+    let liveTablesReady = null;
+    function ensureLiveTables() {
+        if (!liveTablesReady) {
+            liveTablesReady = (async () => {
+                const text = DIALECT === "mysql" ? "VARCHAR(191)" : "TEXT";
+                const longText = DIALECT === "mysql" ? "TEXT" : "TEXT";
+                const stamp = DIALECT === "mysql" ? "TIMESTAMP DEFAULT CURRENT_TIMESTAMP" : "TIMESTAMPTZ DEFAULT now()";
+                await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.content) + " (" +
+                    qid("id") + " " + text + " PRIMARY KEY, " + qid("slug") + " " + text + ", " +
+                    qid("title") + " " + text + ", " + qid("excerpt") + " " + longText + ", " +
+                    qid("body") + " " + longText + ", " + qid("photo") + " " + longText + ", " +
+                    qid("status") + " " + text + ", " + qid("created_at") + " " + stamp + ", " +
+                    qid("updated_at") + " " + stamp + ")", []);
+                await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.products) + " (" +
+                    qid("id") + " " + text + " PRIMARY KEY, " + qid("sku") + " " + text + ", " +
+                    qid("name") + " " + text + ", " + qid("description") + " " + longText + ", " +
+                    qid("price_minor") + " INTEGER, " + qid("stock") + " INTEGER, " +
+                    qid("photo") + " " + longText + ", " + qid("status") + " " + text + ", " +
+                    qid("created_at") + " " + stamp + ", " + qid("updated_at") + " " + stamp + ")", []);
+                await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.orders) + " (" +
+                    qid("id") + " " + text + " PRIMARY KEY, " + qid("customer_name") + " " + text + ", " +
+                    qid("customer_email") + " " + text + ", " + qid("customer_phone") + " " + text + ", " +
+                    qid("address") + " " + longText + ", " + qid("items_json") + " " + longText + ", " +
+                    qid("total_minor") + " INTEGER, " + qid("currency") + " " + text + ", " +
+                    qid("method") + " " + text + ", " + qid("status") + " " + text + ", " +
+                    qid("created_at") + " " + stamp + ", " + qid("updated_at") + " " + stamp + ")", []);
+            })().catch((err) => {
+                liveTablesReady = null;
+                throw err;
+            });
+        }
+        return liveTablesReady;
+    }
+    function liveText(value, max) {
+        return String(value ?? "").trim().slice(0, max);
+    }
+    function liveSlug(value) {
+        return liveText(value, 120).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    }
+    function livePhotoOk(value) {
+        if (value === "")
+            return true;
+        if (/[\s\\]/.test(value))
+            return false;
+        return /^https:\/\//i.test(value) || /^\/[^/]/.test(value) || /^[A-Za-z0-9._~/-]+$/.test(value);
+    }
+    function liveAdmin(user) {
+        return !!user && ["owner", "admin", "editor", "staff"].includes(String(user.role || "").toLowerCase());
+    }
+    function shapeLiveContent(row) {
+        return {
+            id: String(row.id), slug: String(row.slug || row.id), title: String(row.title || ""),
+            excerpt: String(row.excerpt || ""), body: String(row.body || ""), photo: String(row.photo || ""),
+            status: String(row.status || "draft"), updatedAt: row.updated_at || null,
+        };
+    }
+    function shapeLiveProduct(row) {
+        return {
+            id: String(row.id), sku: String(row.sku || row.id), name: String(row.name || ""),
+            description: String(row.description || ""), priceMinor: Number(row.price_minor || 0),
+            stock: row.stock === null || row.stock === undefined ? null : Number(row.stock),
+            photo: String(row.photo || ""), status: String(row.status || "draft"),
+            updatedAt: row.updated_at || null,
+        };
+    }
+    function shapeLiveOrder(row) {
+        let items = [];
+        try {
+            items = JSON.parse(String(row.items_json || "[]"));
+        }
+        catch {
+            items = [];
+        }
+        return {
+            id: String(row.id), customerName: String(row.customer_name || ""),
+            customerEmail: String(row.customer_email || ""), customerPhone: String(row.customer_phone || ""),
+            address: String(row.address || ""), items, totalMinor: Number(row.total_minor || 0),
+            currency: String(row.currency || "GBP"), method: String(row.method || ""),
+            status: String(row.status || "pending"), createdAt: row.created_at || null,
+            updatedAt: row.updated_at || null,
+        };
+    }
+    async function liveRows(tableName, publishedOnly) {
+        await ensureLiveTables();
+        const params = makeParams();
+        let sql = "SELECT * FROM " + qid(tableName);
+        if (publishedOnly)
+            sql += " WHERE " + qid("status") + " = " + params.add("published");
+        sql += " ORDER BY " + qid("updated_at") + " DESC LIMIT 500";
+        return run(sql, params.list);
+    }
+    async function liveUpsert(tableName, id, values) {
+        await ensureLiveTables();
+        const check = makeParams();
+        const existing = await run("SELECT " + qid("id") + " FROM " + qid(tableName) + " WHERE " + qid("id") + " = " + check.add(id), check.list);
+        const params = makeParams();
+        if (existing.length > 0) {
+            const assignments = Object.keys(values).map((key) => qid(key) + " = " + params.add(values[key]));
+            assignments.push(qid("updated_at") + " = " + (DIALECT === "mysql" ? "CURRENT_TIMESTAMP" : "now()"));
+            await run("UPDATE " + qid(tableName) + " SET " + assignments.join(", ") +
+                " WHERE " + qid("id") + " = " + params.add(id), params.list);
+            return;
+        }
+        const columns = ["id", ...Object.keys(values)];
+        const placeholders = [params.add(id), ...Object.keys(values).map((key) => params.add(values[key]))];
+        await run("INSERT INTO " + qid(tableName) + " (" + columns.map(qid).join(", ") + ") VALUES (" +
+            placeholders.join(", ") + ")", params.list);
+    }
+    async function handleLiveApi(request, segments, user) {
+        const isPublic = segments[0] === "live" && ["content", "products", "orders"].includes(segments[1] || "");
+        const isAdmin = segments[0] === "admin" && segments[1] === "live" &&
+            ["content", "products", "orders"].includes(segments[2] || "");
+        if (!isPublic && !isAdmin)
+            return null;
+        const kind = (isAdmin ? segments[2] : segments[1]);
+        const id = isAdmin ? segments[3] : undefined;
+        await ensureLiveTables();
+        if (isPublic && request.method === "GET" && kind !== "orders" && segments.length === 2) {
+            const rows = await liveRows(kind === "content" ? liveTableNames.content : liveTableNames.products, true);
+            return json(request, 200, {
+                [kind]: rows.map(kind === "content" ? shapeLiveContent : shapeLiveProduct),
+                version: rows.length,
+            });
+        }
+        if (isPublic && request.method === "POST" && kind === "orders" && segments.length === 2) {
+            if (rateLimited(submitAttempts, clientIp(request) + "|live-orders", 30, 600000)) {
+                return fail(request, 429, "rate_limited", "Too many orders; wait a few minutes and try again");
+            }
+            let body;
+            try {
+                body = await readJson(request);
+            }
+            catch {
+                return fail(request, 400, "bad_json", "Request body must be JSON");
+            }
+            const customerName = liveText(body?.customerName ?? body?.name, 160);
+            const customerEmail = liveText(body?.customerEmail ?? body?.email, 200).toLowerCase();
+            const customerPhone = liveText(body?.customerPhone ?? body?.phone, 60);
+            const address = liveText(body?.address, 1000);
+            const rawItems = Array.isArray(body?.items) ? body.items : Array.isArray(body?.lines) ? body.lines : [];
+            if (!customerName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || rawItems.length === 0 || rawItems.length > 50) {
+                return fail(request, 400, "validation", "Order needs your name, a valid email and at least one item");
+            }
+            const items = [];
+            let totalMinor = 0;
+            for (const raw of rawItems) {
+                const sku = liveText(raw?.sku, 120);
+                const qty = Math.floor(Number(raw?.qty ?? raw?.quantity ?? 1));
+                if (!sku || !Number.isInteger(qty) || qty < 1 || qty > 999) {
+                    return fail(request, 400, "validation", "Every order item needs a product and quantity");
+                }
+                const params = makeParams();
+                const rows = await run("SELECT * FROM " + qid(liveTableNames.products) + " WHERE " + qid("id") + " = " + params.add(sku) +
+                    " AND " + qid("status") + " = " + params.add("published"), params.list);
+                const product = rows[0];
+                if (!product)
+                    return fail(request, 400, "validation", "Product is not available: " + sku);
+                const stock = product.stock === null || product.stock === undefined ? null : Number(product.stock);
+                if (stock !== null && stock < qty)
+                    return fail(request, 409, "out_of_stock", "Not enough stock for " + String(product.name || sku));
+                const unitMinor = Number(product.price_minor || 0);
+                totalMinor += unitMinor * qty;
+                const existingItem = items.find((item) => item.sku === sku);
+                if (existingItem) {
+                    if (stock !== null && stock < existingItem.qty + qty)
+                        return fail(request, 409, "out_of_stock", "Not enough stock for " + String(product.name || sku));
+                    existingItem.qty += qty;
+                    existingItem.lineMinor = unitMinor * existingItem.qty;
+                }
+                else {
+                    items.push({ sku, name: String(product.name || sku), qty, unitMinor, lineMinor: unitMinor * qty });
+                }
+            }
+            const orderId = "ord-" + newId(undefined).slice(0, 24);
+            await liveUpsert(liveTableNames.orders, orderId, {
+                customer_name: customerName, customer_email: customerEmail, customer_phone: customerPhone,
+                address, items_json: JSON.stringify(items), total_minor: totalMinor,
+                currency: liveText(body?.currency, 12) || "GBP", method: liveText(body?.method, 40),
+                status: "pending",
+            });
+            for (const item of items) {
+                const params = makeParams();
+                await run("UPDATE " + qid(liveTableNames.products) + " SET " + qid("stock") + " = " + qid("stock") +
+                    " - " + params.add(item.qty) + " WHERE " + qid("id") + " = " + params.add(item.sku) +
+                    " AND " + qid("stock") + " IS NOT NULL AND " + qid("stock") + " >= " + params.add(item.qty), params.list);
+            }
+            return json(request, 201, { ok: true, order: { id: orderId, totalMinor, status: "pending", items } });
+        }
+        if (!isAdmin)
+            return fail(request, 405, "method", "Method not allowed");
+        if (!liveAdmin(user))
+            return fail(request, user ? 403 : 401, "forbidden", "Sign in as the website owner or editor");
+        const tableName = kind === "content" ? liveTableNames.content : kind === "products" ? liveTableNames.products : liveTableNames.orders;
+        if (request.method === "GET" && !id) {
+            const rows = await liveRows(tableName, false);
+            const shape = kind === "content" ? shapeLiveContent : kind === "products" ? shapeLiveProduct : shapeLiveOrder;
+            return json(request, 200, { [kind]: rows.map(shape) });
+        }
+        if (request.method === "DELETE" && id && kind !== "orders") {
+            const params = makeParams();
+            await run("DELETE FROM " + qid(tableName) + " WHERE " + qid("id") + " = " + params.add(id), params.list);
+            return json(request, 200, { ok: true });
+        }
+        if ((request.method === "PUT" || request.method === "PATCH") && id) {
+            let body;
+            try {
+                body = await readJson(request);
+            }
+            catch {
+                return fail(request, 400, "bad_json", "Request body must be JSON");
+            }
+            if (kind === "orders") {
+                const status = liveText(body?.status, 30).toLowerCase();
+                if (!["pending", "confirmed", "shipped", "delivered", "cancelled"].includes(status)) {
+                    return fail(request, 400, "validation", "Order status must be pending, confirmed, shipped, delivered or cancelled");
+                }
+                const params = makeParams();
+                const existing = await run("SELECT * FROM " + qid(tableName) + " WHERE " + qid("id") + " = " + params.add(id), params.list);
+                if (!existing[0])
+                    return fail(request, 404, "not_found", "Order not found");
+                await liveUpsert(tableName, id, { status });
+                return json(request, 200, { ok: true, order: shapeLiveOrder({ ...existing[0], status }) });
+            }
+            const status = liveText(body?.status, 30).toLowerCase() || "published";
+            if (!["draft", "published"].includes(status))
+                return fail(request, 400, "validation", "Status must be draft or published");
+            const photo = liveText(body?.photo, 2000);
+            if (!livePhotoOk(photo))
+                return fail(request, 400, "validation", "Photo must be an https or site-relative address");
+            if (kind === "content") {
+                const slug = liveSlug(body?.slug || id);
+                const title = liveText(body?.title, 300);
+                if (!slug || slug !== id || !title)
+                    return fail(request, 400, "validation", "Content needs a slug and title");
+                await liveUpsert(tableName, id, {
+                    slug, title, excerpt: liveText(body?.excerpt, 2000), body: liveText(body?.body, 20000),
+                    photo, status,
+                });
+            }
+            else {
+                const sku = liveText(body?.sku || id, 120);
+                const name = liveText(body?.name, 300);
+                const priceMinor = Math.round(Number(body?.priceMinor));
+                const stockRaw = body?.stock;
+                const stock = stockRaw === null || stockRaw === undefined || stockRaw === "" ? null : Math.floor(Number(stockRaw));
+                if (!sku || sku !== id || !name || !Number.isInteger(priceMinor) || priceMinor < 0 ||
+                    (stock !== null && (!Number.isInteger(stock) || stock < 0))) {
+                    return fail(request, 400, "validation", "Product needs SKU, name, price and valid stock");
+                }
+                await liveUpsert(tableName, id, {
+                    sku, name, description: liveText(body?.description, 5000), price_minor: priceMinor,
+                    stock, photo, status,
+                });
+            }
+            return json(request, 200, { ok: true, id, status });
+        }
+        return fail(request, 405, "method", "Method not allowed");
+    }
     return async function handler(request) {
         try {
             if (request.method === "OPTIONS")
@@ -845,6 +1123,9 @@ function createKelikSqlApi(options) {
                     return fail(request, 401, "forbidden", "Sign in first");
                 return json(request, 200, { user });
             }
+            const liveApiResponse = await handleLiveApi(request, segments, user);
+            if (liveApiResponse)
+                return liveApiResponse;
             if (segments[0] === "live" && segments[1] && request.method === "GET") {
                 const liveTable = tables[segments[1]];
                 if (!liveTable)

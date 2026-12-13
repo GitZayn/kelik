@@ -1247,7 +1247,7 @@ export class EditorApi {
       const candidate = themeCandidate(project, store.files(), plan);
       const entry = candidate.project.pages[0] ?? {
         file: candidate.project.entry,
-        path: candidate.project.entry.replace(/\.kelik$/i, ".html"),
+        path: "index.html",
         label: "Home",
       };
       const compiled = compilePage(candidate.project, candidate.files, entry.file, entry.path, "html");

@@ -1,18 +1,20 @@
 /* Kelik Studio — professional admin design system.
    Mature-CMS admin language: dark #1d2327 menu + top bar,
-   Kelik blue #2271b1 primary, square-ish 4px cards, striped
-   list tables, 13–14px form labels. Mobile: bottom tab bar. */
+   Kelik navy #0b3d66 primary + amber #f59e0b accent (the
+   hosted Studio tokens — one look in both Studios), 6px
+   cards, striped list tables, 13–14px form labels.
+   Mobile: bottom tab bar. */
 :root {
   --ink: #1d2327;
   --muted: #646970;
-  --brand: #2271b1;
+  --brand: #0b3d66;
   --brand-hover: #135e96;
   --brand-dark: #0a4b78;
-  --accent: #b45309;
+  --accent: #f59e0b;
   --paper: #ffffff;
   --wash: #f0f0f1;
   --stripe: #f6f7f7;
-  --line: #c3c4c7;
+  --line: #dcdcde;
   --line-soft: #dcdcde;
   --input-line: #8c8f94;
   --menu-bg: #1d2327;
@@ -22,8 +24,8 @@
   --ok: #007017;
   --bad: #b32d2e;
   --warn: #996800;
-  --radius: 4px;
-  --shadow: 0 1px 1px rgba(0, 0, 0, .04);
+  --radius: 6px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .06);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -753,3 +755,38 @@ table.plain tbody tr:hover, .main table tbody tr:hover { background: #eef4fa; }
   .classic-layout { grid-template-columns: minmax(0, 1fr); }
   .classic-visual, .classic-textarea { min-height: 300px; }
 }
+
+/* Clarity pass (Zain): one calm design, easy to scan, not messy. */
+body{font-size:14px;background:#f3f5f7}
+.sidebar{width:216px;flex-basis:216px;padding-bottom:16px}
+.nav-group-heading{padding:20px 16px 6px;font-size:10.5px;letter-spacing:.1em}
+.nav-btn{min-height:40px;padding:9px 14px 9px 13px;margin:1px 8px;width:calc(100% - 16px);border-radius:8px;border-left:0}
+.nav-btn.active{box-shadow:inset 3px 0 0 var(--accent)}
+.main{padding:26px 30px 48px;max-width:1240px}
+h1{font-size:26px;font-weight:650;letter-spacing:-.02em;margin:0 0 6px}
+h2{font-size:17px} .sub{font-size:14px;margin-bottom:20px;max-width:72ch}
+.card{border-radius:12px;padding:20px 22px;margin-bottom:18px;border-color:#e2e6ea;box-shadow:0 1px 3px rgba(16,24,40,.05)}
+.card .card{box-shadow:none;background:#fbfcfd}
+.btn,.btn-primary{border-radius:8px;min-height:38px;padding:7px 16px}
+.btn-ghost{background:#fff;border-color:#c9d3dc}
+.btn-small{min-height:34px}
+.input,select.input,textarea.input{border-radius:8px;min-height:40px;padding:8px 11px}
+.field{margin-bottom:18px}.field label{margin-bottom:7px}
+table.plain th,.main table th{padding:12px 14px;background:#f8fafc}
+table.plain td,.main table td{padding:12px 14px}
+.alert{border-radius:10px;padding:14px 16px}
+.main.view-dashboard>div{gap:18px}
+.main.view-dashboard .card[role="toolbar"]{background:transparent;border:0;box-shadow:none;padding:0}
+details{border-radius:10px}
+@media(max-width:760px){.main{padding:18px 14px 40px}h1{font-size:23px}.card{padding:16px}}
+/* Builder layout choice (Zain): Inside Studio keeps the sidebar;
+   Full page hides sidebar/topbar so the canvas gets the room.
+   The toggle sits beside the Builder heading; choice is remembered. */
+.shell.builder-full .sidebar,.shell.builder-full .topbar{display:none}
+.shell.builder-full .main.view-builder{max-width:none;padding:14px 18px 24px}
+body:has(.shell.builder-full) .bottom-tabs{display:none!important}
+.builder-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.builder-head h1{margin:0}
+.builder-mode-toggle{display:inline-flex;gap:0;border:1px solid #c9d3dc;border-radius:8px;overflow:hidden;margin-left:auto}
+.builder-mode-toggle .builder-mode-btn{border:0;border-radius:0;background:#fff}
+.builder-mode-toggle .builder-mode-btn[aria-pressed="true"]{background:var(--brand);color:#fff;font-weight:600}

@@ -49,6 +49,8 @@ export interface HtmlBuildOptions {
     live?: LiveProjectConfig | null;
     /** Build-fetched live snapshot rows by table (spec 3.12). */
     liveSnapshots?: Record<string, LiveRow[]>;
+    pagePath?: string;
+    liveApiUrl?: string;
 }
 /** Assemble the HTML-target document (proof payloads inserted verbatim). */
 export declare function assembleHtml(ast: ProgramNode, css: string, js: string, registry?: PluginRegistry, options?: HtmlBuildOptions): {
@@ -64,5 +66,5 @@ export declare function proofAssetsClaim(ast: ProgramNode, manifest: AssetManife
 export declare function generateHtmlFull(ast: ProgramNode, css: string, js: string, registry?: PluginRegistry, budgetBytes?: number | null, assets?: AssetManifest, requestBudgetLimit?: number | null, live?: {
     config?: LiveProjectConfig | null;
     snapshots?: Record<string, LiveRow[]>;
-}, localAssetBytes?: number): AssembledDocument;
+}, localAssetBytes?: number, pagePath?: string, liveApiUrl?: string): AssembledDocument;
 export declare function generateHtml(ast: ProgramNode, css: string, js: string, registry?: PluginRegistry): string;

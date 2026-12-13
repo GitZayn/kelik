@@ -67,7 +67,10 @@ describe("kelik new templates", () => {
       expect(buildCode).toBe(0);
 
       const dist = join(target, "dist");
-      const htmlFiles = readdirSync(dist).filter((f) => f.endsWith(".html"));
+      const htmlFiles = (readdirSync(dist, { recursive: true }) as string[])
+        .filter((f) => f.endsWith(".html"))
+        // Legacy .html redirect pages are not proof documents.
+        .filter((f) => !readFileSync(join(dist, f), "utf8").includes('http-equiv="refresh"'));
       expect(htmlFiles.length).toBeGreaterThan(0);
       for (const file of htmlFiles) {
         const report = verifyDocument(readFileSync(join(dist, file), "utf8"));

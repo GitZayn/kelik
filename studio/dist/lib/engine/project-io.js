@@ -307,7 +307,7 @@ export function buildProject(files) {
     const config = projectConfig(files);
     const pageList = config.pages.length > 0
         ? config.pages
-        : [{ file: config.entry, path: config.entry.replace(/\.kelik$/i, ".html"), label: config.name }];
+        : [{ file: config.entry, path: "index.html", label: config.name }];
     const pages = [];
     for (const page of pageList) {
         const source = files[page.file];

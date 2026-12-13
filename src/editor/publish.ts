@@ -29,6 +29,7 @@ import { projectDataRepos } from "../project.js";
 import { prepareBlog, type PreparedBlog } from "../studio/blog.js";
 import { parseRedirects, redirectOutputFiles } from "../studio/permalinks.js";
 import type { LiveRow } from "../live/model.js";
+import { legacyPagePath, legacyRedirectHtml, pageOutputPath } from "../urls.js";
 
 export interface PageBuild {
   file: string;
@@ -277,7 +278,7 @@ export function buildSite(project: KelikProject, files: FileProvider, now: Date 
   const pageEntries =
     effectiveProject.pages.length > 0
       ? effectiveProject.pages
-      : [{ file: effectiveProject.entry, path: effectiveProject.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+      : [{ file: effectiveProject.entry, path: "index.html", label: "Home" }];
 
   const outFiles: Record<string, string> = {};
   const pages: PageBuild[] = [];
@@ -336,7 +337,10 @@ export function buildSite(project: KelikProject, files: FileProvider, now: Date 
     }
 
     if (ok && compiled.html !== null) {
-      outFiles[entry.path] = compiled.html;
+      outFiles[pageOutputPath(entry.path)] = compiled.html;
+      const legacy = legacyPagePath(entry.path);
+      const redirect = legacyRedirectHtml(entry.path);
+      if (legacy && redirect && !(legacy in outFiles)) outFiles[legacy] = redirect;
       totalBytes += compiled.bytes;
     } else {
       problems.push(...pageProblems);

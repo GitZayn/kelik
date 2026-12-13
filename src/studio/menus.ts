@@ -32,7 +32,7 @@ export function getMenus(store: EditorStore): MenuItem[] {
   const pages =
     project.pages.length > 0
       ? project.pages
-      : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+      : [{ file: project.entry, path: "index.html", label: "Home" }];
   return pages
     .filter((p) => p.file !== "src/blog.kelik" && !p.file.startsWith("src/blog/"))
     .map((p) => ({
@@ -78,7 +78,7 @@ export async function applyMenus(store: EditorStore, items: MenuUpdate[]): Promi
   const byFile = new Map(
     (project.pages.length > 0
       ? project.pages
-      : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }]
+      : [{ file: project.entry, path: "index.html", label: "Home" }]
     ).map((p) => [p.file, p]),
   );
   const nextPages = items.map((item) => {

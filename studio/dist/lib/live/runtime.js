@@ -114,6 +114,14 @@ function subst(text,row){
     return row[name]!==undefined?row[name]:'';
   });
 }
+function cleanHref(v){
+  if(/^[a-z][a-z0-9+.-]*:/i.test(v)||v.indexOf('//')===0||v.charAt(0)==='#')return v;
+  var parts=v.split(/([?#].*)$/);var path=parts[0];var suffix=parts[1]||'';
+  if(/(^|\\/)index\\.html?$/i.test(path))path=path.replace(/index\\.html?$/i,'');
+  else if(/\\.html?$/i.test(path))path=path.replace(/\\.html?$/i,'')+'/';
+  if(path.charAt(0)!=='/'&&location.pathname.length>1&&location.pathname.charAt(location.pathname.length-1)==='/')path='../'+path.replace(/^\\.\\//,'');
+  return path+suffix;
+}
 function renderRows(binding,rows){
   var host=document.querySelector('[data-kelik-bind="'+binding.id+'"]');
   if(!host)return;
@@ -146,7 +154,7 @@ function renderRows(binding,rows){
         var v=el.getAttribute(attr);
         if(v===null)return;
         var next=v.indexOf('{')>=0?subst(v,row):v;
-        if(urlOk(next))el.setAttribute(attr,next);else el.removeAttribute(attr);
+        if(urlOk(next))el.setAttribute(attr,attr==='href'?cleanHref(next):next);else el.removeAttribute(attr);
       });
       ['alt','title','aria-label'].forEach(function(attr){
         var v=el.getAttribute(attr);

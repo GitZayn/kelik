@@ -68,6 +68,10 @@ export interface GenerateOptions {
      */
     live?: LiveProjectConfig | null;
     liveSnapshots?: Record<string, LiveRow[]>;
+    /** Authored page path ("about.html") for clean-URL rewriting. */
+    pagePath?: string;
+    /** Public Live API base URL (kelik.json sql.apiUrl). */
+    liveApiUrl?: string;
     /** Measured local subresource bytes (3.20); see proof weight claim. */
     localAssetBytes?: number;
 }

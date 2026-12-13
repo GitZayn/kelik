@@ -98,6 +98,7 @@ import {
   type SealKeyPair,
 } from "./data/crypto.js";
 import { formatDiagnosticsWithDiffs } from "./diff.js";
+import { legacyPagePath, legacyRedirectHtml, pageOutputPath } from "./urls.js";
 import {
   installComponent,
   loadInstalledComponents,
@@ -805,7 +806,7 @@ async function commandCompile(args: string[]): Promise<number> {
   if (result === null) return 1;
 
   const ok = !hasErrors(result.diagnostics) && result.html !== null;
-  const destination = output ?? (result.edit ? editHtmlName(input) : htmlName(input));
+  const destination = output ?? (result.edit ? editHtmlName(input) : pageOutputPath(htmlName(input)));
 
   if (ok && result.html !== null) {
     if (!writeOutput(destination, result.html)) return 1;
@@ -1031,8 +1032,8 @@ async function commandLive(args: string[]): Promise<number> {
   const storeFile = path.join(dir, "live-store.json");
   const buildList =
     project.pages.length > 0
-      ? project.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: htmlName(page.path) }))
-      : [{ file: project.entry, pagePath: undefined as string | undefined, outName: htmlName(project.entry) }];
+      ? project.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: pageOutputPath(page.path) }))
+      : [{ file: project.entry, pagePath: "index.html" as string | undefined, outName: "index.html" }];
 
   const tables = new Map<string, ReturnType<typeof extractDataSchema>[number]>();
   const snapshots: Record<string, LiveRow[]> = {};
@@ -1235,8 +1236,8 @@ async function commandBuild(args: string[]): Promise<number> {
   // page with its public path (for nav ACTIVE marking + PAGES).
   const buildList =
     effectiveProject.pages.length > 0
-      ? effectiveProject.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: htmlName(page.path) }))
-      : [{ file: effectiveProject.entry, pagePath: undefined as string | undefined, outName: htmlName(effectiveProject.entry) }];
+      ? effectiveProject.pages.map((page) => ({ file: page.file, pagePath: page.path, outName: pageOutputPath(page.path) }))
+      : [{ file: effectiveProject.entry, pagePath: "index.html" as string | undefined, outName: "index.html" }];
 
   let failures = 0;
   const builtPages: { path: string; html: string }[] = [];
@@ -1291,6 +1292,11 @@ async function commandBuild(args: string[]): Promise<number> {
       result.edit ? editHtmlName(item.file) : item.outName,
     );
     if (!writeOutput(destination, result.html)) return 1;
+    if (!result.edit && item.pagePath) {
+      const legacy = legacyPagePath(item.pagePath);
+      const redirect = legacyRedirectHtml(item.pagePath);
+      if (legacy && redirect) writeOutput(path.join(dir, outOverride ?? project.outDir, legacy), redirect);
+    }
     builtPages.push({ path: result.edit ? editHtmlName(item.file) : item.outName, html: result.html });
     process.stdout.write(
       `Compiled ${entryPath} -> ${destination} (${result.bytes} bytes, ${result.target} target${result.edit ? ", edit mode" : ""})\n`,

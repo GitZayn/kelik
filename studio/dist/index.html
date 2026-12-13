@@ -43,46 +43,62 @@
 
 <div class="admin-shell">
   <nav class="side-nav" aria-label="Studio">
+    <!-- Sidebar mirrors the localhost editor Studio NAV exactly:
+         same order, groups and labels. Where one hosted screen
+         serves two editor entries (Edit/Builder canvas,
+         Comments/Users, Admin/Account & badge, Publish/Deploy
+         plan) both entries open that real screen. My Sites and
+         Extensions have no hosted screen yet, so they are not
+         listed rather than shown as dead buttons. Hosted-only
+         screens (Forms, SEO, Data tables, API, Site health,
+         Diagnostics, QA, Deploy plan, Source) sit after the
+         editor entries in their group. -->
     <div class="side-group">
       <button class="tab-btn" type="button" role="tab" data-tab="dashboard">Dashboard</button>
-      <button class="side-btn" type="button" data-nav="builder">Builder</button>
+      <button class="side-btn" type="button" data-nav="create">Create Website</button>
     </div>
     <div class="side-group">
       <p class="side-group-label">Content</p>
-      <button class="tab-btn" type="button" role="tab" data-tab="pages">Pages</button>
+      <button class="side-btn" type="button" data-nav="edit">Edit</button>
+      <button class="side-btn" type="button" data-nav="builder">Builder</button>
       <button class="tab-btn" type="button" role="tab" data-tab="posts">Posts</button>
       <button class="tab-btn" type="button" role="tab" data-tab="content-types">Content types</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="media-edit">Edit media</button>
-    </div>
-    <div class="side-group">
-      <p class="side-group-label">Design</p>
-      <button class="tab-btn" type="button" role="tab" data-tab="appearance">Appearance</button>
-    </div>
-    <div class="side-group">
-      <p class="side-group-label">Business</p>
-      <button class="tab-btn" type="button" role="tab" data-tab="shop">Shop &amp; Team</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="booking">Booking</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="pages">Pages</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="media-edit">Media</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="manage">Comments</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="inbox">Form Inbox</button>
       <button class="tab-btn" type="button" role="tab" data-tab="forms">Forms</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="inbox">Inbox &amp; history</button>
-    </div>
-    <div class="side-group">
-      <p class="side-group-label">People</p>
-      <button class="tab-btn" type="button" role="tab" data-tab="manage">Users, comments &amp; media</button>
-    </div>
-    <div class="side-group">
-      <p class="side-group-label">Grow</p>
       <button class="tab-btn" type="button" role="tab" data-tab="seo">SEO</button>
     </div>
     <div class="side-group">
-      <p class="side-group-label">System</p>
-      <button class="tab-btn" type="button" role="tab" data-tab="database">Database</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="data">Data tables</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="api">API</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="health">Site health</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="settings">Settings</button>
+      <p class="side-group-label">Appearance</p>
+      <button class="tab-btn" type="button" role="tab" data-tab="themes">Theme presets</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="theme-library">Installed themes</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="site-editor">Site editor</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="design">Customizer / Global Styles</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="sitemenus">Menus</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="widgets">Widgets</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="library">Sections library</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="links">Links</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="headfooter">Head &amp; Footer</button>
     </div>
     <div class="side-group">
-      <p class="side-group-label">Developer</p>
+      <p class="side-group-label">Commerce</p>
+      <button class="tab-btn" type="button" role="tab" data-tab="shop">Shop</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="booking">Booking</button>
+    </div>
+    <div class="side-group">
+      <p class="side-group-label">System</p>
+      <button class="tab-btn" type="button" role="tab" data-tab="deploy">Publish</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="database">Database</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="api">Live API</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="manage">Users</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="transfer">Export / Import</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="settings">Admin</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="sitesettings">Site settings</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="settings">Account &amp; badge</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="data">Data tables</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="health">Site health</button>
       <button class="tab-btn" type="button" role="tab" data-tab="diagnostics">Diagnostics</button>
       <button class="tab-btn" type="button" role="tab" data-tab="qa">QA</button>
       <button class="tab-btn" type="button" role="tab" data-tab="deploy">Deploy plan</button>
@@ -92,6 +108,11 @@
 
   <div class="admin-main">
     <div class="builder-toolbar">
+      <button id="builderBack" class="btn btn-small" type="button">← Dashboard</button>
+      <div class="segmented builder-mode-toggle" role="group" aria-label="Builder layout">
+        <button class="seg-btn" type="button" data-builder-mode="inside" aria-pressed="true" title="Builder inside Studio, with the Studio sidebar">Inside Studio</button>
+        <button class="seg-btn" type="button" data-builder-mode="full" aria-pressed="false" title="Builder on its own full page, no Studio sidebar — more room for the canvas">Full page</button>
+      </div>
       <div class="top-group page-group">
         <label class="field-label" for="pageSelect">Page</label>
         <select id="pageSelect" class="select-input"></select>
@@ -184,6 +205,13 @@
       <div id="tab-api" class="tab-panel" hidden></div>
       <div id="tab-health" class="tab-panel" hidden></div>
       <div id="tab-settings" class="tab-panel" hidden></div>
+      <div id="tab-transfer" class="tab-panel" hidden>
+        <p><strong>Export / Import</strong> — move this whole website as one file: content and settings, never logins or credentials. Import accepts a whole-site export (.zip or .json) or an older pages-only project (.json), with a plan and risk check before anything changes.</p>
+        <div class="shop-actions">
+          <button class="btn btn-primary" type="button" id="transferExport">Export whole site (.zip)</button>
+          <button class="btn" type="button" id="transferImport">Import…</button>
+        </div>
+      </div>
       <div id="tab-source" class="tab-panel" hidden>
         <p class="hint">The Kelik source of the current page. Edits apply as you type; the preview, sections and diagnostics follow.</p>
         <textarea id="sourceEditor" class="source-editor" spellcheck="false" aria-label="Page source"></textarea>
@@ -263,6 +291,7 @@
 </nav>
 
 <script src="./header-footer-builder-ui.js"></script>
+<script src="./live-api.js"></script>
 <script type="module" src="./app.js"></script>
 <script type="module" src="./site-tools.js"></script>
 <script type="module" src="./admin-shell.js"></script>

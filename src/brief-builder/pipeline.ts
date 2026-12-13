@@ -31,6 +31,7 @@ import {
   sniffImage,
   type SniffedImage,
 } from "./images.js";
+import { legacyPagePath, legacyRedirectHtml, pageOutputPath } from "../urls.js";
 import {
   briefJsonWithEffects,
   formToBrief,
@@ -336,7 +337,12 @@ export async function runBriefPipeline(input: PipelineInput): Promise<PipelineRe
   mkdirSync(distDir, { recursive: true });
   for (const page of build.pages) {
     if (page.result.html === null) continue;
-    writeFileSync(path.join(distDir, page.path), page.result.html, "utf8");
+    const outputPath = pageOutputPath(page.path);
+    mkdirSync(path.dirname(path.join(distDir, outputPath)), { recursive: true });
+    writeFileSync(path.join(distDir, outputPath), page.result.html, "utf8");
+    const legacy = legacyPagePath(page.path);
+    const redirect = legacyRedirectHtml(page.path);
+    if (legacy && redirect) writeFileSync(path.join(distDir, legacy), redirect, "utf8");
     const report = verifyDocument(page.result.html);
     base.pages.push({
       path: page.path,

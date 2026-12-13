@@ -13,6 +13,8 @@ import { liveConfigScript, proofLiveClaim, substituteTemplate, } from "../live/m
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
 import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
+import { rewriteCleanUrls } from "../urls.js";
+import { liveApiScript } from "../live/api-runtime.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtras, headExtrasTags } from "../head-extras.js";
 import { globalCssStyleTag } from "../global-css.js";
@@ -2386,8 +2388,10 @@ export function assembleHtml(ast, css, js, registry, options = {}) {
     // never contains user text, so it is emitted verbatim.
     if (js)
         html += `<script>${js}</script>`;
+    if (options.liveApiUrl)
+        html += liveApiScript(options.liveApiUrl);
     html += "</body></html>";
-    return { doc: html, body };
+    return { doc: rewriteCleanUrls(html, options.pagePath), body };
 }
 /** Asset proof claim (spec 3.6): responsive images + typical-variant bytes. */
 export function proofAssetsClaim(ast, manifest) {
@@ -2416,7 +2420,7 @@ export function proofAssetsClaim(ast, manifest) {
     return { images, bytes: manifestBytesFor(manifest, unique) };
 }
 /** Full HTML-target generation: document + proof record + byte parts. */
-export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, requestBudgetLimit, live, localAssetBytes) {
+export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, requestBudgetLimit, live, localAssetBytes, pagePath, liveApiUrl) {
     const relaxed = pageBudgetRelaxed(ast);
     return assembleWithProof({
         target: "html",
@@ -2433,6 +2437,8 @@ export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, re
                 assets,
                 live: live?.config,
                 liveSnapshots: live?.snapshots,
+                pagePath,
+                liveApiUrl,
             });
             return {
                 doc,

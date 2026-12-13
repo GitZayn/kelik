@@ -152,10 +152,10 @@ describe("LAYOUT + SLOT + PAGES", () => {
     const about = compile(page('    H2 "About us"', 'LAYOUT "main"'), {
       expand: layoutExpand("about.html"),
     });
-    expect(home.html).toContain('href="index.html" class="k-link active" aria-current="page"');
-    expect(home.html).toContain('href="about.html"');
-    expect(home.html).not.toContain('href="about.html" class="active"');
-    expect(about.html).toContain('href="about.html" class="k-link active" aria-current="page"');
+    expect(home.html).toContain('href="./" class="k-link active" aria-current="page"');
+    expect(home.html).toContain('href="about/"');
+    expect(home.html).not.toContain('href="about/" class="active"');
+    expect(about.html).toContain('href="../about/" class="k-link active" aria-current="page"');
   });
 
   it("page HEAD wins over layout HEAD; layout fills the gaps", () => {
@@ -310,11 +310,11 @@ describe("CLI multi-page build", () => {
 
     expect(await main(["build"])).toBe(0);
     const index = readFileSync(join(dir, "dist", "index.html"), "utf8");
-    const about = readFileSync(join(dir, "dist", "about.html"), "utf8");
+    const about = readFileSync(join(dir, "dist", "about", "index.html"), "utf8");
     expect(index).toContain("Shared Header");
     expect(index).toContain("Home page");
-    expect(index).toContain('href="index.html" class="k-link active" aria-current="page"');
-    expect(about).toContain('href="about.html" class="k-link active" aria-current="page"');
+    expect(index).toContain('href="./" class="k-link active" aria-current="page"');
+    expect(about).toContain('href="../about/" class="k-link active" aria-current="page"');
   });
 
   it("fails the build when one page fails", async () => {

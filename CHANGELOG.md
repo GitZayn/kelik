@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.24] — Live API without redeploy + clean URLs (2026-12-13)
+
+- **Live API**: the generated MySQL/Postgres API gains built-in content, products and orders routes. Published sites stay static (snapshot first paint/SEO/no-JS fallback) and fetch published content/products from the owner's database API; SHOP checkout posts orders to `/live/orders`, totals are recalculated server-side from database prices, unpublished/out-of-stock products are rejected, and stock decrements. Orders are private to owner/admin/editor/staff database logins. Tables auto-create (prefix-aware) in the owner's database; credentials and the signing secret live only in the API environment.
+- **Studio Live API screen in both Studios** (localhost and hosted, byte-identical shared module): test the API connection, sign in with the database owner/editor login (password never stored), edit/publish/delete content and products, and manage order status. Edits reach the published site on its next fetch — no rebuild, no redeploy.
+- **Clean URLs**: page addresses never show `.html` — `about.html` publishes at `/about/` (`about/index.html`), blog posts at `/blog/post/`, home at `/`. Internal links, canonicals, sitemap and RSS use the clean form, relative assets are rebased for the deeper folder, QA resolves clean links, and old `.html` addresses get static redirect pages.
+- `kelik.json` `sql.apiUrl` is validated as a public HTTPS API address (HTTP localhost only); secret-shaped keys are rejected.
+
 ## [3.20.23] — Install setup, reviews plugin, global CSS, custom fonts (2026-12-13)
 
 - **Install-time setup**: Studio asks for the database and the site details (website name, admin email, username, password) once, at install — the database is installed (tables auto-created) and the owner login stored in it. Opening Studio afterwards never asks for the database again; the post-open database banner and onboarding database steps are gone.

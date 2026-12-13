@@ -73,6 +73,10 @@ export interface GenerateOptions {
    */
   live?: LiveProjectConfig | null;
   liveSnapshots?: Record<string, LiveRow[]>;
+  /** Authored page path ("about.html") for clean-URL rewriting. */
+  pagePath?: string;
+  /** Public Live API base URL (kelik.json sql.apiUrl). */
+  liveApiUrl?: string;
   /** Measured local subresource bytes (3.20); see proof weight claim. */
   localAssetBytes?: number;
 }
@@ -95,6 +99,8 @@ export function generate(
       options.requestBudget,
       { config: options.live, snapshots: options.liveSnapshots },
       options.localAssetBytes,
+      options.pagePath,
+      options.liveApiUrl,
     );
     return {
       html: assembled.doc,
@@ -108,7 +114,7 @@ export function generate(
   const assembled = generateCanvasFull(ast, registry, budgetBytes, options.edit, options.assets, options.requestBudget, {
     config: options.live,
     snapshots: options.liveSnapshots,
-  }, options.localAssetBytes);
+  }, options.localAssetBytes, options.pagePath, options.liveApiUrl);
   return {
     html: assembled.doc,
     bytes: assembled.proof.bytes,

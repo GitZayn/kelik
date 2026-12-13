@@ -1,0 +1,65 @@
+/**
+ * Live API runtime for published pages (3.20.24).
+ *
+ * The published site stays static (snapshot first paint, SEO,
+ * no-JS fallback). When kelik.json carries "sql": { apiUrl }
+ * — the public base URL of the owner's generated database API
+ * — this small runtime fetches published content/products from
+ * that API and updates the page in place, so Studio edits go
+ * live with no rebuild and no redeploy. It carries no secrets:
+ * the API URL is public, database credentials and the signing
+ * secret live only in the API environment. Any fetch failure
+ * keeps the last good static snapshot untouched.
+ *
+ * Hooks a page/theme can use:
+ *   <article data-kelik-live-content="welcome">
+ *     <h2 data-kelik-field="title">Snapshot title</h2>
+ *     <p data-kelik-field="excerpt">…</p>
+ *     <div data-kelik-field="body">…</div>
+ *     <img data-kelik-field="photo" src="snapshot.jpg" alt="">
+ *   </article>
+ *   <div data-kelik-live-products></div>  (simple live cards)
+ * Existing SHOP cards are updated by SKU (name/price/stock/
+ * photo/description) and newly published simple products are
+ * appended as cards; checkout posts to /live/orders through
+ * the shop's order endpoint (set by the compiler).
+ */
+
+export function isLiveApiUrlAllowed(value: string): boolean {
+  const url = String(value || "").trim();
+  if (/^(password|secret|token|mysql|postgres|postgresql):/i.test(url)) return false;
+  if (/@/.test(url.replace(/^https?:\/\//i, "").split("/")[0] ?? "")) return false;
+  return /^https:\/\/[^\s"'<>]+$/i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[^\s"'<>]*)?$/i.test(url);
+}
+
+export function liveApiScript(apiUrl: string): string {
+  const base = JSON.stringify(String(apiUrl).replace(/\/+$/, ""));
+  return `<script>(function(){var API=${base};function get(p){return fetch(API+p,{headers:{Accept:"application/json"}}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()})}
+function money(minor){return "£"+(Number(minor||0)/100).toFixed(2)}
+get("/live/content").then(function(data){var rows=(data&&data.content)||[];var by={};rows.forEach(function(r){by[r.slug||r.id]=r});
+document.querySelectorAll("[data-kelik-live-content]").forEach(function(node){var row=by[node.getAttribute("data-kelik-live-content")];if(!row)return;
+var fields=node.querySelectorAll("[data-kelik-field]");if(!fields.length){node.textContent=row.body||row.excerpt||row.title||node.textContent;return}
+fields.forEach(function(f){var key=f.getAttribute("data-kelik-field");var value=row[key];if(value===undefined||value===null||value==="")return;
+if(key==="photo"&&(f.tagName==="IMG")){f.src=value}else if(key==="photo"){f.style.backgroundImage="url("+JSON.stringify(value)+")"}else{f.textContent=value}})});
+document.dispatchEvent(new CustomEvent("kelik-live-content",{detail:{content:rows}}))}).catch(function(){});
+get("/live/products").then(function(data){var rows=(data&&data.products)||[];
+rows.forEach(function(p){document.querySelectorAll('[data-kelik-card="'+CSS.escape(p.sku||p.id)+'"]').forEach(function(card){
+card.setAttribute("data-kelik-price-min",p.priceMinor);card.setAttribute("data-kelik-price-max",p.priceMinor);
+card.setAttribute("data-kelik-instock",p.stock===null||p.stock===undefined||p.stock>0?"1":"0");
+var name=card.querySelector(".k-shop-name,h3,h2");if(name&&p.name)name.textContent=p.name;
+var desc=card.querySelector(".k-shop-desc,p");if(desc&&p.description)desc.textContent=p.description;
+var img=card.querySelector("img");if(img&&p.photo)img.src=p.photo;
+card.querySelectorAll("[data-kelik-price-for]").forEach(function(n){n.textContent=money(p.priceMinor)});
+var add=card.querySelector("[data-kelik-add]");if(add){var out=p.stock!==null&&p.stock!==undefined&&p.stock<=0;add.disabled=out;add.textContent=out?"Out of stock":"Add to cart"}})});
+document.querySelectorAll("[data-kelik-live-products]").forEach(function(box){box.innerHTML="";rows.forEach(function(p){
+var card=document.createElement("article");card.className="k-live-product";card.setAttribute("data-kelik-card",p.sku||p.id);
+if(p.photo){var img=document.createElement("img");img.src=p.photo;img.alt=p.name||"";card.appendChild(img)}
+var h=document.createElement("h3");h.textContent=p.name||"";card.appendChild(h);
+if(p.description){var d=document.createElement("p");d.textContent=p.description;card.appendChild(d)}
+var price=document.createElement("p");price.setAttribute("data-kelik-price-for",p.sku||p.id);price.textContent=money(p.priceMinor);card.appendChild(price);
+var btn=document.createElement("button");btn.type="button";btn.setAttribute("data-kelik-add",p.sku||p.id);
+var out=p.stock!==null&&p.stock!==undefined&&p.stock<=0;btn.disabled=out;btn.textContent=out?"Out of stock":"Add to cart";card.appendChild(btn);
+box.appendChild(card)})});
+document.dispatchEvent(new CustomEvent("kelik-live-products",{detail:{products:rows}}))}).catch(function(){});
+window.KelikLive={apiUrl:API,refresh:function(){location.reload()}}})();</script>`;
+}

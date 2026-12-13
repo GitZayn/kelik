@@ -246,7 +246,7 @@ export function tableModel(file, table) {
 export function buildSiteModel(project, files) {
     const pageEntries = project.pages.length > 0
         ? project.pages
-        : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+        : [{ file: project.entry, path: "index.html", label: "Home" }];
     const pages = [];
     const tables = [];
     let business = { file: null, props: {} };

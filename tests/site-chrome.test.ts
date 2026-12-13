@@ -106,7 +106,11 @@ function chrome(html: string): { header: string; footer: string } {
     s
       .replace(/\saria-current="page"/g, "")
       .replace(/\sclass="k-link"/g, "")
-      .replace(/\sclass="[^"]*active[^"]*"/g, "");
+      .replace(/\sclass="[^"]*active[^"]*"/g, "")
+      // Clean-URL depth: pages in their own folder link ../shop/,
+      // home links shop/ — same chrome, different relative depth.
+      .replace(/href="\.\.\//g, 'href="')
+      .replace(/href="\.\//g, 'href="');
   return { header: normalise(header), footer: normalise(footer) };
 }
 

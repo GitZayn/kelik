@@ -60,6 +60,8 @@ import {
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
 import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
+import { rewriteCleanUrls } from "../urls.js";
+import { liveApiScript } from "../live/api-runtime.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtras, headExtrasTags } from "../head-extras.js";
 import { globalCssStyleTag } from "../global-css.js";
@@ -2499,6 +2501,8 @@ export interface HtmlBuildOptions {
   live?: LiveProjectConfig | null;
   /** Build-fetched live snapshot rows by table (spec 3.12). */
   liveSnapshots?: Record<string, LiveRow[]>;
+  pagePath?: string;
+  liveApiUrl?: string;
 }
 
 /** Assemble the HTML-target document (proof payloads inserted verbatim). */
@@ -2653,8 +2657,9 @@ export function assembleHtml(
   // The runtime is a fixed compiler-owned string (see js.ts); it
   // never contains user text, so it is emitted verbatim.
   if (js) html += `<script>${js}</script>`;
+  if (options.liveApiUrl) html += liveApiScript(options.liveApiUrl);
   html += "</body></html>";
-  return { doc: html, body };
+  return { doc: rewriteCleanUrls(html, options.pagePath), body };
 }
 
 /** Asset proof claim (spec 3.6): responsive images + typical-variant bytes. */
@@ -2697,6 +2702,8 @@ export function generateHtmlFull(
   requestBudgetLimit?: number | null,
   live?: { config?: LiveProjectConfig | null; snapshots?: Record<string, LiveRow[]> },
   localAssetBytes?: number,
+  pagePath?: string,
+  liveApiUrl?: string,
 ): AssembledDocument {
   const relaxed = pageBudgetRelaxed(ast);
   return assembleWithProof({
@@ -2714,6 +2721,8 @@ export function generateHtmlFull(
         assets,
         live: live?.config,
         liveSnapshots: live?.snapshots,
+        pagePath,
+        liveApiUrl,
       });
       return {
         doc,

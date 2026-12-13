@@ -47,6 +47,8 @@ import { buildSupabaseRuntime } from "../data/supabase/runtime.js";
 import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
 import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
+import { rewriteCleanUrls } from "../urls.js";
+import { liveApiScript } from "../live/api-runtime.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtrasTags } from "../head-extras.js";
 import { globalCssStyleTag } from "../global-css.js";
@@ -3543,9 +3545,10 @@ function liveBindsOf(nodes,out){for(var i=0;i<nodes.length;i++){var n=nodes[i];i
 function lvFmt(v){if(typeof v==='number'){if(!isFinite(v))return '';if(v===Math.floor(v))return String(v);return v.toFixed(2).replace(/\\.?0+$/,'')}if(typeof v==='boolean')return v?'true':'false';if(v===null||v===undefined)return '';return String(v)}
 function lvSub(s,row){return String(s).replace(/\\{\\{|\\{([a-z][a-z0-9_-]*)\\}/g,function(m,f){return m==='{{'?'{':lvFmt(row[f])})}
 function lvUrlOk(u){u=String(u);if(!u||/[\\s\\\\\\u0000-\\u001f\\u007f]/.test(u)||u.indexOf('//')===0)return false;if(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u))return /^(https?|mailto|tel):/i.test(u);return true}
+function lvCleanHref(v){if(/^[a-z][a-z0-9+.-]*:/i.test(v)||v.indexOf('//')===0||v.charAt(0)==='#')return v;var parts=v.split(/([?#].*)$/);var path=parts[0];var suffix=parts[1]||'';if(/(^|\\/)index\\.html?$/i.test(path))path=path.replace(/index\\.html?$/i,'');else if(/\\.html?$/i.test(path))path=path.replace(/\\.html?$/i,'')+'/';if(path.charAt(0)!=='/'&&location.pathname.length>1&&location.pathname.charAt(location.pathname.length-1)==='/')path='../'+path.replace(/^\\.\\//,'');return path+suffix}
 function lvFieldOk(f,v){if(v===undefined||v===null||v==='')return !f.rq;switch(f.ty){case 'TEXT':case 'LONGTEXT':return typeof v==='string';case 'NUMBER':return typeof v==='number'&&isFinite(v);case 'MONEY':return typeof v==='number'&&isFinite(v)&&v>=0;case 'BOOLEAN':return typeof v==='boolean';case 'CHOICE':return typeof v==='string'&&(!f.ch||f.ch.indexOf(v)>=0);case 'DATE':return typeof v==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(v);case 'EMAIL':return typeof v==='string'&&/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(v);case 'PHONE':return typeof v==='string'&&/^[+()\\d\\s.-]{5,}$/.test(v);case 'URL':return typeof v==='string'&&/^https?:\\/\\//i.test(v);default:return false}}
 function lvRowsOf(payload){var rows=null;if(Array.isArray(payload))rows=payload;else if(payload&&Array.isArray(payload.rows))rows=payload.rows;else if(payload&&Array.isArray(payload.records))rows=payload.records;if(!rows)return null;var out=[];for(var i=0;i<rows.length;i++){var r=rows[i];if(r&&(r.deleted===true||r._deleted===true))continue;if(r&&r.fields&&typeof r.fields==='object')r=r.fields;out.push(r)}return out}
-function lvSubNode(n,row){if(typeof n.x==='string')n.x=lvSub(n.x,row);if(n.ac)for(var i=0;i<n.ac.length;i++)n.ac[i].s=lvSub(n.ac[i].s,row);if(typeof n.href==='string'){var h=lvSub(n.href,row);n.href=lvUrlOk(h)?h:'#'}if(typeof n.src==='string'){var s=lvSub(n.src,row);n.src=lvUrlOk(s)?s:''}if(typeof n.alt==='string')n.alt=lvSub(n.alt,row);if(typeof n.attr==='string')n.attr=lvSub(n.attr,row);if(n.c)for(var j=0;j<n.c.length;j++)lvSubNode(n.c[j],row);if(n.slides)for(var k=0;k<n.slides.length;k++){var sl=n.slides[k];if(typeof sl.src==='string'){var ss=lvSub(sl.src,row);sl.src=lvUrlOk(ss)?ss:''}if(typeof sl.alt==='string')sl.alt=lvSub(sl.alt,row);if(typeof sl.cap==='string')sl.cap=lvSub(sl.cap,row)}}
+function lvSubNode(n,row){if(typeof n.x==='string')n.x=lvSub(n.x,row);if(n.ac)for(var i=0;i<n.ac.length;i++)n.ac[i].s=lvSub(n.ac[i].s,row);if(typeof n.href==='string'){var h=lvSub(n.href,row);n.href=lvUrlOk(h)?lvCleanHref(h):'#'}if(typeof n.src==='string'){var s=lvSub(n.src,row);n.src=lvUrlOk(s)?s:''}if(typeof n.alt==='string')n.alt=lvSub(n.alt,row);if(typeof n.attr==='string')n.attr=lvSub(n.attr,row);if(n.c)for(var j=0;j<n.c.length;j++)lvSubNode(n.c[j],row);if(n.slides)for(var k=0;k<n.slides.length;k++){var sl=n.slides[k];if(typeof sl.src==='string'){var ss=lvSub(sl.src,row);sl.src=lvUrlOk(ss)?ss:''}if(typeof sl.alt==='string')sl.alt=lvSub(sl.alt,row);if(typeof sl.cap==='string')sl.cap=lvSub(sl.cap,row)}}
 function lvApply(n,rows){if(!rows.length){n.c=[{t:'p',x:n.lv.em}];return}var out=[];for(var i=0;i<rows.length;i++){var c=JSON.parse(JSON.stringify(n.tpl));for(var j=0;j<c.length;j++)lvSubNode(c[j],rows[i]);out.push({t:'box',k:'stack',c:c})}n.c=out}
 function lvFetch(n){if(!n.lv||!n.lv.u)return Promise.resolve();var h={Accept:'application/json'};if(n.lv.k){h.apikey=n.lv.k;h.Authorization='Bearer '+n.lv.k}if(n._lvTag)h['If-None-Match']=n._lvTag;return fetch(n.lv.u,{headers:h,cache:'no-store'}).then(function(r){if(r.status===304)return;n._lvTag=r.headers.get('etag')||n._lvTag;if(!r.ok)throw new Error('live fetch');return r.json().then(function(p){var rows=lvRowsOf(p);if(!rows)return;for(var i=0;i<rows.length;i++){var r2=rows[i];if(!r2||typeof r2!=='object'||Array.isArray(r2))return;for(var j=0;j<n.lv.f.length;j++){if(!lvFieldOk(n.lv.f[j],r2[n.lv.f[j].n]))return}}n.rows=rows;lvApply(n,rows);layout();draw()})}).catch(function(){})}
 var LVBINDS=liveBindsOf(S,[]);
@@ -4680,6 +4683,8 @@ export function assembleCanvas(ast, registry, options = {}) {
     if (dataConfig) {
         html += dataScripts;
     }
+    if (options.liveApiUrl && !options.edit)
+        html += liveApiScript(options.liveApiUrl);
     html += "</body></html>";
     const parts = {
         runtime: byteLen(runtime),
@@ -4705,7 +4710,7 @@ export function assembleCanvas(ast, registry, options = {}) {
                 Math.max(0, byteLen(runtime) - byteLen(buildRuntime(feat, false)));
     }
     return {
-        doc: html,
+        doc: options.edit ? html : rewriteCleanUrls(html, options.pagePath),
         scene,
         theme,
         mirror,
@@ -4714,7 +4719,7 @@ export function assembleCanvas(ast, registry, options = {}) {
     };
 }
 /** Full canvas-target generation: document + proof record + byte parts. */
-export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, requestBudgetLimit, live, localAssetBytes) {
+export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, requestBudgetLimit, live, localAssetBytes, pagePath, liveApiUrl) {
     let spans = [];
     const relaxed = pageBudgetRelaxed(ast);
     const assembled = assembleWithProof({
@@ -4726,7 +4731,7 @@ export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, req
         localAssetBytes,
         badge: pageBadge(ast),
         build: (badgeText, proofJson) => {
-            const built = assembleCanvas(ast, registry, { badgeText, proofJson, edit, assets, live });
+            const built = assembleCanvas(ast, registry, { badgeText, proofJson, edit, assets, live, pagePath, liveApiUrl });
             spans = built.spans;
             return {
                 doc: built.doc,

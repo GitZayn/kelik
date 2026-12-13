@@ -451,7 +451,7 @@ export function createParityScreens(ctx) {
     }
     const origin = load("kelik-seo-origin", "");
     const base = origin ? `${origin.replace(/\/$/, "")}/api/content` : "https://example.co.uk/api/content";
-    panel.innerHTML =
+    panel.innerHTML = `<div id="liveApiMount"></div><hr>` +
       `<h3>Content API</h3>` +
       `<p>Read and write site content (pages, posts, your own collections) from apps and tools. ` +
       `Keys are shown once and stored only as hashes. This screen runs the real API handler in ` +
@@ -491,6 +491,7 @@ export function createParityScreens(ctx) {
       `<div class="shop-actions"><button class="btn" type="button" id="apiDownloadDocs">Download API documentation</button></div>` +
       `<pre class="snippet">${esc(contentApiDocs(base))}</pre>`;
 
+    if (window.KelikLiveApi) window.KelikLiveApi.render(panel.querySelector("#liveApiMount"));
     panel.querySelector("#apiKeyForm").addEventListener("submit", (event) => {
       event.preventDefault();
       try {

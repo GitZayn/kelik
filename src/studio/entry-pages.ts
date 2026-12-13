@@ -572,7 +572,7 @@ export function prepareEntryPages(
   const basePages: ProjectPageEntry[] =
     project.pages.length > 0
       ? project.pages
-      : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+      : [{ file: project.entry, path: "index.html", label: "Home" }];
   const kept = basePages.filter(
     (p) => !generatedPaths.has(p.path) && !generatedFiles.has(p.file),
   );

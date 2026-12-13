@@ -392,13 +392,13 @@ describe("permalinks and redirects", () => {
   it("publishes static redirect pages plus _redirects and redirects.json", () => {
     const redirects = addRedirect([], { from: "blog/old-post.html", to: "blog/new-post.html" });
     const files = redirectOutputFiles(redirects);
-    expect(files["blog/old-post.html"]).toContain('rel="canonical" href="new-post.html"');
+    expect(files["blog/old-post.html"]).toContain('rel="canonical" href="new-post/"');
     expect(files["blog/old-post.html"]).toContain("refresh");
-    expect(files["_redirects"]).toContain("/blog/old-post.html  /blog/new-post.html  301");
+    expect(files["_redirects"]).toContain("/blog/old-post.html  /blog/new-post/  301");
     expect(JSON.parse(files["redirects.json"] as string).redirects).toHaveLength(1);
     expect(permalinkFor("My Post", "date-postname", { blog: true, date: "2026-12-13" }))
-      .toBe("blog/2026/12/my-post.html");
-    expect(permalinkFor("About", "postname")).toBe("about.html");
+      .toBe("blog/2026/12/my-post/");
+    expect(permalinkFor("About", "postname")).toBe("about/");
   });
 });
 
@@ -509,8 +509,8 @@ describe("editor Studio store layer + publish output", () => {
 
     const built = buildSite(store.project(), store.files());
     expect(built.ok).toBe(true);
-    expect(built.files["old-about.html"]).toContain('rel="canonical" href="about.html"');
-    expect(built.files["_redirects"]).toContain("/old-about.html  /about.html  301");
+    expect(built.files["old-about.html"]).toContain('rel="canonical" href="about/"');
+    expect(built.files["_redirects"]).toContain("/old-about.html  /about/  301");
 
     // A refused apply leaves sources and kelik.json untouched.
     const badState = {

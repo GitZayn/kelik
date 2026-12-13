@@ -168,7 +168,7 @@ export interface ProjectBlog {
     title: string;
     /** Blog index description (meta + RSS channel description). */
     description?: string;
-    /** Public path of the blog index page. Default "blog.html". */
+    /** Blog index path; published clean ("/blog/"). Default "blog/". */
     path: string;
     /** Default author name for posts without one. */
     author?: string;

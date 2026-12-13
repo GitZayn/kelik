@@ -451,7 +451,7 @@ if (problems.length > 0) {
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
-for (const name of ["index.html", "app.js", "admin-shell.js", "parity-screens.js", "parity-remaining.js", "site-tools.js", "studio.css", "builder.js", "builder.css", "header-footer-builder-ui.js"]) {
+for (const name of ["index.html", "app.js", "admin-shell.js", "parity-screens.js", "parity-remaining.js", "site-tools.js", "studio.css", "builder.js", "builder.css", "header-footer-builder-ui.js", "live-api.js"]) {
   const from = join(studioDir, name);
   if (!existsSync(from)) throw new Error(`studio/${name} is missing`);
   copyFileSync(from, join(outDir, name));

@@ -14,6 +14,7 @@
 import { getProp, walkBody } from "../ast.js";
 import { headExtras } from "../head-extras.js";
 import { parse } from "../parser.js";
+import { cleanAbsoluteHref, cleanAbsoluteUrl } from "../urls.js";
 function headText(source, prop) {
     const { ast } = parse(source);
     const head = ast?.page?.head;
@@ -250,7 +251,7 @@ export function fillCanonicals(pages, origin) {
         const info = pageSeo(page);
         if (info.canonical.trim() !== "")
             return page;
-        const url = page.path === "index.html" ? `${base}/` : `${base}/${page.path.replace(/^\//, "")}`;
+        const url = cleanAbsoluteUrl(base, page.path);
         return { ...page, source: applySeoToSource(page.source, { canonical: url }) };
     });
 }
@@ -271,11 +272,11 @@ export function buildSitemap(pages, origin = "") {
         const info = pageSeo(page);
         if (info.noindex)
             continue;
-        let url = info.canonical.trim();
+        let url = cleanAbsoluteHref(info.canonical.trim());
         if (!isHttps(url)) {
             if (!isHttps(base))
                 continue;
-            url = page.path === "index.html" ? `${base}/` : `${base}/${page.path.replace(/^\//, "")}`;
+            url = cleanAbsoluteUrl(base, page.path);
         }
         const lastmod = /^\d{4}-\d{2}-\d{2}/.test(info.published) ? `\n    <lastmod>${escapeXml(info.published.slice(0, 10))}</lastmod>` : "";
         urls.push(`  <url>\n    <loc>${escapeXml(url)}</loc>${lastmod}\n  </url>`);

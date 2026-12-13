@@ -21,6 +21,7 @@ import { processAssets, writeManifest } from "../assets/pipeline.js";
 import { verifyDocument } from "../verify.js";
 import { formatSize } from "../proof.js";
 import { MAX_PHOTOS, MAX_PHOTO_BYTES, formatBytes, photoBudget, safePhotoName, sniffImage, } from "./images.js";
+import { legacyPagePath, legacyRedirectHtml, pageOutputPath } from "../urls.js";
 import { briefJsonWithEffects, formToBrief, plainDiagnostics, } from "./model.js";
 const PLAIN_TODO = {
     "domain-missing": "Add your website address (domain) when you have one, so Google lists the right pages.",
@@ -258,7 +259,13 @@ export async function runBriefPipeline(input) {
     for (const page of build.pages) {
         if (page.result.html === null)
             continue;
-        writeFileSync(path.join(distDir, page.path), page.result.html, "utf8");
+        const outputPath = pageOutputPath(page.path);
+        mkdirSync(path.dirname(path.join(distDir, outputPath)), { recursive: true });
+        writeFileSync(path.join(distDir, outputPath), page.result.html, "utf8");
+        const legacy = legacyPagePath(page.path);
+        const redirect = legacyRedirectHtml(page.path);
+        if (legacy && redirect)
+            writeFileSync(path.join(distDir, legacy), redirect, "utf8");
         const report = verifyDocument(page.result.html);
         base.pages.push({
             path: page.path,

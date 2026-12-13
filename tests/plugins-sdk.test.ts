@@ -196,13 +196,13 @@ describe("scaffold → test → install → use → uninstall", () => {
     await insertPluginComponent(store, "smile-reviews", "SmileReviewsTestimonials", "src/contact.kelik");
     const built = buildSite(store.project(), store.files());
     expect(built.ok).toBe(true);
-    const contact = built.files["contact.html"] as string;
+    const contact = built.files["contact/index.html"] as string;
     expect(contact).toContain("What customers say");
     expect(contact).toContain("Priya");
 
     await applyPluginSettings(store, "smile-reviews", { heading: "Kind words" });
     const rebuilt = buildSite(store.project(), store.files());
-    expect(rebuilt.files["contact.html"]).toContain("Kind words");
+    expect(rebuilt.files["contact/index.html"]).toContain("Kind words");
 
     await expect(uninstallPlugin(store, "smile-reviews", { force: false, deleteData: false })).rejects.toThrow(
       /still used/,

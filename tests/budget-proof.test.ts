@@ -425,14 +425,14 @@ describe("cli: verify / check / bench", () => {
     writeFileSync(join(dir, "page.kelik"), BUDGET_PAGE);
     expect(await main(["compile", "page.kelik"])).toBe(0);
     stdoutText = "";
-    expect(await main(["verify", "page.html"])).toBe(0);
+    expect(await main(["verify", "page/index.html"])).toBe(0);
     expect(stdoutText).toContain("PASS build-hash");
     expect(stdoutText).toContain("PASS budget");
 
-    const html = readFileSync(join(dir, "page.html"), "utf8");
-    writeFileSync(join(dir, "page.html"), html.replace("Hello", "Jello"));
+    const html = readFileSync(join(dir, "page", "index.html"), "utf8");
+    writeFileSync(join(dir, "page", "index.html"), html.replace("Hello", "Jello"));
     stdoutText = "";
-    expect(await main(["verify", "page.html"])).toBe(1);
+    expect(await main(["verify", "page/index.html"])).toBe(1);
     expect(stdoutText).toContain("FAIL");
   });
 
@@ -440,7 +440,7 @@ describe("cli: verify / check / bench", () => {
     writeFileSync(join(dir, "page.kelik"), PLAIN);
     expect(await main(["compile", "page.kelik", "--target", "html"])).toBe(0);
     stdoutText = "";
-    expect(await main(["verify", "page.html", "--json"])).toBe(0);
+    expect(await main(["verify", "page/index.html", "--json"])).toBe(0);
     const parsed = JSON.parse(stdoutText) as { ok: boolean; claims: { name: string; ok: boolean }[] };
     expect(parsed.ok).toBe(true);
     expect(parsed.claims.map((c) => c.name)).toContain("mirror-equivalent");

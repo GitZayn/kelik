@@ -27,6 +27,7 @@ import { THEME_PRESETS, resolveThemePalette } from "./themes.js";
 import { themeClassSpecs, themeStylesBlockText } from "./theme-apply.js";
 import { COMMENTS_FILE, parseCommentsFile, publicComments } from "./comments.js";
 import { globalCssLines } from "../global-css.js";
+import { cleanAbsoluteUrl, cleanPagePath } from "../urls.js";
 export const POSTS_FILE = "blog/posts.json";
 export const BLOG_INDEX_FILE = "src/blog.kelik";
 export const BLOG_PLACEHOLDER = "assets/blog-placeholder.svg";
@@ -728,7 +729,7 @@ function siteName(project, files) {
 function absoluteUrl(blog, relPath) {
     if (!blog.siteUrl)
         return null;
-    return `${blog.siteUrl}/${relPath.replace(/^\/+/, "")}`;
+    return /\.html?$/i.test(relPath) ? cleanAbsoluteUrl(blog.siteUrl, relPath) : `${blog.siteUrl}/${relPath.replace(/^\/+/, "")}`;
 }
 function dataDeclaration(project, rows) {
     const live = project.live;
@@ -942,10 +943,10 @@ function rfc822(iso) {
 }
 export function renderRss(project, files, blog, visible) {
     const name = siteName(project, files);
-    const channelLink = blog.siteUrl ? `${blog.siteUrl}/${blog.path}` : blog.path;
+    const channelLink = blog.siteUrl ? cleanAbsoluteUrl(blog.siteUrl, blog.path) : cleanPagePath(blog.path);
     const lastBuild = visible.length > 0 ? rfc822(visible[0].publishAt ?? visible[0].updatedAt) : "";
     const items = visible.map((post) => {
-        const link = blog.siteUrl ? `${blog.siteUrl}/${postPath(post)}` : postPath(post);
+        const link = blog.siteUrl ? cleanAbsoluteUrl(blog.siteUrl, postPath(post)) : cleanPagePath(postPath(post));
         const excerpt = post.excerpt !== "" ? post.excerpt : excerptFromBody(post.body);
         const categories = post.categories.map((c) => `      <category>${xmlEscape(c)}</category>`).join("\n");
         return [
@@ -1003,7 +1004,7 @@ function regeneratedSitemap(project, files, blog) {
     const origin = blog.siteUrl ?? originMatch?.[1];
     if (!origin)
         return null;
-    const urls = project.pages.map((p) => `  <url><loc>${xmlEscape(`${origin}/${p.path}`)}</loc></url>`);
+    const urls = project.pages.map((p) => `  <url><loc>${xmlEscape(cleanAbsoluteUrl(origin, p.path))}</loc></url>`);
     return [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`,
@@ -1037,7 +1038,7 @@ export function prepareBlog(project, files, now) {
     });
     const basePages = project.pages.length > 0
         ? project.pages
-        : [{ file: project.entry, path: project.entry.replace(/\.kelik$/i, ".html"), label: "Home" }];
+        : [{ file: project.entry, path: "index.html", label: "Home" }];
     const withoutBlog = basePages.filter((p) => p.file !== BLOG_INDEX_FILE && !p.file.startsWith("src/blog/") && p.path !== blog.path);
     const blogPages = [
         { file: BLOG_INDEX_FILE, path: blog.path, label: blog.title },
