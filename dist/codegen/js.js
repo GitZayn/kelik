@@ -15,7 +15,7 @@ import { interactionInventory } from "../interactions/model.js";
 import { buildInteractionsRuntime } from "../interactions/runtime.js";
 import { effectsInventory } from "../effects/model.js";
 import { buildEffectsRuntime } from "../effects/runtime.js";
-import { collectBindings } from "../live/model.js";
+import { queryBindings } from "./query.js";
 import { buildLiveRuntime } from "../live/runtime.js";
 import { extractDataSchema } from "../data/schema.js";
 import { PLAYGROUND_SHARE_JS } from "./playground-share.js";
@@ -92,7 +92,7 @@ export function generateJs(ast) {
     // live BIND exists. Gating needs no project config — the read
     // URLs ride the embedded live config.
     const liveJs = ast.page
-        ? buildLiveRuntime(collectBindings(ast.page, extractDataSchema(ast.page)))
+        ? buildLiveRuntime(queryBindings(ast.page, extractDataSchema(ast.page)))
         : "";
     return ((needsRuntime ? RUNTIME_JS : "") +
         (needsForm ? (pageHasRoutedForms(ast) ? FORM_RUNTIME_ROUTED_JS : FORM_RUNTIME_JS) : "") +

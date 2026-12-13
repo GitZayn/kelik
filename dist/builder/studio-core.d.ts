@@ -110,6 +110,8 @@ export interface StudioSnippet {
     description: string;
     source: string;
 }
+/** Re-apply layer comments from `before` onto printed `after`. */
+export declare function preserveLayerMeta(before: string, after: string): string;
 /**
  * List a page source's sections: BODY children in order, with a
  * non-empty MAIN flattened into its child sections.
