@@ -38,12 +38,13 @@ import { analyze } from "./semantic.js";
 import { generate } from "./codegen/index.js";
 import { createRegistry } from "./plugins.js";
 import { getProp } from "./ast.js";
-import { pageEditEnabled } from "./edit.js";
+import { embeddedSecretFindings, pageEditEnabled } from "./edit.js";
 import { formatBytes, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget } from "./proof.js";
 import { localizeDiagnostics } from "./i18n/index.js";
 import { expandProgram } from "./expand.js";
 import { manifestBytesFor } from "./assets/manifest.js";
 import { walkBody } from "./ast.js";
+import { applyDisplayConditions, deriveDisplayContext, parseDisplayCondition, } from "./display/model.js";
 import { largestWeightContributors, measurePageWeight, normaliseLocalPath } from "./budget.js";
 function countRequests(output) {
     // 1 document + each unique referenced image (the canvas mirror and the
@@ -180,6 +181,20 @@ function compileInner(source, options = {}) {
             : 'Edit mode selects the canvas target (editing is a canvas feature); the "html" target is overridden.'
         : null;
     const all = [...diagnostics];
+    // Edit pages embed the whole source verbatim — comments too.
+    // KL3030/KL3166 scan AST values, so a secret key sitting in a
+    // comment would otherwise be published by --edit / EDIT TRUE.
+    // Refuse edit mode while any secret-shaped string is in source.
+    if (edit) {
+        for (const finding of embeddedSecretFindings(source)) {
+            all.push(error("KL3030", `This source contains ${finding.kind}. Edit mode embeds the whole .kelik source (comments included) in the page, so compiling with --edit / HEAD EDIT TRUE would publish it to every visitor. Remove it from the source and rotate/revoke it now: it must be treated as exposed.`, {
+                line: finding.line,
+                column: finding.column,
+                endLine: finding.line,
+                endColumn: finding.column + finding.length,
+            }));
+        }
+    }
     // Spec 3.5 expansion: INCLUDE partials, LAYOUT merge, PAGES
     // navigation, design tokens, form keys. Runs before semantic
     // analysis so the analyzer sees the complete page.
@@ -228,6 +243,38 @@ function compileInner(source, options = {}) {
             editNote,
             editSpans: [],
         };
+    }
+    // Display conditions: resolve what this compile can decide
+    // (page type/path/category/tag/author) before code generation,
+    // so a non-matching element is pruned from both targets and
+    // the mirror together; visitor clauses remain as runtime
+    // data attributes. A category/tag clause with no supplied
+    // context can never be proven, so warn instead of silently
+    // never showing (KL3179).
+    {
+        const known = deriveKnownPages(options);
+        const displayContext = deriveDisplayContext(ast, options.displayContext, known?.currentPage);
+        walkBody(ast.page.body?.children ?? [], (node) => {
+            const props = node.kind === "Container" || node.kind === "Form"
+                ? node.props ?? []
+                : "props" in node && Array.isArray(node.props)
+                    ? node.props
+                    : [];
+            for (const name of ["SHOWWHEN", "HIDEWHEN"]) {
+                const prop = getProp(props, name);
+                if (!prop || typeof prop.value !== "string")
+                    continue;
+                const clauses = parseDisplayCondition(prop.value);
+                for (const clause of clauses ?? []) {
+                    const missing = (clause.key === "category" && displayContext.categories === undefined) ||
+                        (clause.key === "tag" && displayContext.tags === undefined);
+                    if (missing) {
+                        all.push(warning("KL3179", `${name} "${prop.value}" uses a ${clause.key} clause, but this compile was given no ${clause.key} context for the page, so the condition can never be proven and the element will not show. Supply the page's ${clause.key === "category" ? "categories" : "tags"} through the build's display context, or remove the clause.`, prop.valueSpan ?? prop.span));
+                    }
+                }
+            }
+        });
+        applyDisplayConditions(ast, displayContext);
     }
     const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;
     const requestBudgetLimit = pageRequestBudget(ast) ?? options.defaultRequestBudget ?? null;

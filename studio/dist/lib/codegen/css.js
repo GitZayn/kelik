@@ -16,7 +16,8 @@ import { programHasBinds } from "../live/model.js";
 import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 import { SHOP_CSS } from "../shop.js";
-import { isValidTransition } from "../grammar.js";
+import { isValidClipPath, isValidMask, isValidTransition } from "../grammar.js";
+import { escapeCssString, isSafeCssValue, safeUrl } from "../safety.js";
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS = {
     BACKGROUND: "background",
@@ -58,12 +59,13 @@ const STYLE_PROPS = {
     PADDINGBOTTOM: "padding-bottom",
     PADDINGLEFT: "padding-left",
     DIRECTION: "flex-direction",
+    BREAKAFTER: "break-after",
 };
 /** Explicit box-shadow value ("0 10px 28px rgba(...)") safety check. */
 function isExplicitShadow(value) {
     return /^-?[0-9.]+px\s+-?[0-9.]+px\s+[0-9.]+px(\s+-?[0-9.]+px)?\s+(rgba?\([0-9.,\s]+\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$/.test(value.trim());
 }
-const SCALE_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s+(?:\d+(?:\.\d+)?|\.\d+))?$/;
+const SCALE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+-?(?:\d+(?:\.\d+)?|\.\d+))?$/;
 const ROTATE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/;
 const TRANSLATE_RE = /^(?:-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/;
 const OFFSET_RE = /^(?:auto|-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/;
@@ -184,7 +186,7 @@ export function styleDecls(props, opts = {}) {
             continue;
         }
         if (name === "SCALE") {
-            if (SCALE_RE.test(value) && value.split(/\s+/).every((n) => Number(n) > 0 && Number(n) <= 10)) {
+            if (SCALE_RE.test(value) && value.split(/\s+/).every((n) => Number(n) !== 0 && Math.abs(Number(n)) <= 10)) {
                 addTransform(`scale(${value.replace(/\s+/, ",")})`);
             }
             continue;
@@ -194,6 +196,62 @@ export function styleDecls(props, opts = {}) {
                 addTransform(`rotate(${value})`);
             continue;
         }
+        if (name === "SKEWX" || name === "SKEWY") {
+            if (ROTATE_RE.test(value) && Math.abs(parseFloat(value)) <= 89) {
+                addTransform(`${name === "SKEWX" ? "skewX" : "skewY"}(${value})`);
+            }
+            continue;
+        }
+        if (name === "FLIP") {
+            const v = value.toLowerCase();
+            if (v === "horizontal")
+                addTransform("scale(-1,1)");
+            else if (v === "vertical")
+                addTransform("scale(1,-1)");
+            else if (v === "both")
+                addTransform("scale(-1,-1)");
+            continue;
+        }
+        if (name === "ALIGNSELF") {
+            const v = value.toLowerCase();
+            const mapped = v === "start" ? "flex-start" : v === "end" ? "flex-end" : v;
+            if (["auto", "flex-start", "center", "flex-end", "stretch", "baseline"].includes(mapped)) {
+                push("align-self", mapped);
+            }
+            continue;
+        }
+        if (name === "ORDER") {
+            if (/^-?\d+$/.test(value) && Math.abs(Number(value)) <= 9999)
+                push("order", value);
+            continue;
+        }
+        if (name === "FLEXGROW" || name === "FLEXSHRINK") {
+            if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) && Number(value) <= 100) {
+                push(name === "FLEXGROW" ? "flex-grow" : "flex-shrink", value);
+            }
+            continue;
+        }
+        if (name === "FLEXBASIS") {
+            const v = value.toLowerCase();
+            if (["auto", "content", "0"].includes(v) || /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|vw|vh|ch)$/.test(v)) {
+                push("flex-basis", v);
+            }
+            continue;
+        }
+        if (name === "MASK") {
+            if (isValidMask(value)) {
+                push("-webkit-mask-image", value.toLowerCase() === "none" ? "none" : value);
+                push("mask-image", value.toLowerCase() === "none" ? "none" : value);
+            }
+            continue;
+        }
+        if (name === "CLIPPATH") {
+            if (isValidClipPath(value))
+                push("clip-path", value.toLowerCase() === "none" ? "none" : value);
+            continue;
+        }
+        if (name === "ATTR")
+            continue; // attributes render in html.ts, never CSS
         if (name === "TRANSLATEX" || name === "TRANSLATEY") {
             if (TRANSLATE_RE.test(value)) {
                 if (transformAt === -1)
@@ -282,12 +340,15 @@ export function styleDecls(props, opts = {}) {
         const overlay = bgParts.OVERLAY?.trim().toLowerCase();
         const wash = overlay === "dark" ? "rgba(0,0,0,0.45)"
             : overlay === "light" ? "rgba(255,255,255,0.55)"
-                : bgParts.OVERLAY && isSafeValue(bgParts.OVERLAY) ? bgParts.OVERLAY : null;
+                : bgParts.OVERLAY && /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-zA-Z]+)$/.test(bgParts.OVERLAY.trim())
+                    ? bgParts.OVERLAY.trim()
+                    : null;
         if (wash)
             layers.push(`linear-gradient(${wash},${wash})`);
-        const img = bgParts.BACKGROUNDIMAGE?.trim();
-        if (img && !/["'()\\\s]/.test(img) && !/^javascript:/i.test(img))
-            layers.push(`url("${img}")`);
+        const imgRaw = bgParts.BACKGROUNDIMAGE?.trim();
+        const img = imgRaw ? safeUrl(imgRaw) : "";
+        if (img && img !== "#")
+            layers.push(`url("${escapeCssString(img)}")`);
         if (layers.length > 0)
             push("background-image", layers.join(","));
     }
@@ -336,19 +397,13 @@ const SELECTORS = {
 };
 const FONT_STACK = "system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
 /**
- * Reject CSS values that could break out of a declaration or smuggle
- * in behaviour. The semantic phase warns about these separately;
- * codegen drops them regardless so output is always safe.
+ * Reject CSS values that could break out of a declaration, comment
+ * out following rules, or fetch a remote resource (url() in any
+ * escape spelling, image-set("https://…"), …). The semantic phase
+ * reports KL3019 for the same shapes; codegen drops them
+ * regardless so output is always safe.
  */
-function isSafeValue(value) {
-    if (/[{};<>\n\r]/.test(value))
-        return false;
-    const lower = value.toLowerCase();
-    if (lower.includes("url(") || lower.includes("expression(") ||
-        lower.includes("javascript:") || lower.includes("vbscript:"))
-        return false;
-    return true;
-}
+const isSafeValue = isSafeCssValue;
 /** Collapse whitespace and remove spaces CSS does not need. */
 function minifyValue(value) {
     return value.trim().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",");
@@ -371,7 +426,7 @@ function parseRatios(value) {
     if (!value)
         return null;
     const parts = value.split(",").map((t) => t.trim()).filter(Boolean);
-    return parts.length > 0 ? parts : null;
+    return parts.length > 0 && parts.every((p) => p === "auto" || /^[0-9.]+(fr|px)$/.test(p)) ? parts : null;
 }
 /** Icon+text rows (small px track + auto) stay horizontal on mobile. */
 function isSmallRow(ratios) {
@@ -536,7 +591,7 @@ export function generatedClasses(ast) {
             const btnBg = propVal(props, "BTNBACKGROUND");
             const btnBd = propVal(props, "BTNBORDER");
             if ((btnBg && isSafeValue(btnBg)) || (btnBd && isSafeValue(btnBd))) {
-                g.extra.push(`.${g.name} .car-prev,.${g.name} .car-next{${btnBg ? `background:${minifyValue(btnBg)};` : ""}${btnBd ? `border:${minifyValue(btnBd)}` : ""}}`);
+                g.extra.push(`.${g.name} .car-prev,.${g.name} .car-next{${btnBg && isSafeValue(btnBg) ? `background:${minifyValue(btnBg)};` : ""}${btnBd && isSafeValue(btnBd) ? `border:${minifyValue(btnBd)}` : ""}}`);
             }
             const bg = propVal(props, "BACKGROUND");
             const bd = propVal(props, "BORDER");
@@ -1524,7 +1579,7 @@ export function generateCss(ast) {
         const ratios = parseRatios(baseMap.get("RATIOS"));
         if (ratios)
             addDecl(base, "grid-template-columns", ratios.join(" "));
-        const hasLift = ["hover", "active"].some((k) => (flat.variants[k] ?? []).some((p) => ["LIFT", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY"].includes(p.name.toUpperCase())));
+        const hasLift = ["hover", "active", "focus"].some((k) => (flat.variants[k] ?? []).some((p) => ["LIFT", "SCALE", "ROTATE", "SKEWX", "SKEWY", "FLIP", "TRANSLATEX", "TRANSLATEY"].includes(p.name.toUpperCase())));
         if (hasLift && !base.has("transition"))
             addDecl(base, "transition", "transform .15s ease");
         if (base.size > 0)

@@ -6,6 +6,7 @@
  * (their lines are reserved for a future release; see ast.ts).
  */
 import { getProp, walkBody } from "../ast.js";
+import { isValidCustomAttrName, isValidCustomAttrValue } from "../grammar.js";
 import { DATA_STRINGS, callLabel, dataFormButton, dataSchemaByName, dataViewEditable, dataViewLabels, dataViewTitle, effectiveSubmitMode, extractActions, extractApis, extractDataSchema, extractFunctions, extractPayments, extractSchedules, extractTriggers, joinHeaderLabel, labelFor, payLabel, proofDataClaim, rowCallLabel, } from "../data/schema.js";
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
 import { liveConfigScript, proofLiveClaim, substituteTemplate, } from "../live/model.js";
@@ -22,7 +23,9 @@ import { generatedClasses, styleDecls } from "./css.js";
 import { isQueryNode, queryBindings } from "./query.js";
 import { EFFECT_HOST_TAGS, PARTICLE_SPEEDS, containerEffectKinds, containerEffects, effectsInventory, proofEffectsClaim, revealTargets, } from "../effects/model.js";
 import { BADGE_URL, assembleWithProof, byteLen, contrastPairsHtml, extractResourceUrls, extractTokens, pageBadge, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget, tapTargetsHtml, proofCommentTag, proofMetaTag, } from "../proof.js";
-export const pluginHelpers = { escapeHtml, escapeAttr, getProp };
+import { isSafeCssValue, safeUrl } from "../safety.js";
+import { displayAttrValue, parseDisplayCondition, popupAttrValue, } from "../display/model.js";
+export const pluginHelpers = { escapeHtml, escapeAttr, safeUrl, getProp };
 /** Resolve a plugin command by its full or bare name. */
 export function pluginCommand(registry, node) {
     if (!registry)
@@ -56,19 +59,6 @@ function propTruthy(props, name) {
     if (prop.value === true)
         return true;
     return typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE";
-}
-/**
- * Block URL schemes that execute script. Everything else (http,
- * https, mailto, tel, fragments, relative paths, data:image) passes
- * through and is attribute-escaped at emission.
- */
-function safeUrl(url) {
-    const trimmed = url.trim();
-    if (/^(javascript|vbscript)\s*:/i.test(trimmed))
-        return "#";
-    if (/^data\s*:\s*text\/html/i.test(trimmed))
-        return "#";
-    return trimmed;
 }
 const LANGUAGES = {
     english: "en",
@@ -140,12 +130,6 @@ const SHADOW_CSS = {
     card: "0 12px 34px rgba(0,0,0,0.35)",
     soft: "0 6px 18px rgba(0,0,0,0.18)",
 };
-function isSafeCssValue(value) {
-    if (/[{};<>\n\r]/.test(value))
-        return false;
-    const lower = value.toLowerCase();
-    return !lower.includes("url(") && !lower.includes("expression(");
-}
 /**
  * Inline style for an element's instance props (spec 3.4 full
  * coverage, shared mapping with css.ts). Structural props
@@ -251,6 +235,25 @@ const INPUT_TYPES = {
  * label — all derived from the element's props and the page
  * inventory (the same source semantic validation uses).
  */
+/**
+ * Display-condition attributes: the runtime remainder of a
+ * SHOWWHEN/HIDEWHEN condition as JSON. A SHOWWHEN element
+ * starts hidden (revealed only when the runtime proves the
+ * condition); HIDEWHEN starts visible. Compile-decided
+ * conditions were already pruned/stripped in the compiler.
+ */
+function displayAttrs(props, startHidden = true) {
+    const showRaw = propString(props, "SHOWWHEN");
+    const hideRaw = propString(props, "HIDEWHEN");
+    if (showRaw === undefined && hideRaw === undefined)
+        return "";
+    const show = showRaw === undefined ? null : parseDisplayCondition(showRaw);
+    const hide = hideRaw === undefined ? null : parseDisplayCondition(hideRaw);
+    if ((showRaw !== undefined && show === null) || (hideRaw !== undefined && hide === null))
+        return "";
+    const hidden = startHidden && show !== null && show.length > 0 ? " hidden" : "";
+    return ` data-kelik-display="${escapeAttr(displayAttrValue(show, hide))}"${hidden}`;
+}
 function ixAttrs(props, ctx, includeShowIf = true) {
     let out = "";
     const id = propString(props, "ID");
@@ -277,6 +280,32 @@ function ixAttrs(props, ctx, includeShowIf = true) {
     const aria = propString(props, "ARIA");
     if (aria)
         out += ` aria-label="${escapeAttr(aria)}"`;
+    // Display conditions: runtime remainder only (compile-decided
+    // clauses were pruned/stripped earlier). Avoid a duplicate
+    // hidden attribute when an ID target already starts hidden.
+    const dsp = displayAttrs(props, !(id && ctx.ix.initiallyHidden.has(id)));
+    out += dsp;
+    out += customAttrs(props);
+    return out;
+}
+/**
+ * Custom attributes from ATTR "name" "value" lines. Re-validated
+ * here (allowlisted data- and aria- names, plain-text values) so
+ * codegen stays safe even when called without semantic analysis;
+ * the first occurrence of a name wins.
+ */
+function customAttrs(props) {
+    let out = "";
+    const seen = new Set();
+    for (const prop of props) {
+        if (prop.name.toUpperCase() !== "ATTR" || typeof prop.value !== "string")
+            continue;
+        const name = typeof prop.arg === "string" ? prop.arg.trim().toLowerCase() : "";
+        if (seen.has(name) || !isValidCustomAttrName(name) || !isValidCustomAttrValue(name, prop.value))
+            continue;
+        seen.add(name);
+        out += ` ${name}="${escapeAttr(prop.value)}"`;
+    }
     return out;
 }
 /**
@@ -631,6 +660,16 @@ function renderPropBlock(node, inForm, ctx) {
             }
             return `<video controls preload="metadata" playsinline src="${escapeAttr(src)}"${poster}${label}${cls}${style}${ixAttrs(props, ctx)}></video>`;
         }
+        case "Audio": {
+            // Native controls, never autoplay; TITLE is the accessible
+            // name. No visible text token (like plain VIDEO).
+            const src = safeUrl(propString(props, "SOURCE") ?? propString(props, "SRC") ?? "");
+            const title = propString(props, "TITLE") ?? "Audio";
+            const loop = propTruthy(props, "LOOP") ? " loop" : "";
+            const style = instanceStyle(props, "AUDIO");
+            const cls = classAttr(node, props, ctx);
+            return `<audio controls preload="metadata" src="${escapeAttr(src)}" aria-label="${escapeAttr(title)}"${loop}${cls}${style}${ixAttrs(props, ctx)}></audio>`;
+        }
     }
 }
 /**
@@ -680,7 +719,9 @@ function renderBind(node, ctx) {
         ? ` data-kelik-live="true" data-kelik-live-state="snapshot" data-kelik-live-rows="${binding.snapshot.length}"`
         : "";
     const empty = binding.snapshot.length === 0
-        ? `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
+        ? node.fallback !== undefined && node.fallback.length > 0
+            ? node.fallback.map((child) => renderNode(child, false, ctx, false)).join("")
+            : `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
         : `<p class="k-bind-empty" data-kelik-bind-empty hidden></p>`;
     const queryAttr = query ? ` data-kelik-query="${escapeAttr(binding.table)}"` : "";
     return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${queryAttr}${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
@@ -1148,9 +1189,9 @@ function renderNode(node, inForm, ctx, flow = false) {
                 const codeClass = classAttr(node, codeProps, ctx);
                 if (node.codeTitle !== undefined) {
                     const winClass = classAttr(node, codeProps, ctx, ["codewin"]);
-                    return `<div${winClass}${codeStyle}><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
+                    return `<div${winClass}${codeStyle}${ixAttrs(codeProps, ctx)}><div class="codebar"><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="cdot" aria-hidden="true"></span><span class="codetitle">${escapeHtml(node.codeTitle)}</span></div><pre><code>${body}</code></pre></div>`;
                 }
-                return `<pre${codeClass}${codeStyle}><code>${body}</code></pre>`;
+                return `<pre${codeClass}${codeStyle}${ixAttrs(codeProps, ctx)}><code>${body}</code></pre>`;
             }
             const tag = LEAF_TAGS[node.tag];
             // Spec 3.7 heading style overrides: CLASS + SIZE/WEIGHT/…
@@ -1159,7 +1200,7 @@ function renderNode(node, inForm, ctx, flow = false) {
             const leafProps = node.props ?? [];
             const leafStyle = instanceStyle(leafProps, node.tag);
             const leafClass = classAttr(node, leafProps, ctx);
-            return `<${tag}${leafClass}${leafStyle}>${accentHtml(node)}</${tag}>`;
+            return `<${tag}${leafClass}${leafStyle}${ixAttrs(leafProps, ctx)}>${accentHtml(node)}</${tag}>`;
         }
         case "Container": {
             const props = node.props ?? [];
@@ -1393,7 +1434,7 @@ function renderNode(node, inForm, ctx, flow = false) {
             // intercepts and POSTs JSON when JavaScript is available.
             const config = formConfig(node);
             const genName = ctx.genClasses?.get(node)?.name;
-            let attrs = ` class="kelik-form${genName ? ` ${genName}` : ""}" id="${formId}" data-kelik-form`;
+            let attrs = ` class="kelik-form${genName ? ` ${genName}` : ""}" id="${formId}" data-kelik-form` + displayAttrs(node.props ?? []);
             if (propTruthy(node.props ?? [], "STEPS"))
                 attrs += ` data-kelik-wizard="1"`;
             if (config.taintMode) {
@@ -1418,6 +1459,7 @@ function renderNode(node, inForm, ctx, flow = false) {
             if (config.subject)
                 attrs += ` data-subject="${escapeAttr(config.subject)}"`;
             attrs += ` data-success="${escapeAttr(config.success)}" data-error="${escapeAttr(config.error)}"`;
+            attrs += customAttrs(node.props ?? []);
             const honeypot = `<input type="checkbox" name="${HONEYPOT_FIELD}" class="kelik-honey" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none">`;
             const hidden = config.web3forms && config.key
                 ? `<input type="hidden" name="access_key" value="${escapeAttr(config.key)}">` +
@@ -1497,7 +1539,8 @@ function renderNode(node, inForm, ctx, flow = false) {
                 node.kind === "Button" ||
                 node.kind === "Input" ||
                 node.kind === "Video" ||
-                node.kind === "Slide") {
+                node.kind === "Slide" ||
+                node.kind === "Audio") {
                 return renderPropBlock(node, inForm, ctx);
             }
             return "";
@@ -1713,11 +1756,16 @@ function renderModal(node, inForm, ctx) {
     // Spec 3.11 no-JS fallback: without JavaScript the dialog
     // content shows inline instead of staying unreachable.
     ctx.modalCount = (ctx.modalCount ?? 0) + 1;
+    // A display-gated popup must not leak inline to no-JS
+    // visitors whose condition cannot be checked, so the
+    // fallback style skips gated dialogs.
     const noscript = ctx.modalCount === 1
-        ? `<noscript><style>dialog[data-kelik-modal]{display:block;position:static;max-width:100%;box-shadow:none}</style></noscript>`
+        ? `<noscript><style>dialog[data-kelik-modal]:not([data-kelik-display]){display:block;position:static;max-width:100%;box-shadow:none}</style></noscript>`
         : "";
+    const popup = popupAttrValue(node.props);
+    const popupAttr = popup === null ? "" : ` data-kelik-popup="${escapeAttr(popup)}"`;
     return (noscript +
-        `<dialog data-kelik-modal id="${escapeAttr(node.id)}" aria-label="${escapeAttr(title)}"${style}>` +
+        `<dialog data-kelik-modal id="${escapeAttr(node.id)}" aria-label="${escapeAttr(title)}"${style}${displayAttrs(node.props, false)}${popupAttr}>` +
         `<h2>${escapeHtml(title)}</h2>${inner}` +
         `<button type="button" class="k-modal-close" data-kelik-onclick="CLOSE:${escapeAttr(node.id)}">${escapeHtml(closeText)}</button>` +
         `</dialog>`);
@@ -1977,7 +2025,13 @@ export function astVisibleTokens(ast, registry, badgeText, live) {
                 const binding = liveByNode.get(node);
                 if (binding !== undefined) {
                     if (binding.snapshot.length === 0) {
-                        tokens.push(binding.emptyText);
+                        if (node.fallback !== undefined && node.fallback.length > 0) {
+                            for (const child of node.fallback)
+                                walk(child);
+                        }
+                        else {
+                            tokens.push(binding.emptyText);
+                        }
                     }
                     else {
                         for (const row of binding.snapshot) {
