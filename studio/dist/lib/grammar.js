@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.22";
+export const COMPILER_VERSION = "3.20.23";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -55,6 +55,7 @@ export const HEAD_PROPS = [
     { name: "DESCRIPTION", type: "string", required: false, description: "Meta description for search engines." },
     { name: "LANGUAGE", type: "string", required: false, description: "Page language, e.g. \"English\"." },
     { name: "AUTHOR", type: "string", required: false, description: "Page author." },
+    { name: "FAVICON", type: "string", required: false, description: "Site icon (browser tab) image path or URL, e.g. \"assets/logo.png\". Emits <link rel=\"icon\">; without it browsers request /favicon.ico and 404. Layout HEAD applies site-wide." },
     { name: "BUDGET", type: "string", required: false, description: "Page-weight budget contract, e.g. \"20KB\" (decimal units: 1KB = 1000 bytes, 1MB = 1000000 bytes; KiB/MiB are binary). Compilation fails with KL3022 when total page weight exceeds the budget: document + responsive-image variant bytes + measured local files the page references (images, fonts, media; 3.20 — a referenced local file the build cannot measure also fails KL3022). The diagnostic names the largest contributors. KL3021 when the format is invalid. A kelik.json \"budget\" sets the project default; a page BUDGET overrides it. Spec 3.10: append RELAXED \"reason\" (BUDGET \"20KB\" RELAXED \"hero video\") to downgrade an exceedance to warning KL3086 — the reason is recorded in the proof record; RELAXED without a reason is KL3088. BUDGET RELAXED \"reason\" alone relaxes the project default budget." },
     { name: "REQUESTS", type: "string", required: false, description: "Spec 3.10. External-request budget: the maximum number of distinct http(s) image/video URLs the page may load, e.g. REQUESTS \"3\". Compilation fails with KL3085 when the emitted page makes more external requests (the proof record's requests count); an invalid format is KL3087. Append RELAXED \"reason\" to downgrade an exceedance to warning KL3086 with the reason recorded in the proof. A kelik.json \"requestBudget\" sets the project default; a page REQUESTS overrides it." },
     { name: "BADGE", type: "boolean", required: false, description: "TRUE renders a small footer badge (\"Built with Kelik · {size} · verified\") linking to the Kelik commands page. Default FALSE; zero output cost when absent." },
@@ -67,6 +68,7 @@ export const HEAD_PROPS = [
     { name: "META", type: "string", required: false, description: "Spec 3.20.4. Repeatable custom meta tag: META \"name:robots\" \"index,follow\" or META \"property:og:locale\" \"en_GB\" (a bare key is a name; og:/twitter:/article: keys are properties). For SEO and site-verification tags. charset/viewport/refresh are reserved/refused; duplicate keys are refused; content is plain text up to 500 chars. Invalid entries are KL3176. Layout HEAD = site-wide, page wins per key." },
     { name: "FOOTERLINK", type: "string", required: false, description: "Spec 3.20.4. Repeatable footer link: FOOTERLINK \"Privacy\" \"https://example.com/privacy\" — https, mailto:, tel: or site-relative hrefs only. Rendered in a footer nav at the end of the page (external links rel=noopener). Invalid entries are KL3176. Layout HEAD = site-wide." },
     { name: "FOOTERTEXT", type: "string", required: false, description: "Spec 3.20.4. Repeatable plain-text footer line (copyright, address), escaped — never raw HTML. Up to 300 chars. Invalid entries are KL3176. Layout HEAD = site-wide." },
+    { name: "GLOBALCSS", type: "string", required: false, description: "Site-wide custom CSS, one CSS line per GLOBALCSS prop (repeatable). Written by Studio (Appearance → Customizer / Global Styles → Global custom CSS) into the layout HEAD when the site has a layout, otherwise every page HEAD; a page set replaces the layout set. Emitted verbatim after Kelik's generated CSS on every compiled page, so it overrides the default container/flex/col utilities. @import, external url()s, javascript:/vbscript:/data:text/html URLs, expression()/behavior/-moz-binding, markup and secret-key shapes are refused (KL3183); the proof record claims it unverified (bytes + hash)." },
     { name: "PUBLISHED", type: "string", required: false, description: "Spec 3.13. Article publication date as an ISO date or datetime (\\\"2026-12-11\\\" or \\\"2026-12-11T09:00:00Z\\\"). Emits article:published_time (with og:type article) and a schema.org BlogPosting JSON-LD block built from TITLE, DESCRIPTION, AUTHOR, CANONICAL and OGIMAGE, in both targets. A malformed date is KL3131. Kelik Studio's blog writes this on every post page." },
 ];
 /** Values allowed for BUSINESS TYPE (spec 3.5): schema.org types. */
@@ -147,7 +149,7 @@ export const STYLE_PROPS = [
     { name: "ASPECTMID", type: "string", required: false, description: "Spec 3.4. Like ASPECT, applied at viewport widths up to 1024px." },
     { name: "ASPECTSMALL", type: "string", required: false, description: "Spec 3.4. Like ASPECT, applied at viewport widths up to 760px." },
     { name: "POSITION", type: "string", required: false, description: "Spec 3.0/3.4. On IMAGE with a cover crop: \"top\", \"center\", \"bottom\", or exact CSS object-position percentages such as \"50% 62%\" (spec 3.4)." },
-    { name: "ICON", type: "string", required: false, description: "Spec 3.4. On LINK or BUTTON: URL of a small icon image drawn inside the pill/button before the text (e.g. a phone glyph). Pair with ICONSIZE." },
+    { name: "ICON", type: "string", required: false, description: "Spec 3.4. On LINK or BUTTON: a named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google — the four-colour Google G) or the URL of a small icon image, drawn before the text. Pair with ICONSIZE." },
     { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. Icon box size for ICON, e.g. \"17px\" (default \"17px\")." },
     { name: "MINWIDTH", type: "string", required: false, description: "Spec 3.4. On LINK or BUTTON: minimum pill/button width, e.g. \"200px\" (CSS min-width)." },
     { name: "SLIDEWIDTH", type: "string", required: false, description: "Spec 3.4. On CAROUSEL: fixed slide width, e.g. \"330px\"; slides scroll by one card and the next card peeks in. Unset divides the width by VISIBLE." },
@@ -168,7 +170,8 @@ export const STYLE_PROPS = [
     { name: "TAG", type: "string", required: false, description: "Spec 3.4. On SLIDE: structured caption tag pill text (right of the meta row)." },
     { name: "OPTIONS", type: "string", required: false, description: "Spec 3.4. On INPUT TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\"." },
     { name: "LABELSIZE", type: "string", required: false, description: "Spec 3.4. On INPUT: field label font size, e.g. \"14.72px\"." },
-    { name: "MARKER", type: "string", required: false, values: ["bullet", "check", "traffic"], description: "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets." },
+    { name: "MARKER", type: "string", required: false, values: ["bullet", "check", "traffic"], description: "Spec 3.4. On LIST: \"check\" draws check circles instead of bullets (MARKERCOLOR recolours them, e.g. pink on one price card and blue on the next); \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets." },
+    { name: "MARKERCOLOR", type: "string", required: false, description: "On LIST MARKER \"check\": tick circle colour as #RRGGBB, e.g. \"#E91E63\" pink or \"#1565C0\" blue. Default green." },
     { name: "STROKE", type: "string", required: false, description: "Spec 3.4. On TEXT or a heading style: outline-only text, e.g. \"2px #0b4fc0\" (CSS -webkit-text-stroke with transparent fill)." },
     { name: "GLOW", type: "string", required: false, description: "Spec 3.4. On a card DIV: a radial glow clipped to the card's top-right corner, e.g. \"rgba(43,127,255,0.35)\"." },
     { name: "BORDERLEFT", type: "string", required: false, description: "Spec 3.4. Left border only, e.g. \"1px solid rgba(255,255,255,0.07)\" (CSS border-left)." },
@@ -664,7 +667,7 @@ export const COMMANDS = [
         props: [],
         children: ["SLIDE"],
         example: "CAROUSEL\n    SLIDE\n        SOURCE \"/photos/one.jpg\"\n        ALT \"First pass\"\n        CAPTION \"Jobin — Passed in Leighton Buzzard\"\n    END\n    SLIDE\n        SOURCE \"/photos/two.jpg\"\n        ALT \"Second pass\"\n    END\nEND",
-        description: "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). Non-SLIDE children warn KL3025.",
+        description: "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). DIV/SECTION children are content slides and a BIND child turns each data row into a slide (reviews carousel); other children warn KL3025.",
     },
     {
         name: "CALLBAR",
@@ -762,7 +765,7 @@ export const COMMANDS = [
             { name: "SIZE", type: "string", required: false, description: "Spec 3.4. Font size for this link/pill, e.g. \"16px\" (default: the base size). Plain links take the LINK rule's SIZE when set." },
             { name: "WEIGHT", type: "string", required: false, description: "Spec 3.4. Font weight for this link, e.g. \"700\"." },
             { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Pill padding, e.g. \"14px 26px\": the pill height is the text line-height plus the vertical padding and borders (CSS box model)." },
-            { name: "ICON", type: "string", required: false, description: "Spec 3.4. URL of a small icon drawn inside the pill before the text (e.g. a phone glyph)." },
+            { name: "ICON", type: "string", required: false, description: "Spec 3.4. Named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google) or icon image URL, drawn inside the pill before the text." },
             { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")." },
             { name: "ICONONLY", type: "boolean", required: false, description: "Named social ICON only; TEXT becomes the accessible label." },
             { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between the icon and the label (default 12.4px)." },
@@ -798,7 +801,7 @@ export const COMMANDS = [
             { name: "INLINE", type: "boolean", required: false, description: "Spec 3.1. TRUE makes the button flow in a wrapping row with neighbouring INLINE buttons/links instead of taking its own line." },
             { name: "SIZE", type: "string", required: false, description: "Spec 3.4. Button font size, e.g. \"16px\" (default: the base size)." },
             { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Button padding, e.g. \"14px 26px\": the height is the text line-height plus the vertical padding and borders (CSS box model)." },
-            { name: "ICON", type: "string", required: false, description: "Spec 3.4. URL of a small icon drawn inside the button before the text." },
+            { name: "ICON", type: "string", required: false, description: "Spec 3.4. Named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google) or icon image URL, drawn inside the button before the text." },
             { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")." },
             { name: "ICONONLY", type: "boolean", required: false, description: "Named social ICON only; TEXT becomes the accessible label." },
             { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between the icon and the label (default 12.4px)." },
@@ -830,6 +833,7 @@ export const COMMANDS = [
             { name: "TYPE", type: "string", required: true, values: [...INPUT_TYPES], description: "Field type (KL3008 otherwise)." },
             { name: "NAME", type: "string", required: true, description: "Field name; also derives the element ID, so names must be unique per page (KL3013)." },
             { name: "PLACEHOLDER", type: "string", required: false, description: "Placeholder text shown in the empty field." },
+            { name: "LABEL", type: "string", required: false, description: "Visible field label shown above the field. Defaults to NAME humanised (availability_time -> Availability time); NAME itself is the submission key." },
             { name: "REQUIRED", type: "boolean", required: false, description: "TRUE makes the field required." },
             { name: "OPTIONS", type: "string", required: false, description: "Spec 3.4. For TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\". The PLACEHOLDER is the empty prompt. Spec 3.11: for TYPE \"PILLS\" the same list renders as tappable pill multi-select checkboxes (at least two options; KL3113 otherwise)." },
             { name: "FULL", type: "string", required: false, description: "Spec 3.4. \"true\" spans both columns of a 2-column FORM grid." },
@@ -1962,6 +1966,7 @@ export const ERROR_CODES = [
     { code: "KL3180", meaning: "Invalid popup rule: a MODAL TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE value is malformed, a TRIGGER element:<id> names no element on the page, CLOSEAFTERSUBMIT is not true/false, or a popup-rule prop sits on something that is not a MODAL (error). Triggers: load:<delay>, scroll:<percent>, element:<id>, idle:<delay>, exit." },
     { code: "KL3181", meaning: "Invalid full-bleed section: FULLBLEED on a non-SECTION element, or a malformed FULLBLEED value (error). Write FULLBLEED \"true\" (or bare SECTION FULLBLEED) on the SECTION." },
     { code: "KL3182", meaning: "Invalid carousel controls: CONTROLS on a non-CAROUSEL element (error). Write CONTROLS \"overlay\" or CONTROLS \"below\" on the CAROUSEL." },
+    { code: "KL3183", meaning: "Invalid global custom CSS: HEAD GLOBALCSS lines contain @import, an external url(), a javascript:/vbscript:/data:text/html URL, expression()/behavior/-moz-binding, HTML markup, a secret-key shape, unbalanced braces/brackets/quotes/comments, or more than 20000 characters (error). The message says in plain language what to remove; edit it in Studio under Appearance → Customizer / Global Styles." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

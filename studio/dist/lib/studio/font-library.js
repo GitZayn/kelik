@@ -138,6 +138,108 @@ export function selfHostedFontEntry(family, path, weights = [400, 700], category
         throw new Error(problems[0]);
     return font;
 }
+/* ------------------------------------------------------------------ */
+/* Custom font uploads                                                 */
+/* ------------------------------------------------------------------ */
+export const CUSTOM_FONT_MAX_BYTES = 5_000_000;
+const WEIGHT_WORDS = {
+    thin: 100, extralight: 200, ultralight: 200, light: 300,
+    regular: 400, normal: 400, book: 400, medium: 500,
+    semibold: 600, demibold: 600, bold: 700, extrabold: 800,
+    ultrabold: 800, black: 900, heavy: 900,
+};
+function fontFormatFromMagic(bytes) {
+    if (bytes.length < 4)
+        return null;
+    const tag = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+    if (tag === "wOF2")
+        return "woff2";
+    if (tag === "wOFF")
+        return "woff";
+    if (tag === "OTTO")
+        return "otf";
+    if (tag === "true" || tag === "typ1")
+        return "ttf";
+    if (bytes[0] === 0 && bytes[1] === 1 && bytes[2] === 0 && bytes[3] === 0)
+        return "ttf";
+    return null;
+}
+/**
+ * Validate an uploaded custom font file by its actual bytes
+ * (magic signature must match the extension — a renamed image
+ * or script is refused), and derive the family, weight, style
+ * and site path it will ship at. Family/weight can be given
+ * explicitly; otherwise they are read from the file name, e.g.
+ * "MyBrand-BoldItalic.woff2" -> family "My Brand", 700, italic.
+ * Throws plain-language errors.
+ */
+export function inspectFontUpload(filename, bytes, options = {}) {
+    const base = filename.split(/[\\/]/).pop() ?? "";
+    const ext = (/\.([a-z0-9]+)$/i.exec(base)?.[1] ?? "").toLowerCase();
+    if (!["woff2", "woff", "ttf", "otf"].includes(ext)) {
+        throw new Error("Custom fonts must be .woff2, .woff, .ttf or .otf files.");
+    }
+    if (bytes.length === 0)
+        throw new Error("That font file is empty.");
+    if (bytes.length > CUSTOM_FONT_MAX_BYTES) {
+        throw new Error(`That font file is too large (${Math.round(bytes.length / 100000) / 10} MB, max 5 MB) — use a .woff2 version if you have one.`);
+    }
+    const format = fontFormatFromMagic(bytes);
+    if (format === null) {
+        throw new Error("That file is not a real font — its contents do not match any font format. Upload the original .woff2/.woff/.ttf/.otf file.");
+    }
+    if (format !== ext) {
+        throw new Error(`That file is really a .${format} font but is named .${ext} — rename it to .${format} and upload again.`);
+    }
+    const stem = base.slice(0, base.length - ext.length - 1);
+    const words = stem
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .split(/[-_\s]+/)
+        .filter(Boolean);
+    let weight = options.weight;
+    let style = options.style;
+    const familyWords = [];
+    for (const word of words) {
+        const lower = word.toLowerCase();
+        const joined = lower.replace(/italic$/, "");
+        if (lower === "italic" || lower === "oblique") {
+            style = style ?? "italic";
+            continue;
+        }
+        if (lower.endsWith("italic") && WEIGHT_WORDS[joined] !== undefined) {
+            weight = weight ?? WEIGHT_WORDS[joined];
+            style = style ?? "italic";
+            continue;
+        }
+        if (WEIGHT_WORDS[lower] !== undefined) {
+            weight = weight ?? WEIGHT_WORDS[lower];
+            continue;
+        }
+        if (/^[1-9]00$/.test(lower)) {
+            weight = weight ?? Number(lower);
+            continue;
+        }
+        if (lower === "variable" || lower === "vf")
+            continue;
+        familyWords.push(word.charAt(0).toUpperCase() + word.slice(1));
+    }
+    const family = (options.family ?? familyWords.join(" ")).trim();
+    if (family === "" || family.length > 60 || !SAFE_FAMILY.test(family)) {
+        throw new Error("Give the font a plain family name like My Brand (letters, numbers and spaces).");
+    }
+    weight = weight ?? 400;
+    if (!Number.isInteger(weight) || weight < 100 || weight > 900 || weight % 100 !== 0) {
+        throw new Error("Font weight must be a hundred from 100 to 900, e.g. 400 or 700.");
+    }
+    style = style ?? "normal";
+    const slug = family.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const path = `fonts/${slug}-${weight}${style === "italic" ? "-italic" : ""}.${format}`;
+    return { family, path, weight, style, format, bytes: bytes.length };
+}
+/** Library entry for an uploaded custom font (self-hosted). */
+export function customFontEntry(upload) {
+    return selfHostedFontEntry(upload.family, upload.path, [upload.weight]);
+}
 function applySpanEdits(source, edits) {
     const lines = source.split("\n");
     const offset = (line, column) => {

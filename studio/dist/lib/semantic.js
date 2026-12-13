@@ -18,6 +18,7 @@ import { isAllowedUrl, isSafeCssValue } from "./safety.js";
 import { getProp, walkBody } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
 import { headExtras, validateHeadExtras } from "./head-extras.js";
+import { globalCssFromAst, validateGlobalCss } from "./global-css.js";
 import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
 import { EFFECT_HOST_TAGS, EFFECT_KINDS, EFFECT_OPTIONS, PARTICLE_MAX_COUNT, PARTICLE_PAGE_MAX, containerEffects, effectChildren, resolveEffect, revealTargets, } from "./effects/model.js";
 import { ID_VERBS, REVEAL_KINDS, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseHours, parseShowIf, } from "./interactions/model.js";
@@ -2713,7 +2714,7 @@ class Analyzer {
         const seen = new Set();
         for (const prop of props) {
             // Spec 3.20.4: LINK/META/FOOTERLINK/FOOTERTEXT repeat by design.
-            if (context === "HEAD" && ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name))
+            if (context === "HEAD" && ["LINK", "META", "FOOTERLINK", "FOOTERTEXT", "GLOBALCSS"].includes(prop.name))
                 continue;
             // ATTR repeats by design (one line per custom attribute);
             // duplicate attribute names are KL3010 in checkCustomAttrs.
@@ -2869,6 +2870,14 @@ class Analyzer {
         const extrasProblems = validateHeadExtras(headExtras({ page }), getProp(head.props, "CANONICAL") !== undefined);
         for (const problem of extrasProblems) {
             this.reportError("KL3176", problem.message, problem.prop.span);
+        }
+        // Site-wide custom CSS (HEAD GLOBALCSS lines): same plain-
+        // language rules Studio checks before saving.
+        const globalCssProp = head.props.find((p) => p.name === "GLOBALCSS");
+        if (globalCssProp !== undefined) {
+            for (const problem of validateGlobalCss(globalCssFromAst({ page }))) {
+                this.reportError("KL3183", problem, globalCssProp.span);
+            }
         }
     }
     // ------------------------------------------------------------------
@@ -5761,14 +5770,20 @@ class Analyzer {
                         }
                     }
                     if (node.tag === "CAROUSEL") {
-                        const slides = node.children.filter((c) => c.kind === "Slide" || (c.kind === "Container" && (c.tag === "DIV" || c.tag === "SECTION")));
+                        // A BIND child is a slide source too: one slide per
+                        // snapshot row (the reviews-plugin shape — a data table
+                        // of review cards in a carousel).
+                        const slides = node.children.filter((c) => c.kind === "Slide" || c.kind === "Bind" || (c.kind === "Container" && (c.tag === "DIV" || c.tag === "SECTION")));
                         if (slides.length === 0) {
-                            this.reportWarning("KL3025", "CAROUSEL has no slides: add SLIDE blocks or DIV/SECTION content slides", node.span);
+                            this.reportWarning("KL3025", "CAROUSEL has no slides: add SLIDE blocks, DIV/SECTION content slides, or a BIND over a data table", node.span);
                         }
                         for (const child of node.children) {
-                            const ok = child.kind === "Slide" || (child.kind === "Container" && (child.tag === "DIV" || child.tag === "SECTION"));
+                            const ok = child.kind === "Slide" || child.kind === "Bind" || (child.kind === "Container" && (child.tag === "DIV" || child.tag === "SECTION"));
                             if (!ok) {
-                                this.reportWarning("KL3025", "CAROUSEL child is not a slide: a carousel holds SLIDE, DIV or SECTION slides", child.span);
+                                this.reportWarning("KL3025", "CAROUSEL child is not a slide: a carousel holds SLIDE, DIV or SECTION slides, or a BIND whose rows become slides", child.span);
+                            }
+                            if (child.kind === "Bind" && child.live) {
+                                this.reportWarning("KL3025", "LIVE BIND inside CAROUSEL renders its build-time snapshot only: the live runtime cannot rebuild carousel slides, so drop LIVE (rebuild to refresh) or move the BIND outside the CAROUSEL", child.span);
                             }
                         }
                     }
@@ -6153,7 +6168,7 @@ class Analyzer {
         this.checkUrlProp(getProp(node.props, "SOURCE"), label);
         this.checkUrlProp(getProp(node.props, "SRC"), label);
         const iconProp = getProp(node.props, "ICON");
-        if (!(iconProp && typeof iconProp.value === "string" && ["facebook", "instagram", "tiktok", "whatsapp", "phone", "mail", "map-pin", "star"].includes(iconProp.value.trim().toLowerCase()))) {
+        if (!(iconProp && typeof iconProp.value === "string" && ["facebook", "instagram", "tiktok", "whatsapp", "phone", "mail", "map-pin", "star", "google"].includes(iconProp.value.trim().toLowerCase()))) {
             this.checkUrlProp(iconProp, label);
         }
         this.checkUrlProp(getProp(node.props, "POSTER"), label);
