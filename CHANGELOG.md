@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.6] — Feature-test fixes (2026-12-13)
+
+- QA/repair now load installed project components (business template QA passes; no KL3070 for Hero/Pricing/Reviews/ContactForm).
+- `kelik assets` processes direct png/webp targets, image-only directories, and component/USE-referenced images.
+- Editor Studio first setup enforces database first, then owner login; local-only labelled; database locked after setup (export/import only, change means starting over) with corrected copy.
+- Form Inbox screen added to editor Studio navigation, backed by the website's own database with honest empty states.
+
 ## [3.20.5] — Studio logins in the website's own database (2026-12-13)
 
 - **One Studio, one website:** every website gets its own Studio
