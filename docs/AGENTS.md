@@ -520,9 +520,15 @@ belongs inside FORM; INPUT NAMEs must be unique per page.
 **Multi-page projects (3.5):** `INCLUDE "partials/x.kelik"` splices
 a partial's body nodes (nesting + cycle detection, KL3038; spans
 name the partial file). A layout file (`LAYOUT "main"` + HEAD/STYLE/
-BODY with one `SLOT "content"`) wraps pages that declare
-`LAYOUT "main"` — page HEAD/STYLE win per property, the page BODY
-fills the slot (KL3039/KL3012 on misuse). `PAGES` inside a layout
+BODY with one `SLOT "content"`) is the website's one header/footer:
+in a project build the shared layout (`main`, else first declared,
+else on-disk `layouts/main.kelik`) wraps EVERY page automatically
+(pages, posts, archive, single, 404, search, shop) — do not repeat
+the header/footer per page. Edit the layout once, all pages update.
+`LAYOUT "none"` on a page is the explicit hide; a page's duplicate
+top-level HEADER/FOOTER is dropped with a KL3039 warning. Page
+HEAD/STYLE win per property, the page BODY fills the slot
+(KL3039/KL3012 on misuse). `PAGES` inside a layout
 NAV expands to links from `kelik.json` `pages` (entries with
 `"nav": false` are built but unlisted), marking the current page
 ACTIVE. Any prop value may be `TOKEN "name"`, resolved from

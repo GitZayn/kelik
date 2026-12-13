@@ -2330,6 +2330,19 @@ zero or multiple slots, a missing layout file, or a name mismatch
 is **KL3039**; a layout page without `BODY` is KL3012. Layouts do
 not nest. `SLOT` outside a layout is KL3039.
 
+**One header, one footer (3.20.13).** In a project build the
+shared layout — `main` when declared, else the first declared
+layout, else an on-disk `layouts/main.kelik` — is the website's
+one header/footer and applies automatically to every page
+(pages, posts, archive, single, 404, search, shop), whether or
+not the page repeats `LAYOUT "main"`. Editing the layout once
+updates every page. A page hides the shared chrome only
+explicitly, with `LAYOUT "none"`. When the layout already carries
+a top-level `HEADER`/`FOOTER`, a page's own top-level copy is
+left out with a KL3039 warning, so chrome never doubles or
+differs between pages (the current-page nav highlight is the
+only per-page difference).
+
 **`PAGES`** (body command, normally inside a layout `NAV`) expands
 to one `LINK` per `kelik.json` `pages` entry with `"nav"` not
 false, in list order, marking the link whose `path` matches the

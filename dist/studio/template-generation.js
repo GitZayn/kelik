@@ -94,17 +94,28 @@ function postListLines(posts, fromPath) {
     }
     return lines;
 }
-function partSource(state, kind) {
+function partSource(state, kind, siteTitle = "") {
     const part = state.parts.find((p) => p.kind === kind);
-    // Seeded starter parts ("Your site") are not real site chrome;
-    // including them would publish placeholder text.
-    if (!part || part.seeded)
+    if (part && !part.seeded)
+        return part.source.trim();
+    // Same header/footer on every page: even before the owner edits
+    // the header/footer parts, generated pages (single, archive,
+    // 404, search) carry the website's chrome — built from the real
+    // site title, never the seeded "Your site" placeholder. Editing
+    // the part once in Appearance → Site editor replaces this on
+    // every generated page at the next build.
+    if (kind === "sidebar")
         return null;
-    return part.source.trim();
+    const name = siteTitle.trim();
+    if (name === "")
+        return null;
+    return kind === "header"
+        ? ["HEADER", `    H2 ${q(name)}`, "END HEADER"].join("\n")
+        : ["FOOTER", `    P ${q(`© ${name}`)}`, "END FOOTER"].join("\n");
 }
 function assemble(state, body, options) {
     const pieces = [];
-    const header = partSource(state, "header");
+    const header = partSource(state, "header", options.siteTitle);
     if (header)
         pieces.push(header);
     pieces.push(body.trim());
@@ -113,7 +124,7 @@ function assemble(state, body, options) {
         if (sidebar)
             pieces.push(sidebar);
     }
-    const footer = partSource(state, "footer");
+    const footer = partSource(state, "footer", options.siteTitle);
     if (footer)
         pieces.push(footer);
     return `${pieces.join("\n\n")}\n`;
@@ -136,7 +147,7 @@ export function generateSitePages(state, input) {
             path,
             file,
             title,
-            source: assemble(state, expansion.source, { sidebar }),
+            source: assemble(state, expansion.source, { sidebar, siteTitle }),
             templateId,
             seeded,
             warnings: [
