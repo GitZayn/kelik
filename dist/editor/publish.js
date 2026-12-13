@@ -286,7 +286,7 @@ export function buildSite(project, files, now = new Date()) {
     // report each once.
     const seenProblems = new Set();
     const dedupedProblems = problems.filter((p) => {
-        const key = `${p.code}|${p.plain}`;
+        const key = `${p.plain}|${p.technical}`;
         if (seenProblems.has(key))
             return false;
         seenProblems.add(key);

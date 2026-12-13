@@ -48,7 +48,7 @@ import { ROLE_LABELS, STUDIO_ROLES, acceptInvite, changeRole, finishPasswordRese
 import { base64ToBytes, buildSiteBundle, bytesToBase64, isTextBundlePath, planSiteImport, siteBundleFromZip, siteBundleToZip, validateSiteBundle, } from "../studio/site-transfer.js";
 import { applyExtensionSettings, insertExtension, installExtension, listExtensions, uninstallExtension, } from "../studio/extensions.js";
 import { addPage, applyMenus, deletePage, getMenus } from "../studio/menus.js";
-import { applyHeadFooter, applyHeaderFooterDesignToStore, getHeadFooter } from "../studio/head-footer.js";
+import { applyHeadFooter, applyNamedHeaderFooterDesignToStore, assignHeaderFooterToPage, getHeadFooter, getHeaderFooterLibrary } from "../studio/head-footer.js";
 import { applySiteTools, getSiteTools } from "../studio/site-tools-store.js";
 import { parseSiteTools } from "../studio/site-tools.js";
 import { applyBadge, getBadge } from "../studio/badge.js";
@@ -1511,8 +1511,21 @@ export class EditorApi {
             await this.audit(session.username, "head-footer", `Head & footer updated (${scope}${file ? ` ${file}` : ""})`);
             return { status: 200, json: { ok: true, draft: true, headFooter } };
         }
+        if (action === "header-footer-library" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, library: getHeaderFooterLibrary(store) } };
+        }
+        if (action === "header-footer-library" && rest[1] === "assign" && req.method === "POST") {
+            const body = this.bodyObject(req, ["file", "layout"]);
+            const file = this.str(body.file ?? "", "file", 300);
+            const layout = body.layout === null || body.layout === undefined
+                ? null
+                : this.str(body.layout, "layout", 100);
+            const library = await assignHeaderFooterToPage(store, file, layout);
+            await this.audit(session.username, "header-footer-library", `Page ${file} assigned header/footer ${layout ?? "default"}`);
+            return { status: 200, json: { ok: true, draft: true, library } };
+        }
         if (action === "header-footer-design" && rest[1] === "apply" && req.method === "POST") {
-            const body = this.bodyObject(req, ["design"]);
+            const body = this.bodyObject(req, ["design", "name"]);
             const raw = body.design;
             if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
                 throw new EditorError("KE-REQUEST", "The header/footer design was not understood.");
@@ -1529,6 +1542,9 @@ export class EditorApi {
                         throw new EditorError("KE-REQUEST", "Too many items in one column.");
                     return {
                         id: `col-${ci}`,
+                        className: this.str(c?.className ?? "", "className", 200),
+                        htmlId: this.str(c?.htmlId ?? "", "htmlId", 100),
+                        customCss: this.str(c?.customCss ?? "", "customCss", 2000),
                         items: items.map((it, ii) => {
                             const r = it;
                             const kind = kinds.includes(r?.kind) ? r.kind : "text";
@@ -1570,9 +1586,9 @@ export class EditorApi {
                     bottomText: this.str(footer.bottomText ?? "", "bottomText", 300),
                 },
             };
-            const saved = await applyHeaderFooterDesignToStore(store, design);
+            const saved = await applyNamedHeaderFooterDesignToStore(store, design, this.str(body.name ?? "main", "name", 100));
             await this.audit(session.username, "header-footer-design", `Custom header/footer design saved (${saved.file})`);
-            return { status: 200, json: { ok: true, draft: true, file: saved.file } };
+            return { status: 200, json: { ok: true, draft: true, file: saved.file, name: saved.name } };
         }
         if (action === "badge" && rest[1] === undefined && req.method === "GET") {
             return { status: 200, json: { ok: true, badge: getBadge(store) } };

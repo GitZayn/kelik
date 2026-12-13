@@ -88,6 +88,8 @@ export interface BoxStyle {
     tr?: number;
     /** Fixed box width / height (px). */
     wpx?: number;
+    /** Width as a percentage of the parent (WIDTH "50%" / col-N). */
+    wpc?: number;
     hpx?: number;
     /** Spec 3.4: width in ch units (zero-glyph widths of the box font). */
     wch?: number;
@@ -126,7 +128,7 @@ export interface BoxStyle {
     blur?: number;
     /** Spec 3.4: inline wrapping flow for children. */
     wrap?: number;
-    /** Spec 3.4 LIST marker: "check". */
+    /** Spec 3.4 LIST marker: "check" | "traffic". */
     marker?: string;
     /** Spec 3.4 CAROUSEL props carried on the box style. */
     sw?: number;
@@ -187,6 +189,10 @@ export interface BoxStyle {
     ovl?: 1;
     feat?: 1;
     peek?: 1;
+    /** FULLBLEED "true" section: spans the viewport width. */
+    fb?: 1;
+    /** CAROUSEL CONTROLS: "overlay" (arrows/dots over the slides). */
+    ctl?: string;
 }
 export interface SlideScene {
     src: string;

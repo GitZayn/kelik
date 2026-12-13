@@ -54,6 +54,7 @@
 import { parse, parseBodyFragment } from "../parser.js";
 import { isValidCustomAttrName, isValidCustomAttrValue } from "../grammar.js";
 import { print } from "../printer.js";
+import { UTILITY_CLASS_NAMES, isUtilityClass } from "../utility-classes.js";
 import { parseDisplayCondition, parsePopupDevices, parsePopupFrequency, parsePopupReferrers, parsePopupSchedule, parsePopupTriggers, } from "../display/model.js";
 /* ------------------------------------------------------------------ */
 /* Parsing helpers                                                     */
@@ -1300,7 +1301,10 @@ export function validateClassNames(input) {
 /** All class names defined in the page STYLES block (reuse suggestions). */
 export function listSiteClasses(source) {
     const ast = parseOrThrow(source);
-    return (ast.page?.styles?.classes ?? []).map((d) => d.name);
+    const own = (ast.page?.styles?.classes ?? []).map((d) => d.name);
+    // Default row/col utility classes are always available and are
+    // offered as class-field suggestions in both Studios.
+    return [...UTILITY_CLASS_NAMES, ...own.filter((n) => !isUtilityClass(n))];
 }
 /** All element ids already used on the page. */
 export function listPageIds(source) {
@@ -1338,8 +1342,10 @@ export function setElementClasses(source, sectionIndex, nodePath, input) {
         throw new Error(`This ${kindOf(section)} cannot carry classes — select the block or an element inside it instead.`);
     }
     const kept = appliedClassNames(section).filter((n) => n.startsWith("studio-"));
-    for (const name of names)
-        ensureClassDef(page, name, section.span ?? FALLBACK_SPAN);
+    for (const name of names) {
+        if (!isUtilityClass(name))
+            ensureClassDef(page, name, section.span ?? FALLBACK_SPAN);
+    }
     upsertProp(props, "CLASS", [...names, ...kept].join(" "), section.span ?? FALLBACK_SPAN);
     return preserveLayerMeta(source, print(ast));
 }
@@ -1500,6 +1506,20 @@ export function readCustomCss(source) {
  */
 export const CSS_PANEL_GROUPS = [
     {
+        id: "size",
+        label: "Size & layout",
+        fields: [
+            { prop: "WIDTH", label: "Container width", kind: "text", placeholder: "full / 100% / 600px / fit" },
+            { prop: "MAXWIDTH", label: "Max width", kind: "text", placeholder: "1100px" },
+            { prop: "MINWIDTH", label: "Min width", kind: "text", placeholder: "200px" },
+            { prop: "HEIGHT", label: "Height", kind: "text", placeholder: "auto / 340px" },
+            { prop: "MINHEIGHT", label: "Min height", kind: "text", placeholder: "240px" },
+            { prop: "DISPLAY", label: "Display", kind: "select", options: ["", "block", "flex", "grid", "inline-block", "none"],
+                optionLabels: { none: "None (hidden on this device)" } },
+            { prop: "OVERFLOW", label: "Overflow", kind: "select", options: ["", "visible", "hidden"] },
+        ],
+    },
+    {
         id: "spacing",
         label: "Spacing",
         fields: [
@@ -1547,20 +1567,6 @@ export const CSS_PANEL_GROUPS = [
                 optionLabels: { "50% 50%": "Centre", "50% 0%": "Top centre", "50% 100%": "Bottom centre", "0% 50%": "Left centre", "100% 50%": "Right centre" } },
             { prop: "OVERLAY", label: "Overlay wash", kind: "select", options: ["", "dark", "light"],
                 optionLabels: { dark: "Dark wash (white text)", light: "Light wash (dark text)" } },
-        ],
-    },
-    {
-        id: "size",
-        label: "Size & layout",
-        fields: [
-            { prop: "WIDTH", label: "Width", kind: "text", placeholder: "100% / 600px / fit" },
-            { prop: "MAXWIDTH", label: "Max width", kind: "text", placeholder: "1100px" },
-            { prop: "MINWIDTH", label: "Min width", kind: "text", placeholder: "200px" },
-            { prop: "HEIGHT", label: "Height", kind: "text", placeholder: "auto / 340px" },
-            { prop: "MINHEIGHT", label: "Min height", kind: "text", placeholder: "240px" },
-            { prop: "DISPLAY", label: "Display", kind: "select", options: ["", "block", "flex", "grid", "inline-block", "none"],
-                optionLabels: { none: "None (hidden on this device)" } },
-            { prop: "OVERFLOW", label: "Overflow", kind: "select", options: ["", "visible", "hidden"] },
         ],
     },
     {

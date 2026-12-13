@@ -60,6 +60,23 @@ function propTruthy(props, name) {
         return true;
     return typeof prop.value === "string" && prop.value.trim().toUpperCase() === "TRUE";
 }
+/** FULLBLEED "true" on a SECTION (instance prop or SECTION rule). */
+function isFullbleed(props, ctx) {
+    if (propTruthy(props, "FULLBLEED"))
+        return true;
+    if (propString(props, "FULLBLEED") !== undefined)
+        return false;
+    return (ruleProp(ctx, "SECTION", "FULLBLEED") ?? "").trim().toLowerCase() === "true";
+}
+/** PADDING "0" (every side zero): a full-bleed section's inner
+ * content runs edge-to-edge instead of staying in the column. */
+function paddingIsZero(props, ctx, tag) {
+    const raw = propString(props, "PADDING") ?? ruleProp(ctx, tag, "PADDING");
+    if (raw === undefined)
+        return false;
+    const parts = raw.trim().split(/\s+/).filter(Boolean);
+    return parts.length > 0 && parts.every((p) => /^0(?:\.0+)?(?:px)?$/.test(p));
+}
 const LANGUAGES = {
     english: "en",
     urdu: "ur",
@@ -178,10 +195,18 @@ function instanceDecls(props, tag) {
     // alignX); text-align alone would not move the box.
     const width = (get("WIDTH") ?? "").trim().toLowerCase();
     const align = (get("ALIGN") ?? "").trim().toLowerCase();
-    if (align === "center" && (width === "fit" || /^[0-9.]+px$/.test(width))) {
+    // WIDTH "full" is the container-width control's full option.
+    if (width === "full" && !decls.some((d) => d.startsWith("width:"))) {
+        decls.push("width:100%");
+    }
+    const sized = width === "fit" || /^[0-9.]+(px|%)$/.test(width);
+    const hasMargin = decls.some((d) => d.startsWith("margin"));
+    if (!hasMargin && sized && align !== "left" && align !== "right") {
+        // A custom-width container/section centres in its parent
+        // (canvas alignX centre default for explicit widths).
         decls.push("margin-left:auto", "margin-right:auto");
     }
-    if (align === "right" && (width === "fit" || /^[0-9.]+px$/.test(width))) {
+    if (align === "right" && sized) {
         decls.push("margin-left:auto");
     }
     const icg = get("ICONGAP");
@@ -1311,8 +1336,18 @@ function renderNode(node, inForm, ctx, flow = false) {
                 // peeks from the edge and arrows disable at the ends.
                 const peek = propTruthy(props, "PEEK");
                 const peekAttrs = peek ? ` data-kelik-peek="1" data-wrap="0"` : "";
-                const carClasses = peek ? ["car", "car-peek"] : ["car"];
-                return `<div${classAttr(node, props, ctx, carClasses)} data-car${peekAttrs}${combined}${ix}><div class="car-track">${figures}</div><div class="car-ctl"><button type="button" class="car-prev" aria-label="Previous slides"><span aria-hidden="true">‹</span></button><div class="car-dots">${dots}</div><button type="button" class="car-next" aria-label="Next slides"><span aria-hidden="true">›</span></button></div></div>`;
+                // CONTROLS "overlay": arrows + dots over the slides
+                // (absolute, see css.ts); default "below" keeps the row.
+                const overlayControls = (propString(props, "CONTROLS") ?? ruleProp(ctx, "CAROUSEL", "CONTROLS") ?? "")
+                    .trim()
+                    .toLowerCase() === "overlay";
+                const controlsAttrs = overlayControls ? ` data-kelik-controls="overlay"` : "";
+                const carClasses = [
+                    "car",
+                    ...(peek ? ["car-peek"] : []),
+                    ...(overlayControls ? ["car-overlay"] : []),
+                ];
+                return `<div${classAttr(node, props, ctx, carClasses)} data-car${peekAttrs}${controlsAttrs}${combined}${ix}><div class="car-track">${figures}</div><div class="car-ctl"><button type="button" class="car-prev" aria-label="Previous slides"><span aria-hidden="true">‹</span></button><div class="car-dots">${dots}</div><button type="button" class="car-next" aria-label="Next slides"><span aria-hidden="true">›</span></button></div></div>`;
             }
             if (node.tag === "MAIN") {
                 // Spec 3.6: MAIN is the skip-to-content target.
@@ -1349,6 +1384,15 @@ function renderNode(node, inForm, ctx, flow = false) {
                 propString(props, "BACKGROUND") !== undefined ||
                 ruleProp(ctx, node.tag, "BACKGROUND") !== undefined;
             const isBandTag = node.tag === "HEADER" || node.tag === "SECTION" || node.tag === "FOOTER";
+            // FULLBLEED "true": viewport-width section breaking out of
+            // the content column; inner stays in .wrap unless PADDING "0".
+            const fullbleed = node.tag === "SECTION" && isFullbleed(props, ctx);
+            const fbOpen = fullbleed && paddingIsZero(props, ctx, node.tag);
+            const fbClass = fullbleed ? ["band", "k-fullbleed"] : [];
+            const fbAttrs = fullbleed ? ` data-kelik-fullbleed="1"` : "";
+            const wrapInner = (html) => fullbleed
+                ? `<div class="wrap${fbOpen ? " k-fullbleed-open" : ""}">${html}</div>`
+                : html;
             // Effects (spec 3.11): decorative layers behind content.
             const fxr = fxRender(node, bg !== null, ctx);
             const bgImgClass = fxr.bgParallax ? "k-bg k-fx-layer" : "k-bg";
@@ -1357,7 +1401,7 @@ function renderNode(node, inForm, ctx, flow = false) {
                 // viewport; its content sits in the .wrap column.
                 const bandSplit = node.tag === "SECTION" &&
                     (propTruthy(props, "SPLIT") || (propString(props, "STICKY") ?? "").trim().toLowerCase() === "split");
-                const structural = [hasBg ? "band" : "", bg ? "k-bgsec" : "", fxr.host ? "k-fx-host" : "", bandSplit ? "k-split" : ""].filter(Boolean);
+                const structural = [hasBg || fullbleed ? "band" : "", fullbleed ? "k-fullbleed" : "", bg ? "k-bgsec" : "", fxr.host ? "k-fx-host" : "", bandSplit ? "k-split" : ""].filter(Boolean);
                 const bgLayer = bg
                     ? `<img class="${bgImgClass}" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`
                     : "";
@@ -1370,7 +1414,7 @@ function renderNode(node, inForm, ctx, flow = false) {
                     : renderHeaderChildren(node, inForm, ctx, fxr.child);
                 const mapQ = propString(props, "MAPADDRESS");
                 const mapHtml = mapQ ? `<div class="k-map"><iframe title="Map" loading="lazy" src="https://www.google.com/maps?q=${encodeURIComponent(mapQ)}&output=embed"></iframe></div>` : "";
-                return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}${fxr.attrs}${bandSplit ? ` data-kelik-split="1"` : ""}>${fxr.layers}${bgLayer}<div class="wrap">${inner}${mapHtml}</div></${tag}>`;
+                return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}${fxr.attrs}${fbAttrs}${bandSplit ? ` data-kelik-split="1"` : ""}>${fxr.layers}${bgLayer}<div class="wrap${fbOpen ? " k-fullbleed-open" : ""}">${inner}${mapHtml}</div></${tag}>`;
             }
             // Spec 3.11 sticky-split: first element sticks, rest scroll.
             const splitOn = node.tag === "SECTION" &&
@@ -1399,10 +1443,10 @@ function renderNode(node, inForm, ctx, flow = false) {
             const clickAttrs = node.tag === "DIV" ? cardClickAttrs(props) : "";
             if (bg) {
                 const bgLayer = `<img class="${bgImgClass}" src="${escapeAttr(bg.src)}" alt="${escapeAttr(bg.alt)}"${srcsetAttrs(ctx, bg.src)}>${bg.overlay ? `<span class="k-ov" style="background:${escapeAttr(bg.overlay)}"></span>` : ""}`;
-                return `<${tag}${classAttr(node, props, ctx, [...(fxr.host ? ["k-bgsec", "k-fx-host"] : ["k-bgsec"]), ...splitClass, ...hoverClass])}${style}${ix}${fxr.attrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${fxr.layers}${bgLayer}<div style="position:relative">${inner}</div></${tag}>`;
+                return `<${tag}${classAttr(node, props, ctx, [...(fxr.host ? ["k-bgsec", "k-fx-host"] : ["k-bgsec"]), ...fbClass, ...splitClass, ...hoverClass])}${style}${ix}${fxr.attrs}${fbAttrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${fxr.layers}${bgLayer}<div style="position:relative">${wrapInner(inner)}</div></${tag}>`;
             }
             if (fxr.host) {
-                return `<${tag}${classAttr(node, props, ctx, ["k-fx-host", ...splitClass, ...hoverClass])}${style}${ix}${fxr.attrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${fxr.layers}<div style="position:relative">${inner}</div></${tag}>`;
+                return `<${tag}${classAttr(node, props, ctx, ["k-fx-host", ...fbClass, ...splitClass, ...hoverClass])}${style}${ix}${fxr.attrs}${fbAttrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${fxr.layers}<div style="position:relative">${wrapInner(inner)}</div></${tag}>`;
             }
             // Anchored children (hero card) need a positioned parent.
             const hasAnchor = node.children.some((c) => "props" in c && propString(c.props ?? [], "ANCHOR") !== undefined);
@@ -1411,7 +1455,7 @@ function renderNode(node, inForm, ctx, flow = false) {
                     ? ` style="${escapeAttr(`${style.slice(8, -1)};position:relative`)}"`
                     : ` style="position:relative"`
                 : style;
-            return `<${tag}${classAttr(node, props, ctx, [...splitClass, ...hoverClass])}${finalStyle}${ix}${fxr.attrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${inner}</${tag}>`;
+            return `<${tag}${classAttr(node, props, ctx, [...fbClass, ...splitClass, ...hoverClass])}${finalStyle}${ix}${fxr.attrs}${fbAttrs}${splitAttrs}${hoverAttrs}${clickAttrs}>${wrapInner(inner)}</${tag}>`;
         }
         case "Form": {
             const title = node.title ? `<h2>${escapeHtml(node.title)}</h2>` : "";
@@ -2000,10 +2044,16 @@ export function astVisibleTokens(ast, registry, badgeText, live) {
                 return;
             }
             case "Link":
-                tokens.push(propString(node.props, "TEXT") ?? node.text ?? propString(node.props, "URL") ?? "Link");
+                // ICONONLY social links render the icon + aria-label only:
+                // the label is not visible text (mirror honesty).
+                tokens.push(propTruthy(node.props, "ICONONLY")
+                    ? ""
+                    : (propString(node.props, "TEXT") ?? node.text ?? propString(node.props, "URL") ?? "Link"));
                 return;
             case "Button":
-                tokens.push(propString(node.props, "TEXT") ?? node.text ?? "Button");
+                tokens.push(propTruthy(node.props, "ICONONLY")
+                    ? ""
+                    : (propString(node.props, "TEXT") ?? node.text ?? "Button"));
                 return;
             case "Input": {
                 tokens.push(propString(node.props, "NAME") ?? "field");

@@ -86,20 +86,22 @@ export function applyFixEdits(source, edits) {
     return out;
 }
 /** Unique plain reasons for refusal messages — never repeat the
- * same sentence (Zain saw it three times). Includes the file and
- * technical detail once so the problem is specific. */
+ * same sentence (Zain saw it three times: the same generic plain
+ * text for every page/code). Each distinct problem appears once,
+ * with its file and the technical detail that makes it specific
+ * (which link, which page) instead of an unreadable repeat. */
 export function dedupePlainReasons(problems, limit = 3) {
     const seen = new Set();
     const out = [];
     for (const p of problems) {
         if (p.severity !== "error")
             continue;
-        const where = p.file ? ` (${p.file})` : "";
-        const text = `${p.plain}${where}`;
         if (seen.has(p.plain))
             continue;
         seen.add(p.plain);
-        out.push(text);
+        const detail = p.technical && p.technical !== p.plain ? p.technical : "";
+        const where = p.file ? `${p.file}: ` : "";
+        out.push(detail ? `${p.plain} (${where}${detail})` : `${p.plain}${p.file ? ` (${p.file})` : ""}`);
         if (out.length >= limit)
             break;
     }
