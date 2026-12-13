@@ -4672,8 +4672,85 @@ function init() {
     toast(`Previewing as ${state.role} — preview only; the server still enforces access`);
   });
 
+  // Create / brief landing: nothing is required. Three ways in —
+  // answer questions (the form below), start blank, or build my
+  // theme — and a created site opens immediately (preview, or
+  // Themes), never diverted to a database/setup screen.
+  function applyGeneratedSite(brief, target) {
+    const result = generateSite(brief);
+    if (!result.ok) {
+      els.briefErrors.innerHTML = result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => `<span>${esc(d.code)} ${esc(d.message)} (${esc(d.path)})</span>`)
+        .join("");
+      return false;
+    }
+    const name = brief.name?.trim() || "My Website";
+    state = {
+      ...state,
+      projectName: name,
+      pages: result.pages.map((page) => ({
+        name: page.label,
+        file: page.file,
+        path: page.path,
+        source: result.files[page.file] ?? "",
+      })),
+      files: { ...result.files },
+      current: 0,
+      selected: 0,
+    };
+    generatedTodos = result.todos;
+    repairSummary = null;
+    els.briefModal.hidden = true;
+    refresh();
+    setView("preview");
+    if (target === "themes") {
+      switchTab("themes");
+      toast(`Website created — \u201c${name}\u201d is open in Themes. Make it your own theme.`);
+    } else {
+      switchTab("dashboard");
+      toast(`Website created — \u201c${name}\u201d is open and ready to edit (${result.pages.length} page(s), ${result.todos.length} TODO(s) to fill in).`);
+    }
+    return true;
+  }
+  function startBlankSite(target) {
+    applyGeneratedSite(
+      { name: "My Website", type: "generic-business", pages: ["home"] },
+      target,
+    );
+  }
+  function ensureBriefCreateOptions() {
+    if (document.querySelector("#briefCreateOptions")) return;
+    const hint = els.briefModal.querySelector(".hint");
+    if (hint) {
+      hint.textContent =
+        "Nothing is required. Answer a few questions, start blank, or build your own theme — every answer is optional, blank answers get sensible defaults, and you can change everything afterwards. Prices are used exactly as you write them; the engine never invents facts.";
+    }
+    const wrap = document.createElement("div");
+    wrap.id = "briefCreateOptions";
+    wrap.style.display = "flex";
+    wrap.style.flexWrap = "wrap";
+    wrap.style.gap = "8px";
+    wrap.style.margin = "0 0 14px";
+    const options = [
+      ["Answer questions", () => els.briefForm.elements.name.focus()],
+      ["Start blank", () => startBlankSite("edit")],
+      ["Build my theme", () => startBlankSite("themes")],
+    ];
+    for (const [label, onclick] of options) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = label;
+      btn.addEventListener("click", onclick);
+      wrap.appendChild(btn);
+    }
+    els.briefForm.before(wrap);
+  }
+
   $("#briefBtn").addEventListener("click", () => {
     els.briefErrors.innerHTML = "";
+    ensureBriefCreateOptions();
     els.briefModal.hidden = false;
     els.briefForm.elements.name.focus();
   });
@@ -4694,17 +4771,20 @@ function init() {
       .map((line) => {
         const [name, price] = line.split("|").map((part) => part.trim());
         return price ? { name, price } : { name };
-      });
+      })
+      .filter((service) => service.name);
+    const areas = String(data.get("areas") ?? "")
+      .split(",")
+      .map((area) => area.trim())
+      .filter((area) => area !== "");
     const brief = {
-      name: String(data.get("name") ?? "").trim(),
-      type: String(data.get("type") ?? "generic-business"),
+      // Blank name/type default instead of blocking creation.
+      name: String(data.get("name") ?? "").trim() || "My Website",
+      type: String(data.get("type") ?? "").trim() || "generic-business",
       tagline: String(data.get("tagline") ?? "").trim() || undefined,
       location: {
         city: String(data.get("city") ?? "").trim() || undefined,
-        areas: String(data.get("areas") ?? "")
-          .split(",")
-          .map((area) => area.trim())
-          .filter((area) => area !== ""),
+        areas: areas.length ? areas : undefined,
       },
       contact: {
         phone: String(data.get("phone") ?? "").trim() || undefined,
@@ -4714,32 +4794,7 @@ function init() {
       services,
       tone: String(data.get("tone") ?? "friendly"),
     };
-    const result = generateSite(brief);
-    if (!result.ok) {
-      els.briefErrors.innerHTML = result.diagnostics
-        .map((d) => `<span>${esc(d.code)} ${esc(d.message)} (${esc(d.path)})</span>`)
-        .join("");
-      return;
-    }
-    state = {
-      ...state,
-      projectName: brief.name,
-      pages: result.pages.map((page) => ({
-        name: page.label,
-        file: page.file,
-        path: page.path,
-        source: result.files[page.file] ?? "",
-      })),
-      files: { ...result.files },
-      current: 0,
-      selected: 0,
-    };
-    generatedTodos = result.todos;
-    repairSummary = null;
-    els.briefModal.hidden = true;
-    refresh();
-    switchTab("diagnostics");
-    toast(`Generated ${result.pages.length} pages for ${brief.name} — ${result.todos.length} TODO(s) to fill in`);
+    applyGeneratedSite(brief, "edit");
   });
 
   $("#repairBtn").addEventListener("click", () => {
