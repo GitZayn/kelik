@@ -362,7 +362,7 @@ describe("menus screen model", () => {
     expect(editor).toContain("click Apply menus below to save it into every page");
     // Hosted Add already validated via addMenuItem; it now
     // gives the same Apply + missing-page guidance.
-    expect(hosted).toContain("click Apply menus to write it into every page");
+    expect(hosted).toContain("click Apply menus below to save it into every page");
     expect(editor).toContain("is not a page on this site yet");
     expect(hosted).toContain("is not a page on this site yet");
   });

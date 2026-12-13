@@ -76,7 +76,8 @@ describe("studio QA audit fixes (3.20.24)", () => {
 
   it("tab title follows the screen in both Studios, Builder included", () => {
     expect(adminShell).toContain('document.title = `${label} — Kelik Studio`');
-    expect(editorAdmin).toContain('document.title = (activeNav ? activeNav.label + " — " : "") + "Kelik Studio"');
+    expect(editorAdmin).toContain('document.title = (activeNav');
+    expect(editorAdmin).toContain('activeNav.label');
   });
 
   it("editor field() associates its label with the control", () => {

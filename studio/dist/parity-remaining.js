@@ -196,10 +196,10 @@ export function createRemainingScreens(ctx) {
     { id: "head-footer", label: "Head & Footer", group: "Screens", href: "#/headfooter", keywords: ["head", "footer", "meta", "scripts"] },
     { id: "content-types", label: "Content types", group: "Screens", href: "#/content-types", keywords: ["custom post type", "taxonomy", "fields", "entries"] },
     { id: "media-edit", label: "Edit media", group: "Screens", href: "#/media-edit", keywords: ["crop", "rotate", "resize", "flip", "image"] },
-    { id: "booking-reminders", label: "Booking & reminders", group: "Screens", href: "#/booking", keywords: ["booking", "appointments", "reminder", "due", "whatsapp"] },
+    { id: "booking-reminders", label: "Booking", group: "Screens", href: "#/booking", keywords: ["booking", "appointments", "reminder", "due", "whatsapp"] },
     { id: "links", label: "Links", group: "Screens", href: "#/links", keywords: ["permalinks", "redirects", "urls"] },
     { id: "site-settings", label: "Site settings", group: "Screens", href: "#/site-settings", keywords: ["general", "language", "homepage", "search visibility"] },
-    { id: "settings", label: "Settings", group: "Settings", href: "#/settings", keywords: ["badge", "email", "account"] },
+    { id: "settings", label: "Account & badge", group: "Settings", href: "#/settings", keywords: ["badge", "email", "account"] },
     { id: "seo", label: "SEO", group: "Screens", href: "#/seo", keywords: ["search", "meta", "sitemap"] },
     { id: "forms", label: "Forms", group: "Screens", href: "#/forms", keywords: ["form builder", "contact form"] },
     { id: "database", label: "Database", group: "Screens", href: "#/database", keywords: ["mysql", "postgres", "connection"] },
@@ -207,7 +207,7 @@ export function createRemainingScreens(ctx) {
   /* Base commands whose screen was renamed; applied to results. */
   const COMMAND_LABELS = {
     themes: "Theme presets", patterns: "Sections library",
-    booking: "Booking & reminders", menus: "Menus", widgets: "Widgets",
+    booking: "Booking", menus: "Menus", widgets: "Widgets",
   };
   const TAB_FOR_HREF = {
     "#/dashboard": "dashboard", "#/pages": "pages", "#/posts": "posts",

@@ -1036,3 +1036,9 @@ body[data-screen="admin"] #tab-pages{background:transparent;border:0;box-shadow:
 .page-menu-card .check-line input{width:17px;height:17px;accent-color:var(--primary)}
 .kelik-live-api>h1:first-child{font-size:26px;font-weight:650;letter-spacing:-.02em;margin:0 0 6px}
 .panel-block h2{font-size:16px;font-weight:650;text-transform:none;letter-spacing:0;color:var(--ink)}
+
+.side-nav [data-tab="edit"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7aaad' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3C/svg%3E"); }
+.side-nav [data-tab="comments"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7aaad' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3C/svg%3E"); }
+.side-nav [data-tab="publish"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7aaad' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3C/svg%3E"); }
+.side-nav [data-tab="users"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7aaad' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3C/svg%3E"); }
+.side-nav [data-tab="admin"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7aaad' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3C/svg%3E"); }

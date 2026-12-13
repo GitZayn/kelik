@@ -69,9 +69,8 @@ describe("duplicate audit — parity screens", () => {
   });
 
   it("booking naming is honest per Studio", () => {
-    expect(hosted).toContain('label: "Booking & reminders"');
-    expect(editor).toContain('label: "Booking reminders"');
-    expect(editor).toContain('"Booking reminders"');
+    expect(hosted).toContain('label: "Booking"');
+    expect(editor).toContain('label: "Booking"');
   });
 
   it("palette knows the main screens under current names, once each", () => {
@@ -81,7 +80,7 @@ describe("duplicate audit — parity screens", () => {
       for (const label of [
         "Theme presets", "Installed themes", "Sections library",
         "Customizer / Global Styles", "Site editor", "Content types",
-        "Edit media", "Links", "Site settings", "Settings",
+        "Edit media", "Links", "Site settings", "Account & badge",
       ]) {
         expect(labels, label).toContain(label);
       }
@@ -104,7 +103,7 @@ describe("duplicate audit — parity screens", () => {
     // Editor palette covers dashboard/posts/media even before
     // the server bundle loads.
     const editorLabels = paletteEntries(editor).map((e) => e.label);
-    for (const label of ["Dashboard", "Pages", "Posts", "Media library"]) {
+    for (const label of ["Dashboard", "Pages", "Posts", "Media"]) {
       expect(editorLabels, label).toContain(label);
     }
   });
