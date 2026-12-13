@@ -144,7 +144,14 @@ export const openSqlExecutor = async (dialect, conn) => {
         return {
             async query(sql, params) {
                 const [rows] = await connection.execute(sql, params);
-                return Array.isArray(rows) ? rows : [];
+                if (Array.isArray(rows))
+                    return rows;
+                // OkPacket: surface affectedRows (the Live API core's
+                // conditional stock decrement reads it).
+                const out = [];
+                out.affectedRows =
+                    rows?.affectedRows;
+                return out;
             },
             async close() {
                 await connection.end();
@@ -171,7 +178,9 @@ export const openSqlExecutor = async (dialect, conn) => {
     return {
         async query(sql, params) {
             const result = await client.query(sql, params);
-            return result.rows;
+            const rows = result.rows;
+            rows.affectedRows = result.rowCount ?? undefined;
+            return rows;
         },
         async close() {
             await client.end();

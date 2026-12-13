@@ -88,6 +88,8 @@ export declare class EditorApi {
     private stepUps;
     /** Photo uploads staged during the create-site wizard (id → file). */
     private staged;
+    /** Signing secret for the in-process Live API core (auto same-origin route). */
+    private readonly liveApiSecret;
     constructor(ctx: ApiContext);
     private now;
     private sessionFrom;
@@ -141,6 +143,14 @@ export declare class EditorApi {
     /** Project .kelik files map (pages, layouts, partials). */
     private projectFiles;
     private parityBundle;
+    /**
+     * Hosted-born screens (Forms, SEO, Data tables, Site health,
+     * Diagnostics, QA, Deploy plan, Source) — same pure models the
+     * hosted Studio runs in the browser, computed here against this
+     * website's real files/database choice so both Studios show the
+     * same screens with the same labels and actions (parity lock).
+     */
+    private parityTools;
     private parityRoutes;
     /** Builder blocks enriched with per-device CSS panel values. */
     private builderBlocks;
@@ -171,6 +181,16 @@ export declare class EditorApi {
      * Used by the install-time setup wizard AND the Database screen,
      * so the database is set up once at install and never asked again. */
     private installDatabase;
+    /**
+     * Automatic Live API (Zain: no manual API address, no second
+     * sign-in). The Studio session already authenticated this
+     * request (siteRoutes requireAuth + CSRF on mutations), so the
+     * generated SQL API core runs in-process against this website's
+     * own connected MySQL/Postgres database as the signed-in owner.
+     * Only the admin Live API surface is exposed here — public
+     * /live/* reads/orders stay on the deployed generated API.
+     */
+    private liveApiRoutes;
     private databaseRoutes;
     private inboxRowToEnquiry;
     private localInboxFile;
