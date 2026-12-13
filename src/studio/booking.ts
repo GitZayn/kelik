@@ -51,6 +51,8 @@ export interface BookingSettings {
   /** IANA timezone label shown to customers, e.g. "Europe/London". */
   timezone: string;
   businessName: string;
+  /** Reminder schedule (see the reminders section below). */
+  reminders?: ReminderConfig;
 }
 
 export type BookingStatus = "pending" | "confirmed" | "cancelled";
@@ -72,6 +74,8 @@ export interface Booking {
   createdAt: string;
   /** Short human reference, e.g. "BK-7F3K2". */
   reference: string;
+  /** Reminder keys already sent (see reminderKey / markReminderSent). */
+  remindersSent?: string[];
 }
 
 export interface BookingSlot {
@@ -90,6 +94,13 @@ export const BOOKING_DEFAULTS: BookingSettings = {
   maxAdvanceDays: 60,
   timezone: "Europe/London",
   businessName: "",
+  reminders: {
+    enabled: true,
+    rules: [
+      { id: "24h-email", hoursBefore: 24, channel: "email", enabled: true },
+      { id: "2h-whatsapp", hoursBefore: 2, channel: "whatsapp", enabled: true },
+    ],
+  },
 };
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -142,6 +153,7 @@ export function validateBookingSettings(settings: BookingSettings): string[] {
     if (!DATE_RE.test(date)) errors.push(`Blackout date "${date}" must look like 2026-12-25.`);
   if (settings.minNoticeHours < 0) errors.push("Minimum notice cannot be negative.");
   if (settings.maxAdvanceDays < 1) errors.push("Bookings must open at least 1 day ahead.");
+  if (settings.reminders) errors.push(...validateReminderConfig(settings.reminders));
   return errors;
 }
 
@@ -448,3 +460,200 @@ export function bookingFormSource(settings: BookingSettings, endpoint = ""): str
 
 /** Alias kept for readability at call sites. */
 export const validateSettings = validateBookingSettings;
+
+/* ---------------- Reminders (queue model) ---------------- */
+
+/**
+ * Reminder schedule. Honest scope: this model only *queues*
+ * reminders — it works out which are due and writes the message.
+ * Actually sending needs the owner's own email/WhatsApp endpoint
+ * (or a tap on the wa.me link), exactly like confirmations.
+ */
+export const BOOKING_REMINDER_NOTE =
+  "Reminders are queued here only. Sending needs your own email or WhatsApp endpoint (or tapping the WhatsApp link) — nothing is sent automatically from this screen.";
+
+export type ReminderChannel = "email" | "whatsapp";
+
+/** One reminder rule: send `channel` this many hours before start. */
+export interface ReminderRule {
+  id: string;
+  hoursBefore: number;
+  channel: ReminderChannel;
+  enabled: boolean;
+}
+
+/** The owner's reminder schedule. */
+export interface ReminderConfig {
+  enabled: boolean;
+  rules: ReminderRule[];
+}
+
+export const DEFAULT_REMINDER_CONFIG: ReminderConfig = {
+  enabled: true,
+  rules: [
+    { id: "24h-email", hoursBefore: 24, channel: "email", enabled: true },
+    { id: "2h-whatsapp", hoursBefore: 2, channel: "whatsapp", enabled: true },
+  ],
+};
+
+/** Stable key stored on a booking once a reminder has been sent. */
+export function reminderKey(rule: ReminderRule): string {
+  return rule.id.trim() !== "" ? rule.id : `${rule.hoursBefore}h-${rule.channel}`;
+}
+
+export function validateReminderConfig(config: ReminderConfig): string[] {
+  const errors: string[] = [];
+  const ids = new Set<string>();
+  for (const rule of config.rules) {
+    if (!Number.isFinite(rule.hoursBefore) || rule.hoursBefore <= 0 || rule.hoursBefore > 24 * 30)
+      errors.push(`Reminder "${rule.id || rule.channel}" must be between 1 hour and 30 days before the appointment.`);
+    if (rule.channel !== "email" && rule.channel !== "whatsapp")
+      errors.push(`Reminder "${rule.id}" has an unknown channel "${String(rule.channel)}" — use email or whatsapp.`);
+    const key = reminderKey(rule);
+    if (ids.has(key)) errors.push(`Two reminder rules share the id "${key}".`);
+    ids.add(key);
+  }
+  return errors;
+}
+
+/** Coerce untrusted JSON (saved settings) into a reminder config. */
+export function parseReminderConfig(value: unknown): ReminderConfig {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { enabled: DEFAULT_REMINDER_CONFIG.enabled, rules: DEFAULT_REMINDER_CONFIG.rules.map((r) => ({ ...r })) };
+  }
+  const record = value as Record<string, unknown>;
+  const rules: ReminderRule[] = [];
+  if (Array.isArray(record.rules)) {
+    for (const row of record.rules.slice(0, 10)) {
+      if (row === null || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      const hoursBefore = typeof r.hoursBefore === "number" ? r.hoursBefore : Number(r.hoursBefore);
+      const channel = r.channel === "whatsapp" ? "whatsapp" : "email";
+      if (!Number.isFinite(hoursBefore) || hoursBefore <= 0) continue;
+      rules.push({
+        id: typeof r.id === "string" && r.id.trim() !== "" ? r.id.slice(0, 40) : `${hoursBefore}h-${channel}`,
+        hoursBefore,
+        channel,
+        enabled: r.enabled !== false,
+      });
+    }
+  }
+  return { enabled: record.enabled !== false, rules };
+}
+
+/** One reminder that is due to be sent now. */
+export interface DueReminder {
+  booking: Booking;
+  rule: ReminderRule;
+  /** Key to store via markReminderSent once sent. */
+  key: string;
+  channel: ReminderChannel;
+  /** Where it goes: email address or phone number as booked. */
+  to: string;
+  /** ISO time the reminder became due. */
+  dueAt: string;
+  /** ISO appointment start (business local wall-clock, as booked). */
+  startsAt: string;
+}
+
+function bookingStart(booking: Booking): Date {
+  return new Date(`${booking.date}T${booking.start}:00`);
+}
+
+/**
+ * Reminders due at `now`: confirmed bookings whose reminder time
+ * has arrived but whose appointment has not started yet, not
+ * already sent, with a reachable address for the channel
+ * (WhatsApp needs a phone number). Sorted by due time. This is
+ * the send queue — sending itself is the owner's endpoint.
+ */
+export function dueReminders(
+  bookings: Booking[],
+  now: Date = new Date(),
+  config: ReminderConfig = DEFAULT_REMINDER_CONFIG,
+): DueReminder[] {
+  if (!config.enabled) return [];
+  const rules = config.rules.filter((r) => r.enabled && r.hoursBefore > 0);
+  const due: DueReminder[] = [];
+  for (const booking of bookings) {
+    if (booking.status !== "confirmed") continue;
+    const start = bookingStart(booking);
+    if (Number.isNaN(start.getTime()) || now.getTime() >= start.getTime()) continue;
+    const sent = new Set(booking.remindersSent ?? []);
+    for (const rule of rules) {
+      const key = reminderKey(rule);
+      if (sent.has(key)) continue;
+      const dueAt = new Date(start.getTime() - rule.hoursBefore * 3600 * 1000);
+      if (now.getTime() < dueAt.getTime()) continue;
+      const to = rule.channel === "email" ? booking.email.trim() : booking.phone.trim();
+      if (to === "") continue;
+      if (rule.channel === "whatsapp" && to.replace(/[^0-9]/g, "").length < 7) continue;
+      due.push({
+        booking,
+        rule,
+        key,
+        channel: rule.channel,
+        to,
+        dueAt: dueAt.toISOString(),
+        startsAt: start.toISOString(),
+      });
+    }
+  }
+  return due.sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.key.localeCompare(b.key));
+}
+
+/** Record that a reminder was sent, so it never queues twice. */
+export function markReminderSent(bookings: Booking[], bookingId: string, key: string): Booking[] {
+  if (!bookings.some((b) => b.id === bookingId)) throw new Error(`Booking "${bookingId}" was not found.`);
+  return bookings.map((b) => {
+    if (b.id !== bookingId) return b;
+    const sent = b.remindersSent ?? [];
+    return sent.includes(key) ? b : { ...b, remindersSent: [...sent, key] };
+  });
+}
+
+/** Mark a whole due queue as sent (after the endpoint confirms). */
+export function markRemindersSent(bookings: Booking[], due: DueReminder[]): Booking[] {
+  return due.reduce((all, item) => markReminderSent(all, item.booking.id, item.key), bookings);
+}
+
+function whatsappDigits(phone: string): string {
+  const digits = phone.replace(/[^0-9]/g, "");
+  return digits.startsWith("00") ? digits.slice(2) : digits;
+}
+
+/**
+ * The reminder message for one booking, ready for the owner's
+ * endpoint: email subject/text and a WhatsApp text + wa.me link
+ * (null when the booking has no usable address for that channel).
+ */
+export function reminderMessage(
+  booking: Booking,
+  settings: Pick<BookingSettings, "businessName" | "timezone"> = { businessName: "", timezone: "Europe/London" },
+): {
+  text: string;
+  email: { to: string; subject: string; text: string } | null;
+  whatsapp: { to: string; text: string; url: string } | null;
+} {
+  const business = settings.businessName.trim() || "your appointment";
+  const when = `${booking.date} at ${booking.start}–${booking.end} (${settings.timezone})`;
+  const text =
+    `Hello ${booking.customerName}, a reminder that your ${booking.serviceName} ` +
+    `with ${business} is on ${when}. Reference ${booking.reference}. ` +
+    `Need to change it? Reply quoting your reference.`;
+  const digits = whatsappDigits(booking.phone);
+  return {
+    text,
+    email: booking.email.trim()
+      ? {
+          to: booking.email.trim().toLowerCase(),
+          subject: `Reminder: ${booking.serviceName} on ${booking.date} at ${booking.start} (${booking.reference})`,
+          text: `${text}\n\n— ${business}`,
+        }
+      : null,
+    whatsapp:
+      digits.length >= 7
+        ? { to: booking.phone.trim(), text, url: `https://wa.me/${digits}?text=${encodeURIComponent(text)}` }
+        : null,
+  };
+}
