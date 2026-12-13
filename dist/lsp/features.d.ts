@@ -13,7 +13,7 @@
  * that file's URI.
  */
 import type { Diagnostic } from "../diagnostics.js";
-import type { ExpandOptions } from "../expand.js";
+import { type ExpandOptions } from "../expand.js";
 import { type PropSpec } from "../grammar.js";
 import type { KelikPlugin } from "../plugins.js";
 import { type KelikProject } from "../project.js";

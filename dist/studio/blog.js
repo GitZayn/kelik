@@ -627,11 +627,15 @@ function blogStylesBlock(colours) {
         ]),
     ]);
 }
-function layoutName(project) {
+function layoutName(project, files) {
     if (project.layouts["main"])
         return "main";
     const names = Object.keys(project.layouts);
-    return names.length > 0 ? names[0] : null;
+    if (names.length > 0)
+        return names[0];
+    // layouts/main.kelik on disk is the shared header/footer even
+    // without a kelik.json entry — posts carry it like every page.
+    return files && files.read("layouts/main.kelik") !== null ? "main" : null;
 }
 function businessLines(project, files) {
     const model = buildSiteModel(project, files);
@@ -701,7 +705,7 @@ function dataDeclaration(project, rows) {
 }
 function blogIndexSource(project, files, blog, rows) {
     const colours = blogColours(project);
-    const layout = layoutName(project);
+    const layout = layoutName(project, files);
     const name = siteName(project, files);
     const title = `${blog.title} — ${name}`;
     const canonical = absoluteUrl(blog, blog.path);
@@ -766,7 +770,7 @@ function commentLines(comments, depth = 0) {
 }
 function postPageSource(project, files, blog, post, neighbours, comments = []) {
     const colours = blogColours(project);
-    const layout = layoutName(project);
+    const layout = layoutName(project, files);
     const name = siteName(project, files);
     const excerpt = post.excerpt !== "" ? post.excerpt : excerptFromBody(post.body);
     const title = post.seoTitle !== "" ? post.seoTitle : `${post.title} — ${name}`;

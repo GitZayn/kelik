@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { compile } from "../compiler.js";
+import { defaultLayoutName } from "../expand.js";
 import { formatSource, scanBlocks } from "../fmt.js";
 import { BODY_COMMANDS, BUSINESS_PROPS, COMMANDS, FIELD_TYPES, FORM_PROPS, HEAD_PROPS, HEADING_PROPS, STYLE_PROPS, commandByName, } from "../grammar.js";
 import { parseStylesFile } from "../parser.js";
@@ -83,6 +84,7 @@ function expandOptionsFor(project, dir, sourceFile) {
             const rel = project?.layouts[name] ?? path.join("layouts", `${name}.kelik`);
             return readResolved(path.resolve(projectDir, rel));
         },
+        defaultLayout: defaultLayoutName(project?.layouts ?? {}, readResolved(path.resolve(projectDir, "layouts", "main.kelik")) !== null),
         tokens: project?.tokens ?? {},
         projectStyles: (() => {
             if (!project?.styles)
