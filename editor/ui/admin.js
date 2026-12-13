@@ -5164,6 +5164,7 @@
       var cssDevice = "desktop";
       var draggingPalette = null; // palette block being dragged to the canvas
       var dropAt = null;          // block index the drop line points at
+      var dropIntoSection = null; // section index when dropping INTO it
       var canvasBlocks = [];      // preview DOM nodes, one per block
       var addMenuAt = null;       // insert index for the section-bar add menu
       var startDesc = "";
@@ -5466,6 +5467,14 @@
       // One add path for tap, drag-drop and the section bar.
       // The add op takes an insert index, so a dropped block
       // lands exactly where the drop line pointed.
+      function addPaletteBlockInto(b, section) {
+        if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
+        op({ op: "add-into", blockId: b.id, index: section, toSection: section, toPath: "self" },
+          plainBlockName(b) + " added inside the section as a draft \u2014 click it on the page to edit it.")
+          .then(function (r) {
+            if (r && r.ok) { selected = section; selectedPath = "self"; drawBlocks(); }
+          });
+      }
       function addPaletteBlock(b, at) {
         if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
         var index = Math.max(0, Math.min(at, data.blocks.length));
@@ -5478,6 +5487,7 @@
       function endPaletteDrag() {
         draggingPalette = null;
         dropAt = null;
+        dropIntoSection = null;
         dropLine.style.display = "none";
         dropShield.style.display = "none";
         canvasWrap.classList.remove("builder-drop-active");
@@ -5496,6 +5506,12 @@
         if (canvasBlocks.length === data.blocks.length && canvasBlocks.length) {
           for (var i = 0; i < canvasBlocks.length; i++) {
             var r = canvasBlocks[i].getBoundingClientRect();
+            var frac = r.height ? (y - r.top) / r.height : 0;
+            var kind = data.blocks[i] && data.blocks[i].kind;
+            if (frac > 0.2 && frac < 0.8 && (kind === "SECTION" || kind === "DIV" || kind === "MAIN") &&
+                draggingPalette && draggingPalette.id !== "section" && draggingPalette.id !== "container") {
+              return { index: i, intoSection: i, lineY: Math.min(logicalH, r.bottom) };
+            }
             if (y < r.top + r.height / 2) return { index: i, lineY: Math.max(0, r.top) };
           }
           var last = canvasBlocks[canvasBlocks.length - 1].getBoundingClientRect();
@@ -5514,6 +5530,7 @@
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
         var spot = dropIndexFor(e.clientY);
         dropAt = spot.index;
+        dropIntoSection = spot.intoSection === undefined ? null : spot.intoSection;
         dropLine.style.display = "";
         dropLine.style.top = Math.round(spot.lineY * canvasScale) + "px";
         dropLine.style.left = "0px";
@@ -5530,8 +5547,10 @@
         e.preventDefault();
         var block = draggingPalette;
         var at = dropAt === null ? data.blocks.length : dropAt;
+        var into = dropIntoSection;
         endPaletteDrag();
-        addPaletteBlock(block, at);
+        if (into !== null && into !== undefined) addPaletteBlockInto(block, into);
+        else addPaletteBlock(block, at);
       });
 
       var sectionSvg = function (path) {
@@ -6468,7 +6487,17 @@
                     },
                   });
                   eye.innerHTML = eyeSvg(visible);
-                  var navRow = h("div", { class: "nav-row", draggable: "true" }, [pick, renameBtn, lockBtn, eye]);
+                  var delBtn = h("button", {
+                    class: "nav-eye", type: "button", text: "Delete",
+                    title: "Delete just this " + node.kind + " element — the rest of the block stays",
+                    onclick: function (e) {
+                      e.stopPropagation();
+                      selected = i; selectedPath = "self";
+                      op({ op: "remove-element", index: i, path: node.path },
+                        "Element deleted (draft) — the rest of the block stays. Undo brings it back.");
+                    },
+                  });
+                  var navRow = h("div", { class: "nav-row", draggable: "true" }, [pick, renameBtn, lockBtn, delBtn, eye]);
                   navRow.addEventListener("dragstart", function (e) {
                     e.stopPropagation();
                     e.dataTransfer.setData("text/plain",
@@ -6478,7 +6507,13 @@
                   navRow.addEventListener("drop", function (e) {
                     e.preventDefault();
                     e.stopPropagation();
-                    dropInto(e.dataTransfer.getData("text/plain"), i, node.path);
+                    var payload = e.dataTransfer.getData("text/plain");
+                    if (payload.indexOf("kelik-block:") === 0) {
+                      op({ op: "add-into", blockId: payload.slice(12), index: i, toSection: i, toPath: node.path },
+                        "Block added inside the container (draft).");
+                      return;
+                    }
+                    dropInto(payload, i, node.path);
                   });
                   rows.push(navRow);
                   (node.children || []).forEach(walk);
@@ -6522,6 +6557,11 @@
           row.addEventListener("drop", function (e) {
             e.preventDefault();
             var payload = e.dataTransfer.getData("text/plain");
+            if (payload.indexOf("kelik-block:") === 0) {
+              op({ op: "add-into", blockId: payload.slice(12), index: i, toSection: i, toPath: "self" },
+                "Block added inside this section (draft).");
+              return;
+            }
             if (payload.charAt(0) === "{") { dropInto(payload, i, "self"); return; }
             var from = Number(payload);
             if (!isNaN(from) && from !== i) op({ op: "move", index: from, to: i });
@@ -6566,12 +6606,13 @@
 
       var paletteSearch = textInput("", { type: "search", placeholder: "Search blocks — e.g. photo, price, form", "aria-label": "Search blocks" });
       var paletteList = h("div", { class: "builder-palette-list" });
-      var MOST_USED = ["heading", "text", "image", "button", "section", "columns"];
+      var MOST_USED = ["section", "container", "heading", "text", "image", "button", "columns"];
       var PLAIN_NAME = { "query-posts": "Latest posts (auto)", "custom-code": "Custom code (advanced)",
         "template-part": "Shared part (advanced)", "extension-component": "Extension part (advanced)" };
       var PLAIN_DESC = { "custom-code": "For developers: your own code, sandboxed.",
         "query-posts": "Shows your newest posts automatically.",
-        "container": "An empty box you can style and fill.",
+        "container": "An empty container — drag blocks inside it.",
+        "section": "An empty section — drag blocks inside it.",
         "form": "Enquiry form visitors can send you.",
         "spacer": "Empty breathing room between blocks." };
       function paletteTile(b) {
@@ -6616,7 +6657,7 @@
         if (!q) {
           groups.push(["Most used", data.palette.filter(function (b) { return MOST_USED.indexOf(b.id) !== -1; })]);
         }
-        [["Content", "Words & content"], ["Layout", "Layout"], ["Media", "Photos & media"],
+        [["Layout", "Layout — sections & containers"], ["Content", "Words & content"], ["Media", "Photos & media"],
          ["Commerce", "Selling"], ["Engagement", "Contact & extras"]].forEach(function (pair) {
           groups.push([pair[1], data.palette.filter(function (b) {
             return b.category === pair[0] && (q || MOST_USED.indexOf(b.id) === -1);

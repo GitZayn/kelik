@@ -17,7 +17,7 @@
     });
   }
   function newItem(kind, siteName) {
-    var base = { id: uid(kind), kind: kind, text: "", url: "", src: "", alt: "" };
+    var base = { id: uid(kind), kind: kind, text: "", url: "", src: "", alt: "", className: "", htmlId: "", customCss: "" };
     if (kind === "logo") { base.text = siteName; base.url = "index.html"; base.alt = siteName; }
     if (kind === "menu") base.text = "Menu";
     if (kind === "search") { base.text = "Search"; base.url = "search.html"; }
@@ -73,12 +73,18 @@
       var d = partData();
       var bg = part === "header" && d.transparent ? "transparent" : d.background;
       var cols = d.columns.map(function (col) {
-        return '<div style="flex:1;min-width:0">' + col.items.map(function (item) {
-          if (item.kind === "logo" && item.src) return '<img src="' + esc(item.src) + '" alt="' + esc(item.alt) + '" style="height:40px">';
-          if (item.kind === "image" && item.src) return '<img src="' + esc(item.src) + '" alt="' + esc(item.alt) + '" style="max-height:60px">';
-          if (item.kind === "menu") return "<span>Home&nbsp;&nbsp;About&nbsp;&nbsp;Services&nbsp;&nbsp;Contact</span>";
-          if (item.kind === "button") return '<span style="background:#0B6E4F;color:#fff;padding:8px 16px;border-radius:8px">' + esc(item.text) + "</span>";
-          return "<span>" + esc(item.text || item.kind) + "</span>";
+        return '<div style="flex:1;min-width:0">' + col.items.map(function (item, ii) {
+          var ci = d.columns.indexOf(col);
+          var isSel = selected && selected.col === ci && selected.item === ii;
+          var open = '<span data-hfb-preview-item="' + ci + ":" + ii + '" role="button" tabindex="0" ' +
+            'title="Click to select and edit this item" style="cursor:pointer;' +
+            (isSel ? "outline:3px solid #F59E0B;outline-offset:2px;" : "") + '">';
+          var close = "</span>";
+          if (item.kind === "logo" && item.src) return open + '<img src="' + esc(item.src) + '" alt="' + esc(item.alt) + '" style="height:40px">' + close;
+          if (item.kind === "image" && item.src) return open + '<img src="' + esc(item.src) + '" alt="' + esc(item.alt) + '" style="max-height:60px">' + close;
+          if (item.kind === "menu") return open + "<span>Home&nbsp;&nbsp;About&nbsp;&nbsp;Services&nbsp;&nbsp;Contact</span>" + close;
+          if (item.kind === "button") return open + '<span style="background:#0B6E4F;color:#fff;padding:8px 16px;border-radius:8px">' + esc(item.text) + "</span>" + close;
+          return open + "<span>" + esc(item.text || item.kind) + "</span>" + close;
         }).join("<br>") + "</div>";
       }).join("");
       return '<div class="hfb-preview" style="background:' + esc(bg) + ";color:" + esc(d.color) +
@@ -101,7 +107,8 @@
       var columns = d.columns.map(function (col, ci) {
         var items = col.items.map(function (item, ii) {
           var isSel = selected && selected.col === ci && selected.item === ii;
-          return '<div class="hfb-item' + (isSel ? " hfb-selected" : "") + '" draggable="true" ' +
+          return '<div class="hfb-item' + (isSel ? " hfb-selected" : "") + '" draggable="true" role="button" tabindex="0" ' +
+            'aria-pressed="' + (isSel ? "true" : "false") + '" title="Click to select and edit this item" ' +
             'data-hfb-item="' + ci + ":" + ii + '" style="border:1px solid ' +
             (isSel ? "#2271b1" : "#dcdcde") + ';border-radius:6px;padding:8px;margin:6px 0;background:#fff;cursor:grab">' +
             esc(itemLabel(item)) + "</div>";
@@ -124,6 +131,12 @@
             '<label>Link address <input type="text" data-hfb-field="url" value="' + esc(item.url) + '"></label> ' +
             '<label>Image address <input type="text" data-hfb-field="src" value="' + esc(item.src) + '" placeholder="assets/logo.svg"></label> ' +
             '<label>Image description <input type="text" data-hfb-field="alt" value="' + esc(item.alt) + '"></label> ' +
+            '<details class="hfb-advanced" open style="margin-top:10px"><summary><strong>Advanced</strong></summary>' +
+            '<label>CSS class <input type="text" data-hfb-field="className" value="' + esc(item.className || "") + '" placeholder="my-logo"></label> ' +
+            '<label>ID <input type="text" data-hfb-field="htmlId" value="' + esc(item.htmlId || "") + '" placeholder="site-logo"></label><br>' +
+            '<label>Custom CSS for that class <textarea data-hfb-field="customCss" rows="3" cols="50" ' +
+            'placeholder="color: #123456; padding: 8px">' + esc(item.customCss || "") + "</textarea></label>" +
+            '<p class="hint">Give the item a class first — your CSS applies to that class on every page.</p></details>' +
             '<button type="button" class="btn btn-small" data-hfb-delitem>Remove item</button></div>';
         }
       }
@@ -152,7 +165,7 @@
       container.innerHTML =
         "<h3>Header &amp; Footer Builder</h3>" +
         "<p>Design your own header and footer — whatever design you want. Drag items into columns, " +
-        "click an item to edit it. Your design appears on every page automatically. " +
+        "click an item — in the columns or in the preview — to select and edit it, including its class, id and custom CSS under Advanced. Your design appears on every page automatically. " +
         "Your theme's header/footer is only the starting point.</p>" +
         '<div role="tablist">' +
         '<button type="button" class="btn' + (part === "header" ? " btn-primary" : "") + '" data-hfb-part="header">Header Builder</button> ' +
@@ -187,14 +200,33 @@
           e.dataTransfer.setData("text/hfb-new", kind);
         };
       });
+      function selectItem(ci, ii) {
+        if (selected && selected.col === ci && selected.item === ii) return;
+        selected = { col: ci, item: ii };
+        render();
+        var ed = container.querySelector(".hfb-editor");
+        if (ed) ed.scrollIntoView({ block: "nearest" });
+      }
       container.querySelectorAll("[data-hfb-item]").forEach(function (el) {
         var parts = el.getAttribute("data-hfb-item").split(":");
-        el.onclick = function () {
-          selected = { col: Number(parts[0]), item: Number(parts[1]) };
-          render();
+        // pointerup, not click alone: draggable elements swallow
+        // click in some browsers, which made items feel
+        // unclickable. Selecting on pointerup keeps drag working
+        // (a real drag never fires pointerup on the item).
+        el.onpointerup = function () { selectItem(Number(parts[0]), Number(parts[1])); };
+        el.onclick = function () { selectItem(Number(parts[0]), Number(parts[1])); };
+        el.onkeydown = function (e) {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectItem(Number(parts[0]), Number(parts[1])); }
         };
         el.ondragstart = function (e) {
           e.dataTransfer.setData("text/hfb-move", el.getAttribute("data-hfb-item"));
+        };
+      });
+      container.querySelectorAll("[data-hfb-preview-item]").forEach(function (el) {
+        var parts = el.getAttribute("data-hfb-preview-item").split(":");
+        el.onclick = function () { selectItem(Number(parts[0]), Number(parts[1])); };
+        el.onkeydown = function (e) {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectItem(Number(parts[0]), Number(parts[1])); }
         };
       });
       container.querySelectorAll("[data-hfb-col]").forEach(function (el) {

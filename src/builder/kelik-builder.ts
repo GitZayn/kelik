@@ -20,6 +20,7 @@
  */
 
 import { contrastRatio } from "../proof.js";
+import { insertFragmentIntoContainer, type BlockAddress } from "../studio/builder-remaining.js";
 import {
   copySection,
   deleteSection,
@@ -66,11 +67,25 @@ function block(
  * never presents them as real facts.
  */
 export const BLOCK_PALETTE: BuilderBlockDef[] = [
-  block("heading", "Heading", "A section heading with a supporting line.", "Content", [
+  block("section", "Section", "An empty section container — drag blocks inside it, style the band.", "Layout", [
+    "SECTION",
+    '    PADDING "64px 24px"',
+    '    P "Drop blocks here — drag a heading, text or button from the palette into this section."',
+    "END SECTION",
+  ]),
+  block("container", "Container", "An empty container box — drag blocks inside it, give it your own class.", "Layout", [
+    "SECTION",
+    '    PADDING "32px 24px"',
+    "    DIV",
+    '        PADDING "32px"',
+    '        P "Drop blocks here — drag a heading, text or button from the palette into this container."',
+    "    END DIV",
+    "END SECTION",
+  ]),
+  block("heading", "Heading", "Just a heading — add a Text block under it only if you want one.", "Content", [
     "SECTION",
     '    PADDING "48px 24px"',
     '    H2 "Your heading here"',
-    '    P "One short supporting line under the heading."',
     "END SECTION",
   ]),
   block("text", "Text", "A paragraph of body text.", "Content", [
@@ -123,24 +138,6 @@ export const BLOCK_PALETTE: BuilderBlockDef[] = [
     '            P "What belongs in the second column."',
     "        END DIV",
     "    END COLUMNS",
-    "END SECTION",
-  ]),
-  block("section", "Section", "A coloured band with heading, text and action.", "Layout", [
-    "SECTION",
-    '    BACKGROUND "#0B3D66"',
-    '    COLOR "#FFFFFF"',
-    '    PADDING "64px 24px"',
-    '    ALIGN "center"',
-    '    H2 "A section that stands out"',
-    '    P "One clear sentence about what you offer and who it is for."',
-    "    LINK",
-    '        TEXT "Get started"',
-    '        URL "#get-in-touch"',
-    '        BACKGROUND "#F59E0B"',
-    '        COLOR "#1A1A1A"',
-    '        PADDING "16px 24px"',
-    '        RADIUS "8px"',
-    "    END LINK",
     "END SECTION",
   ]),
   block("product-grid", "Product grid", "Product cards with prices (display only).", "Commerce", [
@@ -387,18 +384,6 @@ export const BLOCK_PALETTE: BuilderBlockDef[] = [
     '        URL "https://maps.google.com/?q=Example+Street"',
     '        PADDING "16px 24px"',
     "    END LINK",
-    "END SECTION",
-  ]),
-  block("container", "Container", "A box you can style and fill — div/section with your own class.", "Layout", [
-    "SECTION",
-    '    PADDING "48px 24px"',
-    "    DIV",
-    '        BACKGROUND "#F5F8FC"',
-    '        RADIUS "16px"',
-    '        PADDING "32px"',
-    '        H3 "Container heading"',
-    '        P "Put anything inside this container. Give it your own class in the side panel and style it in Custom CSS."',
-    "    END DIV",
     "END SECTION",
   ]),
   block("slider", "Slider", "Image slider with arrows, dots and auto-advance.", "Media", [
@@ -1469,6 +1454,35 @@ export function addBlock(
   const count = listSections(source).length;
   const at = Math.max(0, Math.min(atIndex ?? count, count));
   return { source: insertSnippet(source, at, def.source), index: at };
+}
+
+/**
+ * Add a palette block INSIDE a container (Section / Container /
+ * column) instead of after it — drag Heading onto a Section and
+ * the heading nests inside. The palette block's own SECTION
+ * wrapper is unwrapped when nesting, so a heading inside a
+ * section is a heading, not a section inside a section.
+ */
+export function addBlockIntoContainer(
+  source: string,
+  blockId: string,
+  toContainer: BlockAddress,
+  toIndex?: number,
+): string {
+  const def = builderBlock(blockId);
+  let fragment = def.source;
+  const lines = fragment.replace(/\n+$/, "").split("\n");
+  if ((lines[0] ?? "").trim() === "SECTION" && (lines[lines.length - 1] ?? "").trim() === "END SECTION") {
+    // Drop the wrapper + its band props (PADDING/BACKGROUND/… on
+    // the wrapper): the container the owner dropped onto owns
+    // the band styling now.
+    const inner = lines.slice(1, -1).filter((line) => {
+      const m = /^    ([A-Z]+) /.exec(line);
+      return !(m && ["PADDING","BACKGROUND","COLOR","ALIGN","RADIUS","BORDER"].includes(m[1] as string));
+    });
+    if (inner.some((l) => l.trim() !== "")) fragment = inner.join("\n") + "\n";
+  }
+  return insertFragmentIntoContainer(source, fragment, toContainer, toIndex);
 }
 
 /** Move the block at `from` so it ends up at index `to`. */

@@ -93,7 +93,69 @@ export function designFromTheme(theme, siteName = "Your site") {
 function q(value) {
     return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
 }
+const CSS_PROP_MAP = {
+    color: "COLOR", background: "BACKGROUND", "background-color": "BACKGROUND",
+    padding: "PADDING", margin: "MARGIN", "font-family": "FONT", "font-size": "SIZE",
+    "font-weight": "WEIGHT", "text-align": "ALIGN", "border-radius": "RADIUS",
+    border: "BORDER", width: "WIDTH", height: "HEIGHT", "max-width": "MAXWIDTH",
+    "line-height": "LINEHEIGHT", "letter-spacing": "LETTERSPACING",
+    opacity: "OPACITY", display: "DISPLAY", gap: "GAP",
+};
+export function chromeItemClasses(item) {
+    return (item.className ?? "").split(/\s+/).filter((c) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(c));
+}
+/** STYLES definitions for every owner class used in the design. */
+export function chromeStylesLines(design, indent = "") {
+    const defs = new Map();
+    const collect = (columns) => {
+        for (const col of columns)
+            for (const item of col.items) {
+                for (const cls of chromeItemClasses(item)) {
+                    if (!defs.has(cls))
+                        defs.set(cls, []);
+                }
+                const classes = chromeItemClasses(item);
+                if (classes.length > 0 && item.customCss) {
+                    const props = [];
+                    for (const decl of item.customCss.split(";")) {
+                        const eq = decl.indexOf(":");
+                        if (eq === -1)
+                            continue;
+                        const mapped = CSS_PROP_MAP[decl.slice(0, eq).trim().toLowerCase()];
+                        const value = decl.slice(eq + 1).trim();
+                        if (mapped && value && !/[<>]|!important|url\s*\(|expression\s*\(/i.test(value)) {
+                            props.push(`${indent}        ${mapped} ${q(value)}`);
+                        }
+                    }
+                    if (props.length > 0)
+                        defs.set(classes[0], props);
+                }
+            }
+    };
+    collect(design.header.columns);
+    collect(design.footer.columns);
+    if (defs.size === 0)
+        return [];
+    const lines = [`${indent}STYLES`];
+    for (const [cls, props] of defs) {
+        lines.push(`${indent}    CLASS ${q(cls)}`, ...props, `${indent}    END`);
+    }
+    lines.push(`${indent}END STYLES`);
+    return lines;
+}
 function itemLines(item, indent) {
+    const classes = chromeItemClasses(item);
+    const htmlId = (item.htmlId ?? "").trim();
+    if (classes.length > 0 || htmlId) {
+        const inner = itemLines({ ...item, className: "", htmlId: "", customCss: "" }, `${indent}    `);
+        return [
+            `${indent}DIV`,
+            ...(classes.length > 0 ? [`${indent}    CLASS ${q(classes.join(" "))}`] : []),
+            ...(htmlId ? [`${indent}    ID ${q(htmlId)}`] : []),
+            ...inner,
+            `${indent}END`,
+        ];
+    }
     const lines = [];
     switch (item.kind) {
         case "logo":
@@ -227,6 +289,37 @@ function replaceBlock(source, name, replacement) {
 export function applyHeaderFooterDesign(layoutSource, design) {
     let out = replaceBlock(layoutSource, "HEADER", headerLines(design));
     out = replaceBlock(out, "FOOTER", footerLines(design));
+    const styles = chromeStylesLines(design);
+    if (styles.length > 0 && !/^\s*STYLES\s*$/m.test(out)) {
+        const bodyAt = out.split("\n").findIndex((l) => /^\s*BODY\s*$/.test(l));
+        if (bodyAt !== -1) {
+            const lines = out.split("\n");
+            lines.splice(bodyAt, 0, ...styles, "");
+            out = lines.join("\n");
+        }
+    }
+    else if (styles.length > 0) {
+        // Merge missing class definitions into the existing STYLES block.
+        const lines = out.split("\n");
+        const endStyles = lines.findIndex((l) => /^\s*END STYLES\s*$/.test(l));
+        if (endStyles !== -1) {
+            const inner = styles.slice(1, -1);
+            const missing = [];
+            for (let i = 0; i < inner.length; i += 1) {
+                const m = /^\s*CLASS "([^"]+)"/.exec(inner[i]);
+                if (!m)
+                    continue;
+                let j = i;
+                while (j < inner.length && !/^\s*END\s*$/.test(inner[j]))
+                    j += 1;
+                if (!out.includes(`CLASS "${m[1]}"`))
+                    missing.push(...inner.slice(i, j + 1));
+                i = j;
+            }
+            lines.splice(endStyles, 0, ...missing);
+            out = lines.join("\n");
+        }
+    }
     return out;
 }
 /** A fresh shared layout carrying the owner's design. */
@@ -238,6 +331,7 @@ export function layoutFromDesign(design, siteName = "Your site") {
         `    LANGUAGE "English"`,
         `    AUTHOR ${q(siteName)}`,
         `END HEAD`,
+        ...chromeStylesLines(design),
         ``,
         `BODY`,
         ...headerLines(design),
@@ -263,6 +357,18 @@ export function validateHeaderFooterDesign(design) {
                 }
                 if (item.kind === "image" && !item.src.trim()) {
                     problems.push(`An image in the ${where.toLowerCase()} needs a picture.`);
+                }
+                if (item.className && chromeItemClasses(item).length !== item.className.trim().split(/\s+/).filter(Boolean).length) {
+                    problems.push(`A class name in the ${where.toLowerCase()} is not valid — use letters, numbers, - and _, starting with a letter.`);
+                }
+                if (item.htmlId && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.htmlId.trim())) {
+                    problems.push(`An id in the ${where.toLowerCase()} is not valid — use letters, numbers, - and _, starting with a letter.`);
+                }
+                if (item.customCss && /!important|@import|url\s*\(|<|>/i.test(item.customCss)) {
+                    problems.push(`Custom CSS in the ${where.toLowerCase()} contains something refused (!important, imports, url(), or angle brackets).`);
+                }
+                if (item.customCss && chromeItemClasses(item).length === 0) {
+                    problems.push(`Custom CSS in the ${where.toLowerCase()} needs a class name first — the CSS applies to that class.`);
                 }
                 if (item.url && /^\s*javascript:/i.test(item.url)) {
                     problems.push(`A link in the ${where.toLowerCase()} uses an unsafe address.`);

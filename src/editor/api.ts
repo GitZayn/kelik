@@ -191,6 +191,7 @@ import type { TeamMember } from "../shop.js";
 import {
   BLOCK_PALETTE,
   addBlock,
+  addBlockIntoContainer,
   applyBlockProps,
   duplicateBlock,
   listBlocks,
@@ -212,7 +213,7 @@ import {
 import {
   applyStyleProps, assertUnlocked, classDeleteWarning, deleteClass,
   editClassProps, extractStyleProps, listClasses, listLayers,
-  listTemplates, moveBlock as moveBlockIntoContainer, applyInlineTextEdit,
+  listTemplates, moveBlock as moveBlockIntoContainer, applyInlineTextEdit, removeElement,
   applyTemplateEdit, renameClass, renameLayer, setLayerLocked,
   templateEditWarning,
 } from "../studio/builder-remaining.js";
@@ -3423,7 +3424,7 @@ export class EditorApi {
           assertUnlocked(
             page.source,
             { section: index, path: nodePath },
-            op === "remove" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit",
+            op === "remove" || op === "remove-element" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit",
           );
         } catch (err) {
           throw new EditorError("KE-BUILDER", err instanceof Error ? err.message : "That block is locked.");
@@ -3445,6 +3446,16 @@ export class EditorApi {
           next = duplicateBlock(page.source, index);
         } else if (op === "remove") {
           next = removeBlock(page.source, index);
+        } else if (op === "remove-element") {
+          // Delete ONE element inside a block (e.g. the supporting
+          // line under a heading); siblings and block stay.
+          next = removeElement(page.source, { section: index, path: nodePath });
+        } else if (op === "add-into") {
+          // Palette block dropped ON a section/container nests inside.
+          const toSection = typeof body.toSection === "number" ? body.toSection : index;
+          const toPath = typeof body.toPath === "string" ? body.toPath : "self";
+          next = addBlockIntoContainer(page.source, this.str(body.blockId, "blockId", 64),
+            { section: toSection, path: toPath });
         } else if (op === "props") {
           if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
             throw new EditorError("KE-BUILDER", "Block settings were not understood.");

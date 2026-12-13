@@ -108,6 +108,8 @@ import {
   jumpToHistory,
   applyInlineTextEdit,
   moveBlockIntoContainer,
+  addBlockIntoContainer,
+  removeElement,
   listTemplates,
   templateEditWarning,
   applyTemplateEdit,
@@ -161,7 +163,7 @@ const ICONS = {
   up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l5 6H3z" fill="currentColor"/></svg>',
   down: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13L3 7h10z" fill="currentColor"/></svg>',
   copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
-  trash: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M6 4V2h4v2M4 4l1 10h6l1-10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  trash: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h12M6 4V2h4v2M4 4l1 10h6l1-10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   plus: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   photo: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg>',
 };
@@ -439,14 +441,26 @@ export function createBuilder(host, els) {
     if (host.isPhone()) host.setView("edit");
   }
 
+  /** Palette block dropped ON a section/container nests inside it. */
+  function insertInto(blockId, index, path) {
+    const def = BLOCK_PALETTE.find((b) => b.id === blockId);
+    try {
+      host.applyEdit(
+        () => addBlockIntoContainer(host.getSource(), blockId, { section: index, path }),
+        { select: index, message: `${def ? def.name : "Block"} added inside — edit it in the Block panel` },
+      );
+    } catch (err) { host.toast(err.message); return; }
+    if (host.isPhone()) host.setView("edit");
+  }
+
   const PALETTE_LABELS = {
     Content: "Text & buttons", Media: "Photos & video", Layout: "Layout",
     Commerce: "Shop & prices", Engagement: "Forms & extras",
   };
   function renderPalette() {
-    const categories = [...new Set(BLOCK_PALETTE.map((b) => b.category))];
+    const categories = ["Layout", "Content", "Media", "Commerce", "Engagement"].filter((c) => BLOCK_PALETTE.some((b) => b.category === c));
     els.palette.innerHTML =
-      `<p class="palette-hint">Drag a block onto the page where you want it (on touch, press and hold, then drag) — or click it to add it after the selected block.</p>` +
+      `<p class="palette-hint">Drag a block onto the page where you want it — drop it on a Section or Container to put it inside (on touch, press and hold, then drag) — or click it to add it after the selected block.</p>` +
       `<label class="palette-search"><span class="visually-hidden">Search blocks</span>` +
       `<input type="search" data-palette-search placeholder="Search blocks \u2014 try photo, price, form" value="${esc(paletteQuery)}" autocomplete="off"></label>` +
       categories
@@ -530,6 +544,10 @@ export function createBuilder(host, els) {
     const hit = document.elementFromPoint(x, y);
     const row = hit?.closest?.("[data-nav-drag]");
     const card = hit?.closest?.(".section-card");
+    if (row && card && drag?.kind === "palette" && CONTAINER_KINDS.has(row.dataset.navKind)) {
+      row.classList.add("drop-after");
+      return { type: "palette-into", index: Number(card.dataset.index), path: row.dataset.navDrag };
+    }
     if (row && card && (drag?.kind === "element" || drag?.kind === "block")) {
       row.classList.add("drop-after");
       return { type: "into", index: Number(card.dataset.index), path: row.dataset.navDrag };
@@ -542,7 +560,12 @@ export function createBuilder(host, els) {
       }
       if (drag?.kind === "block" && drag.index === index) return null;
       const rect = card.getBoundingClientRect();
-      const after = y > rect.top + rect.height / 2;
+      const frac = (y - rect.top) / Math.max(1, rect.height);
+      if (drag?.kind === "palette" && CONTAINER_KINDS.has(card.dataset.kind) && frac > 0.25 && frac < 0.75) {
+        card.classList.add("drop-after");
+        return { type: "palette-into", index, path: "self" };
+      }
+      const after = frac > 0.5;
       card.classList.add(after ? "drop-after" : "drop-before");
       dropTarget = after ? index + 1 : index;
       return { type: "at", at: dropTarget };
@@ -552,6 +575,7 @@ export function createBuilder(host, els) {
     }
     if (canvasPointerDrop && drag?.kind === "palette") {
       const at = canvasPointerDrop(x, y, drag);
+      if (at !== null && at !== undefined && typeof at === "object") return at;
       if (at !== null && at !== undefined) return { type: "at", at };
     }
     clearCanvasMarks();
@@ -645,7 +669,9 @@ export function createBuilder(host, els) {
         const current = drag;
         cleanup();
         if (!wasActive || !drop || !current) return;
-        if (drop.type === "into") {
+        if (drop.type === "palette-into" && current.kind === "palette") {
+          insertInto(current.blockId, drop.index, drop.path);
+        } else if (drop.type === "into") {
           drag = current;
           dropIntoContainer(drop.index, drop.path);
         } else if (current.kind === "palette") {
@@ -740,6 +766,8 @@ export function createBuilder(host, els) {
           <span class="kind-chip">${esc(n.kind)}</span> <span class="nav-label">${esc(display)}${layer?.locked ? " (locked)" : ""}</span>
         </button>
         ${layerButtons(index, n.path, layer)}
+        <button class="nav-eye" type="button" data-nav-del="${esc(n.path)}"
+          title="Delete just this ${esc(n.kind)} element — the rest of the block stays" aria-label="Delete this element">${ICONS.trash}</button>
         <button class="nav-eye${visible ? "" : " nav-hidden"}" type="button" data-nav-eye="${esc(n.path)}"
           aria-pressed="${!visible}" title="${visible ? "Hide" : "Show"} this element on ${device}">${eyeSvg(visible)}</button>
       </div>`);
@@ -847,6 +875,19 @@ export function createBuilder(host, els) {
           );
         });
       });
+      card.querySelectorAll("[data-nav-del]").forEach((btn) => {
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const path = btn.dataset.navDel;
+          try { assertUnlocked(host.getSource(), { section: index, path }, "delete"); }
+          catch (err) { host.toast(err.message); return; }
+          selectedPath = "self"; lastSelectedIndex = index;
+          host.applyEdit(
+            () => removeElement(host.getSource(), { section: index, path }),
+            { select: index, message: "Element deleted — the rest of the block stays. Undo brings it back" },
+          );
+        });
+      });
       card.querySelectorAll("[data-layer-rename]").forEach((btn) => {
         btn.addEventListener("click", (event) => {
           event.stopPropagation();
@@ -881,6 +922,14 @@ export function createBuilder(host, els) {
         });
         row.addEventListener("dragend", () => { drag = null; clearDropMarks(); });
         row.addEventListener("dragover", (event) => {
+          if (drag?.kind === "palette") {
+            if (!CONTAINER_KINDS.has(row.dataset.navKind)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = "copy";
+            row.classList.add("drop-after");
+            return;
+          }
           if (drag?.kind !== "element" && drag?.kind !== "block") return;
           event.preventDefault();
           event.stopPropagation();
@@ -892,6 +941,12 @@ export function createBuilder(host, els) {
           event.preventDefault();
           event.stopPropagation();
           row.classList.remove("drop-after");
+          if (drag?.kind === "palette") {
+            const blockId = drag.blockId;
+            drag = null;
+            insertInto(blockId, index, row.dataset.navDrag);
+            return;
+          }
           dropIntoContainer(index, row.dataset.navDrag);
         });
         attachTouchDrag(
@@ -957,8 +1012,14 @@ export function createBuilder(host, els) {
         event.preventDefault();
         event.dataTransfer.dropEffect = drag.kind === "palette" ? "copy" : "move";
         const rect = card.getBoundingClientRect();
-        const after = event.clientY > rect.top + rect.height / 2;
+        const frac = (event.clientY - rect.top) / Math.max(1, rect.height);
         clearDropMarks();
+        if (drag.kind === "palette" && CONTAINER_KINDS.has(card.dataset.kind) && frac > 0.25 && frac < 0.75) {
+          card.classList.add("drop-after");
+          dropTarget = -2; // nest inside this section/container
+          return;
+        }
+        const after = frac > 0.5;
         card.classList.add(after ? "drop-after" : "drop-before");
         dropTarget = after ? index + 1 : index;
       });
@@ -970,7 +1031,9 @@ export function createBuilder(host, els) {
         drag = null;
         dropTarget = null;
         clearDropMarks();
-        if (current.kind === "palette") {
+        if (current.kind === "palette" && at === -2) {
+          insertInto(current.blockId, index, "self");
+        } else if (current.kind === "palette") {
           insertAt(current.blockId, at);
         } else if (current.kind === "element") {
           drag = current;
@@ -2207,6 +2270,7 @@ export function createBuilder(host, els) {
       doc.body.appendChild(hint);
       let hintTimer = null;
       let canvasDropIndex = null;
+      let canvasDropInto = null;
 
       const place = (node, el, below = false) => {
         const rect = el.getBoundingClientRect();
@@ -2243,7 +2307,7 @@ export function createBuilder(host, els) {
         } catch { /* preview document replaced mid-sync */ }
       };
       canvasSync = syncCanvas;
-      clearCanvasMarks = () => { dropLine.hidden = true; canvasDropIndex = null; syncCanvas(); };
+      clearCanvasMarks = () => { dropLine.hidden = true; canvasDropIndex = null; canvasDropInto = null; syncCanvas(); };
       doc.defaultView?.addEventListener("resize", syncCanvas);
       doc.querySelectorAll("img").forEach((img) => img.addEventListener("load", syncCanvas));
       setTimeout(syncCanvas, 350);
@@ -2323,6 +2387,29 @@ export function createBuilder(host, els) {
        * exactly where it will land; click-to-add still works.
        * Mouse drag and touch pointer drag share this. */
       const showCanvasDrop = (clientY) => {
+        canvasDropInto = null;
+        // Pointer over the middle of a section/container candidate:
+        // the block nests INSIDE it instead of landing beside it.
+        for (let i = 0; i < candidates.length; i++) {
+          const rect = candidates[i].getBoundingClientRect();
+          const frac = (clientY - rect.top) / Math.max(1, rect.height);
+          if (frac > 0.2 && frac < 0.8 && CONTAINER_KINDS.has(blocks[i]?.kind) &&
+              drag.blockId !== "section" && drag.blockId !== "container") {
+            canvasDropInto = i;
+            canvasDropIndex = null;
+            const view = doc.defaultView;
+            const def = BLOCK_PALETTE.find((b) => b.id === drag.blockId);
+            dropLine.querySelector(".kelik-drop-label").textContent =
+              `Add ${def ? def.name : "block"} inside this ${String(blocks[i].kind).toLowerCase()}`;
+            dropLine.style.left = `${rect.left + view.scrollX + 4}px`;
+            dropLine.style.width = `${Math.max(40, rect.width - 8)}px`;
+            dropLine.style.top = `${rect.bottom + view.scrollY - 6}px`;
+            dropLine.hidden = false;
+            bars.forEach((bar) => { bar.hidden = true; });
+            hint.hidden = true;
+            return { type: "palette-into", index: i, path: "self" };
+          }
+        }
         let at = candidates.length;
         for (let i = 0; i < candidates.length; i++) {
           const rect = candidates[i].getBoundingClientRect();
@@ -2356,17 +2443,20 @@ export function createBuilder(host, els) {
         return showCanvasDrop(clientY - rect.top);
       };
       doc.addEventListener("dragleave", (event) => {
-        if (!event.relatedTarget) { dropLine.hidden = true; canvasDropIndex = null; }
+        if (!event.relatedTarget) { dropLine.hidden = true; canvasDropIndex = null; canvasDropInto = null; }
       });
       doc.addEventListener("drop", (event) => {
         if (drag?.kind !== "palette") return;
         event.preventDefault();
         const blockId = drag.blockId;
+        const into = canvasDropInto;
         const at = canvasDropIndex ?? candidates.length;
         drag = null;
         dropLine.hidden = true;
         canvasDropIndex = null;
-        insertAt(blockId, at);
+        canvasDropInto = null;
+        if (into !== null && into !== undefined) insertInto(blockId, into, "self");
+        else insertAt(blockId, at);
       });
       syncCanvas();
     };

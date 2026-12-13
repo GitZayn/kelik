@@ -21,6 +21,12 @@ export interface ChromeItem {
     /** Image source (logo/image). */
     src: string;
     alt: string;
+    /** Advanced: owner's own CSS class(es), space separated. */
+    className?: string;
+    /** Advanced: owner's own element id. */
+    htmlId?: string;
+    /** Advanced: declarations for the item's class, e.g. "color: #123456; padding: 8px". */
+    customCss?: string;
 }
 export interface ChromeColumn {
     id: string;
@@ -65,6 +71,9 @@ export declare function designFromTheme(theme: {
     footerColor?: string;
     sticky?: boolean;
 }, siteName?: string): HeaderFooterDesign;
+export declare function chromeItemClasses(item: ChromeItem): string[];
+/** STYLES definitions for every owner class used in the design. */
+export declare function chromeStylesLines(design: HeaderFooterDesign, indent?: string): string[];
 export declare function headerLines(design: HeaderFooterDesign, indent?: string): string[];
 export declare function footerLines(design: HeaderFooterDesign, indent?: string): string[];
 /**
