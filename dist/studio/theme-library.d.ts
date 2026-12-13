@@ -17,7 +17,7 @@
  * the caller (THEME_PRESETS) so this module stays browser-safe
  * — themes.ts itself reads zip bytes and is server-side.
  */
-import type { ThemePreset } from "./themes.js";
+import type { ThemePreset, ThemeStructure } from "./themes.js";
 export interface ThemeOverrides {
     palette?: Partial<ThemePreset["palette"]>;
     fonts?: Partial<ThemePreset["fonts"]>;
@@ -28,6 +28,7 @@ export interface ThemeOverrides {
     headingTracking?: string;
     dark?: boolean;
     layout?: Partial<ThemePreset["layout"]>;
+    structure?: Partial<ThemeStructure>;
 }
 export interface ChildTheme {
     id: string;
