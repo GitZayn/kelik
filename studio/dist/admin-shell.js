@@ -1,10 +1,12 @@
 /* Kelik Studio admin shell — the mature-CMS frame around the
  * existing screens. The sidebar mirrors the localhost editor
- * Studio NAV (same order, groups and labels); its buttons are
- * the same .tab-btn[data-tab] controls app.js already wires to
- * switchTab(), plus side buttons for the Builder canvas (Edit
- * and Builder are the one hosted canvas) and Create Website
- * (the brief modal). This file only decides which surface is
+ * Studio NAV exactly (same 39 entries, order, groups and
+ * labels); every entry opens its own screen through the same
+ * .tab-btn[data-tab] controls app.js wires to switchTab(),
+ * except Builder, which opens the canvas. Edit, Comments,
+ * Users, Admin, Account & badge, Publish and Deploy plan are
+ * separate screens with their own headings, as on localhost.
+ * This file only decides which surface is
  * visible (full-width admin screen vs the Builder layout),
  * keeps the sidebar highlight + screen title in sync however a
  * screen was opened (sidebar, dashboard card, top-bar QA/Deploy,
@@ -28,29 +30,28 @@ const TITLES = {
   sitemenus: "Menus", widgets: "Widgets", library: "Sections library",
   headfooter: "Head & Footer", "site-editor": "Site editor", links: "Links",
   shop: "Shop", booking: "Booking", forms: "Forms",
-  inbox: "Form Inbox", manage: "Users, comments & media",
+  inbox: "Form Inbox", comments: "Comments", users: "Users",
   seo: "SEO", database: "Database", data: "Data tables", api: "Live API",
-  health: "Site health", settings: "Account & badge",
+  health: "Site health", admin: "Admin", settings: "Account & badge",
+  edit: "Edit", publish: "Publish",
   sitesettings: "Site settings", transfer: "Export / Import",
   diagnostics: "Diagnostics", qa: "QA", deploy: "Deploy plan", source: "Source",
 };
 
 let currentTab = null;
-/* One hosted screen can serve two sidebar entries (Comments and
- * Users both open manage; Admin and Account & badge both open
- * settings; Publish and Deploy plan both open deploy; Edit and
- * Builder are the one canvas). Remember which entry was clicked
- * so only that entry highlights and the title matches it. */
+/* Every sidebar entry opens its own screen, so the clicked
+ * entry and the visible panel always agree. preferredBtn is
+ * kept only so the Builder canvas entry highlights correctly
+ * however the canvas was opened. */
 let preferredBtn = null;
 
 function setScreen(mode) {
   document.body.dataset.screen = mode;
-  const canvasBtns = $$('[data-nav="edit"], [data-nav="builder"]');
-  const active = canvasBtns.includes(preferredBtn)
-    ? preferredBtn
-    : $('[data-nav="builder"]');
-  canvasBtns.forEach((btn) =>
-    btn.setAttribute("aria-current", mode === "builder" && btn === active ? "page" : "false"));
+  const builderBtn = $('[data-nav="builder"]');
+  if (builderBtn) {
+    builderBtn.setAttribute("aria-current", mode === "builder" ? "page" : "false");
+    builderBtn.classList.toggle("is-active", mode === "builder");
+  }
 }
 
 document.querySelector("#builderBack")?.addEventListener("click", () => showAdmin("dashboard"));
@@ -75,9 +76,7 @@ try { savedBuilderMode = localStorage.getItem(BUILDER_MODE_KEY) || "inside"; } c
 setBuilderMode(savedBuilderMode);
 function showBuilder() {
   setScreen("builder");
-  /* Edit and Builder are one canvas; the tab title must follow
-   * the entry used, not stay on the previous admin screen. */
-  const label = preferredBtn?.dataset.nav === "edit" ? "Edit" : "Builder";
+  const label = "Builder";
   document.title = `${label} — Kelik Studio`;
   $$(".side-nav .tab-btn").forEach((btn) => {
     btn.classList.remove("is-active");
@@ -97,12 +96,7 @@ function showAdmin(tab) {
   document.querySelector(".bottom")?.classList.remove("collapsed");
   const hub = HUB[tab] || tab;
   const matches = $$(".side-nav .tab-btn").filter((btn) => btn.dataset.tab === hub);
-  /* Default to the entry matching the screen's own title (the
-   * top-bar Deploy plan button must not highlight/title the
-   * screen as Publish just because Publish is listed first). */
-  const activeBtn = matches.includes(preferredBtn)
-    ? preferredBtn
-    : matches.find((btn) => btn.textContent.trim() === TITLES[tab]) || matches[0];
+  const activeBtn = matches[0] || null;
   $$(".side-nav .tab-btn").forEach((btn) => {
     const active = btn === activeBtn;
     btn.classList.toggle("is-active", active);
@@ -114,12 +108,10 @@ function showAdmin(tab) {
       if (nav) nav.scrollLeft = Math.max(0, btn.offsetLeft - 12);
     }
   });
-  /* Shared screens take the clicked entry's label as the title
-   * (Publish vs Deploy plan, Comments vs Users, Admin vs
-   * Account & badge); otherwise the screen's own title. */
-  const titleText = matches.length > 1 && activeBtn
-    ? activeBtn.textContent.trim()
-    : TITLES[tab] || "Studio";
+  /* Canonical heading: the nav label exactly (the one
+   * exception is Create Website -> "Create a website"). */
+  const titleText = TITLES[tab] || "Studio";
+  if (tab === "sites") syncMySiteCard();
   const title = $("#screenTitle");
   if (title) title.textContent = titleText;
   document.title = `${titleText} — Kelik Studio`;
@@ -153,37 +145,22 @@ $$(".side-nav .tab-btn, .side-nav .side-btn").forEach((btn) => {
   });
 });
 
-/* Edit and Builder are the one hosted canvas: editor Edit is
- * click-text-or-photo-in-the-preview, which is this canvas. */
-$$('[data-nav="edit"], [data-nav="builder"]').forEach((btn) => {
+/* Builder is the canvas; Edit is its own classic screen. */
+$$('[data-nav="builder"]').forEach((btn) => {
   btn.addEventListener("click", showBuilder);
 });
 
 /* Create Website is a full screen (tab-create) like the
  * localhost Studio; its cards run the brief modal modes. */
 
-/* Top-bar shortcuts open shared screens too: Deploy plan must
- * title/highlight as Deploy plan (not Publish), even when the
- * shared panel is already visible and no panel change fires. */
-for (const [id, tab, label] of [["#deployBtn", "deploy", "Deploy plan"], ["#qaBtn", "qa", "QA"]]) {
-  document.querySelector(id)?.addEventListener("click", () => {
-    preferredBtn = $$(".side-nav .tab-btn").find(
-      (btn) => btn.dataset.tab === tab && btn.textContent.trim() === label) || null;
-    showAdmin(tab);
-  });
-}
+/* Export / Import screen buttons are wired in app.js (Download
+ * .zip / Download .json / Check import plan, editor wording). */
 
-/* Export / Import screen buttons run the top bar's whole-site
- * export/import — one implementation, two entries. */
-$("#transferExport")?.addEventListener("click", () => $("#exportBtn")?.click());
-$("#transferImport")?.addEventListener("click", () => $("#importBtn")?.click());
-
-/* Phone/tablet viewbar: Preview/Blocks/Edit are Builder panels,
- * Source is an admin screen (app.js already switches to it). */
+/* Phone/tablet viewbar switches Builder panels only
+ * (Preview/Blocks/Settings) — it carries no duplicate Edit or
+ * Source nav tabs; those live once, in the sidebar. */
 $$(".view-btn[data-view]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    if (btn.dataset.view !== "source") showBuilder();
-  });
+  btn.addEventListener("click", showBuilder);
 });
 
 /* Top-bar "More" menu closes after a choice or an outside click. */
@@ -197,7 +174,11 @@ document.addEventListener("click", (event) => {
 
 /* Land on the Dashboard (app.js boots into Diagnostics, which was
  * the old bottom-strip default). A ?tab= deep link wins. */
-const wanted = new URLSearchParams(location.search).get("tab");
+/* Legacy deep links: the old combined "manage" screen is now
+ * Comments (Users has its own screen and its own link). */
+const TAB_ALIASES = { manage: "comments" };
+const wantedRaw = new URLSearchParams(location.search).get("tab");
+const wanted = TAB_ALIASES[wantedRaw] || wantedRaw;
 if (wanted && document.getElementById(`tab-${wanted}`)) {
   if (!window.__kelikBridge?.openTab(wanted)) syncFromPanels();
 } else if (window.__kelikBridge?.openTab("dashboard")) {
@@ -213,13 +194,13 @@ if (wanted && document.getElementById(`tab-${wanted}`)) {
 /* Top bar, localhost shape: View site opens the page preview
  * (Edit canvas); Publish opens the Publish screen. */
 $("#viewSiteBtn")?.addEventListener("click", () => {
-  preferredBtn = $('[data-nav="edit"]');
+  preferredBtn = $('[data-nav="builder"]');
   showBuilder();
 });
 $("#topPublishBtn")?.addEventListener("click", () => {
   preferredBtn = $$(".side-nav .tab-btn").find(
-    (btn) => btn.dataset.tab === "deploy" && btn.textContent.trim() === "Publish") || null;
-  if (window.__kelikBridge?.openTab("deploy")) showAdmin("deploy");
+    (btn) => btn.dataset.tab === "publish") || null;
+  if (window.__kelikBridge?.openTab("publish")) showAdmin("publish");
 });
 
 /* Cards inside screens (My Sites / Create / Extensions) open
@@ -252,15 +233,33 @@ $$("[data-create-mode]").forEach((btn) => {
   });
 });
 
-/* My Sites card names the website in this browser. */
+/* My Sites card, editor shape: name, Draft changes/Published
+ * badge, "N page(s) · last published … / never published",
+ * Edit + Publish buttons. Publish history here is this
+ * browser's version snapshots. */
 function syncMySiteCard() {
   const name = $("#projectName")?.value?.trim();
   const nameEl = $("#mySiteName");
   if (nameEl && name) nameEl.textContent = name;
   const meta = $("#mySiteMeta");
   const pages = window.__kelikBridge?.getState?.()?.pages?.length;
+  let lastPublish = null;
+  try {
+    const versions = JSON.parse(localStorage.getItem("kelik-versions-v1") || "[]");
+    if (Array.isArray(versions) && versions.length) {
+      lastPublish = versions.map((v) => v.at || v.createdAt || "").filter(Boolean).sort().pop() || null;
+    }
+  } catch { /* local only */ }
   if (meta && pages) {
-    meta.textContent = `${pages} page(s) · this website lives in this browser until its own database Studio is connected.`;
+    meta.textContent = `${pages} page(s)` + (lastPublish
+      ? ` · last published ${new Date(lastPublish).toLocaleString()}`
+      : " · never published");
+  }
+  const badge = $("#mySiteBadge");
+  if (badge) {
+    const draft = /Not saved yet|not published/.test($("#builderBar")?.textContent || "");
+    badge.hidden = false;
+    badge.textContent = draft ? "Draft changes" : "Published";
   }
 }
 function syncProjectNameWidth() {
@@ -275,9 +274,14 @@ setTimeout(syncProjectNameWidth, 600);
 /* Draft badge mirrors the Builder save state, like localhost. */
 function syncDraftBadge() {
   const badge = $("#draftBadge");
-  if (!badge) return;
   const bar = $("#builderBar")?.textContent || "";
-  badge.hidden = !/Not saved yet|not published/.test(bar);
+  const draft = /Not saved yet|not published/.test(bar);
+  if (badge) badge.hidden = !draft;
+  const siteBadge = $("#mySiteBadge");
+  if (siteBadge) {
+    siteBadge.hidden = false;
+    siteBadge.textContent = draft ? "Draft changes" : "Published";
+  }
 }
 const builderBarEl = $("#builderBar");
 if (builderBarEl) {

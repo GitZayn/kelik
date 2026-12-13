@@ -71,6 +71,11 @@ import {
   emptyCommentStore,
   listComments,
   moderateComments,
+  updateCommentSettings,
+  listSections,
+  setSectionText,
+  cleanPagePath,
+  pageOutputPath,
   parseCommentsFile,
   serialiseComments,
   submitComment,
@@ -132,12 +137,12 @@ const DEMO_HOME = `PAGE "Bloom & Co. Florist — Home"
       NAV
         LINK
           TEXT "Home"
-          URL "index.html"
+          URL "/"
           ACTIVE TRUE
         END LINK
         LINK
           TEXT "Contact"
-          URL "contact.html"
+          URL "/contact/"
         END LINK
       END NAV
     END HEADER
@@ -151,7 +156,7 @@ const DEMO_HOME = `PAGE "Bloom & Co. Florist — Home"
       P "Hand-tied bouquets, wedding flowers and weekly subscriptions from our Leeds studio — made fresh the morning they leave."
       LINK
         TEXT "Order flowers"
-        URL "contact.html"
+        URL "/contact/"
         BACKGROUND "#F59E0B"
         COLOR "#1A1A1A"
         PADDING "14px 28px"
@@ -240,7 +245,7 @@ const DEMO_HOME = `PAGE "Bloom & Co. Florist — Home"
       P "Send an enquiry and we will reply within one working hour."
       LINK
         TEXT "Contact us"
-        URL "contact.html"
+        URL "/contact/"
         BACKGROUND "#FFFFFF"
         COLOR "#0B6E4F"
         PADDING "14px 28px"
@@ -259,12 +264,12 @@ const DEMO_HOME = `PAGE "Bloom & Co. Florist — Home"
           H3 "Pages"
           LINK
             TEXT "Home"
-            URL "index.html"
+            URL "/"
             COLOR "#DCEAFF"
           END LINK
           LINK
             TEXT "Contact"
-            URL "contact.html"
+            URL "/contact/"
             COLOR "#DCEAFF"
           END LINK
         END DIV
@@ -322,6 +327,20 @@ END PAGE
 function demoState() {
   return {
     projectName: "Bloom & Co. Florist",
+    siteTools: {
+      settings: {
+        title: "Bloom & Co. Florist",
+        tagline: "Fresh flowers made to order in Leeds.",
+        adminEmail: "hello@bloomandco.example",
+      },
+      globalStyles: {
+        identity: {
+          title: "Bloom & Co. Florist",
+          tagline: "Fresh flowers made to order in Leeds.",
+          logo: "", logoAlt: "",
+        },
+      },
+    },
     pages: [
       { name: "Home", file: "index.kelik", path: "index.html", source: DEMO_HOME },
       { name: "Contact", file: "contact.kelik", path: "contact.html", source: DEMO_CONTACT },
@@ -347,7 +366,35 @@ function loadState() {
     if (!raw) return demoState();
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) return demoState();
-    return { ...demoState(), ...parsed };
+    const merged = { ...demoState(), ...parsed };
+    /* Site settings / Customizer identity must never sit blank
+     * while the project has a name: fill only the blanks from
+     * the project name and the contact details already on the
+     * pages. Anything the owner typed is kept exactly. */
+    const tools = merged.siteTools && typeof merged.siteTools === "object" ? merged.siteTools : {};
+    const settings = tools.settings && typeof tools.settings === "object" ? tools.settings : {};
+    const globalStyles = tools.globalStyles && typeof tools.globalStyles === "object" ? tools.globalStyles : {};
+    const identity = globalStyles.identity && typeof globalStyles.identity === "object" ? globalStyles.identity : {};
+    const pageText = merged.pages.map((page) => page.source || "").join("\n");
+    const foundEmail = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(pageText)?.[0] || "";
+    merged.siteTools = {
+      ...tools,
+      settings: {
+        ...settings,
+        title: String(settings.title || "").trim() || merged.projectName || "",
+        tagline: String(settings.tagline || "").trim() || String(identity.tagline || "").trim(),
+        adminEmail: String(settings.adminEmail || "").trim() || foundEmail,
+      },
+      globalStyles: {
+        ...globalStyles,
+        identity: {
+          ...identity,
+          title: String(identity.title || "").trim() || merged.projectName || "",
+          tagline: String(identity.tagline || "").trim() || String(settings.tagline || "").trim(),
+        },
+      },
+    };
+    return merged;
   } catch {
     return demoState();
   }
@@ -485,6 +532,13 @@ function debounce(fn, ms) {
 
 function currentPage() {
   return state.pages[Math.min(state.current, state.pages.length - 1)];
+}
+
+/** Clean public address for display: "/" for home, "/contact/"
+ * for contact.html. Internal page.path keeps its .html spelling;
+ * visitors and Studio labels never show the extension. */
+function cleanDisplayPath(pagePath) {
+  return `/${cleanPagePath(pagePath)}`;
 }
 
 function slugify(text) {
@@ -1101,7 +1155,7 @@ function renderPreview() {
   const page = currentPage();
   const errors = lastDiagnostics.filter((d) => d.severity === "error").length;
   const warnings = lastDiagnostics.length - errors;
-  els.previewTitle.textContent = `${page.name} · ${page.path}`;
+  els.previewTitle.textContent = `${page.name} · ${cleanDisplayPath(page.path)}`;
   if (lastHtml !== null) {
     els.preview.srcdoc = previewHtmlWithAssets(lastHtml);
     els.compileStatus.textContent =
@@ -1250,11 +1304,261 @@ function renderQa() {
       .join("")}</ul>`;
 }
 
+/* Publish and Deploy plan are separate screens, as on
+ * localhost: Publish rebuilds + proof-checks (here in the
+ * browser, then downloads the finished site and snapshots the
+ * version); Deploy plan is the steps/files to put that site
+ * on the internet. Neither claims a live deploy from here. */
+let publishStatus = "";
+let publishProblems = [];
+
+function publishDraftState(versions) {
+  if (!versions.length) return true;
+  const latest = versions[0];
+  const samePages = JSON.stringify((latest.pages || []).map((p) => [p.file, p.source])) ===
+    JSON.stringify(state.pages.map((p) => [p.file, p.source]));
+  return !samePages || latest.projectName !== state.projectName;
+}
+
+function publishProblemsCard() {
+  let errors = [];
+  let warnings = [];
+  try {
+    const build = buildProject(buildFiles());
+    for (const page of build.pages) {
+      for (const d of page.result.diagnostics) {
+        const line = `${page.file}: ${d.code} ${d.message}`;
+        if (d.severity === "error") errors.push(line);
+        else if (d.severity === "warning") warnings.push(line);
+      }
+    }
+  } catch (err) {
+    errors = [err instanceof Error ? err.message : String(err)];
+  }
+  if (!errors.length && !warnings.length) return "";
+  let html = `<div class="studio-card"><h3>${errors.length ? "Needs fixing before publishing" : "Suggestions"}</h3>`;
+  html += errors.map((line) => `<p>${esc(line)}</p>`).join("");
+  if (warnings.length) {
+    html += `<details><summary>${warnings.length} suggestion${warnings.length === 1 ? "" : "s"} (optional)</summary>` +
+      warnings.map((line) => `<p>${esc(line)}</p>`).join("") + `</details>`;
+  }
+  return html + `</div>`;
+}
+
+/* Minimal stored (uncompressed) zip writer for the finished
+ * site download — the whole-site bundle zip carries an export
+ * manifest, which does not belong in a deployable site. */
+function zipStoredFiles(files) {
+  const encoder = new TextEncoder();
+  const crcTable = zipStoredFiles.table || (zipStoredFiles.table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  }));
+  const crc32 = (bytes) => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const file of files) {
+    const nameBytes = encoder.encode(file.path);
+    const bytes = file.encoding === "base64"
+      ? Uint8Array.from(atob(file.content), (c) => c.charCodeAt(0))
+      : encoder.encode(file.content);
+    const crc = crc32(bytes);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, bytes.length, true);
+    local.setUint32(22, bytes.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, bytes);
+    const header = new DataView(new ArrayBuffer(46));
+    header.setUint32(0, 0x02014b50, true);
+    header.setUint16(4, 20, true);
+    header.setUint16(6, 20, true);
+    header.setUint32(16, crc, true);
+    header.setUint32(20, bytes.length, true);
+    header.setUint32(24, bytes.length, true);
+    header.setUint16(28, nameBytes.length, true);
+    header.setUint32(42, offset, true);
+    central.push(new Uint8Array(header.buffer), nameBytes);
+    offset += 30 + nameBytes.length + bytes.length;
+  }
+  const centralBytes = central.reduce((sum, chunk) => sum + chunk.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralBytes, true);
+  end.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + centralBytes + 22);
+  let at = 0;
+  for (const chunk of [...chunks, ...central, new Uint8Array(end.buffer)]) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
+}
+
+function finishedSiteZip() {
+  const build = buildProject(buildFiles());
+  const files = [];
+  let totalBytes = 0;
+  for (const page of build.pages) {
+    if (page.result.html === null) continue;
+    totalBytes += new TextEncoder().encode(page.result.html).length;
+    files.push({ path: pageOutputPath(page.path), content: page.result.html, encoding: "utf8" });
+  }
+  for (const [path, content] of Object.entries(state.files || {})) {
+    if (typeof content !== "string" || files.some((f) => f.path === path)) continue;
+    const dataUrl = /^data:(?:image|font)\/[a-z+.-]+;base64,(.*)$/s.exec(content);
+    if (dataUrl && /^(assets|images|fonts)\//.test(path)) {
+      files.push({ path, content: dataUrl[1], encoding: "base64" });
+    }
+  }
+  return { zip: zipStoredFiles(files), totalBytes, pages: build.pages.length };
+}
+
+function renderPublish() {
+  const panel = $("#tab-publish");
+  if (!panel) return;
+  const versions = listVersions(loadVersions());
+  const draft = publishDraftState(versions);
+  panel.innerHTML =
+    `<p class="screen-sub">Publishing rebuilds the site and runs Kelik's proof check. If anything fails, the live site stays untouched. In this hosted copy, Publish now does that rebuild and proof check in your browser, saves a version snapshot here, and downloads the finished site as a .zip — putting it on the internet is the Deploy plan step.</p>` +
+    publishProblemsCard() +
+    `<div class="studio-card"><div class="shop-row"><h3>Site status</h3>` +
+    `<span class="topbar-draft">${draft ? "Draft changes waiting" : "Everything published"}</span></div>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="button" id="publishNow">Publish now</button></div>` +
+    (publishStatus ? `<p role="status">${esc(publishStatus)}</p>` : "") +
+    publishProblems.map((line) => `<p>${esc(line)}</p>`).join("") +
+    `</div>` +
+    `<div class="studio-card"><h3>History</h3>` +
+    (versions.length === 0
+      ? `<p class="screen-sub">Nothing published yet. Your first publish will appear here.</p>`
+      : `<table class="plain"><tr><th>When</th><th>What</th><th>Size</th><th>Checks</th><th></th></tr>` +
+        versions.map((version, index) => {
+          const bytes = (version.pages || []).reduce((sum, p) => sum + (p.source || "").length, 0);
+          return `<tr><td>${esc(new Date(version.at).toLocaleString())}</td>` +
+            `<td>${esc((version.summary || "Published") + (version.rollbackOf ? " (went back)" : "") + " — " + (version.by || ""))}</td>` +
+            `<td>${Math.max(1, Math.round(bytes / 1024))} KB</td>` +
+            `<td>${version.verify?.claimsPassed || 0}/${version.verify?.claimsTotal || 0}</td>` +
+            `<td>${index === 0 ? `<span class="topbar-draft">Live</span>` :
+              `<button class="btn btn-small" type="button" data-publish-rollback="${esc(version.id)}">Go back to this</button>`}</td></tr>`;
+        }).join("") + `</table>`) +
+    `</div>` +
+    `<div class="studio-card"><h3>Activity log</h3>` +
+    (versions.length === 0
+      ? `<p class="screen-sub">No activity recorded yet.</p>`
+      : `<table class="plain"><tr><th>When</th><th>Who</th><th>What</th></tr>` +
+        versions.slice(0, 30).map((version) =>
+          `<tr><td>${esc(new Date(version.at).toLocaleString())}</td><td>${esc(version.by || "")}</td>` +
+          `<td>${esc(version.summary || "Published")}</td></tr>`).join("") + `</table>`) +
+    `</div>` +
+    `<div class="studio-card"><h3>Putting this site on the internet</h3>` +
+    `<p class="screen-sub">Publish now downloads the finished site as a .zip from this browser. To put it live, open the Deploy plan and follow its steps for your host — or connect this website's own database Studio, where Publish commits through the same proof check and the owner edits at yoursite.com/admin/.</p>` +
+    `<div class="shop-actions"><button class="btn" type="button" id="publishOpenDeploy">Open Deploy plan</button></div></div>`;
+
+  $("#publishOpenDeploy")?.addEventListener("click", () => openStudioTab("deploy"));
+  $("#publishNow")?.addEventListener("click", () => {
+    if (versions.length > 0 && !window.confirm(
+      "Risk warning: publish now? Kelik compiles and proof-checks every page, saves a version snapshot in this browser and downloads the finished site (.zip). Nothing goes on the internet until you follow the Deploy plan, and the current version stays in History, so you can go back. If the proof check fails, nothing is downloaded.")) return;
+    publishProblems = [];
+    const verify = verifyPages(state.pages, state.files, state.projectName);
+    if (!verify.ok) {
+      publishStatus = "Publish stopped — your live site is unchanged.";
+      publishProblems = verify.problems;
+      renderPublish();
+      toast("Publish stopped by the proof check");
+      return;
+    }
+    let snapshotSaved = false;
+    try {
+      const snapshot = createVersionSnapshot(shopActor(), {
+        projectName: state.projectName,
+        pages: state.pages,
+        files: state.files,
+        summary: "Published from Kelik Studio",
+        verify,
+      });
+      snapshotSaved = saveVersions(addVersion(loadVersions(), snapshot));
+    } catch (err) {
+      publishStatus = err instanceof Error ? err.message : String(err);
+      renderPublish();
+      return;
+    }
+    let finished;
+    try {
+      finished = finishedSiteZip();
+    } catch (err) {
+      publishStatus = `Publish stopped — the finished site could not be packaged: ${err instanceof Error ? err.message : String(err)} Your current version stays as it is.`;
+      renderPublish();
+      return;
+    }
+    download(`${slugify(state.projectName)}-site.zip`, finished.zip, "application/zip");
+    publishStatus =
+      `Published ✓ — ${finished.pages} page(s), ${Math.max(1, Math.round(finished.totalBytes / 1024))} KB total, proof check ${verify.claimsPassed}/${verify.claimsTotal} passed. ` +
+      (snapshotSaved
+        ? "The finished site (.zip) has downloaded and this version is in History — follow the Deploy plan to put it on the internet."
+        : "The finished site (.zip) has downloaded, but this browser could not store the version snapshot (storage full) — export the project to keep a copy.");
+    toast("Published — finished site downloaded");
+    renderPublish();
+  });
+  panel.querySelectorAll("[data-publish-rollback]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const versionsNow = loadVersions();
+      const target = versionsNow.find((v) => v.id === btn.dataset.publishRollback);
+      if (!target) return;
+      if (!window.confirm(
+        `Risk warning: go back to the version from ${new Date(target.at).toLocaleString()}? This browser copy will be overwritten with that older version. Anything published since then stops being current (it stays in History, so you can come back). Nothing goes on the internet until you publish and follow the Deploy plan.`)) return;
+      let plan;
+      try {
+        plan = planRollback(versionsNow, shopActor(), target.id,
+          (snapshot) => verifyPages(snapshot.pages, snapshot.files, snapshot.projectName));
+      } catch (err) {
+        publishStatus = err instanceof Error ? err.message : String(err);
+        renderPublish();
+        return;
+      }
+      if (!plan.ok) {
+        publishStatus = plan.error;
+        renderPublish();
+        toast("Rollback stopped — current version kept");
+        return;
+      }
+      state.projectName = plan.restored.projectName;
+      state.pages = plan.restored.pages.map((page) => ({ ...page }));
+      state.files = { ...plan.restored.files };
+      state.current = 0;
+      state.selected = 0;
+      const entry = createVersionSnapshot(shopActor(), {
+        projectName: state.projectName,
+        pages: state.pages,
+        files: state.files,
+        summary: `Went back to version ${plan.restored.id}`,
+        verify: plan.verify,
+        rollbackOf: plan.restored.id,
+      });
+      saveVersions(addVersion(versionsNow, entry));
+      publishStatus = `Went back to ${plan.restored.id} (proof check ${plan.verify.claimsPassed}/${plan.verify.claimsTotal}). Publish now, then follow the Deploy plan to put it live.`;
+      refresh();
+      renderPublish();
+      toast(`Went back to ${plan.restored.id}`);
+    }));
+}
+
 let deployTarget = "vercel";
 function renderDeploy() {
   const plan = deployPlan(deployTarget, buildFiles());
   $("#tab-deploy").innerHTML = `
-    <p>Deploy plan for <strong>${esc(state.projectName)}</strong>. Studio runs in the browser, so it prepares the plan and files — the deploy itself runs from your terminal or the provider dashboard.</p>
+    <p class="screen-sub">The exact steps and files to put this website live — Publish builds and proof-checks it first.</p>
+    <div class="studio-card"><h3>Deploy plan</h3>
+    <p>Deploy plan for <strong>${esc(state.projectName)}</strong>. Publish downloads the finished site (.zip) from this browser; these steps put that site live.</p>
     <div class="segmented" role="group" aria-label="Deploy target">
       <button class="seg-btn" type="button" data-deploy="vercel" aria-pressed="${deployTarget === "vercel"}">Vercel</button>
       <button class="seg-btn" type="button" data-deploy="github-pages" aria-pressed="${deployTarget === "github-pages"}">GitHub Pages</button>
@@ -1262,7 +1566,10 @@ function renderDeploy() {
     <ol class="deploy-steps">${plan.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
     ${plan.command ? `<pre class="snippet">${esc(plan.command.join(" "))}</pre>` : ""}
     <p class="deploy-files">Files this plan adds: ${Object.keys(plan.files).map((f) => `<code>${esc(f)}</code>`).join(", ") || "none"} · Deploy tool available here: ${plan.toolAvailable ? "yes" : "no (browser — run the command locally)"}</p>
-    <button class="btn" type="button" id="addDeployFiles">Add deploy files to project</button>`;
+    <div class="shop-actions">
+      <button class="btn" type="button" id="addDeployFiles">Add deploy files to project</button>
+      <button class="btn" type="button" id="deployOpenPublish">Open Publish</button>
+    </div></div>`;
   document.querySelectorAll("[data-deploy]").forEach((btn) => {
     btn.addEventListener("click", () => {
       deployTarget = btn.dataset.deploy;
@@ -1270,10 +1577,14 @@ function renderDeploy() {
     });
   });
   $("#addDeployFiles").addEventListener("click", () => {
+    const names = Object.keys(plan.files);
+    if (names.length && !window.confirm(
+      `Risk warning: add ${names.join(", ")} to this project? Existing files with those names are replaced.\n\nContinue?`)) return;
     Object.assign(state.files, plan.files);
     save();
-    toast(`Added ${Object.keys(plan.files).join(", ")} to the project`);
+    toast(`Added ${names.join(", ")} to the project`);
   });
+  $("#deployOpenPublish")?.addEventListener("click", () => openStudioTab("publish"));
 }
 
 function apiDocsFor(table) {
@@ -1637,7 +1948,7 @@ function renderShop() {
           const reminder = abandonedReminderMessage(
             { currency: "£", storeName: state.projectName, whatsapp: "", mailEndpoint: "" },
             cart,
-            `${currentPage().path}`,
+            cleanDisplayPath(currentPage().path),
           );
           return `<div class="shop-card"><p><strong>${esc(cart.email || cart.phone || "Guest cart")}</strong> · ${esc(moneyText(cart.totalMinor, cart.currency))} · captured ${esc(String(cart.capturedAt).slice(0, 10))} · ` +
             `${cart.recoveredOrderId ? `recovered (${esc(cart.recoveredOrderId)})` : due ? "<strong>reminder due</strong>" : "waiting"}${cart.consent ? "" : " · no reminder consent"}</p>` +
@@ -2150,7 +2461,7 @@ function renderUpdateBanner() {
   banner.innerHTML =
     `<strong>Kelik ${esc(status.latest)} is available</strong> (you have ${esc(status.current)}). ` +
     `<a href="${esc(status.changelogUrl)}" target="_blank" rel="noopener">What changed</a> · ` +
-    `Update with <code>${esc(status.command)}</code>, then rebuild — Studio switches only when the verify gate passes, with rollback from Inbox &amp; history. ` +
+    `Update with <code>${esc(status.command)}</code>, then rebuild — Studio switches only when the verify gate passes, with rollback from Form Inbox. ` +
     `<button class="btn btn-small" type="button" id="copyUpdateCmd">Copy update command</button>`;
   const btn = $("#copyUpdateCmd");
   if (btn) btn.addEventListener("click", () => {
@@ -2182,13 +2493,14 @@ function renderHeadFooter() {
         : `<label>${esc(f.label)} <input data-field="${f.key}" type="text" value="${esc(values[f.key] ?? "")}" placeholder="${esc(f.placeholder ?? "")}"></label>`,
     ).join("") +
     `<button class="btn btn-small" type="button" data-hf-remove>Remove</button></div>`;
+  const addLabels = { links: "Add head link", meta: "Add meta tag", footerLinks: "Add footer link", footerText: "Add footer text" };
   const section = (title, hint, kind, fields, rows, blank) =>
     `<h3>${esc(title)}</h3><p>${esc(hint)}</p><div data-hf-list="${kind}">` +
     (rows.length ? rows.map((r) => row(kind, fields, r)).join("") : `<p class="prop-empty">None yet — add one below.</p>`) +
-    `</div><button class="btn" type="button" data-hf-add="${kind}">Add</button>`;
+    `</div><button class="btn" type="button" data-hf-add="${kind}">${addLabels[kind]}</button>`;
   panel.innerHTML =
     `<div id="hfbMount"></div><hr>` +
-    `<h3>Head &amp; Footer</h3>` +
+    
     `<p>Your website has one header and one footer, defined once in the shared layout (Appearance → Site editor) and shown on every page, post, archive, 404, search and shop page automatically. Edit it once and every page updates. A page hides it only when you explicitly set LAYOUT "none" on that page.</p><p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
     `<label>Scope <select id="hfScope"><option value="page">Only this page: ${esc(currentPage().name)}</option><option value="site">Whole website (every page)</option></select></label>` +
     section("Head links", "rel + https address (+ optional type). Stylesheets and scripts are refused here.", "links",
@@ -2203,7 +2515,7 @@ function renderHeadFooter() {
     section("Footer text", "Plain-text lines such as copyright. No HTML.", "footerText",
       [{ key: "text", label: "Text", placeholder: "Copyright 2026 Your Business" }],
       data.footerText.map((text) => ({ text }))) +
-    `<div class="shop-actions"><button class="btn btn-primary" type="button" id="hfSave">Save head &amp; footer</button></div>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="button" id="hfSave">Save head &amp; footer (draft)</button></div>` +
     `<p id="hfStatus" role="status"></p>`;
 
   const blanks = {
@@ -2309,26 +2621,208 @@ function renderHeadFooter() {
   });
 }
 
+/* Admin and Account & badge are separate screens, as on
+ * localhost. Admin = Lists & prices / Colours / Business
+ * details (editor renderAdmin wording, adapted to this
+ * browser copy). Account & badge = Account / Verified badge /
+ * How Kelik keeps your site safe (editor renderSettings),
+ * plus this hosted copy's real Email (SMTP), Kelik updates
+ * and Custom domain sections. */
+let adminTab = "lists";
+let adminStatus = "";
+
+function adminTables() {
+  const seen = new Set();
+  const tables = [];
+  for (const page of state.pages) {
+    for (const table of listDataTables(page.source)) {
+      const key = `${page.file}:${table.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      tables.push({ ...table, pageName: page.name });
+    }
+  }
+  return tables;
+}
+
+function adminStyleColours(source) {
+  const style = /^\s*STYLE\s*$([\s\S]*?)^\s*END STYLE\s*$/m.exec(source)?.[1] || "";
+  const pick = (block, prop) =>
+    new RegExp(`^\\s*${prop}\\s+"(#[0-9a-fA-F]{6})"`, "m").exec(block)?.[1] || "";
+  const button = /^\s*BUTTON\s*$([\s\S]*?)^\s*END BUTTON\s*$/m.exec(style)?.[1] || "";
+  const link = /^\s*LINK\s*$([\s\S]*?)^\s*END LINK\s*$/m.exec(style)?.[1] || "";
+  return [
+    { id: "background", label: "Background", value: pick(style, "BACKGROUND") },
+    { id: "text", label: "Text", value: pick(style, "COLOR") },
+    { id: "button-background", label: "Button background", value: pick(button, "BACKGROUND") },
+    { id: "button-text", label: "Button text", value: pick(button, "COLOR") },
+    { id: "link", label: "Link", value: pick(link, "COLOR") },
+  ].filter((row) => row.value !== "");
+}
+
+function applyAdminColour(source, id, value) {
+  const styleMatch = /^(\s*STYLE\s*$)([\s\S]*?)(^\s*END STYLE\s*$)/m.exec(source);
+  if (!styleMatch) return source;
+  let style = styleMatch[2];
+  const replaceProp = (block, prop) =>
+    block.replace(new RegExp(`^(\\s*${prop}\\s+")#[0-9a-fA-F]{6}(")`, "m"), `$1${value}$2`);
+  const replaceInBlock = (blockName, prop) => {
+    const re = new RegExp(`^(\\s*${blockName}\\s*$)([\\s\\S]*?)(^\\s*END ${blockName}\\s*$)`, "m");
+    style = style.replace(re, (whole, open, inner, close) => open + replaceProp(inner, prop) + close);
+  };
+  if (id === "background") style = replaceProp(style, "BACKGROUND");
+  else if (id === "text") style = replaceProp(style, "COLOR");
+  else if (id === "button-background") replaceInBlock("BUTTON", "BACKGROUND");
+  else if (id === "button-text") replaceInBlock("BUTTON", "COLOR");
+  else if (id === "link") replaceInBlock("LINK", "COLOR");
+  return source.slice(0, styleMatch.index) + styleMatch[1] + style + styleMatch[3] +
+    source.slice(styleMatch.index + styleMatch[0].length);
+}
+
+function businessDetails() {
+  const saved = state.businessDetails && typeof state.businessDetails === "object"
+    ? state.businessDetails : {};
+  const pageText = state.pages.map((page) => page.source || "").join("\n");
+  const foundEmail = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(pageText)?.[0] || "";
+  const foundPhone = /\+44\s?\d{4}\s?\d{6}/.exec(pageText)?.[0] || "";
+  return {
+    NAME: saved.NAME || state.projectName || "",
+    PHONE: saved.PHONE || foundPhone,
+    EMAIL: saved.EMAIL || state.siteTools?.settings?.adminEmail || foundEmail,
+    HOURS: saved.HOURS || "",
+    AREA: saved.AREA || "",
+    ADDRESS: saved.ADDRESS || "",
+    URL: saved.URL || "",
+  };
+}
+
+function renderAdmin() {
+  const panel = $("#tab-admin");
+  if (!panel) return;
+  let body = "";
+  if (adminTab === "lists") {
+    const tables = adminTables();
+    body = tables.length === 0
+      ? `<div class="studio-card"><h3>No lists on this site yet</h3>` +
+        `<p class="screen-sub">Lists (prices, reviews, passes) appear here when the site uses DATA tables. Text prices can be edited in Edit.</p></div>`
+      : tables.map((table) =>
+          `<div class="studio-card"><h3>${esc(table.name)}</h3>` +
+          `<p class="screen-sub">On ${esc(table.pageName)} · ${esc(table.backend)} backend. Records are read and written through the Data tables screen and the live site; text prices on the pages themselves are edited in Edit.</p>` +
+          `<div class="field-chips">${table.fields.map((f) =>
+            `<span class="field-chip">${esc(f.name)} · ${esc(f.type)}${f.required ? ' <span class="flag">required</span>' : ""}</span>`).join("")}</div>` +
+          `<div class="shop-actions"><button class="btn" type="button" data-admin-open="data">Open Data tables</button>` +
+          `<button class="btn" type="button" data-admin-open="edit">Open Edit</button></div></div>`,
+        ).join("");
+  } else if (adminTab === "colours") {
+    const colours = adminStyleColours(currentPage().source);
+    body = `<div class="studio-card"><h3>Brand colours</h3>` +
+      (colours.length === 0
+        ? `<p class="screen-sub">No brand colours are set in this page's STYLE yet. The Customizer / Global Styles screen sets colours for the whole website.</p>` +
+          `<div class="shop-actions"><button class="btn" type="button" data-admin-open="design">Open Customizer / Global Styles</button></div>`
+        : colours.map((row) =>
+            `<div class="shop-row"><label>${esc(row.label)} ` +
+            `<input type="color" data-admin-colour-picker="${row.id}" value="${esc(row.value)}"> ` +
+            `<input type="text" data-admin-colour="${row.id}" value="${esc(row.value)}" aria-label="${esc(row.label)} colour"></label>` +
+            `<button class="btn btn-small" type="button" data-admin-colour-save="${row.id}">Save</button></div>`,
+          ).join("") +
+          `<p class="screen-sub">Saving applies the colour to every page's STYLE as a draft. Kelik checks that text stays readable on these colours when you publish.</p>`) +
+      `</div>`;
+  } else {
+    const details = businessDetails();
+    const fields = [
+      ["NAME", "Business name"], ["PHONE", "Phone"], ["EMAIL", "Email"],
+      ["HOURS", "Opening hours"], ["AREA", "Areas covered"], ["ADDRESS", "Address"], ["URL", "Website address"],
+    ];
+    body = `<div class="studio-card"><h3>Business details</h3>` +
+      fields.map(([name, label]) =>
+        `<div class="shop-row"><label>${esc(label)} ` +
+        `<input type="text" data-admin-business="${name}" value="${esc(details[name])}"></label>` +
+        `<button class="btn btn-small" type="button" data-admin-business-save="${name}" data-label="${esc(label)}">Save</button></div>`,
+      ).join("") +
+      `<p class="screen-sub">These details feed Google's business information. Text on the pages themselves is edited in Edit.</p></div>`;
+  }
+  panel.innerHTML =
+    `<p class="screen-sub">Lists, colours and business details for this site. Layout changes live in the visual editor.</p>` +
+    `<div class="segmented" role="group" aria-label="Admin">` +
+    [["lists", "Lists & prices"], ["colours", "Colours"], ["settings", "Business details"]]
+      .map(([id, label]) =>
+        `<button class="seg-btn" type="button" data-admin-tab="${id}" aria-pressed="${adminTab === id}">${label}</button>`)
+      .join("") + `</div>` +
+    (adminStatus ? `<p role="status">${esc(adminStatus)}</p>` : "") + body;
+
+  panel.querySelectorAll("[data-admin-tab]").forEach((btn) =>
+    btn.addEventListener("click", () => { adminTab = btn.dataset.adminTab; adminStatus = ""; renderAdmin(); }));
+  panel.querySelectorAll("[data-admin-open]").forEach((btn) =>
+    btn.addEventListener("click", () => openStudioTab(btn.dataset.adminOpen)));
+  panel.querySelectorAll("[data-admin-colour-picker]").forEach((picker) =>
+    picker.addEventListener("input", () => {
+      const text = panel.querySelector(`[data-admin-colour="${picker.dataset.adminColourPicker}"]`);
+      if (text) text.value = picker.value.toUpperCase();
+    }));
+  panel.querySelectorAll("[data-admin-colour-save]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.adminColourSave;
+      const value = panel.querySelector(`[data-admin-colour="${id}"]`)?.value.trim().toUpperCase() || "";
+      if (!/^#[0-9A-F]{6}$/.test(value)) {
+        adminStatus = "Enter a colour like #0B6E4F first. Nothing was changed.";
+        renderAdmin();
+        return;
+      }
+      for (const page of state.pages) page.source = applyAdminColour(page.source, id, value);
+      adminStatus = "Colour saved as a draft. Publish to make it live.";
+      refresh();
+      renderAdmin();
+      toast("Brand colour saved");
+    }));
+  panel.querySelectorAll("[data-admin-business-save]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const name = btn.dataset.adminBusinessSave;
+      const value = panel.querySelector(`[data-admin-business="${name}"]`)?.value.trim() || "";
+      state.businessDetails = { ...businessDetails(), [name]: value };
+      if (name === "NAME" && value) {
+        state.projectName = value;
+        if (state.siteTools?.settings) state.siteTools.settings.title = value;
+        if (state.siteTools?.globalStyles?.identity) state.siteTools.globalStyles.identity.title = value;
+      }
+      if (name === "EMAIL" && state.siteTools?.settings) {
+        state.siteTools.settings.adminEmail = value;
+      }
+      adminStatus = `${btn.dataset.label} saved as a draft. Publish to make it live.`;
+      refresh();
+      renderAdmin();
+      toast(`${btn.dataset.label} saved`);
+    }));
+}
+
 function renderSettings() {
   const panel = $("#tab-settings");
   const smtp = loadSmtp();
   const status = updateStatus(COMPILER_VERSION, latestVersion);
   const badgeOn = state.pages.some((page) => badgeFromSource(page.source));
   panel.innerHTML =
-    `<h3>Site settings</h3>` +
-    `<p>Site title and tagline, language, admin email, timezone, date format, homepage choice, permalink structure and search-engine visibility for the whole website.</p>` +
-    `<div class="shop-actions"><button class="btn" type="button" id="openSiteSettings">Open Site settings</button></div>` +
-    `<h3>Verified badge</h3>` +
-    `<p>Show the small “Built with Kelik · verified” badge in this website’s footer. It is off for new websites; turning it on or off applies to every page of this website only.</p>` +
+    `<div class="studio-card"><h3>Account</h3>` +
+    `<p class="screen-sub">This hosted copy has no login — it works in your browser. Logins, two-factor authentication and password changes live in this website's own database Studio, where the owner login is stored in that database.</p>` +
+    `<div class="shop-actions"><button class="btn" type="button" data-account-open="users">Open Users</button>` +
+    `<button class="btn" type="button" data-account-open="database">Open Database</button></div></div>` +
+    `<div class="studio-card"><h3>Verified badge</h3>` +
+    `<p class="screen-sub">Show the small “Built with Kelik · verified” badge in this website’s footer. It is off for new websites; turning it on or off applies to every page of this website only.</p>` +
     `<label class="check-line"><input type="checkbox" id="badgeToggle"${badgeOn ? " checked" : ""}> Show verified badge</label>` +
-    `<p id="badgeStatus" role="status"></p>` +
+    `<p id="badgeStatus" role="status"></p></div>` +
+    `<div class="studio-card"><h3>How Kelik keeps your site safe</h3><ul>` +
+    [
+      "Every edit is checked by the compiler — broken pages cannot publish.",
+      "Publishing runs a proof check and keeps the old site if anything fails.",
+      "Login needs a password plus an authenticator code, with lockout after failed tries.",
+      "Photos are checked and re-encoded; dangerous files are refused.",
+      "Every login, edit and publish is written to the activity log.",
+    ].map((line) => `<li>✓ ${esc(line)}</li>`).join("") + `</ul></div>` +
     `<h3>Email (SMTP)</h3>` +
     `<p>Order confirmations and team invites send from your own mail route. The SMTP password is never typed into Studio and never stored in site files — set it only in your backend/hosting environment using the env block below.</p>` +
     `<form id="smtpForm" class="shop-form">` +
     `<label>SMTP host <input name="host" type="text" value="${esc(smtp.host)}" placeholder="smtp.example.co.uk"></label>` +
     `<label>Port <input name="port" type="number" min="1" max="65535" value="${esc(smtp.port)}"></label>` +
     `<label>Username <input name="username" type="text" autocomplete="off" value="${esc(smtp.username)}" placeholder="hello@example.co.uk"></label>` +
-    `<label>From name <input name="fromName" type="text" value="${esc(smtp.fromName)}" placeholder="Northgate Home Store"></label>` +
+    `<label>From name <input name="fromName" type="text" value="${esc(smtp.fromName)}" placeholder="Your business name"></label>` +
     `<label>From email <input name="fromEmail" type="email" value="${esc(smtp.fromEmail)}" placeholder="hello@example.co.uk"></label>` +
     `<label>Mail endpoint on your backend (https) <input name="endpoint" type="url" value="${esc(smtp.endpoint)}" placeholder="https://example.co.uk/api/mail"></label>` +
     `<label>Send test email to <input name="testTo" type="email" placeholder="you@example.co.uk"></label>` +
@@ -2353,7 +2847,8 @@ function renderSettings() {
     `<div class="shop-actions"><button class="btn btn-primary" type="submit">Show DNS records</button></div></form>` +
     `<div id="domainRecords"></div>`;
 
-  $("#openSiteSettings").addEventListener("click", () => openStudioTab("sitesettings"));
+  panel.querySelectorAll("[data-account-open]").forEach((btn) =>
+    btn.addEventListener("click", () => openStudioTab(btn.dataset.accountOpen)));
   $("#badgeToggle").addEventListener("change", (event) => {
     const on = event.target.checked;
     for (const page of state.pages) page.source = applyBadgeToSource(page.source, on);
@@ -3288,7 +3783,7 @@ function renderPages() {
       `<form id="pageEditorForm"><div class="classic-grid"><div class="classic-main">` +
       `<label class="visually-hidden" for="pageTitle">Page title</label>` +
       `<input id="pageTitle" class="classic-title" name="title" type="text" required placeholder="Add title" value="${esc(page.name)}">` +
-      `<p class="classic-permalink">Permalink: <code>${esc(page.path || "set when you save")}</code>${index === 0 ? " · home page" : ""}</p>` +
+      `<p class="classic-permalink">Permalink: <code>${esc(page.path ? cleanDisplayPath(page.path) : "set when you save")}</code>${index === 0 ? " · home page" : ""}</p>` +
       `<div class="classic-editor-box">` +
       `<div class="classic-editor-bar"><button class="btn btn-small" type="button" data-page-add-media>Add Media</button>` +
       `<span class="prop-note">Insert a photo into the page source</span>` +
@@ -3366,7 +3861,7 @@ function renderPages() {
       h2: `\n      H2 "New heading"\n`,
       h3: `\n      H3 "Sub-heading"\n`,
       p: `\n      P "Write something here."\n`,
-      link: `\n      LINK\n        TEXT "Link text"\n        URL "contact.html"\n      END LINK\n`,
+      link: `\n      LINK\n        TEXT "Link text"\n        URL "/contact/"\n      END LINK\n`,
       list: `\n      LIST\n        ITEM "First point"\n        ITEM "Second point"\n      END LIST\n`,
       quote: `\n      P "\\"A quote from a happy customer.\\""\n`,
       section: `\n    SECTION\n      PADDING "48px 24px"\n      H2 "New section"\n      P "Write something here."\n    END SECTION\n`,
@@ -3428,9 +3923,9 @@ function renderPages() {
     panel.querySelector("[data-page-preview]").addEventListener("click", openVisual);
     panel.querySelector("[data-page-trash]")?.addEventListener("click", () => {
       const i = index;
-      const linked = state.pages.some((other, j) => j !== i && other.source.includes(page.path));
-      if (linked) { toast(`Cannot move "${page.name}" to Trash — another page links to ${page.path}. Remove that link first.`); return; }
-      if (!riskConfirm(`Move the page "${page.name}" to Trash?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + page.path + " will get a not-found page.", "This cannot be undone after publishing."])) return;
+      const linked = state.pages.some((other, j) => j !== i && (other.source.includes(page.path) || other.source.includes(cleanDisplayPath(page.path))));
+      if (linked) { toast(`Cannot move "${page.name}" to Trash — another page links to ${cleanDisplayPath(page.path)}. Remove that link first.`); return; }
+      if (!riskConfirm(`Move the page "${page.name}" to Trash?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + cleanDisplayPath(page.path) + " will get a not-found page.", "This cannot be undone after publishing."])) return;
       state.pages.splice(i, 1);
       state.current = Math.min(state.current, state.pages.length - 1);
       pagesUi.editing = null;
@@ -3453,7 +3948,7 @@ function renderPages() {
       const page = state.pages[i];
       const meta = metaAll[page.file] || {};
       return `<div class="studio-card page-menu-card">` +
-      `<div class="shop-row"><strong>${esc(page.path)}</strong>${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}${meta.status === "draft" ? " · Draft" : ""}` +
+      `<div class="shop-row"><strong>${esc(cleanDisplayPath(page.path))}</strong>${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}${meta.status === "draft" ? " · Draft" : ""}` +
       `<span class="shop-row-actions">` +
       `<button class="btn btn-small" type="button" data-menu-page-move="up:${i}" ${pos === 0 ? "disabled" : ""} aria-label="Move ${esc(page.name)} up in the menu">↑</button>` +
       `<button class="btn btn-small" type="button" data-menu-page-move="down:${i}" ${pos === menuOrder.length - 1 ? "disabled" : ""} aria-label="Move ${esc(page.name)} down in the menu">↓</button>` +
@@ -3548,9 +4043,9 @@ function renderPages() {
   panel.querySelectorAll("[data-delete-page]").forEach((btn) => btn.addEventListener("click", () => {
     const i = Number(btn.dataset.deletePage);
     const page = state.pages[i];
-    const linked = state.pages.some((other, j) => j !== i && other.source.includes(page.path));
-    if (linked) { toast(`Cannot delete "${page.name}" — another page links to ${page.path}. Remove that link first.`); return; }
-    if (!riskConfirm(`Delete the page "${page.name}"?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + page.path + " will get a not-found page.", "This cannot be undone after publishing."])) return;
+    const linked = state.pages.some((other, j) => j !== i && (other.source.includes(page.path) || other.source.includes(cleanDisplayPath(page.path))));
+    if (linked) { toast(`Cannot delete "${page.name}" — another page links to ${cleanDisplayPath(page.path)}. Remove that link first.`); return; }
+    if (!riskConfirm(`Delete the page "${page.name}"?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + cleanDisplayPath(page.path) + " will get a not-found page.", "This cannot be undone after publishing."])) return;
     state.pages.splice(i, 1);
     state.current = Math.min(state.current, state.pages.length - 1);
     refresh(); renderPages(); toast("Page deleted");
@@ -3887,13 +4382,13 @@ const remainingScreens = createRemainingScreens({
 remainingScreens.mountCommandPalette();
 
 /* ------------------------------------------------------------------ */
-/* Users, comments & media (tab id stays "manage" for deep links)     */
-/* Same shared models as editor Studio (src/studio/* via lib). This    */
-/* hosted Studio keeps its working copy in this browser, so accounts  */
-/* and comments here are local to this browser until the website's   */
-/* own database Studio is connected — said plainly, never faked.      */
-/* Posts live only in the Posts tab (one post store) and whole-site   */
-/* export/import only in the top bar — neither is duplicated here.    */
+/* Comments and Users are separate screens, as on localhost. Same     */
+/* shared models as editor Studio (src/studio/* via lib). This hosted */
+/* Studio keeps its working copy in this browser, so accounts and     */
+/* comments here are local to this browser until the website's own    */
+/* database Studio is connected — said plainly, never faked. Posts    */
+/* live only in the Posts tab (one post store) and whole-site         */
+/* export/import only on its own screen — neither is duplicated here. */
 /* ------------------------------------------------------------------ */
 
 function manageCommentsStore() {
@@ -3917,48 +4412,79 @@ function managePosts() {
   try { return JSON.parse(raw).posts || []; } catch { return []; }
 }
 
-function renderManage() {
-  const panel = $("#tab-manage");
+function renderComments() {
+  const panel = $("#tab-comments");
   if (!panel) return;
   const commentStore = manageCommentsStore();
   const counts = commentCounts(commentStore);
-  const mediaEntries = Object.keys(state.files || {})
-    .filter((path) => /^(assets|images)\//.test(path))
-    .map((path) => ({
-      path, alt: "", folder: "", kind: path.split(".").pop() || "",
-      bytes: (state.files[path] || "").length, addedAt: "", usedIn: [], missingAlt: true,
-    }));
-  const mediaQuery = renderManage.mediaQuery || "";
-  const shownMedia = searchMedia(mediaEntries, { query: mediaQuery, sort: "name" });
+  const settings = commentStore.settings;
+  const filter = renderComments.filter || "pending";
+  const shown = listComments(commentStore, { status: filter });
+  const actionButtons = (c) => [
+    c.status !== "approved" ? ["approve", "Approve"] : null,
+    c.status === "approved" ? ["hold", "Hold"] : null,
+    c.status !== "spam" ? ["spam", "Spam"] : null,
+    c.status !== "trash" ? ["trash", "Trash"] : null,
+    c.status === "trash" ? ["restore", "Restore"] : null,
+    c.status === "trash" ? ["delete", "Delete for good"] : null,
+  ].filter(Boolean);
 
   panel.innerHTML =
-    `<p><strong>Users, comments &amp; media</strong> — users &amp; roles, comment moderation and the media files in this browser copy, using the same models as the database-backed Studio. Posts are managed in the Posts tab; whole-site export/import is in the top bar. This hosted copy works in your browser: comments and roles shown here are local to this browser until this website's own database Studio is connected.</p>` +
-    `<h3>Users &amp; roles</h3>` +
-    `<ul>${STUDIO_ROLES.map((role) => `<li><strong>${esc(role)}</strong> — ${esc(ROLE_LABELS[role])}<br><span class="prop-empty">Can: ${esc(capabilitiesFor(role).join(", "))}</span></li>`).join("")}</ul>` +
-    `<p class="prop-empty">Invites and password resets are issued from the database-backed Studio (Users screen), where logins live in this website's own database. Invite/reset codes are shown once and stored only as hashes.</p>` +
-    `<h3>Comments (${counts.pending} waiting · ${counts.approved} approved · ${counts.spam} spam · ${counts.trash} trash)</h3>` +
-    `<form id="manageCommentForm"><label>Post slug <input name="postSlug" required value="${esc(hostedPostsLoad().posts[0]?.slug || "hello")}"></label>` +
+    `<p class="screen-sub">Visitor comments wait here for approval. Only approved comments appear on your posts when you publish. Spam is held automatically with the reason shown. This hosted copy keeps comments in this browser until this website's own database Studio is connected.</p>` +
+    `<div class="studio-card"><h3>Waiting: ${counts.pending} · Approved: ${counts.approved} · Spam: ${counts.spam} · Trash: ${counts.trash}</h3>` +
+    `<p class="screen-sub">${settings.holdAll ? "Every new comment is held for approval." : "Clean comments go live straight away; spam is still held."}</p></div>` +
+    `<div class="studio-card"><label>Show <select id="commentFilter">` +
+    [["pending", "Waiting for approval"], ["approved", "Approved"], ["spam", "Spam"], ["trash", "Trash"], ["all", "All comments"]]
+      .map(([value, label]) => `<option value="${value}"${filter === value ? " selected" : ""}>${label}</option>`).join("") +
+    `</select></label></div>` +
+    `<p id="commentStatus" role="status">${esc(renderComments.status || "")}</p>` +
+    (shown.length === 0
+      ? `<p class="screen-sub">No comments here.</p>`
+      : `<div class="studio-card"><div class="shop-actions">` +
+        `<button class="btn btn-small" type="button" data-comment-bulk="approve">Approve all shown</button>` +
+        `<button class="btn btn-small" type="button" data-comment-bulk="spam">Spam all shown</button>` +
+        `<button class="btn btn-small" type="button" data-comment-bulk="trash">Trash all shown</button>` +
+        `</div></div>` +
+        shown.map((c) =>
+          `<div class="studio-card"><div class="shop-row"><strong>${esc(c.author)} · ${esc(c.postSlug)}</strong>` +
+          `<span class="topbar-draft">${esc(c.status)}</span></div>` +
+          `<p>${esc(c.body)}</p>` +
+          `<p class="screen-sub">${esc(c.email)} · ${esc(new Date(c.createdAt).toLocaleString())}${c.spamReason ? ` · Held: ${esc(c.spamReason)}` : ""}</p>` +
+          `<div class="shop-actions">${actionButtons(c).map(([action, label]) =>
+            `<button class="btn btn-small" type="button" data-comment-id="${esc(c.id)}" data-comment-action="${action}">${label}</button>`).join("")}</div></div>`,
+        ).join("")) +
+    `<div class="studio-card"><h3>Submit test comment</h3>` +
+    `<form id="commentTestForm" class="shop-form">` +
+    `<label>Post slug <input name="postSlug" required value="${esc(hostedPostsLoad().posts[0]?.slug || "hello")}"></label>` +
     `<label>Your name <input name="author" required></label>` +
     `<label>Email (never shown) <input name="email" type="email" required></label>` +
     `<label>Comment <input name="body" required></label>` +
-    `<button class="btn" type="submit">Submit test comment</button></form>` +
-    `<p id="manageCommentStatus" role="status">${esc(renderManage.status || "")}</p>` +
-    (commentStore.comments.length === 0
-      ? `<p class="prop-empty">No comments yet. New comments are held for approval; spam is held automatically with its reason.</p>`
-      : listComments(commentStore).map((c) =>
-          `<article class="data-table-card"><strong>${esc(c.author)}</strong> · ${esc(c.postSlug)} · ${esc(c.status)}` +
-          `<p>${esc(c.body)}</p>` +
-          (c.spamReason ? `<p class="prop-empty">Held: ${esc(c.spamReason)}</p>` : "") +
-          `<div>${["approve", "hold", "spam", "trash"].map((action) =>
-            `<button class="btn btn-quiet" type="button" data-manage-comment="${esc(c.id)}" data-manage-action="${action}">${action}</button>`).join(" ")}</div></article>`,
-        ).join("")) +
-    `<h3>Media</h3>` +
-    `<form id="manageMediaForm"><label>Search media <input name="query" type="search" value="${esc(mediaQuery)}" placeholder="Name, folder, description"></label><button class="btn" type="submit">Search</button></form>` +
-    (mediaEntries.length === 0
-      ? `<p class="prop-empty">No media files in this browser copy. Folders, search and bulk alt text are in the database-backed Studio (Media screen); folders organise the library only and never move files.</p>`
-      : `<p>${shownMedia.length} of ${mediaEntries.length} file(s)</p><ul>${shownMedia.map((m) => `<li>${esc(m.path)}</li>`).join("")}</ul>`);
+    `<div class="shop-actions"><button class="btn" type="submit">Submit test comment</button></div></form></div>` +
+    `<div class="studio-card"><h3>Moderation settings</h3>` +
+    `<form id="commentSettingsForm" class="shop-form">` +
+    `<label class="check-line"><input type="checkbox" name="holdAll"${settings.holdAll ? " checked" : ""}> Hold every new comment for approval</label>` +
+    `<label>Hold comments with more than this many links <input name="maxLinks" type="number" min="0" max="20" value="${esc(settings.maxLinks)}"></label>` +
+    `<label>Blocked words (comma separated, sent to spam) <input name="blockedWords" type="text" value="${esc((settings.blockedWords || []).join(", "))}" placeholder="casino, free money"></label>` +
+    `<label>Close comments after this many days (0 = never) <input name="closeAfterDays" type="number" min="0" max="3650" value="${esc(settings.closeAfterDays || 0)}"></label>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="submit">Save settings</button></div></form></div>`;
 
-  panel.querySelector("#manageCommentForm")?.addEventListener("submit", (event) => {
+  const moderate = (ids, action) => {
+    if (action === "delete" &&
+        !window.confirm("Risk warning: delete this comment for good? This cannot be undone.")) return;
+    moderateComments(commentStore, ids, action);
+    saveManageComments(commentStore);
+    renderComments.status = "Comment updated.";
+    renderComments();
+  };
+  $("#commentFilter")?.addEventListener("change", (event) => {
+    renderComments.filter = event.target.value;
+    renderComments();
+  });
+  panel.querySelectorAll("[data-comment-bulk]").forEach((btn) =>
+    btn.addEventListener("click", () => moderate(shown.map((c) => c.id), btn.dataset.commentBulk)));
+  panel.querySelectorAll("[data-comment-id]").forEach((btn) =>
+    btn.addEventListener("click", () => moderate([btn.dataset.commentId], btn.dataset.commentAction)));
+  $("#commentTestForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = new FormData(event.target);
     try {
@@ -3969,26 +4495,164 @@ function renderManage() {
         body: String(form.get("body") || ""),
       });
       saveManageComments(commentStore);
-      renderManage.status = comment.status === "approved"
+      renderComments.filter = comment.status;
+      renderComments.status = comment.status === "approved"
         ? "Comment is live."
         : "Comment is waiting for approval" + (comment.spamReason ? ` (${comment.spamReason})` : "") + ".";
     } catch (err) {
-      renderManage.status = err instanceof Error ? err.message : "That comment could not be saved.";
+      renderComments.status = err instanceof Error ? err.message : "That comment could not be saved.";
     }
-    renderManage();
+    renderComments();
   });
-  panel.querySelectorAll("[data-manage-comment]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      moderateComments(commentStore, [btn.dataset.manageComment], btn.dataset.manageAction);
-      saveManageComments(commentStore);
-      renderManage.status = "Comment updated.";
-      renderManage();
-    }));
-  panel.querySelector("#manageMediaForm")?.addEventListener("submit", (event) => {
+  $("#commentSettingsForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    renderManage.mediaQuery = String(new FormData(event.target).get("query") || "");
-    renderManage();
+    const form = new FormData(event.target);
+    updateCommentSettings(commentStore, {
+      holdAll: form.get("holdAll") === "on",
+      maxLinks: Number(form.get("maxLinks")),
+      blockedWords: String(form.get("blockedWords") || "").split(",").map((w) => w.trim()).filter(Boolean),
+      closeAfterDays: Number(form.get("closeAfterDays")),
+    });
+    saveManageComments(commentStore);
+    renderComments.status = "Settings saved.";
+    renderComments();
+    toast("Comment settings saved");
   });
+}
+renderComments.filter = "pending";
+renderComments.status = "";
+
+function renderUsers() {
+  const panel = $("#tab-users");
+  if (!panel) return;
+  panel.innerHTML =
+    `<p class="screen-sub">People who can sign in to this website's Studio. Logins live in this website's own database — one Studio, one website. Invite and reset codes are shown once for you to share; Kelik does not email them.</p>` +
+    `<div class="studio-card"><h3>Roles</h3><ul>` +
+    STUDIO_ROLES.map((role) =>
+      `<li><strong>${esc(role)}</strong> — ${esc(ROLE_LABELS[role])}<br>` +
+      `<span class="prop-empty">Can: ${esc(capabilitiesFor(role).join(", "))}</span></li>`).join("") +
+    `</ul></div>` +
+    `<div class="studio-card"><div class="shop-row"><strong>Site owner · this browser</strong>` +
+    `<span class="topbar-draft">owner · active</span></div>` +
+    `<p class="screen-sub">Can: ${esc(capabilitiesFor("owner").join(", "))}</p>` +
+    `<p class="screen-sub">This hosted copy has no login — it works in your browser, so there are no other users to list here yet. Once this website's own database Studio is connected, its users, roles, invites and password reset codes are managed on this same screen, with logins stored in that database and codes shown once, stored only as hashes.</p>` +
+    `<div class="shop-actions"><button class="btn" type="button" data-users-open="database">Open Database</button>` +
+    `<button class="btn" type="button" data-users-open="settings">Open Account &amp; badge</button></div></div>` +
+    `<div class="studio-card"><h3>Invite a user</h3>` +
+    `<p class="screen-sub">Invites are created in this website's own database Studio, where the invite code is shown once for you to share. Connect the database first, then invite from the Users screen there.</p>` +
+    `<div class="shop-actions"><button class="btn" type="button" data-users-open="database">Open Database</button></div></div>`;
+  panel.querySelectorAll("[data-users-open]").forEach((btn) =>
+    btn.addEventListener("click", () => openStudioTab(btn.dataset.usersOpen)));
+}
+
+/* Edit is its own classic screen, distinct from the Builder
+ * canvas: page picker, preview, and every block's words in a
+ * list with Save — the editor renderEdit shape, adapted to
+ * this browser copy. Open in Builder jumps to the canvas. */
+let editDevice = "desktop";
+function renderEdit() {
+  const panel = $("#tab-edit");
+  if (!panel) return;
+  compileCurrent();
+  const page = currentPage();
+  const sections = listSections(page.source);
+  const versions = listVersions(loadVersions());
+  const draft = publishDraftState(versions);
+  const textLabel = (text) => {
+    if (text.path.endsWith("#prop:ALT")) return "Photo description (alt text)";
+    const prop = /#prop:([A-Z]+)$/.exec(text.path)?.[1];
+    return prop ? prop.charAt(0) + prop.slice(1).toLowerCase() : "Text";
+  };
+  panel.innerHTML =
+    `<p class="screen-sub">Click any text or photo in the preview to change it. Changes are drafts until you publish. In this hosted copy, pick the words from the list below to change them — or open the same page in Builder.</p>` +
+    publishProblemsCard() +
+    `<div class="studio-card"><div class="shop-row">` +
+    `<label>Page <select id="editPageSelect">` +
+    state.pages.map((p, i) =>
+      `<option value="${i}"${i === state.current ? " selected" : ""}>${esc(p.name)} (${esc(cleanDisplayPath(p.path))})</option>`).join("") +
+    `</select></label>` +
+    `<div class="segmented" role="group" aria-label="Preview size">` +
+    [["desktop", "Desktop"], ["mobile", "Phone"]].map(([id, label]) =>
+      `<button class="seg-btn" type="button" data-edit-device="${id}" aria-pressed="${editDevice === id}">${label}</button>`).join("") +
+    `</div>` +
+    `<span class="topbar-draft">${draft ? "Draft changes — not published" : "Published"}</span>` +
+    `<button class="btn btn-primary" type="button" id="editOpenBuilder">Open in Builder</button></div>` +
+    `<iframe id="editPreview" title="Website preview — click text or photos to edit" sandbox="allow-scripts allow-same-origin" ` +
+    `style="width:${editDevice === "mobile" ? "390px" : "100%"};max-width:100%;height:520px;border:1px solid #e2e6ea;border-radius:12px;background:#fff"></iframe>` +
+    `<p class="screen-sub">Preview shows the HTML rendering; publishing uses the site's chosen format and runs the full proof check.</p></div>` +
+    `<div class="studio-card"><h3>Click something to edit</h3>` +
+    `<p class="screen-sub">Pick from the list below, or open this page in Builder and click text or a photo there.</p></div>` +
+    `<div class="studio-card"><h3>All text on this page</h3>` +
+    (sections.length === 0
+      ? `<p class="screen-sub">No blocks on this page yet. Open it in Builder to add the first block.</p>`
+      : sections.map((section) => {
+          const texts = section.texts.filter((t) =>
+            !t.path.endsWith("#prop:URL") && !t.path.endsWith("#prop:SOURCE"));
+          return `<div class="shop-card"><div class="shop-row"><strong>${esc(section.label || section.kind)}</strong>` +
+            `<span class="prop-empty">${esc(section.kind)}</span>` +
+            `<button class="btn btn-small" type="button" data-edit-builder-section="${section.index}">Open in Builder</button></div>` +
+            (texts.length === 0
+              ? `<p class="prop-empty">No editable words in this block.</p>`
+              : texts.map((text, textIndex) =>
+                  `<label>${esc(textLabel(text))} ` +
+                  `<textarea rows="2" data-edit-text="${section.index}:${textIndex}" data-edit-path="${esc(text.path)}">${esc(text.text)}</textarea></label>` +
+                  `<div class="shop-actions"><button class="btn btn-small" type="button" data-edit-save="${section.index}:${textIndex}">Save</button></div>`,
+                ).join("")) +
+            `</div>`;
+        }).join("")) +
+    `</div>`;
+
+  const preview = $("#editPreview");
+  if (preview && lastHtml !== null) preview.srcdoc = previewHtmlWithAssets(lastHtml);
+  $("#editPageSelect")?.addEventListener("change", (event) => {
+    state.current = Number(event.target.value);
+    state.selected = 0;
+    refresh();
+    renderEdit();
+  });
+  panel.querySelectorAll("[data-edit-device]").forEach((btn) =>
+    btn.addEventListener("click", () => { editDevice = btn.dataset.editDevice; renderEdit(); }));
+  const openBuilder = (sectionIndex) => {
+    if (Number.isInteger(sectionIndex)) {
+      state.selected = sectionIndex;
+      refresh();
+    }
+    document.querySelector('[data-nav="builder"]')?.click();
+  };
+  $("#editOpenBuilder")?.addEventListener("click", () => openBuilder());
+  panel.querySelectorAll("[data-edit-builder-section]").forEach((btn) =>
+    btn.addEventListener("click", () => openBuilder(Number(btn.dataset.editBuilderSection))));
+  panel.querySelectorAll("[data-edit-save]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const input = panel.querySelector(`[data-edit-text="${btn.dataset.editSave}"]`);
+      if (!input) return;
+      const sectionIndex = Number(btn.dataset.editSave.split(":")[0]);
+      applySourceEdit(
+        () => setSectionText(currentPage().source, sectionIndex, input.dataset.editPath, input.value),
+        { message: "Saved as a draft. Publish to make it live." },
+      );
+      renderEdit();
+    }));
+}
+
+/* Extensions: the registry catalogue installs in this
+ * website's own database Studio (the component files are not
+ * part of this hosted copy, so no Install button here can be
+ * real). The ready-made sections that do work in this browser
+ * are the Sections library; the built-in screens cover the
+ * common extras. Said plainly, never faked. */
+function renderExtensions() {
+  const holder = $("#extensionsCatalogue");
+  if (!holder) return;
+  holder.innerHTML =
+    `<div class="studio-card"><h3>Installed in this browser</h3>` +
+    `<p class="screen-sub">No extensions installed yet. Extension installs run the full safety check in this website's own database Studio, where the catalogue lives; this hosted copy cannot install them. The built-in screens — Shop, Booking, Forms, SEO and Live API — already cover the common extras, and ready-made sections you can add here are in the Sections library.</p>` +
+    `<div class="shop-actions">` +
+    `<button class="btn" type="button" data-extensions-open="library">Open Sections library</button>` +
+    `<button class="btn" type="button" data-extensions-open="database">Open Database</button>` +
+    `</div></div>`;
+  holder.querySelectorAll("[data-extensions-open]").forEach((btn) =>
+    btn.addEventListener("click", () => openStudioTab(btn.dataset.extensionsOpen)));
 }
 
 /* Whole-site transfer — the top bar Export/Import is the single
@@ -3999,7 +4663,7 @@ function renderManage() {
 function collectSiteBundle() {
   const files = [{
     path: "kelik.json",
-    content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })), ...(state.siteTools ? { siteTools: state.siteTools } : {}) }, null, 2),
+    content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })), ...(state.siteTools ? { siteTools: state.siteTools } : {}), ...(state.businessDetails ? { businessDetails: state.businessDetails } : {}) }, null, 2),
     encoding: "utf8",
   }];
   for (const page of state.pages) {
@@ -4047,6 +4711,14 @@ function importSiteBundle(bundle) {
     state.selected = 0;
   }
   if (bundle.siteName) state.projectName = bundle.siteName;
+  const configEntry = bundle.files.find((f) => f.path === "kelik.json" && f.encoding === "utf8");
+  if (configEntry) {
+    try {
+      const config = JSON.parse(configEntry.content);
+      if (config.siteTools) state.siteTools = config.siteTools;
+      if (config.businessDetails) state.businessDetails = config.businessDetails;
+    } catch { /* pages still imported; settings stay as they were */ }
+  }
   refresh();
   toast(`Imported ${plan.totalFiles} file(s) into this browser copy — logins and the selected database are unchanged. Check the site, then publish.`);
   return true;
@@ -4145,7 +4817,7 @@ function postDisplayStatus(post, now = new Date()) {
 const POST_STATUS_LABELS = { live: "Live", scheduled: "Scheduled", draft: "Draft", trash: "Trash" };
 
 function hostedPostPermalink(post) {
-  return `blog/${(post.slug || "post").trim() || "post"}.html`;
+  return `/blog/${(post.slug || "post").trim() || "post"}/`;
 }
 
 function hostedPostsShown(posts) {
@@ -4635,6 +5307,10 @@ function renderPosts() {
  *  so no screen can stay visible underneath another. Returns false
  *  (changing nothing) when the screen does not exist. */
 function switchTab(name) {
+  /* Legacy deep links/palette entries: the old combined
+   * "manage" screen is now Comments; Users, Admin, Publish
+   * and Edit have their own screens and ids. */
+  if (name === "manage") name = "comments";
   const target = $(`#tab-${name}`);
   if (!target) return false;
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
@@ -4644,7 +5320,10 @@ function switchTab(name) {
     panel.hidden = panel !== target;
   });
   if (name === "qa") renderQa();
+  if (name === "publish") renderPublish();
   if (name === "deploy") renderDeploy();
+  if (name === "edit") renderEdit();
+  if (name === "extensions") renderExtensions();
   if (name === "data") renderData();
   if (name === "pages") renderPages();
   if (name === "posts") renderPosts();
@@ -4653,10 +5332,14 @@ function switchTab(name) {
   if (name === "database") renderDatabase();
   if (name === "shop") renderShop();
   if (name === "inbox") renderInbox();
-  if (name === "manage") renderManage();
+  if (name === "comments") renderComments();
+  if (name === "users") renderUsers();
+  if (name === "admin") renderAdmin();
   if (name === "headfooter") renderHeadFooter();
   if (name === "seo") parityScreens.renderSeo();
-  if (name === "dashboard") remainingScreens.renderDashboard();
+  if (name === "dashboard") {
+    remainingScreens.renderDashboard();
+  }
   if (name === "content-types") remainingScreens.renderContentTypes();
   if (name === "media-edit") remainingScreens.renderMediaEdit();
   if (name === "theme-library") remainingScreens.renderThemeLibrary();
@@ -4942,13 +5625,6 @@ function init() {
     toast(`Repair: ${repairSummary}`);
   });
 
-  $("#qaBtn").addEventListener("click", () => {
-    compileCurrent();
-    showDetails("qa");
-  });
-
-  $("#deployBtn").addEventListener("click", () => showDetails("deploy"));
-
   $("#downloadKelik").addEventListener("click", () => {
     download(currentPage().file, currentPage().source);
     toast(`Downloaded ${currentPage().file}`);
@@ -4962,7 +5638,7 @@ function init() {
       return;
     }
     download(currentPage().path, lastHtml, "text/html");
-    toast(`Downloaded ${currentPage().path}`);
+    toast(`Downloaded ${currentPage().name} (${cleanDisplayPath(currentPage().path)})`);
   });
 
   $("#exportBtn").addEventListener("click", () => {
@@ -4976,6 +5652,22 @@ function init() {
   });
 
   $("#importBtn").addEventListener("click", () => $("#importFile").click());
+  /* Export / Import screen: editor button wording, same actions. */
+  $("#transferExport")?.addEventListener("click", () => $("#exportBtn").click());
+  $("#transferExportJson")?.addEventListener("click", () => {
+    try {
+      download(`${slugify(state.projectName)}-site-export.json`,
+        JSON.stringify(collectSiteBundle(), null, 2), "application/json");
+      toast("Whole site exported (.json) — content and settings only, never logins or credentials");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+    }
+  });
+  $("#transferImport")?.addEventListener("click", () => {
+    const status = $("#transferStatus");
+    if (status) status.textContent = "Choose a Kelik export file — the import plan and risk check appear before anything changes.";
+    $("#importFile").click();
+  });
   $("#importFile").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
