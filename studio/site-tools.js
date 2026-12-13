@@ -71,6 +71,8 @@ import {
   redirectOutputFiles,
   renamePagePermalink,
 } from "./lib/studio/permalinks.js";
+import { DEFAULT_GLOBAL_CSS } from "./lib/global-css.js";
+import { inspectFontUpload } from "./lib/studio/font-library.js";
 import {
   applyHomepageChoice,
   applySiteToolsToPages,
@@ -87,6 +89,20 @@ function state() {
   const s = bridge().getState();
   if (!s.siteTools) s.siteTools = parseSiteTools(undefined);
   else s.siteTools = parseSiteTools(s.siteTools);
+  // Adopt hand-written GLOBALCSS lines into the CSS box when
+  // the project state has none yet (same rule as editor Studio).
+  if (!(s.siteTools.globalStyles.customCss || "").trim()) {
+    for (const page of s.pages || []) {
+      const lines = String(page.source || "").split("\n")
+        .map((line) => /^\s*GLOBALCSS\s+"((?:\\.|[^"\\])*)"\s*$/.exec(line))
+        .filter(Boolean)
+        .map((m) => m[1].replace(/\\(.)/g, "$1"));
+      if (lines.length > 0) {
+        s.siteTools.globalStyles.customCss = lines.join("\n");
+        break;
+      }
+    }
+  }
   return s;
 }
 function tools() { return state().siteTools; }
@@ -305,8 +321,10 @@ function renderDesign() {
   if (!panel) return;
   const gs = tools().globalStyles;
   const warnings = globalStylesContrastWarnings(gs);
+  const customFamilies = [...new Set((gs.customFonts || []).map((f) => f.family))];
   const fontOptions = (selected) =>
-    FONT_CHOICES.map((f) => `<option value="${esc(f.name)}"${f.name === selected ? " selected" : ""}>${esc(f.name)}${f.kind === "google" ? " (Google Fonts)" : ""}</option>`).join("");
+    FONT_CHOICES.map((f) => `<option value="${esc(f.name)}"${f.name === selected ? " selected" : ""}>${esc(f.name)}${f.kind === "google" ? " (Google Fonts)" : ""}</option>`).join("") +
+    customFamilies.map((name) => `<option value="${esc(name)}"${name === selected ? " selected" : ""}>${esc(name)} (your font)</option>`).join("");
   panel.innerHTML =
     `<h3>Customizer — global styles</h3>` +
     `<p>Site-wide colours, fonts, heading sizes, buttons, spacing and identity. Applying rewrites the STYLE block on every page — ordinary Kelik source, checked by the same proofs.</p>` +
@@ -327,7 +345,18 @@ function renderDesign() {
     `<label>H2 <input data-gs="headingSizes.h2" value="${esc(gs.headingSizes.h2)}" size="7"></label>` +
     `<label>H3 <input data-gs="headingSizes.h3" value="${esc(gs.headingSizes.h3)}" size="7"></label>` +
     `<label>Heading weight <select data-gs="headingWeight">${[400, 500, 600, 700, 800, 900].map((w) => `<option${String(w) === gs.headingWeight ? " selected" : ""}>${w}</option>`).join("")}</select></label>` +
-    `</div><h4>Buttons &amp; spacing</h4><div class="shop-row">` +
+    `</div><h4>Your own fonts</h4>` +
+    `<p>Upload a custom font file (.woff2, .woff, .ttf or .otf) and it joins the heading/body font lists above — or use its family name in classes and global CSS. The file ships with your site in <code>fonts/</code>; nothing is loaded from elsewhere. Google Fonts above load from Google instead.</p>` +
+    ((gs.customFonts || []).length === 0
+      ? `<p class="prop-empty">No custom fonts yet.</p>`
+      : (gs.customFonts || []).map((f, i) =>
+          `<div class="shop-row"><strong style="font-family:'${esc(f.family)}'">${esc(f.family)}</strong><span>${f.weight} ${esc(f.style)} · ${esc(f.path)}</span>` +
+          `<button class="btn btn-small" type="button" data-font-remove="${i}">Remove</button></div>`).join("")) +
+    `<div class="shop-row"><label>Font file <input id="gsFontFile" type="file" accept=".woff2,.woff,.ttf,.otf"></label>` +
+    `<label>Family name (optional) <input id="gsFontFamily" placeholder="read from file name"></label>` +
+    `<label>Weight <select id="gsFontWeight"><option value="">From file name</option>${[100,200,300,400,500,600,700,800,900].map((w) => `<option>${w}</option>`).join("")}</select></label>` +
+    `<button class="btn" type="button" id="gsFontUpload">Upload custom font</button></div>` +
+    `<h4>Buttons &amp; spacing</h4><div class="shop-row">` +
     colourField("Button background", "button.background", gs.button.background) +
     colourField("Button text", "button.colour", gs.button.colour) +
     `<label>Button radius <input data-gs="button.radius" value="${esc(gs.button.radius)}" size="8"></label>` +
@@ -339,7 +368,19 @@ function renderDesign() {
     `<label>Tagline <input data-gs="identity.tagline" value="${esc(gs.identity.tagline)}"></label>` +
     `<label>Logo (path or URL) <input data-gs="identity.logo" value="${esc(gs.identity.logo)}" placeholder="assets/logo.png"></label>` +
     `<label>Logo alt text <input data-gs="identity.logoAlt" value="${esc(gs.identity.logoAlt)}"></label>` +
-    `</div><button class="btn btn-primary" type="button" id="gsApply">Apply design to every page</button>`;
+    `</div><button class="btn btn-primary" type="button" id="gsApply">Apply design to every page</button>` +
+    `<h4>Global custom CSS (whole website)</h4>` +
+    `<p>Your own CSS for every page — utility classes like <code>.flex-row</code> / <code>.flex-col</code>, element rules and media queries. ` +
+    `Saving stamps it into every page, so compiled pages and the Builder canvas preview show the same thing. ` +
+    `It is emitted after Kelik's CSS, so it overrides the defaults below — for example <code>.container { max-width: 900px; }</code>. ` +
+    `@import, external url()s and javascript: URLs are refused.</p>` +
+    `<label>Custom CSS <textarea id="gsCustomCss" rows="14" spellcheck="false" style="width:100%;box-sizing:border-box" ` +
+    `placeholder=".flex-row { display: flex; flex-direction: row; }">${esc(gs.customCss || "")}</textarea></label>` +
+    `<p class="hint">Risk warning: custom CSS can hurt contrast or layout on every page. The safety check still runs before publishing, and the proof record marks this CSS unverified.</p>` +
+    `<button class="btn btn-primary" type="button" id="gsCssSave">Save global CSS</button>` +
+    `<h4>Default global CSS (always shipped)</h4>` +
+    `<p class="hint">Container widths: mobile full width, tablet max 720px, desktop max 1140px. Only classes a page uses are emitted.</p>` +
+    `<label>Default CSS <textarea rows="12" readonly spellcheck="false" style="width:100%;box-sizing:border-box">${esc(DEFAULT_GLOBAL_CSS)}</textarea></label>`;
 
   const setPath = (obj, path, value) => {
     const parts = path.split(".");
@@ -366,10 +407,58 @@ function renderDesign() {
     bridge().save();
     renderDesign();
   }));
+  $$("[data-font-remove]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const removed = tools().globalStyles.customFonts.splice(Number(btn.dataset.fontRemove), 1)[0];
+    if (removed && state().files) delete state().files[removed.path];
+    bridge().save();
+    renderDesign();
+    bridge().toast("Font removed — Apply design to update every page.");
+  }));
+  $("#gsFontUpload").addEventListener("click", async () => {
+    const file = $("#gsFontFile").files?.[0];
+    if (!file) { fail(new Error("Pick a font file first (.woff2, .woff, .ttf or .otf).")); return; }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const weight = $("#gsFontWeight").value;
+      const upload = inspectFontUpload(file.name, bytes, {
+        family: $("#gsFontFamily").value.trim() || undefined,
+        weight: weight ? Number(weight) : undefined,
+      });
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      const s = state();
+      s.files = s.files || {};
+      const previous = s.files[upload.path];
+      s.files[upload.path] = `data:font/${upload.format};base64,${btoa(binary)}`;
+      try {
+        localStorage.setItem("kelik-studio-v1", JSON.stringify(s));
+      } catch {
+        if (previous === undefined) delete s.files[upload.path]; else s.files[upload.path] = previous;
+        throw new Error("This browser's storage is full, so the font could not be kept here. Use a smaller .woff2 file or export the site to free space. Nothing was added.");
+      }
+      const list = tools().globalStyles.customFonts;
+      const at = list.findIndex((f) => f.family.toLowerCase() === upload.family.toLowerCase() && f.weight === upload.weight && f.style === upload.style);
+      const entry = { family: upload.family, path: upload.path, weight: upload.weight, style: upload.style };
+      if (at >= 0) list[at] = entry; else list.push(entry);
+      bridge().save();
+      renderDesign();
+      bridge().toast(`${upload.family} ${upload.weight} added — pick it as heading/body font, then Apply design.`);
+    } catch (err) { fail(err); }
+  });
   $("#gsApply").addEventListener("click", () => {
+    tools().globalStyles.customCss = $("#gsCustomCss").value;
     const problems = validateGlobalStyles(tools().globalStyles);
     if (problems.length > 0) { fail(new Error(problems[0])); return; }
     applyAll("Design applied to every page.");
+  });
+  $("#gsCssSave").addEventListener("click", () => {
+    if (!window.confirm(
+      "Risk warning: save this CSS for the whole website? It applies to every page and can hurt contrast or layout. The safety check runs before publishing.",
+    )) return;
+    tools().globalStyles.customCss = $("#gsCustomCss").value;
+    const problems = validateGlobalStyles(tools().globalStyles);
+    if (problems.length > 0) { fail(new Error(problems[0])); return; }
+    applyAll("Global CSS saved — it applies to every page and the Builder preview.");
   });
 }
 

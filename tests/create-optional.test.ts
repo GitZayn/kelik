@@ -153,9 +153,9 @@ describe("editor UI: three entry cards, created site opens, no database gate", (
     expect(admin).not.toContain('state.view = databaseSetupRequired() ? "database" : "edit"');
   });
 
-  it("database is a banner, never a gate on Edit/Builder/Themes", () => {
-    expect(admin).toContain("function databaseSetupBanner()");
-    expect(admin).toContain("Database setup (optional)");
+  it("database is install-time only, never asked after opening", () => {
+    expect(admin).not.toContain("function databaseSetupBanner()");
+    expect(admin).not.toContain("Database setup (optional)");
     expect(admin).not.toContain('["sites", "create", "database"].indexOf(state.view)');
     expect(admin).not.toContain("Please give the business a name.");
   });

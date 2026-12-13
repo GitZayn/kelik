@@ -218,7 +218,11 @@ describe("header social NAV nowrap (html)", () => {
     );
     expect(html).toMatch(/header nav a\{[^}]*flex:none[^}]*white-space:nowrap/);
     // Social links grouped in a header DIV get the same treatment.
-    expect(html).toContain("header .wrap>div:has(.k-soc)");
+    expect(html).toContain("header .wrap>div:has(>nav a .k-soc)");
+    // Social nav never clips its first icon (Facebook).
+    expect(html).toContain("header nav:has(a .k-soc){overflow-x:visible;justify-content:flex-end}");
+    // Fullbleed-open beats a site-wide .wrap max-width override.
+    expect(html).toContain("section.k-fullbleed>.wrap.k-fullbleed-open{max-width:none !important");
     // Mobile still wraps into the burger panel.
     expect(html).toContain("@media(max-width:760px){.k-mnav-b{");
     expect(html).toContain("header .wrap{flex-wrap:wrap;gap:6px 8px}");

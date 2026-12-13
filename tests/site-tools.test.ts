@@ -239,7 +239,7 @@ describe("global styles / customizer", () => {
     expect(source).toContain('SIZE "52px"');
     expect(source).toContain('WIDTH "960px"');
     expect(source).toContain('FONT "Poppins"');
-    expect(source).toContain('SOURCE "google:Poppins:400,700"');
+    expect(source).toContain('SOURCE "google:Poppins:400,500,600,700"');
     expect(source).toContain('SOURCE "assets/logo.png"');
     expect(source).toContain('TEXT "Acme Ltd"');
     expect(notes.join(" ")).toMatch(/Google Fonts/);

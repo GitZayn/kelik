@@ -444,7 +444,7 @@ describe("database choice: Studio API", () => {
       authStore: store,
       sqlExecutorFactory: fakeFactory(fake),
     });
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { siteName: "db-demo", adminEmail: "admin@example.co.uk", username: "owner", password: "velvet compass harvest 42", database: { backend: "mysql", permanentConfirmed: true, connection: { database: "mysite_db", username: "mysite_user", password: "canary-password-314", host: "localhost", tablePrefix: "kelik_" } } }));
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = (confirm.headers?.["set-cookie"] as string).split(";")[0] as string;
@@ -452,20 +452,10 @@ describe("database choice: Studio API", () => {
     const authed = (method: string, p: string, body?: unknown) =>
       api.handle(req(method, p, body, { headers: { cookie, "x-kelik-csrf": csrf, origin: "http://localhost:4317", host: "localhost:4317" } }));
 
+    // Installed once at install-time setup — never asked again.
+    expect((confirm.json as { databaseInstalled: boolean }).databaseInstalled).toBe(true);
     const before = await authed("GET", "/api/site/main/database");
-    expect((before.json as { current: unknown }).current).toBeNull();
-
-    const test = await authed("POST", "/api/site/main/database/test", {
-      backend: "mysql", database: "mysite_db", username: "mysite_user", password: "canary-password-314", host: "localhost", tablePrefix: "kelik_",
-    });
-    expect((test.json as { ok: boolean }).ok).toBe(true);
-
-    const install = await authed("POST", "/api/site/main/database/install", {
-      backend: "mysql", database: "mysite_db", username: "mysite_user", password: "canary-password-314", host: "localhost", tablePrefix: "kelik_",
-    });
-    const installJson = install.json as { ok: boolean; seeded: { table: string; rows: number }[] };
-    expect(installJson.ok).toBe(true);
-    expect(installJson.seeded).toEqual([{ table: "prices", rows: 1 }]);
+    expect((before.json as { current: unknown }).current).toBe("mysql");
     expect(fake.tables.has("kelik_prices")).toBe(true);
 
     const kelikJson = readFileSync(path.join(dir, "kelik.json"), "utf8");
