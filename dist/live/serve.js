@@ -23,7 +23,8 @@
  * the same liveWrite() validation.
  */
 import { createServer } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { liveWrite, readLocalTable } from "./write.js";
 const CONTENT_TYPES = {
@@ -72,12 +73,36 @@ async function parseJsonBody(req) {
         return null;
     return JSON.parse(text);
 }
+/** Failed write-token attempts per address before lockout. */
+export const LIVE_SERVE_MAX_FAILURES = 10;
+/** Lockout duration after too many failed write-token attempts. */
+export const LIVE_SERVE_LOCKOUT_MS = 5 * 60_000;
+/** Constant-time token comparison (hash first: no length leak). */
+function tokenMatches(presented, token) {
+    if (typeof presented !== "string" || presented === "" || token === "")
+        return false;
+    const a = createHash("sha256").update(presented).digest();
+    const b = createHash("sha256").update(token).digest();
+    return timingSafeEqual(a, b);
+}
 /** Create (but do not listen) the live demo server. */
 export function createLiveServer(options) {
     const { distDir, storeFile, tables, token } = options;
+    // Server-side attempt lockout: the client-side backoff in the
+    // data runtime is advisory only (anyone can call this API
+    // directly), so guessing the write token is throttled here.
+    // Per remote address; a correct token resets the counter.
+    const failures = new Map();
     const handleApi = async (req, res, url) => {
         const parts = url.pathname.split("/").filter(Boolean).slice(2); // after /api/live
-        const tableName = decodeURIComponent(parts[0] ?? "").replace(/\.json$/, "");
+        let tableName;
+        try {
+            tableName = decodeURIComponent(parts[0] ?? "").replace(/\.json$/, "");
+        }
+        catch {
+            sendJson(res, 400, { ok: false, errors: ["malformed path"] });
+            return;
+        }
         const table = tables.get(tableName);
         if (table === undefined) {
             sendJson(res, 404, { ok: false, errors: [`unknown live table "${tableName}"`] });
@@ -95,11 +120,24 @@ export function createLiveServer(options) {
             sendJson(res, 200, { table: tableName, version, rows }, { ETag: etag });
             return;
         }
-        // Writes: token-gated, schema-validated.
-        if (req.headers["x-kelik-admin"] !== token) {
+        // Writes: token-gated (constant-time, attempt lockout),
+        // schema-validated.
+        const remote = req.socket.remoteAddress ?? "unknown";
+        const failure = failures.get(remote);
+        if (failure && failure.lockedUntil > Date.now()) {
+            sendJson(res, 429, { ok: false, errors: ["too many failed write-token attempts — locked out, try again later"] });
+            return;
+        }
+        if (!tokenMatches(req.headers["x-kelik-admin"], token)) {
+            const count = (failure?.count ?? 0) + 1;
+            failures.set(remote, {
+                count,
+                lockedUntil: count >= LIVE_SERVE_MAX_FAILURES ? Date.now() + LIVE_SERVE_LOCKOUT_MS : 0,
+            });
             sendJson(res, 401, { ok: false, errors: ["writes need the x-kelik-admin token"] });
             return;
         }
+        failures.delete(remote);
         if (method === "PUT" && parts.length === 1) {
             const body = (await parseJsonBody(req));
             const rows = body?.rows;
@@ -152,13 +190,44 @@ export function createLiveServer(options) {
         sendJson(res, 405, { ok: false, errors: [`${method} not supported here`] });
     };
     const handleStatic = (res, url) => {
-        const pathname = decodeURIComponent(url.pathname);
+        let pathname;
+        try {
+            pathname = decodeURIComponent(url.pathname);
+        }
+        catch {
+            sendJson(res, 400, { ok: false, errors: ["malformed path"] });
+            return;
+        }
         const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-        const filePath = path.resolve(distDir, rel);
-        // Path traversal guard: the resolved file must stay in dist.
-        if (!filePath.startsWith(path.resolve(distDir) + path.sep) && filePath !== path.resolve(distDir)) {
+        // Path traversal guard: the resolved file must stay in dist —
+        // checked on the real path too, so a symlink planted in dist
+        // cannot serve files outside it.
+        const distReal = (() => {
+            try {
+                return realpathSync(distDir);
+            }
+            catch {
+                return path.resolve(distDir);
+            }
+        })();
+        const filePath = path.resolve(distReal, rel);
+        const inside = (p) => p === distReal || p.startsWith(distReal + path.sep);
+        if (!inside(filePath)) {
             sendJson(res, 403, { ok: false, errors: ["forbidden"] });
             return;
+        }
+        if (existsSync(filePath)) {
+            let real;
+            try {
+                real = realpathSync(filePath);
+            }
+            catch {
+                real = filePath;
+            }
+            if (!inside(real)) {
+                sendJson(res, 403, { ok: false, errors: ["forbidden"] });
+                return;
+            }
         }
         if (!existsSync(filePath) || !statSync(filePath).isFile()) {
             res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

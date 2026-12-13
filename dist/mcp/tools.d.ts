@@ -10,6 +10,7 @@
  * writes the filesystem, and none makes network calls. QA browser
  * checks run only when the caller explicitly passes browser: true.
  */
+import { type ProjectFiles } from "../engine/index.js";
 export interface McpToolDefinition {
     name: string;
     description: string;
@@ -21,5 +22,25 @@ export interface McpToolResult {
     /** True when the call itself was invalid (bad arguments). */
     isError?: boolean;
 }
+/**
+ * A project file map is untrusted input: an agent may be handed a
+ * kelik.json it did not write. The in-memory build never reads
+ * plugin paths from disk (buildProject ignores "plugins"), but
+ * this preflight makes the trust boundary explicit and fails
+ * closed instead of silently ignoring config:
+ *  - file-map keys and kelik.json path fields must stay inside
+ *    the project (no absolute paths, no `..` escapes);
+ *  - "plugins" is refused outright — MCP never loads or executes
+ *    plugin code named by kelik.json (the CLI in a trusted
+ *    project is the plugin route);
+ *  - secret-shaped values anywhere in kelik.json (sb_secret_,
+ *    service-role JWT, sk_live…, GitHub tokens) are refused by
+ *    key path, never echoed — they must not be compiled into a
+ *    page or sent to a configured data endpoint;
+ *  - live/supabase/sql endpoint URLs must be https (http only
+ *    for localhost) with no embedded credentials.
+ * Returns a problem description, or null when the map is clean.
+ */
+export declare function projectTrustProblem(files: ProjectFiles): string | null;
 export declare const MCP_TOOLS: McpToolDefinition[];
 export declare function callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult>;

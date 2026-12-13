@@ -39,7 +39,7 @@ import { BREACHED_MESSAGE, checkBreachedPassword } from "./breach.js";
 import { processUpload, UploadError } from "./uploads.js";
 import { PACKS } from "../engine/packs.js";
 import { THEME_PRESETS, planTheme, resolveThemePalette, resolveThemePreset, themeCandidate, themeManifest, themeManifestFromZip, validateThemeManifest, } from "../studio/themes.js";
-import { POSTS_FILE, displayStatus, parsePostsFile, postPath, prepareBlog, serialisePosts, validatePostForSave, } from "../studio/blog.js";
+import { POSTS_FILE, deleteTrashedPost, displayStatus, emptyPostTrash, movePostToTrash, parsePostsFile, postDisplayCounts, postPath, prepareBlog, restoreTrashedPost, serialisePosts, validatePostForSave, } from "../studio/blog.js";
 import { bulkSetMediaAlt, deleteMedia, listMedia, listMediaFolders, renameMediaFolder, replaceMedia, setMediaAlt, setMediaFolder, uploadMedia, } from "../studio/media.js";
 import { mediaSummary, searchMedia } from "../studio/media-depth.js";
 import { COMMENTS_FILE, commentCounts, emptyCommentTrash, listComments, moderateComments, parseCommentsFile, serialiseComments, submitComment, updateCommentSettings, } from "../studio/comments.js";
@@ -63,7 +63,7 @@ import { planMediaEdit, validateMediaEdit } from "../studio/media-edit.js";
 import { activateTheme, createChildTheme, deleteTheme, emptyThemeLibrary, installTheme, listThemes, parseThemeLibrary, previewTheme, resolveTheme, themeActivationWarning, } from "../studio/theme-library.js";
 import { SITE_TEMPLATE_KINDS, assignTemplate, clearTemplateAssignment, createSiteTemplate, editSiteTemplate, editTemplatePart, emptySiteEditorState, listSiteTemplates, listTemplateParts, parseSiteEditorState, resolveTemplate, revertSiteTemplate, revertTemplatePart, siteEditorFromProject, } from "../studio/site-editor.js";
 import { applyFontToSource, searchFonts } from "../studio/font-library.js";
-import { DEFAULT_REMINDER_CONFIG, dueReminders, markReminderSent, parseReminderConfig, reminderMessage, validateReminderConfig, } from "../studio/booking.js";
+import { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, dueReminders, markReminderSent, parseReminderConfig, reminderMessage, sendBookingReminders, validateReminderConfig, } from "../studio/booking.js";
 import { liveWrite, readLocalTable } from "../live/write.js";
 import { snapshotRowsFor } from "../live/model.js";
 import { extractDataSchema } from "../data/schema.js";
@@ -1028,6 +1028,7 @@ export class EditorApi {
                     categories: listCategories(posts),
                     tags: listTags(posts),
                     schedule: scheduleReport(posts, now),
+                    counts: postDisplayCounts(posts, now),
                     posts: posts.map((p) => ({ ...p, displayStatus: displayStatus(p, now), path: postPath(p) })),
                 },
             };
@@ -1067,6 +1068,7 @@ export class EditorApi {
             const body = this.bodyObject(req, [
                 "originalSlug", "slug", "title", "body", "excerpt", "cover", "coverAlt",
                 "categories", "tags", "author", "status", "publishAt", "seoTitle", "seoDescription", "featured",
+                "trashedAt",
             ]);
             if (store.project().blog === null) {
                 throw new EditorError("KE-BLOG", "Turn the blog on first (Posts → Start your blog).");
@@ -1094,7 +1096,7 @@ export class EditorApi {
                 json: { ok: true, draft: true, post: { ...post, displayStatus: displayStatus(post, new Date()), path: postPath(post) } },
             };
         }
-        if (action === "posts" && rest[1] === "delete" && req.method === "POST") {
+        if (action === "posts" && (rest[1] === "trash" || rest[1] === "restore" || rest[1] === "delete") && req.method === "POST") {
             await this.requireAnyCapability(store, session, ["edit_posts"]);
             const body = this.bodyObject(req, ["slug"]);
             const slug = this.str(body.slug, "slug", 120);
@@ -1102,9 +1104,57 @@ export class EditorApi {
             const target = posts.find((p) => p.slug === slug);
             if (!target)
                 throw new EditorError("KE-NOTFOUND", "That post was not found.");
-            await store.writeSource(POSTS_FILE, serialisePosts(posts.filter((p) => p.slug !== slug)));
-            await this.audit(session.username, "post-delete", `Deleted post "${target.title}"`);
-            return { status: 200, json: { ok: true, draft: true } };
+            const now = new Date(this.now());
+            if (rest[1] === "trash") {
+                const next = movePostToTrash(posts, slug, now);
+                await store.writeSource(POSTS_FILE, serialisePosts(next));
+                await this.audit(session.username, "post-trash", `Moved post "${target.title}" to Trash`);
+                const post = next.find((p) => p.slug === slug);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true, draft: true,
+                        post: { ...post, displayStatus: displayStatus(post, now), path: postPath(post) },
+                        counts: postDisplayCounts(next, now),
+                    },
+                };
+            }
+            if (rest[1] === "restore") {
+                const next = restoreTrashedPost(posts, slug, now);
+                await store.writeSource(POSTS_FILE, serialisePosts(next));
+                await this.audit(session.username, "post-restore", `Restored post "${target.title}" from Trash to Drafts`);
+                const post = next.find((p) => p.slug === slug);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true, draft: true,
+                        post: { ...post, displayStatus: displayStatus(post, now), path: postPath(post) },
+                        counts: postDisplayCounts(next, now),
+                    },
+                };
+            }
+            // Delete for good: two-step — only from Trash (the model
+            // refuses otherwise, so a live/draft post can never be
+            // permanently deleted in one call).
+            const next = deleteTrashedPost(posts, slug);
+            await store.writeSource(POSTS_FILE, serialisePosts(next));
+            await this.audit(session.username, "post-delete", `Deleted post "${target.title}" for good from Trash`);
+            return {
+                status: 200,
+                json: { ok: true, draft: true, deleted: slug, counts: postDisplayCounts(next, now) },
+            };
+        }
+        if (action === "posts" && rest[1] === "empty-trash" && req.method === "POST") {
+            await this.requireAnyCapability(store, session, ["edit_posts"]);
+            this.bodyObject(req, []);
+            const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+            const { posts: next, removed } = emptyPostTrash(posts);
+            await store.writeSource(POSTS_FILE, serialisePosts(next));
+            await this.audit(session.username, "post-empty-trash", `Deleted ${removed} trashed post(s) for good`);
+            return {
+                status: 200,
+                json: { ok: true, draft: true, removed, counts: postDisplayCounts(next, new Date(this.now())) },
+            };
         }
         if (action === "media" && rest[1] === undefined && req.method === "GET") {
             const media = listMedia(store);
@@ -2439,6 +2489,7 @@ export class EditorApi {
             pages: project.pages.length || 1,
             posts: posts.filter((post) => post.status === "published").length,
             draftPosts: posts.filter((post) => post.status === "draft").length,
+            trashedPosts: posts.filter((post) => post.status === "trash").length,
             media: listMedia(store).length,
             comments: commentTotal.approved,
             pendingComments: commentTotal.pending,
@@ -2511,10 +2562,19 @@ export class EditorApi {
             },
             fonts: searchFonts(""),
             booking: {
-                config: reminderConfig,
+                // The webhook endpoint can carry a secret in its path,
+                // so only roles that manage settings see the address;
+                // everyone else just learns whether one is configured.
+                config: roleCan(role, "manage_settings")
+                    ? { ...reminderConfig, endpointConfigured: Boolean(reminderConfig.endpoint) }
+                    : {
+                        enabled: reminderConfig.enabled,
+                        rules: reminderConfig.rules,
+                        endpointConfigured: Boolean(reminderConfig.endpoint),
+                    },
                 bookings,
                 due,
-                note: "Reminders are queued here only. Sending needs your own email or WhatsApp endpoint (or tapping the WhatsApp link) — nothing is sent automatically from this screen.",
+                note: BOOKING_REMINDER_NOTE,
             },
             media: listMedia(store),
             templates: listTemplates(this.projectFiles(store)),
@@ -2685,6 +2745,9 @@ export class EditorApi {
                     return { status: 200, json: { ok: true, resolution: { template: resolution.template, via: resolution.via } } };
                 }
                 else if (op === "booking-config") {
+                    // The config names the endpoint customer reminders are
+                    // POSTed to, so changing it needs settings rights.
+                    await this.requireAnyCapability(store, session, ["manage_settings"]);
                     const config = parseReminderConfig(body.config);
                     const problems = validateReminderConfig(config);
                     if (problems.length > 0)
@@ -2723,6 +2786,35 @@ export class EditorApi {
                     await this.saveParityState(store, {
                         bookings: markReminderSent(bookings, this.str(body.bookingId, "bookingId", 120), this.str(body.key, "key", 120)),
                     });
+                }
+                else if (op === "booking-reminders-send") {
+                    // Send due reminders to the owner's configured https
+                    // endpoint only. No endpoint saved = nothing is sent
+                    // (results come back "skipped"); a reminder is marked
+                    // sent in the saved bookings only on a 2xx answer.
+                    await this.requireAnyCapability(store, session, ["manage_settings"]);
+                    const bookings = (Array.isArray(state.bookings) ? state.bookings : []);
+                    const config = parseReminderConfig(state.reminderConfig ?? DEFAULT_REMINDER_CONFIG);
+                    const outcome = await sendBookingReminders(bookings, config, {
+                        now: new Date(this.now()),
+                        ...(this.ctx.fetchFn ? { fetchFn: this.ctx.fetchFn } : {}),
+                        settings: { businessName: store.project().name ?? "", timezone: "Europe/London" },
+                    });
+                    if (outcome.sent > 0) {
+                        await this.saveParityState(store, { bookings: outcome.bookings });
+                    }
+                    await this.audit(session.username, "booking-reminders-send", `Booking reminders: ${outcome.sent} sent, ${outcome.failed} failed, ${outcome.skipped} skipped`);
+                    return {
+                        status: 200,
+                        json: {
+                            ok: true, draft: true,
+                            reminders: {
+                                sent: outcome.sent, failed: outcome.failed, skipped: outcome.skipped,
+                                results: outcome.results,
+                            },
+                            ...(await this.parityBundle(store, session)),
+                        },
+                    };
                 }
                 else if (op === "media-plan") {
                     const image = body.image;

@@ -28,7 +28,15 @@ import { type ActionNode } from "../../ast.js";
 import { type ApiSchema, type DataFieldSchema, type DataRecord, type DataTableSchema, type FunctionSchema, type ScheduleSchema, type TriggerSchema } from "../schema.js";
 /** Postgres type for a Kelik FIELD type. */
 export declare function pgType(field: DataFieldSchema): string;
-/** SQL identifier for a Kelik name (table names use hyphens; Postgres uses underscores). */
+/**
+ * SQL identifier for a Kelik name (table names use hyphens;
+ * Postgres uses underscores). Allowlist, not escaping: anything
+ * outside letters/digits/hyphen/underscore (quotes, semicolons,
+ * whitespace, …) is refused outright, so a name that reached the
+ * generator without semantic validation can never break out of
+ * its quoted identifier in the migration the owner pastes into
+ * the SQL editor.
+ */
 export declare function pgIdent(name: string): string;
 /**
  * Foreign-key constraints for a table's RELATION fields (spec

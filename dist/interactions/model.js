@@ -361,6 +361,7 @@ function nodeProps(node) {
         node.kind === "Input" ||
         node.kind === "Video" ||
         node.kind === "Slide" ||
+        node.kind === "Audio" ||
         node.kind === "Tabs" ||
         node.kind === "Accordion" ||
         node.kind === "Modal" ||

@@ -82,6 +82,10 @@ function expandComponents(nodes, components, options, registry, diagnostics, sta
 }
 function expandOneUse(node, components, options, registry, diagnostics, stack) {
     const component = components.get(node.component);
+    if (component === undefined && node.origin?.command === "EXTENSION") {
+        diagnostics.push(warning("KL3178", `EXTENSION "${node.component}" is not installed yet: install the extension that provides the "${node.component}" component, or declare COMPONENT "${node.component}" on this page. A placeholder is rendered until then.`, node.nameSpan ?? node.span));
+        return [placeholderLeaf(`Extension component "${node.component}" will appear here once it is installed.`, node.span)];
+    }
     if (component === undefined) {
         const suggestion = suggestName(node.component, [...components.keys()]);
         const diag = error("KL3070", suggestion
@@ -458,6 +462,11 @@ function expandOneInclude(node, options, registry, diagnostics, stack, fromFile)
         return [];
     }
     const resolved = options.resolveInclude?.(node.path, fromFile) ?? null;
+    if (resolved === null && node.origin?.command === "TEMPLATEPART") {
+        const partName = node.origin.arg ?? node.path;
+        diagnostics.push(warning("KL3178", `TEMPLATEPART "${partName}" could not be resolved: create ${node.path} with the part's body commands. A placeholder is rendered until then.`, node.pathSpan ?? node.span));
+        return [placeholderLeaf(`Template part "${partName}" will appear here once ${node.path} exists.`, node.span)];
+    }
     if (resolved === null) {
         diagnostics.push(error("KL3038", options.resolveInclude
             ? `INCLUDE "${node.path}" could not be resolved: the partial file was not found`
@@ -672,12 +681,23 @@ function makeLink(label, url, active, span) {
         props.push({ name: "ACTIVE", value: true, span });
     return { kind: "Link", props, text: null, span };
 }
+/** Visible placeholder for a block whose target is not installed yet. */
+function placeholderLeaf(text, span) {
+    return { kind: "Leaf", tag: "P", text, span };
+}
 function expandPagesNodes(nodes, options, diagnostics) {
     const out = [];
     for (const node of nodes) {
         if (node.kind === "Pages") {
             const pages = options.pages ?? [];
             if (pages.length === 0) {
+                if (node.origin?.command === "PAGELIST") {
+                    const empty = node.origin.props.find((p) => p.name === "EMPTY");
+                    out.push(placeholderLeaf(typeof empty?.value === "string" && empty.value.trim() !== ""
+                        ? empty.value
+                        : "Page list appears here once the project pages are known.", node.span));
+                    continue;
+                }
                 diagnostics.push(warning("KL3039", "PAGES has no project page list to generate from: add a \"pages\" array to kelik.json", node.span));
                 continue;
             }
@@ -824,6 +844,7 @@ function allPropLists(page) {
             node.kind === "Input" ||
             node.kind === "Video" ||
             node.kind === "Slide" ||
+            node.kind === "Audio" ||
             node.kind === "Custom") {
             lists.push(node.props ?? []);
         }

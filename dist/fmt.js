@@ -141,17 +141,22 @@ const ALWAYS_BLOCK = new Set([
     "TAB", "PRESET", "OPENHOURS", "CLASS",
     "STEP", "STEPS", "MOSAIC", "CONSENT", "SHOP", "PRODUCT", "DISCOUNT",
     "BIND", "QUERY", "TEMPLATE",
+    "PULLQUOTE", "FOOTNOTES", "READMORE", "POSTTITLE", "POSTCONTENT",
+    "POSTEXCERPT", "POSTIMAGE", "POSTDATE", "POSTAUTHOR",
+    "POSTCATEGORIES", "POSTTAGS", "POSTNAV", "COMMENTS", "COMMENTFORM",
+    "LOGINOUT", "PAGELIST", "ARCHIVES", "CATEGORIES", "TAGCLOUD",
+    "LATESTCOMMENTS", "CALENDAR", "RSS", "AVATAR",
     "ATTRIBUTE", "VARIATION", "SHIPPING", "TAX", "CHECKOUTFIELD", "FXRATE",
 ]);
 /** Block form when written without a string argument. */
 const BARE_BLOCK = new Set([
-    "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "SLIDE",
+    "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "SLIDE", "AUDIO",
     "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
 ]);
 /** Block form only when the following lines are its props/children. */
 const MAYBE_BLOCK = new Set([
     "DATATABLE", "DATAFORM", "DATASTATS", "COUNTDOWN", "CALL",
-    "PAYBUTTON", "USE", "ITEM", "COUNTER", "BACKTOTOP",
+    "PAYBUTTON", "USE", "EXTENSION", "ITEM", "COUNTER", "BACKTOTOP",
 ]);
 const CLASS_VARIANTS = new Set(["HOVER", "ACTIVE", "FOCUS", "MOBILE", "TABLET"]);
 const TRANSPARENT_BLOCKS = new Set(["PAGE", "LAYOUT"]);
@@ -292,7 +297,7 @@ const END_LABELS = {
     Action: "ACTION", Payment: "PAYMENT", Component: "COMPONENT",
     Function: "FUNCTION", Schedule: "SCHEDULE", Form: "FORM",
     Image: "IMAGE", Link: "LINK", Button: "BUTTON", Input: "INPUT",
-    Video: "VIDEO", Slide: "SLIDE", Tabs: "TABS", Tab: "TAB",
+    Video: "VIDEO", Slide: "SLIDE", Audio: "AUDIO", Tabs: "TABS", Tab: "TAB",
     Playground: "PLAYGROUND", Preset: "PRESET", Accordion: "ACCORDION",
     AccordionItem: "ITEM", Modal: "MODAL", Countdown: "COUNTDOWN",
     OpenHours: "OPENHOURS", Use: "USE", Call: "CALL",
@@ -303,7 +308,7 @@ const END_LABELS = {
 };
 const KIND_TO_COMMAND = {
     Image: "IMAGE", Link: "LINK", Button: "BUTTON", Input: "INPUT",
-    Video: "VIDEO", Slide: "SLIDE", DataTable: "DATATABLE",
+    Video: "VIDEO", Slide: "SLIDE", Audio: "AUDIO", DataTable: "DATATABLE",
     DataForm: "DATAFORM", DataStats: "DATASTATS", Tabs: "TABS",
     Accordion: "ACCORDION", Modal: "MODAL", Playground: "PLAYGROUND",
     Countdown: "COUNTDOWN", OpenHours: "OPENHOURS", Call: "CALL",
@@ -370,10 +375,10 @@ function extractStructure(root) {
     const propGroups = [];
     const scriptLines = new Set();
     const seen = new Set();
-    const visit = (value) => {
+    const visit = (value, generatedSpan = null) => {
         if (Array.isArray(value)) {
             for (const item of value)
-                visit(item);
+                visit(item, generatedSpan);
             return;
         }
         if (!isRecord(value) || seen.has(value))
@@ -381,9 +386,21 @@ function extractStructure(root) {
         seen.add(value);
         const kind = typeof value.kind === "string" ? value.kind : null;
         const span = spanOf(value);
-        if (kind !== null && kind !== "Program" && span !== null && span.endLine > span.line) {
+        // Generated descendants of a Builder block construct share the
+        // construct's whole span; they have no authored lines, so they
+        // contribute no block/prop structure (real children, with their
+        // own smaller spans, still do).
+        const generated = generatedSpan !== null && span !== null &&
+            span.line === generatedSpan.line && span.endLine === generatedSpan.endLine;
+        const childGeneratedSpan = isRecord(value.origin) && span !== null ? span : generatedSpan;
+        if (!generated && kind !== null && kind !== "Program" && span !== null && span.endLine > span.line) {
             let endLabel;
-            if (kind === "Container" || kind === "Leaf") {
+            if (isRecord(value.origin) && typeof value.origin.command === "string") {
+                // Builder block construct normalised onto this node: the
+                // authored END label is the construct name.
+                endLabel = value.origin.command;
+            }
+            else if (kind === "Container" || kind === "Leaf") {
                 endLabel = typeof value.tag === "string" ? value.tag : null;
             }
             else if (kind === "Bind") {
@@ -428,10 +445,13 @@ function extractStructure(root) {
                 collectProps(variant, "ClassVariant");
             }
         }
-        if (kind !== null)
+        if (kind !== null && !generated && !isRecord(value.origin))
             collectProps(value, kind);
-        for (const entry of Object.values(value))
-            visit(entry);
+        for (const [key, entry] of Object.entries(value)) {
+            if (key === "origin" || key === "fallback")
+                continue;
+            visit(entry, childGeneratedSpan);
+        }
     };
     const collectProps = (node, kind) => {
         const props = node.props;

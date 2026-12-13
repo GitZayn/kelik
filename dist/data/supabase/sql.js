@@ -45,8 +45,19 @@ export function pgType(field) {
             return "text";
     }
 }
-/** SQL identifier for a Kelik name (table names use hyphens; Postgres uses underscores). */
+/**
+ * SQL identifier for a Kelik name (table names use hyphens;
+ * Postgres uses underscores). Allowlist, not escaping: anything
+ * outside letters/digits/hyphen/underscore (quotes, semicolons,
+ * whitespace, …) is refused outright, so a name that reached the
+ * generator without semantic validation can never break out of
+ * its quoted identifier in the migration the owner pastes into
+ * the SQL editor.
+ */
 export function pgIdent(name) {
+    if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+        throw new Error(`invalid SQL identifier "${name}": use letters, digits, hyphens and underscores, starting with a letter`);
+    }
     return name.replace(/-/g, "_");
 }
 function sqlString(value) {
@@ -124,18 +135,29 @@ export function permitPolicies(table) {
         emit(`kelik ${t} owner-row read`, `for select to authenticated using ("${ownerCol}" = auth.uid())`);
     if (read.roles.length > 0)
         emit(`kelik ${t} staff read`, `for select to authenticated using (${roleCond(read.roles)})`);
+    // Non-staff writers are pinned in WITH CHECK, not just USING:
+    // without it an anonymous/authenticated/owner-row insert could
+    // name *another* user in the OWNER column (the auth.uid()
+    // default only applies when the column is omitted) and, on
+    // queue tables, insert or update itself straight to
+    // status='approved'/'paid', bypassing moderation. Staff-role
+    // policies below stay unpinned — moderators set status/owner.
+    const ownerPin = ownerCol !== null ? `"${ownerCol}" is not distinct from auth.uid()` : null;
+    const queuePin = table.submit === "queue" ? `status = 'pending'` : null;
+    const nonStaffCheck = [ownerPin, queuePin].filter((c) => c !== null).join(" and ") || "true";
     const write = split(permits.write);
     if (write.pub) {
-        emit(`kelik ${t} public insert`, `for insert to anon, authenticated with check (true)`);
-        emit(`kelik ${t} public update`, `for update to anon, authenticated using (true) with check (true)`);
+        emit(`kelik ${t} public insert`, `for insert to anon, authenticated with check (${nonStaffCheck})`);
+        emit(`kelik ${t} public update`, `for update to anon, authenticated using (true) with check (${nonStaffCheck})`);
     }
     if (write.auth) {
-        emit(`kelik ${t} authenticated insert`, `for insert to authenticated with check (true)`);
-        emit(`kelik ${t} authenticated update`, `for update to authenticated using (true) with check (true)`);
+        emit(`kelik ${t} authenticated insert`, `for insert to authenticated with check (${nonStaffCheck})`);
+        emit(`kelik ${t} authenticated update`, `for update to authenticated using (true) with check (${nonStaffCheck})`);
     }
     if (write.own) {
-        emit(`kelik ${t} owner-row insert`, `for insert to authenticated with check ("${ownerCol}" = auth.uid())`);
-        emit(`kelik ${t} owner-row update`, `for update to authenticated using ("${ownerCol}" = auth.uid()) with check ("${ownerCol}" = auth.uid())`);
+        const ownCheck = queuePin ? `"${ownerCol}" = auth.uid() and ${queuePin}` : `"${ownerCol}" = auth.uid()`;
+        emit(`kelik ${t} owner-row insert`, `for insert to authenticated with check (${ownCheck})`);
+        emit(`kelik ${t} owner-row update`, `for update to authenticated using ("${ownerCol}" = auth.uid()) with check (${ownCheck})`);
     }
     if (write.roles.length > 0) {
         emit(`kelik ${t} staff insert`, `for insert to authenticated with check (${roleCond(write.roles)})`);
@@ -166,19 +188,24 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 alter table public.profiles enable row level security;
+-- The role helper is security definer so policies can consult
+-- profiles without recursing into profiles' own RLS (a policy on
+-- profiles that subqueries profiles raises "infinite recursion
+-- detected in policy" at query time).
+create or replace function public.kelik_role()
+returns text
+language sql stable security definer set search_path = public
+as $$ select role from public.profiles where id = auth.uid() $$;
+revoke all on function public.kelik_role() from public;
+grant execute on function public.kelik_role() to anon, authenticated;
 drop policy if exists "kelik profiles self read" on public.profiles;
 create policy "kelik profiles self read" on public.profiles
   for select to authenticated using (auth.uid() = id);
 drop policy if exists "kelik profiles owner manage" on public.profiles;
 create policy "kelik profiles owner manage" on public.profiles
   for all to authenticated
-  using (exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner'))
-  with check (exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner'));
-
-create or replace function public.kelik_role()
-returns text
-language sql stable security definer set search_path = public
-as $$ select role from public.profiles where id = auth.uid() $$;
+  using (public.kelik_role() = 'owner')
+  with check (public.kelik_role() = 'owner');
 `;
 }
 /** Union of declared ROLES across tables (defaults when none declare). */
@@ -217,9 +244,16 @@ function tableSql(table) {
     lines.push(`create trigger kelik_touch before update on public."${t}" for each row execute function public.kelik_touch_${t}();`);
     lines.push(...permitPolicies(table));
     if (table.submit === "queue") {
-        // Moderation queue: anyone may submit, but only as pending.
+        // Moderation queue: anyone may submit, but only as pending —
+        // and only as themselves: an explicit OWNER value naming
+        // another user is refused (anon submitters must leave it
+        // null; signed-in submitters get their own uid).
+        const ownerField = table.fields.find((f) => f.owner);
+        const submitCheck = ownerField
+            ? `status = 'pending' and "${pgIdent(ownerField.name)}" is not distinct from auth.uid()`
+            : `status = 'pending'`;
         lines.push(`drop policy if exists "kelik ${t} public submit" on public."${t}";`);
-        lines.push(`create policy "kelik ${t} public submit" on public."${t}" for insert to anon, authenticated with check (status = 'pending');`);
+        lines.push(`create policy "kelik ${t} public submit" on public."${t}" for insert to anon, authenticated with check (${submitCheck});`);
     }
     // Indexes (spec 3.8): relations, owner, queue status, and the
     // fields views filter/sort/search by.
@@ -257,8 +291,30 @@ export function actionRpcSql(action, tables) {
     lines.push(`declare`);
     lines.push(`  v_new_id uuid;`);
     lines.push(`begin`);
-    lines.push(`  if public.kelik_role() is null then`);
-    lines.push(`    raise exception 'kelik: sign-in required' using errcode = '42501';`);
+    // A till action, not a customer one: callers need a write role
+    // on the stock table (default owner/staff/kitchen). Merely
+    // having a profile (e.g. a customer role for owner-row tables)
+    // must not decrement stock or insert approved orders. When the
+    // table's WRITE permit names no roles, any profiled caller may.
+    const stockTable = tables.find((t) => t.name === tableName);
+    const writeRoles = (stockTable?.permits ?? (stockTable ? effectivePermits(stockTable) : { write: [] })).write.filter((a) => a !== "public" && a !== "authenticated" && a !== "owner-row");
+    if (writeRoles.length > 0) {
+        const cond = writeRoles.length === 1
+            ? `public.kelik_role() is distinct from ${sqlString(writeRoles[0])}`
+            : `public.kelik_role() is null or public.kelik_role() not in (${writeRoles.map(sqlString).join(", ")})`;
+        lines.push(`  if ${cond} then`);
+        lines.push(`    raise exception 'kelik: staff sign-in required' using errcode = '42501';`);
+        lines.push(`  end if;`);
+    }
+    else {
+        lines.push(`  if public.kelik_role() is null then`);
+        lines.push(`    raise exception 'kelik: sign-in required' using errcode = '42501';`);
+        lines.push(`  end if;`);
+    }
+    // A negative quantity would *increase* stock (stock - -5) and
+    // insert a negative-total order; zero is meaningless.
+    lines.push(`  if p_${pgIdent(by)} is null or p_${pgIdent(by)} <= 0 then`);
+    lines.push(`    raise exception 'kelik: quantity must be positive' using errcode = '22023';`);
     lines.push(`  end if;`);
     lines.push(`  update public."${stock}"`);
     lines.push(`     set "${pgIdent(decrement)}" = "${pgIdent(decrement)}" - p_${pgIdent(by)}`);
@@ -273,7 +329,6 @@ export function actionRpcSql(action, tables) {
         // stock row; the sale conventions item ← name, quantity ← the
         // sold quantity, total ← price × quantity; then a type-true
         // empty value ('' / 0 / false / current_date).
-        const stockTable = tables.find((t) => t.name === tableName);
         const stockFields = new Map((stockTable?.fields ?? []).map((f) => [f.name, f]));
         const qtyParam = `p_${pgIdent(by)}`;
         const cols = [];
@@ -340,6 +395,7 @@ export function actionRpcSql(action, tables) {
  */
 export function triggerSql(trigger, projectUrl) {
     const t = pgIdent(trigger.table);
+    pgIdent(trigger.call);
     const fn = `kelik-${trigger.call}`;
     const trigFn = `kelik_trg_${t}_${trigger.event.toLowerCase()}_${pgIdent(trigger.call)}`;
     const url = `${projectUrl.replace(/\/+$/, "")}/functions/v1/${fn}`;
@@ -349,7 +405,7 @@ export function triggerSql(trigger, projectUrl) {
         `-- Requires: pg_net extension (Database → Extensions) and the deployed function ${fn}.`,
         `-- Replace <SERVICE_ROLE_KEY> below with the project's service-role key (Settings → API).`,
         `-- It is pasted only into your SQL editor — never into Kelik source.`,
-        `create or replace function public.${trigFn}() returns trigger language plpgsql security definer set search_path = public as $$ begin perform supabase_functions.http_request('${url}', 'POST', '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}', jsonb_build_object('event', TG_OP, 'table', TG_TABLE_NAME, 'record', to_jsonb(${record}))::text, '5000'); return ${record}; end $$;`,
+        `create or replace function public.${trigFn}() returns trigger language plpgsql security definer set search_path = public as $$ begin perform supabase_functions.http_request(${sqlString(url)}, 'POST', '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}', jsonb_build_object('event', TG_OP, 'table', TG_TABLE_NAME, 'record', to_jsonb(${record}))::text, '5000'); return ${record}; end $$;`,
         `drop trigger if exists ${trigFn} on public."${t}";`,
         `create trigger ${trigFn} after ${trigger.event.toLowerCase()} on public."${t}" for each row execute function public.${trigFn}();`,
     ].join("\n");
@@ -359,6 +415,8 @@ export function triggerSql(trigger, projectUrl) {
  * the cron expression via pg_net. Re-running replaces the job.
  */
 export function scheduleSql(schedule, projectUrl) {
+    pgIdent(schedule.name);
+    pgIdent(schedule.call);
     const fn = `kelik-${schedule.call}`;
     const url = `${projectUrl.replace(/\/+$/, "")}/functions/v1/${fn}`;
     const job = `kelik-${schedule.name}`;
@@ -367,8 +425,8 @@ export function scheduleSql(schedule, projectUrl) {
         `-- Requires: pg_cron + pg_net extensions and the deployed function ${fn}.`,
         `-- Replace <SERVICE_ROLE_KEY> below with the project's service-role key (Settings → API).`,
         `create extension if not exists pg_cron;`,
-        `do $$ begin if exists (select 1 from cron.job where jobname = '${job}') then perform cron.unschedule('${job}'); end if; end $$;`,
-        `select cron.schedule('${job}', ${sqlString(schedule.cron)}, $$ select net.http_post(url := '${url}', headers := '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}'::jsonb, body := '{"event":"schedule","schedule":"${schedule.name}"}'::jsonb) $$);`,
+        `do $$ begin if exists (select 1 from cron.job where jobname = ${sqlString(job)}) then perform cron.unschedule(${sqlString(job)}); end if; end $$;`,
+        `select cron.schedule(${sqlString(job)}, ${sqlString(schedule.cron)}, $$ select net.http_post(url := ${sqlString(url)}, headers := '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}'::jsonb, body := ${sqlString(JSON.stringify({ event: "schedule", schedule: schedule.name }))}::jsonb) $$);`,
     ].join("\n");
 }
 /**
@@ -387,9 +445,19 @@ export function apiViewSql(table) {
         ...(table.submit === "queue" ? [`"status"`] : []),
         ...table.fields.filter((f) => !f.private && !f.encrypted).map((f) => `"${pgIdent(f.name)}"`),
     ];
+    // Deliberately NOT security_invoker: the view is the column
+    // gate. As invoker, anon would need a SELECT policy on the
+    // base table — and RLS is row-level, so that policy would also
+    // expose PRIVATE/ENCRYPTED columns through the table endpoint.
+    // Running as the view owner with an explicit column list (and,
+    // for queue tables, an approved/paid row filter so pending or
+    // rejected submissions never leak) is the safe shape.
+    // security_barrier stops predicate push-down leaking hidden
+    // columns through crafted filter functions.
+    const where = table.submit === "queue" ? ` where "status" in ('approved', 'paid')` : "";
     return [
-        `-- API "${table.name}" PUBLIC: read-only public view (PRIVATE/ENCRYPTED columns excluded)`,
-        `create or replace view public."kelik_api_${t}" as select ${columns.join(", ")} from public."${t}";`,
+        `-- API "${table.name}" PUBLIC: read-only public view (PRIVATE/ENCRYPTED columns excluded${table.submit === "queue" ? "; only approved/paid rows" : ""})`,
+        `create or replace view public."kelik_api_${t}" with (security_barrier = true) as select ${columns.join(", ")} from public."${t}"${where};`,
         `grant select on public."kelik_api_${t}" to anon, authenticated;`,
     ].join("\n");
 }
@@ -474,14 +542,21 @@ export function generateSeedSql(tables, seedsByTable) {
                 if (field.relation !== undefined && /^seed-\d+$/.test(text)) {
                     values.push(sqlString(seedUuid(field.relation, text)));
                 }
-                else if (field.type.toUpperCase() === "NUMBER") {
-                    values.push(text);
-                }
-                else if (field.type.toUpperCase() === "MONEY") {
-                    values.push(text.replace(/^[£$€]/, ""));
+                else if (field.type.toUpperCase() === "NUMBER" || field.type.toUpperCase() === "MONEY") {
+                    // Numeric literals are emitted unquoted, so they are
+                    // validated, never interpolated raw.
+                    const numeric = text.replace(/^[£$€]/, "").trim();
+                    if (!/^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(numeric)) {
+                        throw new Error(`seed value for "${field.name}" is not a number: ${JSON.stringify(text)}`);
+                    }
+                    values.push(numeric);
                 }
                 else if (field.type.toUpperCase() === "BOOL") {
-                    values.push(text.toLowerCase());
+                    const bool = text.trim().toLowerCase();
+                    if (bool !== "true" && bool !== "false") {
+                        throw new Error(`seed value for "${field.name}" is not a boolean: ${JSON.stringify(text)}`);
+                    }
+                    values.push(bool);
                 }
                 else {
                     values.push(sqlString(text));

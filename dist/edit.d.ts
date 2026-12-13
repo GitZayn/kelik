@@ -84,6 +84,43 @@ export declare function applySpanEdit(source: string, span: Pick<EditSpan, "star
  */
 export declare function shiftSpansAfterEdit(spans: readonly EditSpan[], editedId: number, newText: string, result: SpanEditResult): EditSpan[];
 /**
+ * One secret-shaped string found in source that an edit page would
+ * embed verbatim. Carries only the kind and position — the matched
+ * value is never copied into a diagnostic, log or report.
+ */
+export interface EmbeddedSecretFinding {
+    /** Human-readable kind, e.g. "a Stripe-style secret key". */
+    kind: string;
+    /** Character offset of the match in the source. */
+    index: number;
+    /** Match length in characters (PEM blocks span the whole block). */
+    length: number;
+    /** 1-based line/column of the match start. */
+    line: number;
+    column: number;
+}
+/**
+ * Secret-shaped strings anywhere in `source` — comments included.
+ *
+ * Why this exists: KL3166 scans SHOP prop values and KL3030 scans
+ * AST string values, but neither sees comments. A normal compile
+ * drops comments, so a key in a comment stays private; an edit
+ * page (`--edit` / `HEAD EDIT TRUE`) embeds the WHOLE source
+ * verbatim, comment included, publishing that key to every
+ * visitor. The compiler therefore refuses edit mode when this
+ * scan finds anything (KL3030), and codegen redacts as a second
+ * line of defence for direct generate calls.
+ */
+export declare function embeddedSecretFindings(source: string): EmbeddedSecretFinding[];
+/**
+ * `source` with every secret-shaped string replaced by same-length
+ * `*`s (newlines preserved), so edit spans keep pointing at the
+ * right literals. Defence in depth for the embedded copy only —
+ * the compiler refuses edit mode outright when findings exist, so
+ * a redacted page should never be the one a user ships.
+ */
+export declare function redactEmbeddedSecrets(source: string): string;
+/**
  * The JavaScript twins of escapeKelikString/applySpanEdit, emitted
  * verbatim into edit-mode pages. Keeping the runtime helpers in
  * this module (and asserting their presence in tests) keeps the

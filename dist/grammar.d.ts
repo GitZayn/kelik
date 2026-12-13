@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export declare const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export declare const COMPILER_VERSION = "3.20.11";
+export declare const COMPILER_VERSION = "3.20.12";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export declare const TARGETS: string[];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -82,6 +82,18 @@ export declare const QUERY_ORDERS: string[];
 export declare const QUERY_POST_FIELDS: string[];
 /** Placeholder fields of QUERY "products" when no DATA "products" table is declared. */
 export declare const QUERY_PRODUCT_FIELDS: string[];
+/**
+ * Built-in QUERY sources beyond posts/products: snapshot rows the
+ * build supplies through compile option `liveSnapshots` keyed by
+ * source name (the same channel QUERY "posts" uses). "post" is the
+ * single current post (one row, same fields as "posts"); the rest
+ * feed the COMMENTS / PAGELIST / ARCHIVES / CATEGORIES / TAGCLOUD /
+ * LATESTCOMMENTS / RSS blocks. A declared DATA table of the same
+ * name wins over the built-in field list, exactly as for posts.
+ */
+export declare const QUERY_BUILTIN_FIELDS: Readonly<Record<string, string[]>>;
+/** Built-in QUERY source names (no DATA declaration needed). */
+export declare const QUERY_BUILTIN_SOURCES: string[];
 /**
  * TRANSITION value check shared shape with semantic validation:
  * comma parts of [property] duration [easing] [delay], durations
@@ -162,6 +174,7 @@ export interface GrammarJson {
     querySorts: string[];
     queryOrders: string[];
     queryPostFields: string[];
+    queryBuiltinFields: Record<string, string[]>;
     queryProductFields: string[];
     businessTypes: string[];
     formProps: PropSpec[];

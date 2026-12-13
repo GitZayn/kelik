@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.11";
+export const COMPILER_VERSION = "3.20.12";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -240,6 +240,7 @@ export const STYLE_PROPS = [
     { name: "OFFSETBOTTOM", type: "string", required: false, description: "Bottom offset for a placed box, e.g. \"16px\", \"10%\" or \"auto\" (CSS bottom; KL3026 otherwise)." },
     { name: "REVEALDURATION", type: "string", required: false, description: "Scroll-reveal duration in milliseconds, e.g. \"900\" or \"900ms\" (0 to 10000). Applies to this element's REVEAL animation timing; content stays visible without JavaScript and under prefers-reduced-motion (KL3048 otherwise)." },
     { name: "REVEALDELAY", type: "string", required: false, description: "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)." },
+    { name: "BREAKAFTER", type: "string", required: false, values: ["page", "column", "avoid", "auto"], description: "Print/fragmentation break after this element (CSS break-after): \"page\" starts a new printed page after it, \"column\" a new column, \"avoid\" keeps the next content with it, \"auto\" is the default. PAGEBREAK is the ready-made form (KL3010 otherwise)." },
 ];
 /** Transform/placement/reveal-timing style props, also accepted directly on IMAGE/SLIDE/LINK/BUTTON/INPUT/VIDEO blocks. */
 export const EFFECT_STYLE_PROPS = STYLE_PROPS.filter((p) => ["TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR", "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM", "REVEALDURATION", "REVEALDELAY"].includes(p.name));
@@ -252,14 +253,39 @@ export const QUERY_SORTS = ["date", "title", "price"];
 export const QUERY_ORDERS = ["asc", "desc"];
 /** Placeholder fields of QUERY "posts" when no DATA "posts" table is declared. */
 export const QUERY_POST_FIELDS = [
-    "slug", "title", "excerpt", "cover", "cover_alt", "image", "date", "date_label",
-    "url", "categories", "tags", "author", "featured",
+    "slug", "title", "excerpt", "body", "content", "cover", "cover_alt", "image", "date", "date_label",
+    "url", "categories", "tags", "author", "author_url", "author_avatar", "featured",
+    "prev_title", "prev_url", "next_title", "next_url",
 ];
 /** Placeholder fields of QUERY "products" when no DATA "products" table is declared. */
 export const QUERY_PRODUCT_FIELDS = [
     "sku", "name", "title", "price", "saleprice", "photo", "image", "alt", "stock",
     "description", "categories", "tags", "featured", "type", "externalurl", "externalbutton", "url",
 ];
+/**
+ * Built-in QUERY sources beyond posts/products: snapshot rows the
+ * build supplies through compile option `liveSnapshots` keyed by
+ * source name (the same channel QUERY "posts" uses). "post" is the
+ * single current post (one row, same fields as "posts"); the rest
+ * feed the COMMENTS / PAGELIST / ARCHIVES / CATEGORIES / TAGCLOUD /
+ * LATESTCOMMENTS / RSS blocks. A declared DATA table of the same
+ * name wins over the built-in field list, exactly as for posts.
+ */
+export const QUERY_BUILTIN_FIELDS = {
+    posts: QUERY_POST_FIELDS,
+    post: QUERY_POST_FIELDS,
+    products: QUERY_PRODUCT_FIELDS,
+    comments: [
+        "id", "author", "body", "date", "date_label", "post_slug", "post_title", "url", "avatar",
+    ],
+    pages: ["title", "name", "slug", "url", "parent", "date", "date_label"],
+    categories: ["name", "title", "slug", "url", "count"],
+    tags: ["name", "title", "slug", "url", "count"],
+    archives: ["label", "title", "url", "count", "date", "date_label"],
+    feed: ["title", "url", "date", "date_label", "excerpt", "author"],
+};
+/** Built-in QUERY source names (no DATA declaration needed). */
+export const QUERY_BUILTIN_SOURCES = Object.keys(QUERY_BUILTIN_FIELDS);
 /** Split a CSS value on top-level commas (cubic-bezier(...) keeps its own). */
 function splitTopLevel(value) {
     const parts = [];
@@ -346,6 +372,15 @@ export const BODY_COMMANDS = [
     "PLAYGROUND", "PRESET",
     "EFFECT",
     "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
+    // Builder block family: media, editorial and dynamic site blocks.
+    // Each normalises onto an existing node shape at parse time (the
+    // QUERY → BIND pattern), keeping an origin marker for validation.
+    "AUDIO", "PULLQUOTE", "FOOTNOTES", "NOTE", "PAGEBREAK", "READMORE",
+    "POSTTITLE", "POSTCONTENT", "POSTEXCERPT", "POSTIMAGE", "POSTDATE",
+    "POSTAUTHOR", "POSTCATEGORIES", "POSTTAGS", "POSTNAV",
+    "COMMENTS", "COMMENTFORM", "LOGINOUT", "PAGELIST", "ARCHIVES",
+    "CATEGORIES", "TAGCLOUD", "LATESTCOMMENTS", "CALENDAR", "RSS",
+    "AVATAR", "TEMPLATEPART", "EXTENSION",
 ];
 /** Values allowed for BUTTON VARIANT. */
 export const BUTTON_VARIANTS = ["primary", "dark", "outline", "pill"];
@@ -836,7 +871,7 @@ export const COMMANDS = [
         ],
         children: ["TEMPLATE"],
         example: 'QUERY "posts" LIMIT "3" SORT "date" ORDER "desc"\n    TEMPLATE\n        H3 "{title}"\n        P "{excerpt}"\n    END TEMPLATE\nEND QUERY',
-        description: "Compile-time content loop: renders one TEMPLATE row per snapshot record, sorted and limited at build time (deterministic; no runtime fetch — LIVE/REFRESH are KL3177, use BIND for live refresh). Source is \"posts\", \"products\" or any DATA table name. Rows come from the table's LOCAL RECORD seeds, from build-supplied snapshot rows (compile option liveSnapshots keyed by source name), or — for \"products\" with a SHOP block and no DATA \"products\" table — from the SHOP products. With no rows the EMPTY note renders. \"posts\"/\"products\" need no DATA declaration: placeholders validate against the built-in post/product fields; a declared DATA table's own FIELD schema wins when present. Unknown sources are KL3121, unknown placeholders KL3122, private fields KL3124, template problems KL3126, bad LIMIT/SORT/ORDER KL3177, QUERY inside FORM KL3129.",
+        description: "Compile-time content loop: renders one TEMPLATE row per snapshot record, sorted and limited at build time (deterministic; no runtime fetch — LIVE/REFRESH are KL3177, use BIND for live refresh). Source is \"posts\", \"post\" (the single current post), \"products\", \"comments\", \"pages\", \"categories\", \"tags\", \"archives\", \"feed\", or any DATA table name. Rows come from the table's LOCAL RECORD seeds, from build-supplied snapshot rows (compile option liveSnapshots keyed by source name), or — for \"products\" with a SHOP block and no DATA \"products\" table — from the SHOP products. With no rows the EMPTY note renders. Built-in sources need no DATA declaration: placeholders validate against their built-in fields; a declared DATA table's own FIELD schema wins when present. Unknown sources are KL3121, unknown placeholders KL3122, private fields KL3124, template problems KL3126, bad LIMIT/SORT/ORDER KL3177, QUERY inside FORM KL3129.",
     },
     {
         name: "COUNTER",
@@ -893,6 +928,276 @@ export const COMMANDS = [
         ],
         example: 'CUSTOM "my-widget"\n    HEIGHT "320px"\n    INPUT "title"\n    CODE "<div class=\\"box\\">Hello</div>"\nEND CUSTOM',
         description: "Custom-code escape hatch: author-supplied HTML/CSS/JS that Kelik does NOT verify. The HTML target renders it in a sandboxed iframe (sandbox=\"allow-scripts\", never allow-same-origin, so it cannot reach the parent page, its DOM, cookies or storage) with the code attribute-escaped into srcdoc and a TITLE accessible name; the canvas target draws a labelled placeholder box and never executes it. Every CUSTOM block warns KL3173: the code is sandboxed and unverified, and Kelik guarantees (links, prices, accessibility, budgets, mirror equivalence) cover the rest of the page, not the block. The proof record lists the block count and names marked unverified, and kelik verify re-derives them from the data-kelik-custom markers and checks the sandbox contract. Secret keys never belong in CUSTOM code — it ships in the page (KL3174). Prefer a declarative construct (SHOP, TABS, COUNTDOWN, COMPONENT) whenever one fits; CUSTOM is for the widget none of them can express.",
+    },
+    {
+        name: "AUDIO",
+        kind: "propBlock",
+        props: [
+            { name: "SOURCE", type: "string", required: true, description: "Audio file URL or path (http:, https: or relative). KL3002 when missing, KL3003 for an unsafe scheme." },
+            { name: "TITLE", type: "string", required: false, description: "Accessible name of the recording, e.g. \"Episode 12: Getting started\" (default \"Audio\"). Shown as the player label and in the mirror as a play link." },
+            { name: "LOOP", type: "boolean", required: false, description: "TRUE loops playback. There is no autoplay: audio only starts when the visitor presses play." },
+            { name: "CLASS", type: "string", required: false, description: "Apply style classes from STYLES." },
+            ...EFFECT_STYLE_PROPS,
+        ],
+        example: 'AUDIO\n    SOURCE "/audio/episode-12.mp3"\n    TITLE "Episode 12: Getting started"\nEND AUDIO',
+        description: "Audio player block: native controls, preload=\"metadata\", never autoplays. The HTML target renders an <audio controls> element labelled by TITLE; the canvas target draws a labelled placeholder and the mirror carries a play link to the file, so the recording is reachable on both targets.",
+    },
+    {
+        name: "PULLQUOTE",
+        kind: "container",
+        props: [],
+        children: [...BODY_COMMANDS],
+        example: 'PULLQUOTE\n    P "\\"The line worth pulling out of the article.\\""\n    TEXT "— Who said it"\nEND PULLQUOTE',
+        description: "Pull-quote: a short quotation lifted out of the surrounding text, set large with a rule beside it. Holds ordinary body commands (usually one P plus a TEXT attribution). Normalises to a styled DIV, so instance style props and classes work as usual.",
+    },
+    {
+        name: "FOOTNOTES",
+        kind: "container",
+        props: [],
+        children: ["NOTE"],
+        example: 'FOOTNOTES\n    NOTE "First source, with enough detail to find it again."\n    NOTE "Second source."\nEND FOOTNOTES',
+        description: "Numbered footnote list at the end of an article. Each NOTE child renders as a numbered entry (1., 2., …) in order; reference the numbers from the body text, e.g. P \"…as shown in the survey [1].\". A FOOTNOTES block with no NOTE, or a NOTE outside FOOTNOTES, is KL3178.",
+    },
+    {
+        name: "NOTE",
+        kind: "leaf",
+        props: [],
+        example: 'NOTE "The source for the claim above."',
+        description: "One footnote inside FOOTNOTES. Takes one quoted string; numbering is automatic. KL3178 anywhere else.",
+    },
+    {
+        name: "PAGEBREAK",
+        kind: "leaf",
+        props: [],
+        example: "PAGEBREAK",
+        description: "Page break: a ruled line on screen that starts a new printed page after it (CSS break-after: page). Takes no argument. For a plain visual divider without the print break, use a separator DIV instead.",
+    },
+    {
+        name: "READMORE",
+        kind: "propBlock",
+        props: [
+            { name: "URL", type: "string", required: true, description: "Where the full text lives: http:, https:, mailto:, tel: or a relative URL (KL3178 when missing, KL3003 for an unsafe scheme)." },
+            { name: "TEXT", type: "string", required: false, description: "Link label (default \"Read more\"). Name the destination when several read-more links share a page." },
+        ],
+        example: 'READMORE\n    URL "/posts/getting-started"\n    TEXT "Read the full post"\nEND READMORE',
+        description: "Read-more link at the end of an excerpt: a pill link to the full article. Normalises to a styled LINK.",
+    },
+    {
+        name: "POSTTITLE",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Title shown when the build supplies no current post (default \"Your post title\")." },
+            { name: "LEVEL", type: "string", required: false, values: ["1", "2", "3"], description: "Heading level: \"1\" (default), \"2\" or \"3\" (KL3178 otherwise)." },
+        ],
+        example: 'POSTTITLE\n    LEVEL "1"\nEND POSTTITLE',
+        description: "Current post title as a heading. Renders the title field of the build-supplied \"post\" snapshot row (compile option liveSnapshots.post, one row — the same channel QUERY \"posts\" uses); with no row the FALLBACK shows, so the block is honest in a template preview. Normalises to a one-row QUERY \"post\" loop.",
+    },
+    {
+        name: "POSTCONTENT",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Body shown when the build supplies no current post." },
+        ],
+        example: "POSTCONTENT\nEND POSTCONTENT",
+        description: "Current post body (the content/body field of the \"post\" snapshot row), rendered as plain paragraphs — post content is data, never markup. FALLBACK shows when no row is supplied.",
+    },
+    {
+        name: "POSTEXCERPT",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Excerpt shown when the build supplies no current post." },
+        ],
+        example: "POSTEXCERPT\nEND POSTEXCERPT",
+        description: "Current post excerpt (the excerpt field of the \"post\" snapshot row). FALLBACK shows when no row is supplied.",
+    },
+    {
+        name: "POSTIMAGE",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Image path shown when the build supplies no current post (default \"images/your-photo.jpg\")." },
+            { name: "ALT", type: "string", required: false, description: "Alt text for the FALLBACK image; a supplied post row carries its own cover_alt." },
+        ],
+        example: 'POSTIMAGE\n    FALLBACK "images/your-photo.jpg"\n    ALT "Describe the featured photo"\nEND POSTIMAGE',
+        description: "Current post featured image (cover + cover_alt of the \"post\" snapshot row). With no row, the FALLBACK image renders so the layout can be designed before a post exists.",
+    },
+    {
+        name: "POSTDATE",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Date label shown when the build supplies no current post." },
+            { name: "PREFIX", type: "string", required: false, description: "Text before the date, e.g. \"Published \" (kept with the fallback too)." },
+        ],
+        example: 'POSTDATE\n    PREFIX "Published "\nEND POSTDATE',
+        description: "Current post date label (date_label of the \"post\" snapshot row). FALLBACK shows when no row is supplied.",
+    },
+    {
+        name: "POSTAUTHOR",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Author name shown when the build supplies no current post." },
+            { name: "PREFIX", type: "string", required: false, description: "Text before the name, e.g. \"By \" (kept with the fallback too)." },
+        ],
+        example: 'POSTAUTHOR\n    PREFIX "By "\nEND POSTAUTHOR',
+        description: "Current post author name (author of the \"post\" snapshot row). FALLBACK shows when no row is supplied.",
+    },
+    {
+        name: "POSTCATEGORIES",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Category list shown when the build supplies no current post." },
+            { name: "PREFIX", type: "string", required: false, description: "Text before the list, e.g. \"Filed under \" (kept with the fallback too)." },
+        ],
+        example: 'POSTCATEGORIES\n    PREFIX "Filed under "\nEND POSTCATEGORIES',
+        description: "Current post categories (the categories field of the \"post\" snapshot row, a comma-separated list). FALLBACK shows when no row is supplied.",
+    },
+    {
+        name: "POSTTAGS",
+        kind: "propBlock",
+        props: [
+            { name: "FALLBACK", type: "string", required: false, description: "Tag list shown when the build supplies no current post." },
+            { name: "PREFIX", type: "string", required: false, description: "Text before the list, e.g. \"Tagged \" (kept with the fallback too)." },
+        ],
+        example: 'POSTTAGS\n    PREFIX "Tagged "\nEND POSTTAGS',
+        description: "Current post tags (the tags field of the \"post\" snapshot row, a comma-separated list). FALLBACK shows when no row is supplied.",
+    },
+    {
+        name: "POSTNAV",
+        kind: "propBlock",
+        props: [
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when the build supplies no current post (default names the missing neighbours)." },
+        ],
+        example: "POSTNAV\nEND POSTNAV",
+        description: "Previous/next post navigation: links built from prev_title/prev_url and next_title/next_url of the \"post\" snapshot row. With no row the EMPTY note shows instead of dead links.",
+    },
+    {
+        name: "COMMENTS",
+        kind: "propBlock",
+        props: [
+            { name: "LIMIT", type: "string", required: false, description: "Maximum comments rendered, \"1\" to \"100\" (unset renders every supplied row). KL3178 outside that range." },
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when no comments are supplied (default \"No comments yet — be the first to reply.\")." },
+        ],
+        example: 'COMMENTS\n    LIMIT "20"\nEND COMMENTS',
+        description: "Comment list for the current post: one entry per build-supplied \"comments\" snapshot row (author, date_label, body — approved comments only; moderation stays in Studio). Rows render in supplied order. Normalises to a QUERY \"comments\" loop; with no rows the EMPTY note shows.",
+    },
+    {
+        name: "COMMENTFORM",
+        kind: "propBlock",
+        props: [
+            { name: "ACTION", type: "string", required: false, description: "Where comments are posted: an https endpoint on your own backend (or \"web3forms\" with KEY). Without ACTION the form does not deliver and warns KL3041, like any FORM." },
+            { name: "KEY", type: "string", required: false, description: "Web3Forms access key when ACTION is \"web3forms\"." },
+            { name: "TITLE", type: "string", required: false, description: "Form heading (default \"Leave a comment\")." },
+        ],
+        example: 'COMMENTFORM\n    ACTION "https://example.com/api/comments"\nEND COMMENTFORM',
+        description: "Comment form: name, email and comment fields with a submit button, delivered exactly like a FORM (honeypot, confirmed-2xx success, never fake success). Moderation of what arrives is the receiving backend's / Studio's job; nothing here publishes a comment by itself.",
+    },
+    {
+        name: "LOGINOUT",
+        kind: "propBlock",
+        props: [
+            { name: "LOGINURL", type: "string", required: false, description: "Sign-in route (default \"/login\")." },
+            { name: "LOGOUTURL", type: "string", required: false, description: "Sign-out route (default \"/logout\")." },
+            { name: "MODE", type: "string", required: false, values: ["both", "login", "logout"], description: "Which links render: \"both\" (default), \"login\" only or \"logout\" only (KL3178 otherwise). A static page cannot know the visitor's session, so \"both\" shows both routes." },
+        ],
+        example: 'LOGINOUT\n    LOGINURL "/login"\n    LOGOUTURL "/logout"\nEND LOGINOUT',
+        description: "Log in / log out links to your own sign-in routes. Kelik pages are static, so the block renders the links you name; session-aware showing/hiding belongs to the host or backend behind those routes.",
+    },
+    {
+        name: "PAGELIST",
+        kind: "propBlock",
+        props: [
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when the project page list is not available to this compile (default names the missing list)." },
+        ],
+        example: "PAGELIST\nEND PAGELIST",
+        description: "List of the site's pages: expands to one link per kelik.json \"pages\" entry (the PAGES mechanism, current page marked active) during a project build. Compiled without a project page list it renders the EMPTY note instead of guessing pages.",
+    },
+    {
+        name: "ARCHIVES",
+        kind: "propBlock",
+        props: [
+            { name: "LIMIT", type: "string", required: false, description: "Maximum archive entries rendered, \"1\" to \"100\". KL3178 outside that range." },
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when no archive rows are supplied." },
+        ],
+        example: 'ARCHIVES\n    LIMIT "12"\nEND ARCHIVES',
+        description: "Post archives by month: one link per build-supplied \"archives\" snapshot row (label, url, count), newest first when rows carry dates. Normalises to a QUERY \"archives\" loop; with no rows the EMPTY note shows.",
+    },
+    {
+        name: "CATEGORIES",
+        kind: "propBlock",
+        props: [
+            { name: "LIMIT", type: "string", required: false, description: "Maximum categories rendered, \"1\" to \"100\". KL3178 outside that range." },
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when no category rows are supplied." },
+        ],
+        example: "CATEGORIES\nEND CATEGORIES",
+        description: "Category list with post counts: one link per build-supplied \"categories\" snapshot row (name, url, count). Normalises to a QUERY \"categories\" loop; with no rows the EMPTY note shows.",
+    },
+    {
+        name: "TAGCLOUD",
+        kind: "propBlock",
+        props: [
+            { name: "LIMIT", type: "string", required: false, description: "Maximum tags rendered, \"1\" to \"100\". KL3178 outside that range." },
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when no tag rows are supplied." },
+        ],
+        example: 'TAGCLOUD\n    LIMIT "30"\nEND TAGCLOUD',
+        description: "Tag cloud: one pill link per build-supplied \"tags\" snapshot row (name, url, count), wrapping like a chip row. Normalises to a QUERY \"tags\" loop; with no rows the EMPTY note shows.",
+    },
+    {
+        name: "LATESTCOMMENTS",
+        kind: "propBlock",
+        props: [
+            { name: "LIMIT", type: "string", required: false, description: "Maximum comments rendered, \"1\" to \"100\" (default \"5\"). KL3178 outside that range." },
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when no comments are supplied." },
+        ],
+        example: 'LATESTCOMMENTS\n    LIMIT "5"\nEND LATESTCOMMENTS',
+        description: "Latest comments across the site: newest build-supplied \"comments\" snapshot rows first (author, post_title, date_label, body excerpt), each linking to its post when the row carries a url. Normalises to a QUERY \"comments\" loop sorted by date.",
+    },
+    {
+        name: "CALENDAR",
+        kind: "propBlock",
+        props: [
+            { name: "MONTH", type: "string", required: true, description: "Month to draw as YYYY-MM, e.g. \"2026-12\" (KL3178 when missing or malformed). The month is explicit so compilation stays deterministic — the same source always draws the same calendar." },
+            { name: "TITLE", type: "string", required: false, description: "Heading above the grid (default: the month name and year, e.g. \"December 2026\")." },
+        ],
+        example: 'CALENDAR\n    MONTH "2026-12"\nEND CALENDAR',
+        description: "Month calendar grid (Monday-first) for the named MONTH, drawn as a table at compile time. Days are plain cells — link a day by placing your own LINKs around the block, or use ARCHIVES for month navigation.",
+    },
+    {
+        name: "RSS",
+        kind: "propBlock",
+        props: [
+            { name: "URL", type: "string", required: false, description: "Feed address visitors subscribe to (default \"blog.xml\", the feed Studio generates beside the blog index)." },
+            { name: "TITLE", type: "string", required: false, description: "Heading and subscribe-link label (default \"Subscribe via RSS\")." },
+            { name: "LIMIT", type: "string", required: false, description: "Maximum feed entries listed, \"1\" to \"100\" (default \"5\"). KL3178 outside that range." },
+            { name: "EMPTY", type: "string", required: false, description: "Note shown when no feed rows are supplied; the subscribe link still renders." },
+        ],
+        example: 'RSS\n    URL "blog.xml"\n    LIMIT "5"\nEND RSS',
+        description: "RSS block: a subscribe link to URL plus the latest entries from build-supplied \"feed\" snapshot rows (title, url, date_label). The compiler never fetches a feed at build time — rows arrive through the same snapshot channel as QUERY \"posts\", so output stays deterministic.",
+    },
+    {
+        name: "AVATAR",
+        kind: "propBlock",
+        props: [
+            { name: "SOURCE", type: "string", required: false, description: "Avatar image URL or path. Without SOURCE the NAME initials render instead." },
+            { name: "ALT", type: "string", required: false, description: "Alt text for the avatar image (KL3014 when SOURCE is set without ALT)." },
+            { name: "NAME", type: "string", required: false, description: "Person's name: initials fallback without SOURCE, and the caption beside the avatar when set." },
+            { name: "SIZE", type: "string", required: false, description: "Avatar box size, e.g. \"64px\" (default \"64px\")." },
+        ],
+        example: 'AVATAR\n    SOURCE "images/your-avatar.jpg"\n    ALT "Portrait of the author"\n    NAME "Your name"\n    SIZE "64px"\nEND AVATAR',
+        description: "Round avatar image with an optional name caption. With no SOURCE it renders the NAME initials in a circle, so author bylines work before a photo exists. SOURCE or NAME is required (KL3178).",
+    },
+    {
+        name: "TEMPLATEPART",
+        kind: "leaf",
+        props: [],
+        example: 'TEMPLATEPART "header"',
+        description: "Place a template part (header, footer, sidebar or any named partial) here: resolves to partials/<name>.kelik through the same resolver INCLUDE uses, so a project build splices the part's body commands in place. When the part cannot be resolved the block renders a visible placeholder naming the missing file and warns KL3178 instead of failing the page — create the partial to replace it. Names are slugs (KL3178 otherwise).",
+    },
+    {
+        name: "EXTENSION",
+        kind: "container",
+        props: [],
+        children: [...BODY_COMMANDS],
+        example: 'EXTENSION "Testimonials"\n    title "What customers say"\nEND EXTENSION',
+        description: "Place an installed extension component here — Kelik's shortcode-equivalent. EXTENSION \"Name\" instantiates the COMPONENT an installed extension (or the page itself) declares, with the same lowercase prop lines and slot children as USE; expansion, prop checking (KL3071) and cycle refusal (KL3072) are identical. When no such component is installed yet, a visible placeholder names it and warns KL3178 instead of failing the page, so a layout can be designed before the extension is installed.",
     },
     {
         name: "SHOP",
@@ -1470,6 +1775,7 @@ export const ERROR_CODES = [
     { code: "KL3175", meaning: "Malformed CUSTOM block (error): missing/invalid block name, missing or duplicate CODE, unknown or duplicate HEIGHT/TITLE prop, malformed HEIGHT, or an invalid/duplicate INPUT name." },
     { code: "KL3176", meaning: "Invalid head/footer extra (spec 3.20.4): LINK with a non-allowlisted rel (stylesheet/import/script-bearing rels refused), non-https or credentialed href, bad MIME type, duplicate link or duplicate canonical; META with a malformed/reserved key (charset, viewport, refresh), duplicate key, or markup/overlong content; FOOTERLINK with a bad label or unsafe href; FOOTERTEXT with markup or overlong text; more than 50 of any kind (error)." },
     { code: "KL3177", meaning: "Invalid QUERY loop: LIMIT outside 1-100, SORT outside date/title/price, ORDER outside asc/desc, a SORT field the source does not carry, a malformed QUERY marker, or LIVE/REFRESH on a QUERY (compile-time loop; use BIND for live refresh) (error, with a fix)." },
+    { code: "KL3178", meaning: "Invalid Builder block construct (error, or warning for a missing TEMPLATEPART/EXTENSION): a NOTE outside FOOTNOTES, an empty FOOTNOTES, a malformed CALENDAR MONTH, a LIMIT outside 1-100, an invalid POSTTITLE LEVEL or LOGINOUT MODE, READMORE/AVATAR missing what they need to render, an unknown or duplicate prop on one of these blocks, or a TEMPLATEPART/EXTENSION whose part/component is not installed yet (warning, visible placeholder rendered)." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },
@@ -1557,6 +1863,7 @@ export function buildGrammarJson(registry) {
         querySorts: [...QUERY_SORTS],
         queryOrders: [...QUERY_ORDERS],
         queryPostFields: [...QUERY_POST_FIELDS],
+        queryBuiltinFields: Object.fromEntries(Object.entries(QUERY_BUILTIN_FIELDS).map(([k, v]) => [k, [...v]])),
         queryProductFields: [...QUERY_PRODUCT_FIELDS],
         businessTypes: [...BUSINESS_TYPES],
         formProps: FORM_PROPS.map((p) => ({ ...p })),

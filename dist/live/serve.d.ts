@@ -30,5 +30,9 @@ export interface LiveServeOptions {
     tables: Map<string, DataTableSchema>;
     token: string;
 }
+/** Failed write-token attempts per address before lockout. */
+export declare const LIVE_SERVE_MAX_FAILURES = 10;
+/** Lockout duration after too many failed write-token attempts. */
+export declare const LIVE_SERVE_LOCKOUT_MS: number;
 /** Create (but do not listen) the live demo server. */
 export declare function createLiveServer(options: LiveServeOptions): Server;

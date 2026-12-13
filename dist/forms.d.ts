@@ -5,7 +5,11 @@
  * the fields as JSON to the endpoint, shows the success message
  * only after a confirmed 2xx response, and shows an honest error
  * otherwise. A honeypot field (bots fill it, humans never see it)
- * drops spam silently. A FORM without ACTION — or a Web3Forms
+ * drops spam silently; a 3s resubmit cooldown blunts click-spam
+ * (real rate limiting is the endpoint's job — there is no Kelik
+ * server in this path) and fetches use credentials:'omit' so a
+ * same-origin endpoint never receives cookies (no CSRF surface).
+ * A FORM without ACTION — or a Web3Forms
  * form whose KEY is missing/placeholder — refuses to send and
  * says so, instead of the old fake "received" message.
  *

@@ -135,8 +135,25 @@ export declare const LIVE_PROP_BLOCK_KINDS: ReadonlySet<string>;
 export declare function snapshotRowsFor(table: DataNode, schema: DataTableSchema, override?: LiveRow[]): LiveRow[];
 /** Canonical snapshot hash (proof claim + verify recomputation). */
 export declare function snapshotHashOf(rows: LiveRow[]): string;
-/** https URL, or http on localhost (development/demo endpoints). */
+/**
+ * https URL, or http on localhost (development/demo endpoints).
+ * URLs carrying credentials (`https://user:pass@host/…`) are
+ * refused: the read URL is embedded in the published page, so
+ * userinfo in kelik.json would leak with it. Whitespace, control
+ * characters and backslashes are refused too — browsers strip or
+ * reinterpret them when resolving, so the fetched URL could
+ * differ from the one that was validated.
+ */
 export declare function isLiveUrlAllowed(url: string): boolean;
+/**
+ * True when a value that would be embedded in the page as a
+ * public/anon key is actually secret-shaped (Supabase sb_secret_
+ * or service-role JWT, Stripe/GitHub secret shapes). kelik.json
+ * is project input an agent may be handed; a secret pasted into
+ * `live.anonKey` must never be compiled into the page or sent as
+ * a Bearer token to the configured endpoint.
+ */
+export declare function isSecretShapedKey(value: string): boolean;
 /**
  * Resolve the anonymous read URL for a live table:
  *  - kelik.json live.readUrl override → <readUrl>/<table>.json
@@ -147,7 +164,12 @@ export declare function isLiveUrlAllowed(url: string): boolean;
  * Returns null when the backend connection is incomplete.
  */
 export declare function resolveLiveReadUrl(table: DataTableSchema, config: LiveProjectConfig | null | undefined): string | null;
-/** Supabase anon key for read headers (config wins over table). */
+/**
+ * Supabase anon key for read headers (config wins over table).
+ * A secret-shaped value (sb_secret_, service-role JWT, …) is
+ * refused — returned as "" so it is never embedded in the page
+ * or sent to the endpoint; the read then fails closed.
+ */
 export declare function resolveLiveAnonKey(table: DataTableSchema, config: LiveProjectConfig | null | undefined): string;
 /**
  * Resolve every BIND on the page into a LiveBinding. Tables are

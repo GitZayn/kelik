@@ -16,7 +16,7 @@ export { generate } from "./codegen/index.js";
 export { print } from "./printer.js";
 export { buildGrammarJson, GRAMMAR, SPEC_VERSION, COMPILER_VERSION, TARGETS, DEFAULT_TARGET } from "./grammar.js";
 export { buildScene, buildSceneWithEdit, focusOrder } from "./codegen/canvas.js";
-export { applySpanEdit, escapeKelikString, kelikLiteral, makeEditSpan, pageEditEnabled, shiftSpansAfterEdit, spanOffsets, unescapeKelikLiteral, EDIT_JS_HELPERS, } from "./edit.js";
+export { applySpanEdit, embeddedSecretFindings, redactEmbeddedSecrets, escapeKelikString, kelikLiteral, makeEditSpan, pageEditEnabled, shiftSpansAfterEdit, spanOffsets, unescapeKelikLiteral, EDIT_JS_HELPERS, } from "./edit.js";
 export { verifyDocument, deriveCustom } from "./verify.js";
 // Speed budget (3.20): total page weight + request measurement.
 export { extractSubresourceUrls, isExternalUrl, largestWeightContributors, measurePageWeight, normaliseLocalPath, } from "./budget.js";
@@ -116,5 +116,16 @@ export { emptyThemeLibrary, listThemes, resolveTheme, THEME_UPLOAD_LIMITS, valid
 export { SITE_TEMPLATE_KINDS, defaultSiteTemplate, defaultTemplatePart, emptySiteEditorState, siteEditorFromProject, listSiteTemplates, listTemplateParts, getSiteTemplate, getTemplatePart, partEditWarning, editTemplatePart, editSiteTemplate, createSiteTemplate, assignmentKey, assignTemplate, clearTemplateAssignment, resolveTemplate, revertSiteTemplate, revertTemplatePart, discoveredTemplateWarning, parseSiteEditorState, } from "./studio/site-editor.js";
 export { FONT_LIBRARY, searchFonts, findFont, validateFontLibraryEntry, selfHostedFontEntry, applyFontToSource, } from "./studio/font-library.js";
 export { SLUG_PATTERN, postDisplayStatus, DISPLAY_STATUS_LABELS, searchPosts, filterPosts, postStatusCounts, bulkPostAction, bulkActionRiskLines, quickEditPost, postPermalink, validatePostEditor, } from "./studio/posts-admin.js";
-export { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey, validateReminderConfig, parseReminderConfig, dueReminders, markReminderSent, markRemindersSent, reminderMessage, } from "./studio/booking.js";
+export { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey, validateReminderConfig, parseReminderConfig, dueReminders, markReminderSent, markRemindersSent, reminderMessage, reminderEndpointProblem, reminderPayload, sendDueReminders, sendBookingReminders, } from "./studio/booking.js";
+export * from "./studio/media-attachment.js";
+export * from "./studio/theme-variations.js";
+export * from "./studio/template-generation.js";
+export * from "./studio/extension-hooks.js";
+export * from "./studio/application-passwords.js";
+export * from "./studio/post-autosave.js";
+export * from "./studio/host-probe.js";
+export * from "./studio/migration-import.js";
+export * from "./studio/hosted-content-api.js";
+export * from "./studio/payments.js";
+export * from "./studio/entry-pages.js";
 //# sourceMappingURL=index.js.map
