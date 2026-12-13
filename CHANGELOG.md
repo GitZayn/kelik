@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.20.12] — Checklist completion release (2026-12-13; in repo, pending npm publish)
+
+Builder palette 69 blocks (audio, footnotes, pullquote, page break/read-more, post family, comments, login/out, page list, archives, categories, tag cloud, latest comments, calendar, RSS, avatar, template part, extension component) with 28 new language commands; custom fields repeater/group/relationship, entry database tables + archive/single/term page generation; booking reminders actually send via the owner's https endpoint (marked sent only on 2xx); real server Trash for posts; layer names/locks survive structural edits; hosted Studio connects to the website's own Studio server; media attachment detail + replace-keeping-URL, theme variations, template generation, extension hooks, application passwords, autosave/post formats/sticky, live TLS probing, migration import, hosted content-API handler, provider-hosted payment links. Honest remainder in docs/FEATURE-CHECKLIST.md.
+
 ## [3.20.11] — Studio depth release (2026-12-13; in repo, pending npm publish — npm `latest` is 3.20.10)
 
 Appearance section grouping Themes/Customizer/Menus/Widgets/Global Styles/Head & Footer; Posts admin depth (list/search/filter/bulk/quick edit/full editor/revisions); Dashboard home (at a glance, activity, quick draft, screen options, help, toolbar, command palette); custom content types, taxonomies and custom fields; Builder navigator rename/lock, style-only paste, classes manager, history panel, inline canvas editing, drag between containers, template/site editor, motion + position CSS controls, QUERY loop block and 19 new palette blocks (41 total); font library; media edit (crop/rotate/scale/sizes); theme install/upload/child/preview; booking reminders queue. Both Studios. Honest remainder in docs/FEATURE-CHECKLIST.md.

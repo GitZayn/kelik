@@ -17,6 +17,7 @@ import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 import { SHOP_CSS } from "../shop.js";
 import { isValidTransition } from "../grammar.js";
+import { escapeCssString, isSafeCssValue, safeUrl } from "../safety.js";
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS = {
     BACKGROUND: "background",
@@ -58,6 +59,7 @@ const STYLE_PROPS = {
     PADDINGBOTTOM: "padding-bottom",
     PADDINGLEFT: "padding-left",
     DIRECTION: "flex-direction",
+    BREAKAFTER: "break-after",
 };
 /** Explicit box-shadow value ("0 10px 28px rgba(...)") safety check. */
 function isExplicitShadow(value) {
@@ -282,12 +284,15 @@ export function styleDecls(props, opts = {}) {
         const overlay = bgParts.OVERLAY?.trim().toLowerCase();
         const wash = overlay === "dark" ? "rgba(0,0,0,0.45)"
             : overlay === "light" ? "rgba(255,255,255,0.55)"
-                : bgParts.OVERLAY && isSafeValue(bgParts.OVERLAY) ? bgParts.OVERLAY : null;
+                : bgParts.OVERLAY && /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-zA-Z]+)$/.test(bgParts.OVERLAY.trim())
+                    ? bgParts.OVERLAY.trim()
+                    : null;
         if (wash)
             layers.push(`linear-gradient(${wash},${wash})`);
-        const img = bgParts.BACKGROUNDIMAGE?.trim();
-        if (img && !/["'()\\\s]/.test(img) && !/^javascript:/i.test(img))
-            layers.push(`url("${img}")`);
+        const imgRaw = bgParts.BACKGROUNDIMAGE?.trim();
+        const img = imgRaw ? safeUrl(imgRaw) : "";
+        if (img && img !== "#")
+            layers.push(`url("${escapeCssString(img)}")`);
         if (layers.length > 0)
             push("background-image", layers.join(","));
     }
@@ -336,19 +341,13 @@ const SELECTORS = {
 };
 const FONT_STACK = "system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
 /**
- * Reject CSS values that could break out of a declaration or smuggle
- * in behaviour. The semantic phase warns about these separately;
- * codegen drops them regardless so output is always safe.
+ * Reject CSS values that could break out of a declaration, comment
+ * out following rules, or fetch a remote resource (url() in any
+ * escape spelling, image-set("https://…"), …). The semantic phase
+ * reports KL3019 for the same shapes; codegen drops them
+ * regardless so output is always safe.
  */
-function isSafeValue(value) {
-    if (/[{};<>\n\r]/.test(value))
-        return false;
-    const lower = value.toLowerCase();
-    if (lower.includes("url(") || lower.includes("expression(") ||
-        lower.includes("javascript:") || lower.includes("vbscript:"))
-        return false;
-    return true;
-}
+const isSafeValue = isSafeCssValue;
 /** Collapse whitespace and remove spaces CSS does not need. */
 function minifyValue(value) {
     return value.trim().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",");
@@ -371,7 +370,7 @@ function parseRatios(value) {
     if (!value)
         return null;
     const parts = value.split(",").map((t) => t.trim()).filter(Boolean);
-    return parts.length > 0 ? parts : null;
+    return parts.length > 0 && parts.every((p) => p === "auto" || /^[0-9.]+(fr|px)$/.test(p)) ? parts : null;
 }
 /** Icon+text rows (small px track + auto) stay horizontal on mobile. */
 function isSmallRow(ratios) {
@@ -536,7 +535,7 @@ export function generatedClasses(ast) {
             const btnBg = propVal(props, "BTNBACKGROUND");
             const btnBd = propVal(props, "BTNBORDER");
             if ((btnBg && isSafeValue(btnBg)) || (btnBd && isSafeValue(btnBd))) {
-                g.extra.push(`.${g.name} .car-prev,.${g.name} .car-next{${btnBg ? `background:${minifyValue(btnBg)};` : ""}${btnBd ? `border:${minifyValue(btnBd)}` : ""}}`);
+                g.extra.push(`.${g.name} .car-prev,.${g.name} .car-next{${btnBg && isSafeValue(btnBg) ? `background:${minifyValue(btnBg)};` : ""}${btnBd && isSafeValue(btnBd) ? `border:${minifyValue(btnBd)}` : ""}}`);
             }
             const bg = propVal(props, "BACKGROUND");
             const bd = propVal(props, "BORDER");

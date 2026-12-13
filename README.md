@@ -11,14 +11,15 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.20.11 implements spec 3.20. Kelik is two distinct
+Compiler 3.20.12 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
 Kelik Builder and Shop management inside it). Release status:
-npm `latest` is **3.20.10**; **3.20.11 is in this repo, pending
-publish** (installing from npm today gives 3.20.10). New in
-3.20.11: Studio depth release — Appearance grouping (Themes/
+npm `latest` is **3.20.11**; **3.20.12 is in this repo, pending
+publish**. New in 3.20.12: 69 Builder blocks, repeater/group/
+relationship fields, entry pages, sending booking reminders,
+real Trash, hosted Studio server connect. 3.20.11 was: Studio depth release — Appearance grouping (Themes/
 Customizer/Menus/Widgets/Global Styles/Head & Footer), Posts
 admin depth, Dashboard home, custom content types/taxonomies/
 fields, Builder navigator/history/inline editing, motion +
@@ -139,6 +140,10 @@ Why that matters, in order:
    error), and there is no arbitrary JavaScript in Kelik source. An agent
    writing Kelik **cannot emit broken markup, unclosed tags, or script
    injection** — those are unrepresentable, not merely discouraged.
+   (Programmatic `plugin:NAME` renderers are the deliberate exception:
+   trusted local code whose `renderHtml()` output is inserted as-is.
+   Declarative extension packages run no code and cannot emit raw
+   HTML — see Security below.)
 2. **Deterministic output.** Same source + same options → byte-identical
    file, every run, proof record included. Diffs and caches are
    trustworthy.
@@ -161,12 +166,9 @@ Why that matters, in order:
 
 Kelik was created by Zain (Zee Developers). The language is specified in
 [`docs/SPEC.md`](docs/SPEC.md) (spec 3.20); the compiler in this
-repo is version 3.20.11 (npm `latest`: 3.20.10, see above).
+repo is version 3.20.12 (npm `latest`: 3.20.11, see above).
 
-Development pace, stated plainly: Kelik is developed rapidly
-with AI assistance — that is how a spec, compiler, Studio and
-Shop of this size exist at this speed. Nothing here is claimed
-on trust because of it: features ship behind the test suite,
+Nothing here is claimed on trust: features ship behind the test suite,
 deterministic proof records and QA gates described below, and
 the honest-gap documents (docs/BUILDER-GAP.md,
 docs/ROBUSTNESS.md) record what is weak or missing.
@@ -181,7 +183,7 @@ kelik compile your-page.kelik
 kelik editor        # Kelik Studio on localhost
 ```
 
-From this repo (3.20.11, pending publish):
+From this repo (3.20.12, pending publish):
 
 ```sh
 npm install
@@ -603,8 +605,9 @@ What that means in practice:
 - **Not a general HTML replacement.** The vocabulary is closed by
   design: no arbitrary HTML, CSS or JavaScript, no custom elements, no
   escape hatch. If a page needs a widget Kelik cannot express, Kelik
-  is the wrong tool for that page (plugins can add commands, within
-  the same safety model).
+  is the wrong tool for that page (declarative extension packages add
+  components within the same safety model; programmatic plugins are
+  trusted local code, not part of that guarantee).
 - **Not a backend.** `FORM`s deliver to an external endpoint
   (Web3Forms or your own https handler) — Kelik itself runs no
   server. Kelik Data stores records in GitHub, Supabase or a
@@ -936,7 +939,7 @@ MCP host — can call Kelik as a tool with guarantees. `kelik mcp`
 ```json
 {
   "mcpServers": {
-    "kelik": { "command": "npx", "args": ["-y", "kelik-mcp"] }
+    "kelik": { "command": "npx", "args": ["-y", "-p", "kelik", "kelik-mcp"] }
   }
 }
 ```
@@ -1259,8 +1262,14 @@ and input-type vocabularies (KL3004/KL3008); URL allowlist (KL3003);
 style values cannot break out of their declaration (KL3019);
 duplicate form ids are errors (KL3013); the canvas mirror is
 generated from the same scene the canvas draws and its equivalence
-is proof-checked. Plugins are local code with compiler-level trust —
-only load plugins from sources you trust.
+is proof-checked. Programmatic plugins (`plugin:NAME`) are local code
+with compiler-level trust: the compiler does not sandbox them and
+does not sanitize `renderHtml()` output, which is inserted into the
+page as-is — plugin authors must escape with the provided
+`escapeHtml` / `escapeAttr` / `safeUrl` helpers, and you should only
+load plugins from sources you trust. Declarative extension packages
+(`docs/PLUGINS.md`) are the opposite model: no code, no raw HTML,
+permission-audited against their manifest before install.
 
 ## Architecture
 

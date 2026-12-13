@@ -15,7 +15,8 @@
  * PRIVATE values unrecoverable — see SECURITY.md. Back the key
  * up with `kelik db sealkey --export` into a password manager.
  */
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { isValidSealKey } from "./schema.js";
 export const SECRETS_FILE = ".kelik-secrets.json";
@@ -82,21 +83,74 @@ export function storeSealKeyPair(dir, repo, pair) {
     if (!isValidSealKey(pair.privateKey) || !isValidSealKey(pair.publicKey)) {
         throw new Error("storeSealKeyPair: keys must be base64 encoding 32 bytes");
     }
+    // Refuse to overwrite a malformed secrets file: readSecrets
+    // reads it as empty, so writing would silently destroy every
+    // other stored private key. The owner must repair/remove it.
+    const filePath = secretsFilePath(dir);
+    if (existsSync(filePath)) {
+        try {
+            JSON.parse(readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
+        }
+        catch {
+            throw new Error(".kelik-secrets.json exists but is not valid JSON; refusing to overwrite it (stored seal private keys would be lost). Repair or remove it first.");
+        }
+    }
+    // Gitignore BEFORE the secret lands, so no crash window leaves
+    // an unignored private key for a stray `git add -A` to commit.
+    ensureGitignoreEntry(dir);
     const secrets = readSecrets(dir);
     secrets.sealKeys[repo] = {
         privateKey: pair.privateKey.trim(),
         publicKey: pair.publicKey.trim(),
         created: new Date().toISOString(),
     };
+    writeSecretsAtomic(dir, secrets);
+}
+/** Atomic 0600 write: temp file in the same directory + rename. */
+function writeSecretsAtomic(dir, secrets) {
     const filePath = secretsFilePath(dir);
-    writeFileSync(filePath, `${JSON.stringify(secrets, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    const tmpPath = `${filePath}.tmp-${randomBytes(6).toString("hex")}`;
+    try {
+        writeFileSync(tmpPath, `${JSON.stringify(secrets, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+        renameSync(tmpPath, filePath);
+    }
+    catch (err) {
+        try {
+            rmSync(tmpPath, { force: true });
+        }
+        catch {
+            /* best effort */
+        }
+        throw err;
+    }
     try {
         chmodSync(filePath, 0o600);
     }
     catch {
         /* permissions are best-effort on filesystems without modes */
     }
-    ensureGitignoreEntry(dir);
+}
+/**
+ * Seal-key rotation staging: the new pair is stored under a
+ * pending slot BEFORE its public key is published, then promoted
+ * over the current pair once publishing succeeds. A crash between
+ * publish and promote therefore never strands submissions sealed
+ * to a key whose private half existed only in memory, and a
+ * failed publish leaves the current pair untouched.
+ */
+export function pendingSealKeySlot(repo) {
+    return `${repo}#pending-rotation`;
+}
+export function promotePendingSealKeyPair(dir, repo) {
+    const pending = getSealKeyPair(dir, pendingSealKeySlot(repo));
+    if (pending === null)
+        return null;
+    const secrets = readSecrets(dir);
+    const entry = secrets.sealKeys[pendingSealKeySlot(repo)];
+    secrets.sealKeys[repo] = entry;
+    delete secrets.sealKeys[pendingSealKeySlot(repo)];
+    writeSecretsAtomic(dir, secrets);
+    return pending;
 }
 /** True when a secrets file exists in the project directory. */
 export function secretsFileExists(dir) {

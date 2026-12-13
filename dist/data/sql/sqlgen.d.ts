@@ -22,8 +22,15 @@
  */
 import type { DataFieldSchema, DataRecord, DataTableSchema } from "../schema.js";
 export type SqlDialect = "mysql" | "postgres";
-/** SQL identifier for a Kelik name (table names use hyphens; SQL uses underscores). */
+/**
+ * SQL identifier for a Kelik name (table names use hyphens; SQL
+ * uses underscores). Allowlist, not escaping: quotes, backticks,
+ * semicolons or whitespace in a name are refused, so generated
+ * DDL can never break out of its quoted identifier.
+ */
 export declare function sqlIdent(name: string): string;
+/** Validate a physical table prefix ("" or an identifier prefix). */
+export declare function sqlPrefix(prefix: string): string;
 /** Column type for a Kelik FIELD type, per dialect. */
 export declare function sqlType(field: DataFieldSchema, dialect: SqlDialect): string;
 /** Generate the full schema SQL for a set of tables (deterministic). */

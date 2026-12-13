@@ -44,7 +44,7 @@ import { generateSqlApiFiles } from "./data/sql/api-template.js";
 import { generateAdminSource } from "./builder/admin.js";
 import { expandProgram } from "./expand.js";
 import { GitHubClient, GitHubError, splitRepo, writeTableFile } from "./data/github.js";
-import { countSealedPending, countUnsealed, emptyTableFile, extractDataSchema, extractApis, extractFunctions, extractSchedules, extractTriggers, isAesGcmValue, isValidSealKey, parseTableFile, parseTableFileDetailed, schemaFileJson, schemaSealKey, schemaVerifier, seedRecords, tableFileJson, tableSchemaHash, tableSchemaObject, validateRecordValues, visibleRecords, } from "./data/schema.js";
+import { countSealedPending, countUnsealed, emptyTableFile, extractDataSchema, extractApis, extractFunctions, extractSchedules, extractTriggers, isAesGcmValue, isSupabaseSecretKey, isValidSealKey, parseTableFile, parseTableFileDetailed, schemaFileJson, schemaSealKey, schemaVerifier, seedRecords, tableFileJson, tableSchemaHash, tableSchemaObject, validateRecordValues, visibleRecords, } from "./data/schema.js";
 import { checkVerifier, decryptFieldAny, deriveDataKeys, deriveSealPublicKey, generateSealKeypair, makeVerifier, passwordPolicyError, rotateRecordKeys, unsealRecord, } from "./data/crypto.js";
 import { formatDiagnosticsWithDiffs } from "./diff.js";
 import { installComponent, loadInstalledComponents, resolveRegistry, searchRegistry, RegistryError, } from "./registry.js";
@@ -57,7 +57,7 @@ import { buildProject } from "./engine/project-io.js";
 import { testExtension } from "./plugins-sdk/gauntlet.js";
 import { permissionLines } from "./plugins-sdk/manifest.js";
 import { checkFormatted, formatSource } from "./fmt.js";
-import { getSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
+import { getSealKeyPair, pendingSealKeySlot, promotePendingSealKeyPair, storeSealKeyPair } from "./data/secrets.js";
 import { createRegistry } from "./plugins.js";
 import { startBriefServer } from "./brief-builder/server.js";
 import { buildToolManifest, deployProject, generateSite, qaProject, readProjectFiles, repairProject, validateBrief, writeProjectFiles, } from "./engine/index.js";
@@ -2244,7 +2244,13 @@ async function commandDbUserAdd(ctx, emailRaw) {
     const usersPath = path.join(outRoot, "users.sql");
     const header = "-- Kelik Data (spec 3.8): API users. Run against your database once per user.\n-- Passwords are salted PBKDF2 hashes; the plaintext never leaves your machine.\n";
     const existing = existsSync(usersPath) ? readFileSync(usersPath, "utf8") : header;
-    writeFileSync(usersPath, `${existing.replace(/\n*$/, "\n")}${insert}\n`, "utf8");
+    writeFileSync(usersPath, `${existing.replace(/\n*$/, "\n")}${insert}\n`, { encoding: "utf8", mode: 0o600 });
+    try {
+        chmodSync(usersPath, 0o600);
+    }
+    catch {
+        /* best effort: the file holds password hashes */
+    }
     if (ctx.json) {
         process.stdout.write(`${JSON.stringify({ ok: true, backend: dialect, email, role, file: path.relative(ctx.dir, usersPath) }, null, 2)}\n`);
         return 0;
@@ -2270,7 +2276,7 @@ function commandDbCreateSupabase(ctx) {
         process.stderr.write("Error: Supabase connection incomplete. Pass --url https://your-ref.supabase.co --anon-key <anon key>, declare SUPABASE/ANONKEY in the DATA block, or add a \"supabase\" entry to kelik.json. Find both in Supabase → Settings → API (anon/public key — never the service_role secret).\n");
         return 1;
     }
-    if (/\bsb_secret_/.test(anonKey)) {
+    if (isSupabaseSecretKey(anonKey)) {
         process.stderr.write("Error: that is a Supabase secret key. Kelik only ever uses the anon (public) key — row-level security is the boundary. Rotate the secret key in the Supabase dashboard: it must be treated as exposed.\n");
         return 1;
     }
@@ -2884,6 +2890,12 @@ async function commandDbSealkey(ctx) {
                 return 1;
             }
             const pair = await generateSealKeypair();
+            // Stage the new private key locally BEFORE publishing its
+            // public half, then promote it over the current pair. A
+            // crash after publishing can no longer strand submissions
+            // sealed to a key that existed only in memory; a failed
+            // publish leaves the current pair untouched.
+            storeSealKeyPair(ctx.dir, pendingSealKeySlot(repoFull), pair);
             const schema = await client.getFile(owner, name, "schema.json");
             if (schema === null) {
                 await client.putFile(owner, name, "schema.json", schemaFileJson(ctx.tables, pair.publicKey), "Kelik Data schema");
@@ -2902,7 +2914,7 @@ async function commandDbSealkey(ctx) {
                     sha: schema.sha,
                 });
             }
-            storeSealKeyPair(ctx.dir, repoFull, pair);
+            promotePendingSealKeyPair(ctx.dir, repoFull);
             const result = { repo: repoFull, publicKey: pair.publicKey, stored: ".kelik-secrets.json", sealedPendingBefore: counts.sealedPending };
             if (ctx.json) {
                 process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

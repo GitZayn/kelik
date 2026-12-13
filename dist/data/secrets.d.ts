@@ -45,5 +45,15 @@ export declare function ensureGitignoreEntry(dir: string): boolean;
  * except an explicit `kelik db sealkey --export`.
  */
 export declare function storeSealKeyPair(dir: string, repo: string, pair: SealKeyPair): void;
+/**
+ * Seal-key rotation staging: the new pair is stored under a
+ * pending slot BEFORE its public key is published, then promoted
+ * over the current pair once publishing succeeds. A crash between
+ * publish and promote therefore never strands submissions sealed
+ * to a key whose private half existed only in memory, and a
+ * failed publish leaves the current pair untouched.
+ */
+export declare function pendingSealKeySlot(repo: string): string;
+export declare function promotePendingSealKeyPair(dir: string, repo: string): SealKeyPair | null;
 /** True when a secrets file exists in the project directory. */
 export declare function secretsFileExists(dir: string): boolean;

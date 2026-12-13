@@ -14,7 +14,7 @@
  *     or build-supplied snapshot rows (compile option
  *     `liveSnapshots`, keyed by source name) projected onto the
  *     table's public FIELDs by collectBindings;
- *  2. build-supplied snapshot rows for "posts"/"products" with no
+ *  2. build-supplied snapshot rows for a built-in source with no
  *     DATA declaration, projected onto the built-in fields;
  *  3. for "products" with a SHOP block and no DATA "products"
  *     table, the SHOP products themselves.

@@ -16,6 +16,10 @@ import { type AssembledDocument } from "../proof.js";
 export interface PluginHelpers {
     escapeHtml: (text: string) => string;
     escapeAttr: (text: string) => string;
+    /** Allowlist a URL for href/src (disallowed schemes and
+     * protocol-relative hosts become "#"). escapeAttr alone does
+     * not stop a javascript: href. */
+    safeUrl: (url: string) => string;
     getProp: typeof getProp;
 }
 export declare const pluginHelpers: PluginHelpers;

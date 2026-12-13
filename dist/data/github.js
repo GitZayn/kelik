@@ -15,7 +15,7 @@
  * refetched, records are merged by id (newer `updated` wins) and
  * the write retries, at most 3 times.
  */
-import { mergeRecords, mergeRecordsDetailed, parseTableFile, plaintextPrivateFields, tableFileJson, } from "./schema.js";
+import { mergeRecords, mergeRecordsDetailed, recordContentHash, parseTableFile, plaintextPrivateFields, tableFileJson, } from "./schema.js";
 export class GitHubError extends Error {
     status;
     /** True when GitHub rate-limited the request (403/429 + rate headers). */
@@ -321,6 +321,18 @@ export async function createSubmissionPr(client, table, record) {
     const path = `data/${table.name}.json`;
     const current = await client.getFile(owner, name, path, branch);
     const baseRecords = current === null ? [] : parseTableFile(current.text, table.name, table).records;
+    // A submission is a NEW record. If its id already exists with
+    // different content, merging by rev would let a crafted
+    // submission (huge rev, same id) overwrite an existing record's
+    // PRIVATE ciphertext when the owner merges the PR. Refuse;
+    // an identical record is a retry and proceeds idempotently.
+    const collision = baseRecords.find((r) => r.id === record.id);
+    if (collision !== undefined &&
+        (collision.deleted === true ||
+            recordContentHash(collision) !== recordContentHash(record) ||
+            (collision.rev ?? 0) !== (record.rev ?? 0))) {
+        throw new Error(`Refusing to open a submission Pull Request: record id "${record.id}" already exists in "${table.name}" with different content. Submissions must use a fresh id.`);
+    }
     const merged = {
         kelikData: 1,
         table: table.name,

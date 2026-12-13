@@ -82,6 +82,61 @@ export function isValidSealKey(text) {
         return false;
     return true;
 }
+/**
+ * The `role` claim of a JWT found in `value`, or null. Whitespace
+ * anywhere in the token (line-wrapped pastes, spaces around the
+ * dots) is stripped before matching, and the payload segment is
+ * decoded as base64url whatever its first claim is — a detector
+ * that only recognises `eyJ….eyJ…` with no gaps is trivially
+ * evaded by wrapping the key across lines. This is a *detection*
+ * helper for refusing secret keys in publishable places; it does
+ * not verify the signature (only Supabase can).
+ */
+export function jwtRoleClaim(value) {
+    const compact = value.replace(/\s+/g, "");
+    const match = /([A-Za-z0-9_-]{8,})\.([A-Za-z0-9_-]{8,})\.([A-Za-z0-9_-]{8,})/.exec(compact);
+    if (!match)
+        return null;
+    try {
+        const payload = match[2].replace(/-/g, "+").replace(/_/g, "/");
+        const padded = payload + "=".repeat((4 - (payload.length % 4)) % 4);
+        const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bits = 0;
+        let acc = 0;
+        const bytes = [];
+        for (const ch of padded) {
+            if (ch === "=")
+                break;
+            const v = alphabet.indexOf(ch);
+            if (v < 0)
+                return null;
+            acc = (acc << 6) | v;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                bytes.push((acc >> bits) & 0xff);
+            }
+        }
+        const parsed = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+        return typeof parsed.role === "string" ? parsed.role : null;
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * True when `value` looks like a Supabase secret key: an
+ * `sb_secret_…` key (whitespace-tolerant) or a JWT whose payload
+ * role claim is `service_role`. Secret keys bypass row-level
+ * security and must never reach a page, kelik.json or any other
+ * publishable place; the anon/publishable key is the only key
+ * Kelik compiles in.
+ */
+export function isSupabaseSecretKey(value) {
+    if (/sb_secret_[A-Za-z0-9_-]{8,}/.test(value.replace(/\s+/g, "")))
+        return true;
+    return jwtRoleClaim(value) === "service_role";
+}
 /** The `sealKey` published in a schema.json text, or null. */
 export function schemaSealKey(schemaText) {
     try {

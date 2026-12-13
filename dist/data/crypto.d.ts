@@ -89,6 +89,15 @@ export interface DataKeys {
     fieldKey: DataKey;
     tokenKey: DataKey;
     legacyKey: () => Promise<DataKey>;
+    /**
+     * Zero the retained password bytes (kept only so the legacy v1
+     * key can be derived lazily). Call on lock/sign-out; afterwards
+     * legacyKey() rejects unless it was already derived. The
+     * derived CryptoKeys themselves are non-extractable and are
+     * dropped by releasing the DataKeys object — WebCrypto offers
+     * no explicit key destruction.
+     */
+    dispose?: () => void;
 }
 export declare function deriveDataKeys(password: string, repo: string): Promise<DataKeys>;
 /** Encrypt a PRIVATE value in format v2 (AAD-bound, padded). */

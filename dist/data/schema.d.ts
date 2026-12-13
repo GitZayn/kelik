@@ -155,6 +155,26 @@ export declare function isMalformedProtectedValue(value: unknown): boolean;
 export declare function isEncryptedValue(value: unknown): value is EncryptedValue;
 /** A seal key is base64 encoding exactly 32 raw X25519 bytes. */
 export declare function isValidSealKey(text: unknown): text is string;
+/**
+ * The `role` claim of a JWT found in `value`, or null. Whitespace
+ * anywhere in the token (line-wrapped pastes, spaces around the
+ * dots) is stripped before matching, and the payload segment is
+ * decoded as base64url whatever its first claim is — a detector
+ * that only recognises `eyJ….eyJ…` with no gaps is trivially
+ * evaded by wrapping the key across lines. This is a *detection*
+ * helper for refusing secret keys in publishable places; it does
+ * not verify the signature (only Supabase can).
+ */
+export declare function jwtRoleClaim(value: string): string | null;
+/**
+ * True when `value` looks like a Supabase secret key: an
+ * `sb_secret_…` key (whitespace-tolerant) or a JWT whose payload
+ * role claim is `service_role`. Secret keys bypass row-level
+ * security and must never reach a page, kelik.json or any other
+ * publishable place; the anon/publishable key is the only key
+ * Kelik compiles in.
+ */
+export declare function isSupabaseSecretKey(value: string): boolean;
 /** The `sealKey` published in a schema.json text, or null. */
 export declare function schemaSealKey(schemaText: string): string | null;
 /**

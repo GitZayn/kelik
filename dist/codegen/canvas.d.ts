@@ -523,6 +523,7 @@ export type SceneNode = {
     lb?: 1;
     onview?: 1;
     title?: string;
+    aud?: 1;
 } & IxFields) | ({
     /**
      * Live-Data content binding (spec 3.12): c carries the

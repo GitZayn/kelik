@@ -104,7 +104,10 @@ function fromBase64Url(text) {
 }
 /* ---------------- password encryption ---------------- */
 export async function deriveDataKey(password, repo) {
-    const material = await subtle().importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    const passwordBytes = new TextEncoder().encode(password);
+    const material = await subtle()
+        .importKey("raw", passwordBytes, "PBKDF2", false, ["deriveKey"])
+        .finally(() => passwordBytes.fill(0));
     return subtle().deriveKey({
         name: "PBKDF2",
         salt: new TextEncoder().encode(`kelik-data:${repo}`),
@@ -113,14 +116,26 @@ export async function deriveDataKey(password, repo) {
     }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 export async function deriveDataKeys(password, repo) {
-    const material = await subtle().importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+    // The password is retained as bytes (not the immutable string)
+    // solely for lazy legacy-key derivation, so dispose() can zero
+    // it. Every other copy made here is zeroed as soon as WebCrypto
+    // has imported it.
+    const passwordBytes = new TextEncoder().encode(password);
+    const material = await subtle()
+        .importKey("raw", passwordBytes, "PBKDF2", false, ["deriveBits"])
+        .catch((err) => {
+        passwordBytes.fill(0);
+        throw err;
+    });
     const masterBits = await subtle().deriveBits({
         name: "PBKDF2",
         salt: new TextEncoder().encode(`kelik-data:${repo}`),
         iterations: PBKDF2_ITERATIONS_V2,
         hash: "SHA-256",
     }, material, 256);
-    const hkdfMaterial = await subtle().importKey("raw", masterBits, "HKDF", false, ["deriveKey"]);
+    const hkdfMaterial = await subtle()
+        .importKey("raw", masterBits, "HKDF", false, ["deriveKey"])
+        .finally(() => new Uint8Array(masterBits).fill(0));
     const derive = (info) => subtle().deriveKey({
         name: "HKDF",
         hash: "SHA-256",
@@ -128,13 +143,22 @@ export async function deriveDataKeys(password, repo) {
         info: new TextEncoder().encode(info),
     }, hkdfMaterial, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
     let legacy = null;
+    let disposed = false;
     return {
         repo,
         fieldKey: await derive(FIELD_HKDF_INFO_V2),
         tokenKey: await derive(TOKEN_HKDF_INFO_V2),
         legacyKey: () => {
-            legacy ??= deriveDataKey(password, repo);
+            if (legacy === null) {
+                if (disposed)
+                    return Promise.reject(new Error("data keys disposed (locked)"));
+                legacy = deriveDataKey(new TextDecoder().decode(passwordBytes), repo).finally(() => passwordBytes.fill(0));
+            }
             return legacy;
+        },
+        dispose: () => {
+            disposed = true;
+            passwordBytes.fill(0);
         },
     };
 }
@@ -253,7 +277,9 @@ export async function deriveSealPublicKey(privateKeyB64) {
     return toBase64(new Uint8Array(publicRaw));
 }
 async function sealAesKey(sharedSecret, repo, v2 = false) {
-    const material = await subtle().importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"]);
+    const material = await subtle()
+        .importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"])
+        .finally(() => new Uint8Array(sharedSecret).fill(0));
     return subtle().deriveKey({
         name: "HKDF",
         hash: "SHA-256",
@@ -269,7 +295,10 @@ async function sealAesKey(sharedSecret, repo, v2 = false) {
  */
 export async function sealField(sealPublicKeyB64, repo, plaintext, ctx) {
     const ownerPublic = await importSealPublicKey(sealPublicKeyB64);
-    const ephemeral = (await subtle().generateKey({ name: "X25519" }, true, [
+    // Non-extractable: only the ephemeral *public* key is exported
+    // (public keys are always exportable); the private half can
+    // never be read back out of WebCrypto.
+    const ephemeral = (await subtle().generateKey({ name: "X25519" }, false, [
         "deriveBits",
     ]));
     const shared = await subtle().deriveBits({ name: "X25519", public: ownerPublic }, ephemeral.privateKey, 256);
