@@ -461,6 +461,7 @@ export {
   validateHeadFooterData,
   type HeadFooterData,
 } from "./studio/head-footer-pure.js";
+export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
 
 // Kelik CMS/Studio layer: form inbox + version history (3.20),
 // built on the language — pure, browser-safe. Enquiries are
