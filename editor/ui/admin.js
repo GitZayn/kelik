@@ -1730,7 +1730,7 @@
         h("p", { class: "sub", text: "Just create an empty database and a user for it in your hosting control panel — Kelik auto-creates every table (logins, pages, posts, media, shop, form inbox, settings, versions). Five familiar fields, then one button. Tip: give that user access to this database only — Kelik needs CREATE, ALTER, SELECT, INSERT, UPDATE and DELETE on it, nothing more." }),
         field("Database name", dbName, "The name of the database you created, for example mysite_db."),
         field("Username", dbUser, "The database user — not your hosting login."),
-        field("Password", dbPass, "Stored only on this computer (or your API server), never in your website files."),
+        field("Password (optional)", dbPass, "Leave blank if your database has no password (common for local MySQL/Postgres, e.g. XAMPP/WAMP root). Stored only on this computer (or your API server), never in your website files."),
         field("Database host", dbHost, "localhost if the database is on the same computer/server as your hosting."),
         field("Table prefix", dbPrefix, "Letters, numbers and underscores. Kelik's tables will be named like " + (dbPrefix.value || "kelik_") + "prices — handy when one database holds several sites."),
         field("Port", dbPort, isMysql ? "3306 is the MySQL default." : "5432 is the Postgres default."),
