@@ -19,6 +19,7 @@
  */
 
 import type { ThemeManifest, ThemePreset, ThemeStructure } from "./themes.js";
+import { themeSectionLabel } from "./theme-apply.js";
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -520,9 +521,9 @@ export function previewTheme(
   const previewState = cloneState(state);
   previewState.activeId = id;
   const structureLine = theme.structure
-    ? `${theme.structure.hero.type} hero · ${theme.structure.header.style} header · ` +
-      `${theme.structure.footer.style} footer · sections: ${theme.structure.homepageSections.join(" → ")} ` +
-      `(template for new pages; your existing content and order are preserved).`
+    ? `New opening section, header and footer · homepage order: ` +
+      `${theme.structure.homepageSections.map(themeSectionLabel).join(" → ")} ` +
+      `(applying restructures your homepage into this order; every word is preserved).`
     : null;
   const summary = diff.length === 0
     ? [`"${theme.name}" matches the active theme's design tokens — previewing changes nothing visually.`]
@@ -554,10 +555,10 @@ export function themeActivationWarning(
   return (
     `Risk warning: activating "${theme.name}" restyles the whole website: colours, fonts, spacing and layout ` +
     `(${diff.length} design value${diff.length === 1 ? "" : "s"} change)` +
-    (st ? ` — ${st.hero.type} hero, ${st.header.style} header, ${st.footer.style} footer, ` +
-      `${st.image.treatment} images, ${st.shop.layout} shop, ${st.blog.layout} blog` : "") +
-    `. Preview it before applying. Your pages, posts, products and content stay exactly as they are ` +
-    `and are never reordered. The change lands as a draft and only goes live when you ` +
+    (st ? ` — a new opening section, header and footer, theme artwork, ` +
+      `and shop and blog styling` : "") +
+    `. Preview it before applying. Your homepage sections are reordered into this theme's layout; ` +
+    `every word, photo, post and product is kept, and other pages are never reordered. The change lands as a draft and only goes live when you ` +
     `publish, and you can switch back to "${current.name}" at any time. Check every page — ` +
     `especially headings and buttons — before publishing.`
   );

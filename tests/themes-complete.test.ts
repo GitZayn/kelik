@@ -2,11 +2,12 @@
  * Complete themes (2026-12-13): every preset is its own theme —
  * distinct hero, header, footer, homepage section order, image
  * treatment, typography, colours and shop/blog styling — not a
- * colour variant. Applying preserves existing content/order;
+ * colour variant. Applying restructures the homepage into the
+ * theme's section order while preserving every word/photo;
  * preview-before-apply + English risk-confirm data is exposed.
  */
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { LocalStore } from "../src/editor/store.js";
@@ -168,7 +169,7 @@ describe("complete distinct themes", () => {
       JSON.stringify(themeChromeColours(p, resolveThemePalette(p.palette).palette))));
   });
 
-  it("image assets are CSS-generated only — no hotlinks, no invented photos", () => {
+  it("image assets are bundled artwork over a gradient — no hotlinks, no invented photos", () => {
     for (const preset of THEME_PRESETS) {
       const bg = themeMediaBackground(preset, resolveThemePalette(preset.palette).palette);
       expect(bg).toContain("gradient(");
@@ -176,6 +177,14 @@ describe("complete distinct themes", () => {
       const media = themeClasses(preset, resolveThemePalette(preset.palette).palette)
         .find((c) => c.name === "theme-media");
       expect(media?.props.some((prop) => prop.name === "ASPECT")).toBe(true);
+      // The applied homepage carries the theme's own bundled artwork.
+      expect(media?.props.find((prop) => prop.name === "BACKGROUNDIMAGE")?.value)
+        .toBe(`assets/theme-${preset.id}-hero.svg`);
+      for (const kind of ["hero", "detail"]) {
+        const art = readFileSync(`studio/themes/${preset.id}-${kind}.svg`, "utf8");
+        expect(art, `${preset.id}-${kind}`).toContain("<svg");
+        expect(art.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toMatch(/https?:\/\/|href=|url\(http/);
+      }
     }
   });
 
@@ -188,26 +197,33 @@ describe("complete distinct themes", () => {
     }
   });
 
-  it("applying preserves content and order; preview + risk data is exposed", () => {
+  it("applying restructures the homepage, preserves content; preview + risk data is exposed", () => {
     const store = makeStore();
     const htmls = new Set<string>();
     for (const preset of THEME_PRESETS) {
       const plan = planTheme(store.project(), store.files(), preset);
       expect(plan.structure.hero.type).toBe(themeStructure(preset).hero.type);
       expect(plan.preview.preservesContent).toBe(true);
+      expect(plan.preview.restructuresHomepage).toBe(true);
+      expect(plan.preview.applyMode).toBe("restructure-homepage");
       expect(plan.preview.previewBeforeApply).toBe(true);
       expect(plan.preview.requiresRiskConfirm).toBe(true);
       expect(plan.preview.riskWarning).toMatch(/Risk warning/);
-      expect(plan.preview.riskWarning).toMatch(/never reordered/);
+      expect(plan.preview.riskWarning).toMatch(/homepage sections are reordered/);
+      expect(plan.preview.riskWarning).toMatch(/other pages are never reordered/);
+      expect(plan.preview.riskWarning).not.toContain(themeStructure(preset).hero.type);
+      expect(plan.preview.riskWarning).not.toContain(themeStructure(preset).header.style);
       expect(themePreviewData(preset).structure.homepageSections)
         .toEqual(themeStructure(preset).homepageSections);
-      // Content headings survive in their original order in every
-      // rewritten source (apply restyles, never reorders/rewrites).
+      // Every content heading survives exactly once in the
+      // rewritten homepage (apply restructures order, never
+      // rewrites or drops content).
       for (const source of [...Object.values(plan.pageSources), ...Object.values(plan.layoutSources)]) {
         const headings = ["First heading stays", "Second heading stays", "Third heading stays"]
           .filter((h) => source.includes(h));
-        const positions = headings.map((h) => source.indexOf(h));
-        expect(positions).toEqual([...positions].sort((a, b) => a - b));
+        for (const h of headings) {
+          expect(source.split(h).length - 1, `${preset.id}: ${h} exactly once`).toBe(1);
+        }
       }
       const candidate = themeCandidate(store.project(), store.files(), plan);
       const compiled = compilePage(candidate.project, candidate.files, "src/index.kelik", "index.html", "html");
@@ -237,12 +253,15 @@ describe("complete distinct themes", () => {
   it("library preview/activation carry structure; child themes can override it", () => {
     const state = emptyThemeLibrary("editorial");
     const preview = previewTheme(state, THEME_PRESETS, "dark-studio");
-    expect(preview.summary.join("\n")).toContain("split-dark-stage");
+    // Human words only: internal structure ids never reach the screen.
+    expect(preview.summary.join("\n")).toContain("Recent work");
+    expect(preview.summary.join("\n")).not.toContain("split-dark-stage");
     expect(preview.summary.join("\n")).toContain("preserved");
     expect(state.activeId).toBe("editorial"); // preview never mutates
     const warning = themeActivationWarning(state, THEME_PRESETS, "dark-studio");
     expect(warning).toMatch(/Risk warning/);
-    expect(warning).toContain("dark-terminal");
+    expect(warning).toContain("theme artwork");
+    expect(warning).not.toContain("dark-terminal");
     expect(activateTheme(state, THEME_PRESETS, "dark-studio").ok).toBe(false);
     expect(activateTheme(state, THEME_PRESETS, "dark-studio", { confirmed: true }).ok).toBe(true);
 

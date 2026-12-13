@@ -196,7 +196,7 @@ import {
   moveBlock,
   removeBlock,
 } from "../builder/kelik-builder.js";
-import { CSS_PANEL_GROUPS, applyCssPanelProps, applyCustomCss, applyElementCss, copySection, getElementStyleProps, getSectionStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setElementClasses, setElementId, setElementVisibility, setSectionClasses, setSectionId, setSectionText, type CssPanelDevice, type NavigatorNode } from "../builder/studio-core.js";
+import { CSS_PANEL_GROUPS, DISPLAY_PANEL_FIELDS, FONT_PANEL_OPTIONS, applyCssPanelProps, applyDisplayProps, applyCustomCss, applyElementCss, copySection, getElementAttrs, getElementStyleProps, getSectionStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setElementAttrs, setElementClasses, setElementId, setElementVisibility, setSectionClasses, setSectionId, setSectionText, type CssPanelDevice, type NavigatorNode } from "../builder/studio-core.js";
 import {
   applyPluginSettings,
   inspectPluginFromRegistry,
@@ -3233,29 +3233,34 @@ export class EditorApi {
   private builderBlocks(source: string) {
     const nav = listNavigator(source);
     const enrich = (node: NavigatorNode): unknown => {
-      let styles: Record<string, Record<string, string>> = { desktop: {}, tablet: {}, mobile: {}, hover: {} };
-      let elementCss: Record<string, string> = { desktop: "", tablet: "", mobile: "", hover: "" };
+      let styles: Record<string, Record<string, string>> = { desktop: {}, tablet: {}, mobile: {}, hover: {}, active: {}, focus: {} };
+      let elementCss: Record<string, string> = { desktop: "", tablet: "", mobile: "", hover: "", active: "", focus: "" };
+      let attrs: Record<string, string> = {};
       if (node.styleable) {
         try {
           const sp = getElementStyleProps(source, node.index, node.path);
-          styles = { desktop: sp.base, tablet: sp.tablet, mobile: sp.mobile, hover: sp.hover };
+          styles = { desktop: sp.base, tablet: sp.tablet, mobile: sp.mobile, hover: sp.hover, active: sp.active, focus: sp.focus };
           elementCss = {
             desktop: readElementCss(source, node.index, "desktop", node.path),
             tablet: readElementCss(source, node.index, "tablet", node.path),
             mobile: readElementCss(source, node.index, "mobile", node.path),
             hover: readElementCss(source, node.index, "hover", node.path),
+            active: readElementCss(source, node.index, "active", node.path),
+            focus: readElementCss(source, node.index, "focus", node.path),
           };
+          attrs = getElementAttrs(source, node.index, node.path);
         } catch { /* element without style props */ }
       }
-      return { ...node, styles, elementCss, children: node.children.map(enrich) };
+      return { ...node, styles, elementCss, attrs, children: node.children.map(enrich) };
     };
     return listBlocks(source).map((b) => {
       const root = nav[b.index];
-      const enriched = root ? (enrich(root) as { styles: unknown; elementCss: unknown; children: unknown[] }) : null;
+      const enriched = root ? (enrich(root) as { styles: unknown; elementCss: unknown; attrs: unknown; children: unknown[] }) : null;
       return {
         ...b,
-        styles: enriched?.styles ?? { desktop: {}, tablet: {}, mobile: {}, hover: {} },
-        elementCss: enriched?.elementCss ?? { desktop: "", tablet: "", mobile: "", hover: "" },
+        styles: enriched?.styles ?? { desktop: {}, tablet: {}, mobile: {}, hover: {}, active: {}, focus: {} },
+        elementCss: enriched?.elementCss ?? { desktop: "", tablet: "", mobile: "", hover: "", active: "", focus: "" },
+        attrs: enriched?.attrs ?? {},
         visibility: root?.visibility ?? { desktop: true, tablet: true, mobile: true },
         navigator: enriched?.children ?? [],
       };
@@ -3324,6 +3329,8 @@ export class EditorApi {
           page: { file: page.file, path: page.path, label: page.label },
           blocks: this.builderBlocks(page.source),
           cssGroups: CSS_PANEL_GROUPS,
+          displayFields: DISPLAY_PANEL_FIELDS,
+          fontOptions: FONT_PANEL_OPTIONS,
           palette: BLOCK_PALETTE.map((b) => ({
             id: b.id, name: b.name, description: b.description, category: b.category,
           })),
@@ -3404,7 +3411,7 @@ export class EditorApi {
             this.str(body.value, "value", 16) === "show");
         } else if (op === "css-panel" || op === "element-css") {
           const deviceRaw = typeof body.device === "string" ? body.device : "desktop";
-          if (!["desktop", "tablet", "mobile", "hover"].includes(deviceRaw)) {
+          if (!["desktop", "tablet", "mobile", "hover", "active", "focus"].includes(deviceRaw)) {
             throw new EditorError("KE-BUILDER", "That device was not understood.");
           }
           const device = deviceRaw as CssPanelDevice;
@@ -3417,10 +3424,29 @@ export class EditorApi {
             }
             const props: Record<string, string> = {};
             for (const [key, value] of Object.entries(body.props as Record<string, unknown>)) {
-              props[key] = this.str(value, key, 200);
+              props[key] = this.str(value, key, 500);
             }
             next = applyCssPanelProps(page.source, index, props, device, nodePath);
           }
+        } else if (op === "display-panel") {
+          if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
+            throw new EditorError("KE-BUILDER", "Display rules were not understood.");
+          }
+          const props: Record<string, string> = {};
+          for (const [key, value] of Object.entries(body.props as Record<string, unknown>)) {
+            props[key] = this.str(value, key, 500);
+          }
+          next = applyDisplayProps(page.source, index, props, nodePath);
+        } else if (op === "attrs") {
+          const attrs: Record<string, string> = {};
+          for (const line of this.str(body.value, "value", 4000).split("\n")) {
+            const trimmed = line.trim();
+            if (trimmed === "") continue;
+            const eq = trimmed.indexOf("=");
+            if (eq === -1) throw new EditorError("KE-BUILDER", "Write one custom attribute per line, like data-track=hero-cta.");
+            attrs[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+          }
+          next = setElementAttrs(page.source, index, nodePath, attrs);
         } else if (op === "custom-css") {
           next = applyCustomCss(page.source, this.str(body.value, "value", 20000));
         } else if (op === "text") {

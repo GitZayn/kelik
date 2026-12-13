@@ -545,7 +545,7 @@ function cleanText(html: string): string {
 
 function attr(attrs: string, name: string): string {
   const match = new RegExp(
-    `\\b${name}\\s*=\\s*"([^"]*)"|\\b${name}\\s*=\\s*'([^']*)'|\\b${name}\\s*=\\s*([^\\s>]+)`,
+    `(?:^|\\s)${name}\\s*=\\s*"([^"]*)"|(?:^|\\s)${name}\\s*=\\s*'([^']*)'|(?:^|\\s)${name}\\s*=\\s*([^\\s>]+)`,
     "i",
   ).exec(attrs);
   return decodeEntities(match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
@@ -586,14 +586,35 @@ function extractLinks(html: string, base: string): ExtractedLink[] {
   return links;
 }
 
+/** Largest candidate in a srcset (by width descriptor), else the first. */
+function srcsetPick(srcset: string): string {
+  let best = "";
+  let bestWidth = -1;
+  for (const candidate of srcset.split(",")) {
+    const parts = candidate.trim().split(/\s+/);
+    const url = parts[0] ?? "";
+    if (url === "") continue;
+    const width = /^(\d+)w$/.exec(parts[1] ?? "")?.[1];
+    const value = width ? Number(width) : 0;
+    if (value > bestWidth) { bestWidth = value; best = url; }
+  }
+  return best;
+}
+
 function imageFromTag(attrs: string, base: string): ExtractedImage | null {
   const width = attr(attrs, "width");
   const height = attr(attrs, "height");
   if ((width === "1" || width === "0") && (height === "1" || height === "0")) return null;
-  let raw = attr(attrs, "src") || attr(attrs, "data-src") || attr(attrs, "data-lazy-src");
+  const srcAttr = attr(attrs, "src");
+  const lazy = attr(attrs, "data-src") || attr(attrs, "data-lazy-src") ||
+    srcsetPick(attr(attrs, "data-srcset"));
+  // Lazy-loaded images carry a placeholder in src (data URI,
+  // spacer/blank gif) and the real photo in data-src/srcset.
+  const placeholder = srcAttr === "" || srcAttr.startsWith("data:") ||
+    /(?:placeholder|spacer|blank|transparent|1x1|pixel)\.[a-z]+(?:\?|$)/i.test(srcAttr);
+  let raw = placeholder && lazy !== "" ? lazy : srcAttr || lazy;
   if (raw === "" || raw.startsWith("data:")) {
-    const srcset = attr(attrs, "srcset") || attr(attrs, "data-srcset");
-    raw = (srcset.split(",")[0] ?? "").trim().split(/\s+/)[0] ?? "";
+    raw = srcsetPick(attr(attrs, "srcset") || attr(attrs, "data-srcset"));
   }
   const src = resolveTarget(raw, base, "image");
   if (src === null) return null;
@@ -654,6 +675,17 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
     }
   }
   const hadForm = /<form\b/i.test(html);
+  // <base href> re-roots every relative link/image on the page.
+  let effectiveBase = pageUrl;
+  const baseHref = /<base\b([^>]*)>/i.exec(html)?.[1];
+  if (baseHref) {
+    try {
+      const resolved = new URL(attr(baseHref, "href"), pageUrl);
+      if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+        effectiveBase = resolved.toString();
+      }
+    } catch { /* keep the page URL as base */ }
+  }
 
   let work = html
     .replace(/<!--[\s\S]*?-->/g, " ")
@@ -661,6 +693,16 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
     .replace(/<(input|link|meta)\b[^>]*>/gi, " ");
   const body = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(work)?.[1];
   if (body !== undefined) work = body;
+  // <picture><source srcset><img …></picture>: keep the best source
+  // candidate with the img's alt text, as one ordinary image.
+  work = work.replace(/<picture\b[^>]*>([\s\S]*?)<\/picture>/gi, (_m, inner: string) => {
+    const imgAttrs = /<img\b([^>]*)>/i.exec(inner)?.[1] ?? "";
+    const sourceSrcset = /<source\b([^>]*)>/i.exec(inner)?.[1];
+    const candidate = sourceSrcset ? srcsetPick(attr(sourceSrcset, "srcset")) : "";
+    const alt = attr(imgAttrs, "alt");
+    const src = candidate || attr(imgAttrs, "src") || attr(imgAttrs, "data-src");
+    return src === "" ? " " : `<img src="${src.replace(/"/g, "&quot;")}" alt="${alt.replace(/"/g, "&quot;")}">`;
+  });
 
   const [headers, afterHeader] = takeRegions(work, "header");
   const [footers, afterFooter] = takeRegions(afterHeader, "footer");
@@ -668,9 +710,9 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
 
   const headerHtml = headers.join("\n");
   const footerHtml = footers.join("\n");
-  const navLinks = extractLinks(navs.join("\n"), pageUrl);
-  const headerLinks = extractLinks(headerHtml, pageUrl);
-  const footerLinks = extractLinks(footerHtml, pageUrl);
+  const navLinks = extractLinks(navs.join("\n"), effectiveBase);
+  const headerLinks = extractLinks(headerHtml, effectiveBase);
+  const footerLinks = extractLinks(footerHtml, effectiveBase);
   const headerText = textLines(
     headerHtml.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " "),
   ).filter((line) => !headerLinks.some((l) => l.text === line));
@@ -687,13 +729,25 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
   let links = 0;
   let truncated = false;
   let consumedUntil = -1;
-  const tokenRe =
-    /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>|<p\b[^>]*>([\s\S]*?)<\/p>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<ul\b[^>]*>([\s\S]*?)<\/ul>|<ol\b[^>]*>([\s\S]*?)<\/ol>|<img\b([^>]*)>|<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  // Headings/paragraphs/quotes may be unclosed in real-world HTML
+  // (<h1>Title<p>Text<p>More): content runs to the close tag or
+  // the next block-level start, whichever comes first. Tables
+  // (price lists) become list blocks, one item per row.
+  const blockStop = String.raw`(?=<p\b|<h[1-6]\b|<ul\b|<ol\b|<div\b|<section\b|<article\b|<table\b|<blockquote\b|<\/(?:div|section|article|main|body)>|$)`;
+  const tokenRe = new RegExp(
+    String.raw`<h([1-6])\b[^>]*>([\s\S]*?)(?:<\/h\1>|${blockStop})` +
+    String.raw`|<p\b[^>]*>([\s\S]*?)(?:<\/p>|${blockStop})` +
+    String.raw`|<blockquote\b[^>]*>([\s\S]*?)(?:<\/blockquote>|${blockStop})` +
+    String.raw`|<ul\b[^>]*>([\s\S]*?)<\/ul>|<ol\b[^>]*>([\s\S]*?)<\/ol>` +
+    String.raw`|<table\b[^>]*>([\s\S]*?)<\/table>` +
+    String.raw`|<img\b([^>]*)>|<a\b([^>]*)>([\s\S]*?)<\/a>`,
+    "gi",
+  );
   for (const match of main.matchAll(tokenRe)) {
     const at = match.index ?? 0;
     if (at < consumedUntil) continue;
     consumedUntil = at + match[0].length;
-    const [, level, headingHtml, pHtml, quoteHtml, ulHtml, olHtml, imgAttrs, aAttrs, aHtml] = match;
+    const [, level, headingHtml, pHtml, quoteHtml, ulHtml, olHtml, tableHtml, imgAttrs, aAttrs, aHtml] = match;
     if (level !== undefined) {
       const text = cleanText(headingHtml as string);
       if (text === "") continue;
@@ -709,14 +763,25 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
       blocks.push({ kind: "paragraph", text: text.slice(0, 2000) });
     } else if (ulHtml !== undefined || olHtml !== undefined) {
       const items: string[] = [];
-      for (const item of ((ulHtml ?? olHtml) as string).matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+      for (const item of ((ulHtml ?? olHtml) as string).matchAll(/<li\b[^>]*>([\s\S]*?)(?:<\/li>|(?=<li\b)|$)/gi)) {
         const text = cleanText(item[1] as string);
         if (text !== "" && !items.includes(text)) items.push(text.slice(0, 300));
         if (items.length >= MAX_LIST_ITEMS) break;
       }
       if (items.length > 0) blocks.push({ kind: "list", items });
+    } else if (tableHtml !== undefined) {
+      const items: string[] = [];
+      for (const row of tableHtml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+        const cells = [...(row[1] as string).matchAll(/<t[hd]\b[^>]*>([\s\S]*?)(?:<\/t[hd]>|(?=<t[hd]\b)|$)/gi)]
+          .map((cell) => cleanText(cell[1] as string))
+          .filter(Boolean);
+        const text = cells.join(" — ");
+        if (text !== "" && !items.includes(text)) items.push(text.slice(0, 300));
+        if (items.length >= MAX_LIST_ITEMS) break;
+      }
+      if (items.length > 0) blocks.push({ kind: "list", items });
     } else if (imgAttrs !== undefined) {
-      const image = imageFromTag(imgAttrs, pageUrl);
+      const image = imageFromTag(imgAttrs, effectiveBase);
       if (!image || seenImages.has(image.src)) continue;
       if (images >= MAX_IMAGES) { truncated = true; continue; }
       seenImages.add(image.src);
@@ -725,11 +790,11 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
     } else if (aAttrs !== undefined) {
       const inner = aHtml as string;
       const text = cleanText(inner);
-      const url = resolveTarget(attr(aAttrs, "href"), pageUrl, "link");
+      const url = resolveTarget(attr(aAttrs, "href"), effectiveBase, "link");
       if (text === "") {
         // Image wrapped in a link: keep the image, drop the wrapper.
         const img = /<img\b([^>]*)>/i.exec(inner);
-        const image = img ? imageFromTag(img[1] as string, pageUrl) : null;
+        const image = img ? imageFromTag(img[1] as string, effectiveBase) : null;
         if (image && !seenImages.has(image.src) && images < MAX_IMAGES) {
           seenImages.add(image.src);
           images += 1;
@@ -746,6 +811,21 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
         url,
         button: isButtonLink(aAttrs, text),
       });
+    }
+  }
+
+  // Div-soup pages (text in plain divs/spans, no headings or
+  // paragraphs at all) still carry readable content: take the
+  // text lines in order — first as the heading, rest as
+  // paragraphs — instead of reporting "built with JavaScript".
+  if (!blocks.some((b) => b.kind === "heading" || b.kind === "paragraph")) {
+    const lines = textLines(main).filter((line) => line.length >= 3);
+    if (lines.length > 0) {
+      blocks.unshift(
+        { kind: "heading", level: 1, text: (lines[0] as string).slice(0, 300) },
+        ...lines.slice(1).map((line) => ({ kind: "paragraph" as const, text: line.slice(0, 2000) })),
+      );
+      warnings.push("That page kept its text in plain boxes rather than headings and paragraphs, so it was imported as plain text — check the order and add headings in the Builder.");
     }
   }
 

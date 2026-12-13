@@ -7,7 +7,7 @@
  * exist (MODAL + ONCLICK OPEN, COUNTER, EFFECT REVEAL WORDS,
  * ONCLICK SHARE, FORM) or plain styled containers (progress bar,
  * price list). Honest limits are pinned in the descriptions: the
- * popup opens on click only, the animated headline reveals words
+ * popup opens on click or automatic triggers, the animated headline reveals words
  * but does not rotate them, and the login form posts to the
  * owner's own endpoint — the page does not check passwords.
  * Placeholders invent no prices or facts.
@@ -124,9 +124,9 @@ describe("builder checklist widgets", () => {
   });
 
   it("descriptions state the honest limits", () => {
-    // Popup: click only — no timed/scroll/exit trigger engine.
-    expect(builderBlock("popup").description).toMatch(/click only/i);
-    expect(builderBlock("popup").description).toMatch(/no timed, scroll or exit/i);
+    // Popup: click plus automatic triggers with frequency rules.
+    expect(builderBlock("popup").description).toMatch(/automatic triggers/i);
+    expect(builderBlock("popup").description).toMatch(/exit intent/i);
     // Animated headline: word reveal, not rotating words.
     expect(builderBlock("animated-headline").description).toMatch(/do not rotate/i);
     // Login form: posts to the owner's endpoint; no password check here.

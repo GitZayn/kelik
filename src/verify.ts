@@ -413,6 +413,10 @@ export function deriveInteractions(
     if (sticky > 0) kinds.add("sticky");
     if (countOf(/data-auto=/g) > 0) kinds.add("autotabs");
     if (countOf(/data-fx-words=/g) > 0) kinds.add("words");
+    const display = countOf(/data-kelik-display=/g);
+    if (display > 0) kinds.add("display");
+    if (countOf(/data-kelik-popup=/g) > 0) kinds.add("popup");
+    count += display;
     count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
   } else {
     const ixs = [...doc.matchAll(/"ix":"([A-Z]+)(?::[^"]*)?"/g)];
@@ -466,6 +470,10 @@ export function deriveInteractions(
     if (sticky > 0) kinds.add("sticky");
     if (countOf(/"auto":\d/g) > 0) kinds.add("autotabs");
     if (countOf(/"wr":1/g) > 0) kinds.add("words");
+    const display = countOf(/"dsp":/g);
+    if (display > 0) kinds.add("display");
+    if (countOf(/"pop":/g) > 0) kinds.add("popup");
+    count += display;
     count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
   }
   return { kinds: [...kinds].sort(), count };

@@ -198,11 +198,20 @@ describe("hosted theme gallery syncs with themes.ts", () => {
     expect(app).toContain("theme-mock-header");
     expect(app).toContain("st.homepageSections.map");
     expect(app).toContain("themeFontName(preset.fonts.heading)");
-    expect(app).toContain("st.shop.layout");
-    expect(app).toContain("st.blog.layout");
     expect(app).toContain("themeMediaBackground(preset)");
+    // Bundled artwork on every card + installed into the project on apply.
+    expect(app).toContain("./themes/${preset.id}-hero.svg");
+    expect(app).toContain("./themes/${preset.id}-detail.svg");
+    expect(app).toContain("installThemeArtwork(preset)");
     expect(builderCss).toContain(".theme-mock");
+    expect(builderCss).toContain(".theme-mock-img");
     expect(builderCss).toContain(".theme-preview-panel");
+    // Internal structure ids are build data: never rendered as text.
+    for (const leak of ["esc(st.header.style)", "esc(st.hero.type)", "esc(st.shop.layout)",
+      "esc(st.blog.layout)", "esc(st.footer.style)", "esc(st.image.treatment)", "<li>${esc(sec)}</li>"]) {
+      expect(app, leak).not.toContain(leak);
+    }
+    expect(app).toContain("themeSectionLabel(sec)");
   });
 
   it("previews before apply, with English risk confirm and content note", () => {
@@ -211,7 +220,7 @@ describe("hosted theme gallery syncs with themes.ts", () => {
     expect(app).toContain("previewThemeOnPage");
     expect(app).toContain("nothing saved yet");
     expect(app).toContain("Risk warning: applying");
-    expect(app).toContain("content stay exactly as they are and are never reordered");
+    expect(app).toContain("other pages are never reordered");
     expect(app).toContain("Content preserved:");
     expect(app).toContain("applyThemePresetConfirmed");
     expect(app).toContain("riskConfirm(`Apply the \"${preset.name}\" theme?`");

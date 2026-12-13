@@ -1,0 +1,971 @@
+/**
+ * Kelik Studio — full theme apply (pure, browser-safe).
+ *
+ * Applying a theme is a restructure, not a recolour:
+ *  - the homepage's existing sections are reordered into the
+ *    theme's homepage section order (hero first, then the theme's
+ *    services/gallery/reviews/… slots, call-to-action last).
+ *    Every section and every word is kept exactly once — sections
+ *    are matched to theme slots by what they already contain
+ *    (headings, accordion, prices, reviews…), never rewritten,
+ *    and unmatched sections keep their relative order.
+ *  - sections/header/footer/shop/blog blocks are given the theme's
+ *    classes (hero, section/section-alt, cta-band, site-header,
+ *    site-footer, shop-grid/product-card/product-price,
+ *    blog-grid/post-card/post-meta, shop-theme) and the inline
+ *    background/colour/padding/alignment props that would fight
+ *    the theme are removed from those blocks, so the theme CSS
+ *    actually wins in the compiled page.
+ *  - the theme class library (themeClassSpecs) is the single
+ *    source for both the editor Studio (themes.ts turns specs
+ *    into ClassDefNodes for the styles file/layout) and the
+ *    hosted Studio (which installs the referenced classes into
+ *    each page's STYLES block as text). It includes the shop and
+ *    blog hook classes (k-shop-grid/k-shop-card/k-shop-price/
+ *    k-shop-photo/k-shop-badge, k-bind-rows) whose built-in
+ *    defaults are :where() rules, so these theme rules override
+ *    them in the compiled CSS.
+ *
+ * No Node, no DOM: the same module runs in tests, the editor
+ * backend and the hosted browser Studio.
+ */
+
+export interface ThemeApplyPalette {
+  brand: string;
+  accent: string;
+  paper: string;
+  ink: string;
+  surface: string;
+  muted: string;
+  onBrand: string;
+}
+
+export interface ThemeApplyStructure {
+  hero: { type: string; composition: string; align: "left" | "center" };
+  header: { style: string; align: "left" | "center" };
+  footer: { style: string; align: "left" | "center" };
+  homepageSections: string[];
+  image: {
+    treatment: string;
+    aspect: string;
+    gradientAngle: number;
+    pattern: "none" | "rules" | "dots" | "diagonal" | "grid" | "checks";
+  };
+  typography: {
+    headingTransform: "none" | "uppercase";
+    headingStyle: "normal" | "italic";
+    bodyLineHeight: string;
+  };
+  shop: { layout: string; columns: number; cardStyle: string; priceStyle: string };
+  blog: { layout: string; columns: number; cardStyle: string; metaStyle: string };
+}
+
+export interface ThemeApplyPreset {
+  id: string;
+  name: string;
+  palette: Omit<ThemeApplyPalette, "onBrand">;
+  fonts: { heading: string; body: string };
+  radius: string;
+  buttonRadius: string;
+  shadow: "soft" | "card" | "none";
+  sectionPadding: string;
+  headingTracking: string;
+  dark?: boolean;
+  layout: {
+    containerWidth: string;
+    baseSize: string;
+    h1Size: string;
+    h2Size: string;
+    h3Size: string;
+    headingAlign: "left" | "center";
+    headingWeight: string;
+    navSize: string;
+    header: "plain" | "brand" | "dark" | "border";
+    cardPadding: string;
+    eyebrowTracking: string;
+  };
+  structure?: ThemeApplyStructure;
+}
+
+/** Structure for any preset; legacy/imported presets get a derived one. */
+export function themeStructureOf(preset: ThemeApplyPreset): ThemeApplyStructure {
+  if (preset.structure) return JSON.parse(JSON.stringify(preset.structure)) as ThemeApplyStructure;
+  return {
+    hero: { type: "standard-hero", composition: "single-column", align: preset.layout.headingAlign },
+    header: { style: `legacy-${preset.layout.header}`, align: "left" },
+    footer: { style: "standard-footer", align: "left" },
+    homepageSections: ["hero", "services", "reviews", "cta"],
+    image: { treatment: "standard-frame", aspect: "4/3", gradientAngle: 135, pattern: "none" },
+    typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.65" },
+    shop: { layout: "standard-grid", columns: 3, cardStyle: "standard-card", priceStyle: "standard-price" },
+    blog: { layout: "standard-cards", columns: 3, cardStyle: "standard-card", metaStyle: "standard-meta" },
+  };
+}
+
+/** Header/footer colours per structure style (all contrast-safe pairs). */
+export function themeChromeColoursOf(
+  preset: ThemeApplyPreset,
+  palette: ThemeApplyPalette,
+): { headerBg: string; headerFg: string; headerBorder: string; footerBg: string; footerFg: string; footerBorder: string } {
+  const style = themeStructureOf(preset).header.style;
+  const foot = themeStructureOf(preset).footer.style;
+  const header =
+    style === "ink-banner-accent-rule"
+      ? { bg: palette.ink, fg: palette.paper, border: `6px solid ${palette.accent}` }
+      : style === "corporate-brand-bar"
+        ? { bg: palette.brand, fg: palette.onBrand, border: `3px solid ${palette.accent}` }
+        : style === "dark-stage-bar"
+          ? { bg: "#0B1220", fg: "#EAF1FF", border: `1px solid ${palette.brand}` }
+          : style === "masthead-hairline"
+            ? { bg: palette.paper, fg: palette.ink, border: `3px solid ${palette.ink}` }
+            : style === "soft-paper-bar"
+              ? { bg: palette.surface, fg: palette.ink, border: `1px solid ${palette.accent}` }
+              : { bg: palette.paper, fg: palette.ink, border: "0px solid transparent" };
+  const footer =
+    foot === "brand-cta-footer"
+      ? { bg: palette.brand, fg: palette.onBrand, border: `6px solid ${palette.accent}` }
+      : foot === "single-line-inverse" || foot === "corporate-columns"
+        ? { bg: palette.ink, fg: palette.paper, border: `3px solid ${palette.accent}` }
+        : foot === "dark-terminal"
+          ? { bg: palette.surface, fg: palette.ink, border: `1px solid ${palette.brand}` }
+          : foot === "warm-contact-card"
+            ? { bg: palette.surface, fg: palette.ink, border: `1px solid ${palette.accent}` }
+            : { bg: palette.surface, fg: palette.ink, border: `3px solid ${palette.ink}` };
+  return {
+    headerBg: header.bg, headerFg: header.fg, headerBorder: header.border,
+    footerBg: footer.bg, footerFg: footer.fg, footerBorder: footer.border,
+  };
+}
+
+/** Human label for a homepage section slug — internal ids such as
+ * "lead-story" are build data and must never reach the screen. */
+export function themeSectionLabel(slug: string): string {
+  const labels: Record<string, string> = {
+    hero: "Welcome", "lead-story": "Lead story", "pull-quote": "Reader quote",
+    "article-index": "Latest articles", "newsletter-cta": "Newsletter signup",
+    "product-grid": "Shop the range", "offer-band": "Special offer",
+    reviews: "Customer reviews", faq: "Questions answered", cta: "Get started",
+    gallery: "Gallery", about: "About us", "services-list": "Services",
+    contact: "Contact", services: "Our services", visit: "Visit us",
+    "work-grid": "Recent work", capabilities: "What we do",
+    process: "How it works", testimonial: "Client words",
+    "services-grid": "Our services", stats: "Numbers that matter",
+    "case-studies": "Case studies", team: "Meet the team",
+  };
+  return labels[slug]
+    ?? slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** Presets with bundled artwork in studio/themes/ (hero + detail). */
+export const THEME_ARTWORK_IDS: ReadonlySet<string> = new Set([
+  "editorial", "bold-commerce", "minimal-portfolio",
+  "warm-local", "dark-studio", "classic-corporate",
+]);
+
+/** CSS-generated media asset (gradient + pattern), never a hotlink/photo. */
+export function themeMediaBackgroundOf(preset: ThemeApplyPreset, palette: ThemeApplyPalette): string {
+  const img = themeStructureOf(preset).image;
+  const base = `linear-gradient(${img.gradientAngle}deg, ${palette.brand}, ${palette.accent})`;
+  const wash = "rgba(255,255,255,0.22)";
+  switch (img.pattern) {
+    case "rules": return `linear-gradient(0deg, ${wash} 0%, ${wash} 8%, transparent 8%, transparent 22%, ${wash} 22%, ${wash} 30%, transparent 30%), ${base}`;
+    case "diagonal": return `linear-gradient(45deg, ${wash} 0%, ${wash} 18%, transparent 18%, transparent 42%, ${wash} 42%, ${wash} 60%, transparent 60%), ${base}`;
+    case "dots": return `radial-gradient(circle at 22% 28%, rgba(255,255,255,0.55) 0%, transparent 34%), radial-gradient(circle at 78% 72%, rgba(255,255,255,0.35) 0%, transparent 42%), ${base}`;
+    case "grid": return `linear-gradient(0deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), linear-gradient(90deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), ${base}`;
+    case "checks": return `linear-gradient(90deg, ${wash} 0%, ${wash} 25%, transparent 25%, transparent 50%, ${wash} 50%, ${wash} 75%, transparent 75%), ${base}`;
+    default: return `linear-gradient(${img.gradientAngle}deg, ${palette.surface}, ${palette.paper})`;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Theme class library (single source: editor + hosted)                */
+/* ------------------------------------------------------------------ */
+
+export interface ThemeClassProp {
+  name: string;
+  value: string;
+  /** Design-token name the editor styles file references instead of the literal. */
+  token?: string;
+}
+
+export interface ThemeClassSpec {
+  name: string;
+  extends?: string;
+  props: ThemeClassProp[];
+  mobile?: ThemeClassProp[];
+  hover?: ThemeClassProp[];
+}
+
+const p = (name: string, value: string, token?: string): ThemeClassProp =>
+  token ? { name, value, token } : { name, value };
+
+/**
+ * The class library a theme installs. Every class is derived from
+ * the preset's structure, so the six themes install visibly
+ * different hero/media/card/shop/blog styling — including the
+ * k-shop and k-bind-rows hook classes the compiled shop grid and
+ * blog post rows actually use.
+ */
+export function themeClassSpecs(preset: ThemeApplyPreset, palette: ThemeApplyPalette): ThemeClassSpec[] {
+  const st = themeStructureOf(preset);
+  const cardBorder = preset.dark ? "#26355A" : "#E3E7EF";
+  const chrome = themeChromeColoursOf(preset, palette);
+  const media = themeMediaBackgroundOf(preset, palette);
+  const heroBg =
+    st.hero.type === "full-bleed-offer" ? palette.brand
+    : st.hero.type === "quiet-gallery" || st.hero.type === "masthead-column" ? palette.paper
+    : palette.surface;
+  const heroFg = st.hero.type === "full-bleed-offer" ? palette.onBrand : palette.ink;
+  const cardAlign = st.hero.align;
+  const ratios = Array.from({ length: st.shop.columns }, () => "1fr").join(",");
+  const blogRatios = Array.from({ length: st.blog.columns }, () => "1fr").join(",");
+  const shopGap = st.shop.columns >= 4 ? "18px" : "26px";
+  const blogGap = st.blog.columns === 1 ? "0px" : "24px";
+  const priceSize = st.shop.priceStyle === "big-badge" ? "26px" : st.shop.priceStyle === "quiet-under" ? "16px" : "20px";
+  const priceFont = st.shop.priceStyle === "serif-inline" || st.shop.priceStyle === "mono-price"
+    ? preset.fonts.heading : preset.fonts.body;
+  const cardBg = preset.dark ? palette.surface : "#FFFFFF";
+  const productCardProps: ThemeClassProp[] = [
+    p("BACKGROUND", cardBg),
+    p("BORDER", st.shop.cardStyle === "borderless-tile" ? "0px solid transparent" : `1px solid ${cardBorder}`),
+    p("BORDERTOP", st.shop.cardStyle === "ruled-row" ? `3px solid ${palette.ink}` : `1px solid ${cardBorder}`),
+    p("RADIUS", preset.radius), p("PADDING", preset.layout.cardPadding),
+    p("SHADOW", preset.shadow), p("ALIGN", cardAlign),
+  ];
+  const priceProps: ThemeClassProp[] = [
+    p("COLOR", palette.brand, "brand"), p("WEIGHT", "800"), p("SIZE", priceSize),
+    p("FONT", priceFont),
+    p("BACKGROUND", st.shop.priceStyle === "pill-price" || st.shop.priceStyle === "big-badge" ? palette.surface : "transparent"),
+    p("RADIUS", st.shop.priceStyle === "pill-price" ? "999px" : preset.buttonRadius),
+    p("PADDING", st.shop.priceStyle === "pill-price" || st.shop.priceStyle === "big-badge" ? "6px 14px" : "0px"),
+  ];
+  const badgeProps: ThemeClassProp[] = [
+    p("BACKGROUND", palette.accent), p("COLOR", palette.paper),
+    p("RADIUS", preset.buttonRadius), p("PADDING", "4px 12px"),
+    p("SIZE", "13px"), p("WEIGHT", "700"),
+    p("TRANSFORM", st.typography.headingTransform === "uppercase" ? "uppercase" : "none"),
+    p("LETTERSPACING", preset.layout.eyebrowTracking),
+  ];
+  const postCardProps: ThemeClassProp[] = [
+    p("PADDING", st.blog.columns === 1 ? "26px 0" : preset.layout.cardPadding),
+    p("ALIGN", st.blog.layout === "warm-cards" || st.blog.layout === "magazine-cards" ? "center" : "left"),
+    p("BORDERBOTTOM", st.blog.cardStyle === "ruled-entry" ? `1px solid ${palette.ink}` : `1px solid ${cardBorder}`),
+  ];
+  return [
+    { name: "section", props: [p("PADDING", preset.sectionPadding)], mobile: [p("PADDING", "36px 0")] },
+    { name: "section-alt", extends: "section", props: [p("BACKGROUND", palette.surface)] },
+    {
+      name: "site-header",
+      props: [
+        p("BACKGROUND", chrome.headerBg), p("COLOR", chrome.headerFg),
+        p("BORDERBOTTOM", chrome.headerBorder), p("ALIGN", st.header.align),
+        p("FONT", preset.fonts.heading),
+      ],
+    },
+    {
+      name: "site-footer",
+      props: [
+        p("BACKGROUND", chrome.footerBg), p("COLOR", chrome.footerFg),
+        p("BORDERTOP", chrome.footerBorder), p("ALIGN", st.footer.align),
+        p("PADDING", st.footer.style === "single-line-inverse" ? "18px 0" : "40px 0"),
+      ],
+    },
+    {
+      name: "hero",
+      props: [
+        p("BACKGROUND", heroBg), p("COLOR", heroFg), p("ALIGN", st.hero.align),
+        p("PADDING", preset.sectionPadding), p("RADIUS", preset.radius),
+        p("BORDERBOTTOM", chrome.headerBorder),
+      ],
+      mobile: [p("PADDING", "36px 0")],
+    },
+    {
+      name: "eyebrow",
+      props: [
+        p("COLOR", palette.brand, "brand"), p("WEIGHT", "700"), p("SIZE", "14px"),
+        p("LETTERSPACING", preset.layout.eyebrowTracking),
+        p("TRANSFORM", st.typography.headingTransform === "uppercase" ? "uppercase" : "none"),
+      ],
+    },
+    {
+      // Bundled theme artwork (studio/themes/<id>-hero.svg, installed
+      // into the project as assets/theme-<id>-hero.svg on apply) over
+      // the palette gradient, which stays as the fallback layer.
+      name: "theme-media",
+      props: [
+        p("BACKGROUND", media),
+        ...(THEME_ARTWORK_IDS.has(preset.id)
+          ? [p("BACKGROUNDIMAGE", `assets/theme-${preset.id}-hero.svg`),
+             p("BGSIZE", "cover"), p("BGPOSITION", "center")]
+          : []),
+        p("ASPECT", st.image.aspect), p("RADIUS", preset.radius),
+        p("BORDER", `1px solid ${cardBorder}`), p("SHADOW", preset.shadow), p("WIDTH", "100%"),
+      ],
+    },
+    {
+      name: "hero-photo",
+      props: [
+        p("RADIUS", preset.radius), p("SHADOW", preset.shadow),
+        p("BORDER", `1px solid ${cardBorder}`), p("ASPECT", st.image.aspect),
+      ],
+    },
+    {
+      name: "card",
+      props: [
+        p("BACKGROUND", cardBg), p("BORDER", `1px solid ${cardBorder}`),
+        p("BORDERTOP", st.shop.cardStyle === "ruled-row" ? `3px solid ${palette.ink}` : `1px solid ${cardBorder}`),
+        p("RADIUS", preset.radius), p("PADDING", preset.layout.cardPadding),
+        p("SHADOW", preset.shadow), p("ALIGN", cardAlign),
+      ],
+      hover: [p("LIFT", "3px")],
+      mobile: [p("PADDING", "18px")],
+    },
+    { name: "review-card", extends: "card", props: [p("BACKGROUND", palette.surface)] },
+    {
+      name: "cta-band",
+      props: [
+        p("BACKGROUND", palette.brand, "brand"), p("COLOR", palette.onBrand),
+        p("RADIUS", preset.radius),
+        p("PADDING", st.hero.align === "center" ? "44px" : "32px"),
+        p("ALIGN", st.hero.align),
+      ],
+      mobile: [p("PADDING", "22px")],
+    },
+    // Shop template styling (distinct layout/columns/card/price per theme).
+    {
+      name: "shop-grid",
+      props: [p("DISPLAY", "grid"), p("GAP", shopGap), p("RATIOS", ratios)],
+      mobile: [p("RATIOS", "1fr")],
+    },
+    { name: "product-card", props: productCardProps, hover: [p("LIFT", "3px")] },
+    { name: "product-media", extends: "theme-media", props: [] },
+    { name: "product-price", props: priceProps },
+    { name: "product-badge", props: badgeProps },
+    // Blog template styling (distinct layout/columns/card/meta per theme).
+    {
+      name: "blog-grid",
+      props: [p("DISPLAY", "grid"), p("GAP", blogGap), p("RATIOS", blogRatios)],
+      mobile: [p("RATIOS", "1fr")],
+    },
+    { name: "post-card", extends: "card", props: postCardProps },
+    {
+      name: "post-meta",
+      props: [
+        p("COLOR", palette.muted, "muted"), p("SIZE", "14px"),
+        p("LETTERSPACING", st.blog.metaStyle === "dateline" ? "0.18em" : "0.02em"),
+        p("TRANSFORM", st.blog.metaStyle === "dateline" || st.blog.metaStyle === "small-caps-line" ? "uppercase" : "none"),
+        p("FONT", st.blog.metaStyle === "mono-meta" ? preset.fonts.heading : preset.fonts.body),
+      ],
+    },
+    {
+      name: "tag-chip",
+      props: [
+        p("BACKGROUND", palette.surface), p("COLOR", palette.ink),
+        p("RADIUS", preset.buttonRadius), p("PADDING", "4px 12px"),
+        p("SIZE", "13px"), p("WEIGHT", "600"),
+      ],
+    },
+    {
+      name: "post-body",
+      props: [
+        p("SIZE", preset.layout.baseSize), p("LINEHEIGHT", st.typography.bodyLineHeight),
+        p("FONT", preset.fonts.body),
+      ],
+    },
+    // Shop container + compiled-shop hook classes. The built-in
+    // shop CSS defaults are :where() rules, so these win.
+    {
+      name: "shop-theme",
+      props: [
+        p("BACKGROUND", palette.paper), p("COLOR", palette.ink),
+        p("RADIUS", preset.radius), p("PADDING", preset.layout.cardPadding),
+        p("FONT", preset.fonts.body), p("ALIGN", cardAlign),
+      ],
+    },
+    {
+      name: "k-shop-grid",
+      props: [p("DISPLAY", "grid"), p("GAP", shopGap), p("RATIOS", ratios)],
+      mobile: [p("RATIOS", "1fr")],
+    },
+    { name: "k-shop-card", props: productCardProps, hover: [p("LIFT", "3px")] },
+    { name: "k-shop-price", props: priceProps },
+    {
+      name: "k-shop-photo",
+      props: [
+        p("RADIUS", preset.radius), p("ASPECT", st.image.aspect),
+        p("SHADOW", preset.shadow), p("BORDER", `1px solid ${cardBorder}`),
+      ],
+    },
+    { name: "k-shop-badge", props: badgeProps },
+    // Blog post rows hook class (BIND rows in the compiled page).
+    {
+      name: "k-bind-rows",
+      props: [p("DISPLAY", "grid"), p("GAP", blogGap), p("RATIOS", blogRatios)],
+      mobile: [p("RATIOS", "1fr")],
+    },
+  ];
+}
+
+/** Class names a theme apply manages (replaced on every apply). */
+export const THEME_MANAGED_CLASSES: ReadonlySet<string> = new Set([
+  "section", "section-alt", "site-header", "site-footer", "hero", "eyebrow",
+  "theme-media", "hero-photo", "card", "review-card", "cta-band",
+  "shop-grid", "product-card", "product-media", "product-price", "product-badge",
+  "blog-grid", "post-card", "post-meta", "tag-chip", "post-body",
+  "shop-theme", "k-shop-grid", "k-shop-card", "k-shop-price", "k-shop-photo",
+  "k-shop-badge", "k-bind-rows",
+]);
+
+function escapeKelikString(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+}
+
+/** Emit a STYLES block (text) from class specs, at the given indent. */
+export function themeStylesBlockText(specs: ThemeClassSpec[], indent = ""): string {
+  const out: string[] = [`${indent}STYLES`];
+  for (const spec of specs) {
+    const ext = spec.extends ? ` EXTENDS "${escapeKelikString(spec.extends)}"` : "";
+    out.push(`${indent}    CLASS "${escapeKelikString(spec.name)}"${ext}`);
+    for (const prop of spec.props) {
+      out.push(`${indent}        ${prop.name} "${escapeKelikString(prop.value)}"`);
+    }
+    for (const [variant, props] of [["HOVER", spec.hover], ["MOBILE", spec.mobile]] as const) {
+      if (!props || props.length === 0) continue;
+      out.push(`${indent}        ${variant}`);
+      for (const prop of props) {
+        out.push(`${indent}            ${prop.name} "${escapeKelikString(prop.value)}"`);
+      }
+      out.push(`${indent}        END ${variant}`);
+    }
+    out.push(`${indent}    END CLASS`);
+  }
+  out.push(`${indent}END STYLES`);
+  return out.join("\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Source restructure                                                  */
+/* ------------------------------------------------------------------ */
+
+interface SourceBlock {
+  keyword: string;
+  /** Line range [start, end] inclusive. */
+  start: number;
+  end: number;
+  indent: string;
+}
+
+function lineKeyword(line: string): { indent: string; keyword: string } | null {
+  const match = /^([ \t]*)([A-Z][A-Z0-9]*)\b/.exec(line);
+  if (!match) return null;
+  return { indent: match[1] as string, keyword: match[2] as string };
+}
+
+/**
+ * End line of the block starting at `start`: Kelik blocks close
+ * with END at the same indent they opened, and children are
+ * always indented deeper, so the matching END is the first END
+ * line back at the opening indent. A leaf (next line no deeper,
+ * and no immediate END) ends on its own line.
+ */
+function blockEnd(lines: string[], start: number): number {
+  const head = lineKeyword(lines[start] as string);
+  if (!head) return start;
+  let sawChild = false;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    if (line.trim() === "" || line.trim().startsWith("//")) continue;
+    const kw = lineKeyword(line);
+    const indent = kw?.indent ?? line.match(/^[ \t]*/)?.[0] ?? "";
+    if (indent.length > head.indent.length) { sawChild = true; continue; }
+    if (indent === head.indent && /^END\b/.test(line.trim())) return i;
+    return sawChild ? i - 1 : start;
+  }
+  return lines.length - 1;
+}
+
+/** Direct children blocks of the container at `parentStart`. */
+function childBlocks(lines: string[], parentStart: number): SourceBlock[] {
+  const parentEnd = blockEnd(lines, parentStart);
+  const children: SourceBlock[] = [];
+  let childIndent: string | null = null;
+  let i = parentStart + 1;
+  while (i < parentEnd) {
+    const line = lines[i] as string;
+    if (line.trim() === "" || line.trim().startsWith("//")) { i += 1; continue; }
+    const kw = lineKeyword(line);
+    if (!kw) { i += 1; continue; }
+    if (childIndent === null) childIndent = kw.indent;
+    if (kw.indent.length > childIndent.length) { i += 1; continue; }
+    const end = blockEnd(lines, i);
+    children.push({ keyword: kw.keyword, start: i, end, indent: kw.indent });
+    i = end + 1;
+  }
+  return children;
+}
+
+function quotedStrings(text: string): string[] {
+  return [...text.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) =>
+    (m[1] as string).replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
+}
+
+const STRIP_PROPS = new Set([
+  "BACKGROUND", "COLOR", "PADDING", "ALIGN", "RADIUS", "BORDER",
+  "BORDERTOP", "BORDERBOTTOM", "SHADOW",
+]);
+
+/**
+ * Set the theme class on a block (keeping the owner's own classes,
+ * dropping classes a previous theme apply managed) and strip the
+ * direct inline props that would override the theme class.
+ */
+function themeBlockLines(
+  lines: string[],
+  themeClass: string | null,
+  options: { strip?: boolean } = {},
+): string[] {
+  const head = lineKeyword(lines[0] as string);
+  if (!head) return lines;
+  const childIndent = `${head.indent}    `;
+  const out: string[] = [lines[0] as string];
+  let classWritten = false;
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    const kw = lineKeyword(line);
+    const isDirect = kw !== null && kw.indent === childIndent;
+    if (isDirect && kw.keyword === "CLASS") {
+      if (classWritten) continue;
+      classWritten = true;
+      const existing = quotedStrings(line).join(" ").split(/\s+/).filter(Boolean)
+        .filter((name) => !THEME_MANAGED_CLASSES.has(name));
+      const names = [...(themeClass ? [themeClass] : []), ...existing];
+      if (names.length > 0) out.push(`${childIndent}CLASS "${names.join(" ")}"`);
+      continue;
+    }
+    if (options.strip !== false && isDirect && STRIP_PROPS.has(kw.keyword)) continue;
+    out.push(line);
+  }
+  if (themeClass && !classWritten) {
+    out.splice(1, 0, `${childIndent}CLASS "${themeClass}"`);
+  }
+  return out;
+}
+
+/** Add a class to a leaf/block line set without stripping props. */
+function addClassToBlock(lines: string[], themeClass: string): string[] {
+  return themeBlockLines(lines, themeClass, { strip: false });
+}
+
+const PRICE_RE = /(?:£|\$|€)\s?\d/;
+const DATE_RE = /\b(?:\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})\b/i;
+
+/** Convert a one-line P/TEXT leaf to block form carrying a class. */
+function classedLeafLine(line: string, themeClass: string): string[] | null {
+  const match = /^([ \t]*)(P|TEXT)\s+("(?:[^"\\]|\\.)*")\s*$/.exec(line);
+  if (!match) return null;
+  const [, indent, tag, text] = match as unknown as [string, string, string, string];
+  return [
+    `${indent}${tag}`,
+    `${indent}    TEXT ${text}`,
+    `${indent}    CLASS "${themeClass}"`,
+    `${indent}END ${tag}`,
+  ];
+}
+
+/**
+ * Theme the card columns inside a section: COLUMNS of DIV cards
+ * becomes a shop/blog grid (DIV + theme grid class, so the theme
+ * column count wins over COLUMNS' inline repeat) or keeps COLUMNS
+ * with themed cards for generic sections.
+ */
+function themeSectionCards(lines: string[], kind: "shop" | "blog" | "review" | "card"): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const kw = lineKeyword(lines[i] as string);
+    const isColumns = kw?.keyword === "COLUMNS";
+    const isGridDiv = kw?.keyword === "DIV" &&
+      lines.slice(i, Math.min(i + 3, lines.length)).some((l) => /CLASS "(?:[^"]*\s)?(?:shop-grid|blog-grid)(?:\s[^"]*)?"/.test(l));
+    if (!isColumns && !isGridDiv) { out.push(lines[i] as string); i += 1; continue; }
+    const end = blockEnd(lines, i);
+    const blockLines = lines.slice(i, end + 1);
+    const gridClass = kind === "shop" ? "shop-grid" : kind === "blog" ? "blog-grid" : null;
+    const cardClass = kind === "shop" ? "product-card" : kind === "blog" ? "post-card"
+      : kind === "review" ? "review-card" : "card";
+    // Rename the wrapper when it becomes a theme grid.
+    const head = lineKeyword(blockLines[0] as string) as { indent: string; keyword: string };
+    let wrapped = blockLines;
+    if (gridClass) {
+      wrapped = blockLines.map((line, index) => {
+        if (index === 0) return line.replace(/\bCOLUMNS\b/, "DIV");
+        if (index === blockLines.length - 1) return line.replace(/\bEND COLUMNS\b/, "END DIV");
+        return line;
+      });
+      wrapped = themeBlockLines(wrapped, gridClass, { strip: false });
+    }
+    // Theme each direct DIV card + its price/date leaf.
+    const children = childBlocks(wrapped, 0).filter((c) => c.keyword === "DIV");
+    const rebuilt: string[] = [];
+    let cursor = 0;
+    for (const child of children) {
+      rebuilt.push(...wrapped.slice(cursor, child.start));
+      let cardLines = wrapped.slice(child.start, child.end + 1);
+      if (/\b(?:H2|H3|P|TEXT|IMAGE)\b/.test(cardLines.join("\n"))) {
+        cardLines = themeBlockLines(cardLines, cardClass);
+        if (kind === "shop" || kind === "blog") {
+          const leafClass = kind === "shop" ? "product-price" : "post-meta";
+          const leafRe = kind === "shop" ? PRICE_RE : DATE_RE;
+          cardLines = cardLines.flatMap((line) => {
+            if (/CLASS "/.test(line)) return [line];
+            const text = quotedStrings(line).join(" ");
+            if (!leafRe.test(text)) return [line];
+            return classedLeafLine(line, leafClass) ?? [line];
+          });
+        }
+      }
+      rebuilt.push(...cardLines);
+      cursor = child.end + 1;
+    }
+    rebuilt.push(...wrapped.slice(cursor));
+    out.push(...rebuilt);
+    i = end + 1;
+  }
+  return out;
+}
+
+/* Section role classification -------------------------------------- */
+
+const ROLE_KEYWORDS: [RegExp, RegExp][] = [
+  [/^hero$/, /\bh1\b/],
+  [/lead-story|featured/, /./],
+  [/pull-quote|quote/, /["“]|quote|testimonial|review|customers say|what .* say/],
+  [/article-index|blog|news|posts|journal/, /blog|news|article|post|journal|stories/],
+  [/offer-band/, /offer|discount|% off|sale|deal|save \d/],
+  [/newsletter|cta|call-to-action/, /contact|book|order|call|get started|get in touch|subscribe|newsletter|enquire|quote today|start today|need .* today/],
+  [/product|shop|store/, /product|shop the|our range|buy|£|\$|€|prices?\b|bouquets?|collection/],
+  [/gallery|work-grid|portfolio|showcase/, /gallery|portfolio|our work|recent work|projects|photos|before and after/],
+  [/services|capabilities/, /services|what we do|capabilities|we offer|our work includes/],
+  [/stats|numbers/, /\d+\+|\d+%|years of|projects completed|happy clients|in numbers/],
+  [/case-studies|results/, /case stud|results|success stor/],
+  [/team/, /team|meet the|our people/],
+  [/about|story/, /about|who we are|our story|since \d{4}/],
+  [/reviews|testimonials/, /review|testimonial|customers say|what .* say|stars|rated/],
+  [/faq|questions/, /faq|frequently asked|common questions|questions|accordion/],
+  [/visit|location/, /visit|find us|opening hours|our address|where to find/],
+  [/^contact$/, /contact|get in touch|opening hours|visit/],
+  [/process|how-it-works|steps/, /process|how it works|steps|how we work/],
+];
+
+function sectionScore(slug: string, text: string, keywords: string): number {
+  let score = 0;
+  for (const [slugRe, textRe] of ROLE_KEYWORDS) {
+    if (slugRe.test(slug) && (textRe.test(text) || textRe.test(keywords))) score += 4;
+  }
+  // Slug words appearing in the section's own headings/text.
+  for (const word of slug.split("-")) {
+    if (word.length >= 4 && text.includes(word)) score += 1;
+  }
+  if (slug.includes("faq") && keywords.includes("accordion")) score += 4;
+  // Strong other-role signals keep a section out of generic slots:
+  // an FAQ accordion is not a lead story, reviews are not services.
+  if (keywords.includes("accordion") && !slug.includes("faq")) score -= 6;
+  if (/customers say|testimonial/.test(text) && !/review|testimonial|quote/.test(slug)) score -= 4;
+  if (/lead-story|featured/.test(slug) && !/h2/.test(keywords)) score -= 4;
+  if ((slug.includes("product") || slug.includes("shop")) && PRICE_RE.test(text)) score += 3;
+  return score;
+}
+
+export type ThemePageKind = "home" | "shop" | "blog" | "page";
+
+export interface ApplyThemeStructureOptions {
+  /** Restructure section order (homepage only). */
+  isHomepage?: boolean;
+  pageKind?: ThemePageKind;
+  /**
+   * Install the referenced theme classes into the page STYLES
+   * block (hosted Studio). Editor Studio installs classes into
+   * the shared styles file/layout instead and passes false.
+   */
+  installStyles?: boolean;
+}
+
+function detectPageKind(source: string, options: ApplyThemeStructureOptions): ThemePageKind {
+  if (options.pageKind) return options.pageKind;
+  if (options.isHomepage) return "home";
+  if (/^[ \t]*SHOP\s+"/m.test(source)) return "shop";
+  if (/CLASS "(?:[^"]*\s)?(?:post-card|blog-grid)(?:\s[^"]*)?"/.test(source)) return "blog";
+  if (/CLASS "(?:[^"]*\s)?(?:product-card|shop-grid)(?:\s[^"]*)?"/.test(source)) return "shop";
+  return "page";
+}
+
+function roleCardKind(slug: string, pageKind: ThemePageKind): "shop" | "blog" | "review" | "card" {
+  if (/product|shop|store/.test(slug) || pageKind === "shop") return "shop";
+  if (/article|blog|news|posts|journal/.test(slug) || pageKind === "blog") return "blog";
+  if (/review|testimonial|pull-quote/.test(slug)) return "review";
+  return "card";
+}
+
+/**
+ * Restructure + theme one page source. Content text is preserved
+ * exactly; only section order (homepage), theme classes and the
+ * inline props/classes a previous theme apply managed change.
+ */
+export function applyThemeStructureToSource(
+  source: string,
+  preset: ThemeApplyPreset,
+  palette: ThemeApplyPalette,
+  options: ApplyThemeStructureOptions = {},
+): string {
+  const st = themeStructureOf(preset);
+  const pageKind = detectPageKind(source, options);
+  const lines = source.split("\n");
+  const bodyStart = lines.findIndex((line) => /^[ \t]*BODY[ \t]*$/.test(line));
+  if (bodyStart === -1) return source;
+  const bodyEnd = blockEnd(lines, bodyStart);
+  const topChildren = childBlocks(lines, bodyStart);
+
+  // Sections live either directly in BODY or inside one MAIN.
+  const main = topChildren.find((c) => c.keyword === "MAIN");
+  const sectionParent = main && childBlocks(lines, main.start).some((c) => c.keyword === "SECTION" || c.keyword === "DIV")
+    ? main
+    : null;
+  const parentStart = sectionParent ? sectionParent.start : bodyStart;
+  const siblings = sectionParent ? childBlocks(lines, sectionParent.start) : topChildren;
+  const sectionBlocks = siblings.filter((c) => c.keyword === "SECTION" || c.keyword === "DIV");
+
+  // --- classify + order (homepage) ---
+  const infos = sectionBlocks.map((block, index) => {
+    const text = lines.slice(block.start, block.end + 1).join("\n");
+    return {
+      block,
+      index,
+      text,
+      lower: quotedStrings(text).join(" ").toLowerCase(),
+      keywords: text.toLowerCase(),
+      hasH1: /^[ \t]*H1\b/m.test(text),
+      hasLink: /^[ \t]*(?:LINK|BUTTON)\b/m.test(text),
+      slug: "",
+    };
+  });
+  let ordered = [...infos];
+  if (options.isHomepage && infos.length > 1) {
+    const used = new Set<number>();
+    const matched: typeof infos = [];
+    for (const slug of st.homepageSections) {
+      let best: (typeof infos)[number] | null = null;
+      let bestScore = 0;
+      for (const info of infos) {
+        if (used.has(info.index)) continue;
+        let score = sectionScore(slug, info.lower, info.keywords);
+        if (slug === "hero") score = info.hasH1 ? 100 : info.index === 0 ? 50 : 0;
+        if (/cta|newsletter/.test(slug)) {
+          if (info.hasLink) score += 2;
+          if (info.index === infos.length - 1) score += 2;
+        }
+        if (score > bestScore) { bestScore = score; best = info; }
+      }
+      if (best && bestScore > 0) {
+        best.slug = slug;
+        used.add(best.index);
+        matched.push(best);
+      }
+    }
+    const unmatched = infos.filter((info) => !used.has(info.index));
+    const lastMatched = matched[matched.length - 1];
+    if (lastMatched && /cta|newsletter|offer/.test(lastMatched.slug) && unmatched.length > 0) {
+      ordered = [...matched.slice(0, -1), ...unmatched, lastMatched];
+    } else {
+      ordered = [...matched, ...unmatched];
+    }
+    if (matched.length === 0) ordered = [...infos];
+  }
+  // A final linked section with no matched slot is the page's
+  // call to action (e.g. Minimal Portfolio's contact slot never
+  // matches an "Order now" band) — it takes the cta-band class.
+  if (options.isHomepage && ordered.length > 1 &&
+      !ordered.some((info) => /cta|newsletter|offer|^contact$/.test(info.slug))) {
+    const last = ordered[ordered.length - 1] as (typeof ordered)[number];
+    if (last.hasLink && last.slug === "") last.slug = "cta";
+  }
+  // Hero slug for the first section even when not reordering.
+  if (ordered.length > 0 && !ordered.some((info) => info.slug === "hero")) {
+    const hero = ordered.find((info) => info.hasH1) ?? ordered[0];
+    if (hero && (options.isHomepage || pageKind === "home")) hero.slug = "hero";
+  }
+
+  // --- transform each section ---
+  let alternate = 0;
+  const transformed = new Map<number, string[]>();
+  for (const info of ordered) {
+    let sectionLines = lines.slice(info.block.start, info.block.end + 1);
+    const isHero = info.slug === "hero";
+    const isCta = /cta|newsletter|offer|^contact$/.test(info.slug);
+    const themeClass = isHero ? "hero" : isCta ? "cta-band"
+      : alternate % 2 === 0 ? "section" : "section-alt";
+    if (!isHero && !isCta) alternate += 1;
+    sectionLines = themeBlockLines(sectionLines, themeClass);
+    sectionLines = themeSectionCards(sectionLines, roleCardKind(info.slug, pageKind));
+    if (isHero) {
+      const joined = sectionLines.join("\n");
+      if (/^[ \t]*IMAGE\b/m.test(joined) && !/CLASS "(?:[^"]*\s)?hero-photo(?:\s[^"]*)?"/.test(joined)) {
+        // Theme the hero photo's treatment (radius/aspect/shadow).
+        const imageAt = sectionLines.findIndex((line) => /^[ \t]*IMAGE\b/.test(line));
+        if (imageAt !== -1) {
+          const imageEnd = blockEnd(sectionLines, imageAt);
+          const imageLines = addClassToBlock(sectionLines.slice(imageAt, imageEnd + 1), "hero-photo");
+          sectionLines = [
+            ...sectionLines.slice(0, imageAt),
+            ...imageLines,
+            ...sectionLines.slice(imageEnd + 1),
+          ];
+        }
+      } else if (!/theme-media/.test(joined)) {
+        // Generated media asset (gradient/pattern from the palette):
+        // the theme's image treatment, no invented photo.
+        const head = lineKeyword(sectionLines[0] as string) as { indent: string };
+        const childIndent = `${head.indent}    `;
+        sectionLines = [
+          ...sectionLines.slice(0, -1),
+          `${childIndent}DIV`,
+          `${childIndent}    CLASS "theme-media"`,
+          `${childIndent}END DIV`,
+          sectionLines[sectionLines.length - 1] as string,
+        ];
+      }
+    }
+    transformed.set(info.index, sectionLines);
+  }
+
+  // --- rebuild the parent, sections in their new order, every
+  // other block (header/footer/shop/form/…) anchored in place ---
+  const parentEnd = blockEnd(lines, parentStart);
+  const rebuilt: string[] = [lines[parentStart] as string];
+  let cursor = parentStart + 1;
+  let sectionSlot = 0;
+  for (const sibling of siblings) {
+    rebuilt.push(...lines.slice(cursor, sibling.start));
+    if (sibling.keyword === "SECTION" || sibling.keyword === "DIV") {
+      const info = ordered[sectionSlot] as (typeof infos)[number];
+      sectionSlot += 1;
+      rebuilt.push(...(transformed.get(info.index) as string[]));
+    } else if (sibling.keyword === "HEADER" || sibling.keyword === "FOOTER") {
+      rebuilt.push(...themeBlockLines(
+        lines.slice(sibling.start, sibling.end + 1),
+        sibling.keyword === "HEADER" ? "site-header" : "site-footer",
+      ));
+    } else if (sibling.keyword === "SHOP") {
+      rebuilt.push(...addClassToBlock(lines.slice(sibling.start, sibling.end + 1), "shop-theme"));
+    } else if (sibling.keyword === "BIND") {
+      rebuilt.push(...addClassToBlock(lines.slice(sibling.start, sibling.end + 1), "blog-grid"));
+    } else {
+      rebuilt.push(...lines.slice(sibling.start, sibling.end + 1));
+    }
+    cursor = sibling.end + 1;
+  }
+  rebuilt.push(...lines.slice(cursor, parentEnd + 1));
+
+  let nextLines = [
+    ...lines.slice(0, parentStart),
+    ...rebuilt,
+    ...lines.slice(parentEnd + 1),
+  ];
+
+  // Header/footer/shop/bind outside MAIN (when sections are in MAIN).
+  if (sectionParent) {
+    nextLines = themeChromeBlocks(nextLines, bodyStart);
+  }
+
+  let next = nextLines.join("\n");
+  if (options.installStyles) {
+    next = installThemeStyles(next, preset, palette);
+  }
+  return next;
+}
+
+/** Theme HEADER/FOOTER/SHOP/BIND blocks that sit outside MAIN. */
+function themeChromeBlocks(lines: string[], bodyStart: number): string[] {
+  const children = childBlocks(lines, bodyStart);
+  const out: string[] = [];
+  let cursor = 0;
+  for (const child of children) {
+    out.push(...lines.slice(cursor, child.start));
+    const blockLines = lines.slice(child.start, child.end + 1);
+    if (child.keyword === "HEADER" || child.keyword === "FOOTER") {
+      out.push(...themeBlockLines(blockLines, child.keyword === "HEADER" ? "site-header" : "site-footer"));
+    } else if (child.keyword === "SHOP") {
+      out.push(...addClassToBlock(blockLines, "shop-theme"));
+    } else if (child.keyword === "BIND") {
+      out.push(...addClassToBlock(blockLines, "blog-grid"));
+    } else {
+      out.push(...blockLines);
+    }
+    cursor = child.end + 1;
+  }
+  out.push(...lines.slice(cursor));
+  return out;
+}
+
+/**
+ * Install the theme classes this page actually uses into its
+ * STYLES block (hosted Studio): referenced classes + the shop/
+ * blog hook classes + EXTENDS bases. The owner's own classes are
+ * kept verbatim; classes a previous theme apply managed are
+ * replaced, so re-applying never duplicates or leaves stale CSS.
+ */
+export function installThemeStyles(
+  source: string,
+  preset: ThemeApplyPreset,
+  palette: ThemeApplyPalette,
+): string {
+  const specs = themeClassSpecs(preset, palette);
+  const specByName = new Map(specs.map((spec) => [spec.name, spec]));
+  const referenced = new Set<string>();
+  for (const match of source.matchAll(/CLASS "([^"]*)"/g)) {
+    for (const name of (match[1] as string).split(/\s+/).filter(Boolean)) referenced.add(name);
+  }
+  if (/^[ \t]*SHOP\s+"/m.test(source)) {
+    for (const name of ["k-shop-grid", "k-shop-card", "k-shop-price", "k-shop-photo", "k-shop-badge"]) {
+      referenced.add(name);
+    }
+  }
+  if (/^[ \t]*BIND\s+"/m.test(source)) referenced.add("k-bind-rows");
+  // EXTENDS closure.
+  const wanted = new Set<string>();
+  const queue = [...referenced].filter((name) => specByName.has(name));
+  while (queue.length > 0) {
+    const name = queue.pop() as string;
+    if (wanted.has(name)) continue;
+    wanted.add(name);
+    const base = specByName.get(name)?.extends;
+    if (base && specByName.has(base)) queue.push(base);
+  }
+  const themeSpecs = specs.filter((spec) => wanted.has(spec.name));
+
+  const lines = source.split("\n");
+  const stylesStart = lines.findIndex((line) => /^[ \t]*STYLES[ \t]*$/.test(line));
+  const bodyStart = lines.findIndex((line) => /^[ \t]*BODY[ \t]*$/.test(line));
+  const indent = bodyStart !== -1
+    ? (lineKeyword(lines[bodyStart] as string)?.indent ?? "")
+    : "";
+  if (stylesStart === -1) {
+    if (bodyStart === -1 || themeSpecs.length === 0) return source;
+    const block = themeStylesBlockText(themeSpecs, indent).split("\n");
+    return [...lines.slice(0, bodyStart), ...block, ...lines.slice(bodyStart)].join("\n");
+  }
+  const stylesEnd = blockEnd(lines, stylesStart);
+  // Keep the owner's own (non-theme-managed) class blocks verbatim.
+  const kept: string[] = [];
+  for (const child of childBlocks(lines, stylesStart)) {
+    if (child.keyword !== "CLASS") continue;
+    const name = quotedStrings(lines[child.start] as string)[0] ?? "";
+    if (!THEME_MANAGED_CLASSES.has(name)) {
+      kept.push(...lines.slice(child.start, child.end + 1));
+    }
+  }
+  const stylesIndent = lineKeyword(lines[stylesStart] as string)?.indent ?? indent;
+  const themeBlock = themeStylesBlockText(themeSpecs, stylesIndent).split("\n");
+  const merged = kept.length > 0
+    ? [...themeBlock.slice(0, -1), ...kept, themeBlock[themeBlock.length - 1] as string]
+    : themeBlock;
+  return [...lines.slice(0, stylesStart), ...merged, ...lines.slice(stylesEnd + 1)].join("\n");
+}

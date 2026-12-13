@@ -180,6 +180,12 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   // Spec 3.6 interaction props: element identity, scroll reveal,
   // conditional visibility and initial open/hidden state.
   "ID", "REVEAL", "SHOWIF", "OPEN", "HIDDEN",
+  // Display conditions: conditional visibility by page/user/device/…
+  "SHOWWHEN", "HIDEWHEN",
+  // Popup rule names parse anywhere so semantic analysis can
+  // report KL3180 (they belong on MODAL only) instead of a
+  // generic parse error.
+  "TRIGGER", "FREQUENCY", "DEVICE", "REFERRER", "SCHEDULE", "CLOSEAFTERSUBMIT",
   // Spec 3.7: accessible label for landmarks (KL3053).
   "ARIA",
   // Spec 3.11 FitLab pack: video hero, peek, mega, split, hover
@@ -195,6 +201,9 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR",
   "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM",
   "REVEALDURATION", "REVEALDELAY", "BREAKAFTER",
+  // Flex-item, mask/clip, skew/flip and custom-attribute props.
+  "ALIGNSELF", "ORDER", "FLEXGROW", "FLEXSHRINK", "FLEXBASIS",
+  "MASK", "CLIPPATH", "SKEWX", "SKEWY", "FLIP", "ATTR",
 ]);
 
 /** FORM delivery prop names (spec 3.5; DESTINATION spec 3.10), allowed as leading FORM prop lines. */
@@ -917,7 +926,9 @@ class Parser {
     // endpoint (or "web3forms") in Prop.value. Spec 3.20.4:
     // LINK/META/FOOTERLINK take the same two-string shape (LINK
     // an optional third string, the MIME type, in Prop.arg2).
-    if (name === "DESTINATION" || name === "LINK" || name === "META" || name === "FOOTERLINK") {
+    // ATTR "data-track" "hero" is the same shape: the attribute
+    // name lands in Prop.arg, its value in Prop.value.
+    if (name === "DESTINATION" || name === "LINK" || name === "META" || name === "FOOTERLINK" || name === "ATTR") {
       const nameToken = this.peek();
       if (nameToken.kind !== "String") {
         this.report(
@@ -2858,6 +2869,25 @@ class Parser {
           continue;
         }
         this.advance();
+        if (word === "ATTR") {
+          // ATTR "data-track" "hero": name in arg, value in value.
+          const attrValTok = this.peek();
+          if (attrValTok.kind !== "String") {
+            this.report("KL2001", `Expected a quoted attribute value after ATTR "${tokenText(valTok)}" in ${tag} block`, attrValTok.span);
+            this.skipToNextLine();
+            continue;
+          }
+          this.advance();
+          props.push({
+            name: word,
+            arg: tokenText(valTok),
+            value: tokenText(attrValTok),
+            span: spanBetween(keyTok.span, attrValTok.span),
+            valueSpan: attrValTok.span,
+          });
+          last = this.expectEndOfLine(tag, attrValTok);
+          continue;
+        }
         props.push({
           name: word,
           value: tokenText(valTok),
@@ -3149,7 +3179,7 @@ class Parser {
       }
     }
     this.expectEndOfLine("TABS", opener);
-    const props = [...inlineProps, ...this.parsePreludeProps(new Set(["ID", "ACTIVE", "CLASS", "AUTO"]))];
+    const props = [...inlineProps, ...this.parsePreludeProps(new Set(["ID", "ACTIVE", "CLASS", "AUTO", "SHOWWHEN", "HIDEWHEN"]))];
     const tabs: TabNode[] = [];
     let last: Token = opener;
     let closed = false;
@@ -3302,7 +3332,7 @@ class Parser {
     const opener = this.advance(); // ACCORDION
     this.blockStack.push("END ACCORDION");
     this.expectEndOfLine("ACCORDION", opener);
-    const props = this.parsePreludeProps(new Set(["ID", "MULTI", "OPEN", "CLASS"]));
+    const props = this.parsePreludeProps(new Set(["ID", "MULTI", "OPEN", "CLASS", "SHOWWHEN", "HIDEWHEN"]));
     const items: AccordionItemNode[] = [];
     let last: Token = opener;
     let closed = false;
@@ -3402,7 +3432,11 @@ class Parser {
     }
     if (id !== "") last = this.expectEndOfLine("MODAL", last);
     this.blockStack.push("END MODAL");
-    const props = this.parsePreludeProps(new Set([...CONTAINER_PROP_NAMES, "TITLE", "CLOSE"]));
+    const props = this.parsePreludeProps(new Set([
+      ...CONTAINER_PROP_NAMES, "TITLE", "CLOSE",
+      // Popup triggers/rules (automatic open, frequency, targeting).
+      "TRIGGER", "FREQUENCY", "DEVICE", "REFERRER", "SCHEDULE", "CLOSEAFTERSUBMIT",
+    ]));
     const { children, last: endLast, closed } = this.parseChildren("MODAL", opener);
     if (!closed) this.reportUnclosed("MODAL", "Unclosed MODAL block: missing END", opener.span);
     this.blockStack.pop();
