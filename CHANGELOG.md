@@ -1,5 +1,47 @@
 # Changelog
 
+## [3.20.10] — Studio parity release (2026-12-13)
+
+Four parity slices in one release, both Studios, Kelik backend
+throughout (language source + the website's own database,
+verify-gated publish):
+
+- **Builder depth:** nested element selection and styling
+  (headings, buttons, images and containers inside a section, via
+  navigator or canvas click; CSS panel, class/id and visibility
+  per device), per-side padding/margin with linked fields and
+  units, background image panel (URL/media, size, position,
+  overlay, alt, per device), flex/grid controls (direction,
+  justify, align-items, wrap, column ratios) and per-device
+  visibility with a navigator eye. New compiler props
+  `PADDINGTOP/RIGHT/BOTTOM/LEFT`, `DIRECTION`, `ALIGNITEMS`;
+  `JUSTIFY`/`WRAP`/`BGSIZE` widened; leaf blocks accept any
+  style prop line.
+- **Site tools:** sections/patterns library (save, insert,
+  starter packs, import/export), synced reusable blocks (edit
+  once, updates everywhere; detach keeps a copy), global styles
+  screen (colours, fonts, headings, buttons with contrast
+  warnings), menus (locations, nested and custom links), widget
+  areas, site settings, and permalinks with a redirects manager.
+- **People and content:** users screen with roles and
+  capabilities, invites and password reset; comments with
+  moderation queue, spam rules and discussion settings; posts
+  depth (categories/tags, featured, schedule report, revisions);
+  media depth (search, folders, bulk alt); whole-site
+  export/import bundle (the selected database does not move).
+- **Growth tools:** SEO screen (titles/meta templates, Open
+  Graph, sitemap, robots, schema, checks), booking (services,
+  availability, calendar, confirmations — no card data), form
+  builder depth (field types, conditional and multi-step forms,
+  spam scoring, inbox), content REST API with scoped keys and
+  docs, and a site health screen that reports "unknown" honestly
+  instead of faking a pass.
+- Honest limits and the remaining gap list stay in
+  `docs/BUILDER-GAP.md`; the internal parity map is
+  `docs/WP-PARITY-MAP.md`. Screenshot proof (desktop + 390) in
+  `studio/screenshots/{batch2,site-tools,parity-depth}` and
+  `studio/screenshots/growth-*.png`.
+
 ## [3.20.9] — Builder CSS panel (2026-12-13)
 
 - Builder now has a real CSS panel per element in both Studios:

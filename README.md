@@ -11,11 +11,19 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.20.9 implements spec 3.20. Kelik is two distinct
+Compiler 3.20.10 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
-Kelik Builder and Shop management inside it). New in 3.20:
+Kelik Builder and Shop management inside it). New in 3.20.10:
+Studio parity release — Builder nested element styling, per-side
+spacing, background image and flex/grid controls and per-device
+visibility; sections/patterns library, synced blocks, global
+styles, menus, widget areas, site settings and permalinks/
+redirects; users/roles, comments moderation, posts/media depth
+and whole-site export/import; SEO, booking, form builder,
+content REST API and site health screens — in both Studios.
+New in 3.20:
 language layer — the speed budget now measures **total page
 weight** (document + measured local subresources such as images
 and fonts + asset-variant bytes), so `BUDGET` is a contract on
