@@ -3,7 +3,6 @@ PAGE "Home"
 HEAD
     TITLE "{{project-name}} — Home"
     DESCRIPTION "Replace this with one sentence describing your business for search engines."
-    BADGE TRUE
 END HEAD
 LAYOUT "main"
 BODY

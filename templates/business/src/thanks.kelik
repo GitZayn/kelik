@@ -3,7 +3,6 @@ PAGE "Thanks"
 HEAD
     TITLE "Thanks | {{project-name}}"
     DESCRIPTION "Thank-you page shown after an enquiry."
-    BADGE TRUE
 END HEAD
 LAYOUT "main"
 BODY

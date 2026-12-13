@@ -3,7 +3,6 @@ PAGE "About"
 HEAD
     TITLE "About | {{project-name}}"
     DESCRIPTION "Replace this with one sentence about your story for search engines."
-    BADGE TRUE
 END HEAD
 LAYOUT "main"
 BODY
