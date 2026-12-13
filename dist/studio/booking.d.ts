@@ -48,6 +48,8 @@ export interface BookingSettings {
     /** IANA timezone label shown to customers, e.g. "Europe/London". */
     timezone: string;
     businessName: string;
+    /** Reminder schedule (see the reminders section below). */
+    reminders?: ReminderConfig;
 }
 export type BookingStatus = "pending" | "confirmed" | "cancelled";
 export interface Booking {
@@ -67,6 +69,8 @@ export interface Booking {
     createdAt: string;
     /** Short human reference, e.g. "BK-7F3K2". */
     reference: string;
+    /** Reminder keys already sent (see reminderKey / markReminderSent). */
+    remindersSent?: string[];
 }
 export interface BookingSlot {
     date: string;
@@ -146,3 +150,73 @@ export declare function bookingIcs(settings: BookingSettings, booking: Booking):
 export declare function bookingFormSource(settings: BookingSettings, endpoint?: string): string;
 /** Alias kept for readability at call sites. */
 export declare const validateSettings: typeof validateBookingSettings;
+/**
+ * Reminder schedule. Honest scope: this model only *queues*
+ * reminders — it works out which are due and writes the message.
+ * Actually sending needs the owner's own email/WhatsApp endpoint
+ * (or a tap on the wa.me link), exactly like confirmations.
+ */
+export declare const BOOKING_REMINDER_NOTE = "Reminders are queued here only. Sending needs your own email or WhatsApp endpoint (or tapping the WhatsApp link) \u2014 nothing is sent automatically from this screen.";
+export type ReminderChannel = "email" | "whatsapp";
+/** One reminder rule: send `channel` this many hours before start. */
+export interface ReminderRule {
+    id: string;
+    hoursBefore: number;
+    channel: ReminderChannel;
+    enabled: boolean;
+}
+/** The owner's reminder schedule. */
+export interface ReminderConfig {
+    enabled: boolean;
+    rules: ReminderRule[];
+}
+export declare const DEFAULT_REMINDER_CONFIG: ReminderConfig;
+/** Stable key stored on a booking once a reminder has been sent. */
+export declare function reminderKey(rule: ReminderRule): string;
+export declare function validateReminderConfig(config: ReminderConfig): string[];
+/** Coerce untrusted JSON (saved settings) into a reminder config. */
+export declare function parseReminderConfig(value: unknown): ReminderConfig;
+/** One reminder that is due to be sent now. */
+export interface DueReminder {
+    booking: Booking;
+    rule: ReminderRule;
+    /** Key to store via markReminderSent once sent. */
+    key: string;
+    channel: ReminderChannel;
+    /** Where it goes: email address or phone number as booked. */
+    to: string;
+    /** ISO time the reminder became due. */
+    dueAt: string;
+    /** ISO appointment start (business local wall-clock, as booked). */
+    startsAt: string;
+}
+/**
+ * Reminders due at `now`: confirmed bookings whose reminder time
+ * has arrived but whose appointment has not started yet, not
+ * already sent, with a reachable address for the channel
+ * (WhatsApp needs a phone number). Sorted by due time. This is
+ * the send queue — sending itself is the owner's endpoint.
+ */
+export declare function dueReminders(bookings: Booking[], now?: Date, config?: ReminderConfig): DueReminder[];
+/** Record that a reminder was sent, so it never queues twice. */
+export declare function markReminderSent(bookings: Booking[], bookingId: string, key: string): Booking[];
+/** Mark a whole due queue as sent (after the endpoint confirms). */
+export declare function markRemindersSent(bookings: Booking[], due: DueReminder[]): Booking[];
+/**
+ * The reminder message for one booking, ready for the owner's
+ * endpoint: email subject/text and a WhatsApp text + wa.me link
+ * (null when the booking has no usable address for that channel).
+ */
+export declare function reminderMessage(booking: Booking, settings?: Pick<BookingSettings, "businessName" | "timezone">): {
+    text: string;
+    email: {
+        to: string;
+        subject: string;
+        text: string;
+    } | null;
+    whatsapp: {
+        to: string;
+        text: string;
+        url: string;
+    } | null;
+};

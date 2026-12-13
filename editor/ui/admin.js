@@ -296,18 +296,27 @@
 
   /* ---------- app shell ---------- */
   var NAV = [
+    { id: "dashboard", label: "Dashboard", icon: "▤" },
     { id: "sites", label: "My Sites", icon: "▦" },
     { id: "create", label: "Create Website", icon: "+" },
     { id: "edit", label: "Edit", icon: "✎" },
     { id: "builder", label: "Builder", icon: "▦" },
-    { id: "themes", label: "Themes", icon: "◑" },
     { id: "posts", label: "Posts", icon: "✒" },
+    { id: "content-types", label: "Content types", icon: "▤" },
+    { id: "themes", label: "Themes", icon: "◑", group: "Appearance" },
+    { id: "theme-library", label: "Theme library", icon: "◑", group: "Appearance" },
+    { id: "site-editor", label: "Site editor", icon: "⌗", group: "Appearance" },
+    { id: "customizer", label: "Customizer / Global Styles", icon: "◐", group: "Appearance" },
+    { id: "appearance-menus", label: "Menus", icon: "≣", group: "Appearance" },
+    { id: "appearance-widgets", label: "Widgets", icon: "▦", group: "Appearance" },
+    { id: "headfooter", label: "Head & Footer", icon: "⌗", group: "Appearance" },
     { id: "comments", label: "Comments", icon: "✉" },
     { id: "media", label: "Media", icon: "▣" },
+    { id: "media-edit", label: "Edit media", icon: "▣" },
     { id: "shop", label: "Shop", icon: "◈" },
+    { id: "booking-reminders", label: "Booking", icon: "✉" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
     { id: "menus", label: "Pages", icon: "≣" },
-    { id: "headfooter", label: "Head & Footer", icon: "⌗" },
     { id: "database", label: "Database", icon: "▤" },
     { id: "inbox", label: "Form Inbox", icon: "✉" },
     { id: "users", label: "Users", icon: "⚿" },
@@ -369,12 +378,21 @@
       h("div", { class: "brand" }, [
         h("div", {}, [h("strong", { text: "Kelik Studio" }), h("span", { text: state.config.mode === "site" ? (state.config.siteName || "site admin") : "your websites, one home" })]),
       ]),
-    ].concat(navItems.map(function (n) {
-      return h("button", {
+    ].concat(navItems.flatMap(function (n, i) {
+      var items = [];
+      if (n.group && (!navItems[i - 1] || navItems[i - 1].group !== n.group)) {
+        items.push(h("div", {
+          class: "nav-group-heading", text: n.group,
+          style: "padding:14px 14px 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.65",
+        }));
+      }
+      items.push(h("button", {
         class: "nav-btn" + (state.view === n.id ? " active" : ""),
         type: "button",
+        style: n.group ? "padding-left:28px" : "",
         onclick: function () { state.view = n.id; renderShell(); },
-      }, [n.icon + "  " + n.label]);
+      }, [n.icon + "  " + n.label]));
+      return items;
     })).concat([
       h("div", { class: "spacer" }),
       h("div", { class: "user-line", text: "Logged in as " + (state.username || "") }),
@@ -399,12 +417,25 @@
     renderView(main);
   }
 
+  function parityCtx() {
+    return {
+      h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear,
+      siteApi: siteApi, state: state, renderShell: renderShell, needSite: needSite,
+    };
+  }
   function renderView(main) {
     clear(main);
     if (databaseSetupRequired() && ["sites", "create", "database"].indexOf(state.view) === -1) {
       state.view = "database";
       return renderDatabase(main);
     }
+    if (window.KelikParity) window.KelikParity.mountPalette(parityCtx());
+    if (state.view === "dashboard") return window.KelikParity.renderDashboard(main, parityCtx());
+    if (state.view === "content-types") return window.KelikParity.renderContentTypes(main, parityCtx());
+    if (state.view === "media-edit") return window.KelikParity.renderMediaEdit(main, parityCtx());
+    if (state.view === "theme-library") return window.KelikParity.renderThemeLibrary(main, parityCtx());
+    if (state.view === "site-editor") return window.KelikParity.renderSiteEditor(main, parityCtx());
+    if (state.view === "booking-reminders") return window.KelikParity.renderBookingReminders(main, parityCtx());
     if (state.view === "sites") return renderSites(main);
     if (state.view === "create") return renderCreate(main);
     if (state.view === "edit") return renderEdit(main);
@@ -424,6 +455,9 @@
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
     if (state.view === "sitetools") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state });
+    if (state.view === "customizer") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "design", heading: "Appearance — Customizer / Global Styles" });
+    if (state.view === "appearance-menus") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "menus", heading: "Appearance — Menus" });
+    if (state.view === "appearance-widgets") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "widgets", heading: "Appearance — Widgets" });
     if (state.view === "settings") return renderSettings(main);
   }
 
@@ -2344,6 +2378,15 @@
   }
 
   /* ---------- Posts (Blog) ---------- */
+  /* Mature list table (search, status/category filters, bulk
+     actions, quick edit) + full editor (featured image, excerpt,
+     schedule, revisions, permalink preview), mirroring the pure
+     model in src/studio/posts-admin.ts. Honest limit: the server
+     post store has no "trash" status yet, so Trash here moves a
+     post to Draft (private and recoverable) and says so — it is
+     never faked as a server trash can. Bulk actions call the
+     existing per-post endpoints (save/delete); there is no bulk
+     endpoint yet. */
   function renderPosts(main) {
     if (!state.siteId) return needSite(main);
     main.appendChild(h("h1", { text: "Posts" }));
@@ -2387,58 +2430,244 @@
         return;
       }
 
+      var ui = { status: "all", category: "", selected: {}, quickSlug: null };
       var editorHolder = h("div", {});
       var listHolder = h("div", {});
-      var search = textInput("", { placeholder: "Search posts…" });
-      var filter = h("select", { class: "input" }, [
-        h("option", { value: "all", text: "All posts" }),
-        h("option", { value: "live", text: "Live" }),
-        h("option", { value: "scheduled", text: "Scheduled" }),
-        h("option", { value: "draft", text: "Drafts" }),
+      var search = textInput("", { placeholder: "Search title, author, category, tag…" });
+      var categoryFilter = h("select", { class: "input" }, [
+        h("option", { value: "", text: "All categories" }),
+      ].concat((data.categories || []).map(function (c) {
+        return h("option", { value: c.name, text: c.name + " (" + c.count + ")" });
+      })));
+      var bulkAction = h("select", { class: "input" }, [
+        h("option", { value: "", text: "Bulk action…" }),
+        h("option", { value: "publish", text: "Publish now" }),
+        h("option", { value: "draft", text: "Move to Draft" }),
+        h("option", { value: "trash", text: "Move to Trash (= Draft, see note)" }),
+        h("option", { value: "delete", text: "Delete for good" }),
       ]);
 
-      function statusBadge(post) {
-        var labels = { live: "Live", scheduled: "Scheduled", draft: "Draft" };
-        return h("span", { class: "badge " + (post.displayStatus === "live" ? "badge-live" : "badge-draft"), text: labels[post.displayStatus] || post.displayStatus });
+      function statusLabel(post) {
+        return { live: "Live", scheduled: "Scheduled", draft: "Draft" }[post.displayStatus] || post.displayStatus;
+      }
+      function permalink(post) {
+        var base = (data.blog && data.blog.siteUrl ? String(data.blog.siteUrl).replace(/\/+$/, "") + "/" : "");
+        return base + "blog/" + (post.slug || "post") + ".html";
+      }
+      function counts() {
+        var c = { all: data.posts.length, live: 0, scheduled: 0, draft: 0 };
+        data.posts.forEach(function (p) { if (c[p.displayStatus] !== undefined) c[p.displayStatus] += 1; });
+        return c;
+      }
+      function shownPosts() {
+        var terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        return data.posts.filter(function (p) {
+          if (ui.status !== "all" && p.displayStatus !== ui.status) return false;
+          if (ui.category && !(p.categories || []).some(function (c) {
+            return c.toLowerCase() === ui.category.toLowerCase();
+          })) return false;
+          if (terms.length) {
+            var hay = [p.title, p.slug, p.author, p.excerpt, p.body,
+              (p.categories || []).join(" "), (p.tags || []).join(" ")].join("\n").toLowerCase();
+            if (!terms.every(function (t) { return hay.indexOf(t) !== -1; })) return false;
+          }
+          return true;
+        });
+      }
+      function savePostBody(post, patch) {
+        return Object.assign({
+          originalSlug: post.slug, slug: post.slug, title: post.title, body: post.body || "",
+          excerpt: post.excerpt || "", cover: post.cover || "", coverAlt: post.coverAlt || "",
+          categories: post.categories || [], tags: post.tags || [], author: post.author || "",
+          status: post.status, publishAt: post.publishAt || null,
+          seoTitle: post.seoTitle || "", seoDescription: post.seoDescription || "",
+          featured: !!post.featured,
+        }, patch || {});
+      }
+      function runSequential(jobs, doneText) {
+        var chain = Promise.resolve();
+        var failures = [];
+        jobs.forEach(function (job) {
+          chain = chain.then(function () {
+            return job().then(function (r) {
+              if (!r.ok) failures.push(r.error || "One post could not be updated.");
+            });
+          });
+        });
+        return chain.then(function () {
+          if (failures.length) {
+            clear(msg);
+            msg.appendChild(alertBox("bad", failures[0] + (failures.length > 1 ? " (" + failures.length + " posts failed)" : "")));
+            return;
+          }
+          renderShell();
+        });
+      }
+      function bulk(action, slugs) {
+        if (!slugs.length) { clear(msg); msg.appendChild(alertBox("bad", "Tick at least one post first.")); return; }
+        var noun = slugs.length === 1 ? "post" : "posts";
+        var risk = {
+          publish: slugs.length + " " + noun + " will go live straight away (any future schedule is cleared). Visitors and search engines can see them once you publish the site.",
+          draft: slugs.length + " " + noun + " will become private drafts. Once you publish the site, visitors following old links will get a not-found page.",
+          trash: slugs.length + " " + noun + " will move to Trash. Honest limit: this website's post store has no trash status yet, so they become private drafts — recoverable any time from Drafts, never deleted.",
+          "delete": slugs.length + " " + noun + " will be deleted for good. This cannot be undone. Visitors following old links will get a not-found page.",
+        }[action];
+        if (!window.confirm("Risk warning: " + risk + "\n\nContinue?")) return;
+        var jobs = slugs.map(function (slug) {
+          var post = data.posts.find(function (p) { return p.slug === slug; });
+          return function () {
+            if (action === "delete") return siteApi("/posts/delete", { method: "POST", body: { slug: slug } });
+            var patch = action === "publish"
+              ? { status: "published", publishAt: null }
+              : { status: "draft" }; // draft + trash (see note)
+            return siteApi("/posts/save", { method: "POST", body: savePostBody(post, patch) });
+          };
+        });
+        runSequential(jobs);
       }
 
       function drawList() {
         clear(listHolder);
-        var needle = search.value.toLowerCase();
-        var wanted = filter.value;
-        var shown = data.posts.filter(function (p) {
-          if (wanted !== "all" && p.displayStatus !== wanted) return false;
-          if (needle && (p.title + " " + p.slug + " " + (p.categories || []).join(" ")).toLowerCase().indexOf(needle) === -1) return false;
-          return true;
-        });
+        var c = counts();
+        var links = h("div", { class: "row" }, [
+          ["all", "All"], ["live", "Live"], ["scheduled", "Scheduled"], ["draft", "Drafts"],
+        ].map(function (pair) {
+          return h("button", {
+            class: "btn btn-small" + (ui.status === pair[0] ? "" : " btn-ghost"), type: "button",
+            text: pair[1] + " (" + c[pair[0]] + ")",
+            onclick: function () { ui.status = pair[0]; ui.selected = {}; drawList(); },
+          });
+        }));
+        listHolder.appendChild(links);
+        var shown = shownPosts();
         if (!shown.length) {
           listHolder.appendChild(h("p", { class: "sub", text: data.posts.length ? "No posts match." : "No posts yet — write your first one." }));
           return;
         }
-        shown.forEach(function (post) {
-          listHolder.appendChild(h("div", { class: "card post-row" }, [
-            h("div", { class: "spread" }, [
-              h("div", {}, [
-                h("h3", { text: post.title }),
-                h("div", { class: "sub", text: post.path + (post.publishAt ? " · " + new Date(post.publishAt).toLocaleString() : "") }),
-              ]),
-              statusBadge(post),
-            ]),
-            h("div", { class: "row" }, [
-              h("button", { class: "btn btn-small", type: "button", text: "Edit", onclick: function () { drawEditor(post); } }),
-              h("button", {
-                class: "btn btn-small btn-ghost", type: "button", text: "Delete",
-                onclick: function () {
-                  if (!window.confirm("Risk warning: delete \"" + post.title + "\"? The post is removed from your draft and, once published, from the live site and its listings.")) return;
-                  siteApi("/posts/delete", { method: "POST", body: { slug: post.slug } }).then(function (r) {
-                    if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
-                    renderShell();
-                  });
-                },
-              }),
-            ]),
-          ]));
+        var checkAll = h("input", { type: "checkbox", "aria-label": "Select all shown posts" });
+        checkAll.addEventListener("change", function () {
+          ui.selected = {};
+          if (checkAll.checked) shown.forEach(function (p) { ui.selected[p.slug] = true; });
+          drawList();
         });
+        var head = h("tr", {}, [h("th", {}, [checkAll]),
+          h("th", { text: "Title" }), h("th", { text: "Author" }), h("th", { text: "Categories" }),
+          h("th", { text: "Tags" }), h("th", { text: "Status" }), h("th", { text: "Date" })]);
+        var bodyRows = [];
+        shown.forEach(function (post) {
+          var check = h("input", { type: "checkbox", "aria-label": "Select " + post.title });
+          check.checked = !!ui.selected[post.slug];
+          check.addEventListener("change", function () { ui.selected[post.slug] = check.checked; });
+          var iso = post.publishAt || post.updatedAt;
+          var dateText = iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+          bodyRows.push(h("tr", {}, [
+            h("td", {}, [check]),
+            h("td", {}, [
+              h("strong", { text: post.title + (post.featured ? " · Featured" : "") }),
+              h("div", { class: "sub", text: permalink(post) }),
+              h("div", { class: "row" }, [
+                h("button", { class: "btn btn-small", type: "button", text: "Edit", onclick: function () { drawEditor(post); } }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Quick Edit",
+                  onclick: function () { ui.quickSlug = ui.quickSlug === post.slug ? null : post.slug; drawList(); },
+                }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Trash",
+                  onclick: function () { bulk("trash", [post.slug]); },
+                }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+                  onclick: function () { bulk("delete", [post.slug]); },
+                }),
+              ]),
+            ]),
+            h("td", { text: post.author || "—" }),
+            h("td", { text: (post.categories || []).join(", ") || "—" }),
+            h("td", { text: (post.tags || []).join(", ") || "—" }),
+            h("td", {}, [h("span", {
+              class: "badge " + (post.displayStatus === "live" ? "badge-live" : "badge-draft"),
+              text: statusLabel(post),
+            })]),
+            h("td", { text: dateText }),
+          ]));
+          if (ui.quickSlug === post.slug) bodyRows.push(quickEditRow(post));
+        });
+        var table = h("table", {
+          style: "width:100%;min-width:640px;border-collapse:collapse;text-align:left",
+        }, [h("thead", {}, [head]), h("tbody", {}, bodyRows)]);
+        listHolder.appendChild(h("div", { style: "overflow-x:auto" }, [table]));
+      }
+
+      function quickEditRow(post) {
+        var title = textInput(post.title);
+        var slug = textInput(post.slug);
+        var status = h("select", { class: "input" }, [
+          h("option", { value: "draft", text: "Draft" }),
+          h("option", { value: "published", text: "Published" }),
+          h("option", { value: "trash", text: "Trash (= Draft, see note)" }),
+        ]);
+        status.value = post.status || "draft";
+        var categories = textInput((post.categories || []).join(", "));
+        var tags = textInput((post.tags || []).join(", "));
+        var err = h("div", {});
+        var splitList = function (v) { return v.split(",").map(function (s) { return s.trim(); }).filter(Boolean); };
+        var cell = h("td", { colspan: "7" }, [
+          h("strong", { text: "Quick Edit" }), err,
+          field("Title", title),
+          field("Slug", slug),
+          field("Status", status),
+          field("Categories (comma separated)", categories),
+          field("Tags (comma separated)", tags),
+          h("div", { class: "row" }, [
+            h("button", {
+              class: "btn btn-small", type: "button", text: "Save quick edit",
+              onclick: function () {
+                var problems = validateEditorInput({
+                  title: title.value, slug: slug.value.trim(), status: status.value,
+                  categories: splitList(categories.value), tags: splitList(tags.value),
+                  excerpt: post.excerpt || "", cover: post.cover || "", coverAlt: post.coverAlt || "",
+                  publishAt: post.publishAt || null,
+                }, post.slug);
+                if (problems.length) { clear(err); err.appendChild(alertBox("bad", problems.join(" "))); return; }
+                siteApi("/posts/save", {
+                  method: "POST",
+                  body: savePostBody(post, {
+                    title: title.value.trim(), slug: slug.value.trim().toLowerCase(),
+                    status: status.value === "trash" ? "draft" : status.value,
+                    categories: splitList(categories.value), tags: splitList(tags.value),
+                  }),
+                }).then(function (r) {
+                  if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
+                  renderShell();
+                });
+              },
+            }),
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Cancel",
+              onclick: function () { ui.quickSlug = null; drawList(); },
+            }),
+          ]),
+        ]);
+        return h("tr", {}, [cell]);
+      }
+
+      function validateEditorInput(input, originalSlug) {
+        var problems = [];
+        if (!input.title.trim()) problems.push("Give the post a title first.");
+        if (input.title.trim().length > 200) problems.push("The title is over 200 characters — shorten it.");
+        if (input.slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug)) {
+          problems.push("The web address \"" + input.slug + "\" can only use lowercase letters, numbers and hyphens.");
+        }
+        var clash = data.posts.find(function (p) { return p.slug === input.slug && p.slug !== originalSlug; });
+        if (input.slug && clash) problems.push("Another post (\"" + clash.title + "\") already uses the web address \"" + input.slug + "\".");
+        if ((input.excerpt || "").trim().length > 500) problems.push("The summary is over 500 characters — shorten it.");
+        if (input.categories.length > 10) problems.push("Use at most 10 categories per post.");
+        if (input.tags.length > 10) problems.push("Use at most 10 tags per post.");
+        if (input.publishAt && isNaN(Date.parse(input.publishAt))) problems.push("The publish date is not a valid date.");
+        if (input.status === "published" && input.cover && !input.coverAlt.trim()) {
+          problems.push("Describe the featured image (alt text) before publishing — screen readers and search engines need it.");
+        }
+        return problems;
       }
 
       function drawEditor(post) {
@@ -2447,19 +2676,24 @@
         post = post || { slug: "", title: "", body: "", excerpt: "", cover: "", coverAlt: "", categories: [], tags: [], author: "", status: "draft", publishAt: null, seoTitle: "", seoDescription: "" };
         var title = textInput(post.title);
         var slug = textInput(post.slug, { placeholder: "auto from the title" });
+        var permalinkPreview = h("div", { class: "sub", text: "Permalink preview: " + permalink(post) });
+        slug.addEventListener("input", function () {
+          permalinkPreview.textContent = "Permalink preview: " + permalink({ slug: slug.value.trim() });
+        });
         var bodyArea = h("textarea", { class: "input post-body-input", rows: "14" });
         bodyArea.value = post.body || "";
         var excerpt = h("textarea", { class: "input", rows: "3" });
         excerpt.value = post.excerpt || "";
         var coverAlt = textInput(post.coverAlt || "");
         var coverState = { path: post.cover || "" };
-        var coverLabel = h("div", { class: "sub", text: coverState.path ? "Cover: " + coverState.path : "No cover photo (a branded placeholder is used)." });
+        var coverLabel = h("div", { class: "sub", text: coverState.path ? "Featured image: " + coverState.path : "No featured image (a branded placeholder is used)." });
         var categories = textInput((post.categories || []).join(", "));
         var tags = textInput((post.tags || []).join(", "));
         var author = textInput(post.author || "");
         var status = h("select", { class: "input" }, [
           h("option", { value: "draft", text: "Draft (private)" }),
           h("option", { value: "published", text: "Published" }),
+          h("option", { value: "trash", text: "Trash (= Draft, see note)" }),
         ]);
         status.value = post.status || "draft";
         var publishAt = h("input", { class: "input", type: "datetime-local" });
@@ -2470,37 +2704,72 @@
         var featured = h("input", { type: "checkbox" });
         featured.checked = !!post.featured;
         var err = h("div", {});
+        var revisionsHolder = h("div", {}, isNew ? [] : [h("p", { class: "sub", text: "Loading revisions…" })]);
+        if (!isNew) {
+          siteApi("/posts/revisions", { method: "POST", body: { slug: post.slug } }).then(function (r) {
+            clear(revisionsHolder);
+            revisionsHolder.appendChild(h("h3", { text: "Revisions" }));
+            if (!r.ok) { revisionsHolder.appendChild(alertBox("bad", r.error)); return; }
+            if (!r.revisions || !r.revisions.length) {
+              revisionsHolder.appendChild(h("p", { class: "sub", text: "No revisions yet — one is recorded every time you save this post." }));
+              return;
+            }
+            r.revisions.forEach(function (rev) {
+              revisionsHolder.appendChild(h("div", { class: "row" }, [
+                h("span", {
+                  text: new Date(rev.savedAt).toLocaleString() + " · " + (rev.savedBy || "") +
+                    " · “" + rev.title + "”" +
+                    (rev.changes && rev.changes.length ? " — differs now: " + rev.changes.join(", ") : ""),
+                }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Restore",
+                  onclick: function () {
+                    if (!window.confirm("Risk warning: restore this revision? It replaces the current post. The restore itself is recorded as a new revision, so nothing is lost.\n\nContinue?")) return;
+                    siteApi("/posts/revisions/restore", { method: "POST", body: { id: rev.id } }).then(function (rr) {
+                      if (!rr.ok) { clear(err); err.appendChild(alertBox("bad", rr.error)); return; }
+                      renderShell();
+                    });
+                  },
+                }),
+              ]));
+            });
+          }).catch(function () {
+            clear(revisionsHolder);
+            revisionsHolder.appendChild(alertBox("bad", "Revisions could not be loaded."));
+          });
+        }
 
         var card = h("div", { class: "card" }, [
           h("h3", { text: isNew ? "Write a post" : "Edit post" }),
           err,
           field("Title", title),
-          field("Web address (slug)", slug, "Lowercase letters, numbers and hyphens. Leave empty to use the title."),
+          field("Slug (web address)", slug, "Lowercase letters, numbers and hyphens. Leave empty to use the title."),
+          permalinkPreview,
           field("Post text", bodyArea, "Blank line = new paragraph. ## Heading · - list item · > quote · [link text](page.html) · ![photo description](assets/photo.jpg)"),
-          field("Summary (shown in the blog list)", excerpt, "Leave empty to use the first paragraph."),
+          field("Excerpt (summary shown in the blog list)", excerpt, "Leave empty to use the first paragraph."),
           coverLabel,
           h("div", { class: "row" }, [
             h("button", {
-              class: "btn btn-small", type: "button", text: "Choose cover from Media",
+              class: "btn btn-small", type: "button", text: "Choose featured image from Media",
               onclick: function () {
                 mediaPicker(function (m) {
                   coverState.path = m.path;
-                  coverLabel.textContent = "Cover: " + m.path;
+                  coverLabel.textContent = "Featured image: " + m.path;
                   if (!coverAlt.value && m.alt) coverAlt.value = m.alt;
                 });
               },
             }),
             h("button", {
-              class: "btn btn-small btn-ghost", type: "button", text: "No cover",
-              onclick: function () { coverState.path = ""; coverLabel.textContent = "No cover photo (a branded placeholder is used)."; },
+              class: "btn btn-small btn-ghost", type: "button", text: "No featured image",
+              onclick: function () { coverState.path = ""; coverLabel.textContent = "No featured image (a branded placeholder is used)."; },
             }),
           ]),
-          field("Cover photo description", coverAlt),
+          field("Featured image description (alt text)", coverAlt),
           field("Categories (comma separated)", categories),
           field("Tags (comma separated)", tags),
           field("Author", author),
           field("Status", status),
-          field("Publish on (leave empty to go live straight away)", publishAt, "A future date keeps the post hidden everywhere until then — pages, RSS and live data included."),
+          field("Schedule — publish on (leave empty to go live straight away)", publishAt, "A future date keeps the post hidden everywhere until then — pages, RSS and live data included."),
           field("Search title (optional)", seoTitle),
           field("Search description (optional)", seoDescription),
           h("label", { class: "row" }, [featured, " Featured post (shown first on the blog page)"]),
@@ -2509,21 +2778,29 @@
               class: "btn", type: "button", text: "Save post",
               onclick: function () {
                 var splitList = function (v) { return v.split(",").map(function (s) { return s.trim(); }).filter(Boolean); };
+                var input = {
+                  title: title.value, slug: slug.value.trim(), status: status.value,
+                  categories: splitList(categories.value), tags: splitList(tags.value),
+                  excerpt: excerpt.value, cover: coverState.path, coverAlt: coverAlt.value,
+                  publishAt: publishAt.value ? new Date(publishAt.value).toISOString() : null,
+                };
+                var problems = validateEditorInput(input, isNew ? "" : post.slug);
+                if (problems.length) { clear(err); err.appendChild(alertBox("bad", problems.join(" "))); return; }
                 siteApi("/posts/save", {
                   method: "POST",
                   body: {
                     originalSlug: isNew ? "" : post.slug,
-                    slug: slug.value.trim(),
+                    slug: input.slug,
                     title: title.value,
                     body: bodyArea.value,
                     excerpt: excerpt.value,
                     cover: coverState.path,
                     coverAlt: coverAlt.value,
-                    categories: splitList(categories.value),
-                    tags: splitList(tags.value),
+                    categories: input.categories,
+                    tags: input.tags,
                     author: author.value,
-                    status: status.value,
-                    publishAt: publishAt.value ? new Date(publishAt.value).toISOString() : null,
+                    status: status.value === "trash" ? "draft" : status.value,
+                    publishAt: input.publishAt,
                     seoTitle: seoTitle.value,
                     seoDescription: seoDescription.value,
                     featured: featured.checked,
@@ -2536,6 +2813,7 @@
             }),
             h("button", { class: "btn btn-ghost", type: "button", text: "Cancel", onclick: function () { clear(editorHolder); } }),
           ]),
+          revisionsHolder,
         ]);
         editorHolder.appendChild(card);
         card.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -2544,9 +2822,20 @@
       holder.appendChild(h("div", { class: "card" }, [
         h("div", { class: "spread" }, [
           h("div", { style: "min-width:220px;flex:1" }, [field("Search", search)]),
-          h("div", { style: "min-width:180px" }, [field("Show", filter)]),
+          h("div", { style: "min-width:180px" }, [field("Category", categoryFilter)]),
           h("button", { class: "btn", type: "button", text: "Write a post", onclick: function () { drawEditor(null); } }),
         ]),
+        h("div", { class: "row" }, [
+          h("div", { style: "min-width:220px" }, [field("Bulk actions", bulkAction)]),
+          h("button", {
+            class: "btn btn-ghost", type: "button", text: "Apply to ticked",
+            onclick: function () {
+              if (!bulkAction.value) { clear(msg); msg.appendChild(alertBox("bad", "Choose a bulk action first.")); return; }
+              bulk(bulkAction.value, Object.keys(ui.selected).filter(function (s) { return ui.selected[s]; }));
+            },
+          }),
+        ]),
+        h("p", { class: "sub", text: "Note: this website's post store has no trash status yet, so Trash moves a post to Draft (private and recoverable) — Delete is the permanent one, and it always asks first." }),
       ]));
       if ((data.categories || []).length || (data.tags || []).length) {
         holder.appendChild(h("div", { class: "card" }, [
@@ -2559,7 +2848,9 @@
       holder.appendChild(editorHolder);
       holder.appendChild(listHolder);
       search.addEventListener("input", drawList);
-      filter.addEventListener("change", drawList);
+      categoryFilter.addEventListener("change", function () {
+        ui.category = categoryFilter.value; ui.selected = {}; drawList();
+      });
       drawList();
     }).catch(function (e) {
       clear(holder);
@@ -3968,6 +4259,72 @@
       var device = "desktop";
       var cssDevice = "desktop";
       var clipboard = "";
+      var styleClipboard = null;
+      var fontQuery = "";
+      var editingTemplate = "";
+      var historySteps = [{ label: "Open page", source: null, at: new Date().toLocaleTimeString() }];
+      var historyIndex = 0;
+      var lockSvg = function (locked) {
+        return locked
+          ? '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+          : '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.7-1.5"/></svg>';
+      };
+      function layerFor(section, path) {
+        return (data.layers || []).find(function (l) {
+          return l.section === section && l.path === path;
+        }) || null;
+      }
+      function layerName(section, path, fallback) {
+        var layer = layerFor(section, path);
+        return layer && layer.name ? layer.name : fallback;
+      }
+      function layerLocked(section, path) {
+        var layer = layerFor(section, path);
+        return !!(layer && layer.locked);
+      }
+      function renameLayer(section, path, current) {
+        var name = window.prompt("Name this layer (blank clears the name):", current || "");
+        if (name === null) return;
+        op({ op: "layer-rename", index: section, path: path, name: name },
+          name.trim() ? "Layer named \"" + name.trim() + "\" (draft)." : "Layer name cleared (draft).");
+      }
+      function toggleLock(section, path) {
+        var locked = layerLocked(section, path);
+        op({ op: "layer-lock", index: section, path: path, locked: !locked },
+          locked ? "Layer unlocked — it can be edited again." : "Layer locked — editing, deleting and moving it are refused until you unlock it.");
+      }
+      function navNode(section, path) {
+        var found = null;
+        (function walk(nodes) {
+          (nodes || []).forEach(function (n) {
+            if (n.path === path) found = n;
+            walk(n.children);
+          });
+        })(data.blocks[section] ? data.blocks[section].navigator : []);
+        return found;
+      }
+      function childCount(section, path) {
+        if (path === "self") return (data.blocks[section].navigator || []).length;
+        var node = navNode(section, path);
+        return node ? (node.children || []).length : 0;
+      }
+      function dropInto(payload, toSection, toPath) {
+        var from;
+        try { from = JSON.parse(payload); } catch (e) { return false; }
+        if (!from || from.section === undefined || !from.path) return false;
+        var index = childCount(toSection, toPath);
+        // Same-parent append: the server removes first, so the last
+        // valid slot is one less than the current child count.
+        var fromParent = from.path.indexOf(".") >= 0
+          ? from.path.slice(0, from.path.lastIndexOf(".")) : "self";
+        if (from.section === toSection && fromParent === toPath && index > 0) index -= 1;
+        op({
+          op: "move-into", index: from.section, path: from.path,
+          fromSection: from.section, fromPath: from.path,
+          toSection: toSection, toPath: toPath, to: index,
+        }, "Block moved into the container (draft).");
+        return true;
+      }
       var eyeSvg = function (open) {
         return open
           ? '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>'
@@ -4045,11 +4402,50 @@
               });
             })(data.blocks[i].navigator);
             el.addEventListener("click", function (event) {
+              if (event.target.isContentEditable) return;
               event.preventDefault();
               var hit = event.target.closest ? event.target.closest("[data-kelik-path]") : null;
               selected = i;
               selectedPath = hit && el.contains(hit) ? hit.getAttribute("data-kelik-path") : "self";
               drawBlocks();
+            }, true);
+            el.addEventListener("dblclick", function (event) {
+              var hit = event.target.closest ? event.target.closest("[data-kelik-path]") : null;
+              if (!hit || !el.contains(hit)) return;
+              event.preventDefault();
+              selected = i;
+              selectedPath = hit.getAttribute("data-kelik-path");
+              var original = hit.textContent;
+              hit.contentEditable = "true";
+              hit.focus();
+              var range = doc.createRange();
+              range.selectNodeContents(hit);
+              var sel = doc.defaultView.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+              var done = false;
+              function finish(commit) {
+                if (done) return;
+                done = true;
+                hit.contentEditable = "false";
+                hit.removeEventListener("blur", onBlur);
+                hit.removeEventListener("keydown", onKey);
+                var text = hit.textContent.trim();
+                if (!commit || text === original.trim()) {
+                  hit.textContent = original;
+                  drawBlocks();
+                  return;
+                }
+                op({ op: "inline-text", index: i, path: selectedPath, value: text },
+                  "Text edited inline (draft).");
+              }
+              function onBlur() { finish(true); }
+              function onKey(e) {
+                if (e.key === "Enter") { e.preventDefault(); finish(true); }
+                else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+              }
+              hit.addEventListener("blur", onBlur);
+              hit.addEventListener("keydown", onKey);
             }, true);
           });
         } catch (e) { /* cross-origin preview: navigator selection still works */ }
@@ -4063,18 +4459,190 @@
       function op(body, doneText) {
         body.file = data.page.file;
         return siteApi("/builder/op", { method: "POST", body: body }).then(function (r) {
-          if (!r.ok) { say(false, r.error); return; }
+          if (!r.ok) { if (r.code !== "KE-RISK") say(false, r.error); return r; }
           if (r.source !== undefined) { undoStack.push(r.source); redoStack = []; }
-          data.blocks = r.blocks;
+          if (r.blocks) data.blocks = r.blocks;
           if (r.customCss !== undefined) data.customCss = r.customCss;
+          if (r.layers) data.layers = r.layers;
+          if (r.classes) data.classes = r.classes;
+          if (r.templates) data.templates = r.templates;
+          if (r.nextSource !== undefined && body.op !== "restore") {
+            historySteps = historySteps.slice(0, historyIndex + 1);
+            historySteps.push({
+              label: (doneText || body.op).replace(/ \(draft\)\.?$/, ""),
+              source: r.nextSource, at: new Date().toLocaleTimeString(),
+            });
+            historyIndex = historySteps.length - 1;
+          }
           say(true, doneText || "Saved as a draft.");
           drawBlocks();
           refreshPreview();
+          return r;
         });
       }
 
       var blocksHolder = h("div", {});
       var panelHolder = h("div", {});
+      var toolsHolder = h("div", {});
+
+      function drawTools() {
+        clear(toolsHolder);
+        // History panel: named steps, click to jump.
+        toolsHolder.appendChild(h("h3", { text: "History" }));
+        toolsHolder.appendChild(h("p", { class: "sub", text: "Steps from this Builder session — click one to jump back to it. Saved drafts and publish history live on the History screen." }));
+        historySteps.forEach(function (step, idx) {
+          var jump = h("button", {
+            class: "btn btn-small btn-ghost", type: "button", text: "Jump here",
+            onclick: function () {
+              if (!step.source) return;
+              siteApi("/builder/op", { method: "POST", body: {
+                file: data.page.file, op: "restore", source: step.source,
+              } }).then(function (r) {
+                if (!r.ok) { say(false, r.error); return; }
+                undoStack.push(r.source);
+                data.blocks = r.blocks;
+                if (r.layers) data.layers = r.layers;
+                if (r.classes) data.classes = r.classes;
+                historyIndex = idx;
+                say(true, "Jumped to \"" + step.label + "\" (draft).");
+                drawBlocks(); refreshPreview();
+              });
+            },
+          });
+          if (idx === historyIndex || !step.source) jump.disabled = true;
+          toolsHolder.appendChild(h("div", { class: "spread" }, [
+            h("span", {}, [
+              h("strong", { text: step.label }),
+              h("span", { class: "sub", text: " · " + step.at + (idx === historyIndex ? " · current" : "") }),
+            ]),
+            jump,
+          ]));
+        });
+        // Classes manager.
+        toolsHolder.appendChild(h("h3", { text: "Classes" }));
+        var classes = (data.classes || []).filter(function (c) { return c.name.indexOf("studio-") !== 0; });
+        if (!classes.length) {
+          toolsHolder.appendChild(h("p", { class: "sub", text: "No classes on this page yet — add one in Class & ID on a selected element, then manage it here." }));
+        }
+        classes.forEach(function (cls) {
+          var propsText = Object.keys(cls.base || {}).map(function (k) {
+            return k + "=" + cls.base[k];
+          }).join(", ");
+          toolsHolder.appendChild(h("div", { class: "spread" }, [
+            h("span", {}, [
+              h("strong", { text: "." + cls.name }),
+              " — used " + cls.uses + " time(s)" +
+              (cls.extends ? ", extends ." + cls.extends : "") +
+              (propsText ? " · " + propsText : ""),
+            ]),
+            h("span", { class: "row" }, [
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Rename",
+                onclick: function () {
+                  var name = window.prompt("Rename class ." + cls.name + " to:", cls.name);
+                  if (!name || name === cls.name) return;
+                  op({ op: "class-rename", index: Math.max(0, selected), className: cls.name, newName: name },
+                    "Class renamed to ." + name + " (draft).");
+                } }),
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Edit props",
+                onclick: function () {
+                  var raw = window.prompt(
+                    "Props for ." + cls.name + " as PROP=value pairs, comma-separated (e.g. COLOR=#123456, PADDING=24px):",
+                    propsText);
+                  if (raw === null) return;
+                  var props = {};
+                  raw.split(",").forEach(function (pair) {
+                    var at = pair.indexOf("=");
+                    if (at > 0) props[pair.slice(0, at).trim()] = pair.slice(at + 1).trim();
+                  });
+                  op({ op: "class-edit", index: Math.max(0, selected), className: cls.name, props: props },
+                    "Class ." + cls.name + " updated (draft).");
+                } }),
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Delete",
+                onclick: function () {
+                  op({ op: "class-delete", index: Math.max(0, selected), className: cls.name })
+                    .then(function (r) {
+                      if (r && !r.ok && r.code === "KE-RISK") {
+                        if (window.confirm("Risk warning: " + r.message + "\n\nDelete the class anyway?")) {
+                          op({ op: "class-delete", index: Math.max(0, selected),
+                            className: cls.name, riskConfirmed: true },
+                            "Class ." + cls.name + " deleted (draft).");
+                        }
+                      }
+                    });
+                } }),
+            ]),
+          ]));
+        });
+        // Font library picker.
+        toolsHolder.appendChild(h("h3", { text: "Font library" }));
+        var search = textInput(fontQuery, { type: "search", placeholder: "Search fonts — e.g. serif, inter, mono" });
+        toolsHolder.appendChild(field("Search fonts", search));
+        toolsHolder.appendChild(h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Search",
+          onclick: function () { fontQuery = search.value; drawTools(); } }));
+        var q = fontQuery.trim().toLowerCase();
+        (data.fonts || []).filter(function (font) {
+          return !q || (font.family + " " + font.category + " " + font.source).toLowerCase().indexOf(q) !== -1;
+        }).slice(0, 12).forEach(function (font) {
+          toolsHolder.appendChild(h("div", { class: "spread" }, [
+            h("span", {}, [
+              h("strong", { text: font.family }),
+              h("span", { class: "sub", text: " · " + font.category + " · " + font.source +
+                (font.weights && font.weights.length ? " · weights " + font.weights.join("/") : "") }),
+            ]),
+            h("span", { class: "row" }, [
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Use for body",
+                onclick: function () {
+                  op({ op: "font-apply", index: Math.max(0, selected), family: font.family, target: "body" },
+                    font.family + " applied to body text (draft).");
+                } }),
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Headings",
+                onclick: function () {
+                  op({ op: "font-apply", index: Math.max(0, selected), family: font.family, target: "heading" },
+                    font.family + " applied to headings (draft).");
+                } }),
+            ]),
+          ]));
+        });
+        // Template editing (partials).
+        toolsHolder.appendChild(h("h3", { text: "Templates" }));
+        var templates = data.templates || [];
+        if (!templates.length) {
+          toolsHolder.appendChild(h("p", { class: "sub", text: "No header/footer templates in this project — the site editor screen manages template kinds and assignments." }));
+        }
+        templates.forEach(function (tpl) {
+          toolsHolder.appendChild(h("div", { class: "spread" }, [
+            h("span", {}, [
+              h("strong", { text: tpl.name }),
+              h("span", { class: "sub", text: " · " + tpl.file + " · " + tpl.kind }),
+            ]),
+            h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Edit template",
+              onclick: function () {
+                editingTemplate = editingTemplate === tpl.file ? "" : tpl.file;
+                drawTools();
+              } }),
+          ]));
+          if (editingTemplate === tpl.file) {
+            var area = h("textarea", { class: "input", rows: "10", spellcheck: "false" });
+            area.value = tpl.source;
+            toolsHolder.appendChild(field(tpl.name + " source (Kelik)", area));
+            toolsHolder.appendChild(h("button", { class: "btn btn-small", type: "button", text: "Save template",
+              onclick: function () {
+                op({ op: "template-edit", index: Math.max(0, selected),
+                  templateFile: tpl.file, value: area.value })
+                  .then(function (r) {
+                    if (r && !r.ok && r.code === "KE-RISK") {
+                      if (window.confirm("Risk warning: " + r.message + "\n\nSave the template anyway?")) {
+                        editingTemplate = "";
+                        op({ op: "template-edit", index: Math.max(0, selected),
+                          templateFile: tpl.file, value: area.value, riskConfirmed: true },
+                          "Template saved as a draft — it appears on every page using it.");
+                      }
+                    } else if (r && r.ok) editingTemplate = "";
+                  });
+              } }));
+          }
+        });
+      }
       function drawPanel() {
         clear(panelHolder);
         if (selected < 0 || !data.blocks[selected]) {
@@ -4267,6 +4835,38 @@
             }
           },
         }));
+        var layer = layerFor(selected, selectedPath);
+        panelHolder.appendChild(h("h4", { text: "Layer & style" }));
+        panelHolder.appendChild(h("p", { class: "sub", text:
+          (layer && layer.name ? "Layer \"" + layer.name + "\"" : "Unnamed layer") +
+          (layer && layer.locked ? " — locked: editing, deleting and moving it are refused until you unlock it." : "") +
+          " Double-click text in the preview to edit it inline. Drag a navigator row onto a container to move it inside." }));
+        var layerRow = h("div", { class: "row" }, [
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Rename layer",
+            onclick: function () { renameLayer(selected, selectedPath, layer && layer.name); } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button",
+            text: layer && layer.locked ? "Unlock layer" : "Lock layer",
+            onclick: function () { toggleLock(selected, selectedPath); } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Copy style",
+            onclick: function () {
+              siteApi("/builder/op", { method: "POST", body: {
+                file: data.page.file, op: "copy-style", index: selected, path: selectedPath,
+              } }).then(function (r) {
+                if (!r.ok) { say(false, r.error); return; }
+                styleClipboard = r.style;
+                say(true, "Style copied (" + Object.keys(r.style.props || {}).length +
+                  " propert" + (Object.keys(r.style.props || {}).length === 1 ? "y" : "ies") +
+                  ") — select another element and Paste style.");
+              });
+            } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Paste style",
+            onclick: function () {
+              if (!styleClipboard) { say(false, "Nothing copied yet — Copy style first."); return; }
+              op({ op: "paste-style", index: selected, path: selectedPath, style: styleClipboard },
+                "Style pasted (draft).");
+            } }),
+        ]);
+        panelHolder.appendChild(layerRow);
       }
 
       function drawBlocks() {
@@ -4281,7 +4881,8 @@
           }, [
             h("div", { class: "spread" }, [
               h("div", {}, [
-                h("strong", { text: block.label }),
+                h("strong", { text: layerName(i, "self", block.label) +
+                  (layerLocked(i, "self") ? " (locked)" : "") }),
                 h("div", { class: "sub", text: block.kind + (block.inMain ? "" : " · outside main") }),
               h("div", { class: "navigator", "aria-label": "Layers inside this block" }, (block.navigator || []).map(function (n) {
                 var rows = [];
@@ -4289,12 +4890,33 @@
                   var eyeDevice = cssDevice === "tablet" || cssDevice === "mobile" ? cssDevice : "desktop";
                   var visible = !node.visibility || node.visibility[eyeDevice] !== false;
                   var isSel = i === selected && selectedPath === node.path;
+                  var nodeLayer = layerFor(i, node.path);
                   var pick = h("button", {
                     class: "nav-pick" + (isSel ? " nav-selected" : ""), type: "button",
                     "aria-pressed": isSel ? "true" : "false",
-                    title: "Select this " + node.kind + " element to style it",
+                    title: "Select this " + node.kind + " element to style it. Drag onto a container to move it inside.",
                     onclick: function (e) { e.stopPropagation(); selected = i; selectedPath = node.path; drawBlocks(); },
-                  }, [h("span", { text: "\u00a0\u00a0".repeat(node.depth - 1) + node.kind + (node.label ? " — " + node.label : "") })]);
+                  }, [h("span", { text: "\u00a0\u00a0".repeat(node.depth - 1) +
+                    (nodeLayer && nodeLayer.name ? nodeLayer.name + " (" + node.kind + ")" : node.kind) +
+                    (node.label ? " — " + node.label : "") +
+                    (nodeLayer && nodeLayer.locked ? " (locked)" : "") })]);
+                  var renameBtn = h("button", {
+                    class: "nav-eye", type: "button", text: "Rename",
+                    title: "Rename this layer",
+                    onclick: function (e) {
+                      e.stopPropagation();
+                      renameLayer(i, node.path, nodeLayer && nodeLayer.name);
+                    },
+                  });
+                  var lockBtn = h("button", {
+                    class: "nav-eye", type: "button",
+                    "aria-pressed": nodeLayer && nodeLayer.locked ? "true" : "false",
+                    title: nodeLayer && nodeLayer.locked
+                      ? "Unlock this layer"
+                      : "Lock this layer — editing, deleting and moving it are refused",
+                    onclick: function (e) { e.stopPropagation(); toggleLock(i, node.path); },
+                  });
+                  lockBtn.innerHTML = lockSvg(!!(nodeLayer && nodeLayer.locked));
                   var eye = h("button", {
                     class: "nav-eye" + (visible ? "" : " nav-hidden"), type: "button",
                     "aria-pressed": visible ? "false" : "true",
@@ -4307,7 +4929,19 @@
                     },
                   });
                   eye.innerHTML = eyeSvg(visible);
-                  rows.push(h("div", { class: "nav-row" }, [pick, eye]));
+                  var navRow = h("div", { class: "nav-row", draggable: "true" }, [pick, renameBtn, lockBtn, eye]);
+                  navRow.addEventListener("dragstart", function (e) {
+                    e.stopPropagation();
+                    e.dataTransfer.setData("text/plain",
+                      JSON.stringify({ section: i, path: node.path }));
+                  });
+                  navRow.addEventListener("dragover", function (e) { e.preventDefault(); });
+                  navRow.addEventListener("drop", function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropInto(e.dataTransfer.getData("text/plain"), i, node.path);
+                  });
+                  rows.push(navRow);
                   (node.children || []).forEach(walk);
                 })(n);
                 return h("div", {}, rows);
@@ -4324,6 +4958,15 @@
                   onclick: function (e) { e.stopPropagation(); siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "copy", index: i } }).then(function (r) { clipboard = r.fragment || ""; say(true, "Block copied — Paste puts it after any block, on any page."); }); } }),
                 h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Paste",
                   onclick: function (e) { e.stopPropagation(); if (!clipboard) { say(false, "Nothing copied yet — Copy a block first."); return; } op({ op: "paste", index: i, value: clipboard }, "Block pasted as a draft."); } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Rename layer",
+                  onclick: function (e) {
+                    e.stopPropagation();
+                    var layer = layerFor(i, "self");
+                    renameLayer(i, "self", layer && layer.name);
+                  } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button",
+                  text: layerLocked(i, "self") ? "Unlock" : "Lock",
+                  onclick: function (e) { e.stopPropagation(); toggleLock(i, "self"); } }),
                 h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Delete",
                   onclick: function (e) {
                     e.stopPropagation();
@@ -4339,12 +4982,15 @@
           row.addEventListener("dragover", function (e) { e.preventDefault(); });
           row.addEventListener("drop", function (e) {
             e.preventDefault();
-            var from = Number(e.dataTransfer.getData("text/plain"));
+            var payload = e.dataTransfer.getData("text/plain");
+            if (payload.charAt(0) === "{") { dropInto(payload, i, "self"); return; }
+            var from = Number(payload);
             if (!isNaN(from) && from !== i) op({ op: "move", index: from, to: i });
           });
           blocksHolder.appendChild(row);
         });
         drawPanel();
+        drawTools();
       }
 
       var paletteHolder = h("div", { class: "grid-2" }, data.palette.map(function (b) {
@@ -4402,6 +5048,7 @@
       holder.appendChild(h("h2", { text: "Blocks on this page" }));
       holder.appendChild(blocksHolder);
       holder.appendChild(h("div", { class: "card" }, [h("h3", { text: "Edit selected block" }), panelHolder]));
+      holder.appendChild(h("div", { class: "card" }, [h("h3", { text: "Builder tools" }), toolsHolder]));
       holder.appendChild(h("h2", { text: "Add a block" }));
       holder.appendChild(paletteHolder);
       drawBlocks();

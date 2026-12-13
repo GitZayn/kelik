@@ -73,6 +73,10 @@ CSS panel per element in **both** Studios, one shared model
 - Tests: `tests/builder-batch2.test.ts` checks emitted CSS per
   device for every control above.
 
+## Shipped in 3.20.11
+
+Navigator rename/lock, style-only paste, classes manager, transitions/transforms, animation timing, position controls, history panel, inline canvas editing, drag between containers, QUERY loop block, template/site editor, font library, booking reminders, Appearance section, Dashboard home, Posts admin depth, custom content types/taxonomies/fields, media edit, theme install/child/preview, 41 palette blocks. Honest remainder: docs/FEATURE-CHECKLIST.md.
+
 ## Still missing — the honest gap, prioritized
 
 ### P1 — next (owner-visible basics)

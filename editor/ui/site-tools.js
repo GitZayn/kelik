@@ -180,7 +180,7 @@
     var gs = draft.globalStyles;
     var fonts = ["Arial", "Georgia", "Verdana", "Trebuchet MS", "Inter", "Poppins", "Montserrat", "Open Sans", "Lora", "Playfair Display"];
     function colourField(label, get, set) { return field(label, colourInput(get(), set)); }
-    main.appendChild(card("Design — global styles", [
+    main.appendChild(card("Customizer — global styles", [
       h("p", { class: "sub", text: "Site-wide colours, fonts, heading sizes, buttons, spacing and identity. Saving rewrites the STYLE block (layout when the site has one, otherwise every page) behind the safety check." }),
       colourField("Brand colour", function () { return gs.colours.brand; }, function (v) { gs.colours.brand = v; }),
       colourField("Accent colour", function () { return gs.colours.accent; }, function (v) { gs.colours.accent = v; }),
@@ -511,7 +511,7 @@
   /* ---------------- Shell ---------------- */
   var TABS = [
     ["library", "Library", renderLibrary],
-    ["design", "Design", renderDesign],
+    ["design", "Customizer / Global Styles", renderDesign],
     ["menus", "Menus", renderMenus],
     ["widgets", "Widgets", renderWidgets],
     ["settings", "Site settings", renderSettings],
@@ -527,8 +527,12 @@
 
   function render(main, helpers) {
     H = helpers;
+    if (helpers.initialTab) tab = helpers.initialTab;
     clear(main);
-    main.appendChild(h("h1", { text: "Site tools" }));
+    main.appendChild(h("h1", { text: helpers.heading || "Site tools" }));
+    if (helpers.heading) {
+      main.appendChild(h("p", { class: "sub", text: "Part of Appearance. The tabs below are the same screens grouped under Site tools — one place, no copies." }));
+    }
     msgBox = h("div", {}, []);
     main.appendChild(msgBox);
     if (!H.state.siteId && H.state.config.mode !== "site") {

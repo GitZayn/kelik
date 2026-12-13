@@ -1,7 +1,7 @@
 # Kelik Language Specification
 
 **Version:** 3.20
-**Status:** Stable for the v3.20 compiler (spec 3.20). 3.20.10 (patch, spec stays 3.20) is the combined parity release: Builder nested element selection/styling, per-side spacing, background image and flex/grid controls and per-device visibility (new props PADDINGTOP/RIGHT/BOTTOM/LEFT, DIRECTION, ALIGNITEMS; JUSTIFY/WRAP/BGSIZE widened); Studio sections/patterns library, synced blocks, global styles, menus, widget areas, site settings and permalinks/redirects; users/roles/capabilities, comments moderation, posts/media depth and whole-site export/import; and SEO, booking, form builder, content REST API and site health screens — in both Studios on the Kelik backend, with honest limits in docs/BUILDER-GAP.md and docs/WP-PARITY-MAP.md; 3.20.9 adds the Builder CSS panel per element in both Studios (desktop/tablet/mobile/hover values, grouped visual controls, per-element custom CSS) plus OPACITY/MAXWIDTH/ZINDEX style props, with the honest gap roadmap in docs/BUILDER-GAP.md; 3.20.8 makes the MySQL/Postgres database password optional in Studio setup (blank accepted for local databases with no password, e.g. XAMPP/WAMP root); 3.20.7 makes the verified footer badge an owner toggle in both Studios (Settings, per website, default OFF for new websites, existing sites keep their setting; QA passes with badge off); 3.20.6 fixes the 3.20.5 feature test: QA/repair load installed components, assets process direct/component images, editor first setup is database-first with locked-database copy, and Form Inbox is in editor Studio navigation; 3.20.5 adds Studio logins in the website's own selected database (§13.28: one Studio one website, database setup first one-time, hashed owner login + one-time recovery code, local-only labelled mode); 3.20.4 adds custom head links/meta + footer extras in HEAD (LINK/META/FOOTERLINK/FOOTERTEXT, KL3176) with a Head & Footer screen in both Studios; 3.20.3 adds `ANALYTICS "vercel"` (Vercel Web Analytics + Speed Insights, §10.5); 3.20.2 adds the `CUSTOM` custom-code construct (§13.26: sandboxed, marked unverified in the proof, KL3173–KL3175) and hosted/editor Studio parity — full Builder elements, per-element class/id and scoped custom CSS in both Studios. Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.20 adds the total-page-weight speed budget (§6.7: BUDGET counts document + measured local subresources + asset-variant bytes; KL3022 names contributors and fails on an unmeasurable local file, KL3023 near-limit, KL3085 names request URLs; proof weight claim) and the shareable proof report (CLI + MCP `kelik_proof_report`, the 8th MCP tool) in the language layer, and the form inbox plus verify-gated version history/rollback in the CMS/Studio layer (§13.25). 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
+**Status:** Stable for the v3.20 compiler (spec 3.20). 3.20.11 adds QUERY loop, motion/position style props and Studio depth (Appearance, Dashboard, Posts admin, content types, site editor, media edit, theme library, booking reminders); 3.20.10 (patch, spec stays 3.20) is the combined parity release: Builder nested element selection/styling, per-side spacing, background image and flex/grid controls and per-device visibility (new props PADDINGTOP/RIGHT/BOTTOM/LEFT, DIRECTION, ALIGNITEMS; JUSTIFY/WRAP/BGSIZE widened); Studio sections/patterns library, synced blocks, global styles, menus, widget areas, site settings and permalinks/redirects; users/roles/capabilities, comments moderation, posts/media depth and whole-site export/import; and SEO, booking, form builder, content REST API and site health screens — in both Studios on the Kelik backend, with honest limits in docs/BUILDER-GAP.md and docs/WP-PARITY-MAP.md; 3.20.9 adds the Builder CSS panel per element in both Studios (desktop/tablet/mobile/hover values, grouped visual controls, per-element custom CSS) plus OPACITY/MAXWIDTH/ZINDEX style props, with the honest gap roadmap in docs/BUILDER-GAP.md; 3.20.8 makes the MySQL/Postgres database password optional in Studio setup (blank accepted for local databases with no password, e.g. XAMPP/WAMP root); 3.20.7 makes the verified footer badge an owner toggle in both Studios (Settings, per website, default OFF for new websites, existing sites keep their setting; QA passes with badge off); 3.20.6 fixes the 3.20.5 feature test: QA/repair load installed components, assets process direct/component images, editor first setup is database-first with locked-database copy, and Form Inbox is in editor Studio navigation; 3.20.5 adds Studio logins in the website's own selected database (§13.28: one Studio one website, database setup first one-time, hashed owner login + one-time recovery code, local-only labelled mode); 3.20.4 adds custom head links/meta + footer extras in HEAD (LINK/META/FOOTERLINK/FOOTERTEXT, KL3176) with a Head & Footer screen in both Studios; 3.20.3 adds `ANALYTICS "vercel"` (Vercel Web Analytics + Speed Insights, §10.5); 3.20.2 adds the `CUSTOM` custom-code construct (§13.26: sandboxed, marked unverified in the proof, KL3173–KL3175) and hosted/editor Studio parity — full Builder elements, per-element class/id and scoped custom CSS in both Studios. Kelik is two distinct layers: the Kelik language (agent-safe programming language/compiler/engine — grammar, guarantees, MCP, CLI) and Kelik CMS/Studio (the visual admin/Builder/Shop app built on the language); this spec defines the language and the contracts the CMS layer manages. 3.20 adds the total-page-weight speed budget (§6.7: BUDGET counts document + measured local subresources + asset-variant bytes; KL3022 names contributors and fails on an unmeasurable local file, KL3023 near-limit, KL3085 names request URLs; proof weight claim) and the shareable proof report (CLI + MCP `kelik_proof_report`, the 8th MCP tool) in the language layer, and the form inbox plus verify-gated version history/rollback in the CMS/Studio layer (§13.25). 3.19 adds shop parity constructs (§13.23: variable products, categories, shipping, tax, coupon limits, checkout fields, display currencies, downloadable products, verified-buyer reviews, related products, abandoned-cart snapshots; KL3167–KL3172) in the language, and Kelik Builder plus Studio Shop screens (customers, reports, refunds, review moderation, abandoned carts) in the CMS/Studio layer (§13.24). 3.18 adds Studio Shop editing, the customer accounts UI with merchant-backend AUTH (§13.22), SMTP settings, the update banner and the domain wizard. 3.17 adds Kelik Shop (§13.21): SHOP/PRODUCT/DISCOUNT e-commerce with price/stock/checkout guarantees, hosted-payment handoff, Cash on Delivery, WhatsApp order, team roles and optional customer accounts. 3.14 adds Studio Database Choice (§13.18): the owner picks GitHub, Supabase, MySQL, Postgres or Local in Kelik's 5-minute database setup (database name, username, password, host, table prefix), tables are created additively from the typed DATA schemas, credentials stay server-side, and backend switches copy rows with count+hash verification. 3.13 adds the Studio Power Pack (§13.17): themes with a contrast guarantee, a blog CMS whose scheduled posts cannot leak before their date, a media library with automatic responsive sizes, one-click extensions behind the build gate, and a menus editor — plus HEAD PUBLISHED article SEO and build-time `DATA … LOCAL` tables. 3.12 adds Live-Data Mode (§13.16): typed collections marked LIVE render with a baked snapshot plus a runtime that refreshes the same fields from the backend with no rebuild. 3.11 adds Effects (particles, reveal, parallax, gradient — §13.14) and the FitLab interaction pack (video hero, counters, wizards, mega menus, consent — §13.15). 3.10 adds guarantees (typed DATA, accessibility proof, budget enforcement, form destination routing, strict colour/length validation, local-link checking), developer experience (LSP server, `kelik fmt`, fix diffs), and ecosystem (component registry, project templates, playground share links). 3.9 added the
 MCP server (§13.10): any Model Context Protocol client can call
 Kelik as a tool — grammar, compile, verify, explain, generate,
 repair, QA — over stdio with structured, deterministic results.
@@ -2048,6 +2048,7 @@ reused or renumbered within a major version (§12).
 | KL3170 | error | semantic | Invalid checkout field: LABEL/TYPE/select OPTIONS (v3.19). |
 | KL3171 | error | semantic | Invalid display currency: FXRATE ISO code/SYMBOL/RATE, CURRENCYCODE (v3.19). |
 | KL3172 | error | semantic | Invalid product extra: sale window/price, WEIGHT, TYPE/TAXSTATUS, grouped/external/linked SKUs, downloadable delivery (v3.19). |
+| KL3177 | error | semantic | Invalid QUERY loop: LIMIT outside 1–100, SORT outside date/title/price, ORDER outside asc/desc, SORT field missing on the source, or LIVE/REFRESH on a compile-time QUERY (§13.29). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -5217,3 +5218,65 @@ selected database is then locked for that website: no switch,
 no disconnect in Studio — only export and import into the same
 database (English risk alert, export-first). Changing database
 means starting over with a new website setup from scratch.
+
+### 13.29 Transform/placement props, QUERY loops, font library (spec 3.20)
+
+Style props (STYLE, element rules, classes/variants, container
+instances, and directly on IMAGE/SLIDE/LINK/BUTTON/INPUT/VIDEO):
+`TRANSITION "all 300ms ease"` (comma parts of property, duration
+in ms/s, optional easing — named, `cubic-bezier(...)` or
+`steps(...)` — and delay; `url()`/`javascript:` refused,
+KL3010/KL3019), `SCALE "1.05"`, `ROTATE "-2deg"`,
+`TRANSLATEX`/`TRANSLATEY` (px/%), which compose with `LIFT`
+into one CSS `transform`; `CURSOR` (`pointer|default|text|grab|
+not-allowed`); `PLACEMENT` (`static|relative|absolute|fixed|
+sticky` → CSS `position`; `POSITION` keeps meaning IMAGE
+object-position) with `OFFSETOP/OFFSETLEFT/OFFSETRIGHT/
+OFFSETBOTTOM` (px/%/`auto`); and `REVEALDURATION`/
+`REVEALDELAY` (milliseconds 0–10000, KL3048) timing the
+element's `REVEAL` animation. Author transitions and reveal
+timing collapse under `prefers-reduced-motion`; reveal content
+is visible without JavaScript. These props emit HTML-target
+CSS; the canvas target does not draw them (same limit as
+`OPACITY`).
+
+`QUERY "posts"|"products"|<DATA table>` is a compile-time
+content loop over the BIND snapshot machinery:
+
+```
+QUERY "posts" LIMIT "3" SORT "date" ORDER "desc"
+    TEMPLATE
+        H3 "{title}"
+        P "{excerpt}"
+    END TEMPLATE
+END QUERY
+```
+
+`LIMIT` is 1–100; `SORT` is `date|title|price` (the source must
+carry a date/created/date_label, title/name or price/amount
+field); `ORDER` is `asc|desc` (default desc for date, asc
+otherwise); header props may also be prop lines; `EMPTY`,
+`CLASS`, `ID` work as on BIND. Rows come from the declared
+table's RECORD seeds, from build-supplied snapshot rows
+(compile option `liveSnapshots` keyed by source name), or —
+for `"products"` with a SHOP block and no `DATA "products"` —
+from the SHOP products. `"posts"`/`"products"` need no DATA
+declaration (built-in placeholder fields; a declared table's
+FIELD schema wins). Sorting is deterministic (missing sort
+values last, title/slug tie-breaks), output is byte-identical
+for identical input, and no rows renders the EMPTY note.
+Honest limit: QUERY never refreshes at runtime — `LIVE`/
+`REFRESH` on QUERY are KL3177; use `BIND … LIVE` for live
+refresh, and rebuild/republish to refresh a QUERY snapshot.
+Unknown sources KL3121, placeholders KL3122, private fields
+KL3124, template problems KL3126, QUERY in FORM KL3129.
+
+The Studio font library (`src/studio/font-library.ts`) is a
+curated catalog model — system, Google and self-hosted entries
+`{family, category, weights, source, stack}` with search/filter
+and validation. Applying a font writes ordinary source (FONT
+declaration plus STYLE FONT; system fonts need no declaration,
+stale declarations are removed) and fetches nothing at compile
+time. Self-hosted entries name a font file the owner ships
+with the site; Google entries add one external request per
+page, stated in the apply notes.
