@@ -70,6 +70,22 @@ export declare function sqlApiConfig(tables: DataTableSchema[], prefix?: string)
 /** The platform-neutral API core as an ES module source string. */
 export declare function generateSqlApiCore(tables: DataTableSchema[], dialect: SqlDialect, prefix?: string): string;
 /**
+ * The same API core, in-process, for Kelik Studio's automatic
+ * same-origin Live API (no manual API address, no second sign-in:
+ * the Studio session is the authentication). `trustedUser` must
+ * only be passed by a host that already verified that session.
+ */
+export declare function createSqlApiHandler(tables: DataTableSchema[], dialect: SqlDialect, prefix: string, options: {
+    query: (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>;
+    secret: string;
+    allowedOrigin?: string;
+    trustedUser?: {
+        id: string;
+        email?: string;
+        role?: string;
+    };
+}): (request: Request) => Promise<Response>;
+/**
  * Generate the deployable API files for one target. Paths are
  * relative to the project root (the CLI writes them under --out).
  */

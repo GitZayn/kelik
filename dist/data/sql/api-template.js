@@ -67,8 +67,17 @@ function createKelikSqlApi(options) {
     const query = options.query;
     const secret = String(options.secret || "");
     const allowedOrigin = options.allowedOrigin || "*";
+    // Generated files define CONFIG/DIALECT globals before this
+    // factory. Kelik Studio instead embeds the same core in-process
+    // (localhost auto Live API) and passes config/dialect/trustedUser
+    // in options — trustedUser is only ever set by a host that has
+    // already authenticated the Studio session server-side; the
+    // generated Vercel/Worker wrappers never set it.
+    const config = options.config || (typeof CONFIG !== "undefined" ? CONFIG : { tables: [], usersTable: "kelik_users", liveTables: {} });
+    const dialect = options.dialect || (typeof DIALECT !== "undefined" ? DIALECT : "mysql");
+    const trustedUser = options.trustedUser || null;
     const tables = {};
-    for (const t of CONFIG.tables)
+    for (const t of config.tables)
         tables[t.name] = t;
     const loginAttempts = new Map();
     const submitAttempts = new Map();
@@ -249,7 +258,7 @@ function createKelikSqlApi(options) {
     function qid(name) {
         if (!/^[A-Za-z0-9_]+$/.test(name))
             throw new Error("invalid identifier");
-        return DIALECT === "mysql" ? "`" + name + "`" : '"' + name + '"';
+        return dialect === "mysql" ? "`" + name + "`" : '"' + name + '"';
     }
     function makeParams() {
         const list = [];
@@ -257,7 +266,7 @@ function createKelikSqlApi(options) {
             list,
             add(value) {
                 list.push(value);
-                return DIALECT === "mysql" ? "?" : "$" + list.length;
+                return dialect === "mysql" ? "?" : "$" + list.length;
             },
         };
     }
@@ -528,7 +537,7 @@ function createKelikSqlApi(options) {
                 // Escape LIKE wildcards: a search for "%" must match a
                 // literal percent, not every row (existence oracle).
                 const like = "%" + search.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_") + "%";
-                if (DIALECT === "mysql") {
+                if (dialect === "mysql") {
                     parts.push("LOWER(CAST(" + qid(field.sqlName) + " AS CHAR)) LIKE " + params.add(like.toLowerCase()) + " ESCAPE '\\\\'");
                 }
                 else {
@@ -578,7 +587,7 @@ function createKelikSqlApi(options) {
         }
         const params = makeParams();
         const rows = await run("SELECT " + qid("id") + ", " + qid("email") + ", " + qid("password_hash") + ", " + qid("role") +
-            " FROM " + qid(CONFIG.usersTable || "kelik_users") + " WHERE " + qid("email") + " = " + params.add(email), params.list);
+            " FROM " + qid(config.usersTable || "kelik_users") + " WHERE " + qid("email") + " = " + params.add(email), params.list);
         const user = rows[0];
         // Always run PBKDF2, even for an unknown email, so response
         // timing does not enumerate which emails have accounts.
@@ -799,7 +808,7 @@ function createKelikSqlApi(options) {
         const assignments = [];
         for (const [sqlName, value] of values)
             assignments.push(qid(sqlName) + " = " + params.add(value));
-        assignments.push(qid("updated_at") + " = " + (DIALECT === "mysql" ? "CURRENT_TIMESTAMP" : "now()"));
+        assignments.push(qid("updated_at") + " = " + (dialect === "mysql" ? "CURRENT_TIMESTAMP" : "now()"));
         let sql = "UPDATE " + qid(table.sqlName) + " SET " + assignments.join(", ") + " WHERE " + qid("id") + " = " + params.add(id);
         if (!roleIn(table.permits.write, user) && table.ownerSqlName && table.permits.write.includes("owner-row")) {
             sql += " AND " + qid(table.ownerSqlName) + " = " + params.add(user.id);
@@ -836,7 +845,7 @@ function createKelikSqlApi(options) {
        breakdown, never trusted). Stock is reserved with a
        conditional decrement before the order row is written, so
        concurrent checkouts cannot both take the last item. */
-    const liveTableNames = CONFIG.liveTables || {
+    const liveTableNames = config.liveTables || {
         content: "kelik_live_content",
         products: "kelik_live_products",
         orders: "kelik_live_orders",
@@ -846,9 +855,9 @@ function createKelikSqlApi(options) {
     function ensureLiveTables() {
         if (!liveTablesReady) {
             liveTablesReady = (async () => {
-                const text = DIALECT === "mysql" ? "VARCHAR(191)" : "TEXT";
-                const longText = DIALECT === "mysql" ? "TEXT" : "TEXT";
-                const stamp = DIALECT === "mysql" ? "TIMESTAMP DEFAULT CURRENT_TIMESTAMP" : "TIMESTAMPTZ DEFAULT now()";
+                const text = dialect === "mysql" ? "VARCHAR(191)" : "TEXT";
+                const longText = dialect === "mysql" ? "TEXT" : "TEXT";
+                const stamp = dialect === "mysql" ? "TIMESTAMP DEFAULT CURRENT_TIMESTAMP" : "TIMESTAMPTZ DEFAULT now()";
                 await run("CREATE TABLE IF NOT EXISTS " + qid(liveTableNames.content) + " (" +
                     qid("id") + " " + text + " PRIMARY KEY, " + qid("slug") + " " + text + ", " +
                     qid("title") + " " + longText + ", " + qid("excerpt") + " " + longText + ", " +
@@ -975,7 +984,7 @@ function createKelikSqlApi(options) {
         const params = makeParams();
         if (existing.length > 0) {
             const assignments = Object.keys(values).map((key) => qid(key) + " = " + params.add(values[key]));
-            assignments.push(qid("updated_at") + " = " + (DIALECT === "mysql" ? "CURRENT_TIMESTAMP" : "now()"));
+            assignments.push(qid("updated_at") + " = " + (dialect === "mysql" ? "CURRENT_TIMESTAMP" : "now()"));
             await run("UPDATE " + qid(tableName) + " SET " + assignments.join(", ") +
                 " WHERE " + qid("id") + " = " + params.add(id), params.list);
             return;
@@ -1314,7 +1323,7 @@ function createKelikSqlApi(options) {
                 segments = segments.slice(2);
             if (segments[0] === "health") {
                 await run("SELECT 1 AS " + qid("ok"), []);
-                return json(request, 200, { ok: true, backend: DIALECT });
+                return json(request, 200, { ok: true, backend: dialect });
             }
             if (segments[0] === "auth" && segments[1] === "login" && request.method === "POST") {
                 return handleLogin(request);
@@ -1331,12 +1340,17 @@ function createKelikSqlApi(options) {
                 // applies now, not at token expiry).
                 const params = makeParams();
                 const rows = await run("SELECT " + qid("id") + ", " + qid("email") + ", " + qid("role") +
-                    " FROM " + qid(CONFIG.usersTable || "kelik_users") + " WHERE " + qid("email") + " = " + params.add(claimed.email), params.list);
+                    " FROM " + qid(config.usersTable || "kelik_users") + " WHERE " + qid("email") + " = " + params.add(claimed.email), params.list);
                 const row = rows[0];
                 if (!row || String(row.id) !== claimed.id) {
                     return fail(request, 401, "bad_token", "Your sign-in has expired; sign in again");
                 }
                 user = { id: String(row.id), email: String(row.email), role: String(row.role || "") };
+            }
+            if (!user && trustedUser) {
+                // Host-authenticated Studio session (localhost/live admin):
+                // no second API sign-in and no API address to type.
+                user = { id: String(trustedUser.id), email: String(trustedUser.email || trustedUser.id), role: String(trustedUser.role || "owner") };
             }
             if (segments[0] === "auth" && segments[1] === "me") {
                 if (!user)
@@ -1404,6 +1418,19 @@ export function generateSqlApiCore(tables, dialect, prefix = "") {
         "export default createKelikSqlApi;",
         "",
     ].join("\n");
+}
+/**
+ * The same API core, in-process, for Kelik Studio's automatic
+ * same-origin Live API (no manual API address, no second sign-in:
+ * the Studio session is the authentication). `trustedUser` must
+ * only be passed by a host that already verified that session.
+ */
+export function createSqlApiHandler(tables, dialect, prefix, options) {
+    return createKelikSqlApi({
+        ...options,
+        config: sqlApiConfig(tables, prefix),
+        dialect,
+    });
 }
 function vercelWrapper(dialect) {
     const executor = dialect === "postgres"
