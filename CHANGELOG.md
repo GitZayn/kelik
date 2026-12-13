@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.15] — Builder anyone can use + complete themes (2026-12-13)
+
+- Builder (both Studios): drag blocks from the left panel straight onto the page with a visible landing line (click-to-add kept), section toolbar on hover/select (add above/below, duplicate, delete, move), click a photo to replace it (upload, project photos, or link), double-click words to edit with an on-canvas hint, tablet preview.
+- Simple start: empty page offers Describe your business (one sentence fills hero/services/about/contact from your words only) or Import a website address (server-side, safety-checked, extracted content only, preview + risk confirm before replacing real content). Hosted Studio: describe fills locally; import tries the browser and offers paste-HTML when blocked.
+- Six complete themes: each its own hero, header, footer, homepage section order, generated image treatment, typography, shop and blog layouts — not colour variants. Preview before apply, English risk confirm, content preserved.
+- One Studio, one website: theme and Builder changes belong to that website's Studio.
+
 ## [3.20.14] — Editor white-page fix (2026-12-13)
 
 `kelik editor` served a white page in 3.20.13: an unescaped quote in the Head & Footer help text (`LAYOUT "none"`) broke editor/ui/admin.js parsing, so the Studio never rendered. Fixed the escaping and added tests/shipped-js-syntax.test.ts, which parses every shipped browser JS file (editor/ui + studio) so a syntax error can never ship again. Verified from a fresh npm install: editor loads the Studio setup screen with no page errors.

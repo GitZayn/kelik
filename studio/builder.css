@@ -233,3 +233,99 @@
   .prop-tab { flex: 1; padding: 8px 6px; }
   .palette-search input { min-height: 44px; }
 }
+
+/* Familiar Builder UX: drag-onto-canvas hint in the palette and a
+   prominent Replace photo panel. Canvas overlay handles, the drop
+   line, the edit hint and the empty-page start card live inside the
+   preview document, so their styles are injected by builder.js. */
+.palette-hint {
+  grid-column: 1 / -1;
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.replace-photo {
+  border: 1px solid var(--primary-hover);
+  border-radius: 6px;
+  padding: 12px;
+  background: #f0f6fc;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+.replace-photo > h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 0;
+  font-size: 14px;
+}
+.replace-photo-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  border-radius: 6px;
+  object-fit: cover;
+  margin-bottom: 8px;
+}
+.replace-photo-preview[hidden] { display: none; }
+.replace-photo .text-field input,
+.replace-photo .text-field select {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.replace-photo .section-actions { flex-wrap: wrap; }
+.replace-photo-upload { cursor: pointer; }
+.replace-photo [data-replace-photo-error]:not(:empty) {
+  color: #7a1a14;
+  font-weight: 600;
+}
+@media (max-width: 768px) {
+  .replace-photo .btn { min-height: 44px; }
+  .replace-photo .text-field input,
+  .replace-photo .text-field select { min-height: 44px; }
+}
+
+/* Hosted theme gallery: each card is a mini layout mock (own header,
+   hero, generated media, section order, typography), with a
+   preview-before-apply panel. Colours/fonts come inline per theme. */
+.theme-mock { overflow: hidden; margin-bottom: 10px; min-width: 0; }
+.theme-mock-header {
+  display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline;
+  padding: 10px 12px; font-size: 15px; overflow-wrap: anywhere;
+}
+.theme-mock-header[data-align="center"], .theme-mock-nav { font-size: 11px; opacity: .75; }
+.theme-mock-hero { display: grid; gap: 6px; padding: 16px 14px; min-width: 0; }
+.theme-mock-eyebrow { font-size: 11px; font-weight: 700; text-transform: uppercase; overflow-wrap: anywhere; }
+.theme-mock-h { display: block; line-height: 1.15; overflow-wrap: anywhere; }
+.theme-mock-body { font-size: 13px; overflow-wrap: anywhere; }
+.theme-mock-btn {
+  justify-self: start; padding: 5px 14px; font-size: 12px; font-weight: 700;
+}
+.theme-mock-hero[style*="text-align:center"] .theme-mock-btn { justify-self: center; }
+.theme-mock-media { margin: 0 14px; width: calc(100% - 28px); box-sizing: border-box; max-height: 150px; min-height: 56px; }
+.theme-mock-sections {
+  display: flex; flex-wrap: wrap; gap: 4px; list-style: none;
+  margin: 10px 0 0; padding: 0 14px; font-size: 11px;
+}
+.theme-mock-sections li {
+  border: 1px solid var(--card-line, #dcdcde); border-radius: 999px;
+  padding: 2px 8px; overflow-wrap: anywhere;
+}
+.theme-mock-meta { font-size: 12px; margin: 10px 0 0; padding: 0 14px 14px; overflow-wrap: anywhere; }
+.theme-card .shop-actions, .theme-preview-panel .shop-actions { flex-wrap: wrap; }
+.theme-preview-panel {
+  border: 1px solid var(--primary-hover, #135e96); border-radius: 8px;
+  padding: 14px; margin: 16px 0; background: #f0f6fc; min-width: 0;
+}
+.theme-preview-panel .theme-mock { max-width: 720px; }
+.theme-risk-note {
+  border: 1px solid #d9a441; background: #fff7e0; color: #5f4500;
+  border-radius: 6px; padding: 10px 12px; font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px) {
+  .theme-card .btn, .theme-preview-panel .btn { min-height: 44px; }
+}
+.theme-mock-header strong, .theme-mock-h { color: inherit; }

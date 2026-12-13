@@ -2335,6 +2335,106 @@
           },
         });
       }
+      // Structure summary: shown only from data the API provides
+      // (preset.structure / structureSummary, or the layout block
+      // older responses carry) — never invented in the UI.
+      function slugWords(value) {
+        return String(value || "").replace(/[-_]+/g, " ").trim();
+      }
+      function structureLines(source) {
+        if (!source) return [];
+        var summary = source.structureSummary;
+        if (typeof summary === "string" && summary.trim()) return [["Structure", summary.trim()]];
+        if (Array.isArray(summary)) {
+          return summary.filter(function (line) { return String(line || "").trim(); })
+            .map(function (line) { return ["Structure", String(line).trim()]; });
+        }
+        var st = source.structure;
+        if (typeof st === "string" && st.trim()) return [["Structure", st.trim()]];
+        if (!st || typeof st !== "object") {
+          var layout = source.layout;
+          if (!layout || typeof layout !== "object") return [];
+          var layoutLines = [];
+          if (layout.containerWidth) layoutLines.push(["Page width", layout.containerWidth]);
+          if (layout.headingAlign) layoutLines.push(["Headings", layout.headingAlign + "-aligned"]);
+          if (layout.header) layoutLines.push(["Header", slugWords(layout.header)]);
+          return layoutLines;
+        }
+        var lines = [];
+        if (st.hero && st.hero.type) {
+          lines.push(["Hero", slugWords(st.hero.type) +
+            (st.hero.align ? ", " + st.hero.align + "-aligned" : "")]);
+        }
+        if (st.header && st.header.style) lines.push(["Header", slugWords(st.header.style)]);
+        if (st.footer && st.footer.style) lines.push(["Footer", slugWords(st.footer.style)]);
+        if (Array.isArray(st.homepageSections) && st.homepageSections.length) {
+          lines.push(["Homepage sections", st.homepageSections.map(slugWords).join(" \u2192 ")]);
+        }
+        if (st.image && st.image.treatment) {
+          lines.push(["Images", slugWords(st.image.treatment) +
+            (st.image.aspect ? ", " + st.image.aspect : "") +
+            (st.image.pattern && st.image.pattern !== "none" ? ", " + slugWords(st.image.pattern) + " pattern" : "")]);
+        }
+        if (st.typography) {
+          var typeBits = [];
+          if (st.typography.headingTransform === "uppercase") typeBits.push("uppercase headings");
+          if (st.typography.headingStyle === "italic") typeBits.push("italic headings");
+          if (st.typography.bodyLineHeight) typeBits.push("line height " + st.typography.bodyLineHeight);
+          if (typeBits.length) lines.push(["Type", typeBits.join(", ")]);
+        }
+        if (st.shop && st.shop.layout) {
+          lines.push(["Shop", slugWords(st.shop.layout) +
+            (st.shop.columns ? ", " + st.shop.columns + " columns" : "")]);
+        }
+        if (st.blog && st.blog.layout) {
+          lines.push(["Blog", slugWords(st.blog.layout) +
+            (st.blog.columns ? ", " + st.blog.columns + (st.blog.columns === 1 ? " column" : " columns") : "")]);
+        }
+        return lines;
+      }
+      function structureNode(source) {
+        var lines = structureLines(source);
+        if (!lines.length) return null;
+        return h("div", { class: "theme-structure", "aria-label": "Theme structure" },
+          lines.map(function (line) {
+            return h("div", { class: "theme-structure-row" }, [
+              h("strong", { text: line[0] }),
+              h("span", { text: line[1] }),
+            ]);
+          }));
+      }
+      // Full-size preview before applying: the same preview the
+      // card thumbnail shows, readable. Applying from here still
+      // goes through the existing English risk confirmation.
+      function previewTheme(preset, isCurrent) {
+        var frame = h("iframe", {
+          class: "theme-frame-large", sandbox: "allow-scripts",
+          title: preset.name + " preview",
+        });
+        frame.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
+          "/themes/preview/" + encodeURIComponent(preset.id);
+        var overlay = openModal(preset.name + " \u2014 preview", [
+          h("p", { class: "sub", text: "This is your website with the " + preset.name +
+            " theme. Nothing is applied yet \u2014 applying asks you to confirm the risk first, " +
+            "and the change stays a draft until you publish." }),
+          h("div", { class: "theme-preview-large" }, [frame]),
+          structureNode(preset),
+          h("div", { class: "row theme-card-actions" }, [
+            h("button", {
+              class: "btn btn-ghost", type: "button", text: "Close preview",
+              onclick: function () { overlay.remove(); },
+            }),
+            h("button", {
+              class: "btn", type: "button",
+              text: isCurrent ? "Re-apply theme" : "Apply theme",
+              onclick: function () {
+                overlay.remove();
+                applyTheme({ presetId: preset.id }, preset.name);
+              },
+            }),
+          ]),
+        ]);
+      }
       var grid = h("div", { class: "theme-grid" });
       data.presets.forEach(function (preset) {
         var isCurrent = data.current && data.current.id === preset.id;
@@ -2357,10 +2457,18 @@
             sw.style.background = preset.palette[key];
             return sw;
           })),
-          h("button", {
-            class: "btn", type: "button", text: isCurrent ? "Re-apply theme" : "Apply theme",
-            onclick: function () { applyTheme({ presetId: preset.id }, preset.name); },
-          }),
+          structureNode(preset),
+          h("div", { class: "row theme-card-actions" }, [
+            h("button", {
+              class: "btn btn-ghost", type: "button", text: "Preview",
+              title: "See your website with the " + preset.name + " theme before applying it",
+              onclick: function () { previewTheme(preset, isCurrent); },
+            }),
+            h("button", {
+              class: "btn", type: "button", text: isCurrent ? "Re-apply theme" : "Apply theme",
+              onclick: function () { applyTheme({ presetId: preset.id }, preset.name); },
+            }),
+          ]),
         ]);
         grid.appendChild(card);
       });
@@ -2389,6 +2497,9 @@
                   frame.srcdoc = r.previewHtml || "";
                   importResult.appendChild(alertBox("ok", "Imported theme \u201c" + r.theme.name + "\u201d is valid. Preview below — nothing is applied yet."));
                   importResult.appendChild(h("div", { class: "theme-preview" }, [frame]));
+                  var importedStructure = structureNode(r.theme) ||
+                    structureNode(r.manifest ? { structure: r.manifest.structure } : null);
+                  if (importedStructure) importResult.appendChild(importedStructure);
                   importResult.appendChild(h("button", {
                     class: "btn", type: "button", text: "Apply imported theme",
                     onclick: function () { applyTheme({ imported: r.manifest }, r.theme.name); },
@@ -4984,7 +5095,7 @@
   function renderBuilder(main) {
     if (!state.siteId) return needSite(main);
     main.appendChild(h("h1", { text: "Builder" }));
-    main.appendChild(h("p", { class: "sub builder-steps", text: "Easy as 1-2-3:  1  Click anything on the page to select it (double-click text to type right there).   2  Change its words or look on the right, or add a new block on the left.   3  Everything saves as a draft by itself — press Publish when you are happy." }));
+    main.appendChild(h("p", { class: "sub builder-steps", text: "Easy as 1-2-3:  1  Click anything on the page to select it (double-click text to type right there).   2  Change its words or look on the right, or drag a new block from the left onto the page (tapping it works too).   3  Everything saves as a draft by itself — press Publish when you are happy." }));
     var holder = h("div", {}, [alertBox("info", "Loading Builder…")]);
     main.appendChild(holder);
     var undoStack = [];
@@ -5012,7 +5123,7 @@
       function refreshToolbar() {
         if (toolbarRefs.undo) toolbarRefs.undo.disabled = !undoStack.length;
         if (toolbarRefs.redo) toolbarRefs.redo.disabled = !redoStack.length;
-        ["desktop", "phone"].forEach(function (d) {
+        ["desktop", "tablet", "phone"].forEach(function (d) {
           var b = toolbarRefs[d];
           if (!b) return;
           b.className = "btn btn-small" + (device === d ? "" : " btn-ghost");
@@ -5028,6 +5139,12 @@
       var toolbarRefs = {};
       var device = "desktop";
       var cssDevice = "desktop";
+      var draggingPalette = null; // palette block being dragged to the canvas
+      var dropAt = null;          // block index the drop line points at
+      var canvasBlocks = [];      // preview DOM nodes, one per block
+      var addMenuAt = null;       // insert index for the section-bar add menu
+      var startDesc = "";
+      var startUrl = "";
       var clipboard = "";
       var styleClipboard = null;
       var fontQuery = "";
@@ -5142,6 +5259,7 @@
             });
             if (kids.length) kids.forEach(function (k) { flat.push(k); }); else flat.push(el);
           });
+          canvasBlocks = flat.length === data.blocks.length ? flat : [];
           if (flat.length !== data.blocks.length) return;
           var style = doc.createElement("style");
           style.textContent = ".kelik-builder-selected{outline:3px solid #2271b1;outline-offset:-3px}" +
@@ -5224,21 +5342,28 @@
         } catch (e) { /* cross-origin preview: navigator selection still works */ }
       });
       function refreshPreview() {
+        canvasBlocks = [];
         preview.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
           "/preview/" + encodeURIComponent(data.page.path) + "?t=" + Date.now();
-        preview.style.maxWidth = device === "phone" ? "390px" : "100%";
+        preview.style.maxWidth = device === "phone" ? "390px" : device === "tablet" ? "768px" : "100%";
       }
 
-      function op(body, doneText) {
+      function op(body, doneText, opts) {
         body.file = data.page.file;
         return siteApi("/builder/op", { method: "POST", body: body }).then(function (r) {
-          if (!r.ok) { if (r.code !== "KE-RISK") say(false, r.error); return r; }
+          // KE-RISK is a preview the caller confirms; quietError
+          // callers show r.error themselves, verbatim, in place.
+          if (!r.ok) {
+            if (r.code !== "KE-RISK" && !(opts && opts.quietError)) say(false, r.error);
+            return r;
+          }
           if (r.source !== undefined) { undoStack.push(r.source); redoStack = []; }
           if (r.blocks) data.blocks = r.blocks;
           if (r.customCss !== undefined) data.customCss = r.customCss;
           if (r.layers) data.layers = r.layers;
           if (r.classes) data.classes = r.classes;
           if (r.templates) data.templates = r.templates;
+          addMenuAt = null;
           if (r.nextSource !== undefined && body.op !== "restore") {
             historySteps = historySteps.slice(0, historyIndex + 1);
             historySteps.push({
@@ -5257,6 +5382,336 @@
       var blocksHolder = h("div", {});
       var panelHolder = h("div", {});
       var toolsHolder = h("div", {});
+
+      var sectionBar = h("div", { class: "builder-section-bar", "aria-label": "Selected section actions" });
+      var startHolder = h("div", {});
+      var dropLine = h("div", { class: "builder-drop-line", "aria-hidden": "true" });
+      dropLine.style.display = "none";
+      var dropShield = h("div", { class: "builder-drop-shield", "aria-hidden": "true" });
+      dropShield.style.display = "none";
+      var canvasWrap = h("div", { class: "builder-canvas-wrap" }, [preview, dropLine, dropShield]);
+
+      function plainBlockName(b) {
+        return (typeof PLAIN_NAME !== "undefined" && PLAIN_NAME[b.id]) || b.name;
+      }
+      // One add path for tap, drag-drop and the section bar.
+      // The add op takes an insert index, so a dropped block
+      // lands exactly where the drop line pointed.
+      function addPaletteBlock(b, at) {
+        if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
+        var index = Math.max(0, Math.min(at, data.blocks.length));
+        op({ op: "add", blockId: b.id, to: index },
+          plainBlockName(b) + " block added as a draft \u2014 click it on the page to edit it.")
+          .then(function (r) {
+            if (r && r.ok) { selected = index; selectedPath = "self"; drawBlocks(); }
+          });
+      }
+      function endPaletteDrag() {
+        draggingPalette = null;
+        dropAt = null;
+        dropLine.style.display = "none";
+        dropShield.style.display = "none";
+        canvasWrap.classList.remove("builder-drop-active");
+      }
+      // Pointer height over the preview -> nearest block boundary.
+      // Preview nodes are same-origin, so their on-screen tops and
+      // bottoms line up with the pointer; if they cannot be matched
+      // to blocks, fall back to an even split of the preview height.
+      function dropIndexFor(clientY) {
+        var rect = preview.getBoundingClientRect();
+        var y = clientY - rect.top;
+        if (canvasBlocks.length === data.blocks.length && canvasBlocks.length) {
+          for (var i = 0; i < canvasBlocks.length; i++) {
+            var r = canvasBlocks[i].getBoundingClientRect();
+            if (y < r.top + r.height / 2) return { index: i, lineY: Math.max(0, r.top) };
+          }
+          var last = canvasBlocks[canvasBlocks.length - 1].getBoundingClientRect();
+          return { index: data.blocks.length, lineY: Math.min(rect.height, last.bottom) };
+        }
+        var frac = rect.height ? Math.max(0, Math.min(1, y / rect.height)) : 1;
+        var index = Math.round(frac * data.blocks.length);
+        return { index: index, lineY: data.blocks.length ? (index / data.blocks.length) * rect.height : rect.height / 2 };
+      }
+      // The shield sits over the iframe only while a palette block
+      // is being dragged, so dragover/drop reach this page instead
+      // of being swallowed by the preview document.
+      canvasWrap.addEventListener("dragover", function (e) {
+        if (!draggingPalette) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        var spot = dropIndexFor(e.clientY);
+        dropAt = spot.index;
+        dropLine.style.display = "";
+        dropLine.style.top = (preview.offsetTop + spot.lineY) + "px";
+        dropLine.style.left = preview.offsetLeft + "px";
+        dropLine.style.width = preview.offsetWidth + "px";
+      });
+      canvasWrap.addEventListener("dragleave", function (e) {
+        if (!draggingPalette) return;
+        if (e.relatedTarget && canvasWrap.contains(e.relatedTarget)) return;
+        dropAt = null;
+        dropLine.style.display = "none";
+      });
+      canvasWrap.addEventListener("drop", function (e) {
+        if (!draggingPalette) return;
+        e.preventDefault();
+        var block = draggingPalette;
+        var at = dropAt === null ? data.blocks.length : dropAt;
+        endPaletteDrag();
+        addPaletteBlock(block, at);
+      });
+
+      var sectionSvg = function (path) {
+        return '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+      };
+      function sectionButton(label, iconPath, title, onclick, disabled) {
+        var btn = h("button", {
+          class: "btn btn-small btn-ghost builder-section-btn", type: "button",
+          title: title, "aria-label": title, onclick: onclick,
+        });
+        btn.innerHTML = sectionSvg(iconPath) + "<span>" + label + "</span>";
+        if (disabled) btn.disabled = true;
+        return btn;
+      }
+      // Toolbar for the selected section, right above the canvas:
+      // the everyday actions without hunting through lists.
+      function drawSectionBar() {
+        clear(sectionBar);
+        if (selected < 0 || !data.blocks[selected]) {
+          sectionBar.appendChild(h("span", { class: "sub", text: "Click a section on the page and its actions appear here." }));
+          return;
+        }
+        var block = data.blocks[selected];
+        var label = layerName(selected, "self", block.label);
+        sectionBar.appendChild(h("strong", { class: "builder-section-label", text: label, title: label }));
+        sectionBar.appendChild(sectionButton("Add above", "M12 5v14M5 12h14",
+          "Add a new block above this section",
+          function () { addMenuAt = addMenuAt === selected ? null : selected; drawSectionBar(); }));
+        sectionBar.appendChild(sectionButton("Add below", "M12 5v14M5 12h14",
+          "Add a new block below this section",
+          function () { addMenuAt = addMenuAt === selected + 1 ? null : selected + 1; drawSectionBar(); }));
+        sectionBar.appendChild(sectionButton("Duplicate", "M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1",
+          "Make a copy of this section below it",
+          function () { addMenuAt = null; op({ op: "duplicate", index: selected }, "Section duplicated (draft)."); }));
+        sectionBar.appendChild(sectionButton("Move up", "M6 15l6-6 6 6",
+          "Move this section up one place",
+          function () {
+            if (selected <= 0) return;
+            var from = selected;
+            op({ op: "move", index: from, to: from - 1 }, "Section moved up (draft).")
+              .then(function (r) { if (r && r.ok) { selected = from - 1; drawBlocks(); } });
+          }, selected <= 0));
+        sectionBar.appendChild(sectionButton("Move down", "M6 9l6 6 6-6",
+          "Move this section down one place",
+          function () {
+            if (selected >= data.blocks.length - 1) return;
+            var from = selected;
+            op({ op: "move", index: from, to: from + 1 }, "Section moved down (draft).")
+              .then(function (r) { if (r && r.ok) { selected = from + 1; drawBlocks(); } });
+          }, selected >= data.blocks.length - 1));
+        sectionBar.appendChild(sectionButton("Delete", "M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0l-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7",
+          "Delete this section from the draft page",
+          function () {
+            addMenuAt = null;
+            if (window.confirm("Risk warning: delete this block from the draft page? Its text and styling are removed; Undo can bring it back before you leave the Builder.")) {
+              op({ op: "remove", index: selected }, "Section deleted (draft).");
+            }
+          }));
+        if (addMenuAt !== null) {
+          var quick = (data.palette || []).filter(function (b) {
+            return ["heading", "text", "image", "button", "section", "columns"].indexOf(b.id) !== -1;
+          });
+          var menu = h("div", { class: "builder-add-menu", role: "group",
+            "aria-label": "Choose a block to add" }, [
+            h("span", { class: "sub", text: addMenuAt <= selected ? "Add above:" : "Add below:" }),
+          ].concat(quick.map(function (b) {
+            return h("button", { class: "btn btn-small", type: "button", text: plainBlockName(b),
+              onclick: function () { var at = addMenuAt; addMenuAt = null; addPaletteBlock(b, at); } });
+          })).concat([
+            h("span", { class: "sub", text: "or drag any block from the left onto the page." }),
+          ]));
+          sectionBar.appendChild(menu);
+        }
+      }
+
+      // Empty page: two plain ways to start, no blank-page stare.
+      // Both are real Builder ops now: describe-page builds this
+      // page from one sentence, import-url brings a public page's
+      // words, links and photos onto it. Nothing goes live until
+      // Publish; a page with real content answers KE-RISK with a
+      // preview first, and only the confirmed resend
+      // (riskConfirmed: true) replaces anything.
+      function drawStartCard() {
+        clear(startHolder);
+        if (data.blocks.length) return;
+        var desc = h("textarea", { class: "input", rows: "3",
+          "aria-label": "Describe your business",
+          placeholder: "e.g. A friendly driving school in Luton \u2014 manual lessons, patient instructor, first lesson half price." });
+        desc.value = startDesc;
+        desc.addEventListener("input", function () { startDesc = desc.value; });
+        var url = textInput(startUrl, { type: "url",
+          "aria-label": "Website address to import",
+          placeholder: "https://your-old-website.co.uk" });
+        url.addEventListener("input", function () { startUrl = url.value; });
+        var note = h("div", { class: "builder-start-note", "aria-live": "polite" });
+        var DESC_LABEL = "Build this page from my description";
+        var IMPORT_LABEL = "Import this website";
+        var descBtn = h("button", { class: "btn btn-small", type: "button", text: DESC_LABEL,
+          onclick: function () {
+            if (!desc.value.trim()) {
+              clear(note);
+              note.appendChild(alertBox("bad", "Write a sentence about the business first \u2014 name, trade, town and what you offer is plenty."));
+              desc.focus();
+              return;
+            }
+            runSimpleStart(
+              { op: "describe-page", description: desc.value.trim() },
+              "Page built from your description (draft) \u2014 click any section to edit it, and Publish when you are ready.",
+              descBtn, "Building your page\u2026");
+          } });
+        var importBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: IMPORT_LABEL,
+          onclick: function () {
+            var value = url.value.trim();
+            if (!value) {
+              clear(note);
+              note.appendChild(alertBox("bad", "Paste the website address first."));
+              url.focus();
+              return;
+            }
+            // A bare domain is fine; anything with a scheme goes
+            // to the server as typed, so its refusal (KE-IMPORT)
+            // can be shown exactly as written.
+            if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = "https://" + value;
+            runSimpleStart(
+              { op: "import-url", url: value },
+              "Website imported onto this page (draft) \u2014 click any section to edit it, and Publish when you are ready.",
+              importBtn, "Importing that page\u2026");
+          } });
+
+        function setBusy(busy, activeBtn, busyText) {
+          descBtn.disabled = busy;
+          importBtn.disabled = busy;
+          desc.disabled = busy;
+          url.disabled = busy;
+          descBtn.textContent = busy && activeBtn === descBtn ? busyText : DESC_LABEL;
+          importBtn.textContent = busy && activeBtn === importBtn ? busyText : IMPORT_LABEL;
+        }
+        function fillWarnings(fill) {
+          return fill && Array.isArray(fill.warnings)
+            ? fill.warnings.filter(function (w) { return String(w || "").trim(); })
+            : [];
+        }
+        function showFillWarnings(fill, target) {
+          fillWarnings(fill).forEach(function (warning) {
+            target.appendChild(alertBox("warn", warning));
+          });
+        }
+        // What the preview will put on the page, in plain words.
+        function previewLines(fill) {
+          var lines = [];
+          if (!fill) return lines;
+          if (fill.title) lines.push("Preview: " + fill.title);
+          if (Array.isArray(fill.sections) && fill.sections.length) {
+            lines.push("Sections: " + fill.sections.join(", ") + ".");
+          }
+          var summary = fill.summary || {};
+          var bits = [];
+          ["headings", "paragraphs", "images", "links"].forEach(function (key) {
+            if (typeof summary[key] === "number" && summary[key] > 0) {
+              bits.push(summary[key] + " " + key);
+            }
+          });
+          if (bits.length) lines.push("Brought across: " + bits.join(", ") + ".");
+          return lines;
+        }
+        function runSimpleStart(body, doneText, btn, busyText) {
+          clear(note);
+          setBusy(true, btn, busyText);
+          note.appendChild(alertBox("info", body.op === "import-url"
+            ? "Fetching that page and building your draft\u2026"
+            : "Building your page from your description\u2026"));
+          return op(body, doneText, { quietError: true }).then(function (r) {
+            if (r && r.ok) {
+              // The start card redraws away now the page has
+              // blocks, so fill warnings go under the success
+              // message where they stay readable.
+              showFillWarnings(r.fill, msg);
+              selected = data.blocks.length ? 0 : -1;
+              selectedPath = "self";
+              drawBlocks();
+              return r;
+            }
+            setBusy(false);
+            clear(note);
+            if (r && r.code === "KE-RISK") {
+              // Preview only \u2014 the server wrote nothing. Show
+              // what would land, then the English risk confirm;
+              // confirming resends the same op with
+              // riskConfirmed: true, cancelling changes nothing.
+              note.appendChild(alertBox("info",
+                "Preview ready \u2014 nothing on this page has changed yet. " +
+                "Confirm the risk warning to replace this page's content, " +
+                "or cancel to keep everything as it is."));
+              previewLines(r.fill).forEach(function (line) {
+                note.appendChild(h("p", { class: "sub builder-start-preview", text: line }));
+              });
+              showFillWarnings(r.fill, note);
+              riskConfirm({
+                title: body.op === "import-url"
+                  ? "Replace this page with the imported website?"
+                  : "Replace this page from your description?",
+                risks: [r.message ||
+                  "Risk warning: this replaces the page's current content. Confirm you understand before replacing."]
+                  .concat(previewLines(r.fill))
+                  .concat(fillWarnings(r.fill)),
+                confirmLabel: body.op === "import-url" ? "Replace page with import" : "Replace page",
+                onConfirm: function () {
+                  runSimpleStart(
+                    Object.assign({}, body, { riskConfirmed: true }),
+                    doneText, btn, busyText);
+                },
+              });
+              return r;
+            }
+            // KE-IMPORT and friends: the server's words, verbatim,
+            // next to the form that caused them. Nothing was
+            // changed, and the typed address/description stays.
+            note.appendChild(alertBox("bad",
+              (r && (r.error || r.message)) || "That did not work. Nothing was changed."));
+            if (toolbarRefs.status) {
+              toolbarRefs.status.textContent = "Not saved \u2014 see the message in the start card";
+            }
+            return r;
+          }).catch(function (e) {
+            setBusy(false);
+            clear(note);
+            note.appendChild(alertBox("bad",
+              e && e.message ? e.message : "That did not work. Nothing was changed."));
+          });
+        }
+
+        startHolder.appendChild(h("div", { class: "builder-start-card" }, [
+          h("h3", { text: "This page is empty \u2014 let us fill it" }),
+          h("p", { class: "sub", text: "Pick whichever is easier. You can change everything afterwards, and nothing goes live until you press Publish." }),
+          h("div", { class: "builder-start-grid" }, [
+            h("div", { class: "builder-start-option" }, [
+              h("h4", { text: "Describe your business" }),
+              h("p", { class: "sub", text: "A sentence or two is plenty \u2014 name, trade, town, services, phone. This page is built from it as a draft you can edit straight away." }),
+              desc,
+              descBtn,
+            ]),
+            h("div", { class: "builder-start-option" }, [
+              h("h4", { text: "Import a website" }),
+              h("p", { class: "sub", text: "Already have a website somewhere else? Paste its address and its words, links and photos are brought onto this page as a draft." }),
+              url,
+              importBtn,
+              h("p", { class: "sub", text: "Only public pages can be imported. Check you have the right to reuse its words and photos." }),
+            ]),
+          ]),
+          note,
+          h("p", { class: "sub", text: "Or simply drag a block from the left onto the page below \u2014 a heading is a good first one." }),
+        ]));
+      }
 
       function drawTools() {
         clear(toolsHolder);
@@ -5475,6 +5930,68 @@
           panelHolder.appendChild(panes[k]);
         });
         var pane = contentPane;
+        // Photo selected: replacing it is the one job people came
+        // for, so it leads the panel instead of hiding in a field.
+        var photoTexts = (block.texts || []).filter(function (t) {
+          var np = t.path.split("#")[0];
+          return selectedPath === "self" || np === selectedPath || np.indexOf(selectedPath + ".") === 0;
+        });
+        var sourceEntry = photoTexts.filter(function (t) { return /#prop:SOURCE$/.test(t.path); })[0] || null;
+        var altEntry = photoTexts.filter(function (t) { return /#prop:ALT$/.test(t.path); })[0] || null;
+        if (element.kind === "IMAGE" || sourceEntry) {
+          var photoCard = h("div", { class: "builder-replace-photo" }, [
+            h("h4", { text: "This photo" }),
+          ]);
+          if (sourceEntry) {
+            var replaceWith = function (path) {
+              op({ op: "text", index: selected, path: sourceEntry.path, value: path },
+                "Photo replaced (draft).");
+            };
+            var uploadInput = h("input", { type: "file", class: "builder-file-hidden",
+              accept: "image/png,image/jpeg,image/webp,image/gif",
+              "aria-label": "Upload a new photo from this device" });
+            uploadInput.addEventListener("change", function () {
+              var file = uploadInput.files && uploadInput.files[0];
+              if (!file) return;
+              say(true, "Uploading your photo\u2026");
+              file.arrayBuffer().then(function (buf) {
+                return siteApi("/media/upload", { method: "POST", raw: buf,
+                  headers: { "x-kelik-alt": altEntry ? altEntry.text : "" } });
+              }).then(function (r) {
+                if (!r.ok || !r.media || !r.media.path) { say(false, r.error || "That photo could not be uploaded."); return; }
+                replaceWith(r.media.path);
+              }).catch(function (e) { say(false, e.message || "That photo could not be uploaded."); });
+            });
+            var urlInput = textInput("", { type: "url", placeholder: "https://\u2026/photo.jpg",
+              "aria-label": "Photo web address" });
+            photoCard.appendChild(h("button", {
+              class: "btn builder-replace-btn", type: "button", text: "Replace photo",
+              title: "Choose a different photo from your media library",
+              onclick: function () { mediaPicker(function (m) { replaceWith(m.path); }); },
+            }));
+            photoCard.appendChild(h("label", { class: "btn btn-ghost builder-upload-btn" }, [
+              "Upload a new photo", uploadInput,
+            ]));
+            photoCard.appendChild(field("Or use a photo from the web", urlInput,
+              "Paste the address of a photo you have the right to use."));
+            photoCard.appendChild(h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Use this photo",
+              onclick: function () {
+                var value = urlInput.value.trim();
+                if (!/^https?:\/\//i.test(value)) {
+                  say(false, "Paste a full photo address starting with https:// first.");
+                  urlInput.focus();
+                  return;
+                }
+                replaceWith(value);
+              },
+            }));
+            photoCard.appendChild(h("p", { class: "sub", text: "The new photo saves as a draft straight away \u2014 Publish makes it live. Its description is below, under Photo description." }));
+          } else {
+            photoCard.appendChild(h("p", { class: "sub", text: "This photo has no replaceable file in the draft source, so it cannot be swapped here. Delete the block and add a Photo block instead." }));
+          }
+          pane.appendChild(photoCard);
+        }
         pane.appendChild(h("p", { class: "sub", text: "Change the words below and press Save, or double-click the words on the page and type there." }));
         var shownTexts = (block.texts || []).filter(function (t) {
           var np = t.path.split("#")[0];
@@ -5724,7 +6241,7 @@
       function drawBlocks() {
         clear(blocksHolder);
         if (!data.blocks.length) {
-          blocksHolder.appendChild(h("p", { class: "sub", text: "No blocks on this page yet — add one from the palette." }));
+          blocksHolder.appendChild(h("p", { class: "sub", text: "No blocks on this page yet — drag one from the left onto the page, or tap one to add it." }));
         }
         data.blocks.forEach(function (block, i) {
           var row = h("div", {
@@ -5870,6 +6387,8 @@
           row.addEventListener("dragend", function () { row.classList.remove("builder-dragging"); });
           blocksHolder.appendChild(row);
         });
+        drawSectionBar();
+        drawStartCard();
         drawPanel();
         drawTools();
         refreshToolbar();
@@ -5886,13 +6405,11 @@
         "form": "Enquiry form visitors can send you.",
         "spacer": "Empty breathing room between blocks." };
       function paletteTile(b) {
-        return h("button", {
-          class: "builder-tile", type: "button",
-          title: "Add a " + (PLAIN_NAME[b.id] || b.name) + " block" + (selected >= 0 ? " after the selected block" : " at the end of the page"),
+        var tile = h("button", {
+          class: "builder-tile", type: "button", draggable: "true",
+          title: "Drag onto the page where you want it, or tap to add a " + (PLAIN_NAME[b.id] || b.name) + " block" + (selected >= 0 ? " after the selected block" : " at the end of the page"),
           onclick: function () {
-            if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
-            op({ op: "add", blockId: b.id, to: selected >= 0 ? selected + 1 : data.blocks.length },
-              (PLAIN_NAME[b.id] || b.name) + " block added as a draft — click it on the page to edit it.");
+            addPaletteBlock(b, selected >= 0 ? selected + 1 : data.blocks.length);
           },
         }, [
           h("span", { class: "builder-tile-plus", text: "+", "aria-hidden": "true" }),
@@ -5901,6 +6418,22 @@
             h("span", { class: "sub", text: PLAIN_DESC[b.id] || b.description }),
           ]),
         ]);
+        tile.addEventListener("dragstart", function (e) {
+          draggingPalette = b;
+          dropAt = null;
+          tile.classList.add("builder-dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("text/plain", "kelik-block:" + b.id);
+          }
+          dropShield.style.display = "";
+          canvasWrap.classList.add("builder-drop-active");
+        });
+        tile.addEventListener("dragend", function () {
+          tile.classList.remove("builder-dragging");
+          endPaletteDrag();
+        });
+        return tile;
       }
       function drawPalette() {
         clear(paletteList);
@@ -5963,15 +6496,18 @@
       var desktopBtn = h("button", { class: "btn btn-small", type: "button", text: "Computer",
         "aria-pressed": "true",
         onclick: function () { device = "desktop"; refreshPreview(); refreshToolbar(); } });
+      var tabletBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Tablet",
+        "aria-pressed": "false",
+        onclick: function () { device = "tablet"; refreshPreview(); refreshToolbar(); } });
       var phoneBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Phone",
         "aria-pressed": "false",
         onclick: function () { device = "phone"; refreshPreview(); refreshToolbar(); } });
       var statusEl = h("span", { class: "builder-status", text: "Changes save as a draft automatically" });
-      toolbarRefs = { undo: undoBtn, redo: redoBtn, desktop: desktopBtn, phone: phoneBtn, status: statusEl };
+      toolbarRefs = { undo: undoBtn, redo: redoBtn, desktop: desktopBtn, tablet: tabletBtn, phone: phoneBtn, status: statusEl };
 
       holder.appendChild(h("div", { class: "card builder-toolbar" }, [
         h("label", { class: "builder-page-pick" }, [h("span", { text: "Page" }), pageSelect]),
-        h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Preview size" }, [desktopBtn, phoneBtn]),
+        h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Preview size" }, [desktopBtn, tabletBtn, phoneBtn]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Undo and redo" }, [undoBtn, redoBtn]),
         statusEl,
         h("button", { class: "btn builder-publish", type: "button", text: "Publish",
@@ -5981,16 +6517,18 @@
       holder.appendChild(h("div", { class: "builder-layout" }, [
         h("aside", { class: "card builder-add", "aria-label": "Add a block" }, [
           h("h2", { text: "Add a block" }),
-          h("p", { class: "sub", text: "Tap one and it appears on the page, after the block you selected. Then click it to make it yours." }),
+          h("p", { class: "sub", text: "Drag one onto the page where you want it \u2014 or tap it and it appears after the block you selected. Then click it to make it yours." }),
           paletteSearch,
           paletteList,
         ]),
         h("section", { class: "card builder-canvas", "aria-label": "Your page" }, [
           h("div", { class: "builder-canvas-hint" }, [
             h("strong", { text: "Your page" }),
-            h("span", { text: "Click anything to select it · Double-click words to type right there" }),
+            h("span", { text: "Click anything to select it \u00b7 Double-click words to type right there \u00b7 Drag blocks in from the left" }),
           ]),
-          preview,
+          sectionBar,
+          startHolder,
+          canvasWrap,
         ]),
         h("aside", { class: "card builder-settings", "aria-label": "Settings for the selected block" }, [
           h("h2", { text: "Settings" }),

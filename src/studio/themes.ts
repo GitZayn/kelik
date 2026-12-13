@@ -48,6 +48,43 @@ export interface ThemePalette {
   onBrand: string;
 }
 
+/**
+ * Complete theme structure (2026-12-13, Zain: "har theme ki apni
+ * theme — sab kuch theme ka alag layout images etc."). A theme is
+ * not a recolour: hero composition, header, footer, homepage
+ * section order, image treatment, typography personality and
+ * shop/blog template styling all differ per preset.
+ *
+ * `homepageSections` is the template order for a NEW homepage /
+ * preview sample. Applying a theme to an existing website never
+ * reorders, rewrites or deletes the owner's content — it restyles
+ * tokens, classes and STYLE rules only (planTheme), so the
+ * section order of a live site is preserved exactly.
+ * Image assets are CSS-generated gradients/patterns from the
+ * palette — no external hotlinks, no invented photos.
+ */
+export interface ThemeStructure {
+  hero: { type: string; composition: string; align: "left" | "center" };
+  header: { style: string; align: "left" | "center" };
+  footer: { style: string; align: "left" | "center" };
+  /** Template section order for a new homepage / preview sample. */
+  homepageSections: string[];
+  image: {
+    treatment: string;
+    aspect: string;
+    /** CSS gradient angle for the generated media asset. */
+    gradientAngle: number;
+    pattern: "none" | "rules" | "dots" | "diagonal" | "grid" | "checks";
+  };
+  typography: {
+    headingTransform: "none" | "uppercase";
+    headingStyle: "normal" | "italic";
+    bodyLineHeight: string;
+  };
+  shop: { layout: string; columns: number; cardStyle: string; priceStyle: string };
+  blog: { layout: string; columns: number; cardStyle: string; metaStyle: string };
+}
+
 export interface ThemePreset {
   id: string;
   name: string;
@@ -83,11 +120,17 @@ export interface ThemePreset {
     cardPadding: string;
     eyebrowTracking: string;
   };
+  /** Complete distinct structure; built-ins always define it. */
+  structure?: ThemeStructure;
 }
 
 const SANS = "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
 const SERIF = "Georgia, 'Times New Roman', Times, serif";
 const CONDENSED = "'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif";
+const HELVETICA = "'Helvetica Neue', Helvetica, Arial, sans-serif";
+const HUMANIST = "'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+const MONO = "'SF Mono', Consolas, 'Liberation Mono', monospace";
+const PALATINO = "'Palatino Linotype', Palatino, Georgia, serif";
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
@@ -97,8 +140,18 @@ export const THEME_PRESETS: ThemePreset[] = [
     palette: { brand: "#7A1F2B", accent: "#B7791F", paper: "#FCFAF5", ink: "#1F1B16", surface: "#F1EADF", muted: "#6B5D4F" },
     fonts: { heading: SERIF, body: SERIF },
     radius: "2px", buttonRadius: "2px", shadow: "none",
-    sectionPadding: "80px 0", headingTracking: "-0.01em",
+    sectionPadding: "80px 0", headingTracking: "0.01em",
     layout: { containerWidth: "860px", baseSize: "19px", h1Size: "64px", h2Size: "42px", h3Size: "26px", headingAlign: "left", headingWeight: "700", navSize: "15px", header: "border", cardPadding: "28px", eyebrowTracking: "0.22em" },
+    structure: {
+      hero: { type: "masthead-column", composition: "single-column-hairline-rules", align: "left" },
+      header: { style: "masthead-hairline", align: "center" },
+      footer: { style: "colophon-hairline", align: "left" },
+      homepageSections: ["hero", "lead-story", "pull-quote", "article-index", "newsletter-cta"],
+      image: { treatment: "duotone-frame", aspect: "4/3", gradientAngle: 160, pattern: "rules" },
+      typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.75" },
+      shop: { layout: "editorial-list", columns: 2, cardStyle: "ruled-row", priceStyle: "serif-inline" },
+      blog: { layout: "article-index", columns: 1, cardStyle: "ruled-entry", metaStyle: "dateline" },
+    },
   },
   {
     id: "bold-commerce",
@@ -109,16 +162,36 @@ export const THEME_PRESETS: ThemePreset[] = [
     radius: "24px", buttonRadius: "999px", shadow: "card",
     sectionPadding: "48px 0", headingTracking: "0.01em",
     layout: { containerWidth: "1320px", baseSize: "18px", h1Size: "76px", h2Size: "52px", h3Size: "30px", headingAlign: "center", headingWeight: "800", navSize: "17px", header: "brand", cardPadding: "20px", eyebrowTracking: "0.08em" },
+    structure: {
+      hero: { type: "full-bleed-offer", composition: "centred-offer-over-media-band", align: "center" },
+      header: { style: "ink-banner-accent-rule", align: "left" },
+      footer: { style: "brand-cta-footer", align: "center" },
+      homepageSections: ["hero", "product-grid", "offer-band", "reviews", "faq", "cta"],
+      image: { treatment: "saturated-pop", aspect: "1/1", gradientAngle: 135, pattern: "diagonal" },
+      typography: { headingTransform: "uppercase", headingStyle: "normal", bodyLineHeight: "1.55" },
+      shop: { layout: "shop-grid-hero", columns: 4, cardStyle: "chunky-shadow", priceStyle: "big-badge" },
+      blog: { layout: "magazine-cards", columns: 3, cardStyle: "chunky-card", metaStyle: "chip-row" },
+    },
   },
   {
     id: "minimal-portfolio",
     name: "Minimal Portfolio",
     description: "Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.",
     palette: { brand: "#111111", accent: "#E4572E", paper: "#FFFFFF", ink: "#111111", surface: "#F4F4F4", muted: "#5F5F5F" },
-    fonts: { heading: SANS, body: SANS },
+    fonts: { heading: HELVETICA, body: HELVETICA },
     radius: "0px", buttonRadius: "0px", shadow: "none",
-    sectionPadding: "96px 0", headingTracking: "-0.03em",
+    sectionPadding: "96px 0", headingTracking: "0em",
     layout: { containerWidth: "980px", baseSize: "17px", h1Size: "40px", h2Size: "30px", h3Size: "20px", headingAlign: "left", headingWeight: "500", navSize: "14px", header: "plain", cardPadding: "32px", eyebrowTracking: "0.3em" },
+    structure: {
+      hero: { type: "quiet-gallery", composition: "offset-wordmark-whitespace", align: "left" },
+      header: { style: "bare-wordmark", align: "left" },
+      footer: { style: "single-line-inverse", align: "left" },
+      homepageSections: ["hero", "gallery", "about", "services-list", "contact"],
+      image: { treatment: "bare-edge", aspect: "3/2", gradientAngle: 90, pattern: "none" },
+      typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.65" },
+      shop: { layout: "gallery-shop", columns: 3, cardStyle: "borderless-tile", priceStyle: "quiet-under" },
+      blog: { layout: "minimal-list", columns: 2, cardStyle: "hairline-tile", metaStyle: "small-caps-line" },
+    },
   },
   {
     id: "warm-local",
@@ -129,26 +202,56 @@ export const THEME_PRESETS: ThemePreset[] = [
     radius: "28px", buttonRadius: "999px", shadow: "soft",
     sectionPadding: "64px 0", headingTracking: "0em",
     layout: { containerWidth: "1120px", baseSize: "18px", h1Size: "54px", h2Size: "40px", h3Size: "26px", headingAlign: "center", headingWeight: "600", navSize: "16px", header: "plain", cardPadding: "30px", eyebrowTracking: "0.14em" },
+    structure: {
+      hero: { type: "centred-welcome-card", composition: "centred-card-over-soft-band", align: "center" },
+      header: { style: "soft-paper-bar", align: "center" },
+      footer: { style: "warm-contact-card", align: "center" },
+      homepageSections: ["hero", "services", "about", "reviews", "visit", "cta"],
+      image: { treatment: "rounded-soft", aspect: "5/4", gradientAngle: 145, pattern: "dots" },
+      typography: { headingTransform: "none", headingStyle: "italic", bodyLineHeight: "1.7" },
+      shop: { layout: "friendly-shelves", columns: 3, cardStyle: "rounded-soft-card", priceStyle: "pill-price" },
+      blog: { layout: "warm-cards", columns: 2, cardStyle: "rounded-story-card", metaStyle: "friendly-date" },
+    },
   },
   {
     id: "dark-studio",
     name: "Dark Studio",
     description: "Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.",
     palette: { brand: "#2E7CF6", accent: "#B6F09C", paper: "#0B1220", ink: "#EAF1FF", surface: "#141E33", muted: "#9DB2D8" },
-    fonts: { heading: SANS, body: SANS },
+    fonts: { heading: MONO, body: SANS },
     radius: "16px", buttonRadius: "999px", shadow: "soft",
-    sectionPadding: "72px 0", headingTracking: "-0.02em", dark: true,
+    sectionPadding: "72px 0", headingTracking: "0.04em", dark: true,
     layout: { containerWidth: "1280px", baseSize: "18px", h1Size: "68px", h2Size: "44px", h3Size: "26px", headingAlign: "left", headingWeight: "800", navSize: "15px", header: "dark", cardPadding: "26px", eyebrowTracking: "0.18em" },
+    structure: {
+      hero: { type: "split-dark-stage", composition: "split-copy-media-dark", align: "left" },
+      header: { style: "dark-stage-bar", align: "left" },
+      footer: { style: "dark-terminal", align: "left" },
+      homepageSections: ["hero", "work-grid", "capabilities", "process", "testimonial", "cta"],
+      image: { treatment: "neon-glow", aspect: "16/9", gradientAngle: 120, pattern: "grid" },
+      typography: { headingTransform: "uppercase", headingStyle: "normal", bodyLineHeight: "1.6" },
+      shop: { layout: "dark-grid", columns: 4, cardStyle: "glow-tile", priceStyle: "mono-price" },
+      blog: { layout: "dark-journal", columns: 3, cardStyle: "glow-entry", metaStyle: "mono-meta" },
+    },
   },
   {
     id: "classic-corporate",
     name: "Classic Corporate",
     description: "Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.",
     palette: { brand: "#1D3A8F", accent: "#0E7C7B", paper: "#F8FAFC", ink: "#1E2A38", surface: "#EAF0F6", muted: "#5B6B7C" },
-    fonts: { heading: SANS, body: SANS },
+    fonts: { heading: PALATINO, body: HUMANIST },
     radius: "8px", buttonRadius: "8px", shadow: "card",
-    sectionPadding: "44px 0", headingTracking: "-0.015em",
+    sectionPadding: "44px 0", headingTracking: "0.02em",
     layout: { containerWidth: "1200px", baseSize: "17px", h1Size: "48px", h2Size: "36px", h3Size: "24px", headingAlign: "left", headingWeight: "700", navSize: "16px", header: "brand", cardPadding: "22px", eyebrowTracking: "0.1em" },
+    structure: {
+      hero: { type: "structured-split", composition: "split-copy-proof-panel", align: "left" },
+      header: { style: "corporate-brand-bar", align: "left" },
+      footer: { style: "corporate-columns", align: "left" },
+      homepageSections: ["hero", "services-grid", "stats", "case-studies", "team", "cta"],
+      image: { treatment: "framed-proof", aspect: "16/10", gradientAngle: 180, pattern: "checks" },
+      typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.62" },
+      shop: { layout: "catalogue-grid", columns: 3, cardStyle: "bordered-catalogue", priceStyle: "table-price" },
+      blog: { layout: "corporate-insights", columns: 3, cardStyle: "bordered-insight", metaStyle: "category-line" },
+    },
   },
 ];
 
@@ -174,6 +277,110 @@ export function resolveThemePreset(id: string): { preset: ThemePreset; migratedF
 
 export function themePreset(id: string): ThemePreset | null {
   return THEME_PRESETS.find((p) => p.id === id) ?? null;
+}
+
+/** Structure for any preset; legacy/imported presets get a derived one. */
+export function themeStructure(preset: ThemePreset): ThemeStructure {
+  if (preset.structure) return JSON.parse(JSON.stringify(preset.structure)) as ThemeStructure;
+  return {
+    hero: { type: "standard-hero", composition: "single-column", align: preset.layout.headingAlign },
+    header: { style: `legacy-${preset.layout.header}`, align: "left" },
+    footer: { style: "standard-footer", align: "left" },
+    homepageSections: ["hero", "services", "reviews", "cta"],
+    image: { treatment: "standard-frame", aspect: "4/3", gradientAngle: 135, pattern: "none" },
+    typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.65" },
+    shop: { layout: "standard-grid", columns: 3, cardStyle: "standard-card", priceStyle: "standard-price" },
+    blog: { layout: "standard-cards", columns: 3, cardStyle: "standard-card", metaStyle: "standard-meta" },
+  };
+}
+
+/** English risk warning + preview facts, exposed for preview-before-apply UI. */
+export function themeRiskWarning(preset: ThemePreset): string {
+  const st = themeStructure(preset);
+  return (
+    `Risk warning: applying "${preset.name}" restyles the whole website — ` +
+    `${st.hero.type} hero, ${st.header.style} header, ${st.footer.style} footer, ` +
+    `fonts, colours, spacing, image treatment and shop/blog styling. ` +
+    `Your pages, posts, products and content stay exactly as they are and are never reordered. ` +
+    `Preview it first; the change lands as a draft, only goes live when you publish, ` +
+    `and History can roll it back.`
+  );
+}
+
+export interface ThemePreviewData {
+  presetId: string;
+  presetName: string;
+  /** Applying never rewrites/reorders existing content. */
+  preservesContent: true;
+  applyMode: "preserve-content";
+  structure: ThemeStructure;
+  riskWarning: string;
+  requiresRiskConfirm: true;
+  previewBeforeApply: true;
+}
+
+export function themePreviewData(preset: ThemePreset): ThemePreviewData {
+  return {
+    presetId: preset.id,
+    presetName: preset.name,
+    preservesContent: true,
+    applyMode: "preserve-content",
+    structure: themeStructure(preset),
+    riskWarning: themeRiskWarning(preset),
+    requiresRiskConfirm: true,
+    previewBeforeApply: true,
+  };
+}
+
+/** Header/footer colours per structure style (all contrast-safe pairs). */
+export function themeChromeColours(
+  preset: ThemePreset,
+  palette: ThemePalette,
+): { headerBg: string; headerFg: string; headerBorder: string; footerBg: string; footerFg: string; footerBorder: string } {
+  const style = themeStructure(preset).header.style;
+  const foot = themeStructure(preset).footer.style;
+  const header =
+    style === "ink-banner-accent-rule"
+      ? { bg: palette.ink, fg: palette.paper, border: `6px solid ${palette.accent}` }
+      : style === "corporate-brand-bar"
+        ? { bg: palette.brand, fg: palette.onBrand, border: `3px solid ${palette.accent}` }
+        : style === "dark-stage-bar"
+          ? { bg: "#0B1220", fg: "#EAF1FF", border: `1px solid ${palette.brand}` }
+          : style === "masthead-hairline"
+            ? { bg: palette.paper, fg: palette.ink, border: `3px solid ${palette.ink}` }
+            : style === "soft-paper-bar"
+              ? { bg: palette.surface, fg: palette.ink, border: `1px solid ${palette.accent}` }
+              : { bg: palette.paper, fg: palette.ink, border: "0px solid transparent" };
+  const footer =
+    foot === "brand-cta-footer"
+      ? { bg: palette.brand, fg: palette.onBrand, border: `6px solid ${palette.accent}` }
+      : foot === "single-line-inverse" || foot === "corporate-columns"
+        ? { bg: palette.ink, fg: palette.paper, border: `3px solid ${palette.accent}` }
+        : foot === "dark-terminal"
+          ? { bg: palette.surface, fg: palette.ink, border: `1px solid ${palette.brand}` }
+          : foot === "warm-contact-card"
+            ? { bg: palette.surface, fg: palette.ink, border: `1px solid ${palette.accent}` }
+            : { bg: palette.surface, fg: palette.ink, border: `3px solid ${palette.ink}` };
+  return {
+    headerBg: header.bg, headerFg: header.fg, headerBorder: header.border,
+    footerBg: footer.bg, footerFg: footer.fg, footerBorder: footer.border,
+  };
+}
+
+/** CSS-generated media asset (gradient + pattern), never a hotlink/photo.
+ * Only linear/radial gradients — the compiler's BACKGROUND grammar. */
+export function themeMediaBackground(preset: ThemePreset, palette: ThemePalette): string {
+  const img = themeStructure(preset).image;
+  const base = `linear-gradient(${img.gradientAngle}deg, ${palette.brand}, ${palette.accent})`;
+  const wash = "rgba(255,255,255,0.22)";
+  switch (img.pattern) {
+    case "rules": return `linear-gradient(0deg, ${wash} 0%, ${wash} 8%, transparent 8%, transparent 22%, ${wash} 22%, ${wash} 30%, transparent 30%), ${base}`;
+    case "diagonal": return `linear-gradient(45deg, ${wash} 0%, ${wash} 18%, transparent 18%, transparent 42%, ${wash} 42%, ${wash} 60%, transparent 60%), ${base}`;
+    case "dots": return `radial-gradient(circle at 22% 28%, rgba(255,255,255,0.55) 0%, transparent 34%), radial-gradient(circle at 78% 72%, rgba(255,255,255,0.35) 0%, transparent 42%), ${base}`;
+    case "grid": return `linear-gradient(0deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), linear-gradient(90deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), ${base}`;
+    case "checks": return `linear-gradient(90deg, ${wash} 0%, ${wash} 25%, transparent 25%, transparent 50%, ${wash} 50%, ${wash} 75%, transparent 75%), ${base}`;
+    default: return `linear-gradient(${img.gradientAngle}deg, ${palette.surface}, ${palette.paper})`;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -405,6 +612,10 @@ export interface ThemePlan {
   /** Page file → rewritten source (STYLE layout personality). */
   pageSources: Record<string, string>;
   fonts: { heading: string; body: string };
+  /** Distinct structure being applied (hero/header/footer/sections/media/shop/blog). */
+  structure: ThemeStructure;
+  /** Preview-before-apply + risk-confirm data for the UI/API. */
+  preview: ThemePreviewData;
 }
 
 function prop(name: string, value: string | boolean, token?: string): Prop {
@@ -436,31 +647,74 @@ function classDef(
   };
 }
 
-/** The class library a theme installs (engine class names + blog classes). */
+/** The class library a theme installs (engine class names + blog/shop classes).
+ * Every class is derived from the preset's structure, so the six
+ * themes install visibly different hero/media/card/shop/blog styling. */
 export function themeClasses(preset: ThemePreset, palette: ThemePalette): ClassDefNode[] {
+  const st = themeStructure(preset);
   const cardBorder = preset.dark ? "#26355A" : "#E3E7EF";
+  const chrome = themeChromeColours(preset, palette);
+  const media = themeMediaBackground(preset, palette);
+  const heroBg =
+    st.hero.type === "full-bleed-offer" ? palette.brand
+    : st.hero.type === "quiet-gallery" || st.hero.type === "masthead-column" ? palette.paper
+    : palette.surface;
+  const heroFg = st.hero.type === "full-bleed-offer" ? palette.onBrand : palette.ink;
+  const cardAlign = st.hero.align;
+  const ratios = Array.from({ length: st.shop.columns }, () => "1fr").join(",");
+  const blogRatios = Array.from({ length: st.blog.columns }, () => "1fr").join(",");
+  const priceSize = st.shop.priceStyle === "big-badge" ? "26px" : st.shop.priceStyle === "quiet-under" ? "16px" : "20px";
   return [
     classDef("section", [prop("PADDING", preset.sectionPadding)], {
       mobile: [prop("PADDING", "36px 0")],
     }),
     classDef("section-alt", [prop("BACKGROUND", palette.surface)], { extends: "section" }),
+    classDef("site-header", [
+      prop("BACKGROUND", chrome.headerBg), prop("COLOR", chrome.headerFg),
+      prop("BORDERBOTTOM", chrome.headerBorder), prop("ALIGN", st.header.align),
+      prop("FONT", primaryFont(preset.fonts.heading)),
+    ]),
+    classDef("site-footer", [
+      prop("BACKGROUND", chrome.footerBg), prop("COLOR", chrome.footerFg),
+      prop("BORDERTOP", chrome.footerBorder), prop("ALIGN", st.footer.align),
+      prop("PADDING", st.footer.style === "single-line-inverse" ? "18px 0" : "40px 0"),
+    ]),
+    classDef("hero", [
+      prop("BACKGROUND", heroBg), prop("COLOR", heroFg), prop("ALIGN", st.hero.align),
+      prop("PADDING", preset.sectionPadding), prop("RADIUS", preset.radius),
+      prop("BORDERBOTTOM", chrome.headerBorder),
+    ], { mobile: [prop("PADDING", "36px 0")] }),
     classDef("eyebrow", [
       prop("COLOR", palette.brand, "brand"),
       prop("WEIGHT", "700"),
       prop("SIZE", "14px"),
       prop("LETTERSPACING", preset.layout.eyebrowTracking),
+      prop("TRANSFORM", st.typography.headingTransform === "uppercase" ? "uppercase" : "none"),
+    ]),
+    // Generated media asset: gradient/pattern from the palette.
+    // No external image, no invented photo.
+    classDef("theme-media", [
+      prop("BACKGROUND", media),
+      prop("ASPECT", st.image.aspect),
+      prop("RADIUS", preset.radius),
+      prop("BORDER", `1px solid ${cardBorder}`),
+      prop("SHADOW", preset.shadow),
+      prop("WIDTH", "100%"),
     ]),
     classDef("hero-photo", [
       prop("RADIUS", preset.radius),
       prop("SHADOW", preset.shadow),
       prop("BORDER", `1px solid ${cardBorder}`),
+      prop("ASPECT", st.image.aspect),
     ]),
     classDef("card", [
       prop("BACKGROUND", preset.dark ? palette.surface : "#FFFFFF"),
       prop("BORDER", `1px solid ${cardBorder}`),
+      prop("BORDERTOP", st.shop.cardStyle === "ruled-row" ? `3px solid ${palette.ink}` : `1px solid ${cardBorder}`),
       prop("RADIUS", preset.radius),
       prop("PADDING", preset.layout.cardPadding),
       prop("SHADOW", preset.shadow),
+      prop("ALIGN", cardAlign),
     ], {
       hover: [prop("LIFT", "3px")],
       mobile: [prop("PADDING", "18px")],
@@ -470,25 +724,64 @@ export function themeClasses(preset: ThemePreset, palette: ThemePalette): ClassD
       prop("BACKGROUND", palette.brand, "brand"),
       prop("COLOR", palette.onBrand),
       prop("RADIUS", preset.radius),
-      prop("PADDING", "32px"),
-      prop("ALIGN", "center"),
+      prop("PADDING", st.hero.align === "center" ? "44px" : "32px"),
+      prop("ALIGN", st.hero.align),
     ], { mobile: [prop("PADDING", "22px")] }),
-    // Blog classes (spec 3.13): post cards, meta lines, tag chips.
-    classDef("post-card", [prop("PADDING", "0px")], { extends: "card" }),
+    // Shop template styling (distinct layout/columns/card/price per theme).
+    classDef("shop-grid", [
+      prop("DISPLAY", "grid"), prop("GAP", st.shop.columns >= 4 ? "18px" : "26px"),
+      prop("RATIOS", ratios),
+    ]),
+    classDef("product-card", [
+      prop("BACKGROUND", preset.dark ? palette.surface : "#FFFFFF"),
+      prop("BORDER", st.shop.cardStyle === "borderless-tile" ? "0px solid transparent" : `1px solid ${cardBorder}`),
+      prop("RADIUS", preset.radius), prop("PADDING", preset.layout.cardPadding),
+      prop("SHADOW", preset.shadow), prop("ALIGN", cardAlign),
+    ], { hover: [prop("LIFT", "3px")] }),
+    classDef("product-media", [], { extends: "theme-media" }),
+    classDef("product-price", [
+      prop("COLOR", palette.brand, "brand"), prop("WEIGHT", "800"), prop("SIZE", priceSize),
+      prop("FONT", primaryFont(st.shop.priceStyle === "serif-inline" || st.shop.priceStyle === "mono-price" ? preset.fonts.heading : preset.fonts.body)),
+      prop("BACKGROUND", st.shop.priceStyle === "pill-price" || st.shop.priceStyle === "big-badge" ? palette.surface : "transparent"),
+      prop("RADIUS", st.shop.priceStyle === "pill-price" ? "999px" : preset.buttonRadius),
+      prop("PADDING", st.shop.priceStyle === "pill-price" || st.shop.priceStyle === "big-badge" ? "6px 14px" : "0px"),
+    ]),
+    classDef("product-badge", [
+      prop("BACKGROUND", palette.accent), prop("COLOR", palette.paper),
+      prop("RADIUS", preset.buttonRadius), prop("PADDING", "4px 12px"),
+      prop("SIZE", "13px"), prop("WEIGHT", "700"),
+      prop("TRANSFORM", st.typography.headingTransform === "uppercase" ? "uppercase" : "none"),
+      prop("LETTERSPACING", preset.layout.eyebrowTracking),
+    ]),
+    // Blog template styling (distinct layout/columns/card/meta per theme).
+    classDef("blog-grid", [
+      prop("DISPLAY", "grid"), prop("GAP", st.blog.columns === 1 ? "0px" : "24px"),
+      prop("RATIOS", blogRatios),
+    ]),
+    classDef("post-card", [
+      prop("PADDING", st.blog.columns === 1 ? "26px 0" : preset.layout.cardPadding),
+      prop("ALIGN", st.blog.layout === "warm-cards" || st.blog.layout === "magazine-cards" ? "center" : "left"),
+      prop("BORDERBOTTOM", st.blog.cardStyle === "ruled-entry" ? `1px solid ${palette.ink}` : `1px solid ${cardBorder}`),
+    ], { extends: "card" }),
     classDef("post-meta", [
       prop("COLOR", palette.muted, "muted"),
       prop("SIZE", "14px"),
-      prop("LETTERSPACING", "0.02em"),
+      prop("LETTERSPACING", st.blog.metaStyle === "dateline" ? "0.18em" : "0.02em"),
+      prop("TRANSFORM", st.blog.metaStyle === "dateline" || st.blog.metaStyle === "small-caps-line" ? "uppercase" : "none"),
+      prop("FONT", primaryFont(st.blog.metaStyle === "mono-meta" ? preset.fonts.heading : preset.fonts.body)),
     ]),
     classDef("tag-chip", [
       prop("BACKGROUND", palette.surface),
       prop("COLOR", palette.ink),
-      prop("RADIUS", "999px"),
+      prop("RADIUS", preset.buttonRadius),
       prop("PADDING", "4px 12px"),
       prop("SIZE", "13px"),
       prop("WEIGHT", "600"),
     ]),
-    classDef("post-body", [prop("SIZE", "18px"), prop("LINEHEIGHT", "1.7")]),
+    classDef("post-body", [
+      prop("SIZE", preset.layout.baseSize), prop("LINEHEIGHT", st.typography.bodyLineHeight),
+      prop("FONT", primaryFont(preset.fonts.body)),
+    ]),
   ];
 }
 
@@ -550,8 +843,19 @@ export function mergeThemeStyles(existingSource: string | null, theme: ClassDefN
  * button shape — plus fonts and the theme class library merged
  * into STYLES when present. Content is never touched.
  */
+/**
+ * Full font stack for STYLE/class FONT props (same convention as
+ * font-library.ts): writing only the first family left sites with
+ * no fallback — a missing Georgia/Arial Narrow fell back to the
+ * browser default serif and every theme looked the same typeface.
+ */
 function primaryFont(stack: string): string {
-  return (stack.split(",")[0] ?? stack).trim().replace(/^'|'$/g, "");
+  return stack;
+}
+
+/** Compiler LETTERSPACING rejects negative values; clamp imported themes. */
+function headingTrackingCss(preset: ThemePreset): string {
+  return preset.headingTracking.startsWith("-") ? "0em" : preset.headingTracking;
 }
 
 export function themedStyleSource(
@@ -568,8 +872,8 @@ export function themedStyleSource(
     // No STYLE block yet: the theme installs one after HEAD so
     // the layout personality applies to plain pages too.
     const L = preset.layout;
-    const headerBg = L.header === "brand" ? palette.brand : L.header === "dark" ? "#0B1220" : palette.paper;
-    const headerFg = L.header === "brand" ? palette.onBrand : L.header === "dark" ? "#EAF1FF" : palette.ink;
+    const st = themeStructure(preset);
+    const chrome = themeChromeColours(preset, palette);
     const block = [
       "STYLE",
       `    BACKGROUND "${palette.paper}"`,
@@ -578,8 +882,20 @@ export function themedStyleSource(
       `    WIDTH "${L.containerWidth}"`,
       `    FONT "${escapeKelikString(primaryFont(preset.fonts.body))}"`,
       "    HEADER",
-      `        BACKGROUND "${headerBg}"`,
-      `        COLOR "${headerFg}"`,
+      `        BACKGROUND "${chrome.headerBg}"`,
+      `        COLOR "${chrome.headerFg}"`,
+      `        BORDERBOTTOM "${chrome.headerBorder}"`,
+      `        ALIGN "${st.header.align}"`,
+      `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
+      "    END",
+      "    FOOTER",
+      `        BACKGROUND "${chrome.footerBg}"`,
+      `        COLOR "${chrome.footerFg}"`,
+      `        BORDERTOP "${chrome.footerBorder}"`,
+      `        ALIGN "${st.footer.align}"`,
+      "    END",
+      "    P",
+      `        LINEHEIGHT "${st.typography.bodyLineHeight}"`,
       "    END",
       "    NAV",
       `        SIZE "${L.navSize}"`,
@@ -589,12 +905,18 @@ export function themedStyleSource(
       `        SIZE "${L.h1Size}"`,
       `        ALIGN "${L.headingAlign}"`,
       `        WEIGHT "${L.headingWeight}"`,
+      `        LETTERSPACING "${headingTrackingCss(preset)}"`,
+      `        TRANSFORM "${st.typography.headingTransform}"`,
+      `        FONTSTYLE "${st.typography.headingStyle}"`,
       "    END",
       "    H2",
       `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
       `        SIZE "${L.h2Size}"`,
       `        ALIGN "${L.headingAlign}"`,
       `        WEIGHT "${L.headingWeight}"`,
+      `        LETTERSPACING "${headingTrackingCss(preset)}"`,
+      `        TRANSFORM "${st.typography.headingTransform}"`,
+      `        FONTSTYLE "${st.typography.headingStyle}"`,
       "    END",
       "    H3",
       `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`,
@@ -655,9 +977,11 @@ export function themedStyleSource(
     setProp(style.props, "SIZE", L.baseSize, at);
     setProp(style.props, "WIDTH", L.containerWidth, at);
     setProp(style.props, "FONT", primaryFont(preset.fonts.body), at);
-    const headerBg = L.header === "brand" ? palette.brand : L.header === "dark" ? "#0B1220" : palette.paper;
-    const headerFg = L.header === "brand" ? palette.onBrand : L.header === "dark" ? "#EAF1FF" : palette.ink;
+    const st = themeStructure(preset);
+    const chrome = themeChromeColours(preset, palette);
+    const seen = new Set<string>();
     for (const rule of style.rules) {
+      seen.add(rule.selector.toUpperCase());
       const sel = rule.selector.toUpperCase();
       const rat = { line: rule.span.line + 1, column: 1 };
       if (sel === "H1" || sel === "H2" || sel === "H3") {
@@ -666,14 +990,26 @@ export function themedStyleSource(
         setProp(rule.props, "ALIGN", L.headingAlign, rat);
         setProp(rule.props, "WEIGHT", L.headingWeight, rat);
         setProp(rule.props, "COLOR", palette.ink, rat);
+        setProp(rule.props, "LETTERSPACING", headingTrackingCss(preset), rat);
+        setProp(rule.props, "TRANSFORM", st.typography.headingTransform, rat);
+        setProp(rule.props, "FONTSTYLE", st.typography.headingStyle, rat);
       } else if (sel === "HEADER") {
         setProp(rule.props, "FONT", primaryFont(preset.fonts.heading), rat);
-        setProp(rule.props, "BACKGROUND", headerBg, rat);
-        setProp(rule.props, "COLOR", headerFg, rat);
-        if (L.header === "border") setProp(rule.props, "BORDERBOTTOM", `2px solid ${palette.ink}`, rat);
+        setProp(rule.props, "BACKGROUND", chrome.headerBg, rat);
+        setProp(rule.props, "COLOR", chrome.headerFg, rat);
+        setProp(rule.props, "BORDERBOTTOM", chrome.headerBorder, rat);
+        setProp(rule.props, "ALIGN", st.header.align, rat);
+      } else if (sel === "FOOTER") {
+        setProp(rule.props, "BACKGROUND", chrome.footerBg, rat);
+        setProp(rule.props, "COLOR", chrome.footerFg, rat);
+        setProp(rule.props, "BORDERTOP", chrome.footerBorder, rat);
+        setProp(rule.props, "ALIGN", st.footer.align, rat);
+      } else if (sel === "P") {
+        setProp(rule.props, "LINEHEIGHT", st.typography.bodyLineHeight, rat);
+        setProp(rule.props, "FONT", primaryFont(preset.fonts.body), rat);
       } else if (sel === "NAV") {
         setProp(rule.props, "SIZE", L.navSize, rat);
-        setProp(rule.props, "COLOR", headerFg, rat);
+        setProp(rule.props, "COLOR", chrome.headerFg, rat);
       } else if (sel === "LINK") {
         setProp(rule.props, "COLOR", palette.brand, rat);
       } else if (sel === "BUTTON") {
@@ -681,6 +1017,31 @@ export function themedStyleSource(
         setProp(rule.props, "COLOR", palette.onBrand, rat);
         setProp(rule.props, "RADIUS", preset.buttonRadius, rat);
       }
+    }
+    // Install header/footer/body rules the site does not have yet,
+    // so every theme's chrome actually renders (content untouched).
+    const missing: string[] = [];
+    if (!seen.has("HEADER")) missing.push(
+      "    HEADER",
+      `        BACKGROUND "${chrome.headerBg}"`, `        COLOR "${chrome.headerFg}"`,
+      `        BORDERBOTTOM "${chrome.headerBorder}"`, `        ALIGN "${st.header.align}"`,
+      `        FONT "${escapeKelikString(primaryFont(preset.fonts.heading))}"`, "    END",
+    );
+    if (!seen.has("FOOTER")) missing.push(
+      "    FOOTER",
+      `        BACKGROUND "${chrome.footerBg}"`, `        COLOR "${chrome.footerFg}"`,
+      `        BORDERTOP "${chrome.footerBorder}"`, `        ALIGN "${st.footer.align}"`, "    END",
+    );
+    if (!seen.has("P")) missing.push(
+      "    P", `        LINEHEIGHT "${st.typography.bodyLineHeight}"`,
+      `        FONT "${escapeKelikString(primaryFont(preset.fonts.body))}"`, "    END",
+    );
+    if (missing.length > 0) {
+      edits.push({
+        line: style.span.endLine, column: 1,
+        endLine: style.span.endLine, endColumn: 1,
+        newText: missing.join("\n") + "\n",
+      });
     }
   }
   if (themeClassDefs && styles) {
@@ -810,6 +1171,8 @@ export function planTheme(
     layoutSources,
     pageSources,
     fonts: preset.fonts,
+    structure: themeStructure(preset),
+    preview: themePreviewData(preset),
   };
 }
 
@@ -852,6 +1215,7 @@ export interface ThemeManifest {
   headingTracking: string;
   dark?: boolean;
   layout: ThemePreset["layout"];
+  structure?: ThemeStructure;
 }
 
 const PX = /^\d{1,4}px$/;
@@ -912,6 +1276,58 @@ export function validateThemeManifest(input: unknown): ThemePreset {
   if (!["soft", "card", "none"].includes(String(m.shadow))) manifestError("shadow must be soft, card or none.");
   if (typeof m.sectionPadding !== "string" || !PADDING.test(m.sectionPadding)) manifestError("sectionPadding must be like \"64px 0\" or \"64px\".");
   if (typeof m.headingTracking !== "string" || !EM.test(m.headingTracking)) manifestError("headingTracking must be like -0.01em.");
+  let structure: ThemeStructure | undefined;
+  if (m.structure !== undefined) {
+    const st = m.structure as Record<string, Record<string, unknown>>;
+    const slugField = (obj: Record<string, unknown> | undefined, key: string): string => {
+      const v = obj?.[key];
+      if (typeof v !== "string" || !/^[a-z0-9-]{2,60}$/.test(v)) {
+        manifestError(`structure.${key} must be a short slug like "split-hero".`);
+      }
+      return v as string;
+    };
+    const alignField = (obj: Record<string, unknown> | undefined): "left" | "center" => {
+      if (obj?.align !== "left" && obj?.align !== "center") manifestError("structure align must be \"left\" or \"center\".");
+      return obj.align as "left" | "center";
+    };
+    const columnsField = (obj: Record<string, unknown> | undefined): number => {
+      const v = obj?.columns;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 4) manifestError("structure columns must be 1-4.");
+      return v as number;
+    };
+    const sections = (st as unknown as Record<string, unknown>).homepageSections;
+    if (!Array.isArray(sections) || sections.length < 3 || sections.length > 8 ||
+        sections.some((x) => typeof x !== "string" || !/^[a-z0-9-]{2,40}$/.test(x)) ||
+        new Set(sections).size !== sections.length) {
+      manifestError("structure.homepageSections must be 3-8 unique section slugs.");
+    }
+    const image = st.image ?? {};
+    if (typeof image.aspect !== "string" || !/^\d{1,2}\/\d{1,2}$/.test(image.aspect)) manifestError("structure.image.aspect must be like \"4/3\".");
+    if (typeof image.gradientAngle !== "number" || image.gradientAngle < -360 || image.gradientAngle > 360) manifestError("structure.image.gradientAngle must be -360 to 360.");
+    if (!["none", "rules", "dots", "diagonal", "grid", "checks"].includes(String(image.pattern))) manifestError("structure.image.pattern is not a known pattern.");
+    const typo = st.typography ?? {};
+    if (!["none", "uppercase"].includes(String(typo.headingTransform))) manifestError("structure.typography.headingTransform must be none or uppercase.");
+    if (!["normal", "italic"].includes(String(typo.headingStyle))) manifestError("structure.typography.headingStyle must be normal or italic.");
+    if (typeof typo.bodyLineHeight !== "string" || !/^1\.[0-9]{1,2}$/.test(typo.bodyLineHeight)) manifestError("structure.typography.bodyLineHeight must be like 1.65.");
+    structure = {
+      hero: { type: slugField(st.hero, "type"), composition: slugField(st.hero, "composition"), align: alignField(st.hero) },
+      header: { style: slugField(st.header, "style"), align: alignField(st.header) },
+      footer: { style: slugField(st.footer, "style"), align: alignField(st.footer) },
+      homepageSections: sections as string[],
+      image: {
+        treatment: slugField(image, "treatment"), aspect: image.aspect as string,
+        gradientAngle: image.gradientAngle as number,
+        pattern: image.pattern as ThemeStructure["image"]["pattern"],
+      },
+      typography: {
+        headingTransform: typo.headingTransform as "none" | "uppercase",
+        headingStyle: typo.headingStyle as "normal" | "italic",
+        bodyLineHeight: typo.bodyLineHeight as string,
+      },
+      shop: { layout: slugField(st.shop, "layout"), columns: columnsField(st.shop), cardStyle: slugField(st.shop, "cardStyle"), priceStyle: slugField(st.shop, "priceStyle") },
+      blog: { layout: slugField(st.blog, "layout"), columns: columnsField(st.blog), cardStyle: slugField(st.blog, "cardStyle"), metaStyle: slugField(st.blog, "metaStyle") },
+    };
+  }
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "imported";
   return {
     id: `imported-${slug}`,
@@ -926,6 +1342,7 @@ export function validateThemeManifest(input: unknown): ThemePreset {
     headingTracking: m.headingTracking as string,
     dark: m.dark === true,
     layout: layout as ThemePreset["layout"],
+    ...(structure ? { structure } : {}),
   };
 }
 
@@ -943,6 +1360,7 @@ export function themeManifest(preset: ThemePreset): ThemeManifest {
     headingTracking: preset.headingTracking,
     dark: preset.dark === true,
     layout: preset.layout,
+    structure: themeStructure(preset),
   };
 }
 

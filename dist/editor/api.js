@@ -63,6 +63,8 @@ import { planMediaEdit, validateMediaEdit } from "../studio/media-edit.js";
 import { activateTheme, createChildTheme, deleteTheme, emptyThemeLibrary, installTheme, listThemes, parseThemeLibrary, previewTheme, resolveTheme, themeActivationWarning, } from "../studio/theme-library.js";
 import { SITE_TEMPLATE_KINDS, assignTemplate, clearTemplateAssignment, createSiteTemplate, editSiteTemplate, editTemplatePart, emptySiteEditorState, listSiteTemplates, listTemplateParts, parseSiteEditorState, resolveTemplate, revertSiteTemplate, revertTemplatePart, siteEditorFromProject, } from "../studio/site-editor.js";
 import { applyFontToSource, searchFonts } from "../studio/font-library.js";
+import { describePage, importFromUrl, pageHasRealContent, UrlImportError, } from "../studio/url-import.js";
+import { defaultLayoutName } from "../expand.js";
 import { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, dueReminders, markReminderSent, parseReminderConfig, reminderMessage, sendBookingReminders, validateReminderConfig, } from "../studio/booking.js";
 import { liveWrite, readLocalTable } from "../live/write.js";
 import { snapshotRowsFor } from "../live/model.js";
@@ -849,6 +851,7 @@ export class EditorApi {
                         palette: p.palette,
                         fonts: p.fonts,
                         layout: p.layout,
+                        structure: p.structure,
                     })),
                 },
             };
@@ -2203,7 +2206,7 @@ export class EditorApi {
         const errors = compiled.diagnostics.filter((d) => d.severity === "error");
         if (errors.length > 0 || compiled.html === null) {
             const first = errors[0];
-            throw new EditorError("KE-SHOP", first ? `The shop change was not saved: ${first.plain}` : "The shop change was not saved: the page did not compile.");
+            throw new EditorError("KE-SHOP", first ? `The change was not saved: ${first.plain}` : "The change was not saved: the page did not compile.");
         }
         await store.writeSource(page.file, next);
     }
@@ -2888,6 +2891,27 @@ export class EditorApi {
             throw new EditorError("KE-NOTFOUND", "That page does not exist.");
         return { ...page, source };
     }
+    /**
+     * Same header/footer rule: does the shared layout already
+     * provide a HEADER/FOOTER for this page? (LAYOUT "none" opts
+     * out.) Simple-start fills must not duplicate that chrome.
+     */
+    sharedChrome(store, pageSource) {
+        const none = { sharedHeader: false, sharedFooter: false };
+        if (/^\s*LAYOUT\s+"none"/mi.test(pageSource))
+            return none;
+        const project = store.project();
+        const layoutName = defaultLayoutName(project.layouts, store.files().read("layouts/main.kelik") !== null);
+        if (!layoutName)
+            return none;
+        const layoutSource = store.files().read(project.layouts[layoutName] ?? `layouts/${layoutName}.kelik`);
+        if (!layoutSource)
+            return none;
+        return {
+            sharedHeader: /^\s*HEADER\s*$/m.test(layoutSource),
+            sharedFooter: /^\s*FOOTER\s*$/m.test(layoutSource),
+        };
+    }
     async builderRoutes(req, store, session, rest) {
         const sub = rest[0];
         const project = store.project();
@@ -2932,7 +2956,7 @@ export class EditorApi {
                 "file", "op", "blockId", "index", "to", "props", "path", "value", "source", "device",
                 "name", "locked", "style", "fromSection", "fromPath", "toSection", "toPath",
                 "className", "newName", "variant", "family", "fontKind", "target",
-                "templateFile", "riskConfirmed",
+                "templateFile", "riskConfirmed", "url", "description",
             ]);
             const page = this.builderPage(store, safeRelPath(this.str(body.file, "file", 300)));
             const op = this.str(body.op, "op", 32);
@@ -2940,7 +2964,7 @@ export class EditorApi {
             const nodePath = typeof body.path === "string" ? body.path : "self";
             // Locked layers refuse edit/delete/move in plain English.
             // Renaming/unlocking, copying and restoring stay allowed.
-            if (index >= 0 && !["layer-rename", "layer-lock", "copy", "copy-style", "restore", "add"].includes(op)) {
+            if (index >= 0 && !["layer-rename", "layer-lock", "copy", "copy-style", "restore", "add", "import-url", "describe-page"].includes(op)) {
                 try {
                     assertUnlocked(page.source, { section: index, path: nodePath }, op === "remove" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit");
                 }
@@ -2949,6 +2973,7 @@ export class EditorApi {
                 }
             }
             let next;
+            let fillInfo = null;
             try {
                 if (op === "add") {
                     next = addBlock(page.source, this.str(body.blockId, "blockId", 64), typeof body.to === "number" ? body.to : undefined).source;
@@ -3114,6 +3139,62 @@ export class EditorApi {
                         },
                     };
                 }
+                else if (op === "import-url" || op === "describe-page") {
+                    // Simple-start fill: import a public page, or build the
+                    // page from one plain sentence. Both replace the page
+                    // content (existing header/footer, shared-layout chrome,
+                    // SHOP and FORM blocks are kept — see url-import.ts), so
+                    // a page with real content needs the risk confirmation
+                    // first; that first call returns a preview, writes
+                    // nothing, and the UI re-sends with riskConfirmed: true.
+                    const shared = this.sharedChrome(store, page.source);
+                    const result = op === "import-url"
+                        ? await importFromUrl(this.str(body.url ?? body.value, "url", 2000), {
+                            existingSource: page.source,
+                            ...shared,
+                            ...(this.ctx.fetchFn ? { fetchFn: this.ctx.fetchFn } : {}),
+                        })
+                        : describePage(this.str(body.description ?? body.value, "description", 2000), {
+                            existingSource: page.source,
+                            name: typeof body.name === "string" ? this.str(body.name, "name", 120) : undefined,
+                            ...shared,
+                        });
+                    fillInfo = {
+                        kind: result.fill.kind,
+                        title: result.fill.title,
+                        warnings: result.warnings,
+                        chrome: result.chrome,
+                        sections: result.sectionKinds,
+                        summary: result.fill.summary,
+                        ...(result.extracted
+                            ? {
+                                extracted: {
+                                    url: result.extracted.url,
+                                    title: result.extracted.title,
+                                    description: result.extracted.description,
+                                    headerText: result.extracted.headerText,
+                                    navLinks: result.extracted.navLinks,
+                                    footerText: result.extracted.footerText,
+                                    footerLinks: result.extracted.footerLinks,
+                                    images: result.extracted.images,
+                                },
+                            }
+                            : {}),
+                    };
+                    if (body.riskConfirmed !== true && pageHasRealContent(page.source)) {
+                        return {
+                            status: 200,
+                            json: {
+                                ok: false, code: "KE-RISK",
+                                message: "Risk warning: this replaces the page's current content with the " +
+                                    (op === "import-url" ? "imported" : "described") +
+                                    " sections. The header, footer, shop and form blocks are kept, and nothing is published — the change lands as a draft you can undo. Confirm you understand before replacing.",
+                                fill: { ...fillInfo, previewSource: result.source },
+                            },
+                        };
+                    }
+                    next = result.source;
+                }
                 else if (op === "restore") {
                     next = this.str(body.source, "source", 200000);
                 }
@@ -3124,6 +3205,8 @@ export class EditorApi {
             catch (err) {
                 if (err instanceof EditorError)
                     throw err;
+                if (err instanceof UrlImportError)
+                    throw new EditorError("KE-IMPORT", err.message);
                 throw new EditorError("KE-BUILDER", err instanceof Error ? err.message : "That Builder action failed.");
             }
             await this.writeShopSource(store, page, next);
@@ -3146,6 +3229,7 @@ export class EditorApi {
                         return [];
                     } })(),
                     templates: listTemplates(this.projectFiles(store)),
+                    ...(fillInfo ? { fill: fillInfo } : {}),
                 },
             };
         }

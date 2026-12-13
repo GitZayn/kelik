@@ -485,6 +485,393 @@ function compileCurrent() {
 /* blocks save as .kelik language source underneath)                   */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Hosted Builder callbacks: photo upload, describe, URL import.      */
+/* This hosted copy has no server, so all three run locally in the    */
+/* browser and say so plainly when something cannot be done here.     */
+/* ------------------------------------------------------------------ */
+
+/** Preview frame only: project photos live in this browser as data
+ * URLs under their asset path; swap the path for the data URL so the
+ * preview shows the real photo. Saved source keeps the clean path. */
+function previewHtmlWithAssets(html) {
+  let out = String(html);
+  for (const [path, content] of Object.entries(state.files || {})) {
+    if (typeof content === "string" && content.startsWith("data:image/")) {
+      out = out.split(`src="${path}"`).join(`src="${content}"`)
+               .split(`src='${path}'`).join(`src='${content}'`);
+    }
+  }
+  return out;
+}
+
+const UPLOAD_PHOTO_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+const UPLOAD_PHOTO_MAX_BYTES = 2.5 * 1024 * 1024;
+
+/**
+ * Choose-from-computer photo: stored as a project asset
+ * (assets/<name>.<ext>) in this browser copy. Project files are a
+ * string map persisted as JSON, so the photo bytes are kept as a
+ * data URL under the asset path; whole-site export writes it back
+ * out as a real binary file (base64 bundle entry) and import
+ * restores it. Returns the asset path for the photo SOURCE.
+ */
+async function uploadPhotoToProject(file) {
+  const ext = UPLOAD_PHOTO_TYPES[file?.type];
+  if (!ext) throw new Error("That file is not a PNG, JPEG, WebP or GIF photo. Pick a photo in one of those formats, or paste a photo link instead.");
+  if (file.size > UPLOAD_PHOTO_MAX_BYTES) {
+    throw new Error(`That photo is ${(file.size / 1024 / 1024).toFixed(1)} MB. This hosted copy keeps photos in your browser, so each one must be under 2.5 MB — shrink it first, or paste a photo link instead. Nothing was added.`);
+  }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Your browser could not read that file. Nothing was added."));
+    reader.readAsDataURL(file);
+  });
+  state.files = state.files || {};
+  const base = slugify(String(file.name || "photo").replace(/\.[^.]+$/, "")) || "photo";
+  let path = `assets/${base}.${ext}`;
+  for (let n = 2; state.files[path] && state.files[path] !== dataUrl; n += 1) path = `assets/${base}-${n}.${ext}`;
+  const previous = state.files[path];
+  state.files[path] = dataUrl;
+  try {
+    // Prove it fits browser storage now, not silently on next save.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    if (previous === undefined) delete state.files[path]; else state.files[path] = previous;
+    throw new Error("This browser's storage is full, so the photo could not be kept here. Export the site to free space, use a smaller photo, or paste a photo link instead. Nothing was added.");
+  }
+  toast(`Photo added to this project as ${path} — kept in this browser copy and included when you export the site.`);
+  return path;
+}
+
+function kelikQuote(text) {
+  return `"${String(text).replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+function capitaliseFirst(text) {
+  return text === "" ? "" : text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Extract one top-level BODY block (HEADER/FOOTER/SHOP/FORM) so a
+ * fill never duplicates chrome or drops a shop/form block. */
+function extractBodyBlock(source, keyword) {
+  const lines = source.split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^\\s*${keyword}\\b`).test(l));
+  if (start === -1) return null;
+  const indent = lines[start].match(/^\s*/)[0];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (lines[i].startsWith(indent) && new RegExp(`^\\s*END(\\s+${keyword})?\\s*$`).test(lines[i])
+        && lines[i].match(/^\s*/)[0] === indent) {
+      return lines.slice(start, i + 1).join("\n");
+    }
+  }
+  return null;
+}
+
+/**
+ * Fill the current page body with Kelik section fragments. HEAD and
+ * STYLE stay; an existing header/footer/shop/form is kept; title and
+ * description update. Only the owner's/imported words are used.
+ */
+function fillCurrentPage({ sections, header = null, footer = null, title = "", description = "", warnings = [], summary = "" }) {
+  const page = currentPage();
+  const source = page.source;
+  const keptHeader = extractBodyBlock(source, "HEADER");
+  const keptFooter = extractBodyBlock(source, "FOOTER");
+  const keptShop = extractBodyBlock(source, "SHOP");
+  const keptForm = extractBodyBlock(source, "FORM");
+  const parts = [];
+  if (keptHeader || header) parts.push(keptHeader || header);
+  const mainInner = [...sections, ...(keptShop ? [keptShop] : []), ...(keptForm ? [keptForm] : [])]
+    .map((part) => part.split("\n").map((l) => `  ${l}`).join("\n")).join("\n");
+  parts.push(`    MAIN\n${mainInner}\n    END MAIN`);
+  if (keptFooter || footer) parts.push(keptFooter || footer);
+  const body = parts.map((part) => part.split("\n").map((l) => (l.startsWith("    ") ? l : `    ${l}`)).join("\n")).join("\n");
+  let next;
+  if (/^  BODY$[\s\S]*?^  END BODY$/m.test(source)) {
+    next = source.replace(/^  BODY$[\s\S]*?^  END BODY$/m, `  BODY\n${body}\n  END BODY`);
+  } else {
+    next = source.replace(/^END PAGE$/m, `  BODY\n${body}\n  END BODY\nEND PAGE`);
+  }
+  if (title) {
+    next = next.replace(/^(\s*TITLE)\s+"(?:[^"\\]|\\.)*"/m, `$1 ${kelikQuote(title)}`);
+  }
+  if (description) {
+    if (/^\s*DESCRIPTION\s+"/m.test(next)) {
+      next = next.replace(/^(\s*DESCRIPTION)\s+"(?:[^"\\]|\\.)*"/m, `$1 ${kelikQuote(description.slice(0, 300))}`);
+    } else {
+      next = next.replace(/^([ \t]*TITLE\s+"(?:[^"\\]|\\.)*")$/m, `$1\n    DESCRIPTION ${kelikQuote(description.slice(0, 300))}`);
+    }
+  }
+  page.source = next;
+  state.selected = 0;
+  builder.record(next);
+  refresh();
+  const notes = [...warnings];
+  if (keptHeader || keptFooter) notes.push("Your existing header/footer was kept.");
+  if (keptShop || keptForm) notes.push("Your existing shop/form block was kept.");
+  toast(summary + (notes.length ? ` ${notes.join(" ")}` : ""));
+  return { sections: sections.length, warnings: notes };
+}
+
+function describedFacts(text) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(clean)?.[0] ?? "";
+  const phone = [...clean.replace(email, " ").matchAll(/\+?\d[\d\s()-]{5,}\d/g)]
+    .map((m) => m[0].trim())
+    .find((c) => { const d = c.replace(/\D/g, "").length; return d >= 7 && d <= 15; }) ?? "";
+  const postcode = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.exec(clean)?.[0]?.toUpperCase() ?? "";
+  const NAME = "[A-Z][\\w&'’.-]*(?:\\s+(?:[A-Z][\\w&'’.-]*|&)){0,4}";
+  const first = (patterns) => {
+    for (const re of patterns) {
+      const v = (re.exec(clean)?.[1] ?? "").trim().replace(/[.,;]+$/, "");
+      if (v) return v;
+    }
+    return "";
+  };
+  const name = first([
+    new RegExp(`\\b(?:called|named)\\s+(${NAME})`),
+    new RegExp(`^(${NAME})\\s+is\\s+(?:a|an|the)\\b`),
+    new RegExp(`\\b(?:we are|i am|i'm|this is)\\s+(${NAME})`),
+    new RegExp(`\\b(?:i run|we run|i own|we own)\\s+(${NAME})`),
+  ]);
+  const trade = first([
+    /\b(?:is|are|run|runs|own|owns)\s+(?:a|an)\s+([a-z][a-z' -]{2,40}?)(?:\s+in\s+[A-Z]|\s+offering\b|\s+providing\b|\s+based\b|,|\.|$)/i,
+    /^(?:a|an)\s+([a-z][a-z' -]{2,40}?)(?:\s+in\s+[A-Z]|\s+offering\b|,|\.|$)/i,
+  ]);
+  const location = first([
+    /\b(?:based in|located in|situated in)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
+    /\bin\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s+(?:offering|providing|and|with)\b|,|\.|$)/,
+  ]).replace(/\s+(?:And|With|Offering|Providing)$/i, "");
+  let services = [];
+  const servicesText = first([/\b(?:offering|offers|offer|providing|provides|provide|specialising in|specializing in|services include|we do|including)\s+([^.;]+)/i]);
+  if (servicesText) {
+    services = servicesText
+      .replace(/\s+(?:in|based in|located in)\s+[A-Z][\w\s]*$/, "")
+      .replace(/\b(?:call|phone|email|contact)\b[\s\S]*$/i, "")
+      .split(/\s*,\s*|\s+and\s+|\s*&\s*/)
+      .map((item) => item.trim().replace(/^(?:a|an|the)\s+/i, "").replace(/[.,;]+$/, "").trim())
+      .filter((item) => item.length >= 2 && item.length <= 60 && !/@/.test(item) && !/\d{5,}/.test(item))
+      .slice(0, 8);
+  }
+  return { name, trade, location, services, phone, email, postcode };
+}
+
+/**
+ * Describe-your-business, built locally from the owner's own words
+ * only (mirrors describedPageFill in src/studio/url-import.ts, which
+ * cannot run in the browser). No prices, reviews or hours invented.
+ */
+function startPageFromDescription(text) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length < 12) throw new Error('Describe the business in one sentence first — for example: "A driving school in Luton offering automatic lessons and intensive courses." Nothing was changed.');
+  if (clean.length > 2000) throw new Error("That description is too long. Keep it to a sentence or two — you can add more sections in the Builder afterwards. Nothing was changed.");
+  const facts = describedFacts(clean);
+  const warnings = [];
+  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  const heroTitle = facts.name
+    || (facts.trade ? capitaliseFirst(facts.trade) + (facts.location ? ` in ${facts.location}` : "")
+      : sentences[0].replace(/[.!?]+$/, "").slice(0, 90));
+  const button = (label, url, onDark = false) => [
+    "      LINK",
+    `        TEXT ${kelikQuote(label)}`,
+    `        URL ${kelikQuote(url)}`,
+    `        BACKGROUND "${onDark ? "#F59E0B" : "#0B3D66"}"`,
+    `        COLOR "${onDark ? "#1A1A1A" : "#FFFFFF"}"`,
+    '        PADDING "16px 24px"',
+    '        RADIUS "8px"',
+    "      END LINK",
+  ];
+  const sections = [[
+    "    SECTION",
+    '      BACKGROUND "#0B3D66"',
+    '      COLOR "#FFFFFF"',
+    '      PADDING "64px 24px"',
+    '      ALIGN "center"',
+    `      H1 ${kelikQuote(heroTitle)}`,
+    `      P ${kelikQuote(sentences[0])}`,
+    ...(facts.phone ? button(`Call ${facts.phone}`, `tel:${facts.phone.replace(/[\s()-]/g, "")}`, true) : []),
+    "    END SECTION",
+  ].join("\n")];
+  if (facts.services.length) {
+    sections.push([
+      "    SECTION", '      PADDING "48px 24px"', '      H2 "Services"', "      LIST",
+      ...facts.services.map((item) => `        ITEM ${kelikQuote(capitaliseFirst(item))}`),
+      "      END LIST", "    END SECTION",
+    ].join("\n"));
+  } else {
+    warnings.push('No services were named, so no Services section was added — add one in the Builder, or describe again with "offering …".');
+  }
+  const about = sentences.slice(1).map((extra) => `      P ${kelikQuote(extra)}`);
+  if (!about.length && (facts.trade || facts.location)) {
+    const fragment = [facts.name, facts.trade ? `${facts.name ? "is a" : "A"} ${facts.trade}` : "",
+      facts.location ? `in ${facts.location}` : ""].filter(Boolean).join(" ");
+    if (fragment) about.push(`      P ${kelikQuote(`${capitaliseFirst(fragment)}.`)}`);
+  }
+  if (about.length) {
+    sections.push(["    SECTION", '      PADDING "48px 24px"', '      H2 "About"', ...about, "    END SECTION"].join("\n"));
+  } else {
+    warnings.push("There was not enough in the sentence for an About section — add one in the Builder in your own words.");
+  }
+  const contact = [];
+  if (facts.phone) contact.push(...button(`Call ${facts.phone}`, `tel:${facts.phone.replace(/[\s()-]/g, "")}`));
+  if (facts.email) contact.push("      LINK", `        TEXT ${kelikQuote(facts.email)}`, `        URL ${kelikQuote(`mailto:${facts.email}`)}`, "      END LINK");
+  if (facts.location || facts.postcode) contact.push(`      P ${kelikQuote([facts.location, facts.postcode].filter(Boolean).join(" "))}`);
+  if (contact.length) {
+    sections.push(["    SECTION", '      PADDING "48px 24px"', '      H2 "Contact"', ...contact, "    END SECTION"].join("\n"));
+  } else {
+    warnings.push("No phone, email or place was in the sentence, so no Contact section was added — visitors need a way to reach you.");
+  }
+  if (!facts.name) warnings.push("No business name was found in the sentence — add your name to the header and hero in the Builder.");
+  const brand = facts.name || heroTitle;
+  return fillCurrentPage({
+    sections,
+    header: `    HEADER\n      TEXT ${kelikQuote(brand)}\n    END HEADER`,
+    footer: `    FOOTER\n      P ${kelikQuote(brand)}\n    END FOOTER`,
+    title: heroTitle,
+    description: sentences[0].slice(0, 300),
+    warnings,
+    summary: `Built ${sections.length} section${sections.length === 1 ? "" : "s"} from your description, on this page only — click any words to edit them.`,
+  });
+}
+
+/** Extract readable content from fetched/pasted HTML with DOMParser.
+ * Text, links and image URLs only — scripts/styles never carry over,
+ * and nothing is invented (no prices, reviews or alt text added). */
+function importPageFromHtml(html, pageUrl = "") {
+  const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+  doc.querySelectorAll("script,style,noscript,iframe,svg,form").forEach((el) => el.remove());
+  const textOf = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
+  const resolve = (href) => {
+    try {
+      const url = new URL(href, pageUrl || undefined);
+      return /^(https?|mailto|tel):$/.test(url.protocol) ? url.href : "";
+    } catch { return ""; }
+  };
+  const title = textOf(doc.querySelector("title")) || textOf(doc.querySelector("h1"));
+  const description = doc.querySelector('meta[name="description"]')?.getAttribute("content")?.trim() || "";
+  const navLinks = [];
+  const seenNav = new Set();
+  doc.querySelectorAll("header a[href], nav a[href]").forEach((a) => {
+    const label = textOf(a), url = resolve(a.getAttribute("href"));
+    if (label && label.length <= 40 && url && !seenNav.has(label + url) && navLinks.length < 8) {
+      seenNav.add(label + url); navLinks.push({ label, url });
+    }
+  });
+  const footerLines = [...new Set(
+    [...doc.querySelectorAll("footer p, footer li, footer span")].map(textOf).filter((t) => t && t.length <= 160),
+  )].slice(0, 6);
+  const inChrome = (el) => el.closest("header,footer,nav");
+  const blocks = [];
+  const seenText = new Set();
+  doc.querySelectorAll("h1,h2,h3,p,img,a[href]").forEach((el) => {
+    if (blocks.length >= 60 || inChrome(el)) return;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "img") {
+      const src = resolve(el.getAttribute("src") || "");
+      if (src && !src.startsWith("data:")) blocks.push({ kind: "image", src, alt: (el.getAttribute("alt") || "").trim().slice(0, 200) });
+      return;
+    }
+    const text = textOf(el);
+    if (!text || seenText.has(text)) return;
+    if (tag === "a") {
+      const url = resolve(el.getAttribute("href"));
+      const isButton = /btn|button|cta/i.test(el.getAttribute("class") || "");
+      if (url && text.length <= 60 && (isButton || blocks.length === 0)) {
+        seenText.add(text); blocks.push({ kind: "link", text, url, button: isButton });
+      }
+      return;
+    }
+    if (tag === "p" && text.length < 20) return;
+    seenText.add(text);
+    blocks.push({ kind: tag === "p" ? "paragraph" : "heading", level: tag === "h1" ? 1 : tag === "h2" ? 2 : 3, text: text.slice(0, 600) });
+  });
+  const headings = blocks.filter((b) => b.kind === "heading");
+  const paragraphs = blocks.filter((b) => b.kind === "paragraph");
+  if (!headings.length && !paragraphs.length) {
+    throw new Error("No readable headings or text were found in that page — it may be built entirely with JavaScript. Nothing was imported; copy the text in by hand, or import a different page.");
+  }
+  const warnings = [];
+  const heroTitle = headings.find((h) => h.level === 1)?.text || title || "Imported page";
+  const heroPara = paragraphs[0]?.text || description;
+  const rest = blocks.filter((b) => !(b.kind === "heading" && b.text === heroTitle) && b.text !== heroPara);
+  const sections = [[
+    "    SECTION", '      BACKGROUND "#0B3D66"', '      COLOR "#FFFFFF"',
+    '      PADDING "64px 24px"', '      ALIGN "center"',
+    `      H1 ${kelikQuote(heroTitle)}`,
+    ...(heroPara ? [`      P ${kelikQuote(heroPara)}`] : []),
+    "    END SECTION",
+  ].join("\n")];
+  let current = null;
+  const flush = () => { if (current) { current.push("    END SECTION"); sections.push(current.join("\n")); current = null; } };
+  for (const block of rest) {
+    if (block.kind === "heading" && block.level <= 2) {
+      flush();
+      current = ["    SECTION", '      PADDING "48px 24px"', `      H2 ${kelikQuote(block.text)}`];
+    } else {
+      if (!current) current = ["    SECTION", '      PADDING "48px 24px"'];
+      if (block.kind === "heading") current.push(`      H3 ${kelikQuote(block.text)}`);
+      else if (block.kind === "paragraph") current.push(`      P ${kelikQuote(block.text)}`);
+      else if (block.kind === "image") {
+        current.push("      IMAGE", `        SOURCE ${kelikQuote(block.src)}`, `        ALT ${kelikQuote(block.alt)}`, '        RADIUS "16px"', "      END IMAGE");
+      } else if (block.kind === "link") {
+        current.push("      LINK", `        TEXT ${kelikQuote(block.text)}`, `        URL ${kelikQuote(block.url)}`, "      END LINK");
+      }
+    }
+    if (sections.length > 24) break;
+  }
+  flush();
+  const brand = (title.split(/[|\-–—]/)[0] || heroTitle).trim().slice(0, 60) || heroTitle;
+  const header = navLinks.length || brand
+    ? ["    HEADER", `      TEXT ${kelikQuote(brand)}`,
+       ...(navLinks.length ? ["      NAV", '        ARIA "Main"',
+         ...navLinks.flatMap((l) => ["        LINK", `          TEXT ${kelikQuote(l.label)}`, `          URL ${kelikQuote(l.url)}`, "        END LINK"]),
+         "      END NAV"] : []),
+       "    END HEADER"].join("\n")
+    : null;
+  const footer = footerLines.length
+    ? ["    FOOTER", ...footerLines.map((l) => `      P ${kelikQuote(l)}`), "    END FOOTER"].join("\n")
+    : null;
+  if (!footer) warnings.push("No footer text was found on that page, so no footer was added.");
+  return fillCurrentPage({
+    sections, header, footer,
+    title: title || heroTitle,
+    description,
+    warnings,
+    summary: `Imported ${sections.length} section${sections.length === 1 ? "" : "s"} from that page's own words, links and photos — check them, then publish when ready.`,
+  });
+}
+
+/**
+ * Import from a website URL, fetched directly by this browser (no
+ * server in this hosted copy). Most websites block other sites from
+ * reading them (CORS), so failure is normal and reported honestly,
+ * with the paste-the-HTML fallback on the start card.
+ */
+async function importPageFromUrl(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); } catch { throw new Error("Paste a full website address first, starting with https:// — nothing was imported."); }
+  if (!/^https?:$/.test(url.protocol)) throw new Error("Only http:// and https:// website addresses can be imported — nothing was imported.");
+  let response;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      response = await fetch(url.href, { mode: "cors", credentials: "omit", signal: controller.signal });
+    } finally { clearTimeout(timer); }
+  } catch {
+    throw new Error(`Your browser could not read ${url.href} — most websites block other websites from reading them, and this hosted copy has no server to fetch it for you. Nothing was imported. Use "Or paste the page HTML" below: open that page, view its source, copy it, and paste it here.`);
+  }
+  if (!response.ok) throw new Error(`That website answered with an error (${response.status}), so nothing was imported. Check the address, or paste the page HTML below.`);
+  const type = response.headers.get("content-type") || "";
+  if (type && !/text\/html|application\/xhtml|text\/plain/i.test(type)) {
+    throw new Error("That address is not a web page (it is not HTML), so nothing was imported. Paste the page HTML below instead.");
+  }
+  const html = await response.text();
+  if (html.length > 2 * 1024 * 1024) throw new Error("That page is too large to import here (over 2 MB). Nothing was imported — paste just the main part of its HTML below.");
+  return importPageFromHtml(html, url.href);
+}
+
 const builder = createBuilder(
   {
     getSource: () => currentPage().source,
@@ -527,6 +914,10 @@ const builder = createBuilder(
       }
       refresh();
     },
+    uploadPhoto: (file) => uploadPhotoToProject(file),
+    startFromDescription: (text) => startPageFromDescription(text),
+    importFromUrl: (url) => importPageFromUrl(url),
+    importFromHtml: (html, url) => importPageFromHtml(html, url),
     getPropTarget: () => state.propTarget,
     setPropTarget: (target) => {
       state.propTarget = target;
@@ -580,7 +971,7 @@ function renderPreview() {
   const warnings = lastDiagnostics.length - errors;
   els.previewTitle.textContent = `${page.name} · ${page.path}`;
   if (lastHtml !== null) {
-    els.preview.srcdoc = lastHtml;
+    els.preview.srcdoc = previewHtmlWithAssets(lastHtml);
     els.compileStatus.textContent =
       errors === 0
         ? `Compiled clean${warnings > 0 ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}`
@@ -1665,7 +2056,7 @@ function renderHeadFooter() {
     `</div><button class="btn" type="button" data-hf-add="${kind}">Add</button>`;
   panel.innerHTML =
     `<h3>Head &amp; Footer</h3>` +
-    `<p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
+    `<p>Your website has one header and one footer, defined once in the shared layout (Appearance → Site editor) and shown on every page, post, archive, 404, search and shop page automatically. Edit it once and every page updates. A page hides it only when you explicitly set LAYOUT "none" on that page.</p><p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
     `<label>Scope <select id="hfScope"><option value="page">Only this page: ${esc(currentPage().name)}</option><option value="site">Whole website (every page)</option></select></label>` +
     section("Head links", "rel + https address (+ optional type). Stylesheets and scripts are refused here.", "links",
       [{ key: "rel", label: "rel", placeholder: "alternate" }, { key: "href", label: "Address (https)", placeholder: "https://example.com/feed.xml" }, { key: "type", label: "Type (optional)", placeholder: "application/rss+xml" }],
@@ -1920,29 +2311,655 @@ function applySourceEdit(edit, { select = null, keepProps = false, message = nul
 /* labelled as such; nothing here claims a live backend.               */
 /* ------------------------------------------------------------------ */
 
-const THEME_PRESETS = [{"id":"editorial","name":"Editorial","description":"Magazine layout: narrow reading column, large serif headlines, left-aligned, hairline rules, square corners.","palette":{"brand":"#7A1F2B","accent":"#B7791F","paper":"#FCFAF5","ink":"#1F1B16","surface":"#F1EADF","muted":"#6B5D4F"},"fonts":{"heading":"Georgia, 'Times New Roman', Times, serif","body":"Georgia, 'Times New Roman', Times, serif"},"radius":"2px","buttonRadius":"2px","shadow":"none","sectionPadding":"80px 0","headingTracking":"-0.01em","layout":{"containerWidth":"860px","baseSize":"19px","h1Size":"64px","h2Size":"42px","h3Size":"26px","headingAlign":"left","headingWeight":"700","navSize":"15px","header":"border","cardPadding":"28px","eyebrowTracking":"0.22em"}},{"id":"bold-commerce","name":"Bold Commerce","description":"Shop-first layout: wide canvas, huge condensed centred headlines, pill buttons, chunky shadowed cards.","palette":{"brand":"#D64541","accent":"#6C3483","paper":"#FFF9F5","ink":"#2B1A24","surface":"#FDEEE6","muted":"#7A5A63"},"fonts":{"heading":"'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"24px","buttonRadius":"999px","shadow":"card","sectionPadding":"48px 0","headingTracking":"0.01em","layout":{"containerWidth":"1320px","baseSize":"18px","h1Size":"76px","h2Size":"52px","h3Size":"30px","headingAlign":"center","headingWeight":"800","navSize":"17px","header":"brand","cardPadding":"20px","eyebrowTracking":"0.08em"}},{"id":"minimal-portfolio","name":"Minimal Portfolio","description":"Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.","palette":{"brand":"#111111","accent":"#E4572E","paper":"#FFFFFF","ink":"#111111","surface":"#F4F4F4","muted":"#5F5F5F"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"0px","buttonRadius":"0px","shadow":"none","sectionPadding":"96px 0","headingTracking":"-0.03em","layout":{"containerWidth":"980px","baseSize":"17px","h1Size":"40px","h2Size":"30px","h3Size":"20px","headingAlign":"left","headingWeight":"500","navSize":"14px","header":"plain","cardPadding":"32px","eyebrowTracking":"0.3em"}},{"id":"warm-local","name":"Warm Local Business","description":"Friendly local layout: centred serif headings, rounded cards, soft shadows, generous spacing.","palette":{"brand":"#A45A43","accent":"#7A7C46","paper":"#FDF8F1","ink":"#33231C","surface":"#F6EBDD","muted":"#7C6659"},"fonts":{"heading":"Georgia, 'Times New Roman', Times, serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"28px","buttonRadius":"999px","shadow":"soft","sectionPadding":"64px 0","headingTracking":"0em","layout":{"containerWidth":"1120px","baseSize":"18px","h1Size":"54px","h2Size":"40px","h3Size":"26px","headingAlign":"center","headingWeight":"600","navSize":"16px","header":"plain","cardPadding":"30px","eyebrowTracking":"0.14em"}},{"id":"dark-studio","name":"Dark Studio","description":"Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.","palette":{"brand":"#2E7CF6","accent":"#B6F09C","paper":"#0B1220","ink":"#EAF1FF","surface":"#141E33","muted":"#9DB2D8"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"16px","buttonRadius":"999px","shadow":"soft","sectionPadding":"72px 0","headingTracking":"-0.02em","dark":true,"layout":{"containerWidth":"1280px","baseSize":"18px","h1Size":"68px","h2Size":"44px","h3Size":"26px","headingAlign":"left","headingWeight":"800","navSize":"15px","header":"dark","cardPadding":"26px","eyebrowTracking":"0.18em"}},{"id":"classic-corporate","name":"Classic Corporate","description":"Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.","palette":{"brand":"#1D3A8F","accent":"#0E7C7B","paper":"#F8FAFC","ink":"#1E2A38","surface":"#EAF0F6","muted":"#5B6B7C"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"8px","buttonRadius":"8px","shadow":"card","sectionPadding":"44px 0","headingTracking":"-0.015em","layout":{"containerWidth":"1200px","baseSize":"17px","h1Size":"48px","h2Size":"36px","h3Size":"24px","headingAlign":"left","headingWeight":"700","navSize":"16px","header":"brand","cardPadding":"22px","eyebrowTracking":"0.1em"}}];
+/* Synced with src/studio/themes.ts THEME_PRESETS (structure, fonts,
+ * colours, tracking) — keep in step when a preset changes there.
+ * A theme is not a recolour: hero, header, footer, homepage section
+ * order, image treatment, typography and shop/blog styling differ. */
+const THEME_PRESETS = [
+  {
+    "id": "editorial",
+    "name": "Editorial",
+    "description": "Magazine layout: narrow reading column, large serif headlines, left-aligned, hairline rules, square corners.",
+    "palette": {
+      "brand": "#7A1F2B",
+      "accent": "#B7791F",
+      "paper": "#FCFAF5",
+      "ink": "#1F1B16",
+      "surface": "#F1EADF",
+      "muted": "#6B5D4F"
+    },
+    "fonts": {
+      "heading": "Georgia, 'Times New Roman', Times, serif",
+      "body": "Georgia, 'Times New Roman', Times, serif"
+    },
+    "radius": "2px",
+    "buttonRadius": "2px",
+    "shadow": "none",
+    "sectionPadding": "80px 0",
+    "headingTracking": "0.01em",
+    "layout": {
+      "containerWidth": "860px",
+      "baseSize": "19px",
+      "h1Size": "64px",
+      "h2Size": "42px",
+      "h3Size": "26px",
+      "headingAlign": "left",
+      "headingWeight": "700",
+      "navSize": "15px",
+      "header": "border",
+      "cardPadding": "28px",
+      "eyebrowTracking": "0.22em"
+    },
+    "structure": {
+      "hero": {
+        "type": "masthead-column",
+        "composition": "single-column-hairline-rules",
+        "align": "left"
+      },
+      "header": {
+        "style": "masthead-hairline",
+        "align": "center"
+      },
+      "footer": {
+        "style": "colophon-hairline",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "lead-story",
+        "pull-quote",
+        "article-index",
+        "newsletter-cta"
+      ],
+      "image": {
+        "treatment": "duotone-frame",
+        "aspect": "4/3",
+        "gradientAngle": 160,
+        "pattern": "rules"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.75"
+      },
+      "shop": {
+        "layout": "editorial-list",
+        "columns": 2,
+        "cardStyle": "ruled-row",
+        "priceStyle": "serif-inline"
+      },
+      "blog": {
+        "layout": "article-index",
+        "columns": 1,
+        "cardStyle": "ruled-entry",
+        "metaStyle": "dateline"
+      }
+    }
+  },
+  {
+    "id": "bold-commerce",
+    "name": "Bold Commerce",
+    "description": "Shop-first layout: wide canvas, huge condensed centred headlines, pill buttons, chunky shadowed cards.",
+    "palette": {
+      "brand": "#D64541",
+      "accent": "#6C3483",
+      "paper": "#FFF9F5",
+      "ink": "#2B1A24",
+      "surface": "#FDEEE6",
+      "muted": "#7A5A63"
+    },
+    "fonts": {
+      "heading": "'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif",
+      "body": "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "24px",
+    "buttonRadius": "999px",
+    "shadow": "card",
+    "sectionPadding": "48px 0",
+    "headingTracking": "0.01em",
+    "layout": {
+      "containerWidth": "1320px",
+      "baseSize": "18px",
+      "h1Size": "76px",
+      "h2Size": "52px",
+      "h3Size": "30px",
+      "headingAlign": "center",
+      "headingWeight": "800",
+      "navSize": "17px",
+      "header": "brand",
+      "cardPadding": "20px",
+      "eyebrowTracking": "0.08em"
+    },
+    "structure": {
+      "hero": {
+        "type": "full-bleed-offer",
+        "composition": "centred-offer-over-media-band",
+        "align": "center"
+      },
+      "header": {
+        "style": "ink-banner-accent-rule",
+        "align": "left"
+      },
+      "footer": {
+        "style": "brand-cta-footer",
+        "align": "center"
+      },
+      "homepageSections": [
+        "hero",
+        "product-grid",
+        "offer-band",
+        "reviews",
+        "faq",
+        "cta"
+      ],
+      "image": {
+        "treatment": "saturated-pop",
+        "aspect": "1/1",
+        "gradientAngle": 135,
+        "pattern": "diagonal"
+      },
+      "typography": {
+        "headingTransform": "uppercase",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.55"
+      },
+      "shop": {
+        "layout": "shop-grid-hero",
+        "columns": 4,
+        "cardStyle": "chunky-shadow",
+        "priceStyle": "big-badge"
+      },
+      "blog": {
+        "layout": "magazine-cards",
+        "columns": 3,
+        "cardStyle": "chunky-card",
+        "metaStyle": "chip-row"
+      }
+    }
+  },
+  {
+    "id": "minimal-portfolio",
+    "name": "Minimal Portfolio",
+    "description": "Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.",
+    "palette": {
+      "brand": "#111111",
+      "accent": "#E4572E",
+      "paper": "#FFFFFF",
+      "ink": "#111111",
+      "surface": "#F4F4F4",
+      "muted": "#5F5F5F"
+    },
+    "fonts": {
+      "heading": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "body": "'Helvetica Neue', Helvetica, Arial, sans-serif"
+    },
+    "radius": "0px",
+    "buttonRadius": "0px",
+    "shadow": "none",
+    "sectionPadding": "96px 0",
+    "headingTracking": "0em",
+    "layout": {
+      "containerWidth": "980px",
+      "baseSize": "17px",
+      "h1Size": "40px",
+      "h2Size": "30px",
+      "h3Size": "20px",
+      "headingAlign": "left",
+      "headingWeight": "500",
+      "navSize": "14px",
+      "header": "plain",
+      "cardPadding": "32px",
+      "eyebrowTracking": "0.3em"
+    },
+    "structure": {
+      "hero": {
+        "type": "quiet-gallery",
+        "composition": "offset-wordmark-whitespace",
+        "align": "left"
+      },
+      "header": {
+        "style": "bare-wordmark",
+        "align": "left"
+      },
+      "footer": {
+        "style": "single-line-inverse",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "gallery",
+        "about",
+        "services-list",
+        "contact"
+      ],
+      "image": {
+        "treatment": "bare-edge",
+        "aspect": "3/2",
+        "gradientAngle": 90,
+        "pattern": "none"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.65"
+      },
+      "shop": {
+        "layout": "gallery-shop",
+        "columns": 3,
+        "cardStyle": "borderless-tile",
+        "priceStyle": "quiet-under"
+      },
+      "blog": {
+        "layout": "minimal-list",
+        "columns": 2,
+        "cardStyle": "hairline-tile",
+        "metaStyle": "small-caps-line"
+      }
+    }
+  },
+  {
+    "id": "warm-local",
+    "name": "Warm Local Business",
+    "description": "Friendly local layout: centred serif headings, rounded cards, soft shadows, generous spacing.",
+    "palette": {
+      "brand": "#A45A43",
+      "accent": "#7A7C46",
+      "paper": "#FDF8F1",
+      "ink": "#33231C",
+      "surface": "#F6EBDD",
+      "muted": "#7C6659"
+    },
+    "fonts": {
+      "heading": "Georgia, 'Times New Roman', Times, serif",
+      "body": "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "28px",
+    "buttonRadius": "999px",
+    "shadow": "soft",
+    "sectionPadding": "64px 0",
+    "headingTracking": "0em",
+    "layout": {
+      "containerWidth": "1120px",
+      "baseSize": "18px",
+      "h1Size": "54px",
+      "h2Size": "40px",
+      "h3Size": "26px",
+      "headingAlign": "center",
+      "headingWeight": "600",
+      "navSize": "16px",
+      "header": "plain",
+      "cardPadding": "30px",
+      "eyebrowTracking": "0.14em"
+    },
+    "structure": {
+      "hero": {
+        "type": "centred-welcome-card",
+        "composition": "centred-card-over-soft-band",
+        "align": "center"
+      },
+      "header": {
+        "style": "soft-paper-bar",
+        "align": "center"
+      },
+      "footer": {
+        "style": "warm-contact-card",
+        "align": "center"
+      },
+      "homepageSections": [
+        "hero",
+        "services",
+        "about",
+        "reviews",
+        "visit",
+        "cta"
+      ],
+      "image": {
+        "treatment": "rounded-soft",
+        "aspect": "5/4",
+        "gradientAngle": 145,
+        "pattern": "dots"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "italic",
+        "bodyLineHeight": "1.7"
+      },
+      "shop": {
+        "layout": "friendly-shelves",
+        "columns": 3,
+        "cardStyle": "rounded-soft-card",
+        "priceStyle": "pill-price"
+      },
+      "blog": {
+        "layout": "warm-cards",
+        "columns": 2,
+        "cardStyle": "rounded-story-card",
+        "metaStyle": "friendly-date"
+      }
+    }
+  },
+  {
+    "id": "dark-studio",
+    "name": "Dark Studio",
+    "description": "Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.",
+    "palette": {
+      "brand": "#2E7CF6",
+      "accent": "#B6F09C",
+      "paper": "#0B1220",
+      "ink": "#EAF1FF",
+      "surface": "#141E33",
+      "muted": "#9DB2D8"
+    },
+    "fonts": {
+      "heading": "'SF Mono', Consolas, 'Liberation Mono', monospace",
+      "body": "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "16px",
+    "buttonRadius": "999px",
+    "shadow": "soft",
+    "sectionPadding": "72px 0",
+    "headingTracking": "0.04em",
+    "dark": true,
+    "layout": {
+      "containerWidth": "1280px",
+      "baseSize": "18px",
+      "h1Size": "68px",
+      "h2Size": "44px",
+      "h3Size": "26px",
+      "headingAlign": "left",
+      "headingWeight": "800",
+      "navSize": "15px",
+      "header": "dark",
+      "cardPadding": "26px",
+      "eyebrowTracking": "0.18em"
+    },
+    "structure": {
+      "hero": {
+        "type": "split-dark-stage",
+        "composition": "split-copy-media-dark",
+        "align": "left"
+      },
+      "header": {
+        "style": "dark-stage-bar",
+        "align": "left"
+      },
+      "footer": {
+        "style": "dark-terminal",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "work-grid",
+        "capabilities",
+        "process",
+        "testimonial",
+        "cta"
+      ],
+      "image": {
+        "treatment": "neon-glow",
+        "aspect": "16/9",
+        "gradientAngle": 120,
+        "pattern": "grid"
+      },
+      "typography": {
+        "headingTransform": "uppercase",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.6"
+      },
+      "shop": {
+        "layout": "dark-grid",
+        "columns": 4,
+        "cardStyle": "glow-tile",
+        "priceStyle": "mono-price"
+      },
+      "blog": {
+        "layout": "dark-journal",
+        "columns": 3,
+        "cardStyle": "glow-entry",
+        "metaStyle": "mono-meta"
+      }
+    }
+  },
+  {
+    "id": "classic-corporate",
+    "name": "Classic Corporate",
+    "description": "Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.",
+    "palette": {
+      "brand": "#1D3A8F",
+      "accent": "#0E7C7B",
+      "paper": "#F8FAFC",
+      "ink": "#1E2A38",
+      "surface": "#EAF0F6",
+      "muted": "#5B6B7C"
+    },
+    "fonts": {
+      "heading": "'Palatino Linotype', Palatino, Georgia, serif",
+      "body": "'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "8px",
+    "buttonRadius": "8px",
+    "shadow": "card",
+    "sectionPadding": "44px 0",
+    "headingTracking": "0.02em",
+    "layout": {
+      "containerWidth": "1200px",
+      "baseSize": "17px",
+      "h1Size": "48px",
+      "h2Size": "36px",
+      "h3Size": "24px",
+      "headingAlign": "left",
+      "headingWeight": "700",
+      "navSize": "16px",
+      "header": "brand",
+      "cardPadding": "22px",
+      "eyebrowTracking": "0.1em"
+    },
+    "structure": {
+      "hero": {
+        "type": "structured-split",
+        "composition": "split-copy-proof-panel",
+        "align": "left"
+      },
+      "header": {
+        "style": "corporate-brand-bar",
+        "align": "left"
+      },
+      "footer": {
+        "style": "corporate-columns",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "services-grid",
+        "stats",
+        "case-studies",
+        "team",
+        "cta"
+      ],
+      "image": {
+        "treatment": "framed-proof",
+        "aspect": "16/10",
+        "gradientAngle": 180,
+        "pattern": "checks"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.62"
+      },
+      "shop": {
+        "layout": "catalogue-grid",
+        "columns": 3,
+        "cardStyle": "bordered-catalogue",
+        "priceStyle": "table-price"
+      },
+      "blog": {
+        "layout": "corporate-insights",
+        "columns": 3,
+        "cardStyle": "bordered-insight",
+        "metaStyle": "category-line"
+      }
+    }
+  }
+];
+
+/** Structure for any preset; imported/legacy presets get a derived one
+ * (mirrors themeStructure in src/studio/themes.ts). */
+function themeStructureOf(preset) {
+  if (preset.structure) return preset.structure;
+  const align = preset.layout?.headingAlign || "left";
+  return {
+    hero: { type: "standard-hero", composition: "single-column", align },
+    header: { style: `legacy-${preset.layout?.header || "plain"}`, align: "left" },
+    footer: { style: "standard-footer", align: "left" },
+    homepageSections: ["hero", "services", "reviews", "cta"],
+    image: { treatment: "standard-frame", aspect: "4/3", gradientAngle: 135, pattern: "none" },
+    typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.65" },
+    shop: { layout: "standard-grid", columns: 3, cardStyle: "standard-card", priceStyle: "standard-price" },
+    blog: { layout: "standard-cards", columns: 3, cardStyle: "standard-card", metaStyle: "standard-meta" },
+  };
+}
+
+function hexLuminance(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return 0;
+  const n = parseInt(m[1], 16);
+  const chan = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  return 0.2126 * chan((n >> 16) & 255) + 0.7152 * chan((n >> 8) & 255) + 0.0722 * chan(n & 255);
+}
+function contrastRatioHex(a, b) {
+  const [hi, lo] = [hexLuminance(a), hexLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** Button text colour on the brand colour (contrast-checked pick,
+ * mirroring resolveThemePalette's onBrand choice). */
+function themeOnBrand(preset) {
+  const p = preset.palette;
+  for (const candidate of ["#FFFFFF", p.ink, "#101828", p.paper]) {
+    if (contrastRatioHex(candidate, p.brand) >= 4.5) return candidate;
+  }
+  return "#FFFFFF";
+}
+
+/** Header/footer colours per structure style (themeChromeColours). */
+function themeChromeColours(preset) {
+  const p = preset.palette, onBrand = themeOnBrand(preset);
+  const st = themeStructureOf(preset);
+  const header =
+    st.header.style === "ink-banner-accent-rule" ? { bg: p.ink, fg: p.paper, border: `6px solid ${p.accent}` }
+    : st.header.style === "corporate-brand-bar" ? { bg: p.brand, fg: onBrand, border: `3px solid ${p.accent}` }
+    : st.header.style === "dark-stage-bar" ? { bg: "#0B1220", fg: "#EAF1FF", border: `1px solid ${p.brand}` }
+    : st.header.style === "masthead-hairline" ? { bg: p.paper, fg: p.ink, border: `3px solid ${p.ink}` }
+    : st.header.style === "soft-paper-bar" ? { bg: p.surface, fg: p.ink, border: `1px solid ${p.accent}` }
+    : { bg: p.paper, fg: p.ink, border: "0px solid transparent" };
+  const footer =
+    st.footer.style === "brand-cta-footer" ? { bg: p.brand, fg: onBrand, border: `6px solid ${p.accent}` }
+    : st.footer.style === "single-line-inverse" || st.footer.style === "corporate-columns"
+      ? { bg: p.ink, fg: p.paper, border: `3px solid ${p.accent}` }
+    : st.footer.style === "dark-terminal" ? { bg: p.surface, fg: p.ink, border: `1px solid ${p.brand}` }
+    : st.footer.style === "warm-contact-card" ? { bg: p.surface, fg: p.ink, border: `1px solid ${p.accent}` }
+    : { bg: p.surface, fg: p.ink, border: `3px solid ${p.ink}` };
+  return { headerBg: header.bg, headerFg: header.fg, headerBorder: header.border,
+           footerBg: footer.bg, footerFg: footer.fg, footerBorder: footer.border };
+}
+
+/** CSS-generated media asset (gradient + pattern), never a hotlink. */
+function themeMediaBackground(preset) {
+  const p = preset.palette, img = themeStructureOf(preset).image;
+  const base = `linear-gradient(${img.gradientAngle}deg, ${p.brand}, ${p.accent})`;
+  const wash = "rgba(255,255,255,0.22)";
+  switch (img.pattern) {
+    case "rules": return `linear-gradient(0deg, ${wash} 0%, ${wash} 8%, transparent 8%, transparent 22%, ${wash} 22%, ${wash} 30%, transparent 30%), ${base}`;
+    case "diagonal": return `linear-gradient(45deg, ${wash} 0%, ${wash} 18%, transparent 18%, transparent 42%, ${wash} 42%, ${wash} 60%, transparent 60%), ${base}`;
+    case "dots": return `radial-gradient(circle at 22% 28%, rgba(255,255,255,0.55) 0%, transparent 34%), radial-gradient(circle at 78% 72%, rgba(255,255,255,0.35) 0%, transparent 42%), ${base}`;
+    case "grid": return `linear-gradient(0deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), linear-gradient(90deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), ${base}`;
+    case "checks": return `linear-gradient(90deg, ${wash} 0%, ${wash} 25%, transparent 25%, transparent 50%, ${wash} 50%, ${wash} 75%, transparent 75%), ${base}`;
+    default: return `linear-gradient(${img.gradientAngle}deg, ${p.surface}, ${p.paper})`;
+  }
+}
+
+/** English risk warning (themeRiskWarning in themes.ts). */
+function themeRiskWarning(preset) {
+  const st = themeStructureOf(preset);
+  return `Risk warning: applying "${preset.name}" restyles the whole website — ` +
+    `${st.hero.type} hero, ${st.header.style} header, ${st.footer.style} footer, ` +
+    `fonts, colours, spacing, image treatment and shop/blog styling. ` +
+    `Your pages, posts, products and content stay exactly as they are and are never reordered. ` +
+    `Preview it first; only publish when you are happy, and version history can roll it back.`;
+}
+
+function themeFontName(stack) {
+  return String(stack || "").split(",")[0].trim().replace(/^'|'$/g, "");
+}
 
 function riskConfirm(title, lines) {
   return confirm(title + "\n\n" + lines.join("\n") + "\n\nContinue?");
 }
 
+/**
+ * Apply a theme to one page source: rewrite the STYLE block with the
+ * preset's layout personality (container, type scale, heading
+ * alignment/weight/tracking/transform, header/footer chrome, body
+ * line height, button shape) and the FULL font stacks — writing only
+ * the first family left sites with no fallback. Content (BODY) is
+ * never touched, so pages/posts/products keep their exact order.
+ */
 function applyThemeToSource(source, preset) {
-  const p = preset.palette, l = preset.layout;
+  const p = preset.palette, l = preset.layout, st = themeStructureOf(preset);
+  const chrome = themeChromeColours(preset);
+  const tracking = String(preset.headingTracking || "0em").startsWith("-") ? "0em" : preset.headingTracking;
+  const headingRule = (tag, size) => [
+    `    ${tag}`,
+    `      FONT "${preset.fonts.heading}"`,
+    `      SIZE "${size}"`,
+    `      ALIGN "${l.headingAlign}"`,
+    `      WEIGHT "${l.headingWeight}"`,
+    // No heading COLOR: body ink is the default, and a dark section's
+    // own COLOR must keep winning or headings vanish on dark bands.
+    `      LETTERSPACING "${tracking}"`,
+    `      TRANSFORM "${st.typography.headingTransform}"`,
+    `      FONTSTYLE "${st.typography.headingStyle}"`,
+    "    END",
+  ];
   const style = [
     "  STYLE",
     `    BACKGROUND "${p.paper}"`,
     `    COLOR "${p.ink}"`,
     `    SIZE "${l.baseSize}"`,
     `    WIDTH "${l.containerWidth}"`,
-    `    FONT "${preset.fonts.body.split(",")[0].replace(/'/g, "")}"`,
-    "    BUTTON",
-    `      BACKGROUND "${p.brand}"`,
-    `      COLOR "#FFFFFF"`,
-    `      RADIUS "${preset.buttonRadius}"`,
-    "    END BUTTON",
+    `    FONT "${preset.fonts.body}"`,
+    "    HEADER",
+    `      BACKGROUND "${chrome.headerBg}"`,
+    `      COLOR "${chrome.headerFg}"`,
+    `      BORDERBOTTOM "${chrome.headerBorder}"`,
+    `      ALIGN "${st.header.align}"`,
+    `      FONT "${preset.fonts.heading}"`,
+    "    END",
+    "    FOOTER",
+    `      BACKGROUND "${chrome.footerBg}"`,
+    `      COLOR "${chrome.footerFg}"`,
+    `      BORDERTOP "${chrome.footerBorder}"`,
+    `      ALIGN "${st.footer.align}"`,
+    "    END",
+    "    P",
+    `      LINEHEIGHT "${st.typography.bodyLineHeight}"`,
+    `      FONT "${preset.fonts.body}"`,
+    "    END",
+    "    NAV",
+    `      SIZE "${l.navSize}"`,
+    `      COLOR "${chrome.headerFg}"`,
+    "    END",
+    ...headingRule("H1", l.h1Size),
+    ...headingRule("H2", l.h2Size),
+    ...headingRule("H3", l.h3Size),
     "    LINK",
     `      COLOR "${p.brand}"`,
-    "    END LINK",
+    "    END",
+    "    BUTTON",
+    `      BACKGROUND "${p.brand}"`,
+    `      COLOR "${themeOnBrand(preset)}"`,
+    `      RADIUS "${preset.buttonRadius}"`,
+    "    END",
     "  END STYLE",
   ].join("\n");
   if (/^  STYLE$[\s\S]*?^  END STYLE$/m.test(source)) {
@@ -1951,13 +2968,209 @@ function applyThemeToSource(source, preset) {
   return source.replace(/^  BODY$/m, style + "\n  BODY");
 }
 
+/* Classic page editor state + hosted page meta (status, visibility,
+ * parent, template, order, featured image, custom fields,
+ * discussion, author). Meta is kept with this hosted copy in the
+ * browser, like hosted posts, until the website's own database
+ * Studio is connected — labelled in the UI, never faked as live. */
+let pagesUi = { editing: null };
+const PAGE_META_KEY = "kelik-hosted-page-meta";
+function pageMetaLoad() {
+  try { return JSON.parse(localStorage.getItem(PAGE_META_KEY) || "{}") || {}; } catch { return {}; }
+}
+function pageMetaSave(all) {
+  try { localStorage.setItem(PAGE_META_KEY, JSON.stringify(all)); } catch { /* local only */ }
+}
+
 function renderPages() {
   const panel = $("#tab-pages");
+  const metaAll = pageMetaLoad();
+  const mediaPaths = Object.keys(state.files || {}).filter((path) => /^(assets|images)\//.test(path));
+
+  if (pagesUi.editing !== null) {
+    const isNew = pagesUi.editing === "__new__";
+    const index = isNew ? -1 : pagesUi.editing;
+    const page = isNew
+      ? { name: "", path: "", file: "", source: blankPageSource("New page") }
+      : state.pages[index];
+    if (!page) { pagesUi.editing = null; renderPages(); return; }
+    const meta = { status: "published", visibility: "public", publishAt: "", parent: "", template: "default", order: 0, featured: "", featuredAlt: "", customName: "", customValue: "", discussion: false, author: "Site owner", ...(metaAll[page.file] || {}) };
+    const box = (id, title, body, foot = "") =>
+      `<section class="metabox" data-metabox="${id}"><h3>${title}</h3><div class="metabox-body">${body}</div>${foot}</section>`;
+    panel.innerHTML =
+      `<div class="classic-head"><h2>${isNew ? "Add New Page" : "Edit Page"}</h2>` +
+      `<button class="btn btn-small" type="button" data-page-back>← All Pages</button>` +
+      `<div class="classic-screenopts">` +
+      `<details><summary>Screen Options</summary><div class="opts-panel"><strong>Show on screen</strong>` +
+      [["publish", "Publish"], ["attributes", "Page Attributes"], ["featured", "Featured Image"], ["custom", "Custom Fields"], ["discussion", "Discussion"], ["author", "Author"]]
+        .map(([id, label]) => `<label><input type="checkbox" data-screenopt="${id}" checked> ${label}</label>`).join("") +
+      `</div></details>` +
+      `<details><summary>Help</summary><div class="opts-panel"><strong>Editing a page</strong>` +
+      `<p><strong>Visual</strong> opens this page on the Builder canvas — click blocks and words to edit them. <strong>Text</strong> is the page's Kelik source, edited directly.</p>` +
+      `<p>Save Draft keeps your changes private in this Studio. Publish saves and marks the page ready — use Publish in the Builder bar to put the site live after checks pass.</p></div></details>` +
+      `</div></div>` +
+      `<form id="pageEditorForm"><div class="classic-grid"><div class="classic-main">` +
+      `<label class="visually-hidden" for="pageTitle">Page title</label>` +
+      `<input id="pageTitle" class="classic-title" name="title" type="text" required placeholder="Add title" value="${esc(page.name)}">` +
+      `<p class="classic-permalink">Permalink: <code>${esc(page.path || "set when you save")}</code>${index === 0 ? " · home page" : ""}</p>` +
+      `<div class="classic-editor-box">` +
+      `<div class="classic-editor-bar"><button class="btn btn-small" type="button" data-page-add-media>Add Media</button>` +
+      `<span class="prop-note">Insert a photo into the page source</span>` +
+      `<div class="classic-tabs" role="tablist" aria-label="Editor mode">` +
+      `<button class="classic-tab" type="button" role="tab" aria-selected="false" data-page-visual title="Open this page on the Builder canvas">Visual</button>` +
+      `<button class="classic-tab" type="button" role="tab" aria-selected="true" data-page-text>Text</button></div></div>` +
+      `<div class="classic-toolbar" role="toolbar" aria-label="Insert into page">` +
+      [["h2", "<b>H2</b>", "Heading"], ["h3", "<b>H3</b>", "Sub-heading"], ["p", "¶ Paragraph", "Paragraph"],
+       ["link", "Link", "Link"], ["list", "List", "List"], ["quote", "Quote", "Quote"], ["section", "Section", "New section"]]
+        .map(([id, label, title]) => `<button class="classic-tool" type="button" data-page-insert="${id}" title="Insert ${title}">${label}</button>`).join("") +
+      `</div>` +
+      `<label class="visually-hidden" for="pageSource">Page source (Kelik)</label>` +
+      `<textarea id="pageSource" class="classic-source mono" name="source" spellcheck="false">${esc(page.source)}</textarea>` +
+      `<div class="classic-wordcount" data-page-wordcount></div></div>` +
+      `<p class="prop-empty" id="pageEditorError" role="alert"></p>` +
+      `</div><div class="classic-side">` +
+      box("publish", "Publish",
+        `<div class="publish-row"><button class="btn" type="button" data-page-save="draft">Save Draft</button>` +
+        `<button class="btn" type="button" data-page-preview>Preview</button></div>` +
+        `<div class="publish-meta">` +
+        `<label>Status <select name="status">` +
+        [["draft", "Draft"], ["published", "Published"]].map(([v, l]) => `<option value="${v}"${meta.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Visibility <select name="visibility">` +
+        [["public", "Public"], ["private", "Private"], ["password", "Password protected"]].map(([v, l]) => `<option value="${v}"${meta.visibility === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Publish <input name="publishAt" type="datetime-local" value="${esc(meta.publishAt || "")}"></label></div>` +
+        `<p class="prop-note">Page settings are kept with this hosted copy until your database Studio is connected.</p>`,
+        `<div class="metabox-foot">${isNew || index === 0 ? "<span></span>" : `<button class="trash-link" type="button" data-page-trash>Move to Trash</button>`}` +
+        `<button class="btn btn-primary" type="button" data-page-save="published">Publish</button></div>`) +
+      box("attributes", "Page Attributes",
+        `<label>Parent <select name="parent"><option value="">(no parent)</option>` +
+        state.pages.map((p, i) => i === index ? "" : `<option value="${esc(p.file)}"${meta.parent === p.file ? " selected" : ""}>${esc(p.name)}</option>`).join("") + `</select></label>` +
+        `<label>Template <select name="template">` +
+        [["default", "Default template"], ["full-width", "Full width"], ["landing", "Landing page"], ["sidebar", "With sidebar"]]
+          .map(([v, l]) => `<option value="${v}"${meta.template === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Order <input name="order" type="number" min="0" step="1" value="${esc(meta.order)}"></label>` +
+        `<p class="prop-note">Order sets menu position (lower first). The home page always stays first.</p>`) +
+      box("featured", "Featured Image",
+        `<label>Image <select name="featured"><option value="">No featured image</option>` +
+        mediaPaths.map((path) => `<option value="${esc(path)}"${meta.featured === path ? " selected" : ""}>${esc(path)}</option>`).join("") +
+        (meta.featured && !mediaPaths.includes(meta.featured) ? `<option value="${esc(meta.featured)}" selected>${esc(meta.featured)}</option>` : "") +
+        `</select></label>` +
+        `<label>Description (alt text) <input name="featuredAlt" value="${esc(meta.featuredAlt)}" placeholder="Describe the image"></label>`) +
+      box("custom", "Custom Fields",
+        `<label>Name <input name="customName" value="${esc(meta.customName)}" placeholder="e.g. hero_note"></label>` +
+        `<label>Value <input name="customValue" value="${esc(meta.customValue)}"></label>`) +
+      box("discussion", "Discussion",
+        `<label class="check-line"><input type="checkbox" name="discussion"${meta.discussion ? " checked" : ""}> Allow comments on this page</label>`) +
+      box("author", "Author",
+        `<label>Author <input name="author" value="${esc(meta.author)}"></label>`) +
+      `</div></div></form>`;
+
+    const form = $("#pageEditorForm");
+    const sourceEl = $("#pageSource");
+    const wordcount = panel.querySelector("[data-page-wordcount]");
+    const updateCount = () => {
+      const words = sourceEl.value.trim().split(/\s+/).filter(Boolean).length;
+      wordcount.textContent = `Word count: ${words} · Kelik source — Visual mode edits the same page on the Builder canvas`;
+    };
+    updateCount();
+    sourceEl.addEventListener("input", updateCount);
+    panel.querySelectorAll("[data-screenopt]").forEach((boxEl) =>
+      boxEl.addEventListener("change", () => {
+        const target = panel.querySelector(`[data-metabox="${boxEl.dataset.screenopt}"]`);
+        if (target) target.hidden = !boxEl.checked;
+      }));
+    const insertAtCursor = (snippet) => {
+      const start = sourceEl.selectionStart ?? sourceEl.value.length;
+      const end = sourceEl.selectionEnd ?? start;
+      sourceEl.value = sourceEl.value.slice(0, start) + snippet + sourceEl.value.slice(end);
+      sourceEl.focus();
+      sourceEl.setSelectionRange(start + snippet.length, start + snippet.length);
+      updateCount();
+    };
+    const SNIPPETS = {
+      h2: `\n      H2 "New heading"\n`,
+      h3: `\n      H3 "Sub-heading"\n`,
+      p: `\n      P "Write something here."\n`,
+      link: `\n      LINK\n        TEXT "Link text"\n        URL "contact.html"\n      END LINK\n`,
+      list: `\n      LIST\n        ITEM "First point"\n        ITEM "Second point"\n      END LIST\n`,
+      quote: `\n      P "\\"A quote from a happy customer.\\""\n`,
+      section: `\n    SECTION\n      PADDING "48px 24px"\n      H2 "New section"\n      P "Write something here."\n    END SECTION\n`,
+    };
+    panel.querySelectorAll("[data-page-insert]").forEach((btn) =>
+      btn.addEventListener("click", () => insertAtCursor(SNIPPETS[btn.dataset.pageInsert] || "")));
+    panel.querySelector("[data-page-add-media]").addEventListener("click", () => {
+      const first = mediaPaths[0] || "images/your-photo.jpg";
+      insertAtCursor(`\n    SECTION\n      IMAGE\n        SOURCE "${first}"\n        ALT "Describe this photo for screen readers"\n      END IMAGE\n    END SECTION\n`);
+      toast(mediaPaths.length ? "Photo inserted — set its description (ALT) in the source" : "Photo block inserted — replace images/your-photo.jpg with your photo path");
+    });
+    const savePage = (status) => {
+      const data = new FormData(form);
+      const title = String(data.get("title") || "").trim();
+      if (!title) { $("#pageEditorError").textContent = "Give the page a title first."; $("#pageTitle").focus(); return null; }
+      const source = sourceEl.value;
+      let savedIndex = index;
+      if (isNew) {
+        state.pages.push({ name: title, ...uniquePageIdentity(title), source });
+        savedIndex = state.pages.length - 1;
+      } else {
+        state.pages[index] = { ...state.pages[index], name: title, source };
+      }
+      const saved = state.pages[savedIndex];
+      const all = pageMetaLoad();
+      all[saved.file] = {
+        status, visibility: String(data.get("visibility") || "public"),
+        publishAt: String(data.get("publishAt") || ""), parent: String(data.get("parent") || ""),
+        template: String(data.get("template") || "default"), order: Number(data.get("order") || 0),
+        featured: String(data.get("featured") || ""), featuredAlt: String(data.get("featuredAlt") || ""),
+        customName: String(data.get("customName") || ""), customValue: String(data.get("customValue") || ""),
+        discussion: data.get("discussion") === "on", author: String(data.get("author") || ""),
+      };
+      pageMetaSave(all);
+      state.current = savedIndex; state.selected = 0;
+      refresh();
+      return savedIndex;
+    };
+    panel.querySelectorAll("[data-page-save]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const status = btn.dataset.pageSave;
+        const savedIndex = savePage(status);
+        if (savedIndex === null) return;
+        pagesUi.editing = savedIndex;
+        renderPages();
+        toast(status === "draft"
+          ? "Draft saved in this Studio — Publish when ready"
+          : "Page published in this Studio — use Publish in the Builder bar to put the site live");
+      }));
+    panel.querySelector("[data-page-back]").addEventListener("click", () => { pagesUi.editing = null; renderPages(); });
+    const openVisual = () => {
+      const savedIndex = savePage(form.status.value || "draft");
+      if (savedIndex === null) return;
+      pagesUi.editing = null;
+      document.querySelector('[data-nav="builder"]')?.click();
+      toast("Visual mode — click a block or double-click words to edit");
+    };
+    panel.querySelector("[data-page-visual]").addEventListener("click", openVisual);
+    panel.querySelector("[data-page-preview]").addEventListener("click", openVisual);
+    panel.querySelector("[data-page-trash]")?.addEventListener("click", () => {
+      const i = index;
+      const linked = state.pages.some((other, j) => j !== i && other.source.includes(page.path));
+      if (linked) { toast(`Cannot move "${page.name}" to Trash — another page links to ${page.path}. Remove that link first.`); return; }
+      if (!riskConfirm(`Move the page "${page.name}" to Trash?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + page.path + " will get a not-found page.", "This cannot be undone after publishing."])) return;
+      state.pages.splice(i, 1);
+      state.current = Math.min(state.current, state.pages.length - 1);
+      pagesUi.editing = null;
+      refresh(); renderPages(); toast("Page moved to Trash");
+    });
+    return;
+  }
+
   panel.innerHTML =
-    `<p><strong>Pages</strong> — every page of this site. Add a page (blank or a copy), duplicate, or delete. New pages join the menu automatically when published.</p>` +
+    `<div class="classic-head"><h2>Pages</h2>` +
+    `<button class="btn btn-primary btn-small" type="button" id="pageNew">Add New Page</button></div>` +
+    `<p>Every page of this site. Edit opens the classic editor; Visual mode edits on the Builder canvas. New pages join the menu automatically when published.</p>` +
     state.pages.map((page, i) =>
-      `<p class="shop-row"><span><strong>${esc(page.name)}</strong> — ${esc(page.path)}${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}</span>` +
+      `<p class="shop-row"><span><strong>${esc(page.name)}</strong> — ${esc(page.path)}${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}${metaAll[page.file]?.status === "draft" ? " · Draft" : ""}</span>` +
       `<span class="shop-row-actions">` +
+      `<button class="btn btn-small" type="button" data-edit-page="${i}">Edit</button>` +
       `<button class="btn btn-small" type="button" data-open-page="${i}">Open in Builder</button>` +
       `<button class="btn btn-small" type="button" data-duplicate-page="${i}">Duplicate</button>` +
       `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-page="${i}" ${i === 0 || state.pages.length === 1 ? "disabled" : ""}>Delete</button>` +
@@ -1967,9 +3180,14 @@ function renderPages() {
     `<label>Start from <select name="from"><option value="blank">Blank page</option>` +
     state.pages.map((page, i) => `<option value="${i}">Copy of ${esc(page.name)}</option>`).join("") +
     `</select></label><div class="shop-actions"><button class="btn btn-primary" type="submit">Add page</button></div></form>`;
+  $("#pageNew").addEventListener("click", () => { pagesUi.editing = "__new__"; renderPages(); panel.closest(".bottom")?.scrollTo(0, 0); $("#pageTitle")?.focus(); });
+  panel.querySelectorAll("[data-edit-page]").forEach((btn) => btn.addEventListener("click", () => {
+    pagesUi.editing = Number(btn.dataset.editPage); renderPages(); panel.closest(".bottom")?.scrollTo(0, 0);
+  }));
   panel.querySelectorAll("[data-open-page]").forEach((btn) => btn.addEventListener("click", () => {
     state.current = Number(btn.dataset.openPage); state.selected = 0; refresh();
-    toast("Page open — edit it in the Builder on the left");
+    document.querySelector('[data-nav="builder"]')?.click();
+    toast("Page open — edit it in the Builder");
   }));
   panel.querySelectorAll("[data-duplicate-page]").forEach((btn) => btn.addEventListener("click", () => {
     const src = state.pages[Number(btn.dataset.duplicatePage)];
@@ -1999,32 +3217,106 @@ function renderPages() {
   });
 }
 
+let themePreviewId = null;
+
+/** Mini layout mock for a theme card: its own header bar, hero
+ * composition, generated media, section order and typography — so
+ * the six themes read as six layouts, not six colour swatches. */
+function themeMockHtml(preset, large = false) {
+  const p = preset.palette, l = preset.layout, st = themeStructureOf(preset);
+  const chrome = themeChromeColours(preset);
+  const heroBg = st.hero.type === "full-bleed-offer" ? p.brand
+    : st.hero.type === "quiet-gallery" || st.hero.type === "masthead-column" ? p.paper : p.surface;
+  const heroFg = st.hero.type === "full-bleed-offer" ? themeOnBrand(preset) : p.ink;
+  const hSize = large ? 30 : 20;
+  return `<div class="theme-mock" style="background:${p.paper};color:${p.ink};font-family:${esc(preset.fonts.body)};border:1px solid ${p.surface};border-radius:${preset.radius}">` +
+    `<div class="theme-mock-header" style="background:${chrome.headerBg};color:${chrome.headerFg};border-bottom:${chrome.headerBorder};text-align:${st.header.align};font-family:${esc(preset.fonts.heading)}">` +
+    `<strong>${esc(preset.name)}</strong><span class="theme-mock-nav">${esc(st.header.style)}</span></div>` +
+    `<div class="theme-mock-hero" style="background:${heroBg};color:${heroFg};text-align:${st.hero.align}">` +
+    `<span class="theme-mock-eyebrow" style="color:${st.hero.type === "full-bleed-offer" ? heroFg : p.brand};letter-spacing:${l.eyebrowTracking}">${esc(st.hero.type)}</span>` +
+    `<strong class="theme-mock-h" style="font-family:${esc(preset.fonts.heading)};font-size:${hSize}px;font-weight:${l.headingWeight};text-transform:${st.typography.headingTransform};font-style:${st.typography.headingStyle};letter-spacing:${preset.headingTracking}">${esc(themeFontName(preset.fonts.heading))} headings</strong>` +
+    `<span class="theme-mock-body" style="line-height:${st.typography.bodyLineHeight}">${esc(themeFontName(preset.fonts.body))} body text, ${esc(l.containerWidth)} column, headings ${esc(l.headingAlign)}.</span>` +
+    `<span class="theme-mock-btn" style="background:${p.brand};color:${themeOnBrand(preset)};border-radius:${preset.buttonRadius}">Button</span></div>` +
+    `<div class="theme-mock-media" role="img" aria-label="${esc(st.image.treatment)} image treatment" style="background:${themeMediaBackground(preset)};aspect-ratio:${st.image.aspect};border-radius:${preset.radius}"></div>` +
+    `<ol class="theme-mock-sections">${st.homepageSections.map((sec) => `<li>${esc(sec)}</li>`).join("")}</ol>` +
+    `<p class="theme-mock-meta">Shop: ${esc(st.shop.layout)}, ${st.shop.columns} columns, ${esc(st.shop.cardStyle)} cards, ${esc(st.shop.priceStyle)} prices.<br>` +
+    `Blog: ${esc(st.blog.layout)}, ${st.blog.columns} column${st.blog.columns === 1 ? "" : "s"}, ${esc(st.blog.cardStyle)} cards, ${esc(st.blog.metaStyle)} meta.<br>` +
+    `Footer: ${esc(st.footer.style)} · Image: ${esc(st.image.treatment)} ${esc(st.image.aspect)}</p></div>`;
+}
+
+function applyThemePresetConfirmed(preset) {
+  if (!riskConfirm(`Apply the "${preset.name}" theme?`, [themeRiskWarning(preset)])) return false;
+  for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+  try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
+  themePreviewId = null;
+  refresh(); renderThemes();
+  toast(`"${preset.name}" theme applied — your content is unchanged. Check the preview, then publish.`);
+  return true;
+}
+
+/** Preview on the real current page, in the preview frame only.
+ * Nothing is saved: the next refresh restores the saved page. */
+function previewThemeOnPage(preset) {
+  try {
+    const files = buildFiles();
+    files[currentPage().file] = applyThemeToSource(currentPage().source, preset);
+    const build = buildProject(files);
+    const pageBuild = build.pages.find((pg) => pg.file === currentPage().file) ?? build.pages[state.current];
+    if (!pageBuild?.result.html) throw new Error("the themed page did not compile");
+    els.preview.srcdoc = previewHtmlWithAssets(pageBuild.result.html);
+    els.previewTitle.textContent = `Preview only — "${preset.name}" on ${currentPage().name} (not saved)`;
+    els.previewWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    toast(`Previewing "${preset.name}" — nothing saved yet. Apply it from the Themes panel if you like it.`);
+  } catch (err) {
+    toast(`Preview failed: ${err instanceof Error ? err.message : String(err)} — nothing was changed.`);
+  }
+}
+
 function renderThemes() {
   const panel = $("#tab-themes");
   const current = localStorage.getItem("kelik-hosted-theme") || "";
+  const previewPreset = THEME_PRESETS.find((t) => t.id === themePreviewId) || null;
   panel.innerHTML =
-    `<p><strong>Theme presets</strong> — six layout presets. Each changes the layout, type scale, header and rhythm, not only colours. Applying a preset rewrites the page style on every page; your words and photos stay. Preview updates instantly; publish is verify-gated, and version history can roll back.</p>` +
+    `<p><strong>Theme presets</strong> — six complete layouts. Each theme has its own hero, header, footer, homepage section order, image treatment, typography and shop/blog styling, not only colours. <strong>Preview a theme before you apply it.</strong> Applying restyles every page; your pages, posts, products and content stay exactly as they are and are never reordered. Publish is verify-gated, and version history can roll back.</p>` +
     `<div class="theme-grid">` +
     THEME_PRESETS.map((preset) =>
-      `<article class="theme-card"><div class="theme-swatch" style="background:${preset.palette.paper};color:${preset.palette.ink};border:1px solid ${preset.palette.surface}">` +
-      `<span style="background:${preset.palette.brand};color:#fff;padding:2px 10px;border-radius:${preset.buttonRadius};font-size:12px">Button</span>` +
-      `<strong style="display:block;font-size:20px;margin-top:8px">${esc(preset.name)}</strong>` +
-      `<span style="color:${preset.palette.muted};font-size:13px">${esc(preset.layout.containerWidth)} · headings ${esc(preset.layout.headingAlign)}</span></div>` +
+      `<article class="theme-card" data-theme-card="${preset.id}">${themeMockHtml(preset)}` +
       `<p>${esc(preset.description)}</p>` +
-      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply preset"}</button></article>`).join("") +
+      `<div class="shop-actions">` +
+      `<button class="btn btn-small" type="button" data-preview-theme="${preset.id}" aria-expanded="${themePreviewId === preset.id}">${themePreviewId === preset.id ? "Hide preview" : "Preview"}</button>` +
+      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply theme"}</button>` +
+      `</div></article>`).join("") +
     `</div>` +
+    (previewPreset
+      ? `<section class="theme-preview-panel" data-theme-preview-panel aria-label="Theme preview">` +
+        `<h3>Preview: ${esc(previewPreset.name)}</h3>${themeMockHtml(previewPreset, true)}` +
+        `<p class="theme-risk-note" role="alert">${esc(themeRiskWarning(previewPreset))}</p>` +
+        `<p><strong>Content preserved:</strong> applying this theme restyles layout, fonts and colours only. Your words, photos, pages, posts and products stay exactly as they are, in the same order.</p>` +
+        `<div class="shop-actions">` +
+        `<button class="btn btn-small" type="button" data-preview-on-page="${previewPreset.id}">Preview on my page</button>` +
+        `<button class="btn btn-small btn-primary" type="button" data-apply-theme="${previewPreset.id}">Apply "${esc(previewPreset.name)}"</button>` +
+        `<button class="btn btn-small" type="button" data-close-theme-preview>Close preview</button></div></section>`
+      : "") +
     `<h3>Your own theme</h3>` +
     `<p>Import a <code>kelik-theme.json</code> file (validated before anything changes; scripts and unsafe values are refused), or export the current theme to reuse elsewhere.</p>` +
     `<div class="shop-actions"><label class="btn btn-small">Import theme <input id="themeImport" type="file" accept="application/json,.json" hidden></label>` +
     `<button class="btn btn-small" type="button" id="themeExport">Export current theme</button></div>` +
     `<p id="themeNote" class="prop-empty"></p>`;
+  panel.querySelectorAll("[data-preview-theme]").forEach((btn) => btn.addEventListener("click", () => {
+    themePreviewId = themePreviewId === btn.dataset.previewTheme ? null : btn.dataset.previewTheme;
+    renderThemes();
+    panel.querySelector("[data-theme-preview-panel]")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }));
+  panel.querySelector("[data-close-theme-preview]")?.addEventListener("click", () => {
+    themePreviewId = null; renderThemes();
+  });
+  panel.querySelector("[data-preview-on-page]")?.addEventListener("click", (event) => {
+    const preset = THEME_PRESETS.find((t) => t.id === event.currentTarget.dataset.previewOnPage);
+    if (preset) previewThemeOnPage(preset);
+  });
   panel.querySelectorAll("[data-apply-theme]").forEach((btn) => btn.addEventListener("click", () => {
     const preset = THEME_PRESETS.find((t) => t.id === btn.dataset.applyTheme);
-    if (!riskConfirm(`Apply the "${preset.name}" preset?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is.", "You can roll back from Inbox & history after publishing."])) return;
-    for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
-    localStorage.setItem("kelik-hosted-theme", preset.id);
-    refresh(); renderThemes();
-    toast(`"${preset.name}" theme applied — check the preview, then publish`);
+    if (preset) applyThemePresetConfirmed(preset);
   }));
   $("#themeExport").addEventListener("click", () => {
     const preset = THEME_PRESETS.find((t) => t.id === current) || THEME_PRESETS[0];
@@ -2042,11 +3334,15 @@ function renderThemes() {
         data.layout && /^\d+px$/.test(data.layout.containerWidth || "") &&
         !JSON.stringify(data).match(/<script|javascript:|https?:\/\//i);
       if (!ok) throw new Error("That file is not a valid, safe Kelik theme — nothing was changed.");
-      if (!riskConfirm(`Import and apply "${data.name}"?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is."])) return;
-      const preset = { ...THEME_PRESETS[0], ...data, id: "imported" };
-      for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
-      localStorage.setItem("kelik-hosted-theme", "imported");
-      refresh(); renderThemes(); toast(`Theme "${data.name}" imported and applied`);
+      const base = THEME_PRESETS[0];
+      const preset = {
+        ...base, ...data, id: "imported",
+        palette: { ...base.palette, ...data.palette },
+        fonts: { ...base.fonts, ...(data.fonts || {}) },
+        layout: { ...base.layout, ...data.layout },
+        structure: data.structure || base.structure,
+      };
+      applyThemePresetConfirmed(preset);
     } catch (err) {
       $("#themeNote").textContent = err instanceof Error ? err.message : "Theme import failed — nothing was changed.";
     }
@@ -2090,6 +3386,38 @@ function renderDatabase() {
   }));
   const exportBtn = $("#dbExport");
   if (exportBtn) exportBtn.addEventListener("click", exportDb);
+  /* Connect this hosted Studio to the website's own Studio server
+     (kelik editor on the owner's hosting, backed by its database).
+     Connected is claimed only after a real answer from that server. */
+  const endpoint = localStorage.getItem("kelik-hosted-endpoint") || "";
+  const connectBox = document.createElement("div");
+  connectBox.innerHTML =
+    `<h3>Connect your website's Studio server</h3>
+     <p>Run <code>kelik editor</code> on your own hosting (it holds your database connection), then paste its address here. This hosted Studio then talks to your server — your data and logins stay in your database, never with Kelik.</p>
+     <p class="shop-row"><input id="dbEndpoint" type="url" placeholder="https://studio.your-website.example" value="${esc(endpoint)}" style="flex:1;min-width:0">
+     <span class="shop-row-actions"><button class="btn btn-small" type="button" id="dbConnect">Test connection</button></span></p>
+     <p id="dbConnectNote" class="prop-empty">${endpoint ? "Saved address. Test the connection to confirm your server answers." : "Not connected — this copy works in your browser until your server is connected."}</p>`;
+  panel.appendChild(connectBox);
+  connectBox.querySelector("#dbConnect").addEventListener("click", async () => {
+    const url = connectBox.querySelector("#dbEndpoint").value.trim().replace(/\/+$/, "");
+    const note = connectBox.querySelector("#dbConnectNote");
+    if (!/^https:\/\//.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) {
+      note.textContent = "Use an https address (http is allowed only for localhost while testing). Nothing was saved.";
+      return;
+    }
+    note.textContent = "Contacting your server…";
+    try {
+      const res = await fetch(url + "/api/session", { credentials: "include" });
+      if (!res.ok && res.status !== 401) throw new Error("HTTP " + res.status);
+      localStorage.setItem("kelik-hosted-endpoint", url);
+      note.textContent = res.status === 401
+        ? "Your server answered — sign in on your Studio server, then this hosted Studio can work against your database."
+        : "Connected — your Studio server answered. Data and logins live in your database.";
+      toast("Studio server connected");
+    } catch (err) {
+      note.textContent = "Could not reach that address (" + (err instanceof Error ? err.message : "network error") + "). Check the server is running and allows this origin. Nothing was saved as connected.";
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -2284,7 +3612,13 @@ function collectSiteBundle() {
   }
   for (const [path, content] of Object.entries(state.files || {})) {
     if (typeof content === "string" && !files.some((f) => f.path === path)) {
-      files.push({ path, content, encoding: "utf8" });
+      const dataUrl = /^data:image\/[a-z+.-]+;base64,(.*)$/s.exec(content);
+      if (dataUrl && /^(assets|images)\//.test(path)) {
+        // Uploaded photo: export the real binary file, not the data URL.
+        files.push({ path, content: dataUrl[1], encoding: "base64" });
+      } else {
+        files.push({ path, content, encoding: "utf8" });
+      }
     }
   }
   return buildSiteBundle({ siteName: state.projectName, files });
@@ -2298,8 +3632,13 @@ function importSiteBundle(bundle) {
     ...plan.riskLines,
   ])) return false;
   state.files = state.files || {};
+  const MIME_BY_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml", avif: "image/avif" };
   for (const entry of bundle.files) {
     if (entry.encoding === "utf8") state.files[entry.path] = entry.content;
+    else if (entry.encoding === "base64" && /^(assets|images)\//.test(entry.path)) {
+      const mime = MIME_BY_EXT[entry.path.split(".").pop().toLowerCase()];
+      if (mime) state.files[entry.path] = `data:${mime};base64,${entry.content}`;
+    }
   }
   const pageFiles = bundle.files.filter((f) => f.encoding === "utf8" && f.path.endsWith(".kelik"));
   if (pageFiles.length > 0) {
@@ -2519,7 +3858,7 @@ function renderPosts() {
     ? (store.revisions || []).filter((r) => r.slug === editing.slug).slice().reverse()
     : [];
 
-  panel.innerHTML =
+  panel.innerHTML = editing ? "" :
     `<p><strong>Posts</strong> — write news and articles. Drafts stay private, scheduled posts appear on their date, trashed posts can be restored, and every live post gets its own page plus a spot in your RSS feed.</p>` +
     `<p class="prop-empty">${store.sample ? "Sample posts shown so you can try the screen. " : ""}This hosted copy keeps posts in this browser until this website's own database Studio is connected — there, the same screen saves to your database.</p>` +
     `<div class="shop-row"><span>${statusLinks}</span>` +
@@ -2538,33 +3877,85 @@ function renderPosts() {
       : `<div style="overflow-x:auto"><table style="width:100%;min-width:640px;border-collapse:collapse;text-align:left">` +
         `<thead><tr><th><input type="checkbox" id="postCheckAll" aria-label="Select all shown posts"></th>` +
         `<th>Title</th><th>Author</th><th>Categories</th><th>Tags</th><th>Status</th><th>Date</th></tr></thead>` +
-        `<tbody>${rows}</tbody></table></div>`) +
+        `<tbody>${rows}</tbody></table></div>`);
+  if (editing) panel.innerHTML =
     (editing
-      ? `<h3>${ui.editing === "__new__" ? "Write a post" : "Edit post"}</h3>` +
-        `<form id="postEditorForm" class="shop-form">` +
-        `<label>Title <input name="title" value="${esc(editing.title)}" required></label>` +
-        `<label>Slug (web address) <input name="slug" value="${esc(editing.slug)}" placeholder="auto from the title"></label>` +
-        `<p class="prop-empty">Permalink preview: <code id="postPermalink">${esc(hostedPostPermalink(editing))}</code></p>` +
-        `<label>Post text <textarea name="body" rows="8">${esc(editing.body || "")}</textarea></label>` +
-        `<label>Excerpt (summary) <textarea name="excerpt" rows="2">${esc(editing.excerpt || "")}</textarea></label>` +
-        `<label>Featured image <select name="cover"><option value="">No featured image (placeholder)</option>` +
+      ? `<div class="classic-head"><h2>${ui.editing === "__new__" ? "Add New Post" : "Edit Post"}</h2>` +
+        `<button class="btn btn-small" type="button" id="postEditorCancel">← All Posts</button>` +
+        `<div class="classic-screenopts">` +
+        `<details><summary>Screen Options</summary><div class="opts-panel"><strong>Show on screen</strong>` +
+        [["publish", "Publish"], ["categories", "Categories"], ["tags", "Tags"], ["featured", "Featured Image"], ["excerpt", "Excerpt"], ["custom", "Custom Fields"], ["discussion", "Discussion"], ["author", "Author"], ["seo", "Search (SEO)"]]
+          .map(([id, label]) => `<label><input type="checkbox" data-screenopt="${id}" checked> ${label}</label>`).join("") +
+        `</div></details>` +
+        `<details><summary>Help</summary><div class="opts-panel"><strong>Writing a post</strong>` +
+        `<p><strong>Visual</strong> is the easy editor — type and use the toolbar. <strong>Text</strong> shows the plain text with simple marks: <code>**bold**</code>, <code>## heading</code>, <code>- list</code>.</p>` +
+        `<p>Save Draft keeps it private. Publish puts it live on its publish date. Scheduled posts appear automatically.</p></div></details>` +
+        `</div></div>` +
+        `<form id="postEditorForm"><div class="classic-grid"><div class="classic-main">` +
+        `<label class="visually-hidden" for="postTitle">Post title</label>` +
+        `<input id="postTitle" class="classic-title" name="title" type="text" required placeholder="Add title" value="${esc(editing.title)}">` +
+        `<p class="classic-permalink">Permalink: <code id="postPermalink">${esc(hostedPostPermalink(editing))}</code> ` +
+        `<label>Slug <input name="slug" value="${esc(editing.slug)}" placeholder="auto from the title" style="width:180px"></label></p>` +
+        `<div class="classic-editor-box">` +
+        `<div class="classic-editor-bar"><button class="btn btn-small" type="button" data-post-add-media>Add Media</button>` +
+        `<span class="prop-note">Insert a photo into the post</span>` +
+        `<div class="classic-tabs" role="tablist" aria-label="Editor mode">` +
+        `<button class="classic-tab" type="button" role="tab" aria-selected="true" data-post-mode="visual">Visual</button>` +
+        `<button class="classic-tab" type="button" role="tab" aria-selected="false" data-post-mode="text">Text</button></div></div>` +
+        `<div class="classic-toolbar" role="toolbar" aria-label="Formatting">` +
+        [["bold", "<b>B</b>", "Bold"], ["italic", "<i>I</i>", "Italic"], ["underline", "<u>U</u>", "Underline"],
+         ["h2", "<b>H2</b>", "Heading"], ["quote", "Quote", "Quote"], ["list", "List", "Bulleted list"],
+         ["link", "Link", "Insert link"], ["more", "Read more", "Read-more break"]]
+          .map(([id, label, title]) => `<button class="classic-tool" type="button" data-post-format="${id}" title="${title}">${label}</button>`).join("") +
+        `</div>` +
+        `<div id="postVisual" class="classic-visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Post text (visual editor)"></div>` +
+        `<label class="visually-hidden" for="postBody">Post text</label>` +
+        `<textarea id="postBody" class="classic-source" name="body" rows="14" hidden>${esc(editing.body || "")}</textarea>` +
+        `<div class="classic-wordcount" data-post-wordcount></div></div>` +
+        `<div class="classic-preview" id="postPreview" hidden></div>` +
+        `<p class="prop-empty" id="postEditorError" role="alert"></p>` +
+        `<section class="metabox" data-metabox="excerpt"><h3>Excerpt</h3><div class="metabox-body">` +
+        `<label>Summary shown in lists and search <textarea name="excerpt" rows="3">${esc(editing.excerpt || "")}</textarea></label></div></section>` +
+        `<section class="metabox" data-metabox="custom"><h3>Custom Fields</h3><div class="metabox-body">` +
+        `<label>Name <input name="customName" value="${esc(editing.customName || "")}" placeholder="e.g. hero_note"></label>` +
+        `<label>Value <input name="customValue" value="${esc(editing.customValue || "")}"></label></div></section>` +
+        `<section class="metabox" data-metabox="discussion"><h3>Discussion</h3><div class="metabox-body">` +
+        `<label class="check-line"><input type="checkbox" name="discussion"${editing.discussion ? " checked" : ""}> Allow comments on this post</label></div></section>` +
+        `<section class="metabox" data-metabox="seo"><h3>Search (SEO)</h3><div class="metabox-body">` +
+        `<label>Search title (optional) <input name="seoTitle" value="${esc(editing.seoTitle || "")}"></label>` +
+        `<label>Search description (optional) <textarea name="seoDescription" rows="2">${esc(editing.seoDescription || "")}</textarea></label></div></section>` +
+        `</div><div class="classic-side">` +
+        `<section class="metabox" data-metabox="publish"><h3>Publish</h3><div class="metabox-body">` +
+        `<div class="publish-row"><button class="btn" type="button" data-post-save="draft">Save Draft</button>` +
+        `<button class="btn" type="button" id="postPreviewBtn">Preview</button></div>` +
+        `<div class="publish-meta">` +
+        `<label>Status <select name="status">` +
+        [["draft", "Draft"], ["published", "Published"], ["trash", "Trash"]].map(([v, l]) =>
+          `<option value="${v}"${editing.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Visibility <select name="visibility">` +
+        [["public", "Public"], ["private", "Private"], ["password", "Password protected"]].map(([v, l]) =>
+          `<option value="${v}"${(editing.visibility || "public") === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Publish <input name="publishAt" type="datetime-local" value="${editing.publishAt ? esc(editing.publishAt.slice(0, 16)) : ""}"></label></div>` +
+        `<label class="check-line"><input type="checkbox" name="featured"${editing.featured ? " checked" : ""}> Featured post (shown first)</label>` +
+        `</div><div class="metabox-foot">` +
+        (ui.editing === "__new__" ? "<span></span>" : `<button class="trash-link" type="button" data-post-save="trash">Move to Trash</button>`) +
+        `<button class="btn btn-primary" type="submit" data-post-save="published">Publish</button></div></section>` +
+        `<section class="metabox" data-metabox="categories"><h3>Categories</h3><div class="metabox-body">` +
+        categories.map((c) => `<label class="check-line"><input type="checkbox" data-post-category="${esc(c.name)}"${(editing.categories || []).includes(c.name) ? " checked" : ""}> ${esc(c.name)}</label>`).join("") +
+        `<label>Add new category <input id="postNewCategory" type="text" placeholder="Type and press Enter"></label>` +
+        `<input type="hidden" name="categories" value="${esc((editing.categories || []).join(", "))}">` +
+        `</div></section>` +
+        `<section class="metabox" data-metabox="tags"><h3>Tags</h3><div class="metabox-body">` +
+        `<label>Tags (comma separated) <input name="tags" value="${esc((editing.tags || []).join(", "))}" placeholder="welcome, news"></label></div></section>` +
+        `<section class="metabox" data-metabox="featured"><h3>Featured Image</h3><div class="metabox-body">` +
+        `<label>Image <select name="cover"><option value="">No featured image (placeholder)</option>` +
         mediaPaths.map((path) => `<option value="${esc(path)}"${editing.cover === path ? " selected" : ""}>${esc(path)}</option>`).join("") +
         (editing.cover && !mediaPaths.includes(editing.cover) ? `<option value="${esc(editing.cover)}" selected>${esc(editing.cover)}</option>` : "") +
         `</select></label>` +
-        `<label>Featured image description (alt text) <input name="coverAlt" value="${esc(editing.coverAlt || "")}"></label>` +
-        `<label>Categories (comma separated) <input name="categories" value="${esc((editing.categories || []).join(", "))}"></label>` +
-        `<label>Tags (comma separated) <input name="tags" value="${esc((editing.tags || []).join(", "))}"></label>` +
-        `<label>Author <input name="author" value="${esc(editing.author || "")}"></label>` +
-        `<label>Status <select name="status">` +
-        [["draft", "Draft (private)"], ["published", "Published"], ["trash", "Trash"]].map(([v, l]) =>
-          `<option value="${v}"${editing.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
-        `<label>Schedule (publish on) <input name="publishAt" type="datetime-local" value="${editing.publishAt ? esc(editing.publishAt.slice(0, 16)) : ""}"></label>` +
-        `<label>Search title (optional) <input name="seoTitle" value="${esc(editing.seoTitle || "")}"></label>` +
-        `<label>Search description (optional) <textarea name="seoDescription" rows="2">${esc(editing.seoDescription || "")}</textarea></label>` +
-        `<label><input type="checkbox" name="featured"${editing.featured ? " checked" : ""}> Featured post (shown first)</label>` +
-        `<p class="prop-empty" id="postEditorError" role="alert"></p>` +
-        `<span class="shop-actions"><button class="btn btn-primary" type="submit">Save post</button>` +
-        `<button class="btn" type="button" id="postEditorCancel">Cancel</button></span></form>` +
+        `<label>Description (alt text) <input name="coverAlt" value="${esc(editing.coverAlt || "")}" placeholder="Describe the image"></label></div></section>` +
+        `<section class="metabox" data-metabox="author"><h3>Author</h3><div class="metabox-body">` +
+        `<label>Author <input name="author" value="${esc(editing.author || "")}"></label></div></section>` +
+        `</div></div></form>` +
         (ui.editing !== "__new__"
           ? `<h3>Revisions</h3>` + (revisions.length === 0
               ? `<p class="prop-empty">No revisions yet — one is recorded every time you save this post.</p>`
@@ -2577,14 +3968,14 @@ function renderPosts() {
   const rerender = () => renderPosts();
   panel.querySelectorAll("[data-post-status]").forEach((btn) =>
     btn.addEventListener("click", () => { ui.status = btn.dataset.postStatus; ui.selected.clear(); rerender(); }));
-  $("#postSearch").addEventListener("input", (e) => {
+  $("#postSearch")?.addEventListener("input", (e) => {
     ui.query = e.target.value;
     const pos = e.target.selectionStart;
     rerender();
     const input = $("#postSearch"); input.focus(); input.setSelectionRange(pos, pos);
   });
-  $("#postCategory").addEventListener("change", (e) => { ui.category = e.target.value; rerender(); });
-  $("#postNew").addEventListener("click", () => { ui.editing = "__new__"; ui.quick = null; rerender(); });
+  $("#postCategory")?.addEventListener("change", (e) => { ui.category = e.target.value; rerender(); });
+  $("#postNew")?.addEventListener("click", () => { ui.editing = "__new__"; ui.quick = null; rerender(); panel.closest(".bottom")?.scrollTo(0, 0); });
   panel.querySelectorAll("[data-post-check]").forEach((box) =>
     box.addEventListener("change", () => { box.checked ? ui.selected.add(box.dataset.postCheck) : ui.selected.delete(box.dataset.postCheck); }));
   $("#postCheckAll")?.addEventListener("change", (e) => {
@@ -2619,7 +4010,7 @@ function renderPosts() {
     hostedPostsSave(store); rerender();
     toast(`Done — ${slugs.length} ${noun} updated.`);
   };
-  $("#postBulkApply").addEventListener("click", () => {
+  $("#postBulkApply")?.addEventListener("click", () => {
     const action = $("#postBulkAction").value;
     if (!action) { toast("Choose a bulk action first."); return; }
     bulk(action, [...ui.selected]);
@@ -2631,7 +4022,7 @@ function renderPosts() {
   panel.querySelectorAll("[data-post-delete]").forEach((btn) =>
     btn.addEventListener("click", () => bulk("delete", [btn.dataset.postDelete])));
   panel.querySelectorAll("[data-post-edit]").forEach((btn) =>
-    btn.addEventListener("click", () => { ui.editing = btn.dataset.postEdit; ui.quick = null; rerender(); }));
+    btn.addEventListener("click", () => { ui.editing = btn.dataset.postEdit; ui.quick = null; rerender(); panel.closest(".bottom")?.scrollTo(0, 0); }));
   panel.querySelectorAll("[data-post-quick]").forEach((btn) =>
     btn.addEventListener("click", () => { ui.quick = ui.quick === btn.dataset.postQuick ? null : btn.dataset.postQuick; rerender(); }));
   panel.querySelector("[data-quick-cancel]")?.addEventListener("click", () => { ui.quick = null; rerender(); });
@@ -2661,6 +4052,138 @@ function renderPosts() {
       $("#postPermalink").textContent = hostedPostPermalink({ slug: editorForm.slug.value.trim() });
     });
     $("#postEditorCancel").addEventListener("click", () => { ui.editing = null; rerender(); });
+    /* Classic editor wiring: Visual (contenteditable) <-> Text
+       (plain text with **bold** / ## heading marks), toolbar,
+       categories, preview, Save Draft / Publish / Trash. */
+    const bodyEl = $("#postBody");
+    const visualEl = $("#postVisual");
+    let postMode = "visual";
+    const textToVisual = (text) => {
+      const inline = (line) => esc(line)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+      const html = String(text || "").split(/\n{2,}/).map((block) => {
+        const lines = block.split("\n").filter((l) => l.trim() !== "");
+        if (lines.length === 0) return "";
+        if (lines.every((l) => l.trim().startsWith("- ")))
+          return "<ul>" + lines.map((l) => `<li>${inline(l.trim().slice(2))}</li>`).join("") + "</ul>";
+        return lines.map((l) => {
+          const t = l.trim();
+          if (t.startsWith("## ")) return `<h2>${inline(t.slice(3))}</h2>`;
+          if (t.startsWith("> ")) return `<blockquote>${inline(t.slice(2))}</blockquote>`;
+          if (t === "<!--more-->") return "<p>— Read more —</p>";
+          return `<p>${inline(t)}</p>`;
+        }).join("");
+      }).join("");
+      visualEl.innerHTML = html || "<p></p>";
+    };
+    const visualToText = () => {
+      const clone = visualEl.cloneNode(true);
+      clone.querySelectorAll("strong,b").forEach((el) => el.replaceWith(`**${el.textContent}**`));
+      clone.querySelectorAll("em,i").forEach((el) => el.replaceWith(`*${el.textContent}*`));
+      clone.querySelectorAll("a").forEach((el) => el.replaceWith(`[${el.textContent}](${el.getAttribute("href") || ""})`));
+      clone.querySelectorAll("h2").forEach((el) => el.replaceWith(`\n\n## ${el.textContent}\n\n`));
+      clone.querySelectorAll("blockquote").forEach((el) => el.replaceWith(`\n\n> ${el.textContent}\n\n`));
+      clone.querySelectorAll("li").forEach((el) => el.replaceWith(`- ${el.textContent}\n`));
+      clone.querySelectorAll("p,div").forEach((el) => el.append("\n\n"));
+      return clone.textContent.replace(/\n{3,}/g, "\n\n").trim();
+    };
+    const syncBody = () => { if (postMode === "visual") bodyEl.value = visualToText(); };
+    const updatePostCount = () => {
+      const text = postMode === "visual" ? visualEl.innerText : bodyEl.value;
+      const words = text.trim().split(/\s+/).filter(Boolean).length;
+      panel.querySelector("[data-post-wordcount]").textContent =
+        `Word count: ${words} · ${postMode === "visual" ? "Visual editor" : "Text editor — **bold**, ## heading, - list"}`;
+    };
+    textToVisual(bodyEl.value);
+    updatePostCount();
+    visualEl.addEventListener("input", updatePostCount);
+    bodyEl.addEventListener("input", updatePostCount);
+    panel.querySelectorAll("[data-post-mode]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        if (btn.dataset.postMode === postMode) return;
+        if (postMode === "visual") syncBody(); else textToVisual(bodyEl.value);
+        postMode = btn.dataset.postMode;
+        panel.querySelectorAll("[data-post-mode]").forEach((b) =>
+          b.setAttribute("aria-selected", String(b === btn)));
+        visualEl.hidden = postMode !== "visual";
+        bodyEl.hidden = postMode !== "text";
+        updatePostCount();
+        (postMode === "visual" ? visualEl : bodyEl).focus();
+      }));
+    panel.querySelectorAll("[data-post-format]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const kind = btn.dataset.postFormat;
+        if (postMode === "visual") {
+          visualEl.focus();
+          if (kind === "bold") document.execCommand("bold");
+          else if (kind === "italic") document.execCommand("italic");
+          else if (kind === "underline") document.execCommand("underline");
+          else if (kind === "h2") document.execCommand("formatBlock", false, "h2");
+          else if (kind === "quote") document.execCommand("formatBlock", false, "blockquote");
+          else if (kind === "list") document.execCommand("insertUnorderedList");
+          else if (kind === "link") { const url = prompt("Link address (URL):", "https://"); if (url) document.execCommand("createLink", false, url); }
+          else if (kind === "more") document.execCommand("insertHTML", false, "<p>— Read more —</p><p></p>");
+        } else {
+          const marks = { bold: ["**", "**"], italic: ["*", "*"], underline: ["", ""], h2: ["\n## ", "\n"], quote: ["\n> ", "\n"], list: ["\n- ", "\n"], link: ["[", "](https://)"], more: ["\n\n<!--more-->\n\n", ""] };
+          const [before, after] = marks[kind] || ["", ""];
+          const start = bodyEl.selectionStart ?? bodyEl.value.length;
+          const end = bodyEl.selectionEnd ?? start;
+          const selected = bodyEl.value.slice(start, end) || "text";
+          bodyEl.value = bodyEl.value.slice(0, start) + before + selected + after + bodyEl.value.slice(end);
+          bodyEl.focus();
+        }
+        updatePostCount();
+      }));
+    panel.querySelector("[data-post-add-media]").addEventListener("click", () => {
+      const first = mediaPaths[0] || "images/your-photo.jpg";
+      if (postMode === "visual") {
+        visualEl.focus();
+        document.execCommand("insertHTML", false, `<p>[Photo: ${esc(first)}]</p><p></p>`);
+      } else {
+        bodyEl.value += `\n\n[Photo: ${first}]\n`;
+      }
+      toast(mediaPaths.length ? "Photo inserted into the post" : "Photo placeholder inserted — upload photos in Edit media, then replace the path");
+      updatePostCount();
+    });
+    const syncCategories = () => {
+      const picked = [...panel.querySelectorAll("[data-post-category]:checked")].map((b) => b.dataset.postCategory);
+      const extra = splitTerms(editorForm.categories.value).filter((c) => !categories.some((x) => x.name === c));
+      editorForm.categories.value = [...picked, ...extra].join(", ");
+    };
+    panel.querySelectorAll("[data-post-category]").forEach((box) => box.addEventListener("change", syncCategories));
+    $("#postNewCategory").addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      const name = event.target.value.trim();
+      if (!name) return;
+      const current = splitTerms(editorForm.categories.value);
+      if (!current.includes(name)) editorForm.categories.value = [...current, name].join(", ");
+      event.target.value = "";
+      toast(`Category "${name}" will be added when you save`);
+    });
+    panel.querySelectorAll("[data-screenopt]").forEach((box) =>
+      box.addEventListener("change", () => {
+        const target = panel.querySelector(`[data-metabox="${box.dataset.screenopt}"]`);
+        if (target) target.hidden = !box.checked;
+      }));
+    $("#postPreviewBtn").addEventListener("click", () => {
+      syncBody();
+      const preview = $("#postPreview");
+      preview.hidden = !preview.hidden;
+      if (!preview.hidden) {
+        preview.innerHTML = `<h4>Preview — ${esc(editorForm.title.value || "Untitled")}</h4>` +
+          bodyEl.value.split(/\n{2,}/).filter((b) => b.trim()).map((b) => `<p>${esc(b.trim())}</p>`).join("");
+        preview.scrollIntoView({ block: "nearest" });
+      }
+    });
+    panel.querySelectorAll("[data-post-save]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        editorForm.status.value = btn.dataset.postSave;
+        if (btn.type !== "submit") editorForm.requestSubmit();
+      }));
+    editorForm.addEventListener("submit", () => syncBody(), true);
     editorForm.addEventListener("submit", (event) => {
       event.preventDefault();
       const data = new FormData(editorForm);
@@ -2677,6 +4200,9 @@ function renderPosts() {
         publishAt: publishRaw ? new Date(publishRaw).toISOString() : null,
         seoTitle: String(data.get("seoTitle") || ""), seoDescription: String(data.get("seoDescription") || ""),
         featured: data.get("featured") === "on",
+        visibility: String(data.get("visibility") || "public"),
+        customName: String(data.get("customName") || ""), customValue: String(data.get("customValue") || ""),
+        discussion: data.get("discussion") === "on",
       };
       const problems = validateHostedPost(input, posts, originalSlug);
       if (problems.length) { $("#postEditorError").textContent = problems.join(" "); return; }

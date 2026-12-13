@@ -485,6 +485,393 @@ function compileCurrent() {
 /* blocks save as .kelik language source underneath)                   */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Hosted Builder callbacks: photo upload, describe, URL import.      */
+/* This hosted copy has no server, so all three run locally in the    */
+/* browser and say so plainly when something cannot be done here.     */
+/* ------------------------------------------------------------------ */
+
+/** Preview frame only: project photos live in this browser as data
+ * URLs under their asset path; swap the path for the data URL so the
+ * preview shows the real photo. Saved source keeps the clean path. */
+function previewHtmlWithAssets(html) {
+  let out = String(html);
+  for (const [path, content] of Object.entries(state.files || {})) {
+    if (typeof content === "string" && content.startsWith("data:image/")) {
+      out = out.split(`src="${path}"`).join(`src="${content}"`)
+               .split(`src='${path}'`).join(`src='${content}'`);
+    }
+  }
+  return out;
+}
+
+const UPLOAD_PHOTO_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+const UPLOAD_PHOTO_MAX_BYTES = 2.5 * 1024 * 1024;
+
+/**
+ * Choose-from-computer photo: stored as a project asset
+ * (assets/<name>.<ext>) in this browser copy. Project files are a
+ * string map persisted as JSON, so the photo bytes are kept as a
+ * data URL under the asset path; whole-site export writes it back
+ * out as a real binary file (base64 bundle entry) and import
+ * restores it. Returns the asset path for the photo SOURCE.
+ */
+async function uploadPhotoToProject(file) {
+  const ext = UPLOAD_PHOTO_TYPES[file?.type];
+  if (!ext) throw new Error("That file is not a PNG, JPEG, WebP or GIF photo. Pick a photo in one of those formats, or paste a photo link instead.");
+  if (file.size > UPLOAD_PHOTO_MAX_BYTES) {
+    throw new Error(`That photo is ${(file.size / 1024 / 1024).toFixed(1)} MB. This hosted copy keeps photos in your browser, so each one must be under 2.5 MB — shrink it first, or paste a photo link instead. Nothing was added.`);
+  }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Your browser could not read that file. Nothing was added."));
+    reader.readAsDataURL(file);
+  });
+  state.files = state.files || {};
+  const base = slugify(String(file.name || "photo").replace(/\.[^.]+$/, "")) || "photo";
+  let path = `assets/${base}.${ext}`;
+  for (let n = 2; state.files[path] && state.files[path] !== dataUrl; n += 1) path = `assets/${base}-${n}.${ext}`;
+  const previous = state.files[path];
+  state.files[path] = dataUrl;
+  try {
+    // Prove it fits browser storage now, not silently on next save.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    if (previous === undefined) delete state.files[path]; else state.files[path] = previous;
+    throw new Error("This browser's storage is full, so the photo could not be kept here. Export the site to free space, use a smaller photo, or paste a photo link instead. Nothing was added.");
+  }
+  toast(`Photo added to this project as ${path} — kept in this browser copy and included when you export the site.`);
+  return path;
+}
+
+function kelikQuote(text) {
+  return `"${String(text).replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+function capitaliseFirst(text) {
+  return text === "" ? "" : text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Extract one top-level BODY block (HEADER/FOOTER/SHOP/FORM) so a
+ * fill never duplicates chrome or drops a shop/form block. */
+function extractBodyBlock(source, keyword) {
+  const lines = source.split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^\\s*${keyword}\\b`).test(l));
+  if (start === -1) return null;
+  const indent = lines[start].match(/^\s*/)[0];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (lines[i].startsWith(indent) && new RegExp(`^\\s*END(\\s+${keyword})?\\s*$`).test(lines[i])
+        && lines[i].match(/^\s*/)[0] === indent) {
+      return lines.slice(start, i + 1).join("\n");
+    }
+  }
+  return null;
+}
+
+/**
+ * Fill the current page body with Kelik section fragments. HEAD and
+ * STYLE stay; an existing header/footer/shop/form is kept; title and
+ * description update. Only the owner's/imported words are used.
+ */
+function fillCurrentPage({ sections, header = null, footer = null, title = "", description = "", warnings = [], summary = "" }) {
+  const page = currentPage();
+  const source = page.source;
+  const keptHeader = extractBodyBlock(source, "HEADER");
+  const keptFooter = extractBodyBlock(source, "FOOTER");
+  const keptShop = extractBodyBlock(source, "SHOP");
+  const keptForm = extractBodyBlock(source, "FORM");
+  const parts = [];
+  if (keptHeader || header) parts.push(keptHeader || header);
+  const mainInner = [...sections, ...(keptShop ? [keptShop] : []), ...(keptForm ? [keptForm] : [])]
+    .map((part) => part.split("\n").map((l) => `  ${l}`).join("\n")).join("\n");
+  parts.push(`    MAIN\n${mainInner}\n    END MAIN`);
+  if (keptFooter || footer) parts.push(keptFooter || footer);
+  const body = parts.map((part) => part.split("\n").map((l) => (l.startsWith("    ") ? l : `    ${l}`)).join("\n")).join("\n");
+  let next;
+  if (/^  BODY$[\s\S]*?^  END BODY$/m.test(source)) {
+    next = source.replace(/^  BODY$[\s\S]*?^  END BODY$/m, `  BODY\n${body}\n  END BODY`);
+  } else {
+    next = source.replace(/^END PAGE$/m, `  BODY\n${body}\n  END BODY\nEND PAGE`);
+  }
+  if (title) {
+    next = next.replace(/^(\s*TITLE)\s+"(?:[^"\\]|\\.)*"/m, `$1 ${kelikQuote(title)}`);
+  }
+  if (description) {
+    if (/^\s*DESCRIPTION\s+"/m.test(next)) {
+      next = next.replace(/^(\s*DESCRIPTION)\s+"(?:[^"\\]|\\.)*"/m, `$1 ${kelikQuote(description.slice(0, 300))}`);
+    } else {
+      next = next.replace(/^([ \t]*TITLE\s+"(?:[^"\\]|\\.)*")$/m, `$1\n    DESCRIPTION ${kelikQuote(description.slice(0, 300))}`);
+    }
+  }
+  page.source = next;
+  state.selected = 0;
+  builder.record(next);
+  refresh();
+  const notes = [...warnings];
+  if (keptHeader || keptFooter) notes.push("Your existing header/footer was kept.");
+  if (keptShop || keptForm) notes.push("Your existing shop/form block was kept.");
+  toast(summary + (notes.length ? ` ${notes.join(" ")}` : ""));
+  return { sections: sections.length, warnings: notes };
+}
+
+function describedFacts(text) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(clean)?.[0] ?? "";
+  const phone = [...clean.replace(email, " ").matchAll(/\+?\d[\d\s()-]{5,}\d/g)]
+    .map((m) => m[0].trim())
+    .find((c) => { const d = c.replace(/\D/g, "").length; return d >= 7 && d <= 15; }) ?? "";
+  const postcode = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.exec(clean)?.[0]?.toUpperCase() ?? "";
+  const NAME = "[A-Z][\\w&'’.-]*(?:\\s+(?:[A-Z][\\w&'’.-]*|&)){0,4}";
+  const first = (patterns) => {
+    for (const re of patterns) {
+      const v = (re.exec(clean)?.[1] ?? "").trim().replace(/[.,;]+$/, "");
+      if (v) return v;
+    }
+    return "";
+  };
+  const name = first([
+    new RegExp(`\\b(?:called|named)\\s+(${NAME})`),
+    new RegExp(`^(${NAME})\\s+is\\s+(?:a|an|the)\\b`),
+    new RegExp(`\\b(?:we are|i am|i'm|this is)\\s+(${NAME})`),
+    new RegExp(`\\b(?:i run|we run|i own|we own)\\s+(${NAME})`),
+  ]);
+  const trade = first([
+    /\b(?:is|are|run|runs|own|owns)\s+(?:a|an)\s+([a-z][a-z' -]{2,40}?)(?:\s+in\s+[A-Z]|\s+offering\b|\s+providing\b|\s+based\b|,|\.|$)/i,
+    /^(?:a|an)\s+([a-z][a-z' -]{2,40}?)(?:\s+in\s+[A-Z]|\s+offering\b|,|\.|$)/i,
+  ]);
+  const location = first([
+    /\b(?:based in|located in|situated in)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
+    /\bin\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s+(?:offering|providing|and|with)\b|,|\.|$)/,
+  ]).replace(/\s+(?:And|With|Offering|Providing)$/i, "");
+  let services = [];
+  const servicesText = first([/\b(?:offering|offers|offer|providing|provides|provide|specialising in|specializing in|services include|we do|including)\s+([^.;]+)/i]);
+  if (servicesText) {
+    services = servicesText
+      .replace(/\s+(?:in|based in|located in)\s+[A-Z][\w\s]*$/, "")
+      .replace(/\b(?:call|phone|email|contact)\b[\s\S]*$/i, "")
+      .split(/\s*,\s*|\s+and\s+|\s*&\s*/)
+      .map((item) => item.trim().replace(/^(?:a|an|the)\s+/i, "").replace(/[.,;]+$/, "").trim())
+      .filter((item) => item.length >= 2 && item.length <= 60 && !/@/.test(item) && !/\d{5,}/.test(item))
+      .slice(0, 8);
+  }
+  return { name, trade, location, services, phone, email, postcode };
+}
+
+/**
+ * Describe-your-business, built locally from the owner's own words
+ * only (mirrors describedPageFill in src/studio/url-import.ts, which
+ * cannot run in the browser). No prices, reviews or hours invented.
+ */
+function startPageFromDescription(text) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length < 12) throw new Error('Describe the business in one sentence first — for example: "A driving school in Luton offering automatic lessons and intensive courses." Nothing was changed.');
+  if (clean.length > 2000) throw new Error("That description is too long. Keep it to a sentence or two — you can add more sections in the Builder afterwards. Nothing was changed.");
+  const facts = describedFacts(clean);
+  const warnings = [];
+  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  const heroTitle = facts.name
+    || (facts.trade ? capitaliseFirst(facts.trade) + (facts.location ? ` in ${facts.location}` : "")
+      : sentences[0].replace(/[.!?]+$/, "").slice(0, 90));
+  const button = (label, url, onDark = false) => [
+    "      LINK",
+    `        TEXT ${kelikQuote(label)}`,
+    `        URL ${kelikQuote(url)}`,
+    `        BACKGROUND "${onDark ? "#F59E0B" : "#0B3D66"}"`,
+    `        COLOR "${onDark ? "#1A1A1A" : "#FFFFFF"}"`,
+    '        PADDING "16px 24px"',
+    '        RADIUS "8px"',
+    "      END LINK",
+  ];
+  const sections = [[
+    "    SECTION",
+    '      BACKGROUND "#0B3D66"',
+    '      COLOR "#FFFFFF"',
+    '      PADDING "64px 24px"',
+    '      ALIGN "center"',
+    `      H1 ${kelikQuote(heroTitle)}`,
+    `      P ${kelikQuote(sentences[0])}`,
+    ...(facts.phone ? button(`Call ${facts.phone}`, `tel:${facts.phone.replace(/[\s()-]/g, "")}`, true) : []),
+    "    END SECTION",
+  ].join("\n")];
+  if (facts.services.length) {
+    sections.push([
+      "    SECTION", '      PADDING "48px 24px"', '      H2 "Services"', "      LIST",
+      ...facts.services.map((item) => `        ITEM ${kelikQuote(capitaliseFirst(item))}`),
+      "      END LIST", "    END SECTION",
+    ].join("\n"));
+  } else {
+    warnings.push('No services were named, so no Services section was added — add one in the Builder, or describe again with "offering …".');
+  }
+  const about = sentences.slice(1).map((extra) => `      P ${kelikQuote(extra)}`);
+  if (!about.length && (facts.trade || facts.location)) {
+    const fragment = [facts.name, facts.trade ? `${facts.name ? "is a" : "A"} ${facts.trade}` : "",
+      facts.location ? `in ${facts.location}` : ""].filter(Boolean).join(" ");
+    if (fragment) about.push(`      P ${kelikQuote(`${capitaliseFirst(fragment)}.`)}`);
+  }
+  if (about.length) {
+    sections.push(["    SECTION", '      PADDING "48px 24px"', '      H2 "About"', ...about, "    END SECTION"].join("\n"));
+  } else {
+    warnings.push("There was not enough in the sentence for an About section — add one in the Builder in your own words.");
+  }
+  const contact = [];
+  if (facts.phone) contact.push(...button(`Call ${facts.phone}`, `tel:${facts.phone.replace(/[\s()-]/g, "")}`));
+  if (facts.email) contact.push("      LINK", `        TEXT ${kelikQuote(facts.email)}`, `        URL ${kelikQuote(`mailto:${facts.email}`)}`, "      END LINK");
+  if (facts.location || facts.postcode) contact.push(`      P ${kelikQuote([facts.location, facts.postcode].filter(Boolean).join(" "))}`);
+  if (contact.length) {
+    sections.push(["    SECTION", '      PADDING "48px 24px"', '      H2 "Contact"', ...contact, "    END SECTION"].join("\n"));
+  } else {
+    warnings.push("No phone, email or place was in the sentence, so no Contact section was added — visitors need a way to reach you.");
+  }
+  if (!facts.name) warnings.push("No business name was found in the sentence — add your name to the header and hero in the Builder.");
+  const brand = facts.name || heroTitle;
+  return fillCurrentPage({
+    sections,
+    header: `    HEADER\n      TEXT ${kelikQuote(brand)}\n    END HEADER`,
+    footer: `    FOOTER\n      P ${kelikQuote(brand)}\n    END FOOTER`,
+    title: heroTitle,
+    description: sentences[0].slice(0, 300),
+    warnings,
+    summary: `Built ${sections.length} section${sections.length === 1 ? "" : "s"} from your description, on this page only — click any words to edit them.`,
+  });
+}
+
+/** Extract readable content from fetched/pasted HTML with DOMParser.
+ * Text, links and image URLs only — scripts/styles never carry over,
+ * and nothing is invented (no prices, reviews or alt text added). */
+function importPageFromHtml(html, pageUrl = "") {
+  const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+  doc.querySelectorAll("script,style,noscript,iframe,svg,form").forEach((el) => el.remove());
+  const textOf = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
+  const resolve = (href) => {
+    try {
+      const url = new URL(href, pageUrl || undefined);
+      return /^(https?|mailto|tel):$/.test(url.protocol) ? url.href : "";
+    } catch { return ""; }
+  };
+  const title = textOf(doc.querySelector("title")) || textOf(doc.querySelector("h1"));
+  const description = doc.querySelector('meta[name="description"]')?.getAttribute("content")?.trim() || "";
+  const navLinks = [];
+  const seenNav = new Set();
+  doc.querySelectorAll("header a[href], nav a[href]").forEach((a) => {
+    const label = textOf(a), url = resolve(a.getAttribute("href"));
+    if (label && label.length <= 40 && url && !seenNav.has(label + url) && navLinks.length < 8) {
+      seenNav.add(label + url); navLinks.push({ label, url });
+    }
+  });
+  const footerLines = [...new Set(
+    [...doc.querySelectorAll("footer p, footer li, footer span")].map(textOf).filter((t) => t && t.length <= 160),
+  )].slice(0, 6);
+  const inChrome = (el) => el.closest("header,footer,nav");
+  const blocks = [];
+  const seenText = new Set();
+  doc.querySelectorAll("h1,h2,h3,p,img,a[href]").forEach((el) => {
+    if (blocks.length >= 60 || inChrome(el)) return;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "img") {
+      const src = resolve(el.getAttribute("src") || "");
+      if (src && !src.startsWith("data:")) blocks.push({ kind: "image", src, alt: (el.getAttribute("alt") || "").trim().slice(0, 200) });
+      return;
+    }
+    const text = textOf(el);
+    if (!text || seenText.has(text)) return;
+    if (tag === "a") {
+      const url = resolve(el.getAttribute("href"));
+      const isButton = /btn|button|cta/i.test(el.getAttribute("class") || "");
+      if (url && text.length <= 60 && (isButton || blocks.length === 0)) {
+        seenText.add(text); blocks.push({ kind: "link", text, url, button: isButton });
+      }
+      return;
+    }
+    if (tag === "p" && text.length < 20) return;
+    seenText.add(text);
+    blocks.push({ kind: tag === "p" ? "paragraph" : "heading", level: tag === "h1" ? 1 : tag === "h2" ? 2 : 3, text: text.slice(0, 600) });
+  });
+  const headings = blocks.filter((b) => b.kind === "heading");
+  const paragraphs = blocks.filter((b) => b.kind === "paragraph");
+  if (!headings.length && !paragraphs.length) {
+    throw new Error("No readable headings or text were found in that page — it may be built entirely with JavaScript. Nothing was imported; copy the text in by hand, or import a different page.");
+  }
+  const warnings = [];
+  const heroTitle = headings.find((h) => h.level === 1)?.text || title || "Imported page";
+  const heroPara = paragraphs[0]?.text || description;
+  const rest = blocks.filter((b) => !(b.kind === "heading" && b.text === heroTitle) && b.text !== heroPara);
+  const sections = [[
+    "    SECTION", '      BACKGROUND "#0B3D66"', '      COLOR "#FFFFFF"',
+    '      PADDING "64px 24px"', '      ALIGN "center"',
+    `      H1 ${kelikQuote(heroTitle)}`,
+    ...(heroPara ? [`      P ${kelikQuote(heroPara)}`] : []),
+    "    END SECTION",
+  ].join("\n")];
+  let current = null;
+  const flush = () => { if (current) { current.push("    END SECTION"); sections.push(current.join("\n")); current = null; } };
+  for (const block of rest) {
+    if (block.kind === "heading" && block.level <= 2) {
+      flush();
+      current = ["    SECTION", '      PADDING "48px 24px"', `      H2 ${kelikQuote(block.text)}`];
+    } else {
+      if (!current) current = ["    SECTION", '      PADDING "48px 24px"'];
+      if (block.kind === "heading") current.push(`      H3 ${kelikQuote(block.text)}`);
+      else if (block.kind === "paragraph") current.push(`      P ${kelikQuote(block.text)}`);
+      else if (block.kind === "image") {
+        current.push("      IMAGE", `        SOURCE ${kelikQuote(block.src)}`, `        ALT ${kelikQuote(block.alt)}`, '        RADIUS "16px"', "      END IMAGE");
+      } else if (block.kind === "link") {
+        current.push("      LINK", `        TEXT ${kelikQuote(block.text)}`, `        URL ${kelikQuote(block.url)}`, "      END LINK");
+      }
+    }
+    if (sections.length > 24) break;
+  }
+  flush();
+  const brand = (title.split(/[|\-–—]/)[0] || heroTitle).trim().slice(0, 60) || heroTitle;
+  const header = navLinks.length || brand
+    ? ["    HEADER", `      TEXT ${kelikQuote(brand)}`,
+       ...(navLinks.length ? ["      NAV", '        ARIA "Main"',
+         ...navLinks.flatMap((l) => ["        LINK", `          TEXT ${kelikQuote(l.label)}`, `          URL ${kelikQuote(l.url)}`, "        END LINK"]),
+         "      END NAV"] : []),
+       "    END HEADER"].join("\n")
+    : null;
+  const footer = footerLines.length
+    ? ["    FOOTER", ...footerLines.map((l) => `      P ${kelikQuote(l)}`), "    END FOOTER"].join("\n")
+    : null;
+  if (!footer) warnings.push("No footer text was found on that page, so no footer was added.");
+  return fillCurrentPage({
+    sections, header, footer,
+    title: title || heroTitle,
+    description,
+    warnings,
+    summary: `Imported ${sections.length} section${sections.length === 1 ? "" : "s"} from that page's own words, links and photos — check them, then publish when ready.`,
+  });
+}
+
+/**
+ * Import from a website URL, fetched directly by this browser (no
+ * server in this hosted copy). Most websites block other sites from
+ * reading them (CORS), so failure is normal and reported honestly,
+ * with the paste-the-HTML fallback on the start card.
+ */
+async function importPageFromUrl(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); } catch { throw new Error("Paste a full website address first, starting with https:// — nothing was imported."); }
+  if (!/^https?:$/.test(url.protocol)) throw new Error("Only http:// and https:// website addresses can be imported — nothing was imported.");
+  let response;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      response = await fetch(url.href, { mode: "cors", credentials: "omit", signal: controller.signal });
+    } finally { clearTimeout(timer); }
+  } catch {
+    throw new Error(`Your browser could not read ${url.href} — most websites block other websites from reading them, and this hosted copy has no server to fetch it for you. Nothing was imported. Use "Or paste the page HTML" below: open that page, view its source, copy it, and paste it here.`);
+  }
+  if (!response.ok) throw new Error(`That website answered with an error (${response.status}), so nothing was imported. Check the address, or paste the page HTML below.`);
+  const type = response.headers.get("content-type") || "";
+  if (type && !/text\/html|application\/xhtml|text\/plain/i.test(type)) {
+    throw new Error("That address is not a web page (it is not HTML), so nothing was imported. Paste the page HTML below instead.");
+  }
+  const html = await response.text();
+  if (html.length > 2 * 1024 * 1024) throw new Error("That page is too large to import here (over 2 MB). Nothing was imported — paste just the main part of its HTML below.");
+  return importPageFromHtml(html, url.href);
+}
+
 const builder = createBuilder(
   {
     getSource: () => currentPage().source,
@@ -527,6 +914,10 @@ const builder = createBuilder(
       }
       refresh();
     },
+    uploadPhoto: (file) => uploadPhotoToProject(file),
+    startFromDescription: (text) => startPageFromDescription(text),
+    importFromUrl: (url) => importPageFromUrl(url),
+    importFromHtml: (html, url) => importPageFromHtml(html, url),
     getPropTarget: () => state.propTarget,
     setPropTarget: (target) => {
       state.propTarget = target;
@@ -580,7 +971,7 @@ function renderPreview() {
   const warnings = lastDiagnostics.length - errors;
   els.previewTitle.textContent = `${page.name} · ${page.path}`;
   if (lastHtml !== null) {
-    els.preview.srcdoc = lastHtml;
+    els.preview.srcdoc = previewHtmlWithAssets(lastHtml);
     els.compileStatus.textContent =
       errors === 0
         ? `Compiled clean${warnings > 0 ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}`
@@ -1920,29 +2311,655 @@ function applySourceEdit(edit, { select = null, keepProps = false, message = nul
 /* labelled as such; nothing here claims a live backend.               */
 /* ------------------------------------------------------------------ */
 
-const THEME_PRESETS = [{"id":"editorial","name":"Editorial","description":"Magazine layout: narrow reading column, large serif headlines, left-aligned, hairline rules, square corners.","palette":{"brand":"#7A1F2B","accent":"#B7791F","paper":"#FCFAF5","ink":"#1F1B16","surface":"#F1EADF","muted":"#6B5D4F"},"fonts":{"heading":"Georgia, 'Times New Roman', Times, serif","body":"Georgia, 'Times New Roman', Times, serif"},"radius":"2px","buttonRadius":"2px","shadow":"none","sectionPadding":"80px 0","headingTracking":"-0.01em","layout":{"containerWidth":"860px","baseSize":"19px","h1Size":"64px","h2Size":"42px","h3Size":"26px","headingAlign":"left","headingWeight":"700","navSize":"15px","header":"border","cardPadding":"28px","eyebrowTracking":"0.22em"}},{"id":"bold-commerce","name":"Bold Commerce","description":"Shop-first layout: wide canvas, huge condensed centred headlines, pill buttons, chunky shadowed cards.","palette":{"brand":"#D64541","accent":"#6C3483","paper":"#FFF9F5","ink":"#2B1A24","surface":"#FDEEE6","muted":"#7A5A63"},"fonts":{"heading":"'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"24px","buttonRadius":"999px","shadow":"card","sectionPadding":"48px 0","headingTracking":"0.01em","layout":{"containerWidth":"1320px","baseSize":"18px","h1Size":"76px","h2Size":"52px","h3Size":"30px","headingAlign":"center","headingWeight":"800","navSize":"17px","header":"brand","cardPadding":"20px","eyebrowTracking":"0.08em"}},{"id":"minimal-portfolio","name":"Minimal Portfolio","description":"Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.","palette":{"brand":"#111111","accent":"#E4572E","paper":"#FFFFFF","ink":"#111111","surface":"#F4F4F4","muted":"#5F5F5F"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"0px","buttonRadius":"0px","shadow":"none","sectionPadding":"96px 0","headingTracking":"-0.03em","layout":{"containerWidth":"980px","baseSize":"17px","h1Size":"40px","h2Size":"30px","h3Size":"20px","headingAlign":"left","headingWeight":"500","navSize":"14px","header":"plain","cardPadding":"32px","eyebrowTracking":"0.3em"}},{"id":"warm-local","name":"Warm Local Business","description":"Friendly local layout: centred serif headings, rounded cards, soft shadows, generous spacing.","palette":{"brand":"#A45A43","accent":"#7A7C46","paper":"#FDF8F1","ink":"#33231C","surface":"#F6EBDD","muted":"#7C6659"},"fonts":{"heading":"Georgia, 'Times New Roman', Times, serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"28px","buttonRadius":"999px","shadow":"soft","sectionPadding":"64px 0","headingTracking":"0em","layout":{"containerWidth":"1120px","baseSize":"18px","h1Size":"54px","h2Size":"40px","h3Size":"26px","headingAlign":"center","headingWeight":"600","navSize":"16px","header":"plain","cardPadding":"30px","eyebrowTracking":"0.14em"}},{"id":"dark-studio","name":"Dark Studio","description":"Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.","palette":{"brand":"#2E7CF6","accent":"#B6F09C","paper":"#0B1220","ink":"#EAF1FF","surface":"#141E33","muted":"#9DB2D8"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"16px","buttonRadius":"999px","shadow":"soft","sectionPadding":"72px 0","headingTracking":"-0.02em","dark":true,"layout":{"containerWidth":"1280px","baseSize":"18px","h1Size":"68px","h2Size":"44px","h3Size":"26px","headingAlign":"left","headingWeight":"800","navSize":"15px","header":"dark","cardPadding":"26px","eyebrowTracking":"0.18em"}},{"id":"classic-corporate","name":"Classic Corporate","description":"Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.","palette":{"brand":"#1D3A8F","accent":"#0E7C7B","paper":"#F8FAFC","ink":"#1E2A38","surface":"#EAF0F6","muted":"#5B6B7C"},"fonts":{"heading":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif","body":"-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"},"radius":"8px","buttonRadius":"8px","shadow":"card","sectionPadding":"44px 0","headingTracking":"-0.015em","layout":{"containerWidth":"1200px","baseSize":"17px","h1Size":"48px","h2Size":"36px","h3Size":"24px","headingAlign":"left","headingWeight":"700","navSize":"16px","header":"brand","cardPadding":"22px","eyebrowTracking":"0.1em"}}];
+/* Synced with src/studio/themes.ts THEME_PRESETS (structure, fonts,
+ * colours, tracking) — keep in step when a preset changes there.
+ * A theme is not a recolour: hero, header, footer, homepage section
+ * order, image treatment, typography and shop/blog styling differ. */
+const THEME_PRESETS = [
+  {
+    "id": "editorial",
+    "name": "Editorial",
+    "description": "Magazine layout: narrow reading column, large serif headlines, left-aligned, hairline rules, square corners.",
+    "palette": {
+      "brand": "#7A1F2B",
+      "accent": "#B7791F",
+      "paper": "#FCFAF5",
+      "ink": "#1F1B16",
+      "surface": "#F1EADF",
+      "muted": "#6B5D4F"
+    },
+    "fonts": {
+      "heading": "Georgia, 'Times New Roman', Times, serif",
+      "body": "Georgia, 'Times New Roman', Times, serif"
+    },
+    "radius": "2px",
+    "buttonRadius": "2px",
+    "shadow": "none",
+    "sectionPadding": "80px 0",
+    "headingTracking": "0.01em",
+    "layout": {
+      "containerWidth": "860px",
+      "baseSize": "19px",
+      "h1Size": "64px",
+      "h2Size": "42px",
+      "h3Size": "26px",
+      "headingAlign": "left",
+      "headingWeight": "700",
+      "navSize": "15px",
+      "header": "border",
+      "cardPadding": "28px",
+      "eyebrowTracking": "0.22em"
+    },
+    "structure": {
+      "hero": {
+        "type": "masthead-column",
+        "composition": "single-column-hairline-rules",
+        "align": "left"
+      },
+      "header": {
+        "style": "masthead-hairline",
+        "align": "center"
+      },
+      "footer": {
+        "style": "colophon-hairline",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "lead-story",
+        "pull-quote",
+        "article-index",
+        "newsletter-cta"
+      ],
+      "image": {
+        "treatment": "duotone-frame",
+        "aspect": "4/3",
+        "gradientAngle": 160,
+        "pattern": "rules"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.75"
+      },
+      "shop": {
+        "layout": "editorial-list",
+        "columns": 2,
+        "cardStyle": "ruled-row",
+        "priceStyle": "serif-inline"
+      },
+      "blog": {
+        "layout": "article-index",
+        "columns": 1,
+        "cardStyle": "ruled-entry",
+        "metaStyle": "dateline"
+      }
+    }
+  },
+  {
+    "id": "bold-commerce",
+    "name": "Bold Commerce",
+    "description": "Shop-first layout: wide canvas, huge condensed centred headlines, pill buttons, chunky shadowed cards.",
+    "palette": {
+      "brand": "#D64541",
+      "accent": "#6C3483",
+      "paper": "#FFF9F5",
+      "ink": "#2B1A24",
+      "surface": "#FDEEE6",
+      "muted": "#7A5A63"
+    },
+    "fonts": {
+      "heading": "'Arial Narrow', 'Helvetica Neue Condensed', Arial, sans-serif",
+      "body": "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "24px",
+    "buttonRadius": "999px",
+    "shadow": "card",
+    "sectionPadding": "48px 0",
+    "headingTracking": "0.01em",
+    "layout": {
+      "containerWidth": "1320px",
+      "baseSize": "18px",
+      "h1Size": "76px",
+      "h2Size": "52px",
+      "h3Size": "30px",
+      "headingAlign": "center",
+      "headingWeight": "800",
+      "navSize": "17px",
+      "header": "brand",
+      "cardPadding": "20px",
+      "eyebrowTracking": "0.08em"
+    },
+    "structure": {
+      "hero": {
+        "type": "full-bleed-offer",
+        "composition": "centred-offer-over-media-band",
+        "align": "center"
+      },
+      "header": {
+        "style": "ink-banner-accent-rule",
+        "align": "left"
+      },
+      "footer": {
+        "style": "brand-cta-footer",
+        "align": "center"
+      },
+      "homepageSections": [
+        "hero",
+        "product-grid",
+        "offer-band",
+        "reviews",
+        "faq",
+        "cta"
+      ],
+      "image": {
+        "treatment": "saturated-pop",
+        "aspect": "1/1",
+        "gradientAngle": 135,
+        "pattern": "diagonal"
+      },
+      "typography": {
+        "headingTransform": "uppercase",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.55"
+      },
+      "shop": {
+        "layout": "shop-grid-hero",
+        "columns": 4,
+        "cardStyle": "chunky-shadow",
+        "priceStyle": "big-badge"
+      },
+      "blog": {
+        "layout": "magazine-cards",
+        "columns": 3,
+        "cardStyle": "chunky-card",
+        "metaStyle": "chip-row"
+      }
+    }
+  },
+  {
+    "id": "minimal-portfolio",
+    "name": "Minimal Portfolio",
+    "description": "Gallery layout: quiet type, small headlines, lots of white space, no shadows, hairline cards.",
+    "palette": {
+      "brand": "#111111",
+      "accent": "#E4572E",
+      "paper": "#FFFFFF",
+      "ink": "#111111",
+      "surface": "#F4F4F4",
+      "muted": "#5F5F5F"
+    },
+    "fonts": {
+      "heading": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "body": "'Helvetica Neue', Helvetica, Arial, sans-serif"
+    },
+    "radius": "0px",
+    "buttonRadius": "0px",
+    "shadow": "none",
+    "sectionPadding": "96px 0",
+    "headingTracking": "0em",
+    "layout": {
+      "containerWidth": "980px",
+      "baseSize": "17px",
+      "h1Size": "40px",
+      "h2Size": "30px",
+      "h3Size": "20px",
+      "headingAlign": "left",
+      "headingWeight": "500",
+      "navSize": "14px",
+      "header": "plain",
+      "cardPadding": "32px",
+      "eyebrowTracking": "0.3em"
+    },
+    "structure": {
+      "hero": {
+        "type": "quiet-gallery",
+        "composition": "offset-wordmark-whitespace",
+        "align": "left"
+      },
+      "header": {
+        "style": "bare-wordmark",
+        "align": "left"
+      },
+      "footer": {
+        "style": "single-line-inverse",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "gallery",
+        "about",
+        "services-list",
+        "contact"
+      ],
+      "image": {
+        "treatment": "bare-edge",
+        "aspect": "3/2",
+        "gradientAngle": 90,
+        "pattern": "none"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.65"
+      },
+      "shop": {
+        "layout": "gallery-shop",
+        "columns": 3,
+        "cardStyle": "borderless-tile",
+        "priceStyle": "quiet-under"
+      },
+      "blog": {
+        "layout": "minimal-list",
+        "columns": 2,
+        "cardStyle": "hairline-tile",
+        "metaStyle": "small-caps-line"
+      }
+    }
+  },
+  {
+    "id": "warm-local",
+    "name": "Warm Local Business",
+    "description": "Friendly local layout: centred serif headings, rounded cards, soft shadows, generous spacing.",
+    "palette": {
+      "brand": "#A45A43",
+      "accent": "#7A7C46",
+      "paper": "#FDF8F1",
+      "ink": "#33231C",
+      "surface": "#F6EBDD",
+      "muted": "#7C6659"
+    },
+    "fonts": {
+      "heading": "Georgia, 'Times New Roman', Times, serif",
+      "body": "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "28px",
+    "buttonRadius": "999px",
+    "shadow": "soft",
+    "sectionPadding": "64px 0",
+    "headingTracking": "0em",
+    "layout": {
+      "containerWidth": "1120px",
+      "baseSize": "18px",
+      "h1Size": "54px",
+      "h2Size": "40px",
+      "h3Size": "26px",
+      "headingAlign": "center",
+      "headingWeight": "600",
+      "navSize": "16px",
+      "header": "plain",
+      "cardPadding": "30px",
+      "eyebrowTracking": "0.14em"
+    },
+    "structure": {
+      "hero": {
+        "type": "centred-welcome-card",
+        "composition": "centred-card-over-soft-band",
+        "align": "center"
+      },
+      "header": {
+        "style": "soft-paper-bar",
+        "align": "center"
+      },
+      "footer": {
+        "style": "warm-contact-card",
+        "align": "center"
+      },
+      "homepageSections": [
+        "hero",
+        "services",
+        "about",
+        "reviews",
+        "visit",
+        "cta"
+      ],
+      "image": {
+        "treatment": "rounded-soft",
+        "aspect": "5/4",
+        "gradientAngle": 145,
+        "pattern": "dots"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "italic",
+        "bodyLineHeight": "1.7"
+      },
+      "shop": {
+        "layout": "friendly-shelves",
+        "columns": 3,
+        "cardStyle": "rounded-soft-card",
+        "priceStyle": "pill-price"
+      },
+      "blog": {
+        "layout": "warm-cards",
+        "columns": 2,
+        "cardStyle": "rounded-story-card",
+        "metaStyle": "friendly-date"
+      }
+    }
+  },
+  {
+    "id": "dark-studio",
+    "name": "Dark Studio",
+    "description": "Dark layout: near-black canvas, left-aligned electric type, wide grid, glowing accent cards.",
+    "palette": {
+      "brand": "#2E7CF6",
+      "accent": "#B6F09C",
+      "paper": "#0B1220",
+      "ink": "#EAF1FF",
+      "surface": "#141E33",
+      "muted": "#9DB2D8"
+    },
+    "fonts": {
+      "heading": "'SF Mono', Consolas, 'Liberation Mono', monospace",
+      "body": "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "16px",
+    "buttonRadius": "999px",
+    "shadow": "soft",
+    "sectionPadding": "72px 0",
+    "headingTracking": "0.04em",
+    "dark": true,
+    "layout": {
+      "containerWidth": "1280px",
+      "baseSize": "18px",
+      "h1Size": "68px",
+      "h2Size": "44px",
+      "h3Size": "26px",
+      "headingAlign": "left",
+      "headingWeight": "800",
+      "navSize": "15px",
+      "header": "dark",
+      "cardPadding": "26px",
+      "eyebrowTracking": "0.18em"
+    },
+    "structure": {
+      "hero": {
+        "type": "split-dark-stage",
+        "composition": "split-copy-media-dark",
+        "align": "left"
+      },
+      "header": {
+        "style": "dark-stage-bar",
+        "align": "left"
+      },
+      "footer": {
+        "style": "dark-terminal",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "work-grid",
+        "capabilities",
+        "process",
+        "testimonial",
+        "cta"
+      ],
+      "image": {
+        "treatment": "neon-glow",
+        "aspect": "16/9",
+        "gradientAngle": 120,
+        "pattern": "grid"
+      },
+      "typography": {
+        "headingTransform": "uppercase",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.6"
+      },
+      "shop": {
+        "layout": "dark-grid",
+        "columns": 4,
+        "cardStyle": "glow-tile",
+        "priceStyle": "mono-price"
+      },
+      "blog": {
+        "layout": "dark-journal",
+        "columns": 3,
+        "cardStyle": "glow-entry",
+        "metaStyle": "mono-meta"
+      }
+    }
+  },
+  {
+    "id": "classic-corporate",
+    "name": "Classic Corporate",
+    "description": "Structured business layout: brand header bar, measured type scale, tidy bordered cards, compact rhythm.",
+    "palette": {
+      "brand": "#1D3A8F",
+      "accent": "#0E7C7B",
+      "paper": "#F8FAFC",
+      "ink": "#1E2A38",
+      "surface": "#EAF0F6",
+      "muted": "#5B6B7C"
+    },
+    "fonts": {
+      "heading": "'Palatino Linotype', Palatino, Georgia, serif",
+      "body": "'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+    },
+    "radius": "8px",
+    "buttonRadius": "8px",
+    "shadow": "card",
+    "sectionPadding": "44px 0",
+    "headingTracking": "0.02em",
+    "layout": {
+      "containerWidth": "1200px",
+      "baseSize": "17px",
+      "h1Size": "48px",
+      "h2Size": "36px",
+      "h3Size": "24px",
+      "headingAlign": "left",
+      "headingWeight": "700",
+      "navSize": "16px",
+      "header": "brand",
+      "cardPadding": "22px",
+      "eyebrowTracking": "0.1em"
+    },
+    "structure": {
+      "hero": {
+        "type": "structured-split",
+        "composition": "split-copy-proof-panel",
+        "align": "left"
+      },
+      "header": {
+        "style": "corporate-brand-bar",
+        "align": "left"
+      },
+      "footer": {
+        "style": "corporate-columns",
+        "align": "left"
+      },
+      "homepageSections": [
+        "hero",
+        "services-grid",
+        "stats",
+        "case-studies",
+        "team",
+        "cta"
+      ],
+      "image": {
+        "treatment": "framed-proof",
+        "aspect": "16/10",
+        "gradientAngle": 180,
+        "pattern": "checks"
+      },
+      "typography": {
+        "headingTransform": "none",
+        "headingStyle": "normal",
+        "bodyLineHeight": "1.62"
+      },
+      "shop": {
+        "layout": "catalogue-grid",
+        "columns": 3,
+        "cardStyle": "bordered-catalogue",
+        "priceStyle": "table-price"
+      },
+      "blog": {
+        "layout": "corporate-insights",
+        "columns": 3,
+        "cardStyle": "bordered-insight",
+        "metaStyle": "category-line"
+      }
+    }
+  }
+];
+
+/** Structure for any preset; imported/legacy presets get a derived one
+ * (mirrors themeStructure in src/studio/themes.ts). */
+function themeStructureOf(preset) {
+  if (preset.structure) return preset.structure;
+  const align = preset.layout?.headingAlign || "left";
+  return {
+    hero: { type: "standard-hero", composition: "single-column", align },
+    header: { style: `legacy-${preset.layout?.header || "plain"}`, align: "left" },
+    footer: { style: "standard-footer", align: "left" },
+    homepageSections: ["hero", "services", "reviews", "cta"],
+    image: { treatment: "standard-frame", aspect: "4/3", gradientAngle: 135, pattern: "none" },
+    typography: { headingTransform: "none", headingStyle: "normal", bodyLineHeight: "1.65" },
+    shop: { layout: "standard-grid", columns: 3, cardStyle: "standard-card", priceStyle: "standard-price" },
+    blog: { layout: "standard-cards", columns: 3, cardStyle: "standard-card", metaStyle: "standard-meta" },
+  };
+}
+
+function hexLuminance(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return 0;
+  const n = parseInt(m[1], 16);
+  const chan = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  return 0.2126 * chan((n >> 16) & 255) + 0.7152 * chan((n >> 8) & 255) + 0.0722 * chan(n & 255);
+}
+function contrastRatioHex(a, b) {
+  const [hi, lo] = [hexLuminance(a), hexLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** Button text colour on the brand colour (contrast-checked pick,
+ * mirroring resolveThemePalette's onBrand choice). */
+function themeOnBrand(preset) {
+  const p = preset.palette;
+  for (const candidate of ["#FFFFFF", p.ink, "#101828", p.paper]) {
+    if (contrastRatioHex(candidate, p.brand) >= 4.5) return candidate;
+  }
+  return "#FFFFFF";
+}
+
+/** Header/footer colours per structure style (themeChromeColours). */
+function themeChromeColours(preset) {
+  const p = preset.palette, onBrand = themeOnBrand(preset);
+  const st = themeStructureOf(preset);
+  const header =
+    st.header.style === "ink-banner-accent-rule" ? { bg: p.ink, fg: p.paper, border: `6px solid ${p.accent}` }
+    : st.header.style === "corporate-brand-bar" ? { bg: p.brand, fg: onBrand, border: `3px solid ${p.accent}` }
+    : st.header.style === "dark-stage-bar" ? { bg: "#0B1220", fg: "#EAF1FF", border: `1px solid ${p.brand}` }
+    : st.header.style === "masthead-hairline" ? { bg: p.paper, fg: p.ink, border: `3px solid ${p.ink}` }
+    : st.header.style === "soft-paper-bar" ? { bg: p.surface, fg: p.ink, border: `1px solid ${p.accent}` }
+    : { bg: p.paper, fg: p.ink, border: "0px solid transparent" };
+  const footer =
+    st.footer.style === "brand-cta-footer" ? { bg: p.brand, fg: onBrand, border: `6px solid ${p.accent}` }
+    : st.footer.style === "single-line-inverse" || st.footer.style === "corporate-columns"
+      ? { bg: p.ink, fg: p.paper, border: `3px solid ${p.accent}` }
+    : st.footer.style === "dark-terminal" ? { bg: p.surface, fg: p.ink, border: `1px solid ${p.brand}` }
+    : st.footer.style === "warm-contact-card" ? { bg: p.surface, fg: p.ink, border: `1px solid ${p.accent}` }
+    : { bg: p.surface, fg: p.ink, border: `3px solid ${p.ink}` };
+  return { headerBg: header.bg, headerFg: header.fg, headerBorder: header.border,
+           footerBg: footer.bg, footerFg: footer.fg, footerBorder: footer.border };
+}
+
+/** CSS-generated media asset (gradient + pattern), never a hotlink. */
+function themeMediaBackground(preset) {
+  const p = preset.palette, img = themeStructureOf(preset).image;
+  const base = `linear-gradient(${img.gradientAngle}deg, ${p.brand}, ${p.accent})`;
+  const wash = "rgba(255,255,255,0.22)";
+  switch (img.pattern) {
+    case "rules": return `linear-gradient(0deg, ${wash} 0%, ${wash} 8%, transparent 8%, transparent 22%, ${wash} 22%, ${wash} 30%, transparent 30%), ${base}`;
+    case "diagonal": return `linear-gradient(45deg, ${wash} 0%, ${wash} 18%, transparent 18%, transparent 42%, ${wash} 42%, ${wash} 60%, transparent 60%), ${base}`;
+    case "dots": return `radial-gradient(circle at 22% 28%, rgba(255,255,255,0.55) 0%, transparent 34%), radial-gradient(circle at 78% 72%, rgba(255,255,255,0.35) 0%, transparent 42%), ${base}`;
+    case "grid": return `linear-gradient(0deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), linear-gradient(90deg, ${wash} 0%, ${wash} 4%, transparent 4%, transparent 48%, ${wash} 48%, ${wash} 52%, transparent 52%), ${base}`;
+    case "checks": return `linear-gradient(90deg, ${wash} 0%, ${wash} 25%, transparent 25%, transparent 50%, ${wash} 50%, ${wash} 75%, transparent 75%), ${base}`;
+    default: return `linear-gradient(${img.gradientAngle}deg, ${p.surface}, ${p.paper})`;
+  }
+}
+
+/** English risk warning (themeRiskWarning in themes.ts). */
+function themeRiskWarning(preset) {
+  const st = themeStructureOf(preset);
+  return `Risk warning: applying "${preset.name}" restyles the whole website — ` +
+    `${st.hero.type} hero, ${st.header.style} header, ${st.footer.style} footer, ` +
+    `fonts, colours, spacing, image treatment and shop/blog styling. ` +
+    `Your pages, posts, products and content stay exactly as they are and are never reordered. ` +
+    `Preview it first; only publish when you are happy, and version history can roll it back.`;
+}
+
+function themeFontName(stack) {
+  return String(stack || "").split(",")[0].trim().replace(/^'|'$/g, "");
+}
 
 function riskConfirm(title, lines) {
   return confirm(title + "\n\n" + lines.join("\n") + "\n\nContinue?");
 }
 
+/**
+ * Apply a theme to one page source: rewrite the STYLE block with the
+ * preset's layout personality (container, type scale, heading
+ * alignment/weight/tracking/transform, header/footer chrome, body
+ * line height, button shape) and the FULL font stacks — writing only
+ * the first family left sites with no fallback. Content (BODY) is
+ * never touched, so pages/posts/products keep their exact order.
+ */
 function applyThemeToSource(source, preset) {
-  const p = preset.palette, l = preset.layout;
+  const p = preset.palette, l = preset.layout, st = themeStructureOf(preset);
+  const chrome = themeChromeColours(preset);
+  const tracking = String(preset.headingTracking || "0em").startsWith("-") ? "0em" : preset.headingTracking;
+  const headingRule = (tag, size) => [
+    `    ${tag}`,
+    `      FONT "${preset.fonts.heading}"`,
+    `      SIZE "${size}"`,
+    `      ALIGN "${l.headingAlign}"`,
+    `      WEIGHT "${l.headingWeight}"`,
+    // No heading COLOR: body ink is the default, and a dark section's
+    // own COLOR must keep winning or headings vanish on dark bands.
+    `      LETTERSPACING "${tracking}"`,
+    `      TRANSFORM "${st.typography.headingTransform}"`,
+    `      FONTSTYLE "${st.typography.headingStyle}"`,
+    "    END",
+  ];
   const style = [
     "  STYLE",
     `    BACKGROUND "${p.paper}"`,
     `    COLOR "${p.ink}"`,
     `    SIZE "${l.baseSize}"`,
     `    WIDTH "${l.containerWidth}"`,
-    `    FONT "${preset.fonts.body.split(",")[0].replace(/'/g, "")}"`,
-    "    BUTTON",
-    `      BACKGROUND "${p.brand}"`,
-    `      COLOR "#FFFFFF"`,
-    `      RADIUS "${preset.buttonRadius}"`,
-    "    END BUTTON",
+    `    FONT "${preset.fonts.body}"`,
+    "    HEADER",
+    `      BACKGROUND "${chrome.headerBg}"`,
+    `      COLOR "${chrome.headerFg}"`,
+    `      BORDERBOTTOM "${chrome.headerBorder}"`,
+    `      ALIGN "${st.header.align}"`,
+    `      FONT "${preset.fonts.heading}"`,
+    "    END",
+    "    FOOTER",
+    `      BACKGROUND "${chrome.footerBg}"`,
+    `      COLOR "${chrome.footerFg}"`,
+    `      BORDERTOP "${chrome.footerBorder}"`,
+    `      ALIGN "${st.footer.align}"`,
+    "    END",
+    "    P",
+    `      LINEHEIGHT "${st.typography.bodyLineHeight}"`,
+    `      FONT "${preset.fonts.body}"`,
+    "    END",
+    "    NAV",
+    `      SIZE "${l.navSize}"`,
+    `      COLOR "${chrome.headerFg}"`,
+    "    END",
+    ...headingRule("H1", l.h1Size),
+    ...headingRule("H2", l.h2Size),
+    ...headingRule("H3", l.h3Size),
     "    LINK",
     `      COLOR "${p.brand}"`,
-    "    END LINK",
+    "    END",
+    "    BUTTON",
+    `      BACKGROUND "${p.brand}"`,
+    `      COLOR "${themeOnBrand(preset)}"`,
+    `      RADIUS "${preset.buttonRadius}"`,
+    "    END",
     "  END STYLE",
   ].join("\n");
   if (/^  STYLE$[\s\S]*?^  END STYLE$/m.test(source)) {
@@ -2200,32 +3217,106 @@ function renderPages() {
   });
 }
 
+let themePreviewId = null;
+
+/** Mini layout mock for a theme card: its own header bar, hero
+ * composition, generated media, section order and typography — so
+ * the six themes read as six layouts, not six colour swatches. */
+function themeMockHtml(preset, large = false) {
+  const p = preset.palette, l = preset.layout, st = themeStructureOf(preset);
+  const chrome = themeChromeColours(preset);
+  const heroBg = st.hero.type === "full-bleed-offer" ? p.brand
+    : st.hero.type === "quiet-gallery" || st.hero.type === "masthead-column" ? p.paper : p.surface;
+  const heroFg = st.hero.type === "full-bleed-offer" ? themeOnBrand(preset) : p.ink;
+  const hSize = large ? 30 : 20;
+  return `<div class="theme-mock" style="background:${p.paper};color:${p.ink};font-family:${esc(preset.fonts.body)};border:1px solid ${p.surface};border-radius:${preset.radius}">` +
+    `<div class="theme-mock-header" style="background:${chrome.headerBg};color:${chrome.headerFg};border-bottom:${chrome.headerBorder};text-align:${st.header.align};font-family:${esc(preset.fonts.heading)}">` +
+    `<strong>${esc(preset.name)}</strong><span class="theme-mock-nav">${esc(st.header.style)}</span></div>` +
+    `<div class="theme-mock-hero" style="background:${heroBg};color:${heroFg};text-align:${st.hero.align}">` +
+    `<span class="theme-mock-eyebrow" style="color:${st.hero.type === "full-bleed-offer" ? heroFg : p.brand};letter-spacing:${l.eyebrowTracking}">${esc(st.hero.type)}</span>` +
+    `<strong class="theme-mock-h" style="font-family:${esc(preset.fonts.heading)};font-size:${hSize}px;font-weight:${l.headingWeight};text-transform:${st.typography.headingTransform};font-style:${st.typography.headingStyle};letter-spacing:${preset.headingTracking}">${esc(themeFontName(preset.fonts.heading))} headings</strong>` +
+    `<span class="theme-mock-body" style="line-height:${st.typography.bodyLineHeight}">${esc(themeFontName(preset.fonts.body))} body text, ${esc(l.containerWidth)} column, headings ${esc(l.headingAlign)}.</span>` +
+    `<span class="theme-mock-btn" style="background:${p.brand};color:${themeOnBrand(preset)};border-radius:${preset.buttonRadius}">Button</span></div>` +
+    `<div class="theme-mock-media" role="img" aria-label="${esc(st.image.treatment)} image treatment" style="background:${themeMediaBackground(preset)};aspect-ratio:${st.image.aspect};border-radius:${preset.radius}"></div>` +
+    `<ol class="theme-mock-sections">${st.homepageSections.map((sec) => `<li>${esc(sec)}</li>`).join("")}</ol>` +
+    `<p class="theme-mock-meta">Shop: ${esc(st.shop.layout)}, ${st.shop.columns} columns, ${esc(st.shop.cardStyle)} cards, ${esc(st.shop.priceStyle)} prices.<br>` +
+    `Blog: ${esc(st.blog.layout)}, ${st.blog.columns} column${st.blog.columns === 1 ? "" : "s"}, ${esc(st.blog.cardStyle)} cards, ${esc(st.blog.metaStyle)} meta.<br>` +
+    `Footer: ${esc(st.footer.style)} · Image: ${esc(st.image.treatment)} ${esc(st.image.aspect)}</p></div>`;
+}
+
+function applyThemePresetConfirmed(preset) {
+  if (!riskConfirm(`Apply the "${preset.name}" theme?`, [themeRiskWarning(preset)])) return false;
+  for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+  try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
+  themePreviewId = null;
+  refresh(); renderThemes();
+  toast(`"${preset.name}" theme applied — your content is unchanged. Check the preview, then publish.`);
+  return true;
+}
+
+/** Preview on the real current page, in the preview frame only.
+ * Nothing is saved: the next refresh restores the saved page. */
+function previewThemeOnPage(preset) {
+  try {
+    const files = buildFiles();
+    files[currentPage().file] = applyThemeToSource(currentPage().source, preset);
+    const build = buildProject(files);
+    const pageBuild = build.pages.find((pg) => pg.file === currentPage().file) ?? build.pages[state.current];
+    if (!pageBuild?.result.html) throw new Error("the themed page did not compile");
+    els.preview.srcdoc = previewHtmlWithAssets(pageBuild.result.html);
+    els.previewTitle.textContent = `Preview only — "${preset.name}" on ${currentPage().name} (not saved)`;
+    els.previewWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    toast(`Previewing "${preset.name}" — nothing saved yet. Apply it from the Themes panel if you like it.`);
+  } catch (err) {
+    toast(`Preview failed: ${err instanceof Error ? err.message : String(err)} — nothing was changed.`);
+  }
+}
+
 function renderThemes() {
   const panel = $("#tab-themes");
   const current = localStorage.getItem("kelik-hosted-theme") || "";
+  const previewPreset = THEME_PRESETS.find((t) => t.id === themePreviewId) || null;
   panel.innerHTML =
-    `<p><strong>Theme presets</strong> — six layout presets. Each changes the layout, type scale, header and rhythm, not only colours. Applying a preset rewrites the page style on every page; your words and photos stay. Preview updates instantly; publish is verify-gated, and version history can roll back.</p>` +
+    `<p><strong>Theme presets</strong> — six complete layouts. Each theme has its own hero, header, footer, homepage section order, image treatment, typography and shop/blog styling, not only colours. <strong>Preview a theme before you apply it.</strong> Applying restyles every page; your pages, posts, products and content stay exactly as they are and are never reordered. Publish is verify-gated, and version history can roll back.</p>` +
     `<div class="theme-grid">` +
     THEME_PRESETS.map((preset) =>
-      `<article class="theme-card"><div class="theme-swatch" style="background:${preset.palette.paper};color:${preset.palette.ink};border:1px solid ${preset.palette.surface}">` +
-      `<span style="background:${preset.palette.brand};color:#fff;padding:2px 10px;border-radius:${preset.buttonRadius};font-size:12px">Button</span>` +
-      `<strong style="display:block;font-size:20px;margin-top:8px">${esc(preset.name)}</strong>` +
-      `<span style="color:${preset.palette.muted};font-size:13px">${esc(preset.layout.containerWidth)} · headings ${esc(preset.layout.headingAlign)}</span></div>` +
+      `<article class="theme-card" data-theme-card="${preset.id}">${themeMockHtml(preset)}` +
       `<p>${esc(preset.description)}</p>` +
-      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply preset"}</button></article>`).join("") +
+      `<div class="shop-actions">` +
+      `<button class="btn btn-small" type="button" data-preview-theme="${preset.id}" aria-expanded="${themePreviewId === preset.id}">${themePreviewId === preset.id ? "Hide preview" : "Preview"}</button>` +
+      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply theme"}</button>` +
+      `</div></article>`).join("") +
     `</div>` +
+    (previewPreset
+      ? `<section class="theme-preview-panel" data-theme-preview-panel aria-label="Theme preview">` +
+        `<h3>Preview: ${esc(previewPreset.name)}</h3>${themeMockHtml(previewPreset, true)}` +
+        `<p class="theme-risk-note" role="alert">${esc(themeRiskWarning(previewPreset))}</p>` +
+        `<p><strong>Content preserved:</strong> applying this theme restyles layout, fonts and colours only. Your words, photos, pages, posts and products stay exactly as they are, in the same order.</p>` +
+        `<div class="shop-actions">` +
+        `<button class="btn btn-small" type="button" data-preview-on-page="${previewPreset.id}">Preview on my page</button>` +
+        `<button class="btn btn-small btn-primary" type="button" data-apply-theme="${previewPreset.id}">Apply "${esc(previewPreset.name)}"</button>` +
+        `<button class="btn btn-small" type="button" data-close-theme-preview>Close preview</button></div></section>`
+      : "") +
     `<h3>Your own theme</h3>` +
     `<p>Import a <code>kelik-theme.json</code> file (validated before anything changes; scripts and unsafe values are refused), or export the current theme to reuse elsewhere.</p>` +
     `<div class="shop-actions"><label class="btn btn-small">Import theme <input id="themeImport" type="file" accept="application/json,.json" hidden></label>` +
     `<button class="btn btn-small" type="button" id="themeExport">Export current theme</button></div>` +
     `<p id="themeNote" class="prop-empty"></p>`;
+  panel.querySelectorAll("[data-preview-theme]").forEach((btn) => btn.addEventListener("click", () => {
+    themePreviewId = themePreviewId === btn.dataset.previewTheme ? null : btn.dataset.previewTheme;
+    renderThemes();
+    panel.querySelector("[data-theme-preview-panel]")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }));
+  panel.querySelector("[data-close-theme-preview]")?.addEventListener("click", () => {
+    themePreviewId = null; renderThemes();
+  });
+  panel.querySelector("[data-preview-on-page]")?.addEventListener("click", (event) => {
+    const preset = THEME_PRESETS.find((t) => t.id === event.currentTarget.dataset.previewOnPage);
+    if (preset) previewThemeOnPage(preset);
+  });
   panel.querySelectorAll("[data-apply-theme]").forEach((btn) => btn.addEventListener("click", () => {
     const preset = THEME_PRESETS.find((t) => t.id === btn.dataset.applyTheme);
-    if (!riskConfirm(`Apply the "${preset.name}" preset?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is.", "You can roll back from Inbox & history after publishing."])) return;
-    for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
-    localStorage.setItem("kelik-hosted-theme", preset.id);
-    refresh(); renderThemes();
-    toast(`"${preset.name}" theme applied — check the preview, then publish`);
+    if (preset) applyThemePresetConfirmed(preset);
   }));
   $("#themeExport").addEventListener("click", () => {
     const preset = THEME_PRESETS.find((t) => t.id === current) || THEME_PRESETS[0];
@@ -2243,11 +3334,15 @@ function renderThemes() {
         data.layout && /^\d+px$/.test(data.layout.containerWidth || "") &&
         !JSON.stringify(data).match(/<script|javascript:|https?:\/\//i);
       if (!ok) throw new Error("That file is not a valid, safe Kelik theme — nothing was changed.");
-      if (!riskConfirm(`Import and apply "${data.name}"?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is."])) return;
-      const preset = { ...THEME_PRESETS[0], ...data, id: "imported" };
-      for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
-      localStorage.setItem("kelik-hosted-theme", "imported");
-      refresh(); renderThemes(); toast(`Theme "${data.name}" imported and applied`);
+      const base = THEME_PRESETS[0];
+      const preset = {
+        ...base, ...data, id: "imported",
+        palette: { ...base.palette, ...data.palette },
+        fonts: { ...base.fonts, ...(data.fonts || {}) },
+        layout: { ...base.layout, ...data.layout },
+        structure: data.structure || base.structure,
+      };
+      applyThemePresetConfirmed(preset);
     } catch (err) {
       $("#themeNote").textContent = err instanceof Error ? err.message : "Theme import failed — nothing was changed.";
     }
@@ -2517,7 +3612,13 @@ function collectSiteBundle() {
   }
   for (const [path, content] of Object.entries(state.files || {})) {
     if (typeof content === "string" && !files.some((f) => f.path === path)) {
-      files.push({ path, content, encoding: "utf8" });
+      const dataUrl = /^data:image\/[a-z+.-]+;base64,(.*)$/s.exec(content);
+      if (dataUrl && /^(assets|images)\//.test(path)) {
+        // Uploaded photo: export the real binary file, not the data URL.
+        files.push({ path, content: dataUrl[1], encoding: "base64" });
+      } else {
+        files.push({ path, content, encoding: "utf8" });
+      }
     }
   }
   return buildSiteBundle({ siteName: state.projectName, files });
@@ -2531,8 +3632,13 @@ function importSiteBundle(bundle) {
     ...plan.riskLines,
   ])) return false;
   state.files = state.files || {};
+  const MIME_BY_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml", avif: "image/avif" };
   for (const entry of bundle.files) {
     if (entry.encoding === "utf8") state.files[entry.path] = entry.content;
+    else if (entry.encoding === "base64" && /^(assets|images)\//.test(entry.path)) {
+      const mime = MIME_BY_EXT[entry.path.split(".").pop().toLowerCase()];
+      if (mime) state.files[entry.path] = `data:${mime};base64,${entry.content}`;
+    }
   }
   const pageFiles = bundle.files.filter((f) => f.encoding === "utf8" && f.path.endsWith(".kelik"));
   if (pageFiles.length > 0) {

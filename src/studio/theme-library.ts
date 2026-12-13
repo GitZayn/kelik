@@ -18,7 +18,7 @@
  * — themes.ts itself reads zip bytes and is server-side.
  */
 
-import type { ThemeManifest, ThemePreset } from "./themes.js";
+import type { ThemeManifest, ThemePreset, ThemeStructure } from "./themes.js";
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -34,6 +34,7 @@ export interface ThemeOverrides {
   headingTracking?: string;
   dark?: boolean;
   layout?: Partial<ThemePreset["layout"]>;
+  structure?: Partial<ThemeStructure>;
 }
 
 export interface ChildTheme {
@@ -130,6 +131,22 @@ export function resolveTheme(
         headingTracking: o.headingTracking ?? parent.headingTracking,
         dark: o.dark ?? parent.dark,
         layout: { ...parent.layout, ...(o.layout ?? {}) },
+        ...(parent.structure || o.structure
+          ? {
+              structure: {
+                ...(parent.structure as ThemeStructure),
+                ...(o.structure ?? {}),
+                hero: { ...(parent.structure?.hero as ThemeStructure["hero"]), ...(o.structure?.hero ?? {}) },
+                header: { ...(parent.structure?.header as ThemeStructure["header"]), ...(o.structure?.header ?? {}) },
+                footer: { ...(parent.structure?.footer as ThemeStructure["footer"]), ...(o.structure?.footer ?? {}) },
+                image: { ...(parent.structure?.image as ThemeStructure["image"]), ...(o.structure?.image ?? {}) },
+                typography: { ...(parent.structure?.typography as ThemeStructure["typography"]), ...(o.structure?.typography ?? {}) },
+                shop: { ...(parent.structure?.shop as ThemeStructure["shop"]), ...(o.structure?.shop ?? {}) },
+                blog: { ...(parent.structure?.blog as ThemeStructure["blog"]), ...(o.structure?.blog ?? {}) },
+                homepageSections: o.structure?.homepageSections ?? parent.structure?.homepageSections ?? ["hero", "services", "reviews", "cta"],
+              },
+            }
+          : {}),
       };
     }
     const preset =
@@ -257,6 +274,21 @@ export function validateThemeUpload(upload: ThemeUpload): string[] {
   if (typeof manifest.headingTracking !== "string" || !EM.test(manifest.headingTracking)) {
     problems.push("headingTracking must be like -0.01em.");
   }
+  if (manifest.structure !== undefined) {
+    const st = manifest.structure as Record<string, unknown>;
+    const sections = st?.homepageSections;
+    if (st === null || typeof st !== "object" || Array.isArray(st) ||
+        !Array.isArray(sections) || sections.length < 3 || sections.length > 8 ||
+        sections.some((x) => typeof x !== "string" || !/^[a-z0-9-]{2,40}$/.test(x))) {
+      problems.push("structure.homepageSections must be 3-8 section slugs.");
+    }
+    for (const key of ["hero", "header", "footer", "image", "typography", "shop", "blog"]) {
+      const v = st?.[key];
+      if (v === null || typeof v !== "object" || Array.isArray(v)) {
+        problems.push(`structure.${key} is missing — a complete theme defines hero, header, footer, image, typography, shop and blog.`);
+      }
+    }
+  }
   return problems;
 }
 
@@ -276,6 +308,7 @@ function presetFromManifest(manifest: ThemeManifest): ThemePreset {
     headingTracking: manifest.headingTracking,
     dark: manifest.dark === true,
     layout: { ...manifest.layout },
+    ...(manifest.structure ? { structure: JSON.parse(JSON.stringify(manifest.structure)) as ThemeStructure } : {}),
   };
 }
 
@@ -486,12 +519,18 @@ export function previewTheme(
   const diff = diffThemes(current, theme);
   const previewState = cloneState(state);
   previewState.activeId = id;
+  const structureLine = theme.structure
+    ? `${theme.structure.hero.type} hero · ${theme.structure.header.style} header · ` +
+      `${theme.structure.footer.style} footer · sections: ${theme.structure.homepageSections.join(" → ")} ` +
+      `(template for new pages; your existing content and order are preserved).`
+    : null;
   const summary = diff.length === 0
     ? [`"${theme.name}" matches the active theme's design tokens — previewing changes nothing visually.`]
     : [
         `Previewing "${theme.name}" — ${diff.length} design value${diff.length === 1 ? "" : "s"} would change.`,
         ...diff.slice(0, 6).map((d) => `${d.path}: ${d.from} → ${d.to}`),
         ...(diff.length > 6 ? [`…and ${diff.length - 6} more.`] : []),
+        ...(structureLine ? [structureLine] : []),
         "Nothing is live yet. Activate to apply it as a draft, or discard the preview.",
       ];
   return { state: previewState, theme, diff, summary, discardState: cloneState(state) };
@@ -511,10 +550,14 @@ export function themeActivationWarning(
   const current = resolveTheme(state, builtIns, state.activeId);
   if (id === state.activeId) return `"${theme.name}" is already the active theme.`;
   const diff = diffThemes(current, theme);
+  const st = theme.structure;
   return (
-    `Activating "${theme.name}" restyles the whole website: colours, fonts, spacing and layout ` +
-    `(${diff.length} design value${diff.length === 1 ? "" : "s"} change). Your pages, posts and ` +
-    `content stay exactly as they are. The change lands as a draft and only goes live when you ` +
+    `Risk warning: activating "${theme.name}" restyles the whole website: colours, fonts, spacing and layout ` +
+    `(${diff.length} design value${diff.length === 1 ? "" : "s"} change)` +
+    (st ? ` — ${st.hero.type} hero, ${st.header.style} header, ${st.footer.style} footer, ` +
+      `${st.image.treatment} images, ${st.shop.layout} shop, ${st.blog.layout} blog` : "") +
+    `. Preview it before applying. Your pages, posts, products and content stay exactly as they are ` +
+    `and are never reordered. The change lands as a draft and only goes live when you ` +
     `publish, and you can switch back to "${current.name}" at any time. Check every page — ` +
     `especially headings and buttons — before publishing.`
   );
