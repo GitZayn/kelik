@@ -23,7 +23,8 @@
  */
 import { buildSiteModel, overlayProvider } from "../editor/model.js";
 import { EditorError } from "../editor/edits.js";
-import { resolveThemePalette } from "./themes.js";
+import { THEME_PRESETS, resolveThemePalette } from "./themes.js";
+import { themeClassSpecs, themeStylesBlockText } from "./theme-apply.js";
 import { COMMENTS_FILE, parseCommentsFile, publicComments } from "./comments.js";
 export const POSTS_FILE = "blog/posts.json";
 export const BLOG_INDEX_FILE = "src/blog.kelik";
@@ -587,8 +588,57 @@ function blogColours(project) {
         return { brand: "#1D3A8F", ink: "#16233F", paper: "#FFFFFF", muted: "#5A6B8C", surface: "#EEF1F8", onBrand: "#FFFFFF" };
     }
 }
-function blogStylesBlock(colours) {
+function blogStylesBlock(colours, project) {
+    // Full theme apply: when the site has an active theme preset,
+    // generated blog pages carry that theme's blog classes — grid
+    // columns (blog-grid + the k-bind-rows hook the compiled post
+    // rows use), card, meta, tag and body styling — not fixed CSS.
+    const preset = project?.theme?.id
+        ? THEME_PRESETS.find((entry) => entry.id === project.theme?.id)
+        : undefined;
+    if (preset) {
+        const wanted = new Set([
+            "card", "blog-grid", "k-bind-rows", "post-card", "post-meta", "tag-chip", "post-body",
+        ]);
+        const specs = themeClassSpecs(preset, {
+            brand: colours.brand, accent: colours.brand, paper: colours.paper,
+            ink: colours.ink, surface: colours.surface, muted: colours.muted,
+            onBrand: colours.onBrand,
+        }).filter((spec) => wanted.has(spec.name));
+        specs.push({
+            name: "post-quote",
+            props: [
+                { name: "COLOR", value: colours.muted },
+                { name: "SIZE", value: "19px" },
+                { name: "LINEHEIGHT", value: preset.structure?.typography.bodyLineHeight ?? "1.6" },
+                { name: "BORDER", value: `3px solid ${colours.brand}` },
+                { name: "PADDING", value: "6px 0 6px 16px" },
+            ],
+        }, {
+            name: "post-cover",
+            props: [
+                { name: "RADIUS", value: preset.radius },
+                { name: "SHADOW", value: preset.shadow },
+                { name: "ASPECT", value: preset.structure?.image.aspect ?? "4/3" },
+            ],
+        }, {
+            name: "post-comment",
+            props: [
+                { name: "BORDER", value: "1px solid #E3E7EF" },
+                { name: "RADIUS", value: preset.radius },
+                { name: "PADDING", value: preset.layout.cardPadding },
+                { name: "MARGINBOTTOM", value: "14px" },
+            ],
+        });
+        return themeStylesBlockText(specs).split("\n");
+    }
     return block("STYLES", null, [
+        ...block("CLASS", "blog-grid", [
+            `DISPLAY "grid"`, `GAP "24px"`, `RATIOS "1fr,1fr,1fr"`,
+        ]),
+        ...block("CLASS", "k-bind-rows", [
+            `DISPLAY "grid"`, `GAP "24px"`, `RATIOS "1fr,1fr,1fr"`,
+        ]),
         ...block("CLASS", "post-card", [
             `BACKGROUND ${q(colours.paper)}`,
             `BORDER ${q("1px solid #E3E7EF")}`,
@@ -727,6 +777,7 @@ function blogIndexSource(project, files, blog, rows) {
     const bindLines = [
         `BIND "posts"${live ? " LIVE" : ""}`,
         ...indentLines([
+            `CLASS "blog-grid"`,
             `EMPTY "No posts yet — check back soon."`,
             ...block("TEMPLATE", null, cardTemplate),
         ], 1),
@@ -747,7 +798,7 @@ function blogIndexSource(project, files, blog, rows) {
         ...(layout ? [`LAYOUT ${q(layout)}`] : []),
         ...businessLines(project, files),
         ...dataDeclaration(project, rows),
-        ...blogStylesBlock(colours),
+        ...blogStylesBlock(colours, project),
         ...block("BODY", null, [
             ...block("MAIN", null, block("SECTION", null, sectionChildren)),
         ]),
@@ -839,7 +890,7 @@ function postPageSource(project, files, blog, post, neighbours, comments = []) {
         ...block("HEAD", null, headProps),
         ...(layout ? [`LAYOUT ${q(layout)}`] : []),
         ...businessLines(project, files),
-        ...blogStylesBlock(colours),
+        ...blogStylesBlock(colours, project),
         ...block("BODY", null, [
             ...block("MAIN", null, [
                 ...block("SECTION", null, block("DIV", null, [`CLASS "post-body"`, ...children])),

@@ -209,10 +209,12 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  * carries a BIND. Rows reserve their height during a swap via
  * an inline min-height set by the runtime; the empty note is a
  * plain paragraph. No animation — content swaps are instant so
- * reduced-motion needs no special case.
+ * reduced-motion needs no special case. The rows default is a
+ * :where() rule so a theme's k-bind-rows class (blog columns/gap)
+ * overrides it.
  */
 export const LIVE_CSS = [
-    ".k-bind-rows{display:grid;gap:20px}",
+    ":where(.k-bind-rows){display:grid;gap:20px}",
     ".k-bind-row{display:block;min-width:0}",
     ".k-bind-empty{margin:0}",
 ].join("");

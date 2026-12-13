@@ -141,6 +141,12 @@ export declare class EditorApi {
     /** Builder blocks enriched with per-device CSS panel values. */
     private builderBlocks;
     private builderPage;
+    /**
+     * Same header/footer rule: does the shared layout already
+     * provide a HEADER/FOOTER for this page? (LAYOUT "none" opts
+     * out.) Simple-start fills must not duplicate that chrome.
+     */
+    private sharedChrome;
     private builderRoutes;
     /** All DATA schemas across the site's pages (+ blog posts). */
     private siteDataTables;

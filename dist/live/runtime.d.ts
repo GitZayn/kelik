@@ -40,6 +40,8 @@ export declare function buildLiveRuntime(bindings: LiveBinding[]): string;
  * carries a BIND. Rows reserve their height during a swap via
  * an inline min-height set by the runtime; the empty note is a
  * plain paragraph. No animation — content swaps are instant so
- * reduced-motion needs no special case.
+ * reduced-motion needs no special case. The rows default is a
+ * :where() rule so a theme's k-bind-rows class (blog columns/gap)
+ * overrides it.
  */
 export declare const LIVE_CSS: string;
