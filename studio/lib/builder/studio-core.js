@@ -482,16 +482,40 @@ function propsRecord(props) {
     }
     return out;
 }
-function appliedClassNames(section) {
-    if (section.kind !== "Container" && section.kind !== "Form")
+/** Props array of a styleable element, or null (tab/accordion item). */
+function elementProps(node) {
+    const withProps = node;
+    if (Array.isArray(withProps.props))
+        return withProps.props;
+    if (node.kind === "Leaf" || node.kind === "Form") {
+        withProps.props = [];
+        return withProps.props;
+    }
+    return null;
+}
+/** True when Builder can style this element (it carries props). */
+export function isStyleableKind(kind) {
+    return kind !== "Tab" && kind !== "AccordionItem";
+}
+function appliedClassNames(node) {
+    const props = node.props;
+    if (!Array.isArray(props))
         return [];
-    const raw = propString(section.props ?? [], "CLASS");
+    const raw = propString(props, "CLASS");
     return raw === null ? [] : raw.split(/\s+/).filter((name) => name !== "");
 }
 /** Read a section's style props, split into base / mobile / tablet. */
 export function getSectionStyleProps(source, sectionIndex) {
+    return getElementStyleProps(source, sectionIndex, "self");
+}
+/**
+ * Read one element's style props (the section itself at path "self",
+ * or a nested heading/button/image/container at a node path like
+ * "0.2"), split into base / tablet / mobile / hover.
+ */
+export function getElementStyleProps(source, sectionIndex, nodePath) {
     const ast = parseOrThrow(source);
-    const section = entryAt(sectionEntries(ast), sectionIndex).node;
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
     const mobile = {};
     const tablet = {};
     const hover = {};
@@ -508,9 +532,7 @@ export function getSectionStyleProps(source, sectionIndex) {
         Object.assign(tablet, propsRecord(def.variants.tablet?.props ?? []));
         Object.assign(hover, propsRecord(def.variants.hover?.props ?? []));
     }
-    const instance = section.kind === "Container" || section.kind === "Form"
-        ? propsRecord(section.props ?? [])
-        : {};
+    const instance = propsRecord(section.props ?? []);
     // Instance props win over the generated class in the cascade.
     const base = { ...classBase, ...instance };
     return { base, mobile, tablet, hover };
@@ -525,11 +547,11 @@ function ensureStyles(page, span) {
  * Find the section's generated breakpoint class, creating it (seeded
  * from the section index, de-collided) and applying it when absent.
  */
-function ensureStudioClass(page, section, sectionIndex) {
-    if (section.kind !== "Container" && section.kind !== "Form") {
-        throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: breakpoint styles need a container section (SECTION, DIV, …)`);
+function ensureStudioClass(page, section, sectionIndex, nodePath = "self") {
+    const props = elementProps(section);
+    if (props === null) {
+        throw new Error(`This ${kindOf(section)} cannot carry style props — select the block or an element inside it instead.`);
     }
-    section.props ??= [];
     const styles = ensureStyles(page, section.span ?? FALLBACK_SPAN);
     const applied = appliedClassNames(section);
     const existingName = applied.find((name) => name.startsWith("studio-"));
@@ -538,9 +560,10 @@ function ensureStudioClass(page, section, sectionIndex) {
         if (existing !== undefined)
             return existing;
     }
-    let name = `studio-${sectionIndex}`;
+    const seed = nodePath === "self" ? `studio-${sectionIndex}` : `studio-${sectionIndex}-${nodePath.replace(/\./g, "-")}`;
+    let name = seed;
     for (let n = 2; styles.classes.some((d) => d.name === name); n += 1) {
-        name = `studio-${sectionIndex}-${n}`;
+        name = `${seed}-${n}`;
     }
     const def = {
         kind: "Class",
@@ -551,13 +574,13 @@ function ensureStudioClass(page, section, sectionIndex) {
         nameSpan: section.span ?? FALLBACK_SPAN,
     };
     styles.classes.push(def);
-    const classProp = section.props.find((p) => p.name === "CLASS");
+    const classProp = props.find((p) => p.name === "CLASS");
     if (classProp !== undefined && typeof classProp.value === "string") {
         classProp.value = [...applied, name].join(" ");
         delete classProp.token;
     }
     else {
-        section.props.push({ name: "CLASS", value: name, span: section.span ?? FALLBACK_SPAN });
+        props.push({ name: "CLASS", value: name, span: section.span ?? FALLBACK_SPAN });
     }
     return def;
 }
@@ -568,22 +591,30 @@ function ensureStudioClass(page, section, sectionIndex) {
  * (see the module header). An empty value removes the prop.
  */
 export function setSectionProp(source, sectionIndex, propName, value, breakpoint) {
+    return setElementProp(source, sectionIndex, "self", propName, value, breakpoint);
+}
+/**
+ * Set a style prop on one element (section or nested element at
+ * `nodePath`). Desktop writes an instance prop on that element;
+ * tablet/mobile/hover write its generated studio-* class variant.
+ */
+export function setElementProp(source, sectionIndex, nodePath, propName, value, breakpoint) {
     const name = propName.trim().toUpperCase();
     if (!/^[A-Z][A-Z0-9]*$/.test(name)) {
         throw new Error(`"${propName}" is not a valid Kelik style prop name`);
     }
     const ast = parseOrThrow(source);
     const page = ast.page;
-    const section = entryAt(sectionEntries(ast), sectionIndex).node;
-    if (section.kind !== "Container" && section.kind !== "Form") {
-        throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: style props need a container section (SECTION, DIV, …)`);
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const props = elementProps(section);
+    if (props === null) {
+        throw new Error(`This ${kindOf(section)} cannot carry style props — select the block or an element inside it instead.`);
     }
-    section.props ??= [];
     if (breakpoint === undefined) {
-        upsertProp(section.props, name, value, section.span ?? FALLBACK_SPAN);
+        upsertProp(props, name, value, section.span ?? FALLBACK_SPAN);
         return print(ast);
     }
-    const def = ensureStudioClass(page, section, sectionIndex);
+    const def = ensureStudioClass(page, section, sectionIndex, nodePath);
     const variant = def.variants[breakpoint] ?? {
         props: [],
         span: section.span ?? FALLBACK_SPAN,
@@ -1021,18 +1052,22 @@ function ensureClassDef(page, name, span) {
  * are preserved.
  */
 export function setSectionClasses(source, sectionIndex, input) {
+    return setElementClasses(source, sectionIndex, "self", input);
+}
+/** Set the user classes on one element (section or nested element). */
+export function setElementClasses(source, sectionIndex, nodePath, input) {
     const names = validateClassNames(input);
     const ast = parseOrThrow(source);
     const page = ast.page;
-    const section = entryAt(sectionEntries(ast), sectionIndex).node;
-    if (section.kind !== "Container" && section.kind !== "Form") {
-        throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: classes need a container block (SECTION, DIV, …)`);
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const props = elementProps(section);
+    if (props === null) {
+        throw new Error(`This ${kindOf(section)} cannot carry classes — select the block or an element inside it instead.`);
     }
-    section.props ??= [];
     const kept = appliedClassNames(section).filter((n) => n.startsWith("studio-"));
     for (const name of names)
         ensureClassDef(page, name, section.span ?? FALLBACK_SPAN);
-    upsertProp(section.props, "CLASS", [...names, ...kept].join(" "), section.span ?? FALLBACK_SPAN);
+    upsertProp(props, "CLASS", [...names, ...kept].join(" "), section.span ?? FALLBACK_SPAN);
     return print(ast);
 }
 /**
@@ -1041,21 +1076,25 @@ export function setSectionClasses(source, sectionIndex, input) {
  * exactly one element.
  */
 export function setSectionId(source, sectionIndex, id) {
+    return setElementId(source, sectionIndex, "self", id);
+}
+/** Set the element id on one element (section or nested element). */
+export function setElementId(source, sectionIndex, nodePath, id) {
     const value = id.trim();
     if (value !== "" && !ID_NAME_RE.test(value)) {
         throw new Error(`"${value}" is not a valid id — start with a letter, then letters, numbers, - or _.`);
     }
     const ast = parseOrThrow(source);
-    const section = entryAt(sectionEntries(ast), sectionIndex).node;
-    if (section.kind !== "Container" && section.kind !== "Form") {
-        throw new Error(`Section ${sectionIndex} is a ${kindOf(section)}: ids need a container block (SECTION, DIV, …)`);
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const props = elementProps(section);
+    if (props === null) {
+        throw new Error(`This ${kindOf(section)} cannot carry an id — select the block or an element inside it instead.`);
     }
-    section.props ??= [];
-    const current = propString(section.props, "ID");
+    const current = propString(props, "ID");
     if (value !== "" && value !== current && listPageIds(source).includes(value)) {
         throw new Error(`Id "${value}" is already used on this page — ids must be unique so anchor links land in one place. Pick another id.`);
     }
-    upsertProp(section.props, "ID", value, section.span ?? FALLBACK_SPAN);
+    upsertProp(props, "ID", value, section.span ?? FALLBACK_SPAN);
     return print(ast);
 }
 const CSS_PROP_MAP = {
@@ -1070,6 +1109,11 @@ const CSS_PROP_MAP = {
     "min-width": "MINWIDTH", "line-height": "LINEHEIGHT",
     "letter-spacing": "LETTERSPACING", opacity: "OPACITY", display: "DISPLAY",
     gap: "GAP", "box-shadow": "SHADOW", overflow: "OVERFLOW", "z-index": "ZINDEX",
+    "padding-top": "PADDINGTOP", "padding-right": "PADDINGRIGHT",
+    "padding-bottom": "PADDINGBOTTOM", "padding-left": "PADDINGLEFT",
+    "flex-direction": "DIRECTION", "justify-content": "JUSTIFY",
+    "align-items": "ALIGNITEMS", "flex-wrap": "WRAP",
+    "background-size": "BGSIZE", "background-position": "BGPOSITION",
 };
 /**
  * Scoped custom CSS: simple `.class { prop: value; }` rules are stored
@@ -1130,10 +1174,10 @@ export const CSS_PANEL_GROUPS = [
         id: "spacing",
         label: "Spacing",
         fields: [
-            { prop: "PADDING", label: "Padding", kind: "text", placeholder: "48px 24px" },
-            { prop: "MARGIN", label: "Margin", kind: "text", placeholder: "0px auto" },
-            { prop: "MARGINTOP", label: "Margin top", kind: "text", placeholder: "24px" },
-            { prop: "MARGINBOTTOM", label: "Margin bottom", kind: "text", placeholder: "24px" },
+            { prop: "PADDING", label: "Padding", kind: "spacing", placeholder: "48px 24px",
+                sides: ["PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT"] },
+            { prop: "MARGIN", label: "Margin", kind: "spacing", placeholder: "0px auto",
+                sides: ["MARGINTOP", "MARGINRIGHT", "MARGINBOTTOM", "MARGINLEFT"] },
         ],
     },
     {
@@ -1159,6 +1203,21 @@ export const CSS_PANEL_GROUPS = [
         ],
     },
     {
+        id: "background",
+        label: "Background image",
+        fields: [
+            { prop: "BACKGROUNDIMAGE", label: "Image", kind: "image", placeholder: "https://…/photo.jpg" },
+            { prop: "BGALT", label: "Image description (alt)", kind: "text", placeholder: "Describe the background photo" },
+            { prop: "BGSIZE", label: "Image size", kind: "select", options: ["", "cover", "contain", "auto"],
+                optionLabels: { cover: "Cover (fill, crop)", contain: "Contain (fit whole)", auto: "Original size" } },
+            { prop: "BGPOSITION", label: "Image position", kind: "select",
+                options: ["", "50% 50%", "50% 0%", "50% 100%", "0% 50%", "100% 50%", "top", "center", "bottom"],
+                optionLabels: { "50% 50%": "Centre", "50% 0%": "Top centre", "50% 100%": "Bottom centre", "0% 50%": "Left centre", "100% 50%": "Right centre" } },
+            { prop: "OVERLAY", label: "Overlay wash", kind: "select", options: ["", "dark", "light"],
+                optionLabels: { dark: "Dark wash (white text)", light: "Light wash (dark text)" } },
+        ],
+    },
+    {
         id: "size",
         label: "Size & layout",
         fields: [
@@ -1166,9 +1225,27 @@ export const CSS_PANEL_GROUPS = [
             { prop: "MAXWIDTH", label: "Max width", kind: "text", placeholder: "1100px" },
             { prop: "HEIGHT", label: "Height", kind: "text", placeholder: "auto / 340px" },
             { prop: "MINHEIGHT", label: "Min height", kind: "text", placeholder: "240px" },
-            { prop: "GAP", label: "Gap", kind: "text", placeholder: "16px" },
-            { prop: "DISPLAY", label: "Display", kind: "select", options: ["", "block", "flex", "grid", "inline-block", "none"] },
+            { prop: "DISPLAY", label: "Display", kind: "select", options: ["", "block", "flex", "grid", "inline-block", "none"],
+                optionLabels: { none: "None (hidden on this device)" } },
             { prop: "OVERFLOW", label: "Overflow", kind: "select", options: ["", "visible", "hidden"] },
+        ],
+    },
+    {
+        id: "flex",
+        label: "Flex & grid",
+        fields: [
+            { prop: "DIRECTION", label: "Direction", kind: "select",
+                options: ["", "row", "column", "row-reverse", "column-reverse"],
+                optionLabels: { row: "Row →", column: "Column ↓", "row-reverse": "Row reversed ←", "column-reverse": "Column reversed ↑" } },
+            { prop: "JUSTIFY", label: "Justify (main axis)", kind: "select",
+                options: ["", "start", "center", "end", "space-between", "space-around", "space-evenly"] },
+            { prop: "ALIGNITEMS", label: "Align items (cross axis)", kind: "select",
+                options: ["", "start", "center", "end", "stretch", "baseline"] },
+            { prop: "WRAP", label: "Wrap", kind: "select", options: ["", "true", "false", "wrap-reverse"],
+                optionLabels: { true: "Wrap to next line", false: "One line (no wrap)", "wrap-reverse": "Wrap reversed" } },
+            { prop: "GAP", label: "Gap", kind: "text", placeholder: "16px" },
+            { prop: "RATIOS", label: "Column ratios (COLUMNS / grid)", kind: "ratios", placeholder: "1fr,1fr" },
+            { prop: "VALIGN", label: "Columns vertical align", kind: "select", options: ["", "top", "center", "bottom"] },
         ],
     },
     {
@@ -1191,7 +1268,46 @@ export const CSS_PANEL_GROUPS = [
     },
 ];
 /** Every prop the CSS panel may write. Anything else is refused. */
-export const CSS_PANEL_PROPS = new Set(CSS_PANEL_GROUPS.flatMap((g) => g.fields.map((f) => f.prop)));
+export const CSS_PANEL_PROPS = new Set(CSS_PANEL_GROUPS.flatMap((g) => g.fields.flatMap((f) => [f.prop, ...(f.sides ?? [])])));
+/** Units offered by the per-side spacing controls. */
+export const SPACING_UNITS = ["px", "%", "em", "rem", "vw"];
+/**
+ * Expand a spacing shorthand ("48px 24px") into four sides. A side
+ * prop (PADDINGTOP…) in `values` wins over the shorthand component.
+ */
+export function spacingSides(values, field) {
+    const parts = (values[field.prop] ?? "").trim().split(/\s+/).filter(Boolean);
+    const [a, b, c, d] = parts;
+    const shorthand = parts.length === 0 ? { top: "", right: "", bottom: "", left: "" }
+        : parts.length === 1 ? { top: a, right: a, bottom: a, left: a }
+            : parts.length === 2 ? { top: a, right: b, bottom: a, left: b }
+                : parts.length === 3 ? { top: a, right: b, bottom: c, left: b }
+                    : { top: a, right: b, bottom: c, left: d };
+    const sides = field.sides ?? [];
+    const keys = ["top", "right", "bottom", "left"];
+    keys.forEach((key, i) => {
+        const sideProp = sides[i];
+        if (sideProp && values[sideProp] !== undefined && values[sideProp] !== "") {
+            shorthand[key] = values[sideProp];
+        }
+    });
+    return shorthand;
+}
+/**
+ * Props record for a per-side spacing edit: writes the four side
+ * props and clears the shorthand, so one side can differ per device
+ * without fighting the shorthand. All sides empty clears everything.
+ */
+export function spacingProps(field, sides) {
+    const out = { [field.prop]: "" };
+    const keys = ["top", "right", "bottom", "left"];
+    keys.forEach((key, i) => {
+        const sideProp = field.sides?.[i];
+        if (sideProp)
+            out[sideProp] = sides[key].trim();
+    });
+    return out;
+}
 /**
  * Apply visual CSS panel values to one element for one device.
  * Desktop writes instance props; tablet/mobile/hover write the
@@ -1199,7 +1315,7 @@ export const CSS_PANEL_PROPS = new Set(CSS_PANEL_GROUPS.flatMap((g) => g.fields.
  * different padding, size or colour on each device. An empty value
  * removes that prop for that device only.
  */
-export function applyCssPanelProps(source, sectionIndex, props, device = "desktop") {
+export function applyCssPanelProps(source, sectionIndex, props, device = "desktop", nodePath = "self") {
     let next = source;
     for (const [rawName, rawValue] of Object.entries(props)) {
         const name = rawName.trim().toUpperCase();
@@ -1210,10 +1326,13 @@ export function applyCssPanelProps(source, sectionIndex, props, device = "deskto
         if (/[{};<>]|!important|url\s*\(|expression\s*\(|javascript:/i.test(value)) {
             throw new Error(`Unsafe value for ${name} refused.`);
         }
+        if (name === "BACKGROUNDIMAGE" && value !== "" && /["'()\s]/.test(value)) {
+            throw new Error("Background image must be a plain image URL with no spaces or quotes.");
+        }
         next =
             device === "desktop"
-                ? setSectionProp(next, sectionIndex, name, value)
-                : setSectionProp(next, sectionIndex, name, value, device);
+                ? setElementProp(next, sectionIndex, nodePath, name, value)
+                : setElementProp(next, sectionIndex, nodePath, name, value, device);
     }
     return next;
 }
@@ -1251,12 +1370,12 @@ function parseCssDeclarations(css) {
  * the same device live in the same variant and are kept); clear a
  * single value from its visual control.
  */
-export function applyElementCss(source, sectionIndex, css, device = "desktop") {
+export function applyElementCss(source, sectionIndex, css, device = "desktop", nodePath = "self") {
     const decls = parseCssDeclarations(css);
     const ast = parseOrThrow(source);
     const page = ast.page;
-    const section = entryAt(sectionEntries(ast), sectionIndex).node;
-    const def = ensureStudioClass(page, section, sectionIndex);
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const def = ensureStudioClass(page, section, sectionIndex, nodePath);
     const span = section.span ?? FALLBACK_SPAN;
     if (device === "desktop") {
         for (const [name, value] of decls)
@@ -1273,9 +1392,9 @@ export function applyElementCss(source, sectionIndex, css, device = "desktop") {
     return print(ast);
 }
 /** This element's custom CSS for one device, as declarations text. */
-export function readElementCss(source, sectionIndex, device = "desktop") {
+export function readElementCss(source, sectionIndex, device = "desktop", nodePath = "self") {
     const ast = parseOrThrow(source);
-    const section = entryAt(sectionEntries(ast), sectionIndex).node;
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
     const defs = ast.page?.styles?.classes ?? [];
     const reverse = Object.fromEntries(Object.entries(CSS_PROP_MAP).map(([k, v]) => [v, k]));
     for (const name of appliedClassNames(section)) {
@@ -1291,37 +1410,97 @@ export function readElementCss(source, sectionIndex, device = "desktop") {
     }
     return "";
 }
+function visibilityOf(node, defs) {
+    const props = node.props ?? [];
+    const base = propsRecord(props);
+    const variant = { tablet: {}, mobile: {} };
+    for (const name of appliedClassNames(node)) {
+        const def = defs.find((d) => d.name === name);
+        if (!def)
+            continue;
+        Object.assign(variant.tablet, propsRecord(def.variants.tablet?.props ?? []));
+        Object.assign(variant.mobile, propsRecord(def.variants.mobile?.props ?? []));
+    }
+    const hide = (base.HIDE ?? "").trim().toLowerCase();
+    const none = (v) => (v ?? "").trim().toLowerCase() === "none";
+    return {
+        desktop: !none(base.DISPLAY),
+        tablet: !none(base.DISPLAY) && !none(variant.tablet.DISPLAY) && hide !== "mid",
+        mobile: !none(base.DISPLAY) && !none(variant.mobile.DISPLAY) && hide !== "small" && hide !== "mid",
+    };
+}
+/** Visibility (eye state) of one element per device. */
+export function getElementVisibility(source, sectionIndex, nodePath = "self") {
+    const ast = parseOrThrow(source);
+    const node = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    return visibilityOf(node, ast.page?.styles?.classes ?? []);
+}
+/**
+ * Show/hide one element on one device. Hiding writes DISPLAY "none"
+ * for that device only (instance prop on desktop, studio-* class
+ * variant on tablet/mobile); showing removes it (and a HIDE prop
+ * that would keep it hidden on that device).
+ */
+export function setElementVisibility(source, sectionIndex, nodePath, device, visible) {
+    let next = source;
+    if (device === "desktop") {
+        next = setElementProp(next, sectionIndex, nodePath, "DISPLAY", visible ? "" : "none");
+    }
+    else {
+        next = setElementProp(next, sectionIndex, nodePath, "DISPLAY", visible ? "" : "none", device);
+    }
+    if (visible && device !== "desktop") {
+        const ast = parseOrThrow(next);
+        const node = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+        const hide = (propString(node.props ?? [], "HIDE") ?? "").toLowerCase();
+        if (hide === "mid" || (device === "mobile" && hide === "small")) {
+            next = setElementProp(next, sectionIndex, nodePath, "HIDE", "");
+        }
+    }
+    return next;
+}
 function navigatorLabel(node) {
     const texts = [];
     collectTexts(node, "self", texts);
     const own = texts.find((t) => t.path.startsWith("self#"));
     return (own?.text ?? firstHeading(node) ?? "").trim().slice(0, 60);
 }
-function navigatorChildren(node, depth) {
-    return childList(node).map((child) => ({
-        index: -1,
-        kind: kindOf(child),
-        label: navigatorLabel(child),
-        depth,
-        children: navigatorChildren(child, depth + 1),
-    }));
+function navigatorChildren(node, depth, sectionIndex, parentPath, defs) {
+    return childList(node).map((child, i) => {
+        const path = parentPath === "self" ? String(i) : `${parentPath}.${i}`;
+        return {
+            index: sectionIndex,
+            path,
+            kind: kindOf(child),
+            label: navigatorLabel(child),
+            depth,
+            styleable: elementProps(child) !== null,
+            visibility: visibilityOf(child, defs),
+            children: navigatorChildren(child, depth + 1, sectionIndex, path, defs),
+        };
+    });
 }
 /**
  * Navigator (layers) tree: every top-level block with its nested
- * elements underneath, so the owner can see the page structure and
- * jump to a block. Child rows are structure only until nested
- * element selection ships (docs/BUILDER-GAP.md P1).
+ * elements underneath. Every row is selectable — clicking a nested
+ * heading, button or image selects that element (section index +
+ * node path) and the CSS panel styles it individually. The eye on
+ * each row shows per-device visibility.
  */
 export function listNavigator(source) {
     const { ast } = parse(source);
     if (ast === null || ast.page === null || ast.page.body === null)
         return [];
+    const defs = ast.page.styles?.classes ?? [];
     return sectionEntries(ast).map((entry, index) => ({
         index,
+        path: "self",
         kind: kindOf(entry.node),
         label: navigatorLabel(entry.node) || kindOf(entry.node),
         depth: 0,
-        children: navigatorChildren(entry.node, 1),
+        styleable: elementProps(entry.node) !== null,
+        visibility: visibilityOf(entry.node, defs),
+        children: navigatorChildren(entry.node, 1, index, "self", defs),
     }));
 }
 /**

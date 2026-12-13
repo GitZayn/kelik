@@ -39,7 +39,7 @@ export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProjec
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
-export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, applyCssPanelProps, applyCustomCss, applyElementCss, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
+export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, SPACING_UNITS, applyCssPanelProps, getElementStyleProps, getElementVisibility, isStyleableKind, setElementClasses, setElementId, setElementProp, setElementVisibility, spacingProps, spacingSides, applyCustomCss, applyElementCss, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
@@ -61,3 +61,21 @@ export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
 // built on the language — pure, browser-safe. Enquiries are
 // labelled local vs backend honestly (a Web3Forms form delivers
 // to email and cannot be read back); rollback is verify-gated.
+// Kelik Studio growth screens: SEO, booking, form builder depth,
+// content REST API and site health — pure, browser-safe models
+// the Studio tabs render. Bookings never collect card data; API
+// keys are stored hashed; health checks report "unknown" rather
+// than faking a pass.
+// Kelik CMS parity depth: users/roles, comments, posts depth,
+// media depth and whole-site transfer — shared pure models for
+// both Studios (browser-safe; storage stays per-website).
+export { CAPABILITIES, INVITE_TTL_MS, RESET_TTL_MS, ROLE_LABELS, STUDIO_ROLES, acceptInvite, accountStatus, canSignIn, capabilitiesFor, changeRole, finishPasswordReset, inviteUser, isStudioRole, normaliseRole, publicUser, removeUser, resendInvite, roleCan, setAccountStatus, startPasswordReset, userCounts, } from "./studio/users.js";
+export { COMMENTS_FILE, COMMENT_SETTINGS_DEFAULTS, commentCounts, countLinks, emptyCommentStore, emptyCommentTrash, listComments, moderateComment, moderateComments, parseCommentsFile, publicComments, serialiseComments, spamReasonFor, submitComment, updateCommentSettings, } from "./studio/comments.js";
+export { MAX_REVISIONS_PER_POST, REVISIONS_FILE, addPostRevision, deleteTerm, featuredPosts, listCategories, listPostRevisions, listTags, parseRevisionsFile, postsInTerm, renameTerm, restorePostRevision, revisionDiffSummary, schedulePost, scheduleReport, serialiseRevisions, setFeatured, termSlug, } from "./studio/posts-depth.js";
+export { bulkAltPlan, mediaFolderCounts, mediaSummary, searchMedia, suggestedAltFromPath, } from "./studio/media-depth.js";
+export { MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SITE_BUNDLE_FORMAT, SITE_BUNDLE_VERSION, base64ToBytes, buildSiteBundle, bundleBytes, bundlePathProblem, bytesToBase64, crc32, isTextBundlePath, planSiteImport, siteBundleFromZip, siteBundleToZip, siteImportRiskLines, validateSiteBundle, } from "./studio/site-transfer.js";
+// Kelik Studio site tools (parity screens): sections/patterns
+// library, synced blocks, global styles/customizer, menus,
+// widget areas, site settings, permalinks/redirects — one
+// shared pure model for both Studios, stored in kelik.json
+// under `siteTools` (editor) / project state (hosted).

@@ -89,6 +89,8 @@ const CONTAINER_PROP_NAMES = new Set([
     "ONCLICK",
     // Builder CSS panel props.
     "OPACITY", "MAXWIDTH", "ZINDEX",
+    "PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT",
+    "DIRECTION", "ALIGNITEMS",
 ]);
 /** FORM delivery prop names (spec 3.5; DESTINATION spec 3.10), allowed as leading FORM prop lines. */
 const FORM_PROP_NAMES = new Set([
@@ -2624,8 +2626,7 @@ class Parser {
             // Spec 3.7: heading style overrides (SIZE / WEIGHT / COLOR /
             // ALIGN / MARGINTOP / MARGINBOTTOM / CLASS) so an accessible
             // heading level can keep its visual size.
-            if (word === "SIZE" || word === "WEIGHT" || word === "COLOR" || word === "ALIGN" ||
-                word === "MARGINTOP" || word === "MARGINBOTTOM" || word === "CLASS" || word === "FONT") {
+            if (word !== null && CONTAINER_PROP_NAMES.has(word)) {
                 const keyTok = this.advance();
                 const valTok = this.peek();
                 if (valTok.kind !== "String") {
@@ -2643,7 +2644,7 @@ class Parser {
                 last = this.expectEndOfLine(tag, valTok);
                 continue;
             }
-            this.report("KL2001", `Expected TEXT, ACCENT, a style override (SIZE/WEIGHT/COLOR/ALIGN/MARGINTOP/MARGINBOTTOM/CLASS/FONT) or END in ${tag} block, found ${describe(token)}`, token.span);
+            this.report("KL2001", `Expected TEXT, ACCENT, a style prop (SIZE/COLOR/PADDING/CLASS/…) or END in ${tag} block, found ${describe(token)}`, token.span);
             this.skipToNextLine();
         }
         if (!closed) {
@@ -2738,9 +2739,7 @@ class Parser {
             }
             // Style overrides on CODE (CLASS / SIZE / PADDING / …) so a
             // code window can shrink on small screens, like headings.
-            if (word === "CLASS" || word === "SIZE" || word === "PADDING" || word === "COLOR" ||
-                word === "BACKGROUND" || word === "RADIUS" || word === "LINEHEIGHT" || word === "FONT" ||
-                word === "MARGINTOP" || word === "MARGINBOTTOM") {
+            if (word !== null && CONTAINER_PROP_NAMES.has(word)) {
                 const keyTok = this.advance();
                 const valTok = this.peek();
                 if (valTok.kind !== "String") {
@@ -2758,7 +2757,7 @@ class Parser {
                 last = this.expectEndOfLine("CODE", valTok);
                 continue;
             }
-            this.report("KL2001", `Expected TEXT, TITLE, HIGHLIGHT, a style override (CLASS/SIZE/PADDING/COLOR/BACKGROUND/RADIUS/LINEHEIGHT/FONT/MARGINTOP/MARGINBOTTOM) or END in CODE block, found ${describe(token)}`, token.span);
+            this.report("KL2001", `Expected TEXT, TITLE, HIGHLIGHT, a style prop (CLASS/SIZE/PADDING/COLOR/…) or END in CODE block, found ${describe(token)}`, token.span);
             this.skipToNextLine();
         }
         if (!closed) {
