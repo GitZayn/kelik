@@ -56,6 +56,14 @@ import { SHOP_SETTINGS_DEFAULTS, deleteDiscountFromSource, deleteProductFromSour
 import { BLOCK_PALETTE, addBlock, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
 import { CSS_PANEL_GROUPS, applyCssPanelProps, applyCustomCss, applyElementCss, copySection, getElementStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setElementClasses, setElementId, setElementVisibility, setSectionText } from "../builder/studio-core.js";
 import { applyPluginSettings, inspectPluginFromRegistry, inspectPluginZip, installPluginFromRegistry, installPluginZip, insertPluginComponent, listPlugins, pluginGallery, uninstallPlugin, } from "../studio/plugins.js";
+import { applyStyleProps, assertUnlocked, classDeleteWarning, deleteClass, editClassProps, extractStyleProps, listClasses, listLayers, listTemplates, moveBlock as moveBlockIntoContainer, applyInlineTextEdit, applyTemplateEdit, renameClass, renameLayer, setLayerLocked, templateEditWarning, } from "../studio/builder-remaining.js";
+import { DASHBOARD_WIDGETS, activityFeed, atAGlance, attentionTotal, createQuickDraft, deleteQuickDraft, helpTabs, parseScreenOptions, searchCommands, toggleWidget, toolbarItems, updateQuickDraft, visibleWidgets, } from "../studio/dashboard.js";
+import { addTerm, archivePermalink, createEntry, deleteEntry, entryPermalink, getContentType, listEntries, parseContentStore, registerContentType, registerTaxonomy, serialiseContentStore, termPermalink, updateEntry, } from "../studio/content-types.js";
+import { planMediaEdit, validateMediaEdit } from "../studio/media-edit.js";
+import { activateTheme, createChildTheme, deleteTheme, emptyThemeLibrary, installTheme, listThemes, parseThemeLibrary, previewTheme, resolveTheme, themeActivationWarning, } from "../studio/theme-library.js";
+import { SITE_TEMPLATE_KINDS, assignTemplate, clearTemplateAssignment, createSiteTemplate, editSiteTemplate, editTemplatePart, emptySiteEditorState, listSiteTemplates, listTemplateParts, parseSiteEditorState, resolveTemplate, revertSiteTemplate, revertTemplatePart, siteEditorFromProject, } from "../studio/site-editor.js";
+import { applyFontToSource, searchFonts } from "../studio/font-library.js";
+import { DEFAULT_REMINDER_CONFIG, dueReminders, markReminderSent, parseReminderConfig, reminderMessage, validateReminderConfig, } from "../studio/booking.js";
 import { liveWrite, readLocalTable } from "../live/write.js";
 import { snapshotRowsFor } from "../live/model.js";
 import { extractDataSchema } from "../data/schema.js";
@@ -1303,6 +1311,9 @@ export class EditorApi {
         if (action === "builder") {
             return this.builderRoutes(req, store, session, rest.slice(1));
         }
+        if (action === "parity") {
+            return this.parityRoutes(req, store, session, rest.slice(1));
+        }
         if (action === "shop") {
             return this.shopRoutes(req, store, session, rest.slice(1));
         }
@@ -2361,6 +2372,381 @@ export class EditorApi {
         }
         throw new EditorError("KE-NOTFOUND", "Not found.");
     }
+    /* ---------------- parity-remaining screens ----------------
+       Dashboard home, content types, media edit plans, theme
+       library, site editor and booking reminders. State lives in
+       kelik.json under `parityRemaining` (this website's own
+       config, like siteTools) — never centrally. Every mutation
+       runs the shared pure model server-side, so both Studios
+       behave identically. */
+    parityConfig(store) {
+        const raw = store.files().read("kelik.json");
+        if (raw === null)
+            throw new EditorError("KE-PROJECT", "kelik.json not found.");
+        const config = JSON.parse(raw);
+        const state = (config.parityRemaining ?? {});
+        return { config, state };
+    }
+    async saveParityState(store, patch) {
+        const { config, state } = this.parityConfig(store);
+        config.parityRemaining = { ...state, ...patch };
+        await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+    }
+    parityContentStore(store) {
+        const { state } = this.parityConfig(store);
+        return parseContentStore(state.contentTypes ?? null).store;
+    }
+    parityThemeLibrary(store) {
+        const { state } = this.parityConfig(store);
+        const project = store.project();
+        const active = project.theme?.id && THEME_PRESETS.some((p) => p.id === project.theme?.id)
+            ? project.theme.id
+            : THEME_PRESETS[0].id;
+        return state.themeLibrary
+            ? parseThemeLibrary(state.themeLibrary, active)
+            : emptyThemeLibrary(active);
+    }
+    paritySiteEditor(store) {
+        const { state } = this.parityConfig(store);
+        if (state.siteEditor)
+            return parseSiteEditorState(state.siteEditor);
+        const files = this.projectFiles(store);
+        return Object.keys(files).length > 0 ? siteEditorFromProject(files) : emptySiteEditorState();
+    }
+    /** Project .kelik files map (pages, layouts, partials). */
+    projectFiles(store) {
+        const files = {};
+        for (const rel of siteSourcePaths(store.project(), (prefix) => store.files().list?.(prefix) ?? [])) {
+            if (!rel.endsWith(".kelik"))
+                continue;
+            const content = store.files().read(rel);
+            if (content !== null)
+                files[rel] = content;
+        }
+        return files;
+    }
+    async parityBundle(store, session) {
+        const { state } = this.parityConfig(store);
+        const project = store.project();
+        const actor = await this.actorAccount(store, session).catch(() => null);
+        const role = actor?.role ?? "owner";
+        const now = new Date(this.now());
+        const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+        const comments = parseCommentsFile(store.files().read(COMMENTS_FILE)).store;
+        const commentTotal = commentCounts(comments);
+        const bookings = (Array.isArray(state.bookings) ? state.bookings : []);
+        const counts = {
+            pages: project.pages.length || 1,
+            posts: posts.filter((post) => post.status === "published").length,
+            draftPosts: posts.filter((post) => post.status === "draft").length,
+            media: listMedia(store).length,
+            comments: commentTotal.approved,
+            pendingComments: commentTotal.pending,
+            bookings: bookings.length,
+            users: 1,
+        };
+        const audit = await store.auditLog(12).catch(() => []);
+        const activityEvents = audit.map((entry, i) => ({
+            id: `audit-${i}`,
+            kind: "other",
+            title: entry.detail || entry.action,
+            actor: entry.who,
+            at: entry.at,
+        }));
+        const screenOptions = parseScreenOptions(state.screenOptions ?? null);
+        const content = this.parityContentStore(store);
+        const library = this.parityThemeLibrary(store);
+        const siteEditor = this.paritySiteEditor(store);
+        const reminderConfig = parseReminderConfig(state.reminderConfig ?? DEFAULT_REMINDER_CONFIG);
+        const due = dueReminders(bookings, now, reminderConfig).map((item) => ({
+            ...item,
+            message: reminderMessage(item.booking, {
+                businessName: project.name ?? "",
+                timezone: "Europe/London",
+            }),
+        }));
+        return {
+            ok: true,
+            role,
+            username: session.username,
+            dashboard: {
+                counts,
+                glance: atAGlance(counts),
+                attention: attentionTotal(counts),
+                activity: activityFeed(activityEvents, { limit: 10, now }),
+                quickDrafts: (Array.isArray(state.quickDrafts) ? state.quickDrafts : []),
+                screenOptions,
+                widgets: DASHBOARD_WIDGETS,
+                visibleWidgets: visibleWidgets(screenOptions, role),
+                help: helpTabs("dashboard"),
+                toolbar: toolbarItems(role),
+                commands: searchCommands("", { role, limit: 30 }).map((r) => r.item),
+            },
+            contentTypes: {
+                store: JSON.parse(serialiseContentStore(content)),
+                types: content.types.map((type) => ({
+                    ...type,
+                    archivePermalink: archivePermalink(type),
+                    entries: listEntries(content, type.slug).map((entry) => ({
+                        ...entry,
+                        permalink: entryPermalink(type, entry),
+                    })),
+                })),
+                taxonomies: content.taxonomies.map((tax) => ({
+                    ...tax,
+                    terms: tax.terms.map((term) => ({ ...term, permalink: termPermalink(tax, term) })),
+                })),
+            },
+            themeLibrary: {
+                state: library,
+                themes: listThemes(library, THEME_PRESETS),
+            },
+            siteEditor: {
+                state: siteEditor,
+                templates: listSiteTemplates(siteEditor),
+                parts: listTemplateParts(siteEditor),
+                kinds: SITE_TEMPLATE_KINDS,
+                assignments: siteEditor.assignments,
+                pages: project.pages.map((page) => page.label),
+            },
+            fonts: searchFonts(""),
+            booking: {
+                config: reminderConfig,
+                bookings,
+                due,
+                note: "Reminders are queued here only. Sending needs your own email or WhatsApp endpoint (or tapping the WhatsApp link) — nothing is sent automatically from this screen.",
+            },
+            media: listMedia(store),
+            templates: listTemplates(this.projectFiles(store)),
+        };
+    }
+    async parityRoutes(req, store, session, rest) {
+        const sub = rest[0];
+        if (sub === undefined && req.method === "GET") {
+            return { status: 200, json: await this.parityBundle(store, session) };
+        }
+        if (sub === "op" && req.method === "POST") {
+            const body = this.bodyObject(req, [
+                "op", "options", "id", "title", "body", "input", "def", "taxonomy",
+                "term", "typeSlug", "entryId", "manifest", "name", "parentId",
+                "overrides", "source", "kind", "target", "templateId", "config",
+                "booking", "bookingId", "key", "image", "ops", "widgetId", "visible",
+                "page",
+            ]);
+            const op = this.str(body.op, "op", 48);
+            const { state } = this.parityConfig(store);
+            try {
+                if (op === "screen-options") {
+                    const options = body.widgetId !== undefined
+                        ? toggleWidget(parseScreenOptions(state.screenOptions ?? null), this.str(body.widgetId, "widgetId", 48), body.visible === true)
+                        : parseScreenOptions(body.options);
+                    await this.saveParityState(store, { screenOptions: options });
+                }
+                else if (op === "quick-draft-save") {
+                    const drafts = (Array.isArray(state.quickDrafts) ? state.quickDrafts : []);
+                    const title = this.str(body.title ?? "", "title", 300);
+                    const text = this.str(body.body ?? "", "body", 20000);
+                    const next = body.id
+                        ? updateQuickDraft(drafts, this.str(body.id, "id", 80), { title, body: text })
+                        : [...drafts, createQuickDraft({ title, body: text })];
+                    await this.saveParityState(store, { quickDrafts: next });
+                }
+                else if (op === "quick-draft-delete") {
+                    const drafts = (Array.isArray(state.quickDrafts) ? state.quickDrafts : []);
+                    await this.saveParityState(store, {
+                        quickDrafts: deleteQuickDraft(drafts, this.str(body.id, "id", 80)),
+                    });
+                }
+                else if (op === "content-type-register") {
+                    const next = registerContentType(this.parityContentStore(store), body.input);
+                    await this.saveParityState(store, { contentTypes: JSON.parse(serialiseContentStore(next)) });
+                }
+                else if (op === "taxonomy-register") {
+                    const next = registerTaxonomy(this.parityContentStore(store), body.def);
+                    await this.saveParityState(store, { contentTypes: JSON.parse(serialiseContentStore(next)) });
+                }
+                else if (op === "term-add") {
+                    const term = body.term;
+                    const next = addTerm(this.parityContentStore(store), this.str(body.taxonomy, "taxonomy", 80), {
+                        slug: this.str(term?.slug, "slug", 80),
+                        label: this.str(term?.label, "label", 120),
+                        ...(term?.parent ? { parent: this.str(term.parent, "parent", 80) } : {}),
+                    });
+                    await this.saveParityState(store, { contentTypes: JSON.parse(serialiseContentStore(next)) });
+                }
+                else if (op === "entry-save") {
+                    const typeSlug = this.str(body.typeSlug, "typeSlug", 80);
+                    const input = body.input;
+                    const result = body.entryId
+                        ? updateEntry(this.parityContentStore(store), typeSlug, this.str(body.entryId, "entryId", 120), input)
+                        : createEntry(this.parityContentStore(store), typeSlug, input);
+                    await this.saveParityState(store, {
+                        contentTypes: JSON.parse(serialiseContentStore(result.store)),
+                    });
+                    const type = getContentType(result.store, typeSlug);
+                    return {
+                        status: 200,
+                        json: {
+                            ok: true, draft: true,
+                            entry: { ...result.entry, permalink: type ? entryPermalink(type, result.entry) : "" },
+                            ...(await this.parityBundle(store, session)),
+                        },
+                    };
+                }
+                else if (op === "entry-delete") {
+                    const next = deleteEntry(this.parityContentStore(store), this.str(body.typeSlug, "typeSlug", 80), this.str(body.entryId, "entryId", 120));
+                    await this.saveParityState(store, { contentTypes: JSON.parse(serialiseContentStore(next)) });
+                }
+                else if (op === "theme-install") {
+                    const result = installTheme(this.parityThemeLibrary(store), THEME_PRESETS, {
+                        manifest: body.manifest,
+                    });
+                    await this.saveParityState(store, { themeLibrary: result.state });
+                    return { status: 200, json: { ok: true, draft: true, theme: result.theme, ...(await this.parityBundle(store, session)) } };
+                }
+                else if (op === "theme-child") {
+                    const result = createChildTheme(this.parityThemeLibrary(store), THEME_PRESETS, {
+                        name: this.str(body.name, "name", 80),
+                        parentId: this.str(body.parentId, "parentId", 80),
+                        overrides: (body.overrides ?? {}),
+                    });
+                    await this.saveParityState(store, { themeLibrary: result.state });
+                }
+                else if (op === "theme-delete") {
+                    const next = deleteTheme(this.parityThemeLibrary(store), this.str(body.id, "id", 80));
+                    await this.saveParityState(store, { themeLibrary: next });
+                }
+                else if (op === "theme-preview") {
+                    const preview = previewTheme(this.parityThemeLibrary(store), THEME_PRESETS, this.str(body.id, "id", 80));
+                    return {
+                        status: 200,
+                        json: { ok: true, preview: { theme: preview.theme, diff: preview.diff, summary: preview.summary } },
+                    };
+                }
+                else if (op === "theme-activate") {
+                    // Returns the risk warning + a manifest the existing
+                    // themes/apply route applies behind its build gate.
+                    const library = this.parityThemeLibrary(store);
+                    const id = this.str(body.id, "id", 80);
+                    const preset = resolveTheme(library, THEME_PRESETS, id);
+                    return {
+                        status: 200,
+                        json: {
+                            ok: true,
+                            warning: themeActivationWarning(library, THEME_PRESETS, id),
+                            manifest: themeManifest(preset),
+                            theme: { id: preset.id, name: preset.name },
+                        },
+                    };
+                }
+                else if (op === "theme-activated") {
+                    const result = activateTheme(this.parityThemeLibrary(store), THEME_PRESETS, this.str(body.id, "id", 80), { confirmed: true });
+                    if (!result.ok)
+                        throw new EditorError("KE-THEME", result.warning);
+                    await this.saveParityState(store, { themeLibrary: result.state });
+                }
+                else if (op === "site-template-save") {
+                    const result = editSiteTemplate(this.paritySiteEditor(store), this.str(body.id, "id", 120), this.str(body.source, "source", 100000));
+                    await this.saveParityState(store, { siteEditor: result.state });
+                    return { status: 200, json: { ok: true, draft: true, warning: result.warning, ...(await this.parityBundle(store, session)) } };
+                }
+                else if (op === "site-part-save") {
+                    const result = editTemplatePart(this.paritySiteEditor(store), this.str(body.id, "id", 120), this.str(body.source, "source", 100000));
+                    await this.saveParityState(store, { siteEditor: result.state });
+                    return { status: 200, json: { ok: true, draft: true, warning: result.warning, ...(await this.parityBundle(store, session)) } };
+                }
+                else if (op === "site-template-create") {
+                    const result = createSiteTemplate(this.paritySiteEditor(store), {
+                        kind: this.str(body.kind, "kind", 24),
+                        name: this.str(body.name, "name", 120),
+                    });
+                    await this.saveParityState(store, { siteEditor: result.state });
+                }
+                else if (op === "site-template-revert") {
+                    const result = revertSiteTemplate(this.paritySiteEditor(store), this.str(body.id, "id", 120));
+                    await this.saveParityState(store, { siteEditor: result.state });
+                }
+                else if (op === "site-part-revert") {
+                    const result = revertTemplatePart(this.paritySiteEditor(store), this.str(body.id, "id", 120));
+                    await this.saveParityState(store, { siteEditor: result.state });
+                }
+                else if (op === "assign-template") {
+                    const next = assignTemplate(this.paritySiteEditor(store), body.target, this.str(body.templateId, "templateId", 120));
+                    await this.saveParityState(store, { siteEditor: next });
+                }
+                else if (op === "assign-clear") {
+                    const next = clearTemplateAssignment(this.paritySiteEditor(store), body.target);
+                    await this.saveParityState(store, { siteEditor: next });
+                }
+                else if (op === "resolve-template") {
+                    const resolution = resolveTemplate(this.paritySiteEditor(store), {
+                        page: this.str(body.page ?? "", "page", 200) || undefined,
+                    });
+                    return { status: 200, json: { ok: true, resolution: { template: resolution.template, via: resolution.via } } };
+                }
+                else if (op === "booking-config") {
+                    const config = parseReminderConfig(body.config);
+                    const problems = validateReminderConfig(config);
+                    if (problems.length > 0)
+                        throw new EditorError("KE-BOOKING", problems.join(" "));
+                    await this.saveParityState(store, { reminderConfig: config });
+                }
+                else if (op === "booking-add") {
+                    const raw = body.booking;
+                    const bookings = (Array.isArray(state.bookings) ? state.bookings : []);
+                    const booking = {
+                        id: `booking-${Date.now().toString(36)}`,
+                        serviceId: this.str(raw?.serviceId ?? "service", "serviceId", 80),
+                        serviceName: this.str(raw?.serviceName ?? "Appointment", "serviceName", 120),
+                        date: this.str(raw?.date, "date", 16),
+                        start: this.str(raw?.start, "start", 8),
+                        end: this.str(raw?.end ?? raw?.start, "end", 8),
+                        customerName: this.str(raw?.customerName, "customerName", 120),
+                        email: this.str(raw?.email ?? "", "email", 200),
+                        phone: this.str(raw?.phone ?? "", "phone", 40),
+                        notes: this.str(raw?.notes ?? "", "notes", 500),
+                        status: raw?.status === "pending" ? "pending" : "confirmed",
+                        reference: this.str(raw?.reference ?? `BK-${bookings.length + 1}`, "reference", 40),
+                        createdAt: new Date(this.now()).toISOString(),
+                        remindersSent: [],
+                    };
+                    await this.saveParityState(store, { bookings: [...bookings, booking] });
+                }
+                else if (op === "booking-delete") {
+                    const bookings = (Array.isArray(state.bookings) ? state.bookings : []);
+                    await this.saveParityState(store, {
+                        bookings: bookings.filter((b) => b.id !== this.str(body.bookingId, "bookingId", 120)),
+                    });
+                }
+                else if (op === "booking-reminder-sent") {
+                    const bookings = (Array.isArray(state.bookings) ? state.bookings : []);
+                    await this.saveParityState(store, {
+                        bookings: markReminderSent(bookings, this.str(body.bookingId, "bookingId", 120), this.str(body.key, "key", 120)),
+                    });
+                }
+                else if (op === "media-plan") {
+                    const image = body.image;
+                    const ops = (Array.isArray(body.ops) ? body.ops : []);
+                    const problems = validateMediaEdit(image, ops);
+                    if (problems.length > 0) {
+                        return { status: 200, json: { ok: false, problems } };
+                    }
+                    return { status: 200, json: { ok: true, plan: planMediaEdit(image, ops) } };
+                }
+                else {
+                    throw new EditorError("KE-REQUEST", "That action was not understood.");
+                }
+            }
+            catch (err) {
+                if (err instanceof EditorError)
+                    throw err;
+                throw new EditorError("KE-PARITY", err instanceof Error ? err.message : "That change was refused.");
+            }
+            await this.audit(session.username, "parity-op", `Parity screen action: ${op}`);
+            return { status: 200, json: { ok: true, draft: true, ...(await this.parityBundle(store, session)) } };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
     /* ---------------- Builder (spec 3.20.1) ----------------
        Kelik Builder is a visible Studio sidebar entry for every
        site. Blocks are ordinary Kelik source (top-level BODY
@@ -2432,16 +2818,44 @@ export class EditorApi {
                     })),
                     siteClasses: listSiteClasses(page.source),
                     customCss: readCustomCss(page.source),
+                    layers: (() => { try {
+                        return listLayers(page.source);
+                    }
+                    catch {
+                        return [];
+                    } })(),
+                    classes: (() => { try {
+                        return listClasses(page.source);
+                    }
+                    catch {
+                        return [];
+                    } })(),
+                    fonts: searchFonts(""),
+                    templates: listTemplates(this.projectFiles(store)),
                 },
             };
         }
         if (sub === "op" && req.method === "POST") {
             const body = this.bodyObject(req, [
                 "file", "op", "blockId", "index", "to", "props", "path", "value", "source", "device",
+                "name", "locked", "style", "fromSection", "fromPath", "toSection", "toPath",
+                "className", "newName", "variant", "family", "fontKind", "target",
+                "templateFile", "riskConfirmed",
             ]);
             const page = this.builderPage(store, safeRelPath(this.str(body.file, "file", 300)));
             const op = this.str(body.op, "op", 32);
             const index = typeof body.index === "number" ? body.index : -1;
+            const nodePath = typeof body.path === "string" ? body.path : "self";
+            // Locked layers refuse edit/delete/move in plain English.
+            // Renaming/unlocking, copying and restoring stay allowed.
+            if (index >= 0 && !["layer-rename", "layer-lock", "copy", "copy-style", "restore", "add"].includes(op)) {
+                try {
+                    assertUnlocked(page.source, { section: index, path: nodePath }, op === "remove" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit");
+                }
+                catch (err) {
+                    throw new EditorError("KE-BUILDER", err instanceof Error ? err.message : "That block is locked.");
+                }
+            }
             let next;
             try {
                 if (op === "add") {
@@ -2514,6 +2928,100 @@ export class EditorApi {
                 else if (op === "text") {
                     next = setSectionText(page.source, index, this.str(body.path, "path", 300), this.str(body.value, "value"));
                 }
+                else if (op === "layer-rename") {
+                    next = renameLayer(page.source, { section: index, path: nodePath }, typeof body.name === "string" && body.name.trim() !== "" ? body.name : null);
+                }
+                else if (op === "layer-lock") {
+                    next = setLayerLocked(page.source, { section: index, path: nodePath }, body.locked === true);
+                }
+                else if (op === "copy-style") {
+                    return {
+                        status: 200,
+                        json: { ok: true, style: extractStyleProps(page.source, { section: index, path: nodePath }) },
+                    };
+                }
+                else if (op === "paste-style") {
+                    if (body.style === null || typeof body.style !== "object" || Array.isArray(body.style)) {
+                        throw new EditorError("KE-BUILDER", "Copy a style first.");
+                    }
+                    const style = {};
+                    for (const [key, value] of Object.entries(body.style)) {
+                        style[key] = this.str(value, key, 300);
+                    }
+                    next = applyStyleProps(page.source, style, { section: index, path: nodePath });
+                }
+                else if (op === "inline-text") {
+                    next = applyInlineTextEdit(page.source, { section: index, path: nodePath }, this.str(body.value, "value", 5000));
+                }
+                else if (op === "move-into") {
+                    const fromSection = typeof body.fromSection === "number" ? body.fromSection : index;
+                    const fromPath = typeof body.fromPath === "string" ? body.fromPath : "self";
+                    const toSection = typeof body.toSection === "number" ? body.toSection : index;
+                    const toPath = typeof body.toPath === "string" ? body.toPath : "self";
+                    assertUnlocked(page.source, { section: fromSection, path: fromPath }, "move");
+                    next = moveBlockIntoContainer(page.source, { section: fromSection, path: fromPath }, { section: toSection, path: toPath }, typeof body.to === "number" ? body.to : 0);
+                }
+                else if (op === "class-rename") {
+                    next = renameClass(page.source, this.str(body.className, "className", 80), this.str(body.newName, "newName", 80));
+                }
+                else if (op === "class-delete") {
+                    const className = this.str(body.className, "className", 80);
+                    const info = listClasses(page.source).find((c) => c.name === className);
+                    if (body.riskConfirmed !== true) {
+                        return {
+                            status: 200,
+                            json: {
+                                ok: false, code: "KE-RISK",
+                                message: `Risk warning: ${info ? classDeleteWarning(info) : `Deleting .${className} removes that styling everywhere it is used.`} Confirm you understand before deleting.`,
+                            },
+                        };
+                    }
+                    next = deleteClass(page.source, className);
+                }
+                else if (op === "class-edit") {
+                    if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
+                        throw new EditorError("KE-BUILDER", "Class props were not understood.");
+                    }
+                    const props = {};
+                    for (const [key, value] of Object.entries(body.props)) {
+                        props[key] = this.str(value, key, 300);
+                    }
+                    next = editClassProps(page.source, this.str(body.className, "className", 80), props, (typeof body.variant === "string" ? body.variant : "base"));
+                }
+                else if (op === "font-apply") {
+                    const family = this.str(body.family, "family", 80);
+                    const kind = typeof body.fontKind === "string" ? body.fontKind : "";
+                    const font = searchFonts("").find((f) => f.family === family && (kind === "" || f.source.kind === kind));
+                    if (!font)
+                        throw new EditorError("KE-BUILDER", "That font is not in the library.");
+                    const target = body.target === "heading" || body.target === "both" ? body.target : "body";
+                    next = applyFontToSource(page.source, font.family, font, { target }).source;
+                }
+                else if (op === "template-edit") {
+                    const templateFile = safeRelPath(this.str(body.templateFile, "templateFile", 300));
+                    const files = this.projectFiles(store);
+                    const template = listTemplates(files).find((t) => t.file === templateFile);
+                    if (!template)
+                        throw new EditorError("KE-BUILDER", "That template was not found in this project.");
+                    if (body.riskConfirmed !== true) {
+                        return {
+                            status: 200,
+                            json: { ok: false, code: "KE-RISK", message: `Risk warning: ${templateEditWarning(template)} Confirm you understand before saving.` },
+                        };
+                    }
+                    const result = applyTemplateEdit(files, templateFile, this.str(body.source, "source", 100000));
+                    await store.writeSource(templateFile, result.files[templateFile]);
+                    await this.audit(session.username, "builder-template", `Template ${templateFile} edited`);
+                    return {
+                        status: 200,
+                        json: {
+                            ok: true, draft: true, warning: result.warning,
+                            blocks: this.builderBlocks(page.source),
+                            templates: listTemplates(this.projectFiles(store)),
+                            source: page.source,
+                        },
+                    };
+                }
                 else if (op === "restore") {
                     next = this.str(body.source, "source", 200000);
                 }
@@ -2530,7 +3038,23 @@ export class EditorApi {
             await this.audit(session.username, "builder-op", `Builder ${op} on ${page.file}`);
             return {
                 status: 200,
-                json: { ok: true, draft: true, blocks: this.builderBlocks(next), customCss: readCustomCss(next), source: page.source },
+                json: {
+                    ok: true, draft: true, blocks: this.builderBlocks(next),
+                    customCss: readCustomCss(next), source: page.source, nextSource: next,
+                    layers: (() => { try {
+                        return listLayers(next);
+                    }
+                    catch {
+                        return [];
+                    } })(),
+                    classes: (() => { try {
+                        return listClasses(next);
+                    }
+                    catch {
+                        return [];
+                    } })(),
+                    templates: listTemplates(this.projectFiles(store)),
+                },
             };
         }
         throw new EditorError("KE-NOTFOUND", "Not found.");

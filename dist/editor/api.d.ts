@@ -129,6 +129,15 @@ export declare class EditorApi {
     private writeShopSource;
     private shopSettingsBody;
     private shopRoutes;
+    private parityConfig;
+    private saveParityState;
+    private parityContentStore;
+    private parityThemeLibrary;
+    private paritySiteEditor;
+    /** Project .kelik files map (pages, layouts, partials). */
+    private projectFiles;
+    private parityBundle;
+    private parityRoutes;
     /** Builder blocks enriched with per-device CSS panel values. */
     private builderBlocks;
     private builderPage;
