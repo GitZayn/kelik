@@ -94,6 +94,25 @@
     return h("div", { class: "alert alert-" + kind, text: text });
   }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  /* User-visible page address: clean URL only, never the file
+     name (index.html -> /, contact.html -> /contact/). Internal
+     paths/values are unchanged; this is display text only.
+     Same rule as hosted Studio. */
+  function cleanPath(path) {
+    var p = String(path || "").replace(/^\/+/, "").replace(/\.html?$/i, "");
+    if (p === "" || p === "index") return "/";
+    p = p.replace(/\/index$/i, "");
+    return "/" + p + "/";
+  }
+  /* Studio shell has no icon link, so browsers request
+     /favicon.ico and log a 404 on every screen. An inline
+     empty icon stops that request. */
+  if (!document.querySelector('link[rel="icon"]')) {
+    var iconLink = document.createElement("link");
+    iconLink.rel = "icon";
+    iconLink.href = "data:,";
+    document.head.appendChild(iconLink);
+  }
 
   /* ---------- API ---------- */
   function apiBase() { return state.config.apiBase || ""; }
@@ -402,6 +421,14 @@
     { id: "admin", label: "Admin", icon: "shield", group: "System" },
     { id: "site-settings", label: "Site settings", icon: "gear", group: "System" },
     { id: "settings", label: "Account & badge", icon: "account", group: "System" },
+    { id: "forms", label: "Forms", icon: "forms", group: "System" },
+    { id: "seo", label: "SEO", icon: "seo", group: "System" },
+    { id: "data", label: "Data tables", icon: "database", group: "System" },
+    { id: "health", label: "Site health", icon: "health", group: "System" },
+    { id: "diagnostics", label: "Diagnostics", icon: "diagnostics", group: "System" },
+    { id: "qa", label: "QA", icon: "qa", group: "System" },
+    { id: "deploy", label: "Deploy plan", icon: "publish", group: "System" },
+    { id: "source", label: "Source", icon: "code", group: "System" },
   ];
 
   /* Inline SVG nav icons (stroke, currentColor) — no unicode
@@ -439,6 +466,11 @@
     account: "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
     logout: "M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3M16 17l5-5-5-5M21 12H9",
     eye: "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+    forms: "M6 2h12v20H6zM9 7h6M9 12h6M9 17h4",
+    seo: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3M8 11h6M11 8v6",
+    health: "M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6a5.4 5.4 0 0 1 9.3 6C19 16.4 12 21 12 21zM4 12h4l2-3 3 6 2-3h5",
+    diagnostics: "M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+    qa: "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
   };
   function navIcon(name) {
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -528,7 +560,9 @@
     }
     /* Tab title follows the screen, same as hosted Studio. */
     var activeNav = NAV.find(isActive);
-    document.title = (activeNav ? activeNav.label + " — " : "") + "Kelik Studio";
+    document.title = (activeNav
+      ? (state.view === "create" ? "Create a website" : activeNav.label) + " — "
+      : "") + "Kelik Studio";
     var sidebar = h("aside", { class: "sidebar" }, [
       h("div", { class: "brand" }, [
         h("div", {}, [h("strong", { text: "Kelik Studio" }), h("span", { text: state.config.mode === "site" ? (state.config.siteName || "site admin") : "your websites, one home" })]),
@@ -616,6 +650,14 @@
     if (state.view === "theme-library") return window.KelikParity.renderThemeLibrary(main, parityCtx());
     if (state.view === "site-editor") return window.KelikParity.renderSiteEditor(main, parityCtx());
     if (state.view === "booking-reminders") return window.KelikParity.renderBookingReminders(main, parityCtx());
+    if (state.view === "forms") return window.KelikParity.renderForms(main, parityCtx());
+    if (state.view === "seo") return window.KelikParity.renderSeo(main, parityCtx());
+    if (state.view === "data") return window.KelikParity.renderDataTables(main, parityCtx());
+    if (state.view === "health") return window.KelikParity.renderSiteHealth(main, parityCtx());
+    if (state.view === "diagnostics") return window.KelikParity.renderDiagnostics(main, parityCtx());
+    if (state.view === "qa") return window.KelikParity.renderQa(main, parityCtx());
+    if (state.view === "deploy") return window.KelikParity.renderDeployPlan(main, parityCtx());
+    if (state.view === "source") return window.KelikParity.renderSource(main, parityCtx());
     if (state.view === "sites") return renderSites(main);
     if (state.view === "create") return renderCreate(main);
     if (state.view === "edit") return renderEdit(main);
@@ -631,16 +673,27 @@
     if (state.view === "menus") return renderMenus(main);
     if (state.view === "headfooter") return renderHeadFooter(main);
     if (state.view === "database") return renderDatabase(main);
-    if (state.view === "api") return window.KelikLiveApi.render(main);
+    if (state.view === "api") {
+      if (!state.siteId) return needSite(main);
+      // Automatic same-origin Live API: this Studio server runs the
+      // API core against the site's connected database and the
+      // signed-in Studio session is the sign-in — no API address
+      // to type, no second password.
+      return window.KelikLiveApi.render(main, {
+        localBase: apiBase() + "/api/site/" + encodeURIComponent(state.siteId) + "/live-api",
+        csrf: state.csrf,
+        username: state.username,
+      });
+    }
     if (state.view === "inbox") return renderInbox(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
-    if (state.view === "customizer") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "design", heading: "Appearance — Customizer / Global Styles" });
-    if (state.view === "appearance-menus") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "menus", heading: "Appearance — Menus" });
-    if (state.view === "appearance-widgets") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "widgets", heading: "Appearance — Widgets" });
-    if (state.view === "appearance-library") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "library", heading: "Appearance — Sections library" });
-    if (state.view === "appearance-links") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "links", heading: "Appearance — Links" });
-    if (state.view === "site-settings") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "settings", heading: "Settings — Site settings" });
+    if (state.view === "customizer") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "design", heading: "Customizer / Global Styles" });
+    if (state.view === "appearance-menus") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "menus", heading: "Menus" });
+    if (state.view === "appearance-widgets") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "widgets", heading: "Widgets" });
+    if (state.view === "appearance-library") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "library", heading: "Sections library" });
+    if (state.view === "appearance-links") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "links", heading: "Links" });
+    if (state.view === "site-settings") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "settings", heading: "Site settings" });
     if (state.view === "settings") return renderSettings(main);
     // Legacy combined view id: old hash aliases / dashboard links
     // outside this file still land here. Send them to the single
@@ -1129,7 +1182,7 @@
       if (!page) { holder.appendChild(alertBox("bad", "This site has no pages yet.")); return; }
 
       var pageSelect = h("select", { class: "input" }, state.model.pages.map(function (p) {
-        var opt = h("option", { value: p.path, text: p.label + " (" + p.path + ")" });
+        var opt = h("option", { value: p.path, text: p.label + " (" + cleanPath(p.path) + ")" });
         if (p.path === page.path) opt.selected = true;
         return opt;
       }));
@@ -3027,7 +3080,7 @@
       toolBtn("• List", "Bulleted list", function () { linePrefix("- "); }),
       toolBtn("❝ Quote", "Quote", function () { linePrefix("> "); }),
       toolBtn("Link", "Add a link", function () {
-        var url = window.prompt("Link address (e.g. prices.html or https://example.co.uk):", "");
+        var url = window.prompt("Link address (e.g. prices/ or https://example.co.uk):", "");
         if (url) wrapSelection("[", "](" + url.trim() + ")", "link words");
       }),
       toolBtn("Add Media", "Insert a photo from your Media library", function () {
@@ -3172,7 +3225,7 @@
         var siteUrl = textInput("", { placeholder: "https://example.co.uk" });
         holder.appendChild(h("div", { class: "card" }, [
           h("h3", { text: "Start your blog" }),
-          h("p", { class: "sub", text: "Your blog gets its own page (blog.html), a page per post, and an RSS feed readers can subscribe to." }),
+          h("p", { class: "sub", text: "Your blog gets its own page (/blog/), a page per post, and an RSS feed readers can subscribe to." }),
           field("Blog title", title),
           field("Short description", description),
           field("Your name (shown as the author)", author),
@@ -3215,7 +3268,7 @@
       }
       function permalink(post) {
         var base = (data.blog && data.blog.siteUrl ? String(data.blog.siteUrl).replace(/\/+$/, "") + "/" : "");
-        return base + "blog/" + (post.slug || "post") + ".html";
+        return (base || "/") + "blog/" + (post.slug || "post") + "/";
       }
       function counts() {
         var c = { all: data.posts.length, live: 0, scheduled: 0, draft: 0 };
@@ -4423,7 +4476,7 @@
               }),
             ]));
             var pageSelect = h("select", { class: "input" }, (state.model ? state.model.pages : []).map(function (p) {
-              return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
+              return h("option", { value: p.file, text: p.label + " (" + cleanPath(p.path) + ")" });
             }));
             children.push(field("Add to page", pageSelect));
             children.push(h("div", { class: "row" }, [
@@ -4528,7 +4581,7 @@
             }),
           ]));
           var pageSelect = h("select", { class: "input" }, (state.model ? state.model.pages : []).map(function (p) {
-            return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
+            return h("option", { value: p.file, text: p.label + " (" + cleanPath(p.path) + ")" });
           }));
           var compSelect = h("select", { class: "input" }, plugin.components.map(function (c) {
             return h("option", { value: c.name, text: c.name });
@@ -4745,7 +4798,7 @@
           listHolder.appendChild(h("div", { class: "card menu-row" }, [
             h("div", { class: "spread" }, [
               h("div", {}, [
-                h("strong", { text: item.path }),
+                h("strong", { text: cleanPath(item.path) }),
                 item.isHome ? h("span", { class: "badge badge-live", text: "Home page" }) : null,
               ]),
               h("div", { class: "row" }, [
@@ -4776,7 +4829,7 @@
                 h("button", {
                   class: "btn btn-small btn-ghost", type: "button", text: "Duplicate",
                   onclick: function () {
-                    var title = window.prompt("Title for the copy of " + item.path, item.label + " copy");
+                    var title = window.prompt("Title for the copy of " + cleanPath(item.path), item.label + " copy");
                     if (!title) return;
                     siteApi("/menus/add", { method: "POST", body: { title: title, slug: "", duplicateOf: item.file, inMenu: true } })
                       .then(function (r) {
@@ -4788,7 +4841,7 @@
                 item.isHome ? null : h("button", {
                   class: "btn btn-small btn-ghost", type: "button", text: "Delete page",
                   onclick: function () {
-                    if (!window.confirm("Risk warning: delete " + item.path + "? The page leaves your menus and, once published, visitors get a not-found page. Pages linking to it must be fixed first — Kelik refuses while links remain.")) return;
+                    if (!window.confirm("Risk warning: delete " + cleanPath(item.path) + "? The page leaves your menus and, once published, visitors get a not-found page. Pages linking to it must be fixed first — Kelik refuses while links remain.")) return;
                     siteApi("/menus/delete", { method: "POST", body: { file: item.file } })
                       .then(function (r) {
                         if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
@@ -4967,10 +5020,10 @@
           titleInput: title,
           permalinkEl: isNew
             ? h("div", {}, [
-                h("div", { class: "classic-permalink", text: "Permalink: your-site/" + (slug.value || "page-address") + ".html" }),
+                h("div", { class: "classic-permalink", text: "Permalink: your-site/" + (slug.value || "page-address") + "/" }),
                 field("Page address (slug)", slug, "Lowercase letters and hyphens. Leave empty to use the title."),
               ])
-            : h("div", { class: "classic-permalink", text: "Permalink: " + item.path }),
+            : h("div", { class: "classic-permalink", text: "Permalink: " + cleanPath(item.path) }),
           bodyArea: bodyArea,
           visualNote: "Visual is the Builder — drag blocks, click to edit. Text edits the words.",
           visualBuilder: {
@@ -5016,7 +5069,7 @@
                       onclick: function () { clear(editorHolder); } })
                   : h("button", { class: "classic-trash", type: "button", text: "Move to Trash",
                       onclick: function () {
-                        if (!window.confirm("Risk warning: delete " + item.path + "? The page leaves your menus and, once published, visitors get a not-found page. Pages linking to it must be fixed first — Kelik refuses while links remain.")) return;
+                        if (!window.confirm("Risk warning: delete " + cleanPath(item.path) + "? The page leaves your menus and, once published, visitors get a not-found page. Pages linking to it must be fixed first — Kelik refuses while links remain.")) return;
                         siteApi("/menus/delete", { method: "POST", body: { file: item.file } })
                           .then(function (r) {
                             if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
@@ -5522,7 +5575,7 @@
       }
 
       var pageSelect = h("select", { class: "input" }, data.pages.map(function (p) {
-        return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
+        return h("option", { value: p.file, text: p.label });
       }));
       pageSelect.value = data.page.file;
       pageSelect.addEventListener("change", function () { undoStack = []; redoStack = []; load(pageSelect.value); });
@@ -6995,7 +7048,7 @@
 
       holder.appendChild(h("div", { class: "card builder-toolbar" }, [
         h("button", { class: "btn btn-small btn-ghost", type: "button", text: "← Dashboard", onclick: function () { state.view = "dashboard"; renderShell(); } }),
-        h("label", { class: "builder-page-pick" }, [h("span", { text: "Page" }), pageSelect]),
+        h("label", { class: "builder-page-pick" }, [h("span", { text: "Page:" }), pageSelect]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Preview size" }, [desktopBtn, tabletBtn, phoneBtn]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Canvas zoom" }, [zoomOutBtn, zoomLabelBtn, zoomInBtn, zoom100Btn]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Undo and redo" }, [undoBtn, redoBtn]),

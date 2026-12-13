@@ -804,3 +804,8 @@ body:has(.shell.builder-full) .bottom-tabs{display:none!important}
 .kelik-live-api .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
 .kelik-live-api .snippet{overflow:auto;max-width:100%;box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere}
 .kelik-live-api a{overflow-wrap:anywhere}
+
+/* Hosted-born screens (Forms/SEO/Data/Health/Diagnostics/QA/
+   Deploy/Source) — same snippet + source-editor design as hosted. */
+pre.snippet{background:#0d1b2e;color:#dceaff;border-radius:10px;padding:12px 14px;overflow-x:auto;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.source-editor{width:100%;min-height:55dvh;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;tab-size:2;box-sizing:border-box}

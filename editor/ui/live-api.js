@@ -1,11 +1,14 @@
 /* Kelik Live API — shared byte-identical screen for localhost
-   Studio and hosted Studio (parity lock). It talks directly to
-   the website owner's generated database API: content, products
-   and orders live in the owner's MySQL/Postgres database, so
-   edits here reach the published static site on its next fetch
-   with no rebuild and no redeploy. The password is never stored;
-   only the API address/email (localStorage) and the short-lived
-   sign-in token (sessionStorage) are kept. */
+   Studio and hosted Studio (parity lock). Content, products and
+   orders live in the owner's MySQL/Postgres database, so edits
+   here reach the published static site on its next fetch with no
+   rebuild and no redeploy.
+   No manual API address, ever: localhost/live-admin Studio passes
+   its same-origin route (options.localBase) and the already
+   signed-in Studio session is the sign-in; hosted Studio passes
+   the website's configured sql.apiUrl (options.apiUrl). Only the
+   hosted owner/editor password sign-in remains, and the password
+   is never stored. */
 (function () {
   "use strict";
   var LS_API = "kelik-live-api-url";
@@ -62,46 +65,61 @@
       /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[A-Za-z0-9._~%/-]*)?$/i.test(url);
   }
 
-  function render(container) {
+  function render(container, options) {
+    options = options || {};
     container.innerHTML = "";
     container.classList.add("kelik-live-api");
     /* Styles live in the Studio stylesheet (admin.css / studio.css,
        .kelik-live-api rules) — an injected <style> element is blocked
        by the localhost Studio CSP (style-src 'self'), which left this
        screen unstyled and overflowing on phones. */
-    var apiUrl = "";
+    var localBase = typeof options.localBase === "string" ? options.localBase.replace(/\/+$/, "") : "";
+    var autoLocal = localBase !== "";
+    var apiUrl = autoLocal ? localBase : "";
     var email = "";
     var token = "";
     try {
-      apiUrl = localStorage.getItem(LS_API) || "";
+      if (!autoLocal) {
+        // Automatic address only: the website's configured
+        // sql.apiUrl, else the address saved by an older Studio.
+        var configured = typeof options.apiUrl === "string" ? options.apiUrl.trim().replace(/\/+$/, "") : "";
+        var saved = localStorage.getItem(LS_API) || "";
+        apiUrl = validApiUrl(configured) ? configured : validApiUrl(saved) ? saved : "";
+        if (apiUrl) localStorage.setItem(LS_API, apiUrl);
+      }
       email = localStorage.getItem(LS_EMAIL) || "";
-      token = sessionStorage.getItem(SS_TOKEN) || "";
+      token = autoLocal ? "" : sessionStorage.getItem(SS_TOKEN) || "";
     } catch (e) { /* private mode */ }
+    function signedIn() { return autoLocal || !!token; }
     var state = { content: [], products: [], orders: [], forms: [], formsUnavailable: false, tab: "content" };
     var status = el("p", { class: "sub", role: "status", text: "" });
     var body = el("div", {});
 
     function base() { return apiUrl.replace(/\/+$/, ""); }
     function say(text) { status.textContent = text; }
+    var studioCsrf = typeof options.csrf === "string" ? options.csrf : "";
     function request(path, options) {
       options = options || {};
       return fetch(base() + path, {
         method: options.method || "GET",
+        credentials: "same-origin",
         headers: Object.assign(
           { "Content-Type": "application/json", Accept: "application/json" },
           token && options.auth !== false ? { Authorization: "Bearer " + token } : {},
+          autoLocal && studioCsrf && (options.method || "GET") !== "GET"
+            ? { "x-kelik-csrf": studioCsrf } : {},
         ),
         cache: "no-store",
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       }).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) throw new Error((data.error && data.error.message) || ("Request failed (" + res.status + ")"));
+          if (!res.ok) throw new Error((data.error && data.error.message) || (typeof data.error === "string" ? data.error : "") || data.message || ("Request failed (" + res.status + ")"));
           return data;
         });
       });
     }
     function loadAll() {
-      if (!token) { draw(); return Promise.resolve(); }
+      if (!signedIn()) { draw(); return Promise.resolve(); }
       say("Loading live content, products and orders…");
       return Promise.all([
         request("/admin/live/content"),
@@ -265,10 +283,12 @@
 
     function draw() {
       body.innerHTML = "";
-      if (!token) {
+      if (!signedIn()) {
         body.appendChild(el("section", { class: "card" }, [
-          el("h3", { text: "Sign in to your website database" }),
-          el("p", { class: "sub", text: "Use the owner/editor login stored in your own MySQL/Postgres database. Your password is sent only to your API and is never stored here." }),
+          el("h3", { text: apiUrl ? "Sign in to your website database" : "Live API is not connected yet" }),
+          el("p", { class: "sub", text: apiUrl
+            ? "Use the owner/editor login stored in your own MySQL/Postgres database. Your password is sent only to your API and is never stored here."
+            : "The API address is set automatically from your website settings (sql.apiUrl in kelik.json) when the database API is deployed — there is nothing to type here. Connect the database and publish once, then reopen this screen." }),
         ]));
         return;
       }
@@ -297,32 +317,24 @@
       }
     }
 
-    var apiInput = input(apiUrl, "url", "https://api.example.co.uk");
     var emailInput = input(email, "email", "owner@example.co.uk");
     var passwordInput = input("", "password", "Database owner password");
     passwordInput.setAttribute("autocomplete", "current-password");
     var testBtn = el("button", { class: "btn btn-ghost", type: "button", text: "Test connection" });
     testBtn.addEventListener("click", function () {
-      apiUrl = apiInput.value.trim();
-      if (!validApiUrl(apiUrl)) { say("API address must be https (http only for localhost), with no password, query or fragment."); return; }
+      if (!apiUrl) { say("No Live API address is configured for this website yet."); return; }
       say("Testing…");
       request("/health", { auth: false }).then(function (data) {
         say("Connected to your " + (data.backend || "database") + " API.");
-      }).catch(function (err) { say("Could not reach that API: " + err.message); });
+      }).catch(function (err) { say("Could not reach the API: " + err.message); });
     });
     var signInBtn = el("button", { class: "btn", type: "button", text: "Sign in" });
     signInBtn.addEventListener("click", function () {
-      var nextApiUrl = apiInput.value.trim();
       email = emailInput.value.trim();
-      if (!validApiUrl(nextApiUrl)) {
-        say("API address must be https (http only for localhost), with no password, query or fragment.");
+      if (!validApiUrl(apiUrl)) {
+        say("No Live API address is configured for this website yet.");
         return;
       }
-      if (nextApiUrl.replace(/\/+$/, "") !== apiUrl.replace(/\/+$/, "")) {
-        token = "";
-        try { sessionStorage.removeItem(SS_TOKEN); } catch (e) { /* ignore */ }
-      }
-      apiUrl = nextApiUrl;
       say("Signing in…");
       request("/auth/login", { method: "POST", auth: false, body: { email: email, password: passwordInput.value } })
         .then(function (data) {
@@ -346,25 +358,39 @@
       draw();
     });
 
-    container.appendChild(el("h2", { text: "Live API" }));
+    container.appendChild(el("h1", { text: "Live API" }));
     container.appendChild(el("p", {
       class: "sub",
       text: "Content, products, orders and form enquiries in your own database. Edit here and the published site updates without rebuilding or redeploying. The static site reads /live/content and /live/products; checkout posts to /live/orders and a form with no ACTION posts to /live/forms; orders and enquiries are private to owner/editor sign-ins.",
     }));
-    container.appendChild(el("section", { class: "card" }, [
-      el("h3", { text: "Your database API" }),
-      field("API address", apiInput, "The public address of the generated Kelik API. Put the same address in kelik.json as sql.apiUrl, then build/publish once; after that, edits here need no redeploy."),
-      field("Owner/editor email", emailInput),
-      field("Password", passwordInput, "Never stored in Studio."),
-      testBtn, signInBtn, signOutBtn,
-      el("pre", {
+    var cardChildren = [el("h3", { text: "Your database API" })];
+    if (autoLocal) {
+      cardChildren.push(el("p", {
+        class: "sub",
+        text: "Connected automatically through this Studio" +
+          (options.username ? " — signed in as " + options.username : "") +
+          ". No API address to type and no second password: your Studio sign-in is the sign-in, and edits save straight to this website's database.",
+      }));
+      cardChildren.push(testBtn);
+    } else if (apiUrl) {
+      cardChildren.push(el("p", { class: "sub", text: "API address (automatic, from your website settings): " + apiUrl }));
+      cardChildren.push(field("Owner/editor email", emailInput));
+      cardChildren.push(field("Password", passwordInput, "Never stored in Studio."));
+      cardChildren.push(testBtn, signInBtn, signOutBtn);
+    } else {
+      cardChildren.push(el("p", {
+        class: "sub",
+        text: "No API address is configured yet. It is added automatically to your website settings (sql.apiUrl in kelik.json) when the database API is deployed — you never type it here.",
+      }));
+      cardChildren.push(el("pre", {
         class: "snippet",
         text: '"sql": { "apiUrl": "https://api.example.co.uk" }\n\nAPI environment (server only, never in the page):\nDATABASE_URL=…\nKELIK_API_SECRET=… (32+ characters)',
-      }),
-    ]));
+      }));
+    }
+    container.appendChild(el("section", { class: "card" }, cardChildren));
     container.appendChild(status);
     container.appendChild(body);
-    if (token && apiUrl) loadAll(); else draw();
+    if (signedIn() && apiUrl) loadAll(); else draw();
   }
 
   window.KelikLiveApi = { render: render };

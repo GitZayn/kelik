@@ -52,7 +52,20 @@
     return h("button", { class: "btn" + (primary ? " btn-primary" : ""), type: "button", text: label, onclick: onClick });
   }
   function card(title, children) {
-    return h("div", { class: "card" }, [h("h2", { text: title })].concat(children));
+    /* No title = no inner heading: screens whose card heading
+       would exactly repeat the H1 (Sections library, Menus,
+       Site settings) pass "" so the heading appears once,
+       same as hosted Studio. */
+    return h("div", { class: "card" },
+      (title ? [h("h2", { text: title })] : []).concat(children));
+  }
+  /* User-visible page address: clean URL only, never the file
+     name (index.html -> /, contact.html -> /contact/). */
+  function cleanPath(path) {
+    var p = String(path || "").replace(/^\/+/, "").replace(/\.html?$/i, "");
+    if (p === "" || p === "index") return "/";
+    p = p.replace(/\/index$/i, "");
+    return "/" + p + "/";
   }
 
   var msgBox = null;
@@ -98,7 +111,7 @@
 
   /* ---------------- Library ---------------- */
   function renderLibrary(main) {
-    var pageSelect = select(view.pages.map(function (p) { return { value: p.file, label: p.label + " (" + p.path + ")" }; }),
+    var pageSelect = select(view.pages.map(function (p) { return { value: p.file, label: p.label + " (" + cleanPath(p.path) + ")" }; }),
       view.pages[0] && view.pages[0].file, function () {});
     var position = textInput("1", { type: "number", min: "0" });
     var starterCards = view.starterPatterns.map(function (p) {
@@ -153,7 +166,7 @@
     });
     var sectionIndex = textInput("1", { type: "number", min: "0" });
     var sectionName = textInput("", { placeholder: "Name" });
-    main.appendChild(card("Sections library", [
+    main.appendChild(card("", [
       h("p", { class: "sub", text: "Starter packs (hero, pricing, FAQ, call to action…) and your saved sections. Inserting copies the section; synced blocks stay connected." }),
       field("Insert into page", pageSelect),
       field("At section position (0 = top)", position),
@@ -341,7 +354,7 @@
     if (/^(https?:\/\/|mailto:|tel:|#)/i.test(value)) return null;
     if (/^\/(?:[?#][^\s"']*)?$/.test(value)) return null; // "/" = home page
     if (/^(?:\.{0,2}\/)?[a-z0-9][a-z0-9\-._~\/]*(?:[?#][^\s"']*)?$/i.test(value) && value.indexOf("..") === -1) return null;
-    return "Use a page address like about.html, a full https:// address, mailto:, tel: or a #anchor.";
+    return "Use a page address like about/, a full https:// address, mailto:, tel: or a #anchor.";
   }
   function menuPageKey(path) {
     return String(path || "").trim().replace(/\\/g, "/").replace(/^\.?\//, "")
@@ -408,7 +421,7 @@
         ]));
       });
       var label = textInput("");
-      var url = textInput("", { placeholder: "about.html or https://…" });
+      var url = textInput("", { placeholder: "about/ or https://…" });
       var parent = select(
         [{ value: "", label: "Top level" }].concat(flatten(menu.items, 1, []).map(function (row) {
           return { value: row.item.id, label: new Array(row.depth).join("— ") + row.item.label };
@@ -469,7 +482,7 @@
       )));
     });
     children.push(btn("Apply menus", function () { save(null, "Menus applied as a draft."); }, true));
-    main.appendChild(card("Menus", children));
+    main.appendChild(card("", children));
   }
   function stripItem(items, id) {
     return items.filter(function (i) { return i.id !== id; }).map(function (i) {
@@ -583,8 +596,8 @@
     var hide = h("input", { type: "checkbox" });
     hide.checked = !!s.hideFromSearch;
     hide.addEventListener("change", function () { s.hideFromSearch = hide.checked; });
-    main.appendChild(card("Site settings", [
-      h("p", { class: "sub", text: "General settings for the whole website. Language and search visibility are written into every page; the homepage choice swaps index.html and redirects the old address." }),
+    main.appendChild(card("", [
+      h("p", { class: "sub", text: "General settings for the whole website. Language and search visibility are written into every page; the homepage choice swaps the home page and redirects the old address." }),
       field("Site title", input(s.title, function (v) { s.title = v; })),
       field("Tagline", input(s.tagline, function (v) { s.tagline = v; })),
       field("Language", input(s.language, function (v) { s.language = v; })),
@@ -602,13 +615,13 @@
       )),
       field("Homepage", select(
         [{ value: "", label: "Current homepage" }].concat(view.pages.map(function (p) {
-          return { value: p.file, label: p.label + " (" + p.path + ")" };
+          return { value: p.file, label: p.label + " (" + cleanPath(p.path) + ")" };
         })),
         s.homepageFile, function (v) { s.homepageFile = v; },
       )),
       field("Permalink structure", select(
-        [["postname", "Page name — about.html"], ["date-postname", "Date + name (blog) — blog/2026/12/post.html"],
-         ["plain", "Plain — page-2.html"]].map(function (p) { return { value: p[0], label: p[1] }; }),
+        [["postname", "Page name — about/"], ["date-postname", "Date + name (blog) — blog/2026/12/post/"],
+         ["plain", "Plain — page-2/"]].map(function (p) { return { value: p[0], label: p[1] }; }),
         s.permalinkStructure, function (v) { s.permalinkStructure = v; },
       )),
       h("label", {}, [hide, " Hide this site from search engines"]),
@@ -627,9 +640,9 @@
       var slug = textInput("", { placeholder: "new-name" });
       children.push(h("div", { class: "field" }, [
         h("strong", { text: p.label }),
-        h("span", { class: "sub", text: " " + p.path + " " }),
+        h("span", { class: "sub", text: " " + cleanPath(p.path) + " " }),
         p.path === "index.html"
-          ? h("span", { class: "hint", text: "Home page — always index.html" })
+          ? h("span", { class: "hint", text: "Home page — always /" })
           : h("span", {}, [slug, btn("Rename + redirect", function () {
               save({ kind: "rename-page", file: p.file, slug: slug.value }, "Page renamed; old address redirects.");
             })]),
@@ -646,8 +659,8 @@
         }),
       ]));
     });
-    var from = textInput("", { placeholder: "old-page.html" });
-    var to = textInput("", { placeholder: "new-page.html" });
+    var from = textInput("", { placeholder: "old-page/" });
+    var to = textInput("", { placeholder: "new-page/" });
     var status = select(
       [["301", "301 — moved permanently"], ["302", "302 — moved temporarily"],
        ["307", "307 — temporary, keep method"], ["308", "308 — permanent, keep method"]]
