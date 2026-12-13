@@ -14,16 +14,38 @@ or writes no files — tools operate only on the inputs they are given.
 
 ```bash
 npm install -g kelik        # provides `kelik` and `kelik-mcp`
-# or, without installing:
-npx -y kelik-mcp
+# or, without installing (the -p kelik matters — see below):
+npx -y -p kelik kelik-mcp
 ```
+
+> **Package-name warning.** `kelik-mcp` is a *bin inside the
+> `kelik` package*, not a separate npm package — as of this
+> writing no package named `kelik-mcp` exists on npm. Never run
+> `npx kelik-mcp` without `-p kelik`: npx would fetch whatever
+> package registers that name, which would not be Kelik. The
+> only official package is **`kelik`**
+> (repository `github.com/GitZayn/kelik`).
+>
+> **Provenance, honestly.** Kelik is published to npm from a
+> maintainer account; releases do **not** currently carry npm
+> provenance attestations (no Sigstore build attestation), and
+> whether the publishing account has two-factor authentication
+> enabled is not publicly verifiable from the registry — Kelik
+> does not claim either. What you can check: the package name
+> is exactly `kelik`, the repository field points at
+> `github.com/GitZayn/kelik`, and npm's registry signatures /
+> `dist.integrity` hash pin the tarball you downloaded. For a
+> reproducible install, pin an exact version
+> (`npx -y -p kelik@<version> kelik-mcp`) and review the diff
+> before upgrading, as with any tool that runs as your agent's
+> child process.
 
 ## Connect your agent
 
 ### Claude Code
 
 ```bash
-claude mcp add kelik -- npx -y kelik-mcp
+claude mcp add kelik -- npx -y -p kelik kelik-mcp
 ```
 
 or add to `.mcp.json` in your project:
@@ -31,7 +53,7 @@ or add to `.mcp.json` in your project:
 ```json
 {
   "mcpServers": {
-    "kelik": { "command": "npx", "args": ["-y", "kelik-mcp"] }
+    "kelik": { "command": "npx", "args": ["-y", "-p", "kelik", "kelik-mcp"] }
   }
 }
 ```
@@ -43,7 +65,7 @@ Settings → MCP → Add new MCP server, or `.cursor/mcp.json`:
 ```json
 {
   "mcpServers": {
-    "kelik": { "command": "npx", "args": ["-y", "kelik-mcp"] }
+    "kelik": { "command": "npx", "args": ["-y", "-p", "kelik", "kelik-mcp"] }
   }
 }
 ```
@@ -134,12 +156,21 @@ applies automatically.
   sites follow Kelik's honesty rules: no invented prices, no fake
   form success, no service-role keys in output (the verifier scans
   for them).
+- **`kelik.json` is untrusted input.** A project map handed to
+  `kelik_compile` / `kelik_repair` / `kelik_qa` is preflighted:
+  plugin declarations are refused (MCP never loads or executes
+  plugin code named by project config), secret-shaped values
+  anywhere in `kelik.json` are refused by key path without being
+  echoed, data-endpoint URLs must be https without embedded
+  credentials, and file/path fields must stay inside the
+  project. Compile plugin projects with the CLI in a checkout
+  you trust.
 - **Deterministic.** Same inputs → byte-identical outputs, proof
   records included, so an agent's work is reproducible and auditable.
 
 ## Troubleshooting
 
-- **`kelik-mcp: command not found`** — use `npx -y kelik-mcp`, or
+- **`kelik-mcp: command not found`** — use `npx -y -p kelik kelik-mcp`, or
   install globally: `npm install -g kelik`.
 - **Client shows no tools** — check the server starts standalone:
   `echo '{"jsonrpc":"2.0","id":1,"method":"ping"}' | kelik-mcp`

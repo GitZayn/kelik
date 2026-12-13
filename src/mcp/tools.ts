@@ -18,6 +18,7 @@ import { buildProofReport } from "../proof-report.js";
 import { explain } from "../explain.js";
 import { hasErrors, type Diagnostic } from "../diagnostics.js";
 import { expandA11yChecks } from "../proof.js";
+import { isLiveUrlAllowed, isSecretShapedKey } from "../live/model.js";
 import { buildLanguageCard } from "./language-card.js";
 import {
   buildProject,
@@ -145,6 +146,126 @@ function invalid(message: string): McpToolResult {
   return { data: { ok: false, error: message }, isError: true };
 }
 
+/* ------------------------------------------------------------------ */
+/* kelik.json trust preflight                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A project file map is untrusted input: an agent may be handed a
+ * kelik.json it did not write. The in-memory build never reads
+ * plugin paths from disk (buildProject ignores "plugins"), but
+ * this preflight makes the trust boundary explicit and fails
+ * closed instead of silently ignoring config:
+ *  - file-map keys and kelik.json path fields must stay inside
+ *    the project (no absolute paths, no `..` escapes);
+ *  - "plugins" is refused outright — MCP never loads or executes
+ *    plugin code named by kelik.json (the CLI in a trusted
+ *    project is the plugin route);
+ *  - secret-shaped values anywhere in kelik.json (sb_secret_,
+ *    service-role JWT, sk_live…, GitHub tokens) are refused by
+ *    key path, never echoed — they must not be compiled into a
+ *    page or sent to a configured data endpoint;
+ *  - live/supabase/sql endpoint URLs must be https (http only
+ *    for localhost) with no embedded credentials.
+ * Returns a problem description, or null when the map is clean.
+ */
+export function projectTrustProblem(files: ProjectFiles): string | null {
+  const pathEscapes = (p: string): boolean => {
+    const norm = p.replace(/\\/g, "/");
+    return (
+      norm.startsWith("/") ||
+      /^[a-zA-Z]:/.test(norm) ||
+      norm.split("/").includes("..")
+    );
+  };
+  for (const key of Object.keys(files)) {
+    if (pathEscapes(key)) return `file path "${key}" escapes the project — MCP file maps use project-relative paths only`;
+  }
+  const raw = files["kelik.json"];
+  if (raw === undefined) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.replace(/^﻿/, ""));
+  } catch {
+    return "kelik.json is not valid JSON — refusing to guess at project config";
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return "kelik.json must be a JSON object";
+  }
+  const record = parsed as Record<string, unknown>;
+  if (Array.isArray(record.plugins) && record.plugins.length > 0) {
+    return "kelik.json declares plugins — MCP never loads plugin code from project config (plugin paths are not read or executed here); compile plugin projects with the CLI in a trusted checkout";
+  }
+  const secretAt = (value: unknown, at: string): string | null => {
+    if (typeof value === "string") return isSecretShapedKey(value) ? at : null;
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        const hit = secretAt(value[i], `${at}[${i}]`);
+        if (hit) return hit;
+      }
+    } else if (value !== null && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const hit = secretAt(v, at ? `${at}.${k}` : k);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const secretPath = secretAt(record, "");
+  if (secretPath) {
+    return `kelik.json "${secretPath}" contains a secret-shaped key — secret keys stay in your own backend/hosting environment, never in project config; remove it and rotate it`;
+  }
+  const endpoint = (section: string, key: string): string | null => {
+    const sec = record[section];
+    if (sec === null || typeof sec !== "object" || Array.isArray(sec)) return null;
+    const value = (sec as Record<string, unknown>)[key];
+    if (typeof value !== "string" || value.trim() === "") return null;
+    return isLiveUrlAllowed(value.trim())
+      ? null
+      : `kelik.json "${section}.${key}" must be an https URL without embedded credentials (http only for localhost)`;
+  };
+  for (const [section, key] of [
+    ["live", "url"],
+    ["live", "readUrl"],
+    ["supabase", "url"],
+    ["sql", "apiUrl"],
+  ] as const) {
+    const problem = endpoint(section, key);
+    if (problem) return problem;
+  }
+  const pathFields: [string, unknown][] = [
+    ["entry", record.entry],
+    ["styles", record.styles],
+    ["outDir", record.outDir],
+  ];
+  if (record.layouts !== null && typeof record.layouts === "object" && !Array.isArray(record.layouts)) {
+    for (const [k, v] of Object.entries(record.layouts as Record<string, unknown>)) {
+      pathFields.push([`layouts.${k}`, v]);
+    }
+  }
+  if (Array.isArray(record.pages)) {
+    record.pages.forEach((p, i) => {
+      if (p !== null && typeof p === "object") {
+        pathFields.push([`pages[${i}].file`, (p as Record<string, unknown>).file]);
+        pathFields.push([`pages[${i}].path`, (p as Record<string, unknown>).path]);
+      }
+    });
+  }
+  if (record.components !== null && typeof record.components === "object" && !Array.isArray(record.components)) {
+    for (const [k, v] of Object.entries(record.components as Record<string, unknown>)) {
+      if (v !== null && typeof v === "object") {
+        pathFields.push([`components.${k}.file`, (v as Record<string, unknown>).file]);
+      }
+    }
+  }
+  for (const [field, value] of pathFields) {
+    if (typeof value === "string" && pathEscapes(value)) {
+      return `kelik.json "${field}" escapes the project — project-relative paths only`;
+    }
+  }
+  return null;
+}
+
 function qaJson(report: QaReport, full: boolean): Record<string, unknown> {
   const checks = full
     ? report.checks
@@ -228,6 +349,8 @@ function compileHandler(args: Record<string, unknown>): McpToolResult {
   if (args.files !== undefined) {
     const files = asFiles(args);
     if (!files) return invalid("files must be an object mapping paths to string contents");
+    const trust = projectTrustProblem(files);
+    if (trust) return invalid(trust);
     const build = buildProject(files);
     return {
       data: {
@@ -476,6 +599,8 @@ const repairTool: McpToolDefinition = {
 function repairHandler(args: Record<string, unknown>): McpToolResult {
   const files = asFiles(args);
   if (!files) return invalid("provide either source (string) or files (object)");
+  const trust = projectTrustProblem(files);
+  if (trust) return invalid(trust);
   const maxIterations = typeof args.maxIterations === "number" ? args.maxIterations : undefined;
   const { files: repaired, report } = repairProjectFiles(files, { maxIterations });
   const single = args.files === undefined;
@@ -520,6 +645,8 @@ const qaTool: McpToolDefinition = {
 async function qaHandler(args: Record<string, unknown>): Promise<McpToolResult> {
   const files = asFiles(args);
   if (!files) return invalid("provide either source (string) or files (object)");
+  const trust = projectTrustProblem(files);
+  if (trust) return invalid(trust);
   const report = await qaProjectFiles(files, { browser: args.browser === true, outDir: null });
   return { data: qaJson(report, args.full === true) };
 }

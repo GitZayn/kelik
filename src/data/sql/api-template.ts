@@ -26,7 +26,7 @@
  */
 
 import { effectivePermits, type DataTableSchema } from "../schema.js";
-import { sqlIdent, type SqlDialect } from "./sqlgen.js";
+import { sqlIdent, sqlPrefix, type SqlDialect } from "./sqlgen.js";
 
 export type SqlApiTarget = "vercel" | "worker";
 
@@ -62,6 +62,7 @@ export interface SqlApiConfig {
 
 /** Build the allowlist config embedded in the generated API. */
 export function sqlApiConfig(tables: DataTableSchema[], prefix = ""): SqlApiConfig {
+  prefix = sqlPrefix(prefix);
   return {
     usersTable: `${prefix === "" ? "kelik_" : prefix}users`,
     tables: tables.map((table) => {
@@ -109,11 +110,41 @@ function createKelikSqlApi(options: any): any {
   const tables: Record<string, any> = {};
   for (const t of CONFIG.tables) tables[t.name] = t;
   const loginAttempts = new Map<string, number[]>();
+  const submitAttempts = new Map<string, number[]>();
+  // Bounded rate-limit bookkeeping: prune expired windows and cap
+  // the map so rotating IPs/emails cannot grow it without bound
+  // (memory exhaustion on a long-lived instance).
+  function rateLimited(map: Map<string, number[]>, key: string, limit: number, windowMs: number): boolean {
+    const now = Date.now();
+    if (map.size > 10000) {
+      for (const [k, times] of map) {
+        if (times.every((t) => now - t >= windowMs)) map.delete(k);
+      }
+      if (map.size > 10000) map.clear();
+    }
+    const attempts = (map.get(key) || []).filter((t) => now - t < windowMs);
+    if (attempts.length >= limit) {
+      map.set(key, attempts);
+      return true;
+    }
+    attempts.push(now);
+    map.set(key, attempts);
+    return false;
+  }
+  function clientIp(request: any): string {
+    return request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "unknown";
+  }
 
   function corsHeaders(request: any): Record<string, string> {
     const origin = request.headers.get("origin");
     return {
-      "Access-Control-Allow-Origin": allowedOrigin === "*" ? "*" : origin || allowedOrigin,
+      // Reflect only the configured origin. Reflecting *any*
+      // Origin would silently turn a locked-down deployment into
+      // a wildcard one (bearer tokens are not cookies, but queue
+      // submission and login should not be callable cross-site
+      // from arbitrary pages when the owner set an origin).
+      "Access-Control-Allow-Origin":
+        allowedOrigin === "*" ? "*" : origin === allowedOrigin ? origin : allowedOrigin,
       "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Authorization, Content-Type",
       "Access-Control-Max-Age": "86400",
@@ -213,8 +244,24 @@ function createKelikSqlApi(options: any): any {
     } catch {
       return null;
     }
-    if (!payload || typeof payload.exp !== "number" || payload.exp < Math.floor(Date.now() / 1000)) return null;
-    return { id: String(payload.sub), email: String(payload.email || ""), role: String(payload.role || "staff") };
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      !payload ||
+      typeof payload.sub !== "string" ||
+      payload.sub === "" ||
+      typeof payload.email !== "string" ||
+      payload.email === "" ||
+      typeof payload.exp !== "number" ||
+      payload.exp < nowSec ||
+      (typeof payload.iat === "number" && payload.iat > nowSec + 60)
+    ) {
+      return null;
+    }
+    // The role claim is NOT trusted: the handler re-reads the
+    // user row and uses the database role, so demotion, deletion
+    // or an email change takes effect immediately instead of at
+    // token expiry (12h). No default role is invented here.
+    return { id: payload.sub, email: payload.email, role: "" };
   }
   async function verifyPassword(password: string, stored: string): Promise<boolean> {
     const parts = String(stored || "").split("$");
@@ -223,6 +270,7 @@ function createKelikSqlApi(options: any): any {
     if (!Number.isInteger(iterations) || iterations < 1000 || iterations > 2000000) return false;
     const salt = b64Decode(parts[2] as string);
     const expected = b64Decode(parts[3] as string);
+    if (salt.length < 8 || salt.length > 64 || expected.length < 16 || expected.length > 64) return false;
     const material = await crypto.subtle.importKey("raw", utf8(password), "PBKDF2", false, ["deriveBits"]);
     const bits = await crypto.subtle.deriveBits(
       { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
@@ -235,7 +283,7 @@ function createKelikSqlApi(options: any): any {
   /* ---- SQL construction: identifiers from the allowlist only,
          every value a bound parameter ---- */
   function qid(name: string): string {
-    if (!/^[a-z0-9_]+$/.test(name)) throw new Error("invalid identifier");
+    if (!/^[A-Za-z0-9_]+$/.test(name)) throw new Error("invalid identifier");
     return DIALECT === "mysql" ? "`" + name + "`" : '"' + name + '"';
   }
   function makeParams(): any {
@@ -464,10 +512,13 @@ function createKelikSqlApi(options: any): any {
         if (field.private && !roleIn(table.permits.read, user)) {
           return { sql: "", params: [], error: "cannot search private field: " + name };
         }
+        // Escape LIKE wildcards: a search for "%" must match a
+        // literal percent, not every row (existence oracle).
+        const like = "%" + search.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_") + "%";
         if (DIALECT === "mysql") {
-          parts.push("LOWER(CAST(" + qid(field.sqlName) + " AS CHAR)) LIKE " + params.add("%" + search.toLowerCase() + "%"));
+          parts.push("LOWER(CAST(" + qid(field.sqlName) + " AS CHAR)) LIKE " + params.add(like.toLowerCase()) + " ESCAPE '\\\\'");
         } else {
-          parts.push(qid(field.sqlName) + "::text ILIKE " + params.add("%" + search + "%"));
+          parts.push(qid(field.sqlName) + "::text ILIKE " + params.add(like) + " ESCAPE '\\'");
         }
       }
       conditions.push("(" + parts.join(" OR ") + ")");
@@ -482,23 +533,33 @@ function createKelikSqlApi(options: any): any {
   }
 
   /* ---- route handlers ---- */
+  // Read the body with a real byte cap: Content-Length can be
+  // absent (chunked) or lying, so the header check in the
+  // handler is only a fast path.
+  async function readJson(request: any): Promise<any> {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > 65536) {
+      const err: any = new Error("too_large");
+      err.code = "too_large";
+      throw err;
+    }
+    return JSON.parse(fromUtf8(new Uint8Array(buffer)));
+  }
   async function handleLogin(request: any): Promise<any> {
     let body: any = null;
     try {
-      body = await request.json();
-    } catch {
+      body = await readJson(request);
+    } catch (err: any) {
+      if (err && err.code === "too_large") return fail(request, 413, "too_large", "Request body is too large");
       return fail(request, 400, "bad_json", "Request body must be JSON");
     }
     const email = String(body?.email || "").trim().toLowerCase();
     const password = String(body?.password || "");
     if (!email || !password) return fail(request, 400, "missing_credentials", "Email and password are required");
-    const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "unknown";
-    const key = ip + "|" + email;
-    const now = Date.now();
-    const attempts = (loginAttempts.get(key) || []).filter((t) => now - t < 600000);
-    if (attempts.length >= 10) return fail(request, 429, "rate_limited", "Too many sign-in attempts; wait a few minutes");
-    attempts.push(now);
-    loginAttempts.set(key, attempts);
+    const key = clientIp(request) + "|" + email;
+    if (rateLimited(loginAttempts, key, 10, 600000)) {
+      return fail(request, 429, "rate_limited", "Too many sign-in attempts; wait a few minutes");
+    }
     const params = makeParams();
     const rows = await run(
       "SELECT " + qid("id") + ", " + qid("email") + ", " + qid("password_hash") + ", " + qid("role") +
@@ -506,7 +567,14 @@ function createKelikSqlApi(options: any): any {
       params.list,
     );
     const user = rows[0];
-    if (!user || !(await verifyPassword(password, String(user.password_hash || "")))) {
+    // Always run PBKDF2, even for an unknown email, so response
+    // timing does not enumerate which emails have accounts.
+    const stored =
+      user && user.password_hash
+        ? String(user.password_hash)
+        : "pbkdf2$600000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    const passwordOk = await verifyPassword(password, stored);
+    if (!user || !passwordOk) {
       return fail(request, 401, "bad_credentials", "Email or password is incorrect");
     }
     loginAttempts.delete(key);
@@ -560,7 +628,14 @@ function createKelikSqlApi(options: any): any {
     else if (sortField === "status" && table.submit === "queue") sortColumn = "status";
     else {
       const field = fieldByName(table, sortField);
-      if (field) sortColumn = field.sqlName;
+      if (field) {
+        // Sorting by a PRIVATE field leaks its ordering to callers
+        // who may not see it (same oracle as filter/search).
+        if (field.private && !roleIn(table.permits.read, user)) {
+          return fail(request, 400, "bad_query", "cannot sort by private field: " + sortField);
+        }
+        sortColumn = field.sqlName;
+      }
     }
     if (!sortColumn) return fail(request, 400, "bad_query", "unknown sort field: " + sortField);
     const limitRaw = Number(url.searchParams.get("limit") || "100");
@@ -623,14 +698,21 @@ function createKelikSqlApi(options: any): any {
   async function handleCreate(request: any, table: any, user: any): Promise<any> {
     let body: any = null;
     try {
-      body = await request.json();
-    } catch {
+      body = await readJson(request);
+    } catch (err: any) {
+      if (err && err.code === "too_large") return fail(request, 413, "too_large", "Request body is too large");
       return fail(request, 400, "bad_json", "Request body must be JSON");
     }
     const input = body && typeof body.fields === "object" && body.fields !== null ? body.fields : body || {};
     const queueMode = body?.mode === "queue" || (table.submit === "queue" && !user);
     if (!canCreate(table, user, queueMode)) {
       return fail(request, user ? 403 : 401, "forbidden", "Sign in to add records");
+    }
+    // Public form submissions are unauthenticated writes: cap
+    // them per IP+table so a script cannot flood the queue/table.
+    // (In-memory, per instance — a floor, not a WAF.)
+    if (!user && rateLimited(submitAttempts, clientIp(request) + "|" + table.name, 30, 600000)) {
+      return fail(request, 429, "rate_limited", "Too many submissions; wait a few minutes and try again");
     }
     const validated = validateFields(table, input, false);
     if (validated.error) return fail(request, 400, "validation", validated.error);
@@ -661,8 +743,9 @@ function createKelikSqlApi(options: any): any {
       "INSERT INTO " + qid(table.sqlName) + " (" + columns.map(qid).join(", ") + ") VALUES (" + placeholders.join(", ") + ")";
     try {
       await run(sql, params.list);
-    } catch (err: any) {
-      return fail(request, 400, "db_error", "Could not save the record: " + String(err?.message || err));
+    } catch {
+      // Database errors can carry host/SQL detail; never echo them.
+      return fail(request, 400, "db_error", "Could not save the record. Check the values and try again.");
     }
     const row = await fetchRow(table, id);
     return json(request, 201, { record: row ? shapeRow(table, row, user) : { id } });
@@ -674,8 +757,9 @@ function createKelikSqlApi(options: any): any {
     if (!canUpdate(table, user, row)) return fail(request, user ? 403 : 401, "forbidden", "You cannot change this record");
     let body: any = null;
     try {
-      body = await request.json();
-    } catch {
+      body = await readJson(request);
+    } catch (err: any) {
+      if (err && err.code === "too_large") return fail(request, 413, "too_large", "Request body is too large");
       return fail(request, 400, "bad_json", "Request body must be JSON");
     }
     const input = body && typeof body.fields === "object" && body.fields !== null ? body.fields : body || {};
@@ -731,7 +815,7 @@ function createKelikSqlApi(options: any): any {
       if (segments[0] === "api" && segments[1] === "kelik") segments = segments.slice(2);
       if (segments[0] === "health") {
         await run("SELECT 1 AS " + qid("ok"), []);
-        return json(request, 200, { ok: true, backend: DIALECT, tables: Object.keys(tables) });
+        return json(request, 200, { ok: true, backend: DIALECT });
       }
       if (segments[0] === "auth" && segments[1] === "login" && request.method === "POST") {
         return handleLogin(request);
@@ -739,8 +823,23 @@ function createKelikSqlApi(options: any): any {
       let user: any = null;
       const auth = request.headers.get("authorization") || "";
       if (auth.toLowerCase().startsWith("bearer ")) {
-        user = await verifyToken(auth.slice(7).trim());
-        if (!user) return fail(request, 401, "bad_token", "Your sign-in has expired; sign in again");
+        const claimed = await verifyToken(auth.slice(7).trim());
+        if (!claimed) return fail(request, 401, "bad_token", "Your sign-in has expired; sign in again");
+        // Server-side role: re-read the user row on every
+        // authenticated request. The token proves identity; the
+        // database decides the current role (demotion/deletion
+        // applies now, not at token expiry).
+        const params = makeParams();
+        const rows = await run(
+          "SELECT " + qid("id") + ", " + qid("email") + ", " + qid("role") +
+            " FROM " + qid(CONFIG.usersTable || "kelik_users") + " WHERE " + qid("email") + " = " + params.add(claimed.email),
+          params.list,
+        );
+        const row = rows[0];
+        if (!row || String(row.id) !== claimed.id) {
+          return fail(request, 401, "bad_token", "Your sign-in has expired; sign in again");
+        }
+        user = { id: String(row.id), email: String(row.email), role: String(row.role || "") };
       }
       if (segments[0] === "auth" && segments[1] === "me") {
         if (!user) return fail(request, 401, "forbidden", "Sign in first");
@@ -774,8 +873,8 @@ function createKelikSqlApi(options: any): any {
       if (request.method === "PATCH") return handleUpdate(request, table, user, id);
       if (request.method === "DELETE") return handleDelete(request, table, user, id);
       return fail(request, 405, "method", "Method not allowed");
-    } catch (err: any) {
-      return fail(request, 500, "server_error", "The API hit an unexpected error: " + String(err?.message || err));
+    } catch {
+      return fail(request, 500, "server_error", "The API hit an unexpected error.");
     }
   };
 }
@@ -849,7 +948,8 @@ function vercelWrapper(dialect: SqlDialect): string {
     "  const host = req.headers.host || 'localhost';",
     "  const url = 'https://' + host + (req.url || '/');",
     "  const chunks = [];",
-    "  for await (const chunk of req) chunks.push(chunk);",
+    "  let size = 0;",
+    "  for await (const chunk of req) { size += chunk.length; if (size > 65536) { res.statusCode = 413; res.end(JSON.stringify({ error: { code: 'too_large', message: 'Request body is too large' } })); return; } chunks.push(chunk); }",
     "  const body = Buffer.concat(chunks);",
     "  const request = new Request(url, {",
     "    method: req.method,",

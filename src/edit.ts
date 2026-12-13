@@ -189,6 +189,113 @@ export function shiftSpansAfterEdit(
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Embedded-source secret scan                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One secret-shaped string found in source that an edit page would
+ * embed verbatim. Carries only the kind and position — the matched
+ * value is never copied into a diagnostic, log or report.
+ */
+export interface EmbeddedSecretFinding {
+  /** Human-readable kind, e.g. "a Stripe-style secret key". */
+  kind: string;
+  /** Character offset of the match in the source. */
+  index: number;
+  /** Match length in characters (PEM blocks span the whole block). */
+  length: number;
+  /** 1-based line/column of the match start. */
+  line: number;
+  column: number;
+}
+
+const EMBEDDED_SECRET_PATTERNS: { re: RegExp; kind: string }[] = [
+  { re: /\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/g, kind: "a Stripe-style secret key (sk_live/sk_test/rk_/whsec_)" },
+  { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, kind: "a GitHub token" },
+  { re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, kind: "a GitHub token" },
+  { re: /\bsb_secret_[A-Za-z0-9_-]{10,}\b/g, kind: "a Supabase secret key" },
+  { re: /\bAKIA[0-9A-Z]{16}\b/g, kind: "an AWS access key id" },
+  { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, kind: "a Slack token" },
+  { re: /\bAIza[0-9A-Za-z_-]{20,}\b/g, kind: "a Google API key" },
+];
+
+const PEM_BLOCK_RE =
+  /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|$)/g;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
+
+/** True when a JWT's payload claims the Supabase service_role. */
+function isServiceRoleJwt(token: string): boolean {
+  try {
+    const payload = token.split(".")[1] as string;
+    const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const json = decodeURIComponent(
+      atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="))
+        .split("")
+        .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
+        .join(""),
+    );
+    return (JSON.parse(json) as { role?: unknown }).role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Secret-shaped strings anywhere in `source` — comments included.
+ *
+ * Why this exists: KL3166 scans SHOP prop values and KL3030 scans
+ * AST string values, but neither sees comments. A normal compile
+ * drops comments, so a key in a comment stays private; an edit
+ * page (`--edit` / `HEAD EDIT TRUE`) embeds the WHOLE source
+ * verbatim, comment included, publishing that key to every
+ * visitor. The compiler therefore refuses edit mode when this
+ * scan finds anything (KL3030), and codegen redacts as a second
+ * line of defence for direct generate calls.
+ */
+export function embeddedSecretFindings(source: string): EmbeddedSecretFinding[] {
+  const starts = lineStartOffsets(source);
+  const at = (index: number): { line: number; column: number } => {
+    let line = 1;
+    for (let i = 0; i < starts.length; i += 1) {
+      if ((starts[i] as number) <= index) line = i + 1;
+      else break;
+    }
+    return { line, column: index - (starts[line - 1] as number) + 1 };
+  };
+  const findings: EmbeddedSecretFinding[] = [];
+  const push = (kind: string, index: number, length: number): void => {
+    findings.push({ kind, index, length, ...at(index) });
+  };
+  for (const { re, kind } of EMBEDDED_SECRET_PATTERNS) {
+    for (const m of source.matchAll(re)) push(kind, m.index, m[0].length);
+  }
+  for (const m of source.matchAll(PEM_BLOCK_RE)) push("a private key", m.index, m[0].length);
+  for (const m of source.matchAll(JWT_RE)) {
+    if (isServiceRoleJwt(m[0])) push("a Supabase service-role key", m.index, m[0].length);
+  }
+  return findings.sort((a, b) => a.index - b.index);
+}
+
+/**
+ * `source` with every secret-shaped string replaced by same-length
+ * `*`s (newlines preserved), so edit spans keep pointing at the
+ * right literals. Defence in depth for the embedded copy only —
+ * the compiler refuses edit mode outright when findings exist, so
+ * a redacted page should never be the one a user ships.
+ */
+export function redactEmbeddedSecrets(source: string): string {
+  const findings = embeddedSecretFindings(source);
+  if (findings.length === 0) return source;
+  const chars = source.split("");
+  for (const f of findings) {
+    for (let i = f.index; i < f.index + f.length && i < chars.length; i += 1) {
+      if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = "*";
+    }
+  }
+  return chars.join("");
+}
+
 /**
  * The JavaScript twins of escapeKelikString/applySpanEdit, emitted
  * verbatim into edit-mode pages. Keeping the runtime helpers in

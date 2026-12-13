@@ -349,7 +349,14 @@ Further 3.8 boundaries:
 
 ## Security audit — 2026-12-10
 
-An adversarial audit of the 3.3.0 code (token handling,
+**Provenance:** this was a **self-audit** by Kelik's own
+maintainers (AI-assisted), not an independent external audit,
+and it covered only Kelik Data as of 3.3.0 — not the current
+release and not the compiler, edit mode, Live-Data, MCP, proof,
+Shop or Studio/Editor subsystems. See the label at the top of
+`docs/SECURITY-AUDIT-3.3.md` before citing it.
+
+An adversarial self-audit of the 3.3.0 code (token handling,
 authentication, encryption, concurrent writes, GitHub API
 robustness) found and fixed: ciphertexts not bound to their
 context (swappable between fields/records — now AAD-bound,
@@ -387,6 +394,19 @@ offline longer than the tombstone-compaction window (default
 from outside Kelik would still expose in-memory keys during a
 session (auto-lock and `textContent`-only rendering reduce,
 not eliminate, that window).
+
+## npm package provenance
+
+The only official npm package is **`kelik`**
+(`github.com/GitZayn/kelik`); `kelik-mcp` and `kelik-lsp` are
+bins inside it, not separate packages — `npx kelik-mcp` without
+`-p kelik` would fetch an unrelated package if that name is
+ever registered, so always use `npx -y -p kelik kelik-mcp`.
+Releases do not currently carry npm provenance attestations,
+and the publishing account's two-factor status is not publicly
+verifiable from the registry; neither is claimed. Pin exact
+versions and check the package name, repository field and
+`dist.integrity` when installing.
 
 ## Reporting
 

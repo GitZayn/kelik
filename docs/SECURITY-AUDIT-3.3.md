@@ -1,5 +1,19 @@
 # Kelik Data — security audit of 3.3.0
 
+> **Provenance — read this first.** This is a **self-audit**: it
+> was carried out by Kelik's own maintainers (with AI assistance),
+> not by an independent external security firm, and no external
+> auditor has reviewed Kelik. It covers **only** the Kelik Data
+> code as of **3.3.0** (2026-12-10) — the scope in the next
+> paragraph. It is **not** an audit of the current release
+> (3.20.x at the time of this note) and says nothing about the
+> compiler, Click-to-Edit, Live-Data, the MCP server, proof
+> records, Shop, Studio/Editor or any other subsystem added or
+> changed since 3.3.0. Findings below were fixed in that pass
+> with regression tests; later code needs its own review, and
+> this document must not be cited as "Kelik passed a security
+> audit" without the self-audit, scope and version qualifiers.
+
 Date: 2026-12-10. Scope: `src/data/*`, the data runtime embedded
 in compiled pages (`src/data/runtime.ts`), the `kelik db` CLI,
 and the existing test suites, reviewed adversarially in the

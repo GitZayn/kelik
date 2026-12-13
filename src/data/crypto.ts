@@ -153,13 +153,10 @@ function fromBase64Url(text: string): Uint8Array {
 /* ---------------- password encryption ---------------- */
 
 export async function deriveDataKey(password: string, repo: string): Promise<DataKey> {
-  const material = await subtle().importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
+  const passwordBytes = new TextEncoder().encode(password);
+  const material = await subtle()
+    .importKey("raw", passwordBytes, "PBKDF2", false, ["deriveKey"])
+    .finally(() => passwordBytes.fill(0));
   return subtle().deriveKey(
     {
       name: "PBKDF2",
@@ -185,16 +182,29 @@ export interface DataKeys {
   fieldKey: DataKey;
   tokenKey: DataKey;
   legacyKey: () => Promise<DataKey>;
+  /**
+   * Zero the retained password bytes (kept only so the legacy v1
+   * key can be derived lazily). Call on lock/sign-out; afterwards
+   * legacyKey() rejects unless it was already derived. The
+   * derived CryptoKeys themselves are non-extractable and are
+   * dropped by releasing the DataKeys object — WebCrypto offers
+   * no explicit key destruction.
+   */
+  dispose?: () => void;
 }
 
 export async function deriveDataKeys(password: string, repo: string): Promise<DataKeys> {
-  const material = await subtle().importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
+  // The password is retained as bytes (not the immutable string)
+  // solely for lazy legacy-key derivation, so dispose() can zero
+  // it. Every other copy made here is zeroed as soon as WebCrypto
+  // has imported it.
+  const passwordBytes = new TextEncoder().encode(password);
+  const material = await subtle()
+    .importKey("raw", passwordBytes, "PBKDF2", false, ["deriveBits"])
+    .catch((err: unknown) => {
+      passwordBytes.fill(0);
+      throw err;
+    });
   const masterBits = await subtle().deriveBits(
     {
       name: "PBKDF2",
@@ -205,7 +215,9 @@ export async function deriveDataKeys(password: string, repo: string): Promise<Da
     material,
     256,
   );
-  const hkdfMaterial = await subtle().importKey("raw", masterBits, "HKDF", false, ["deriveKey"]);
+  const hkdfMaterial = await subtle()
+    .importKey("raw", masterBits, "HKDF", false, ["deriveKey"])
+    .finally(() => new Uint8Array(masterBits).fill(0));
   const derive = (info: string): Promise<DataKey> =>
     subtle().deriveKey(
       {
@@ -220,13 +232,23 @@ export async function deriveDataKeys(password: string, repo: string): Promise<Da
       ["encrypt", "decrypt"],
     );
   let legacy: Promise<DataKey> | null = null;
+  let disposed = false;
   return {
     repo,
     fieldKey: await derive(FIELD_HKDF_INFO_V2),
     tokenKey: await derive(TOKEN_HKDF_INFO_V2),
     legacyKey: () => {
-      legacy ??= deriveDataKey(password, repo);
+      if (legacy === null) {
+        if (disposed) return Promise.reject(new Error("data keys disposed (locked)"));
+        legacy = deriveDataKey(new TextDecoder().decode(passwordBytes), repo).finally(() =>
+          passwordBytes.fill(0),
+        );
+      }
       return legacy;
+    },
+    dispose: () => {
+      disposed = true;
+      passwordBytes.fill(0);
     },
   };
 }
@@ -391,7 +413,9 @@ export async function deriveSealPublicKey(privateKeyB64: string): Promise<string
 }
 
 async function sealAesKey(sharedSecret: ArrayBuffer, repo: string, v2 = false): Promise<DataKey> {
-  const material = await subtle().importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"]);
+  const material = await subtle()
+    .importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"])
+    .finally(() => new Uint8Array(sharedSecret).fill(0));
   return subtle().deriveKey(
     {
       name: "HKDF",
@@ -419,7 +443,10 @@ export async function sealField(
   ctx?: FieldContext,
 ): Promise<SealedValue> {
   const ownerPublic = await importSealPublicKey(sealPublicKeyB64);
-  const ephemeral = (await subtle().generateKey({ name: "X25519" }, true, [
+  // Non-extractable: only the ephemeral *public* key is exported
+  // (public keys are always exportable); the private half can
+  // never be read back out of WebCrypto.
+  const ephemeral = (await subtle().generateKey({ name: "X25519" }, false, [
     "deriveBits",
   ])) as SubtleKeyPair;
   const shared = await subtle().deriveBits(

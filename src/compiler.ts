@@ -36,7 +36,7 @@ import { analyze, type KnownPages } from "./semantic.js";
 import { generate, type Target } from "./codegen/index.js";
 import { createRegistry, type KelikPlugin } from "./plugins.js";
 import { getProp, type ProgramNode } from "./ast.js";
-import { pageEditEnabled, type EditSpan } from "./edit.js";
+import { embeddedSecretFindings, pageEditEnabled, type EditSpan } from "./edit.js";
 import { formatBytes, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget, type ProofRecord } from "./proof.js";
 import { localizeDiagnostics } from "./i18n/index.js";
 import { expandProgram, type ExpandOptions } from "./expand.js";
@@ -361,6 +361,27 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         : 'Edit mode selects the canvas target (editing is a canvas feature); the "html" target is overridden.'
       : null;
   const all: Diagnostic[] = [...diagnostics];
+
+  // Edit pages embed the whole source verbatim — comments too.
+  // KL3030/KL3166 scan AST values, so a secret key sitting in a
+  // comment would otherwise be published by --edit / EDIT TRUE.
+  // Refuse edit mode while any secret-shaped string is in source.
+  if (edit) {
+    for (const finding of embeddedSecretFindings(source)) {
+      all.push(
+        error(
+          "KL3030",
+          `This source contains ${finding.kind}. Edit mode embeds the whole .kelik source (comments included) in the page, so compiling with --edit / HEAD EDIT TRUE would publish it to every visitor. Remove it from the source and rotate/revoke it now: it must be treated as exposed.`,
+          {
+            line: finding.line,
+            column: finding.column,
+            endLine: finding.line,
+            endColumn: finding.column + finding.length,
+          },
+        ),
+      );
+    }
+  }
 
   // Spec 3.5 expansion: INCLUDE partials, LAYOUT merge, PAGES
   // navigation, design tokens, form keys. Runs before semantic
