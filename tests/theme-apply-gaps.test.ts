@@ -578,3 +578,134 @@ END PAGE
     expect(app).toContain("Div-soup pages");
   });
 });
+
+describe("theme replaces cleanly — no overlap with the previous theme", () => {
+  // Canonical Kelik is 2-space indent; the old apply assumed
+  // head+4, so on 2-space pages the previous theme's CLASS line
+  // and inline BACKGROUND/COLOR/PADDING survived under the new
+  // theme (Zain, 2026-12-14: "dono overlap ho rahi hain").
+  const twoSpace = HOME.split("\n").map((line) => {
+    const indent = line.match(/^ */)?.[0].length ?? 0;
+    return " ".repeat(indent / 2) + line.slice(indent);
+  }).join("\n").replace(
+    "\nBODY\n",
+    '\nSTYLES\n  CLASS "my-own"\n    COLOR "#123456"\n  END CLASS\nEND STYLES\nBODY\n',
+  ).replace(
+    '    SECTION\n      H1 "Fresh flowers, delivered today"',
+    '    SECTION\n      CLASS "hero my-own"\n      BACKGROUND "#14532D"\n      COLOR "#FFFFFF"\n      PADDING "72px 24px"\n      H1 "Fresh flowers, delivered today"',
+  );
+
+  it("second theme strips old inline design + classes on 2-space pages", () => {
+    const editorial = preset("editorial");
+    const dark = preset("dark-studio");
+    const once = applyThemeStructureToSource(
+      twoSpace, editorial, resolveThemePalette(editorial.palette).palette,
+      { isHomepage: true, pageKind: "home", installStyles: true },
+    );
+    const twice = applyThemeStructureToSource(
+      once, dark, resolveThemePalette(dark.palette).palette,
+      { isHomepage: true, pageKind: "home", installStyles: true },
+    );
+    // Old inline design and old artwork/palette are gone.
+    expect(twice).not.toContain("#14532D");
+    expect(twice).not.toContain("72px 24px");
+    expect(twice).not.toContain("theme-editorial-hero");
+    expect(twice.toLowerCase()).not.toContain(editorial.palette.brand.toLowerCase());
+    expect(twice).toContain("theme-dark-studio-hero");
+    // Owner's own class survives, managed classes exactly once each.
+    expect(twice).toContain("my-own");
+    const usages = (name: string) =>
+      twice.split("\n").filter((l) => new RegExp(`^\\s*CLASS "(?:[^"]*\\s)?${name}(?:\\s[^"]*)?"$`).test(l)).length;
+    expect(usages("hero")).toBe(2); // one definition + one usage
+    expect(usages("theme-media")).toBe(2);
+    expect(usages("site-header")).toBe(2);
+    expect(usages("site-footer")).toBe(2);
+    // No block carries two CLASS lines.
+    expect(twice).not.toMatch(/CLASS "[^"]*"\n\s*CLASS "/);
+    // Content preserved exactly once, compiles clean.
+    expect([...headingsOf(twice)].sort()).toEqual([...HEADINGS].sort());
+    const result = compile(twice);
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    // Compiled hero no longer carries the old green background.
+    expect(result.html).not.toContain("#14532D");
+  });
+
+  it("editor sequential planTheme leaves one STYLE + one class library", () => {
+    const store = makeStore();
+    let project = store.project();
+    let files = store.files();
+    for (const id of ["editorial", "dark-studio", "warm-local"]) {
+      const plan = planTheme(project, files, preset(id));
+      const candidate = themeCandidate(project, files, plan);
+      project = candidate.project;
+      files = candidate.files;
+    }
+    const home = files.read("src/index.kelik") ?? "";
+    expect(home.match(/^\s*STYLE$/gm)).toHaveLength(1);
+    expect(home).not.toContain("theme-editorial-hero");
+    expect(home).not.toContain("theme-dark-studio-hero");
+    const styles = files.read("styles.kelik") ?? "";
+    for (const name of ["hero", "theme-media", "site-header", "card"]) {
+      expect(styles.split(`CLASS "${name}"`).length - 1, name).toBe(1);
+    }
+    const compiled = compilePage(project, files, "src/index.kelik", "index.html", "html");
+    expect(compiled.hasErrors, JSON.stringify(compiled.diagnostics)).toBe(false);
+  });
+
+  it("price/date leaves a previous theme wrapped collapse when unthemed", () => {
+    const source = `PAGE "Bloom"
+  HEAD
+    TITLE "Bloom"
+    DESCRIPTION "d"
+  END HEAD
+  BODY
+    MAIN
+      SECTION
+        H1 "Flowers that say it properly"
+        BUTTON "Order flowers"
+      END SECTION
+      SECTION
+        H2 "Shop the range"
+        COLUMNS
+          DIV
+            H3 "Peony bouquet"
+            P "£45.00"
+          END DIV
+        END COLUMNS
+      END SECTION
+      SECTION
+        H2 "Ready?"
+        BUTTON "Order now"
+      END SECTION
+    END MAIN
+  END BODY
+END PAGE
+`;
+    const apply = (src: string, id: string) => {
+      const p = preset(id);
+      return applyThemeStructureToSource(src, p, resolveThemePalette(p.palette).palette, {
+        isHomepage: true, pageKind: "home", installStyles: true,
+      });
+    };
+    const bold = apply(source, "bold-commerce");
+    expect(bold).toContain('CLASS "product-price"');
+    // Classic Corporate does not theme this section as shop: the
+    // price leaf returns to the owner's one-line form, no empty
+    // classless P block left behind by the previous theme.
+    const classic = apply(bold, "classic-corporate");
+    expect(classic).toContain('P "£45.00"');
+    expect(classic).not.toMatch(/P\n\s+TEXT "£45\.00"\n\s+END P/);
+    const result = compile(classic);
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  it("hosted apply replaces STYLE at any indent and syncs global styles", () => {
+    const app = readFileSync("studio/app.js", "utf8");
+    // Indent-agnostic STYLE replacement (0/2/4-space pages).
+    expect(app).toContain("STYLE[ \\t]*$[\\s\\S]*?^[ \\t]*END STYLE");
+    expect(app).not.toContain('^  STYLE$');
+    // Customizer values follow the applied theme, both routes.
+    expect(app).toContain("themeGlobalStyles");
+    expect(app.match(/syncGlobalStylesToTheme\(preset\)/g)).toHaveLength(3); // definition + both apply routes
+  });
+});
