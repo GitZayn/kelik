@@ -63,6 +63,15 @@ export interface ProjectPage {
 export interface ExpandOptions {
   resolveInclude?: IncludeResolver;
   resolveLayout?: LayoutResolver;
+  /**
+   * Site chrome (Zain, 2026-12-13): the website's one shared
+   * layout — its header and footer are defined once and applied
+   * automatically to EVERY page (pages, posts, archive, single,
+   * 404, search, shop) that does not name its own LAYOUT. A page
+   * hides the shared header/footer only explicitly, with
+   * LAYOUT "none". Null/absent = no shared layout in this project.
+   */
+  defaultLayout?: string | null;
   /** Design tokens by name (kelik.json "tokens"). */
   tokens?: Record<string, string>;
   /** Project class library (spec 3.4, kelik.json "styles" file), merged under layout/page classes. */
@@ -83,6 +92,21 @@ export interface ExpandOptions {
   externalComponents?: ComponentNode[];
   /** Diagnostics from loading externalComponents (parse errors etc.). */
   externalComponentDiagnostics?: Diagnostic[];
+}
+
+/**
+ * Pick the website's one shared layout: "main" when present,
+ * otherwise the first declared layout, otherwise a layouts/main.kelik
+ * file that exists even without a kelik.json entry.
+ */
+export function defaultLayoutName(
+  layouts: Record<string, string>,
+  mainLayoutFileExists = false,
+): string | null {
+  if (layouts["main"]) return "main";
+  const names = Object.keys(layouts);
+  if (names.length > 0) return names[0] as string;
+  return mainLayoutFileExists ? "main" : null;
 }
 
 const MAX_INCLUDE_DEPTH = 16;
@@ -768,8 +792,16 @@ function applyLayout(
   registry: PluginRegistry | undefined,
   diagnostics: Diagnostic[],
 ): string | null {
-  if (page.layout === null) return null;
-  const { name, span } = page.layout;
+  // Explicit opt-out: LAYOUT "none" is the only way a page hides
+  // the website's shared header/footer.
+  if (page.layout !== null && page.layout.name.trim().toLowerCase() === "none") return null;
+  const effectiveLayout =
+    page.layout ??
+    (options.defaultLayout
+      ? { name: options.defaultLayout, span: page.span }
+      : null);
+  if (effectiveLayout === null) return null;
+  const { name, span } = effectiveLayout;
   const resolved = options.resolveLayout?.(name) ?? null;
   if (resolved === null) {
     diagnostics.push(
@@ -820,8 +852,31 @@ function applyLayout(
   const layoutChildren = layout.body
     ? expandIncludes(layout.body.children, options, registry, diagnostics, [resolved.file], resolved.file)
     : [];
+  // One header, one footer: when the shared layout already carries
+  // a top-level HEADER/FOOTER, a page's own top-level copy is the
+  // same site chrome written twice — drop the page copy (with a
+  // warning) so every page shows the identical header/footer and
+  // editing the layout once updates the whole website.
+  const layoutChrome = new Set(
+    layoutChildren
+      .filter((n) => n.kind === "Container" && (n.tag === "HEADER" || n.tag === "FOOTER"))
+      .map((n) => (n as { tag: string }).tag),
+  );
+  const ownContent = pageContent.filter((node) => {
+    if (node.kind === "Container" && layoutChrome.has(node.tag)) {
+      diagnostics.push(
+        warning(
+          "KL3039",
+          `This page has its own ${node.tag}, but the website's shared layout already provides the same ${node.tag.toLowerCase()} on every page — the page copy was left out. Edit the layout once to change it everywhere, or write LAYOUT "none" on this page to hide the shared header/footer here.`,
+          node.span,
+        ),
+      );
+      return false;
+    }
+    return true;
+  });
   const state = { slots: 0 };
-  const mergedChildren = fillSlot(layoutChildren, pageContent, state);
+  const mergedChildren = fillSlot(layoutChildren, ownContent, state);
   if (state.slots === 0) {
     diagnostics.push(
       error("KL3039", `Layout "${name}" has no SLOT: add SLOT "content" where the page content belongs`, span),

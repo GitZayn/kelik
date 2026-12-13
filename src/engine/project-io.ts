@@ -14,7 +14,7 @@ import path from "node:path";
 import type { ComponentNode } from "../ast.js";
 import { compile, type CompileResult } from "../compiler.js";
 import { error, hasErrors, spanAt, type Diagnostic } from "../diagnostics.js";
-import { tagComponentFile, type ExpandOptions, type ProjectPage, type ResolvedFile } from "../expand.js";
+import { defaultLayoutName, tagComponentFile, type ExpandOptions, type ProjectPage, type ResolvedFile } from "../expand.js";
 import { parseComponentFile, parseStylesFile } from "../parser.js";
 import { parseBudget, parseRequestBudget } from "../proof.js";
 import {
@@ -261,6 +261,7 @@ export function expandOptionsFromFiles(
       const rel = config.layouts[name] ?? `layouts/${name}.kelik`;
       return resolveFrom(files, rel);
     },
+    defaultLayout: defaultLayoutName(config.layouts, resolveFrom(files, "layouts/main.kelik") !== null),
     tokens: config.tokens,
     projectStyles: (() => {
       if (!config.styles) return null;

@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 
 import { compile } from "../compiler.js";
 import type { Diagnostic, TextEdit as KelikTextEdit } from "../diagnostics.js";
-import type { ExpandOptions, ResolvedFile } from "../expand.js";
+import { defaultLayoutName, type ExpandOptions, type ResolvedFile } from "../expand.js";
 import { formatSource, scanBlocks, type ScannedLine } from "../fmt.js";
 import {
   BODY_COMMANDS,
@@ -168,6 +168,10 @@ function expandOptionsFor(
       const rel = project?.layouts[name] ?? path.join("layouts", `${name}.kelik`);
       return readResolved(path.resolve(projectDir, rel));
     },
+    defaultLayout: defaultLayoutName(
+      project?.layouts ?? {},
+      readResolved(path.resolve(projectDir, "layouts", "main.kelik")) !== null,
+    ),
     tokens: project?.tokens ?? {},
     projectStyles: (() => {
       if (!project?.styles) return null;

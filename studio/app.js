@@ -1665,7 +1665,7 @@ function renderHeadFooter() {
     `</div><button class="btn" type="button" data-hf-add="${kind}">Add</button>`;
   panel.innerHTML =
     `<h3>Head &amp; Footer</h3>` +
-    `<p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
+    `<p>Your website has one header and one footer, defined once in the shared layout (Appearance → Site editor) and shown on every page, post, archive, 404, search and shop page automatically. Edit it once and every page updates. A page hides it only when you explicitly set LAYOUT "none" on that page.</p><p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
     `<label>Scope <select id="hfScope"><option value="page">Only this page: ${esc(currentPage().name)}</option><option value="site">Whole website (every page)</option></select></label>` +
     section("Head links", "rel + https address (+ optional type). Stylesheets and scripts are refused here.", "links",
       [{ key: "rel", label: "rel", placeholder: "alternate" }, { key: "href", label: "Address (https)", placeholder: "https://example.com/feed.xml" }, { key: "type", label: "Type (optional)", placeholder: "application/rss+xml" }],

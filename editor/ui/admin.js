@@ -1387,7 +1387,7 @@
      canonical, robots) need the English risk confirmation. */
   function renderHeadFooter(main) {
     main.appendChild(h("h1", { text: "Head & Footer" }));
-    main.appendChild(h("p", { class: "sub", text: "Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text. Site-wide entries apply to every page; page entries apply to one page and win over site-wide ones." }));
+    main.appendChild(h("p", { class: "sub", text: "Your website has one header and one footer, defined once in the shared layout (Appearance → Site editor) and shown on every page, post, archive, 404, search and shop page automatically. Edit it once and every page updates. A page hides it only when you explicitly set LAYOUT "none" on that page. Below are the extra head links/meta and footer links/text: site-wide entries apply to every page; page entries apply to one page and win over site-wide ones." }));
     if (!state.siteId) { needSite(main); return; }
     var holder = h("div", {}, [alertBox("info", "Loading head & footer…")]);
     main.appendChild(holder);

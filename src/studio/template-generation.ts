@@ -143,28 +143,41 @@ function postListLines(posts: GeneratablePost[], fromPath: string): string[] {
   return lines;
 }
 
-function partSource(state: SiteEditorState, kind: "header" | "footer" | "sidebar"): string | null {
+function partSource(
+  state: SiteEditorState,
+  kind: "header" | "footer" | "sidebar",
+  siteTitle = "",
+): string | null {
   const part = state.parts.find((p) => p.kind === kind);
-  // Seeded starter parts ("Your site") are not real site chrome;
-  // including them would publish placeholder text.
-  if (!part || part.seeded) return null;
-  return part.source.trim();
+  if (part && !part.seeded) return part.source.trim();
+  // Same header/footer on every page: even before the owner edits
+  // the header/footer parts, generated pages (single, archive,
+  // 404, search) carry the website's chrome — built from the real
+  // site title, never the seeded "Your site" placeholder. Editing
+  // the part once in Appearance → Site editor replaces this on
+  // every generated page at the next build.
+  if (kind === "sidebar") return null;
+  const name = siteTitle.trim();
+  if (name === "") return null;
+  return kind === "header"
+    ? ["HEADER", `    H2 ${q(name)}`, "END HEADER"].join("\n")
+    : ["FOOTER", `    P ${q(`© ${name}`)}`, "END FOOTER"].join("\n");
 }
 
 function assemble(
   state: SiteEditorState,
   body: string,
-  options: { sidebar: boolean },
+  options: { sidebar: boolean; siteTitle?: string },
 ): string {
   const pieces: string[] = [];
-  const header = partSource(state, "header");
+  const header = partSource(state, "header", options.siteTitle);
   if (header) pieces.push(header);
   pieces.push(body.trim());
   if (options.sidebar) {
     const sidebar = partSource(state, "sidebar");
     if (sidebar) pieces.push(sidebar);
   }
-  const footer = partSource(state, "footer");
+  const footer = partSource(state, "footer", options.siteTitle);
   if (footer) pieces.push(footer);
   return `${pieces.join("\n\n")}\n`;
 }
@@ -214,7 +227,7 @@ export function generateSitePages(
       path,
       file,
       title,
-      source: assemble(state, expansion.source, { sidebar }),
+      source: assemble(state, expansion.source, { sidebar, siteTitle }),
       templateId,
       seeded,
       warnings: [

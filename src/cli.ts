@@ -54,7 +54,7 @@ import { generateSeedSql, generateSqlSchema, type SqlDialect } from "./data/sql/
 import { generateSqlApiFiles, type SqlApiTarget } from "./data/sql/api-template.js";
 import { generateAdminSource } from "./builder/admin.js";
 import type { ActionNode, BodyNode, DataNode } from "./ast.js";
-import { expandProgram, type ExpandOptions, type ResolvedFile } from "./expand.js";
+import { defaultLayoutName, expandProgram, type ExpandOptions, type ResolvedFile } from "./expand.js";
 import { GitHubClient, GitHubError, splitRepo, writeTableFile } from "./data/github.js";
 import {
   countSealedPending,
@@ -500,6 +500,12 @@ function expandOptionsFor(
       const rel = project?.layouts[name] ?? path.join("layouts", `${name}.kelik`);
       return readResolved(path.resolve(projectDir, rel));
     },
+    // Same header/footer on every page: the shared layout applies
+    // automatically; LAYOUT "none" is the explicit hide.
+    defaultLayout: defaultLayoutName(
+      project?.layouts ?? {},
+      readResolved(path.resolve(projectDir, "layouts", "main.kelik")) !== null,
+    ),
     tokens: project?.tokens ?? {},
     projectStyles: (() => {
       if (!project?.styles) return null;

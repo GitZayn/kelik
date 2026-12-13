@@ -19,7 +19,7 @@ import { verifyDocument } from "../verify.js";
 import { parseStylesFile, parseComponentFile } from "../parser.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { error as diagError, spanAt } from "../diagnostics.js";
-import type { ExpandOptions, ResolvedFile } from "../expand.js";
+import { defaultLayoutName, type ExpandOptions, type ResolvedFile } from "../expand.js";
 import type { ComponentNode } from "../ast.js";
 import type { KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
@@ -126,6 +126,13 @@ export function expandOptionsFrom(
       const rel = project.layouts[name] ?? `layouts/${name}.kelik`;
       return resolveFrom(files, rel);
     },
+    // Same header/footer on every page (posts/archive/shop too):
+    // the shared layout applies automatically unless a page
+    // explicitly writes LAYOUT "none".
+    defaultLayout: defaultLayoutName(
+      project.layouts,
+      files.read("layouts/main.kelik") !== null,
+    ),
     tokens: project.tokens,
     projectStyles: (() => {
       if (!project.styles) return null;

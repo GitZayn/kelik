@@ -552,7 +552,10 @@ export function prepareEntryPages(
   if (store.types.length === 0) return null;
   const layout =
     options.layout ??
-    (project.layouts["main"] ? "main" : (Object.keys(project.layouts)[0] ?? null));
+    (project.layouts["main"]
+      ? "main"
+      : (Object.keys(project.layouts)[0] ??
+        (files.read("layouts/main.kelik") !== null ? "main" : null)));
   const { pages, problems } = generateEntryPages(store, {
     siteName: options.siteName ?? project.name,
     siteUrl: options.siteUrl,
