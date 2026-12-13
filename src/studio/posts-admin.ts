@@ -4,18 +4,15 @@
  * quick edit, permalink preview, editor validation) as one pure,
  * browser-safe model shared by both Studios.
  *
- * Built on the existing post shape (blog.ts). The stored status
- * there is only "draft" | "published" (a future publishAt means
- * scheduled); this model adds "trash" as an admin-only status so
- * hosted Studio (local posts state) can offer a real trash can.
- * Editor Studio's server store has no trash status yet — its UI
- * labels that limit and maps trash to draft (recoverable), it
- * never fakes a server-side trash. See the Posts screens.
+ * Built on the existing post shape (blog.ts): the stored status
+ * is "draft" | "published" | "trash" (a future publishAt means
+ * scheduled), in the server store and hosted Studio alike, so
+ * both Studios offer the same real trash can.
  */
 
-import type { Post } from "./blog.js";
+import type { Post, PostStatus } from "./blog.js";
 
-export type AdminPostStatus = "draft" | "published" | "trash";
+export type AdminPostStatus = PostStatus;
 export type AdminPost = Omit<Post, "status"> & { status: AdminPostStatus };
 export type PostDisplayStatus = "live" | "scheduled" | "draft" | "trash";
 export type BulkPostAction = "publish" | "draft" | "trash" | "restore" | "delete";
@@ -150,15 +147,24 @@ export function bulkPostAction<T extends AdminPost>(
   const next = posts.map((post) => {
     if (!wanted.has(post.slug)) return post;
     changed.push(post.slug);
+    const untrashed = (patch: Partial<AdminPost>): T => {
+      const nextPost: T = { ...post, ...patch, updatedAt: stamp };
+      delete nextPost.trashedAt;
+      return nextPost;
+    };
     switch (action) {
       case "publish":
-        return { ...post, status: "published" as const, publishAt: null, updatedAt: stamp };
+        return untrashed({ status: "published", publishAt: null });
       case "draft":
-        return { ...post, status: "draft" as const, updatedAt: stamp };
+        return untrashed({ status: "draft" });
       case "trash":
-        return { ...post, status: "trash" as const, updatedAt: stamp };
+        return {
+          ...post, status: "trash" as const,
+          trashedAt: post.status === "trash" && post.trashedAt ? post.trashedAt : stamp,
+          updatedAt: stamp,
+        };
       case "restore":
-        return { ...post, status: "draft" as const, updatedAt: stamp };
+        return untrashed({ status: "draft" });
     }
   });
   return { posts: next, changed, missing };
@@ -251,6 +257,11 @@ export function quickEditPost<T extends AdminPost>(
     tags: cleanTerms(patch.tags, "tags") ?? current.tags,
     updatedAt: now.toISOString(),
   };
+  if (status === "trash") {
+    if (current.status !== "trash" || !current.trashedAt) post.trashedAt = now.toISOString();
+  } else {
+    delete post.trashedAt;
+  }
   return { posts: posts.map((p) => (p.slug === slug ? post : p)), post };
 }
 

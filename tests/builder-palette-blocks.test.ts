@@ -5,9 +5,8 @@
  * Search, Latest posts (QUERY posts), Navigation, Site title/logo/
  * tagline, and Embed (sandboxed CUSTOM iframe).
  *
- * Audio is deliberately absent: the language has no AUDIO command, so
- * there is no honest snippet to offer (asserted below against the
- * grammar). Every added block is inserted into a blank page and
+ * Audio joined later with the AUDIO command (see
+ * tests/blocks-missing.test.ts). Every added block is inserted into a blank page and
  * compiled; placeholders carry no invented facts or prices and every
  * image/background image carries alt text.
  */
@@ -60,9 +59,9 @@ describe("palette blocks from the block audit", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("has no audio block because the language has no AUDIO command", () => {
-    expect(COMMANDS.map((c) => c.name)).not.toContain("AUDIO");
-    expect(BLOCK_PALETTE.map((b) => b.id)).not.toContain("audio");
+  it("has an audio block now that the language has an AUDIO command", () => {
+    expect(COMMANDS.map((c) => c.name)).toContain("AUDIO");
+    expect(BLOCK_PALETTE.map((b) => b.id)).toContain("audio");
   });
 
   it("each block inserts as one block and compiles with zero errors", () => {

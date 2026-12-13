@@ -190,6 +190,14 @@ const XSS_PAYLOADS = [
   `<svg onload=alert(1)>`,
   `https://example.com" onclick="alert(1)`,
   `\u0000\u0007control`,
+  `//evil.example/track.gif`,
+  `\\\\evil.example\\track.gif`,
+  `java\tscript:alert(1)`,
+  `@evil.example`,
+  `</style><script>alert(3)</script>`,
+  `Arial /*`,
+  `image-set("https://evil.example/track.gif" 1x)`,
+  `\\75rl(https://evil.example/track.gif)`,
 ];
 
 /** Markers that must never appear unescaped in compiled output. */
@@ -207,7 +215,11 @@ function findExecutable(html: string): string | null {
     [/<img[^>]*\bonerror\s*=/i, "an <img> with an onerror handler"],
     [/<svg[^>]*\bonload\s*=/i, "an <svg> with an onload handler"],
     [/\bon\w+\s*=\s*"/i, "an inline event-handler attribute"],
-    [/\b(?:href|src|action)\s*=\s*"\s*javascript:/i, "a javascript: URL"],
+    [/\b(?:href|src|action)\s*=\s*"[\s\u0000-\u001f]*j[\s\u0000-\u001f]*a[\s\u0000-\u001f]*v[\s\u0000-\u001f]*a[\s\u0000-\u001f]*s[\s\u0000-\u001f]*c[\s\u0000-\u001f]*r[\s\u0000-\u001f]*i[\s\u0000-\u001f]*p[\s\u0000-\u001f]*t\s*:/i, "a javascript: URL (possibly control-obfuscated)"],
+    [/\b(?:href|src|action|poster)\s*=\s*"[/\\]{2}/i, "a protocol-relative URL to another origin"],
+    [/\b(?:href|src|action)\s*=\s*"https?:\/\/[^"\/@]*@/i, "a URL with userinfo hiding the real host"],
+    [/<\/style>\s*<script/i, "a </style> breakout into script"],
+    [/image-set\s*\(\s*["']?https?:/i, "a CSS image-set() remote fetch"],
     [/<iframe[\s>]/i, "an injected <iframe>"],
     [/<object[\s>]/i, "an injected <object>"],
     [/<embed[\s>]/i, "an injected <embed>"],

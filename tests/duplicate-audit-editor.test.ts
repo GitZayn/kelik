@@ -35,15 +35,15 @@ describe("editor duplicate audit", () => {
       expect(admin, id).toContain(`state.view === "${id}"`);
       expect(admin, id).toContain(`initialTab: "${tab}"`);
     }
-    // Appearance group carries library + links; Settings group
+    // Appearance group carries library + links; System group
     // carries site settings next to the account screen.
     expect(admin).toContain(
-      '{ id: "appearance-library", label: "Sections library", icon: "▦", group: "Appearance" }',
+      '{ id: "appearance-library", label: "Sections library", icon: "sections", group: "Appearance" }',
     );
     expect(admin).toContain(
-      '{ id: "appearance-links", label: "Links", icon: "⇅", group: "Appearance" }',
+      '{ id: "appearance-links", label: "Links", icon: "link", group: "Appearance" }',
     );
-    expect(admin).toContain('group: "Settings"');
+    expect(admin).toContain('group: "System"');
   });
 
   it("single-screen openings render no internal tab bar duplicating nav", () => {

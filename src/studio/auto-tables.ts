@@ -3,7 +3,8 @@
  * user only creates an empty database and gives the connection;
  * Kelik auto-creates every table the website's Studio needs —
  * logins/users, pages, posts, media, shop products/orders/
- * customers, form inbox, settings and versions — additively
+ * customers, form inbox, settings, versions and the custom
+ * content types/taxonomies/entries tables — additively
  * (CREATE TABLE IF NOT EXISTS + ADD COLUMN), so re-running
  * setup is safe and never destructive. Setup reports progress
  * per table and a final success check; a failure stops with a
@@ -37,6 +38,18 @@ export const CORE_TABLES: CoreTable[] = [
   { name: "versions", label: "Version history", columns: [ID, ["label", "TEXT NULL", "text"], DATA, CREATED] },
 ];
 
+/**
+ * Custom content types (content-types.ts): the schema, its
+ * taxonomies and every entry live in the website's own
+ * database. Indexed columns serve admin lists; the full JSON
+ * shape rides in `data`, like pages/posts.
+ */
+export const CONTENT_TABLES: CoreTable[] = [
+  { name: "content_types", label: "Content types", columns: [ID, ["slug", "VARCHAR(120) NULL", "text"], ["label", "TEXT NULL", "text"], DATA, CREATED, UPDATED] },
+  { name: "content_taxonomies", label: "Content taxonomies", columns: [ID, ["slug", "VARCHAR(120) NULL", "text"], ["label", "TEXT NULL", "text"], DATA, CREATED, UPDATED] },
+  { name: "content_entries", label: "Content entries", columns: [ID, ["type_slug", "VARCHAR(120) NULL", "text"], ["slug", "VARCHAR(200) NULL", "text"], ["title", "TEXT NULL", "text"], ["status", "VARCHAR(40) NULL", "text"], DATA, CREATED, UPDATED] },
+];
+
 export function coreTableName(prefix: string, name: string): string {
   return `${prefix === "" ? "kelik_" : prefix}${name}`;
 }
@@ -60,6 +73,11 @@ export function autoTablePlan(
   return [
     { name: studioLoginsTableName(prefix), label: "Studio logins", sql: sqlCreateStudioLogins(dialect, prefix) },
     ...CORE_TABLES.map((t) => ({
+      name: coreTableName(prefix, t.name),
+      label: t.label,
+      sql: sqlCreateCoreTable(dialect, prefix, t),
+    })),
+    ...CONTENT_TABLES.map((t) => ({
       name: coreTableName(prefix, t.name),
       label: t.label,
       sql: sqlCreateCoreTable(dialect, prefix, t),

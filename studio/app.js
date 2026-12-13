@@ -1951,13 +1951,209 @@ function applyThemeToSource(source, preset) {
   return source.replace(/^  BODY$/m, style + "\n  BODY");
 }
 
+/* Classic page editor state + hosted page meta (status, visibility,
+ * parent, template, order, featured image, custom fields,
+ * discussion, author). Meta is kept with this hosted copy in the
+ * browser, like hosted posts, until the website's own database
+ * Studio is connected — labelled in the UI, never faked as live. */
+let pagesUi = { editing: null };
+const PAGE_META_KEY = "kelik-hosted-page-meta";
+function pageMetaLoad() {
+  try { return JSON.parse(localStorage.getItem(PAGE_META_KEY) || "{}") || {}; } catch { return {}; }
+}
+function pageMetaSave(all) {
+  try { localStorage.setItem(PAGE_META_KEY, JSON.stringify(all)); } catch { /* local only */ }
+}
+
 function renderPages() {
   const panel = $("#tab-pages");
+  const metaAll = pageMetaLoad();
+  const mediaPaths = Object.keys(state.files || {}).filter((path) => /^(assets|images)\//.test(path));
+
+  if (pagesUi.editing !== null) {
+    const isNew = pagesUi.editing === "__new__";
+    const index = isNew ? -1 : pagesUi.editing;
+    const page = isNew
+      ? { name: "", path: "", file: "", source: blankPageSource("New page") }
+      : state.pages[index];
+    if (!page) { pagesUi.editing = null; renderPages(); return; }
+    const meta = { status: "published", visibility: "public", publishAt: "", parent: "", template: "default", order: 0, featured: "", featuredAlt: "", customName: "", customValue: "", discussion: false, author: "Site owner", ...(metaAll[page.file] || {}) };
+    const box = (id, title, body, foot = "") =>
+      `<section class="metabox" data-metabox="${id}"><h3>${title}</h3><div class="metabox-body">${body}</div>${foot}</section>`;
+    panel.innerHTML =
+      `<div class="classic-head"><h2>${isNew ? "Add New Page" : "Edit Page"}</h2>` +
+      `<button class="btn btn-small" type="button" data-page-back>← All Pages</button>` +
+      `<div class="classic-screenopts">` +
+      `<details><summary>Screen Options</summary><div class="opts-panel"><strong>Show on screen</strong>` +
+      [["publish", "Publish"], ["attributes", "Page Attributes"], ["featured", "Featured Image"], ["custom", "Custom Fields"], ["discussion", "Discussion"], ["author", "Author"]]
+        .map(([id, label]) => `<label><input type="checkbox" data-screenopt="${id}" checked> ${label}</label>`).join("") +
+      `</div></details>` +
+      `<details><summary>Help</summary><div class="opts-panel"><strong>Editing a page</strong>` +
+      `<p><strong>Visual</strong> opens this page on the Builder canvas — click blocks and words to edit them. <strong>Text</strong> is the page's Kelik source, edited directly.</p>` +
+      `<p>Save Draft keeps your changes private in this Studio. Publish saves and marks the page ready — use Publish in the Builder bar to put the site live after checks pass.</p></div></details>` +
+      `</div></div>` +
+      `<form id="pageEditorForm"><div class="classic-grid"><div class="classic-main">` +
+      `<label class="visually-hidden" for="pageTitle">Page title</label>` +
+      `<input id="pageTitle" class="classic-title" name="title" type="text" required placeholder="Add title" value="${esc(page.name)}">` +
+      `<p class="classic-permalink">Permalink: <code>${esc(page.path || "set when you save")}</code>${index === 0 ? " · home page" : ""}</p>` +
+      `<div class="classic-editor-box">` +
+      `<div class="classic-editor-bar"><button class="btn btn-small" type="button" data-page-add-media>Add Media</button>` +
+      `<span class="prop-note">Insert a photo into the page source</span>` +
+      `<div class="classic-tabs" role="tablist" aria-label="Editor mode">` +
+      `<button class="classic-tab" type="button" role="tab" aria-selected="false" data-page-visual title="Open this page on the Builder canvas">Visual</button>` +
+      `<button class="classic-tab" type="button" role="tab" aria-selected="true" data-page-text>Text</button></div></div>` +
+      `<div class="classic-toolbar" role="toolbar" aria-label="Insert into page">` +
+      [["h2", "<b>H2</b>", "Heading"], ["h3", "<b>H3</b>", "Sub-heading"], ["p", "¶ Paragraph", "Paragraph"],
+       ["link", "Link", "Link"], ["list", "List", "List"], ["quote", "Quote", "Quote"], ["section", "Section", "New section"]]
+        .map(([id, label, title]) => `<button class="classic-tool" type="button" data-page-insert="${id}" title="Insert ${title}">${label}</button>`).join("") +
+      `</div>` +
+      `<label class="visually-hidden" for="pageSource">Page source (Kelik)</label>` +
+      `<textarea id="pageSource" class="classic-source mono" name="source" spellcheck="false">${esc(page.source)}</textarea>` +
+      `<div class="classic-wordcount" data-page-wordcount></div></div>` +
+      `<p class="prop-empty" id="pageEditorError" role="alert"></p>` +
+      `</div><div class="classic-side">` +
+      box("publish", "Publish",
+        `<div class="publish-row"><button class="btn" type="button" data-page-save="draft">Save Draft</button>` +
+        `<button class="btn" type="button" data-page-preview>Preview</button></div>` +
+        `<div class="publish-meta">` +
+        `<label>Status <select name="status">` +
+        [["draft", "Draft"], ["published", "Published"]].map(([v, l]) => `<option value="${v}"${meta.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Visibility <select name="visibility">` +
+        [["public", "Public"], ["private", "Private"], ["password", "Password protected"]].map(([v, l]) => `<option value="${v}"${meta.visibility === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Publish <input name="publishAt" type="datetime-local" value="${esc(meta.publishAt || "")}"></label></div>` +
+        `<p class="prop-note">Page settings are kept with this hosted copy until your database Studio is connected.</p>`,
+        `<div class="metabox-foot">${isNew || index === 0 ? "<span></span>" : `<button class="trash-link" type="button" data-page-trash>Move to Trash</button>`}` +
+        `<button class="btn btn-primary" type="button" data-page-save="published">Publish</button></div>`) +
+      box("attributes", "Page Attributes",
+        `<label>Parent <select name="parent"><option value="">(no parent)</option>` +
+        state.pages.map((p, i) => i === index ? "" : `<option value="${esc(p.file)}"${meta.parent === p.file ? " selected" : ""}>${esc(p.name)}</option>`).join("") + `</select></label>` +
+        `<label>Template <select name="template">` +
+        [["default", "Default template"], ["full-width", "Full width"], ["landing", "Landing page"], ["sidebar", "With sidebar"]]
+          .map(([v, l]) => `<option value="${v}"${meta.template === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Order <input name="order" type="number" min="0" step="1" value="${esc(meta.order)}"></label>` +
+        `<p class="prop-note">Order sets menu position (lower first). The home page always stays first.</p>`) +
+      box("featured", "Featured Image",
+        `<label>Image <select name="featured"><option value="">No featured image</option>` +
+        mediaPaths.map((path) => `<option value="${esc(path)}"${meta.featured === path ? " selected" : ""}>${esc(path)}</option>`).join("") +
+        (meta.featured && !mediaPaths.includes(meta.featured) ? `<option value="${esc(meta.featured)}" selected>${esc(meta.featured)}</option>` : "") +
+        `</select></label>` +
+        `<label>Description (alt text) <input name="featuredAlt" value="${esc(meta.featuredAlt)}" placeholder="Describe the image"></label>`) +
+      box("custom", "Custom Fields",
+        `<label>Name <input name="customName" value="${esc(meta.customName)}" placeholder="e.g. hero_note"></label>` +
+        `<label>Value <input name="customValue" value="${esc(meta.customValue)}"></label>`) +
+      box("discussion", "Discussion",
+        `<label class="check-line"><input type="checkbox" name="discussion"${meta.discussion ? " checked" : ""}> Allow comments on this page</label>`) +
+      box("author", "Author",
+        `<label>Author <input name="author" value="${esc(meta.author)}"></label>`) +
+      `</div></div></form>`;
+
+    const form = $("#pageEditorForm");
+    const sourceEl = $("#pageSource");
+    const wordcount = panel.querySelector("[data-page-wordcount]");
+    const updateCount = () => {
+      const words = sourceEl.value.trim().split(/\s+/).filter(Boolean).length;
+      wordcount.textContent = `Word count: ${words} · Kelik source — Visual mode edits the same page on the Builder canvas`;
+    };
+    updateCount();
+    sourceEl.addEventListener("input", updateCount);
+    panel.querySelectorAll("[data-screenopt]").forEach((boxEl) =>
+      boxEl.addEventListener("change", () => {
+        const target = panel.querySelector(`[data-metabox="${boxEl.dataset.screenopt}"]`);
+        if (target) target.hidden = !boxEl.checked;
+      }));
+    const insertAtCursor = (snippet) => {
+      const start = sourceEl.selectionStart ?? sourceEl.value.length;
+      const end = sourceEl.selectionEnd ?? start;
+      sourceEl.value = sourceEl.value.slice(0, start) + snippet + sourceEl.value.slice(end);
+      sourceEl.focus();
+      sourceEl.setSelectionRange(start + snippet.length, start + snippet.length);
+      updateCount();
+    };
+    const SNIPPETS = {
+      h2: `\n      H2 "New heading"\n`,
+      h3: `\n      H3 "Sub-heading"\n`,
+      p: `\n      P "Write something here."\n`,
+      link: `\n      LINK\n        TEXT "Link text"\n        URL "contact.html"\n      END LINK\n`,
+      list: `\n      LIST\n        ITEM "First point"\n        ITEM "Second point"\n      END LIST\n`,
+      quote: `\n      P "\\"A quote from a happy customer.\\""\n`,
+      section: `\n    SECTION\n      PADDING "48px 24px"\n      H2 "New section"\n      P "Write something here."\n    END SECTION\n`,
+    };
+    panel.querySelectorAll("[data-page-insert]").forEach((btn) =>
+      btn.addEventListener("click", () => insertAtCursor(SNIPPETS[btn.dataset.pageInsert] || "")));
+    panel.querySelector("[data-page-add-media]").addEventListener("click", () => {
+      const first = mediaPaths[0] || "images/your-photo.jpg";
+      insertAtCursor(`\n    SECTION\n      IMAGE\n        SOURCE "${first}"\n        ALT "Describe this photo for screen readers"\n      END IMAGE\n    END SECTION\n`);
+      toast(mediaPaths.length ? "Photo inserted — set its description (ALT) in the source" : "Photo block inserted — replace images/your-photo.jpg with your photo path");
+    });
+    const savePage = (status) => {
+      const data = new FormData(form);
+      const title = String(data.get("title") || "").trim();
+      if (!title) { $("#pageEditorError").textContent = "Give the page a title first."; $("#pageTitle").focus(); return null; }
+      const source = sourceEl.value;
+      let savedIndex = index;
+      if (isNew) {
+        state.pages.push({ name: title, ...uniquePageIdentity(title), source });
+        savedIndex = state.pages.length - 1;
+      } else {
+        state.pages[index] = { ...state.pages[index], name: title, source };
+      }
+      const saved = state.pages[savedIndex];
+      const all = pageMetaLoad();
+      all[saved.file] = {
+        status, visibility: String(data.get("visibility") || "public"),
+        publishAt: String(data.get("publishAt") || ""), parent: String(data.get("parent") || ""),
+        template: String(data.get("template") || "default"), order: Number(data.get("order") || 0),
+        featured: String(data.get("featured") || ""), featuredAlt: String(data.get("featuredAlt") || ""),
+        customName: String(data.get("customName") || ""), customValue: String(data.get("customValue") || ""),
+        discussion: data.get("discussion") === "on", author: String(data.get("author") || ""),
+      };
+      pageMetaSave(all);
+      state.current = savedIndex; state.selected = 0;
+      refresh();
+      return savedIndex;
+    };
+    panel.querySelectorAll("[data-page-save]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const status = btn.dataset.pageSave;
+        const savedIndex = savePage(status);
+        if (savedIndex === null) return;
+        pagesUi.editing = savedIndex;
+        renderPages();
+        toast(status === "draft"
+          ? "Draft saved in this Studio — Publish when ready"
+          : "Page published in this Studio — use Publish in the Builder bar to put the site live");
+      }));
+    panel.querySelector("[data-page-back]").addEventListener("click", () => { pagesUi.editing = null; renderPages(); });
+    const openVisual = () => {
+      const savedIndex = savePage(form.status.value || "draft");
+      if (savedIndex === null) return;
+      pagesUi.editing = null;
+      document.querySelector('[data-nav="builder"]')?.click();
+      toast("Visual mode — click a block or double-click words to edit");
+    };
+    panel.querySelector("[data-page-visual]").addEventListener("click", openVisual);
+    panel.querySelector("[data-page-preview]").addEventListener("click", openVisual);
+    panel.querySelector("[data-page-trash]")?.addEventListener("click", () => {
+      const i = index;
+      const linked = state.pages.some((other, j) => j !== i && other.source.includes(page.path));
+      if (linked) { toast(`Cannot move "${page.name}" to Trash — another page links to ${page.path}. Remove that link first.`); return; }
+      if (!riskConfirm(`Move the page "${page.name}" to Trash?`, ["The page and its content will be removed from this site.", "Visitors following old links to " + page.path + " will get a not-found page.", "This cannot be undone after publishing."])) return;
+      state.pages.splice(i, 1);
+      state.current = Math.min(state.current, state.pages.length - 1);
+      pagesUi.editing = null;
+      refresh(); renderPages(); toast("Page moved to Trash");
+    });
+    return;
+  }
+
   panel.innerHTML =
-    `<p><strong>Pages</strong> — every page of this site. Add a page (blank or a copy), duplicate, or delete. New pages join the menu automatically when published.</p>` +
+    `<div class="classic-head"><h2>Pages</h2>` +
+    `<button class="btn btn-primary btn-small" type="button" id="pageNew">Add New Page</button></div>` +
+    `<p>Every page of this site. Edit opens the classic editor; Visual mode edits on the Builder canvas. New pages join the menu automatically when published.</p>` +
     state.pages.map((page, i) =>
-      `<p class="shop-row"><span><strong>${esc(page.name)}</strong> — ${esc(page.path)}${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}</span>` +
+      `<p class="shop-row"><span><strong>${esc(page.name)}</strong> — ${esc(page.path)}${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}${metaAll[page.file]?.status === "draft" ? " · Draft" : ""}</span>` +
       `<span class="shop-row-actions">` +
+      `<button class="btn btn-small" type="button" data-edit-page="${i}">Edit</button>` +
       `<button class="btn btn-small" type="button" data-open-page="${i}">Open in Builder</button>` +
       `<button class="btn btn-small" type="button" data-duplicate-page="${i}">Duplicate</button>` +
       `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-page="${i}" ${i === 0 || state.pages.length === 1 ? "disabled" : ""}>Delete</button>` +
@@ -1967,9 +2163,14 @@ function renderPages() {
     `<label>Start from <select name="from"><option value="blank">Blank page</option>` +
     state.pages.map((page, i) => `<option value="${i}">Copy of ${esc(page.name)}</option>`).join("") +
     `</select></label><div class="shop-actions"><button class="btn btn-primary" type="submit">Add page</button></div></form>`;
+  $("#pageNew").addEventListener("click", () => { pagesUi.editing = "__new__"; renderPages(); panel.closest(".bottom")?.scrollTo(0, 0); $("#pageTitle")?.focus(); });
+  panel.querySelectorAll("[data-edit-page]").forEach((btn) => btn.addEventListener("click", () => {
+    pagesUi.editing = Number(btn.dataset.editPage); renderPages(); panel.closest(".bottom")?.scrollTo(0, 0);
+  }));
   panel.querySelectorAll("[data-open-page]").forEach((btn) => btn.addEventListener("click", () => {
     state.current = Number(btn.dataset.openPage); state.selected = 0; refresh();
-    toast("Page open — edit it in the Builder on the left");
+    document.querySelector('[data-nav="builder"]')?.click();
+    toast("Page open — edit it in the Builder");
   }));
   panel.querySelectorAll("[data-duplicate-page]").forEach((btn) => btn.addEventListener("click", () => {
     const src = state.pages[Number(btn.dataset.duplicatePage)];
@@ -2090,6 +2291,38 @@ function renderDatabase() {
   }));
   const exportBtn = $("#dbExport");
   if (exportBtn) exportBtn.addEventListener("click", exportDb);
+  /* Connect this hosted Studio to the website's own Studio server
+     (kelik editor on the owner's hosting, backed by its database).
+     Connected is claimed only after a real answer from that server. */
+  const endpoint = localStorage.getItem("kelik-hosted-endpoint") || "";
+  const connectBox = document.createElement("div");
+  connectBox.innerHTML =
+    `<h3>Connect your website's Studio server</h3>
+     <p>Run <code>kelik editor</code> on your own hosting (it holds your database connection), then paste its address here. This hosted Studio then talks to your server — your data and logins stay in your database, never with Kelik.</p>
+     <p class="shop-row"><input id="dbEndpoint" type="url" placeholder="https://studio.your-website.example" value="${esc(endpoint)}" style="flex:1;min-width:0">
+     <span class="shop-row-actions"><button class="btn btn-small" type="button" id="dbConnect">Test connection</button></span></p>
+     <p id="dbConnectNote" class="prop-empty">${endpoint ? "Saved address. Test the connection to confirm your server answers." : "Not connected — this copy works in your browser until your server is connected."}</p>`;
+  panel.appendChild(connectBox);
+  connectBox.querySelector("#dbConnect").addEventListener("click", async () => {
+    const url = connectBox.querySelector("#dbEndpoint").value.trim().replace(/\/+$/, "");
+    const note = connectBox.querySelector("#dbConnectNote");
+    if (!/^https:\/\//.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) {
+      note.textContent = "Use an https address (http is allowed only for localhost while testing). Nothing was saved.";
+      return;
+    }
+    note.textContent = "Contacting your server…";
+    try {
+      const res = await fetch(url + "/api/session", { credentials: "include" });
+      if (!res.ok && res.status !== 401) throw new Error("HTTP " + res.status);
+      localStorage.setItem("kelik-hosted-endpoint", url);
+      note.textContent = res.status === 401
+        ? "Your server answered — sign in on your Studio server, then this hosted Studio can work against your database."
+        : "Connected — your Studio server answered. Data and logins live in your database.";
+      toast("Studio server connected");
+    } catch (err) {
+      note.textContent = "Could not reach that address (" + (err instanceof Error ? err.message : "network error") + "). Check the server is running and allows this origin. Nothing was saved as connected.";
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -2519,7 +2752,7 @@ function renderPosts() {
     ? (store.revisions || []).filter((r) => r.slug === editing.slug).slice().reverse()
     : [];
 
-  panel.innerHTML =
+  panel.innerHTML = editing ? "" :
     `<p><strong>Posts</strong> — write news and articles. Drafts stay private, scheduled posts appear on their date, trashed posts can be restored, and every live post gets its own page plus a spot in your RSS feed.</p>` +
     `<p class="prop-empty">${store.sample ? "Sample posts shown so you can try the screen. " : ""}This hosted copy keeps posts in this browser until this website's own database Studio is connected — there, the same screen saves to your database.</p>` +
     `<div class="shop-row"><span>${statusLinks}</span>` +
@@ -2538,33 +2771,85 @@ function renderPosts() {
       : `<div style="overflow-x:auto"><table style="width:100%;min-width:640px;border-collapse:collapse;text-align:left">` +
         `<thead><tr><th><input type="checkbox" id="postCheckAll" aria-label="Select all shown posts"></th>` +
         `<th>Title</th><th>Author</th><th>Categories</th><th>Tags</th><th>Status</th><th>Date</th></tr></thead>` +
-        `<tbody>${rows}</tbody></table></div>`) +
+        `<tbody>${rows}</tbody></table></div>`);
+  if (editing) panel.innerHTML =
     (editing
-      ? `<h3>${ui.editing === "__new__" ? "Write a post" : "Edit post"}</h3>` +
-        `<form id="postEditorForm" class="shop-form">` +
-        `<label>Title <input name="title" value="${esc(editing.title)}" required></label>` +
-        `<label>Slug (web address) <input name="slug" value="${esc(editing.slug)}" placeholder="auto from the title"></label>` +
-        `<p class="prop-empty">Permalink preview: <code id="postPermalink">${esc(hostedPostPermalink(editing))}</code></p>` +
-        `<label>Post text <textarea name="body" rows="8">${esc(editing.body || "")}</textarea></label>` +
-        `<label>Excerpt (summary) <textarea name="excerpt" rows="2">${esc(editing.excerpt || "")}</textarea></label>` +
-        `<label>Featured image <select name="cover"><option value="">No featured image (placeholder)</option>` +
+      ? `<div class="classic-head"><h2>${ui.editing === "__new__" ? "Add New Post" : "Edit Post"}</h2>` +
+        `<button class="btn btn-small" type="button" id="postEditorCancel">← All Posts</button>` +
+        `<div class="classic-screenopts">` +
+        `<details><summary>Screen Options</summary><div class="opts-panel"><strong>Show on screen</strong>` +
+        [["publish", "Publish"], ["categories", "Categories"], ["tags", "Tags"], ["featured", "Featured Image"], ["excerpt", "Excerpt"], ["custom", "Custom Fields"], ["discussion", "Discussion"], ["author", "Author"], ["seo", "Search (SEO)"]]
+          .map(([id, label]) => `<label><input type="checkbox" data-screenopt="${id}" checked> ${label}</label>`).join("") +
+        `</div></details>` +
+        `<details><summary>Help</summary><div class="opts-panel"><strong>Writing a post</strong>` +
+        `<p><strong>Visual</strong> is the easy editor — type and use the toolbar. <strong>Text</strong> shows the plain text with simple marks: <code>**bold**</code>, <code>## heading</code>, <code>- list</code>.</p>` +
+        `<p>Save Draft keeps it private. Publish puts it live on its publish date. Scheduled posts appear automatically.</p></div></details>` +
+        `</div></div>` +
+        `<form id="postEditorForm"><div class="classic-grid"><div class="classic-main">` +
+        `<label class="visually-hidden" for="postTitle">Post title</label>` +
+        `<input id="postTitle" class="classic-title" name="title" type="text" required placeholder="Add title" value="${esc(editing.title)}">` +
+        `<p class="classic-permalink">Permalink: <code id="postPermalink">${esc(hostedPostPermalink(editing))}</code> ` +
+        `<label>Slug <input name="slug" value="${esc(editing.slug)}" placeholder="auto from the title" style="width:180px"></label></p>` +
+        `<div class="classic-editor-box">` +
+        `<div class="classic-editor-bar"><button class="btn btn-small" type="button" data-post-add-media>Add Media</button>` +
+        `<span class="prop-note">Insert a photo into the post</span>` +
+        `<div class="classic-tabs" role="tablist" aria-label="Editor mode">` +
+        `<button class="classic-tab" type="button" role="tab" aria-selected="true" data-post-mode="visual">Visual</button>` +
+        `<button class="classic-tab" type="button" role="tab" aria-selected="false" data-post-mode="text">Text</button></div></div>` +
+        `<div class="classic-toolbar" role="toolbar" aria-label="Formatting">` +
+        [["bold", "<b>B</b>", "Bold"], ["italic", "<i>I</i>", "Italic"], ["underline", "<u>U</u>", "Underline"],
+         ["h2", "<b>H2</b>", "Heading"], ["quote", "Quote", "Quote"], ["list", "List", "Bulleted list"],
+         ["link", "Link", "Insert link"], ["more", "Read more", "Read-more break"]]
+          .map(([id, label, title]) => `<button class="classic-tool" type="button" data-post-format="${id}" title="${title}">${label}</button>`).join("") +
+        `</div>` +
+        `<div id="postVisual" class="classic-visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Post text (visual editor)"></div>` +
+        `<label class="visually-hidden" for="postBody">Post text</label>` +
+        `<textarea id="postBody" class="classic-source" name="body" rows="14" hidden>${esc(editing.body || "")}</textarea>` +
+        `<div class="classic-wordcount" data-post-wordcount></div></div>` +
+        `<div class="classic-preview" id="postPreview" hidden></div>` +
+        `<p class="prop-empty" id="postEditorError" role="alert"></p>` +
+        `<section class="metabox" data-metabox="excerpt"><h3>Excerpt</h3><div class="metabox-body">` +
+        `<label>Summary shown in lists and search <textarea name="excerpt" rows="3">${esc(editing.excerpt || "")}</textarea></label></div></section>` +
+        `<section class="metabox" data-metabox="custom"><h3>Custom Fields</h3><div class="metabox-body">` +
+        `<label>Name <input name="customName" value="${esc(editing.customName || "")}" placeholder="e.g. hero_note"></label>` +
+        `<label>Value <input name="customValue" value="${esc(editing.customValue || "")}"></label></div></section>` +
+        `<section class="metabox" data-metabox="discussion"><h3>Discussion</h3><div class="metabox-body">` +
+        `<label class="check-line"><input type="checkbox" name="discussion"${editing.discussion ? " checked" : ""}> Allow comments on this post</label></div></section>` +
+        `<section class="metabox" data-metabox="seo"><h3>Search (SEO)</h3><div class="metabox-body">` +
+        `<label>Search title (optional) <input name="seoTitle" value="${esc(editing.seoTitle || "")}"></label>` +
+        `<label>Search description (optional) <textarea name="seoDescription" rows="2">${esc(editing.seoDescription || "")}</textarea></label></div></section>` +
+        `</div><div class="classic-side">` +
+        `<section class="metabox" data-metabox="publish"><h3>Publish</h3><div class="metabox-body">` +
+        `<div class="publish-row"><button class="btn" type="button" data-post-save="draft">Save Draft</button>` +
+        `<button class="btn" type="button" id="postPreviewBtn">Preview</button></div>` +
+        `<div class="publish-meta">` +
+        `<label>Status <select name="status">` +
+        [["draft", "Draft"], ["published", "Published"], ["trash", "Trash"]].map(([v, l]) =>
+          `<option value="${v}"${editing.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Visibility <select name="visibility">` +
+        [["public", "Public"], ["private", "Private"], ["password", "Password protected"]].map(([v, l]) =>
+          `<option value="${v}"${(editing.visibility || "public") === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Publish <input name="publishAt" type="datetime-local" value="${editing.publishAt ? esc(editing.publishAt.slice(0, 16)) : ""}"></label></div>` +
+        `<label class="check-line"><input type="checkbox" name="featured"${editing.featured ? " checked" : ""}> Featured post (shown first)</label>` +
+        `</div><div class="metabox-foot">` +
+        (ui.editing === "__new__" ? "<span></span>" : `<button class="trash-link" type="button" data-post-save="trash">Move to Trash</button>`) +
+        `<button class="btn btn-primary" type="submit" data-post-save="published">Publish</button></div></section>` +
+        `<section class="metabox" data-metabox="categories"><h3>Categories</h3><div class="metabox-body">` +
+        categories.map((c) => `<label class="check-line"><input type="checkbox" data-post-category="${esc(c.name)}"${(editing.categories || []).includes(c.name) ? " checked" : ""}> ${esc(c.name)}</label>`).join("") +
+        `<label>Add new category <input id="postNewCategory" type="text" placeholder="Type and press Enter"></label>` +
+        `<input type="hidden" name="categories" value="${esc((editing.categories || []).join(", "))}">` +
+        `</div></section>` +
+        `<section class="metabox" data-metabox="tags"><h3>Tags</h3><div class="metabox-body">` +
+        `<label>Tags (comma separated) <input name="tags" value="${esc((editing.tags || []).join(", "))}" placeholder="welcome, news"></label></div></section>` +
+        `<section class="metabox" data-metabox="featured"><h3>Featured Image</h3><div class="metabox-body">` +
+        `<label>Image <select name="cover"><option value="">No featured image (placeholder)</option>` +
         mediaPaths.map((path) => `<option value="${esc(path)}"${editing.cover === path ? " selected" : ""}>${esc(path)}</option>`).join("") +
         (editing.cover && !mediaPaths.includes(editing.cover) ? `<option value="${esc(editing.cover)}" selected>${esc(editing.cover)}</option>` : "") +
         `</select></label>` +
-        `<label>Featured image description (alt text) <input name="coverAlt" value="${esc(editing.coverAlt || "")}"></label>` +
-        `<label>Categories (comma separated) <input name="categories" value="${esc((editing.categories || []).join(", "))}"></label>` +
-        `<label>Tags (comma separated) <input name="tags" value="${esc((editing.tags || []).join(", "))}"></label>` +
-        `<label>Author <input name="author" value="${esc(editing.author || "")}"></label>` +
-        `<label>Status <select name="status">` +
-        [["draft", "Draft (private)"], ["published", "Published"], ["trash", "Trash"]].map(([v, l]) =>
-          `<option value="${v}"${editing.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
-        `<label>Schedule (publish on) <input name="publishAt" type="datetime-local" value="${editing.publishAt ? esc(editing.publishAt.slice(0, 16)) : ""}"></label>` +
-        `<label>Search title (optional) <input name="seoTitle" value="${esc(editing.seoTitle || "")}"></label>` +
-        `<label>Search description (optional) <textarea name="seoDescription" rows="2">${esc(editing.seoDescription || "")}</textarea></label>` +
-        `<label><input type="checkbox" name="featured"${editing.featured ? " checked" : ""}> Featured post (shown first)</label>` +
-        `<p class="prop-empty" id="postEditorError" role="alert"></p>` +
-        `<span class="shop-actions"><button class="btn btn-primary" type="submit">Save post</button>` +
-        `<button class="btn" type="button" id="postEditorCancel">Cancel</button></span></form>` +
+        `<label>Description (alt text) <input name="coverAlt" value="${esc(editing.coverAlt || "")}" placeholder="Describe the image"></label></div></section>` +
+        `<section class="metabox" data-metabox="author"><h3>Author</h3><div class="metabox-body">` +
+        `<label>Author <input name="author" value="${esc(editing.author || "")}"></label></div></section>` +
+        `</div></div></form>` +
         (ui.editing !== "__new__"
           ? `<h3>Revisions</h3>` + (revisions.length === 0
               ? `<p class="prop-empty">No revisions yet — one is recorded every time you save this post.</p>`
@@ -2577,14 +2862,14 @@ function renderPosts() {
   const rerender = () => renderPosts();
   panel.querySelectorAll("[data-post-status]").forEach((btn) =>
     btn.addEventListener("click", () => { ui.status = btn.dataset.postStatus; ui.selected.clear(); rerender(); }));
-  $("#postSearch").addEventListener("input", (e) => {
+  $("#postSearch")?.addEventListener("input", (e) => {
     ui.query = e.target.value;
     const pos = e.target.selectionStart;
     rerender();
     const input = $("#postSearch"); input.focus(); input.setSelectionRange(pos, pos);
   });
-  $("#postCategory").addEventListener("change", (e) => { ui.category = e.target.value; rerender(); });
-  $("#postNew").addEventListener("click", () => { ui.editing = "__new__"; ui.quick = null; rerender(); });
+  $("#postCategory")?.addEventListener("change", (e) => { ui.category = e.target.value; rerender(); });
+  $("#postNew")?.addEventListener("click", () => { ui.editing = "__new__"; ui.quick = null; rerender(); panel.closest(".bottom")?.scrollTo(0, 0); });
   panel.querySelectorAll("[data-post-check]").forEach((box) =>
     box.addEventListener("change", () => { box.checked ? ui.selected.add(box.dataset.postCheck) : ui.selected.delete(box.dataset.postCheck); }));
   $("#postCheckAll")?.addEventListener("change", (e) => {
@@ -2619,7 +2904,7 @@ function renderPosts() {
     hostedPostsSave(store); rerender();
     toast(`Done — ${slugs.length} ${noun} updated.`);
   };
-  $("#postBulkApply").addEventListener("click", () => {
+  $("#postBulkApply")?.addEventListener("click", () => {
     const action = $("#postBulkAction").value;
     if (!action) { toast("Choose a bulk action first."); return; }
     bulk(action, [...ui.selected]);
@@ -2631,7 +2916,7 @@ function renderPosts() {
   panel.querySelectorAll("[data-post-delete]").forEach((btn) =>
     btn.addEventListener("click", () => bulk("delete", [btn.dataset.postDelete])));
   panel.querySelectorAll("[data-post-edit]").forEach((btn) =>
-    btn.addEventListener("click", () => { ui.editing = btn.dataset.postEdit; ui.quick = null; rerender(); }));
+    btn.addEventListener("click", () => { ui.editing = btn.dataset.postEdit; ui.quick = null; rerender(); panel.closest(".bottom")?.scrollTo(0, 0); }));
   panel.querySelectorAll("[data-post-quick]").forEach((btn) =>
     btn.addEventListener("click", () => { ui.quick = ui.quick === btn.dataset.postQuick ? null : btn.dataset.postQuick; rerender(); }));
   panel.querySelector("[data-quick-cancel]")?.addEventListener("click", () => { ui.quick = null; rerender(); });
@@ -2661,6 +2946,138 @@ function renderPosts() {
       $("#postPermalink").textContent = hostedPostPermalink({ slug: editorForm.slug.value.trim() });
     });
     $("#postEditorCancel").addEventListener("click", () => { ui.editing = null; rerender(); });
+    /* Classic editor wiring: Visual (contenteditable) <-> Text
+       (plain text with **bold** / ## heading marks), toolbar,
+       categories, preview, Save Draft / Publish / Trash. */
+    const bodyEl = $("#postBody");
+    const visualEl = $("#postVisual");
+    let postMode = "visual";
+    const textToVisual = (text) => {
+      const inline = (line) => esc(line)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+      const html = String(text || "").split(/\n{2,}/).map((block) => {
+        const lines = block.split("\n").filter((l) => l.trim() !== "");
+        if (lines.length === 0) return "";
+        if (lines.every((l) => l.trim().startsWith("- ")))
+          return "<ul>" + lines.map((l) => `<li>${inline(l.trim().slice(2))}</li>`).join("") + "</ul>";
+        return lines.map((l) => {
+          const t = l.trim();
+          if (t.startsWith("## ")) return `<h2>${inline(t.slice(3))}</h2>`;
+          if (t.startsWith("> ")) return `<blockquote>${inline(t.slice(2))}</blockquote>`;
+          if (t === "<!--more-->") return "<p>— Read more —</p>";
+          return `<p>${inline(t)}</p>`;
+        }).join("");
+      }).join("");
+      visualEl.innerHTML = html || "<p></p>";
+    };
+    const visualToText = () => {
+      const clone = visualEl.cloneNode(true);
+      clone.querySelectorAll("strong,b").forEach((el) => el.replaceWith(`**${el.textContent}**`));
+      clone.querySelectorAll("em,i").forEach((el) => el.replaceWith(`*${el.textContent}*`));
+      clone.querySelectorAll("a").forEach((el) => el.replaceWith(`[${el.textContent}](${el.getAttribute("href") || ""})`));
+      clone.querySelectorAll("h2").forEach((el) => el.replaceWith(`\n\n## ${el.textContent}\n\n`));
+      clone.querySelectorAll("blockquote").forEach((el) => el.replaceWith(`\n\n> ${el.textContent}\n\n`));
+      clone.querySelectorAll("li").forEach((el) => el.replaceWith(`- ${el.textContent}\n`));
+      clone.querySelectorAll("p,div").forEach((el) => el.append("\n\n"));
+      return clone.textContent.replace(/\n{3,}/g, "\n\n").trim();
+    };
+    const syncBody = () => { if (postMode === "visual") bodyEl.value = visualToText(); };
+    const updatePostCount = () => {
+      const text = postMode === "visual" ? visualEl.innerText : bodyEl.value;
+      const words = text.trim().split(/\s+/).filter(Boolean).length;
+      panel.querySelector("[data-post-wordcount]").textContent =
+        `Word count: ${words} · ${postMode === "visual" ? "Visual editor" : "Text editor — **bold**, ## heading, - list"}`;
+    };
+    textToVisual(bodyEl.value);
+    updatePostCount();
+    visualEl.addEventListener("input", updatePostCount);
+    bodyEl.addEventListener("input", updatePostCount);
+    panel.querySelectorAll("[data-post-mode]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        if (btn.dataset.postMode === postMode) return;
+        if (postMode === "visual") syncBody(); else textToVisual(bodyEl.value);
+        postMode = btn.dataset.postMode;
+        panel.querySelectorAll("[data-post-mode]").forEach((b) =>
+          b.setAttribute("aria-selected", String(b === btn)));
+        visualEl.hidden = postMode !== "visual";
+        bodyEl.hidden = postMode !== "text";
+        updatePostCount();
+        (postMode === "visual" ? visualEl : bodyEl).focus();
+      }));
+    panel.querySelectorAll("[data-post-format]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const kind = btn.dataset.postFormat;
+        if (postMode === "visual") {
+          visualEl.focus();
+          if (kind === "bold") document.execCommand("bold");
+          else if (kind === "italic") document.execCommand("italic");
+          else if (kind === "underline") document.execCommand("underline");
+          else if (kind === "h2") document.execCommand("formatBlock", false, "h2");
+          else if (kind === "quote") document.execCommand("formatBlock", false, "blockquote");
+          else if (kind === "list") document.execCommand("insertUnorderedList");
+          else if (kind === "link") { const url = prompt("Link address (URL):", "https://"); if (url) document.execCommand("createLink", false, url); }
+          else if (kind === "more") document.execCommand("insertHTML", false, "<p>— Read more —</p><p></p>");
+        } else {
+          const marks = { bold: ["**", "**"], italic: ["*", "*"], underline: ["", ""], h2: ["\n## ", "\n"], quote: ["\n> ", "\n"], list: ["\n- ", "\n"], link: ["[", "](https://)"], more: ["\n\n<!--more-->\n\n", ""] };
+          const [before, after] = marks[kind] || ["", ""];
+          const start = bodyEl.selectionStart ?? bodyEl.value.length;
+          const end = bodyEl.selectionEnd ?? start;
+          const selected = bodyEl.value.slice(start, end) || "text";
+          bodyEl.value = bodyEl.value.slice(0, start) + before + selected + after + bodyEl.value.slice(end);
+          bodyEl.focus();
+        }
+        updatePostCount();
+      }));
+    panel.querySelector("[data-post-add-media]").addEventListener("click", () => {
+      const first = mediaPaths[0] || "images/your-photo.jpg";
+      if (postMode === "visual") {
+        visualEl.focus();
+        document.execCommand("insertHTML", false, `<p>[Photo: ${esc(first)}]</p><p></p>`);
+      } else {
+        bodyEl.value += `\n\n[Photo: ${first}]\n`;
+      }
+      toast(mediaPaths.length ? "Photo inserted into the post" : "Photo placeholder inserted — upload photos in Edit media, then replace the path");
+      updatePostCount();
+    });
+    const syncCategories = () => {
+      const picked = [...panel.querySelectorAll("[data-post-category]:checked")].map((b) => b.dataset.postCategory);
+      const extra = splitTerms(editorForm.categories.value).filter((c) => !categories.some((x) => x.name === c));
+      editorForm.categories.value = [...picked, ...extra].join(", ");
+    };
+    panel.querySelectorAll("[data-post-category]").forEach((box) => box.addEventListener("change", syncCategories));
+    $("#postNewCategory").addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      const name = event.target.value.trim();
+      if (!name) return;
+      const current = splitTerms(editorForm.categories.value);
+      if (!current.includes(name)) editorForm.categories.value = [...current, name].join(", ");
+      event.target.value = "";
+      toast(`Category "${name}" will be added when you save`);
+    });
+    panel.querySelectorAll("[data-screenopt]").forEach((box) =>
+      box.addEventListener("change", () => {
+        const target = panel.querySelector(`[data-metabox="${box.dataset.screenopt}"]`);
+        if (target) target.hidden = !box.checked;
+      }));
+    $("#postPreviewBtn").addEventListener("click", () => {
+      syncBody();
+      const preview = $("#postPreview");
+      preview.hidden = !preview.hidden;
+      if (!preview.hidden) {
+        preview.innerHTML = `<h4>Preview — ${esc(editorForm.title.value || "Untitled")}</h4>` +
+          bodyEl.value.split(/\n{2,}/).filter((b) => b.trim()).map((b) => `<p>${esc(b.trim())}</p>`).join("");
+        preview.scrollIntoView({ block: "nearest" });
+      }
+    });
+    panel.querySelectorAll("[data-post-save]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        editorForm.status.value = btn.dataset.postSave;
+        if (btn.type !== "submit") editorForm.requestSubmit();
+      }));
+    editorForm.addEventListener("submit", () => syncBody(), true);
     editorForm.addEventListener("submit", (event) => {
       event.preventDefault();
       const data = new FormData(editorForm);
@@ -2677,6 +3094,9 @@ function renderPosts() {
         publishAt: publishRaw ? new Date(publishRaw).toISOString() : null,
         seoTitle: String(data.get("seoTitle") || ""), seoDescription: String(data.get("seoDescription") || ""),
         featured: data.get("featured") === "on",
+        visibility: String(data.get("visibility") || "public"),
+        customName: String(data.get("customName") || ""), customValue: String(data.get("customValue") || ""),
+        discussion: data.get("discussion") === "on",
       };
       const problems = validateHostedPost(input, posts, originalSlug);
       if (problems.length) { $("#postEditorError").textContent = problems.join(" "); return; }

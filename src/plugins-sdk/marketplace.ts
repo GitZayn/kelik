@@ -29,6 +29,7 @@ import path from "node:path";
 import {
   compareVersions,
   parseExtensionJson,
+  parsePermissions,
   type ExtensionDiagnostic,
   type ExtensionPermissions,
 } from "./manifest.js";
@@ -62,9 +63,42 @@ export interface MarketplaceIndex {
 
 export type RegistryFetchBytes = (url: string) => Promise<{ ok: boolean; status: number; bytes(): Promise<Buffer> }>;
 
+const MAX_DOWNLOAD_BYTES = 6 * 1024 * 1024;
+
 const defaultFetchBytes: RegistryFetchBytes = async (url) => {
-  const response = await fetch(url, { redirect: "follow" });
-  return { ok: response.ok, status: response.status, bytes: async () => Buffer.from(await response.arrayBuffer()) };
+  // Redirects are followed manually so every hop re-checks the
+  // URL rule: an https registry must not bounce the download to
+  // http, a credentialed URL, or a private/loopback host. The
+  // body is streamed with a hard cap instead of buffering an
+  // unbounded download and measuring it afterwards.
+  let current = url;
+  for (let hop = 0; hop <= 5; hop += 1) {
+    if (!urlAllowed(current)) throw new Error(`refusing redirect to ${current}`);
+    const response = await fetch(current, { redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) return { ok: false, status: response.status, bytes: async () => Buffer.alloc(0) };
+      current = new URL(location, current).toString();
+      continue;
+    }
+    return {
+      ok: response.ok,
+      status: response.status,
+      bytes: async () => {
+        if (!response.body) return Buffer.from(await response.arrayBuffer());
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of response.body) {
+          const buf = Buffer.from(chunk as Uint8Array);
+          total += buf.length;
+          if (total > MAX_DOWNLOAD_BYTES) throw new Error("download is over 6 MB — refused");
+          chunks.push(buf);
+        }
+        return Buffer.concat(chunks);
+      },
+    };
+  }
+  throw new Error("too many redirects");
 };
 
 function err(code: string, message: string, fix: string, p?: string): ExtensionDiagnostic {
@@ -75,10 +109,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".local") || host === "::1") return true;
+  if (/^(127|10|0)\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) return true;
+  const m = /^172\.(\d+)\./.exec(host);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
+
 function urlAllowed(raw: string): boolean {
   try {
     const url = new URL(raw);
-    if (url.protocol === "https:") return true;
+    if (url.username || url.password) return false;
+    if (url.protocol === "https:") return !isPrivateHost(url.hostname);
     return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1");
   } catch {
     return false;
@@ -137,6 +182,14 @@ export function validateMarketplaceIndex(
     const key = `${name}@${version}`;
     if (seen.has(key)) badField("version", `duplicates ${key} — one entry per version`);
     seen.add(key);
+    // Permissions are parsed with the manifest validator, never
+    // cast: a malformed index entry must not crash or mislead
+    // the permissions screen / update diff.
+    const permDiagnostics: ExtensionDiagnostic[] = [];
+    const permissions = parsePermissions(entry.permissions, permDiagnostics);
+    if (permDiagnostics.some((d) => d.severity === "error")) {
+      badField("permissions", `is malformed (${permDiagnostics.map((d) => d.message).join("; ")})`);
+    }
     if (bad) return;
     entries.push({
       name,
@@ -148,17 +201,7 @@ export function validateMarketplaceIndex(
       packageUrl,
       hash,
       badge: badge as ExtensionBadge,
-      permissions: isRecord(entry.permissions)
-        ? (entry.permissions as unknown as ExtensionPermissions)
-        : {
-            data: { read: [], write: [] },
-            forms: { destinations: [] },
-            liveData: false,
-            externalLinks: [],
-            externalMedia: [],
-            effects: { particles: 0 },
-            budgets: { maxDeltaBytes: 25000, maxExternalRequests: 0 },
-          },
+      permissions,
     });
   });
   if (diagnostics.some((d) => d.severity === "error")) return { index: null, diagnostics };
@@ -289,7 +332,7 @@ export async function fetchMarketplacePackage(
   } catch (e) {
     return { pkg: null, diagnostics: [err("KL3158", `Cannot download "${entry.name}": ${e instanceof Error ? e.message : String(e)}`, "Try again, or install from a .zip file.")] };
   }
-  if (data.length > 6 * 1024 * 1024) {
+  if (data.length > MAX_DOWNLOAD_BYTES) {
     return { pkg: null, diagnostics: [err("KL3158", `The "${entry.name}" download is over 6 MB — refused.`, "Extension packages are small declarative zips.")] };
   }
   const loaded = readZipPackage(data, entry.packageUrl);

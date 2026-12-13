@@ -245,7 +245,8 @@ export function hostAllowed(host: string, patterns: string[]): boolean {
   });
 }
 
-function parsePermissions(raw: unknown, out: ExtensionDiagnostic[]): ExtensionPermissions {
+/** Parse + validate a permissions object (manifest or registry index). */
+export function parsePermissions(raw: unknown, out: ExtensionDiagnostic[]): ExtensionPermissions {
   const perms: ExtensionPermissions = {
     data: { read: [], write: [] },
     forms: { destinations: [] },
@@ -307,7 +308,8 @@ function parsePermissions(raw: unknown, out: ExtensionDiagnostic[]): ExtensionPe
           if (typeof url === "string") {
             try {
               const parsed = new URL(url);
-              ok = parsed.protocol === "https:" || (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"));
+              ok = !parsed.username && !parsed.password
+                && (parsed.protocol === "https:" || (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")));
             } catch {
               ok = false;
             }
@@ -401,8 +403,8 @@ export function validateManifest(
     diag(out, "KL3151", `"author" must be your name or team (1–80 characters) — owners see who made the extension.`, "author", "Add \"author\": \"Your name\".");
   }
   const homepage = str("homepage");
-  if (homepage !== "" && !/^https:\/\/[^\s"<>]+$/i.test(homepage)) {
-    diag(out, "KL3151", `"homepage" must be an https URL when present.`, "homepage", "Link your project page or repository over https, or remove the field.");
+  if (homepage !== "" && !/^https:\/\/[^\s"<>@]+(\/[^\s"<>]*)?$/i.test(homepage)) {
+    diag(out, "KL3151", `"homepage" must be an https URL without credentials when present.`, "homepage", "Link your project page or repository over https, or remove the field.");
   }
   const description = str("description");
   if (description.length < 10 || description.length > 280) {
@@ -434,6 +436,7 @@ export function validateManifest(
   } else {
     const seenNames = new Set<string>();
     const seenFiles = new Set<string>();
+    const seenSlugs = new Map<string, string>();
     raw.components.forEach((entry, i) => {
       const at = `components[${i}]`;
       if (!isRecord(entry)) {
@@ -451,6 +454,17 @@ export function validateManifest(
         return;
       }
       seenNames.add(cname);
+      // Studio installs each component to components/<slug>.kelik
+      // (slug mirrors studio/plugins.ts componentSlug): "FooBar"
+      // and "FooBAR" both become "foo-bar" and would overwrite
+      // each other on install.
+      const slug = cname.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+      const slugOwner = seenSlugs.get(slug);
+      if (slugOwner !== undefined) {
+        diag(out, "KL3152", `Components "${slugOwner}" and "${cname}" both install as "components/${slug}.kelik" — one would overwrite the other.`, at, "Rename one component so their installed file names differ.");
+        return;
+      }
+      seenSlugs.set(slug, cname);
       if (!/^[a-z0-9][a-z0-9\-/]*\.kelik$/i.test(file) || file.includes("..") || file.includes("\\")) {
         diag(out, "KL3152", `${at}.file must be a package-relative .kelik path such as "components/whatsapp-chat.kelik".`, at, "Use forward slashes, no leading slash, no .. segments.");
         return;
@@ -698,7 +712,25 @@ export function validateSettingValue(setting: ExtensionSettingDecl, value: strin
         ? null
         : "must be a colour such as #0B6E4F.";
     case "URL": {
-      if (/^(https?:\/\/|mailto:|tel:|#|\/)/i.test(trimmed)) return null;
+      // No protocol-relative hosts (//evil, /\evil), no
+      // credentials, no whitespace/control/backslash tricks —
+      // the value lands in href/src exactly as typed.
+      if (/[\s\\\u0000-\u001f\u007f]/.test(trimmed) || /^[/\\]{2}/.test(trimmed)) {
+        return "must be an https://, mailto:, tel: or site-relative URL (no protocol-relative host, spaces or backslashes).";
+      }
+      if (/^https?:\/\//i.test(trimmed)) {
+        try {
+          const parsed = new URL(trimmed);
+          if (!parsed.hostname || parsed.username || parsed.password) {
+            return "must be an https:// URL with a plain host and no credentials.";
+          }
+          return null;
+        } catch {
+          return "must be a valid https:// URL.";
+        }
+      }
+      if (/^(mailto:|tel:|#|\/)/i.test(trimmed)) return null;
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null; // relative path
       return "must be an https://, mailto:, tel: or site-relative URL.";
     }
     case "TEL":

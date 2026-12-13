@@ -159,6 +159,8 @@ export function createBuilder(host, els) {
   let styleClipboard = null;
   let toolsOpen = "";
   let fontQuery = "";
+  let propTab = "content"; // Content first; Style/Advanced on demand
+  let paletteQuery = "";
   let templateEditFile = "";
   const layerMap = () => {
     const map = new Map();
@@ -402,20 +404,50 @@ export function createBuilder(host, els) {
     if (host.isPhone()) host.setView("edit");
   }
 
+  const PALETTE_LABELS = {
+    Content: "Text & buttons", Media: "Photos & video", Layout: "Layout",
+    Commerce: "Shop & prices", Engagement: "Forms & extras",
+  };
   function renderPalette() {
     const categories = [...new Set(BLOCK_PALETTE.map((b) => b.category))];
-    els.palette.innerHTML = categories
-      .map(
-        (category) => `
-        <h3 class="palette-category">${esc(category)}</h3>
+    els.palette.innerHTML =
+      `<label class="palette-search"><span class="visually-hidden">Search blocks</span>` +
+      `<input type="search" data-palette-search placeholder="Search blocks \u2014 try photo, price, form" value="${esc(paletteQuery)}" autocomplete="off"></label>` +
+      categories
+        .map(
+          (category) => `
+        <h3 class="palette-category" data-palette-category="${esc(category)}">${esc(PALETTE_LABELS[category] ?? category)}</h3>
         ${BLOCK_PALETTE.filter((b) => b.category === category)
           .map(
             (b) =>
-              `<button class="snippet-btn block-btn" type="button" draggable="true" data-block="${esc(b.id)}" title="Drag onto the page, or click to add after the selected block"><strong>${esc(b.name)}</strong><span>${esc(b.description)}</span></button>`,
+              `<button class="snippet-btn block-btn" type="button" draggable="true" data-block="${esc(b.id)}" data-search="${esc(`${b.name} ${b.description} ${PALETTE_LABELS[category] ?? category}`.toLowerCase())}" title="Click to add it to the page, or drag it where you want it"><strong>${esc(b.name)}</strong><span>${esc(b.description)}</span></button>`,
           )
           .join("")}`,
-      )
-      .join("");
+        )
+        .join("") +
+      `<p class="prop-empty palette-none" hidden>No blocks match that search. Clear it to see every block.</p>`;
+    const search = els.palette.querySelector("[data-palette-search]");
+    const applySearch = () => {
+      const q = paletteQuery.trim().toLowerCase();
+      let anyVisible = false;
+      els.palette.querySelectorAll("[data-block]").forEach((btn) => {
+        const show = !q || btn.dataset.search.includes(q);
+        btn.hidden = !show;
+        if (show) anyVisible = true;
+      });
+      els.palette.querySelectorAll("[data-palette-category]").forEach((head) => {
+        let el = head.nextElementSibling;
+        let visible = false;
+        while (el && !el.hasAttribute("data-palette-category")) {
+          if (el.hasAttribute("data-block") && !el.hidden) visible = true;
+          el = el.nextElementSibling;
+        }
+        head.hidden = !visible;
+      });
+      els.palette.querySelector(".palette-none").hidden = anyVisible;
+    };
+    search.addEventListener("input", () => { paletteQuery = search.value; applySearch(); });
+    applySearch();
     els.palette.querySelectorAll("[data-block]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const count = listBlocks(host.getSource()).length;
@@ -1095,8 +1127,14 @@ export function createBuilder(host, els) {
         <button class="icon-btn danger" type="button" data-block-act="del">${ICONS.trash} Remove</button>
       </div>
     </div>
+    <div class="prop-tabs" role="tablist" aria-label="Block settings">
+      ${[["content", "Content"], ["style", "Style"], ["advanced", "Advanced"]].map(([id, label]) =>
+        `<button class="prop-tab" type="button" role="tab" data-prop-tab="${id}" aria-selected="${propTab === id}">${label}</button>`).join("")}
+    </div>
+    <div class="prop-pane" data-pane="content"${propTab === "content" ? "" : " hidden"}>
     <div class="prop-group">
-      <h3>Text</h3>
+      <h3>Words &amp; links</h3>
+      <p class="prop-note">Type here and the page updates. You can also double-click words in the preview to edit them in place.</p>
       ${
         texts.length === 0
           ? '<p class="prop-empty">This block has no editable text.</p>'
@@ -1124,18 +1162,21 @@ export function createBuilder(host, els) {
           : ""
       }
     </div>
+    </div>
+    <div class="prop-pane" data-pane="style"${propTab === "style" ? "" : " hidden"}>
     <div class="prop-group">
-      <h3>Style (this element)</h3>
+      <h3>Look &amp; spacing</h3>
       ${
         isContainer
           ? `
-      <div class="segmented" role="group" aria-label="CSS device">
+      <p class="prop-note prop-device-label">Editing the look for:</p>
+      <div class="segmented" role="group" aria-label="Device these style values apply to">
         <button class="seg-btn" type="button" data-target="base" aria-pressed="${target === "base"}">Desktop</button>
         <button class="seg-btn" type="button" data-target="tablet" aria-pressed="${target === "tablet"}">Tablet</button>
         <button class="seg-btn" type="button" data-target="mobile" aria-pressed="${target === "mobile"}">Mobile</button>
         <button class="seg-btn" type="button" data-target="hover" aria-pressed="${target === "hover"}">Hover</button>
       </div>
-      <p class="prop-note">Values apply to this element on the selected device only. Clear a value to remove it for that device. Tablet is 761–1024px, mobile up to 760px.</p>
+      <p class="prop-note">These values apply on the device picked above. Leave a box empty to use the normal look.</p>
       <h4 class="css-group-head">Visibility</h4>
       <div class="visibility-row" role="group" aria-label="Show or hide this element per device">
         ${["desktop", "tablet", "mobile"].map((d) => `
@@ -1143,9 +1184,17 @@ export function createBuilder(host, els) {
           title="${visibility[d] ? "Hide" : "Show"} on ${d}">${eyeSvg(visibility[d])} ${d}</button>`).join("")}
       </div>
       <p class="prop-note">Hidden elements stay in the page source — the eye brings them back. The navigator eye toggles the device tab you are on.</p>
-      ${CSS_PANEL_GROUPS.map((group) => `
-      <h4 class="css-group-head">${esc(group.label)}</h4>
-      ${group.fields.map(renderCssField).join("")}`).join("")}
+      ${(() => {
+        const BASIC = new Set(["Spacing", "Typography", "Colours & background", "Background image", "Border & shadow"]);
+        const LABELS = { Typography: "Text style", "Colours & background": "Colours", "Border & shadow": "Border & corners" };
+        const renderGroup = (group) => `
+      <h4 class="css-group-head">${esc(LABELS[group.label] ?? group.label)}</h4>
+      ${group.fields.map(renderCssField).join("")}`;
+        return CSS_PANEL_GROUPS.filter((g) => BASIC.has(g.label)).map(renderGroup).join("") +
+          `<details class="prop-more"><summary>More style options</summary>` +
+          CSS_PANEL_GROUPS.filter((g) => !BASIC.has(g.label)).map(renderGroup).join("") +
+          `</details>`;
+      })()}
       <p class="contrast-verdict ${verdict.level}" data-contrast role="status">${esc(verdict.message)}</p>
       ${
         issues.length
@@ -1154,12 +1203,18 @@ export function createBuilder(host, els) {
               .join("")}</ul>`
           : '<p class="contrast-verdict pass">This block passes Builder checks.</p>'
       }
-      <h4 class="css-group-head">Custom CSS (this element, ${target === "base" ? "desktop" : target})</h4>
-      <textarea class="prop-input" data-element-css rows="4" spellcheck="false" placeholder="color: #123456; padding: 24px;">${esc(readElementCss(host.getSource(), index, target === "base" ? "desktop" : target, path))}</textarea>
-      <p class="prop-note">Declarations only — no selector needed. Stored with this element; verify still checks contrast and speed.</p>
-      <button class="btn btn-small" type="button" data-apply-element-css>Apply element CSS</button>`
+`
           : `<p class="prop-note">This ${esc(element.kind)} cannot carry style props — select the block or an element inside it. Its text is editable above.</p>`
       }
+    </div>
+    </div>
+    <div class="prop-pane" data-pane="advanced"${propTab === "advanced" ? "" : " hidden"}>
+    <p class="prop-note">For developers. You do not need anything here to build a normal page.</p>
+    <div class="prop-group">
+      <h3>Custom CSS (this element, ${target === "base" ? "desktop" : target})</h3>
+      <textarea class="prop-input" data-element-css rows="4" spellcheck="false" placeholder="color: #123456; padding: 24px;">${esc(readElementCss(host.getSource(), index, target === "base" ? "desktop" : target, path))}</textarea>
+      <p class="prop-note">Declarations only \u2014 no selector needed. Stored with this element; verify still checks contrast and speed.</p>
+      <button class="btn btn-small" type="button" data-apply-element-css>Apply element CSS</button>
     </div>
     <div class="prop-group">
       <h3>Class &amp; ID</h3>
@@ -1176,8 +1231,19 @@ export function createBuilder(host, els) {
       <p class="prop-note">Scoped to your classes and stored in this page's source only — it does not change other pages. Whole-site design lives in <strong>Appearance → Customizer / Global Styles</strong>. !important and external imports are refused; verify still checks contrast and speed.</p>
       <button class="btn btn-small" type="button" data-apply-css>Apply custom CSS</button>
     </div>
-    ${renderBuilderTools(index, path)}`;
+    ${renderBuilderTools(index, path)}
+    </div>`;
 
+    els.propPanel.querySelectorAll("[data-prop-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        propTab = btn.dataset.propTab;
+        els.propPanel.querySelectorAll("[data-prop-tab]").forEach((b) =>
+          b.setAttribute("aria-selected", String(b === btn)));
+        els.propPanel.querySelectorAll("[data-pane]").forEach((pane) => {
+          pane.hidden = pane.dataset.pane !== propTab;
+        });
+      });
+    });
     els.propPanel.querySelectorAll("[data-block-act]").forEach((btn) => {
       btn.addEventListener("click", () => blockAction(btn.dataset.blockAct, index));
     });
@@ -1395,7 +1461,10 @@ export function createBuilder(host, els) {
         style.textContent =
           ".kelik-builder-selected{outline:3px solid #F59E0B;outline-offset:-3px}" +
           ".kelik-builder-element{outline:3px solid #0B6E4F;outline-offset:-3px}" +
-          "[data-kelik-block]{cursor:pointer}";
+          "[data-kelik-block]{cursor:pointer}" +
+          "[data-kelik-block]:hover{outline:2px dashed #135E96;outline-offset:-2px}" +
+          "[data-kelik-path]:hover{outline:2px solid rgba(19,94,150,.55);outline-offset:1px}" +
+          "[contenteditable=true]{outline:2px solid #135E96!important;cursor:text}";
         doc.head.appendChild(style);
       }
       // Nested canvas selection: match navigator elements to preview
@@ -1407,6 +1476,7 @@ export function createBuilder(host, els) {
       const nav = listNavigator(host.getSource());
       candidates.forEach((el, i) => {
         el.dataset.kelikBlock = String(i);
+        el.title = "Click to select this block \u2014 double-click words to edit them";
         el.classList.toggle("kelik-builder-selected", i === host.getSelected() && selectedPath === "self");
         const used = new Set([el]);
         const annotate = (node) => {
@@ -1419,6 +1489,7 @@ export function createBuilder(host, els) {
             if (match) {
               used.add(match);
               match.dataset.kelikPath = child.path;
+              match.title = "Click to edit this \u2014 double-click to type";
               match.classList.toggle("kelik-builder-element",
                 i === host.getSelected() && selectedPath === child.path);
             }

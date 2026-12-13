@@ -43,6 +43,7 @@ const PROP_BLOCK_NAMES: Record<PropBlockKind, string> = {
   Input: "INPUT",
   Video: "VIDEO",
   Slide: "SLIDE",
+  Audio: "AUDIO",
 };
 
 /** Escape a string for inclusion in a quoted Kelik string. */
@@ -109,7 +110,79 @@ function printPropBlock(node: PropBlockNode, level: number, out: string[]): void
   out.push(`${indent(level)}END ${name}`);
 }
 
+/** Builder block constructs that print as WORD + authored props. */
+const ORIGIN_PROP_CONSTRUCTS: ReadonlySet<string> = new Set([
+  "READMORE", "POSTTITLE", "POSTCONTENT", "POSTEXCERPT", "POSTIMAGE",
+  "POSTDATE", "POSTAUTHOR", "POSTCATEGORIES", "POSTTAGS", "POSTNAV",
+  "COMMENTS", "LATESTCOMMENTS", "COMMENTFORM", "LOGINOUT", "PAGELIST",
+  "ARCHIVES", "CATEGORIES", "TAGCLOUD", "CALENDAR", "RSS", "AVATAR",
+]);
+
+/**
+ * Print a Builder block construct in its authored form (the node
+ * carries `origin` from the parser's normalisation), so Builder
+ * save/print round-trips keep POSTTITLE & friends instead of
+ * degrading them to the normalised BIND/DIV shape. Returns false
+ * when the node is not a construct.
+ */
+function printOriginConstruct(node: BodyNode, level: number, out: string[]): boolean {
+  const origin = "origin" in node ? node.origin : undefined;
+  if (origin === undefined) return false;
+  const word = origin.command;
+  if (word === "PAGEBREAK") {
+    out.push(`${indent(level)}PAGEBREAK`);
+    return true;
+  }
+  if (word === "NOTE" && node.kind === "Leaf") {
+    out.push(`${indent(level)}NOTE ${quoted(node.text)}`);
+    return true;
+  }
+  if (word === "TEMPLATEPART") {
+    out.push(`${indent(level)}TEMPLATEPART ${quoted(origin.arg ?? "")}`);
+    return true;
+  }
+  if (word === "EXTENSION" && node.kind === "Use") {
+    out.push(`${indent(level)}EXTENSION ${quoted(node.component)}`);
+    for (const value of node.values) {
+      const rendered =
+        typeof value.value === "boolean" ? (value.value ? "TRUE" : "FALSE") : quoted(value.value);
+      out.push(`${indent(level + 1)}${value.name} ${rendered}`);
+    }
+    for (const child of node.children) printBodyNode(child, level + 1, out);
+    out.push(`${indent(level)}END EXTENSION`);
+    return true;
+  }
+  if (word === "PULLQUOTE" && node.kind === "Container") {
+    out.push(`${indent(level)}PULLQUOTE`);
+    for (const child of node.children) printBodyNode(child, level + 1, out);
+    out.push(`${indent(level)}END PULLQUOTE`);
+    return true;
+  }
+  if (word === "FOOTNOTES" && node.kind === "Container") {
+    out.push(`${indent(level)}FOOTNOTES`);
+    for (const child of node.children) {
+      if (child.kind === "Leaf") {
+        // The parser numbers notes into the leaf text; strip the
+        // generated number back off for the authored form.
+        out.push(`${indent(level + 1)}NOTE ${quoted(child.text.replace(/^\d+\.\s+/, ""))}`);
+      } else {
+        printBodyNode(child, level + 1, out);
+      }
+    }
+    out.push(`${indent(level)}END FOOTNOTES`);
+    return true;
+  }
+  if (ORIGIN_PROP_CONSTRUCTS.has(word)) {
+    out.push(`${indent(level)}${word}`);
+    printProps(origin.props, level + 1, out);
+    out.push(`${indent(level)}END ${word}`);
+    return true;
+  }
+  return false;
+}
+
 function printBodyNode(node: BodyNode, level: number, out: string[]): void {
+  if (printOriginConstruct(node, level, out)) return;
   switch (node.kind) {
     case "Leaf": {
       if (node.tag === "CODE" && (node.codeTitle !== undefined || node.highlight || (node.props && node.props.length > 0))) {
@@ -422,7 +495,8 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
         node.kind === "Button" ||
         node.kind === "Input" ||
         node.kind === "Video" ||
-        node.kind === "Slide"
+        node.kind === "Slide" ||
+        node.kind === "Audio"
       ) {
         printPropBlock(node, level, out);
       }
@@ -618,7 +692,7 @@ function stripSpans(value: unknown): unknown {
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan" || key === "supabaseSpan" || key === "apiSpan" || key === "labelSpan" || key === "titleSpan" || key === "idSpan" || key === "targetSpan" || key === "pathSpan" || key === "familySpan" || key === "tableSpan") continue;
+      if (key === "span" || key === "textSpan" || key === "valueSpan" || key === "nameSpan" || key === "repoSpan" || key === "supabaseSpan" || key === "apiSpan" || key === "labelSpan" || key === "titleSpan" || key === "idSpan" || key === "targetSpan" || key === "pathSpan" || key === "familySpan" || key === "tableSpan" || key === "origin" || key === "fallback") continue;
       out[key] = stripSpans(entry);
     }
     return out;

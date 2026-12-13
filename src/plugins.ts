@@ -24,7 +24,11 @@
  * is inserted into the page as-is. Therefore a plugin MUST escape
  * every piece of user text it interpolates, using the helpers it is
  * handed (helpers.escapeHtml for text, helpers.escapeAttr for
- * attribute values). renderCanvas() ops are data, not markup, so
+ * attribute values, helpers.safeUrl for href/src URLs — attribute
+ * escaping alone does not stop a javascript: href). This raw-emit
+ * trust applies ONLY to programmatic plugins loaded as local code;
+ * declarative extension packages (docs/PLUGINS.md) run no code and
+ * cannot emit raw HTML. renderCanvas() ops are data, not markup, so
  * they need no escaping — the canvas generator JSON-escapes them.
  * Only load plugins from sources you trust, the same rule as any
  * code you run locally.
@@ -39,6 +43,7 @@
 import { error, spanAt } from "./diagnostics.js";
 import type { Diagnostic } from "./diagnostics.js";
 import type { PluginNode, Prop } from "./ast.js";
+import { safeUrl } from "./safety.js";
 
 /**
  * Specification of one property a command accepts.
@@ -65,6 +70,12 @@ export interface PluginHelpers {
   escapeHtml(s: string): string;
   /** Escape a double-quoted attribute value: escapeHtml plus " and '. */
   escapeAttr(s: string): string;
+  /**
+   * Allowlist a URL for href/src: http/https/mailto/tel and
+   * relative paths pass; javascript:/data:/protocol-relative
+   * hosts become "#". Always pair with escapeAttr at emission.
+   */
+  safeUrl(url: string): string;
   /** Look up a property by name (first occurrence wins). */
   getProp(props: Prop[], name: string): Prop | undefined;
 }
@@ -167,6 +178,7 @@ function getPropImpl(props: Prop[], name: string): Prop | undefined {
 export const pluginHelpers: PluginHelpers = {
   escapeHtml,
   escapeAttr,
+  safeUrl,
   getProp: getPropImpl,
 };
 

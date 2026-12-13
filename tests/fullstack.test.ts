@@ -309,11 +309,11 @@ describe("Full-stack SQL generation", () => {
 
   it("PERMIT matrix compiles to owner-row + role policies; queue submit survives", () => {
     expect(sql).toContain('create policy "kelik orders owner-row read" on public."orders" for select to authenticated using ("owner_id" = auth.uid())');
-    expect(sql).toContain('create policy "kelik orders owner-row insert" on public."orders" for insert to authenticated with check ("owner_id" = auth.uid())');
+    expect(sql).toContain('create policy "kelik orders owner-row insert" on public."orders" for insert to authenticated with check ("owner_id" = auth.uid() and status = \'pending\')');
     expect(sql).toContain('create policy "kelik orders owner-row update"');
     expect(sql).toContain(`public.kelik_role() in ('owner', 'staff', 'kitchen')`);
     expect(sql).toContain('create policy "kelik orders owner delete"');
-    expect(sql).toContain('create policy "kelik orders public submit" on public."orders" for insert to anon, authenticated with check (status = \'pending\')');
+    expect(sql).toContain('create policy "kelik orders public submit" on public."orders" for insert to anon, authenticated with check (status = \'pending\' and "owner_id" is not distinct from auth.uid())');
     // Profiles carry the declared customer role.
     expect(sql).toContain("check (role in ('owner', 'staff', 'kitchen', 'customer'))");
   });
@@ -337,7 +337,7 @@ describe("Full-stack SQL generation", () => {
   });
 
   it("PUBLIC API generates a column-restricted view without PRIVATE columns", () => {
-    expect(sql).toContain('create or replace view public."kelik_api_menu" as select "id", "created_at", "updated_at", "name", "price", "stock", "category" from public."menu"');
+    expect(sql).toContain('create or replace view public."kelik_api_menu" with (security_barrier = true) as select "id", "created_at", "updated_at", "name", "price", "stock", "category" from public."menu"');
     expect(sql).toContain('grant select on public."kelik_api_menu" to anon, authenticated');
     // orders is AUTHENTICATED: no public view for it.
     expect(sql).not.toContain("kelik_api_orders");
@@ -350,7 +350,7 @@ describe("Full-stack SQL generation", () => {
     const notes = extractDataSchema(a2?.page as never).find((t) => t.name === "notes");
     const policies = permitPolicies(notes as never).join("\n");
     expect(policies).toContain('for select to anon, authenticated using (true)');
-    expect(policies).toContain('for insert to authenticated with check (true)');
+    expect(policies).toContain('for insert to authenticated with check ("owner_id" is not distinct from auth.uid())');
     expect(policies).toContain('for delete to authenticated using ("owner_id" = auth.uid())');
   });
 

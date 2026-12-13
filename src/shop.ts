@@ -40,6 +40,7 @@
  */
 
 import type { Prop, ShopNode } from "./ast.js";
+import { safeUrl } from "./safety.js";
 
 export interface ShopAttribute {
   name: string;
@@ -293,7 +294,7 @@ export function shopConfigFromNode(node: ShopNode): ShopConfig {
         priceMinor: parseMoneyMinor(prop(v.props, "PRICE") ?? "") ?? 0,
         salePriceMinor: parseMoneyMinor(prop(v.props, "SALEPRICE") ?? ""),
         stock: intOrNull(prop(v.props, "STOCK")),
-        photo: prop(v.props, "PHOTO") ?? "",
+        photo: safeUrl(prop(v.props, "PHOTO") ?? ""),
         alt: prop(v.props, "ALT") ?? "",
         description: prop(v.props, "DESCRIPTION") ?? "",
         weightGrams: intOrNull(prop(v.props, "WEIGHT")),
@@ -312,7 +313,7 @@ export function shopConfigFromNode(node: ShopNode): ShopConfig {
         salePriceMinor: parseMoneyMinor(prop(p.props, "SALEPRICE") ?? ""),
         saleFrom: prop(p.props, "SALEFROM") ?? "",
         saleTo: prop(p.props, "SALETO") ?? "",
-        photo: prop(p.props, "PHOTO") ?? "",
+        photo: safeUrl(prop(p.props, "PHOTO") ?? ""),
         alt: prop(p.props, "ALT") ?? prop(p.props, "NAME") ?? p.sku,
         stock: intOrNull(prop(p.props, "STOCK")),
         description: prop(p.props, "DESCRIPTION") ?? "",
@@ -342,7 +343,7 @@ export function shopConfigFromNode(node: ShopNode): ShopConfig {
         lowStockThreshold: intOrNull(prop(p.props, "LOWSTOCK")),
         soldIndividually: propBool(p.props, "SOLDINDIVIDUALLY"),
         group: list(prop(p.props, "GROUP")),
-        externalUrl: prop(p.props, "EXTERNALURL") ?? "",
+        externalUrl: safeUrl(prop(p.props, "EXTERNALURL") ?? ""),
         externalButton: prop(p.props, "EXTERNALBUTTON") ?? "Buy now",
       };
     }),
@@ -1619,7 +1620,7 @@ export function escapeShopHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 export function escapeShopAttr(s: string): string {
-  return escapeShopHtml(s).replace(/"/g, "&quot;");
+  return escapeShopHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function priceText(config: ShopConfig, product: ShopProduct): string {
@@ -1840,7 +1841,7 @@ export function renderShopHtml(config: ShopConfig): string {
         }).join("") + `</div>`;
       } else if (p.type === "external") {
         body = `<p class="k-shop-price" data-kelik-price-for="${escapeShopAttr(p.sku)}">${escapeShopHtml(priceText(config, p))}</p>`
-          + `<a class="k-shop-add" href="${escapeShopAttr(p.externalUrl ?? "#")}" rel="noopener">${escapeShopHtml(p.externalButton || "Buy now")}</a>`;
+          + `<a class="k-shop-add" href="${escapeShopAttr(safeUrl(p.externalUrl ?? "") || "#")}" rel="noopener">${escapeShopHtml(p.externalButton || "Buy now")}</a>`;
       } else {
         const attrs = (p.attributes ?? []).filter((a) => a.visible).map((attr) =>
           (p.variations ?? []).length > 0
@@ -1866,7 +1867,7 @@ export function renderShopHtml(config: ShopConfig): string {
       return (
         `<article class="k-shop-card" id="${escapeShopAttr(p.sku)}" data-kelik-card="${escapeShopAttr(p.sku)}" data-kelik-categories="${escapeShopAttr((p.categories ?? []).join(","))}" data-kelik-tags="${escapeShopAttr((p.tags ?? []).join(","))}" data-kelik-price-min="${range.minMinor}" data-kelik-price-max="${range.maxMinor}" data-kelik-featured="${p.featured ? "1" : "0"}" data-kelik-instock="${productInStock(p) ? "1" : "0"}">` +
         (p.photo
-          ? `<img class="k-shop-photo" data-kelik-photo src="${escapeShopAttr(p.photo)}" alt="${escapeShopAttr(p.alt)}" loading="lazy" decoding="async">`
+          ? `<img class="k-shop-photo" data-kelik-photo src="${escapeShopAttr(safeUrl(p.photo))}" alt="${escapeShopAttr(p.alt)}" loading="lazy" decoding="async">`
           : "") +
         (p.featured ? `<p class="k-shop-badge">Featured</p>` : "") +
         `<h3 class="k-shop-name">${escapeShopHtml(p.name)}</h3>` +
@@ -1896,7 +1897,8 @@ export function renderShopHtml(config: ShopConfig): string {
     if (field.type === "textarea") {
       return `<label class="k-shop-field">${label}<textarea data-kelik-field="${escapeShopAttr(field.id)}" placeholder="${escapeShopAttr(field.placeholder)}"></textarea></label>`;
     }
-    return `<label class="k-shop-field">${label}<input type="${field.type}" data-kelik-field="${escapeShopAttr(field.id)}" placeholder="${escapeShopAttr(field.placeholder)}"></label>`;
+    const inputType = ["text", "email", "tel", "number", "date"].includes(field.type) ? field.type : "text";
+    return `<label class="k-shop-field">${label}<input type="${inputType}" data-kelik-field="${escapeShopAttr(field.id)}" placeholder="${escapeShopAttr(field.placeholder)}"></label>`;
   }).join("");
 
   return (

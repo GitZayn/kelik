@@ -12,8 +12,11 @@
  * Honest scope: slot maths and booking records are complete
  * here. In Studio they persist in this browser (local mode,
  * labelled as such); locking a slot for every visitor at once
- * and sending reminders need the owner's backend, which can run
- * this same model server-side.
+ * needs the owner's backend, which can run this same model
+ * server-side. Reminders can be *sent* from here too, but only
+ * to an https endpoint the owner configured themselves (their
+ * email/WhatsApp webhook) — with no owner endpoint, nothing is
+ * ever sent (see sendDueReminders).
  */
 
 export interface BookingService {
@@ -464,13 +467,15 @@ export const validateSettings = validateBookingSettings;
 /* ---------------- Reminders (queue model) ---------------- */
 
 /**
- * Reminder schedule. Honest scope: this model only *queues*
- * reminders — it works out which are due and writes the message.
- * Actually sending needs the owner's own email/WhatsApp endpoint
- * (or a tap on the wa.me link), exactly like confirmations.
+ * Reminder schedule + sending. The queue works out which
+ * reminders are due and writes the message; `sendDueReminders`
+ * then POSTs each one to the owner's own https email/WhatsApp
+ * webhook endpoint and marks it sent only when that endpoint
+ * answers 2xx. With no owner endpoint configured, nothing is
+ * sent at all — there is no Kelik sending service behind this.
  */
 export const BOOKING_REMINDER_NOTE =
-  "Reminders are queued here only. Sending needs your own email or WhatsApp endpoint (or tapping the WhatsApp link) — nothing is sent automatically from this screen.";
+  "Reminders are queued here only until your own email or WhatsApp endpoint sends them (or you tap the WhatsApp link). With no endpoint configured, nothing is sent automatically.";
 
 export type ReminderChannel = "email" | "whatsapp";
 
@@ -486,6 +491,12 @@ export interface ReminderRule {
 export interface ReminderConfig {
   enabled: boolean;
   rules: ReminderRule[];
+  /**
+   * The owner's own https email/WhatsApp webhook endpoint.
+   * Sending happens only when this is set (see sendDueReminders);
+   * absent/empty means reminders stay queued and nothing is sent.
+   */
+  endpoint?: string;
 }
 
 export const DEFAULT_REMINDER_CONFIG: ReminderConfig = {
@@ -501,8 +512,59 @@ export function reminderKey(rule: ReminderRule): string {
   return rule.id.trim() !== "" ? rule.id : `${rule.hoursBefore}h-${rule.channel}`;
 }
 
+/**
+ * Why an owner endpoint cannot be used, or null when it can.
+ * Sending is owner-endpoint-only, and the endpoint must be a
+ * public https URL: plain http would leak customer details, and
+ * loopback/private addresses would let a saved config point the
+ * server at its own internal services.
+ */
+export function reminderEndpointProblem(endpoint: string | undefined | null): string | null {
+  const value = (endpoint ?? "").trim();
+  if (value === "")
+    return "No reminder endpoint is configured, so nothing was sent. Add your own https email or WhatsApp webhook endpoint first.";
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return `The reminder endpoint "${value}" is not a valid web address.`;
+  }
+  if (url.protocol !== "https:")
+    return "The reminder endpoint must start with https:// so customer details are encrypted in transit.";
+  if (url.username !== "" || url.password !== "")
+    return "The reminder endpoint must not contain a username or password — use your webhook's own signing secret instead.";
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  const privateIpv4 =
+    ipv4 !== null &&
+    (Number(ipv4[1]) === 10 ||
+      Number(ipv4[1]) === 127 ||
+      Number(ipv4[1]) === 0 ||
+      (Number(ipv4[1]) === 172 && Number(ipv4[2]) >= 16 && Number(ipv4[2]) <= 31) ||
+      (Number(ipv4[1]) === 192 && Number(ipv4[2]) === 168) ||
+      (Number(ipv4[1]) === 169 && Number(ipv4[2]) === 254) ||
+      (Number(ipv4[1]) === 100 && Number(ipv4[2]) >= 64 && Number(ipv4[2]) <= 127));
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "::1" ||
+    host.startsWith("fe80:") ||
+    host.startsWith("fc") && host.includes(":") ||
+    host.startsWith("fd") && host.includes(":") ||
+    privateIpv4
+  )
+    return "The reminder endpoint must be a public https address, not a local or private network address.";
+  return null;
+}
+
 export function validateReminderConfig(config: ReminderConfig): string[] {
   const errors: string[] = [];
+  if (config.endpoint !== undefined && config.endpoint.trim() !== "") {
+    const problem = reminderEndpointProblem(config.endpoint);
+    if (problem !== null) errors.push(problem);
+  }
   const ids = new Set<string>();
   for (const rule of config.rules) {
     if (!Number.isFinite(rule.hoursBefore) || rule.hoursBefore <= 0 || rule.hoursBefore > 24 * 30)
@@ -538,7 +600,12 @@ export function parseReminderConfig(value: unknown): ReminderConfig {
       });
     }
   }
-  return { enabled: record.enabled !== false, rules };
+  const endpoint = typeof record.endpoint === "string" ? record.endpoint.trim().slice(0, 500) : "";
+  return {
+    enabled: record.enabled !== false,
+    rules,
+    ...(endpoint !== "" ? { endpoint } : {}),
+  };
 }
 
 /** One reminder that is due to be sent now. */
@@ -656,4 +723,269 @@ export function reminderMessage(
         ? { to: booking.phone.trim(), text, url: `https://wa.me/${digits}?text=${encodeURIComponent(text)}` }
         : null,
   };
+}
+
+/* ---------------- Sending reminders (owner endpoint) ---------------- */
+
+/** The slice of fetch the sender needs — injectable for tests. */
+export type ReminderFetch = (
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body: string;
+    signal?: AbortSignal;
+  },
+) => Promise<{
+  status: number;
+  headers?: { get(name: string): string | null };
+}>;
+
+export interface SendRemindersOptions {
+  /**
+   * The owner's https webhook endpoint. Falls back to
+   * `config.endpoint` in sendBookingReminders. When neither is
+   * set (or it is not a usable public https URL) nothing is
+   * sent and every reminder reports "skipped".
+   */
+  endpoint?: string;
+  /** Extra headers for the owner's webhook (e.g. its signing secret). Never persisted by this module. */
+  headers?: Record<string, string>;
+  fetchFn?: ReminderFetch;
+  /** Total attempts per reminder, 1–5 (default 3). Retries cover network errors, 429 and 5xx only. */
+  maxAttempts?: number;
+  /** First retry delay in ms; doubles each attempt, capped (default 1000). */
+  baseDelayMs?: number;
+  /** Per-attempt timeout in ms (default 10000). */
+  timeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Business name/timezone for the message text. */
+  settings?: Pick<BookingSettings, "businessName" | "timezone">;
+}
+
+export interface ReminderSendResult {
+  bookingId: string;
+  key: string;
+  channel: ReminderChannel;
+  to: string;
+  status: "sent" | "failed" | "skipped";
+  /** Attempts actually made (0 when skipped before any send). */
+  attempts: number;
+  /** Last HTTP status seen, when the endpoint answered. */
+  httpStatus?: number;
+  /** Plain-English reason for failed/skipped. */
+  error?: string;
+}
+
+export interface SendRemindersOutcome {
+  /** Bookings with sent reminders marked (only on a 2xx answer). */
+  bookings: Booking[];
+  results: ReminderSendResult[];
+  sent: number;
+  failed: number;
+  skipped: number;
+}
+
+/** JSON body POSTed to the owner's endpoint for one reminder. */
+export function reminderPayload(
+  due: DueReminder,
+  settings: Pick<BookingSettings, "businessName" | "timezone"> = {
+    businessName: "",
+    timezone: "Europe/London",
+  },
+): Record<string, unknown> {
+  const message = reminderMessage(due.booking, settings);
+  const channelMessage = due.channel === "email" ? message.email : message.whatsapp;
+  return {
+    type: "kelik.booking.reminder",
+    channel: due.channel,
+    to: due.to,
+    text: channelMessage?.text ?? message.text,
+    ...(due.channel === "email" && message.email ? { subject: message.email.subject } : {}),
+    ...(due.channel === "whatsapp" && message.whatsapp ? { whatsappUrl: message.whatsapp.url } : {}),
+    reminder: {
+      key: due.key,
+      hoursBefore: due.rule.hoursBefore,
+      dueAt: due.dueAt,
+      startsAt: due.startsAt,
+    },
+    booking: {
+      id: due.booking.id,
+      reference: due.booking.reference,
+      serviceName: due.booking.serviceName,
+      date: due.booking.date,
+      start: due.booking.start,
+      end: due.booking.end,
+      customerName: due.booking.customerName,
+      email: due.booking.email,
+      phone: due.booking.phone,
+      status: due.booking.status,
+    },
+    // Stable per booking+rule so the owner's endpoint can dedupe
+    // a retry that follows a lost response.
+    idempotencyKey: `${due.booking.id}:${due.key}`,
+  };
+}
+
+function retryDelayMs(
+  attempt: number,
+  baseDelayMs: number,
+  retryAfter: string | null,
+): number {
+  const cap = 60_000;
+  if (retryAfter !== null && retryAfter.trim() !== "") {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, cap);
+    const at = Date.parse(retryAfter);
+    if (!Number.isNaN(at)) return Math.min(Math.max(at - Date.now(), 0), cap);
+  }
+  return Math.min(baseDelayMs * 2 ** (attempt - 1), cap);
+}
+
+async function sendOneReminder(
+  due: DueReminder,
+  endpoint: string,
+  options: Required<Pick<SendRemindersOptions, "maxAttempts" | "baseDelayMs" | "timeoutMs">> &
+    SendRemindersOptions,
+): Promise<ReminderSendResult> {
+  const fetchFn: ReminderFetch =
+    options.fetchFn ?? ((url, init) => fetch(url, init) as Promise<{ status: number; headers?: Headers }>);
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const payload = reminderPayload(due, options.settings);
+  const body = JSON.stringify(payload);
+  let lastStatus: number | undefined;
+  let attemptsMade = 0;
+  let lastError = "The reminder endpoint did not answer.";
+
+  for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+    attemptsMade = attempt;
+    let retryAfter: string | null = null;
+    try {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer =
+        controller !== null
+          ? setTimeout(() => controller.abort(), options.timeoutMs)
+          : null;
+      try {
+        const response = await fetchFn(endpoint, {
+          method: "POST",
+          headers: {
+            ...options.headers,
+            "content-type": "application/json",
+            "idempotency-key": String(payload.idempotencyKey),
+          },
+          body,
+          ...(controller !== null ? { signal: controller.signal } : {}),
+        });
+        lastStatus = response.status;
+        if (response.status >= 200 && response.status < 300) {
+          return {
+            bookingId: due.booking.id, key: due.key, channel: due.channel, to: due.to,
+            status: "sent", attempts: attempt, httpStatus: response.status,
+          };
+        }
+        lastError = `The reminder endpoint answered ${response.status}, so the reminder was not marked sent.`;
+        retryAfter = response.headers?.get("retry-after") ?? null;
+        const retryable = response.status === 429 || response.status >= 500;
+        if (!retryable) break;
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    } catch (err) {
+      lastStatus = undefined;
+      lastError =
+        err instanceof Error && err.name === "AbortError"
+          ? "The reminder endpoint took too long to answer, so the reminder was not marked sent."
+          : "The reminder endpoint could not be reached, so the reminder was not marked sent.";
+    }
+    if (attempt < options.maxAttempts) {
+      await sleep(retryDelayMs(attempt, options.baseDelayMs, retryAfter));
+    }
+  }
+  return {
+    bookingId: due.booking.id, key: due.key, channel: due.channel, to: due.to,
+    status: "failed", attempts: attemptsMade,
+    ...(lastStatus !== undefined ? { httpStatus: lastStatus } : {}),
+    error: lastError,
+  };
+}
+
+/**
+ * Send a due queue to the owner's endpoint, one POST per
+ * reminder, in queue order. A reminder is marked sent on the
+ * returned bookings only when the endpoint answers 2xx;
+ * failures stay queued for the next run. Without a usable
+ * owner endpoint nothing is sent at all (every result is
+ * "skipped" and the bookings come back unchanged).
+ */
+export async function sendDueReminders(
+  bookings: Booking[],
+  due: DueReminder[],
+  options: SendRemindersOptions = {},
+): Promise<SendRemindersOutcome> {
+  const problem = reminderEndpointProblem(options.endpoint);
+  if (problem !== null) {
+    return {
+      bookings,
+      results: due.map((item) => ({
+        bookingId: item.booking.id, key: item.key, channel: item.channel, to: item.to,
+        status: "skipped" as const, attempts: 0, error: problem,
+      })),
+      sent: 0,
+      failed: 0,
+      skipped: due.length,
+    };
+  }
+  const endpoint = (options.endpoint as string).trim();
+  const maxAttempts = Math.max(1, Math.min(5, Math.floor(options.maxAttempts ?? 3) || 1));
+  const baseDelayMs = Math.max(0, options.baseDelayMs ?? 1000);
+  const timeoutMs = Math.max(100, options.timeoutMs ?? 10_000);
+
+  let next = bookings;
+  const results: ReminderSendResult[] = [];
+  for (const item of due) {
+    // Already marked sent (e.g. the queue was built twice):
+    // never send the same reminder again.
+    const current = next.find((b) => b.id === item.booking.id);
+    if (current === undefined || (current.remindersSent ?? []).includes(item.key)) {
+      results.push({
+        bookingId: item.booking.id, key: item.key, channel: item.channel, to: item.to,
+        status: "skipped", attempts: 0,
+        error: current === undefined
+          ? "That booking no longer exists, so its reminder was not sent."
+          : "That reminder was already marked sent, so it was not sent again.",
+      });
+      continue;
+    }
+    const result = await sendOneReminder(item, endpoint, {
+      ...options, maxAttempts, baseDelayMs, timeoutMs,
+    });
+    results.push(result);
+    if (result.status === "sent") next = markReminderSent(next, item.booking.id, item.key);
+  }
+  return {
+    bookings: next,
+    results,
+    sent: results.filter((r) => r.status === "sent").length,
+    failed: results.filter((r) => r.status === "failed").length,
+    skipped: results.filter((r) => r.status === "skipped").length,
+  };
+}
+
+/**
+ * The whole run in one call: work out what is due from the
+ * owner's reminder config and send it to the endpoint in that
+ * config (or `options.endpoint`). This is the function a
+ * server/cron calls; persist the returned bookings afterwards.
+ */
+export async function sendBookingReminders(
+  bookings: Booking[],
+  config: ReminderConfig = DEFAULT_REMINDER_CONFIG,
+  options: SendRemindersOptions & { now?: Date } = {},
+): Promise<SendRemindersOutcome> {
+  const due = dueReminders(bookings, options.now ?? new Date(), config);
+  return sendDueReminders(bookings, due, {
+    ...options,
+    endpoint: options.endpoint ?? config.endpoint,
+  });
 }

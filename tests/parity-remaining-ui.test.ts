@@ -155,7 +155,7 @@ describe("parity-remaining UI wiring", () => {
       "class-rename", "class-delete", "class-edit", "KE-RISK",
       "font-apply", "template-edit", "historySteps", "Jump here",
       "Copy style", "Paste style", "Rename layer", "Font library",
-      "Classes", "History", "Templates",
+      "Classes", "History", "Header & footer templates",
     ]) {
       expect(editorAdmin, needle).toContain(needle);
     }

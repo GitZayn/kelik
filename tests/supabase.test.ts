@@ -231,7 +231,7 @@ describe("SQL generation", () => {
     expect(sql).toContain('alter table public."menu" enable row level security');
     expect(sql).toContain('create policy "kelik menu public read" on public."menu" for select to anon, authenticated');
     expect(sql).not.toContain('create policy "kelik orders public read"');
-    expect(sql).toContain('create policy "kelik orders public submit" on public."orders" for insert to anon, authenticated with check (status = ' + "'pending')");
+    expect(sql).toContain('create policy "kelik orders public submit" on public."orders" for insert to anon, authenticated with check (status = ' + "'pending' and \"owner_id\" is not distinct from auth.uid())");
     expect(sql).toContain('create policy "kelik orders staff read" on public."orders"');
   });
 

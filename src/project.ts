@@ -17,6 +17,7 @@ import type { Diagnostic } from "./diagnostics.js";
 import { error, spanAt } from "./diagnostics.js";
 import { parseBudget, parseRequestBudget } from "./proof.js";
 import { isLiveUrlAllowed, type LiveProjectConfig } from "./live/model.js";
+import { isSupabaseSecretKey } from "./data/schema.js";
 
 export interface KelikProject {
   name: string;
@@ -523,6 +524,17 @@ export function parseProjectJson(raw: string, dir = "."): {
       const anonKey = sb.anonKey;
       if (
         typeof url === "string" && url.trim() !== "" &&
+        typeof anonKey === "string" && anonKey.trim() !== "" &&
+        isSupabaseSecretKey(anonKey)
+      ) {
+        // kelik.json is committed and its anonKey is compiled
+        // into pages: a service_role key here would publish full
+        // database access. Refuse it like source-level KL3030.
+        diagnostics.push(
+          error("KL3140", `"supabase.anonKey" in ${PROJECT_FILE} is a Supabase secret (service-role) key — it bypasses row-level security and would be published with the page. Use the anon/public key, and rotate the secret key in the Supabase dashboard now.`, spanAt(1, 1)),
+        );
+      } else if (
+        typeof url === "string" && url.trim() !== "" &&
         typeof anonKey === "string" && anonKey.trim() !== ""
       ) {
         project.supabase = { url: url.trim().replace(/\/+$/, ""), anonKey: anonKey.trim() };
@@ -582,6 +594,13 @@ export function parseProjectJson(raw: string, dir = "."): {
         if (repo !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
           diagnostics.push(
             error("KL4002", `"live.repo" in ${PROJECT_FILE} must be "owner/repo"`, spanAt(1, 1)),
+          );
+          valid = false;
+        }
+        const liveAnon = str("anonKey");
+        if (liveAnon !== undefined && isSupabaseSecretKey(liveAnon)) {
+          diagnostics.push(
+            error("KL3140", `"live.anonKey" in ${PROJECT_FILE} is a Supabase secret (service-role) key — it bypasses row-level security and would be published with the page. Use the anon/public key, and rotate the secret key in the Supabase dashboard now.`, spanAt(1, 1)),
           );
           valid = false;
         }

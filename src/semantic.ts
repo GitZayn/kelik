@@ -18,9 +18,9 @@ import {
   BUSINESS_PROPS as BUSINESS_PROP_SPECS,
   CURSORS,
   PLACEMENTS,
+  QUERY_BUILTIN_FIELDS,
+  QUERY_BUILTIN_SOURCES,
   QUERY_ORDERS,
-  QUERY_POST_FIELDS,
-  QUERY_PRODUCT_FIELDS,
   QUERY_SORTS,
   isValidTransition,
   BUSINESS_TYPES,
@@ -44,6 +44,7 @@ import {
   type PropSpec,
 } from "./grammar.js";
 import { closestMatch } from "./fixes.js";
+import { isAllowedUrl, isSafeCssValue } from "./safety.js";
 import { getProp, walkBody } from "./ast.js";
 import type {
   BindNode,
@@ -101,7 +102,7 @@ import {
   templatePlaceholders,
   type LiveProjectConfig,
 } from "./live/model.js";
-import { extractDataSchema } from "./data/schema.js";
+import { extractDataSchema, isSupabaseSecretKey, jwtRoleClaim } from "./data/schema.js";
 import { CUSTOM_HEIGHT_RE, CUSTOM_NAME_RE, forbiddenCustomCode } from "./custom.js";
 
 /**
@@ -125,6 +126,7 @@ const PROP_BLOCK_COMMAND_NAMES: Readonly<Record<PropBlockKind, string>> = {
   Input: "INPUT",
   Video: "VIDEO",
   Slide: "SLIDE",
+  Audio: "AUDIO",
 };
 
 function propBlockSpec(kind: PropBlockKind) {
@@ -139,6 +141,7 @@ const PROP_BLOCK_PROPS: Readonly<Record<PropBlockKind, ReadonlySet<string>>> = {
   Button: new Set(propNamesOf(propBlockSpec("Button"))),
   Input: new Set(propNamesOf(propBlockSpec("Input"))),
   Video: new Set(propNamesOf(propBlockSpec("Video"))),
+  Audio: new Set(propNamesOf(propBlockSpec("Audio"))),
   Slide: new Set(propNamesOf(propBlockSpec("Slide"))),
 };
 
@@ -148,6 +151,7 @@ const REQUIRED_PROPS: Readonly<Record<PropBlockKind, readonly string[]>> = {
   Button: requiredPropNamesOf(propBlockSpec("Button")),
   Input: requiredPropNamesOf(propBlockSpec("Input")),
   Video: requiredPropNamesOf(propBlockSpec("Video")),
+  Audio: requiredPropNamesOf(propBlockSpec("Audio")),
   Slide: requiredPropNamesOf(propBlockSpec("Slide")),
 };
 
@@ -513,7 +517,6 @@ function missingPropFix(nodeSpan: SourceSpan, propName: string, label: string): 
   };
 }
 
-const ALLOWED_URL_SCHEMES: ReadonlySet<string> = new Set(["http", "https", "mailto", "tel"]);
 
 /** Slugify an INPUT name the way code generation derives element IDs. */
 export function slugify(name: string): string {
@@ -597,18 +600,13 @@ function fieldLineText(field: {
 /**
  * A URL is acceptable when it is relative (starts with /, ./, ../, #,
  * or carries no scheme at all) or uses http:, https:, mailto: or tel:.
- * Anything else — javascript:, data:text/html, vbscript:, ... — is
- * rejected. Whitespace and control characters are stripped before the
- * scheme check so obfuscations like " java\tscript:" cannot slip past.
+ * Anything else — javascript:, data:text/html, vbscript:, and the
+ * protocol-relative forms //host, \\host, /\host (browsers resolve
+ * them cross-origin) — is rejected. Detection runs on a
+ * control-stripped copy (see safety.ts) so obfuscations like
+ * " java\tscript:" cannot slip past.
  */
-function isValidUrl(raw: string): boolean {
-  const cleaned = raw.replace(/[\u0000-\u0020\u007f]/g, "");
-  if (cleaned === "") return false;
-  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
-  if (schemeMatch === null) return true; // relative reference, no scheme
-  const scheme = (schemeMatch[1] as string).toLowerCase();
-  return ALLOWED_URL_SCHEMES.has(scheme);
-}
+const isValidUrl = isAllowedUrl;
 
 /** Project pages known to a compile, for local-link checking (spec 3.10). */
 export interface KnownPages {
@@ -1155,6 +1153,7 @@ class Analyzer {
         "EXTERNALURL", "EXTERNALBUTTON",
       ]), "PRODUCT");
       scanSecrets(product.props, "PRODUCT");
+      this.checkUrlProp(getProp(product.props, "PHOTO"), "PRODUCT");
       if (!product.sku.trim()) this.reportError("KL3161", "PRODUCT is missing its SKU", product.span);
       if (skus.has(product.sku)) this.reportError("KL3161", `Duplicate product SKU "${product.sku}"`, product.skuSpan ?? product.span);
       skus.add(product.sku);
@@ -1277,6 +1276,7 @@ class Analyzer {
           "DOWNLOAD", "BACKORDERS",
         ]), "VARIATION");
         scanSecrets(variation.props, "VARIATION");
+        this.checkUrlProp(getProp(variation.props, "PHOTO"), "VARIATION");
         if (!variation.sku.trim()) {
           this.reportError("KL3167", `PRODUCT "${product.sku}" has a VARIATION missing its SKU`, variation.span);
         }
@@ -2205,6 +2205,10 @@ class Analyzer {
           boolProp(node.props, "LIGHTBOX", "KL3110", "VIDEO LIGHTBOX");
           boolProp(node.props, "ONVIEW", "KL3110", "VIDEO ONVIEW");
           bytesProp(node.props, "BYTES", node.span);
+        }
+
+        if (node.kind === "Audio") {
+          boolProp(node.props, "LOOP", "KL3110", "AUDIO LOOP");
         }
 
         if (node.kind === "Tabs") {
@@ -3652,6 +3656,7 @@ class Analyzer {
     enumCheck("VALIGN", ["top", "center", "bottom"]);
     enumCheck("JUSTIFY", ["start", "center", "end", "space-between", "space-around", "space-evenly", "flex-start", "flex-end"]);
     enumCheck("DIRECTION", ["row", "column", "row-reverse", "column-reverse"]);
+    enumCheck("BREAKAFTER", ["page", "column", "avoid", "auto"]);
     enumCheck("ALIGNITEMS", ["start", "center", "end", "stretch", "baseline", "flex-start", "flex-end"]);
     enumCheck("ANCHOR", ["bottom", "top"]);
     enumCheck("MARKER", ["bullet", "check"]);
@@ -3737,11 +3742,10 @@ class Analyzer {
     for (const prop of props) {
       if (typeof prop.value !== "string") continue;
       const value = prop.value;
-      if (/[<>{};]/.test(value) || /url\s*\(/i.test(value) || /expression\s*\(/i.test(value) ||
-          /javascript:|vbscript:/i.test(value)) {
+      if (!isSafeCssValue(value)) {
         this.reportError(
           "KL3019",
-          `Invalid style value for ${prop.name}: values must not contain < > { } ; url( expression( javascript: or vbscript:`,
+          `Invalid style value for ${prop.name}: values must not contain < > { } ;, CSS comments, or resource-loading functions such as url( or image-set( (in any escape spelling)`,
           prop.span,
         );
       }
@@ -3924,22 +3928,11 @@ class Analyzer {
    * compiled into a page. The anon key (role "anon") is public by
    * design and is allowed in an ANONKEY prop only.
    */
-  private static readonly SUPABASE_SECRET_RE = /\bsb_secret_[A-Za-z0-9_-]{10,}\b/;
-  private static readonly JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
-
-  /** The `role` claim of a JWT payload, or null when undecodable. */
-  private static jwtRole(value: string): string | null {
-    const match = Analyzer.JWT_RE.exec(value);
-    if (!match) return null;
-    try {
-      const payload = match[0].split(".")[1] as string;
-      const json = Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-      const parsed = JSON.parse(json) as { role?: unknown };
-      return typeof parsed.role === "string" ? parsed.role : null;
-    } catch {
-      return null;
-    }
-  }
+  // Detection lives in data/schema.ts (isSupabaseSecretKey /
+  // jwtRoleClaim): whitespace-tolerant and payload-claim based,
+  // so a line-wrapped service_role JWT is still caught. A regex
+  // over the raw text alone was evadable by wrapping the key.
+  private static readonly JWT_RE = /[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 
   /**
    * KL3030: a token-like string or a TOKEN property anywhere in the
@@ -3949,7 +3942,7 @@ class Analyzer {
    */
   private scanForSecrets(page: PageNode): void {
     const scanValue = (value: string, span: SourceSpan, valueSpan?: SourceSpan): void => {
-      if (Analyzer.SUPABASE_SECRET_RE.test(value) || Analyzer.jwtRole(value) === "service_role") {
+      if (isSupabaseSecretKey(value)) {
         this.reportError(
           "KL3030",
           "This looks like a Supabase secret (service-role) key. Secret keys bypass row-level security and must never appear in Kelik source — they would be published with the page and give every visitor full database access. Use the anon (public) key in ANONKEY instead, and rotate this secret key in the Supabase dashboard now: it must be treated as exposed.",
@@ -5545,16 +5538,14 @@ class Analyzer {
       // built-in field list validates placeholders, and rows come
       // from build-supplied snapshots (or SHOP products).
       const builtinFields = isQuery && table === undefined
-        ? node.table === "posts" ? QUERY_POST_FIELDS
-          : node.table === "products" ? QUERY_PRODUCT_FIELDS
-          : null
+        ? (QUERY_BUILTIN_FIELDS[node.table] ?? null)
         : null;
       if (table === undefined && builtinFields === null) {
-        const closest = closestMatch(node.table, [...byName.keys(), ...(isQuery ? ["posts", "products"] : [])]);
+        const closest = closestMatch(node.table, [...byName.keys(), ...(isQuery ? QUERY_BUILTIN_SOURCES : [])]);
         this.reportError(
           "KL3121",
           isQuery
-            ? `QUERY "${node.table}" names no source: use "posts", "products", or declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`
+            ? `QUERY "${node.table}" names no source: use ${QUERY_BUILTIN_SOURCES.map((n) => `"${n}"`).join(", ")}, or declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`
             : `BIND "${node.table}" names a table with no DATA block: declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`,
           node.tableSpan ?? node.span,
           closest === null || node.tableSpan === undefined
@@ -6215,9 +6206,12 @@ class Analyzer {
           ],
         },
       );
-    } else if (Analyzer.jwtRole(anonValue) === "service_role" || Analyzer.SUPABASE_SECRET_RE.test(anonValue)) {
+    } else if (isSupabaseSecretKey(anonValue)) {
       // KL3030 already fired in scanForSecrets; nothing more to say.
-    } else if (!Analyzer.JWT_RE.test(anonValue) && !anonValue.startsWith("sb_publishable_")) {
+    } else if (
+      !anonValue.startsWith("sb_publishable_") &&
+      !(Analyzer.JWT_RE.test(anonValue.replace(/\s+/g, "")) && jwtRoleClaim(anonValue) === "anon")
+    ) {
       this.reportError(
         "KL3057",
         `ANONKEY in DATA "${table.name}" does not look like a Supabase anon key (a JWT starting "eyJ" or an sb_publishable_ key): copy the anon/public key from Supabase → Settings → API`,
@@ -6676,6 +6670,7 @@ class Analyzer {
     inputIds: Map<string, Prop>,
   ): void {
     for (const node of nodes) {
+      this.checkBlockOrigin(node);
       switch (node.kind) {
         case "Leaf": {
           if (!KNOWN_LEAF_TAGS.has(node.tag)) {
@@ -6970,7 +6965,8 @@ class Analyzer {
         case "Button":
         case "Input":
         case "Video":
-        case "Slide": {
+        case "Slide":
+        case "Audio": {
           this.checkPropBlock(node, context, inputIds);
           break;
         }
@@ -7086,6 +7082,7 @@ class Analyzer {
           this.checkDuplicateProps(node.props, "BIND");
           this.checkClassRefs(node.props, "BIND");
           this.walkNodes(node.template, { ...context, topLevel: false }, inputIds);
+          if (node.fallback) this.walkNodes(node.fallback, { ...context, topLevel: false }, inputIds);
           break;
         }
         default: {
@@ -7184,6 +7181,115 @@ class Analyzer {
     this.walkNodes(node.children, context, inputIds);
   }
 
+  /**
+   * Builder block constructs (KL3178): validate the authored prop
+   * lines kept in the node's origin marker against the grammar
+   * table for that command, plus construct-specific rules the
+   * normalised node cannot express (CALENDAR month shape, LIMIT
+   * range, READMORE/AVATAR completeness, FOOTNOTES/NOTE placement,
+   * TEMPLATEPART name slug). Missing TEMPLATEPART/EXTENSION targets
+   * are expansion warnings, not errors here.
+   */
+  private checkBlockOrigin(node: BodyNode): void {
+    const origin = "origin" in node ? node.origin : undefined;
+    if (origin === undefined) return;
+    const { command, props } = origin;
+    const spec = commandByName(command);
+    if (spec === undefined) return;
+    const fail = (message: string, span: SourceSpan = node.span): void => {
+      this.reportError("KL3178", message, span);
+    };
+    const known = new Set(spec.props.map((p) => p.name));
+    for (const prop of props) {
+      if (!known.has(prop.name)) {
+        const closest = closestMatch(prop.name, [...known]);
+        fail(
+          `Unknown property ${prop.name} in ${command}${closest ? ` — did you mean ${closest}?` : ""} (${command} takes: ${[...known].join(", ") || "no properties"})`,
+          prop.span,
+        );
+      }
+    }
+    const seen = new Set<string>();
+    for (const prop of props) {
+      if (seen.has(prop.name)) fail(`Duplicate property ${prop.name} in ${command}`, prop.span);
+      seen.add(prop.name);
+    }
+    for (const propSpec of spec.props) {
+      const prop = getProp(props, propSpec.name);
+      if (prop === undefined) {
+        if (propSpec.required) {
+          fail(`Missing required property ${propSpec.name} in ${command}: add a line ${propSpec.name} "…" inside the ${command} block`);
+        }
+        continue;
+      }
+      if (propSpec.values !== undefined && typeof prop.value === "string" &&
+          !propSpec.values.includes(prop.value.trim().toLowerCase())) {
+        fail(
+          `Invalid ${propSpec.name} "${prop.value}" in ${command}: expected one of ${propSpec.values.join(", ")}`,
+          prop.span,
+        );
+      }
+      if (["URL", "LOGINURL", "LOGOUTURL", "SOURCE"].includes(propSpec.name)) {
+        this.checkUrlProp(prop, command);
+      }
+    }
+    const limit = getProp(props, "LIMIT");
+    if (limit !== undefined) {
+      const raw = typeof limit.value === "string" ? limit.value.trim() : "";
+      const n = Number(raw);
+      if (!/^\d+$/.test(raw) || n < 1 || n > 100) {
+        fail(`Invalid LIMIT "${String(limit.value)}" in ${command}: expected a whole number of rows from "1" to "100"`, limit.span);
+      }
+    }
+    switch (command) {
+      case "NOTE":
+        fail("NOTE belongs inside FOOTNOTES: wrap footnote lines in a FOOTNOTES block so they number in order");
+        break;
+      case "FOOTNOTES":
+        if (node.kind === "Container" && node.children.length === 0) {
+          fail("FOOTNOTES has no NOTE lines: add at least one NOTE \"…\" inside the block");
+        }
+        break;
+      case "CALENDAR": {
+        const month = getProp(props, "MONTH");
+        const raw = typeof month?.value === "string" ? month.value.trim() : "";
+        const match = /^(\d{4})-(\d{2})$/.exec(raw);
+        if (month !== undefined && (match === null || Number(match[2]) < 1 || Number(match[2]) > 12)) {
+          fail(`Invalid MONTH "${raw}" in CALENDAR: expected YYYY-MM such as "2026-12"`, month.span);
+        }
+        break;
+      }
+      case "AVATAR": {
+        const source = getProp(props, "SOURCE");
+        const name = getProp(props, "NAME");
+        const hasSource = typeof source?.value === "string" && source.value.trim() !== "";
+        const hasName = typeof name?.value === "string" && name.value.trim() !== "";
+        if (!hasSource && !hasName) {
+          fail("AVATAR needs SOURCE \"…\" (with ALT) or NAME \"…\" for the initials fallback");
+        }
+        const size = getProp(props, "SIZE");
+        if (size !== undefined && typeof size.value === "string" && !isImageSize(size.value)) {
+          fail(`Invalid SIZE "${size.value}" in AVATAR: expected a size such as "64px"`, size.span);
+        }
+        break;
+      }
+      case "TEMPLATEPART": {
+        const name = origin.arg ?? "";
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) {
+          fail(`Invalid TEMPLATEPART name "${name}": use a lowercase slug such as "header" (the part file is partials/${name || "name"}.kelik)`);
+        }
+        break;
+      }
+      case "EXTENSION":
+        if ((origin.arg ?? "").trim() === "") {
+          fail("EXTENSION needs the installed component name, e.g. EXTENSION \"Testimonials\"");
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
   private checkPropBlock(
     node: PropBlockNode,
     context: WalkContext,
@@ -7225,9 +7331,15 @@ class Analyzer {
       }
     }
 
-    // URL safety: LINK URL, IMAGE/VIDEO SOURCE.
+    // URL safety: LINK/BUTTON URL, IMAGE/VIDEO/SLIDE SOURCE and
+    // its SRC alias, LINK/BUTTON ICON, VIDEO POSTER. Every prop
+    // codegen emits into href/src/poster is checked, aliases
+    // included — an unchecked alias is a bypass, not a shortcut.
     this.checkUrlProp(getProp(node.props, "URL"), label);
     this.checkUrlProp(getProp(node.props, "SOURCE"), label);
+    this.checkUrlProp(getProp(node.props, "SRC"), label);
+    this.checkUrlProp(getProp(node.props, "ICON"), label);
+    this.checkUrlProp(getProp(node.props, "POSTER"), label);
     // Spec 3.10: local LINK targets must exist among the known pages.
     if (kind === "Link") {
       const urlProp = getProp(node.props, "URL");
