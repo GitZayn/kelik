@@ -33,8 +33,16 @@ function isEmail(value) {
 }
 /**
  * Validate an unknown JSON value as an engine brief. Returns the
- * normalised brief (trimmed strings, defaults untouched) when there
- * are no errors; warnings never block generation.
+ * normalised brief (trimmed strings) when there are no errors;
+ * warnings never block generation.
+ *
+ * Nothing is required (Zain, 2026-12-13: "create website required
+ * nahi"): a missing/blank name defaults to "My Website" and a
+ * missing/blank type to "generic-business", so `{}` is a valid
+ * brief. Incomplete nested entries (a service with no name, a
+ * review with no text) are dropped, not errors. Errors are only
+ * for values that were actually typed wrong: a name that is not
+ * text, an unknown type, a malformed email/colour/number, …
  */
 export function validateBrief(input, knownTypes) {
     const diagnostics = [];
@@ -53,13 +61,12 @@ export function validateBrief(input, knownTypes) {
             warn("KB1002", `Unknown brief field "${key}" (ignored by the generator)`, key);
         }
     }
-    const str = (value, path, required = false) => {
-        // Optional fields left blank in a form ("" / whitespace / null) are
-        // simply absent — never an error. The create-website wizard sends
-        // every field, filled or not.
+    const str = (value, path) => {
+        // Fields left blank in a form ("" / whitespace / null) are
+        // simply absent — never an error, nothing is required. The
+        // create-website wizard sends every field, filled or not.
+        // Only a typed-wrong value (not text at all) is an error.
         if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
-            if (required)
-                err("KB1003", `Please fill in "${path}" — it cannot be left blank.`, path);
             return undefined;
         }
         if (typeof value !== "string") {
@@ -88,19 +95,20 @@ export function validateBrief(input, knownTypes) {
         }
         return cleaned;
     };
-    const name = str(input.name, "name", true);
-    const type = str(input.type, "type", true);
-    if (type !== undefined && !knownTypes.includes(type)) {
-        err("KB1004", `Unknown industry type "${type}": expected one of ${knownTypes.join(", ")}`, "type", `Set "type" to one of: ${knownTypes.join(", ")}`);
+    const name = str(input.name, "name") ?? "My Website";
+    const suppliedType = str(input.type, "type");
+    const type = suppliedType ?? "generic-business";
+    if (suppliedType !== undefined && !knownTypes.includes(suppliedType)) {
+        err("KB1004", `Unknown industry type "${suppliedType}": expected one of ${knownTypes.join(", ")}`, "type", `Set "type" to one of: ${knownTypes.join(", ")}`);
     }
-    const brief = { name: name ?? "", type: type ?? "" };
+    const brief = { name, type };
     brief.tagline = str(input.tagline, "tagline");
     brief.description = str(input.description, "description");
     brief.hours = str(input.hours, "hours");
     brief.hoursText = str(input.hoursText, "hoursText");
     brief.established = str(input.established, "established");
     brief.priceRange = str(input.priceRange, "priceRange");
-    if (input.location !== undefined) {
+    if (input.location !== undefined && input.location !== null) {
         if (!isRecord(input.location)) {
             err("KB1005", `"location" must be an object`, "location");
         }
@@ -110,17 +118,19 @@ export function validateBrief(input, knownTypes) {
                 city: str(input.location.city, "location.city"),
                 address: str(input.location.address, "location.address"),
             };
-            if (areas !== undefined) {
-                if (Array.isArray(areas) && areas.every((a) => typeof a === "string" && a.trim() !== "")) {
-                    brief.location.areas = areas.map((a) => a.trim());
+            if (areas !== undefined && areas !== null) {
+                if (Array.isArray(areas) && areas.every((a) => typeof a === "string")) {
+                    const cleanedAreas = areas.map((a) => a.trim()).filter((a) => a !== "");
+                    if (cleanedAreas.length > 0)
+                        brief.location.areas = cleanedAreas;
                 }
                 else {
-                    err("KB1005", `"location.areas" must be an array of non-empty strings`, "location.areas");
+                    err("KB1005", `"location.areas" must be an array of strings`, "location.areas");
                 }
             }
         }
     }
-    if (input.contact !== undefined) {
+    if (input.contact !== undefined && input.contact !== null) {
         if (!isRecord(input.contact)) {
             err("KB1006", `"contact" must be an object`, "contact");
         }
@@ -141,7 +151,7 @@ export function validateBrief(input, knownTypes) {
     if (!hasContact) {
         warn("KB1007", "Brief has no contact method (phone, WhatsApp or email): the generated site will flag this as a TODO", "contact");
     }
-    if (input.services !== undefined) {
+    if (input.services !== undefined && input.services !== null) {
         if (!Array.isArray(input.services)) {
             err("KB1008", `"services" must be an array`, "services");
         }
@@ -153,9 +163,9 @@ export function validateBrief(input, knownTypes) {
                     err("KB1008", `"${path}" must be an object with at least a "name"`, path);
                     return;
                 }
-                const serviceName = str(entry.name, `${path}.name`, true);
+                const serviceName = str(entry.name, `${path}.name`);
                 if (serviceName === undefined)
-                    return;
+                    return; // blank entry: dropped, not an error
                 const service = { name: serviceName };
                 service.description = str(entry.description, `${path}.description`);
                 service.price = str(entry.price, `${path}.price`);
@@ -170,7 +180,7 @@ export function validateBrief(input, knownTypes) {
     if (brief.services === undefined || brief.services.length === 0) {
         warn("KB1009", "Brief lists no services: services/prices pages will carry a TODO placeholder", "services");
     }
-    if (input.photos !== undefined) {
+    if (input.photos !== undefined && input.photos !== null) {
         if (!Array.isArray(input.photos)) {
             err("KB1010", `"photos" must be an array`, "photos");
         }
@@ -182,10 +192,10 @@ export function validateBrief(input, knownTypes) {
                     err("KB1010", `"${path}" must be an object with "src" and "alt"`, path);
                     return;
                 }
-                const src = str(entry.src, `${path}.src`, true);
-                const alt = str(entry.alt, `${path}.alt`, true);
-                if (src === undefined || alt === undefined)
-                    return;
+                const src = str(entry.src, `${path}.src`);
+                const alt = str(entry.alt, `${path}.alt`) ?? "Photo";
+                if (src === undefined)
+                    return; // blank entry: dropped, not an error
                 if (!/^(https:\/\/|assets\/|images\/|\/)/.test(src)) {
                     warn("KB1010", `Photo src "${src}" should be an https URL or a project path under assets/ or images/`, `${path}.src`);
                 }
@@ -193,7 +203,7 @@ export function validateBrief(input, knownTypes) {
             });
         }
     }
-    if (input.reviews !== undefined) {
+    if (input.reviews !== undefined && input.reviews !== null) {
         if (!Array.isArray(input.reviews)) {
             err("KB1011", `"reviews" must be an array`, "reviews");
         }
@@ -205,10 +215,10 @@ export function validateBrief(input, knownTypes) {
                     err("KB1011", `"${path}" must be an object with "author" and "text"`, path);
                     return;
                 }
-                const author = str(entry.author, `${path}.author`, true);
-                const text = str(entry.text, `${path}.text`, true);
+                const author = str(entry.author, `${path}.author`);
+                const text = str(entry.text, `${path}.text`);
                 if (author === undefined || text === undefined)
-                    return;
+                    return; // incomplete: dropped
                 const review = { author, text };
                 if (entry.rating !== undefined) {
                     if (typeof entry.rating === "number" && entry.rating >= 1 && entry.rating <= 5) {
@@ -223,7 +233,7 @@ export function validateBrief(input, knownTypes) {
             });
         }
     }
-    if (input.brand !== undefined) {
+    if (input.brand !== undefined && input.brand !== null) {
         if (!isRecord(input.brand)) {
             err("KB1012", `"brand" must be an object`, "brand");
         }
@@ -243,24 +253,28 @@ export function validateBrief(input, knownTypes) {
             brief.brand.logo = str(input.brand.logo, "brand.logo");
         }
     }
-    if (input.pages !== undefined) {
+    if (input.pages !== undefined && input.pages !== null) {
         if (!Array.isArray(input.pages) || input.pages.some((p) => typeof p !== "string")) {
             err("KB1013", `"pages" must be an array of page kinds`, "pages");
         }
         else {
-            const pages = input.pages;
+            const pages = input.pages.map((p) => p.trim()).filter((p) => p !== "");
             for (const page of pages) {
                 if (!PAGE_KINDS.includes(page)) {
                     err("KB1013", `Unknown page kind "${page}": expected one of ${PAGE_KINDS.join(", ")}`, "pages");
                 }
             }
-            if (!pages.includes("home") || !pages.includes("contact")) {
-                warn("KB1013", `Generated sites should include "home" and "contact" pages`, "pages");
+            // An empty list means "no preference": leave pages unset so
+            // the pack's full set is generated (never a zero-page site).
+            if (pages.length > 0) {
+                if (!pages.includes("home")) {
+                    warn("KB1013", `Generated sites should include a "home" page`, "pages");
+                }
+                brief.pages = [...new Set(pages)];
             }
-            brief.pages = [...new Set(pages)];
         }
     }
-    if (input.tone !== undefined) {
+    if (input.tone !== undefined && input.tone !== null && !(typeof input.tone === "string" && input.tone.trim() === "")) {
         if (typeof input.tone === "string" && TONES.includes(input.tone)) {
             brief.tone = input.tone;
         }
@@ -268,7 +282,7 @@ export function validateBrief(input, knownTypes) {
             err("KB1014", `"tone" must be one of ${TONES.join(", ")}`, "tone");
         }
     }
-    if (input.form !== undefined) {
+    if (input.form !== undefined && input.form !== null) {
         if (!isRecord(input.form)) {
             err("KB1015", `"form" must be an object`, "form");
         }
@@ -296,7 +310,7 @@ export function validateBrief(input, knownTypes) {
     else {
         warn("KB1017", "No domain in brief: sitemap.xml will use a placeholder origin flagged as TODO", "domain");
     }
-    if (input.socials !== undefined) {
+    if (input.socials !== undefined && input.socials !== null) {
         if (!isRecord(input.socials)) {
             err("KB1018", `"socials" must be an object`, "socials");
         }
@@ -313,7 +327,7 @@ export function validateBrief(input, knownTypes) {
             }
         }
     }
-    if (input.effects !== undefined) {
+    if (input.effects !== undefined && input.effects !== null) {
         if (!isRecord(input.effects)) {
             err("KB1019", `"effects" must be an object`, "effects");
         }
@@ -400,7 +414,7 @@ export function validateBrief(input, knownTypes) {
             brief.effects = effects;
         }
     }
-    if (input.features !== undefined) {
+    if (input.features !== undefined && input.features !== null) {
         if (!isRecord(input.features)) {
             err("KB1020", `"features" must be an object`, "features");
         }
@@ -414,7 +428,7 @@ export function validateBrief(input, knownTypes) {
                 else {
                     const src = str(rawVideo.src, "features.videoHero.src");
                     if (src === undefined) {
-                        err("KB1020", `"features.videoHero.src" is required (a video file the business supplied)`, "features.videoHero.src");
+                        // No video supplied: the feature is simply off.
                     }
                     else {
                         features.videoHero = { src };
@@ -447,7 +461,9 @@ export function validateBrief(input, knownTypes) {
                             return;
                         }
                         const value = str(raw.value, `${path}.value`);
-                        if (value === undefined || !/^-?\d+(\.\d+)?$/.test(value.trim())) {
+                        if (value === undefined)
+                            return; // blank counter: dropped
+                        if (!/^-?\d+(\.\d+)?$/.test(value.trim())) {
                             err("KB1020", `"${path}.value" must be a number such as "9.7" (counter values are never invented)`, `${path}.value`);
                             return;
                         }
