@@ -56,6 +56,7 @@ import {
   headFooterFromSource,
   validateHeadFooterData,
   applyBadgeToSource,
+  applyThemeStructureToSource,
   badgeFromSource,
   STUDIO_ROLES,
   ROLE_LABELS,
@@ -377,6 +378,68 @@ const els = {
   briefType: $("#briefType"),
 };
 
+/* Canvas stage: the preview iframe keeps its true device width
+   (1280/768/390) and is scaled to fit the canvas, so the whole
+   page width is visible — never squashed by max-width:100% into
+   the centre panel or clipped by flex centring. The wrap scrolls
+   when zoomed past fit; the page itself scrolls inside the
+   iframe, so the full height is reachable too. */
+const CANVAS_WIDTHS = { desktop: 1280, tablet: 768, mobile: 390 };
+let canvasZoom = "fit"; // "fit" (full page width visible) or a scale like 1 = 100%
+let canvasScale = 1;
+const canvasStage = document.createElement("div");
+canvasStage.className = "canvas-stage";
+els.previewWrap.appendChild(canvasStage);
+canvasStage.appendChild(els.preview);
+const zoomGroup = document.createElement("div");
+zoomGroup.className = "segmented canvas-zoom";
+zoomGroup.setAttribute("role", "group");
+zoomGroup.setAttribute("aria-label", "Canvas zoom");
+zoomGroup.innerHTML =
+  '<button class="seg-btn" type="button" data-zoom="out" aria-label="Zoom out" title="Zoom out">\u2212</button>' +
+  '<button class="seg-btn canvas-zoom-label" type="button" data-zoom="fit" aria-label="Canvas zoom — click to fit the whole page width, or 100%">Fit</button>' +
+  '<button class="seg-btn" type="button" data-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>' +
+  '<button class="seg-btn" type="button" data-zoom="100" aria-label="Zoom to 100% (true size, canvas scrolls)" title="True size — the canvas scrolls sideways">100%</button>';
+document.querySelector(".preview-toolbar")?.appendChild(zoomGroup);
+const zoomLabelBtn = zoomGroup.querySelector('[data-zoom="fit"]');
+function layoutCanvas() {
+  const wrap = els.previewWrap;
+  if (!wrap.clientWidth) return;
+  const cs = getComputedStyle(wrap);
+  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+  const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  const availW = Math.max(200, wrap.clientWidth - padX);
+  const availH = Math.max(240, wrap.clientHeight - padY);
+  const w = CANVAS_WIDTHS[state.breakpoint] ?? 1280;
+  canvasScale = canvasZoom === "fit" ? Math.min(1, availW / w) : canvasZoom;
+  const logicalH = Math.round(Math.max(480, Math.min(1400, availH / canvasScale)));
+  els.preview.style.width = `${w}px`;
+  els.preview.style.height = `${logicalH}px`;
+  els.preview.style.maxWidth = "none";
+  els.preview.style.transform = `scale(${canvasScale})`;
+  const stageW = Math.round(w * canvasScale);
+  canvasStage.style.width = `${stageW}px`;
+  canvasStage.style.height = `${Math.round(logicalH * canvasScale)}px`;
+  canvasStage.style.marginLeft = `${Math.max(0, Math.floor((availW - stageW) / 2))}px`;
+  zoomLabelBtn.textContent =
+    (canvasZoom === "fit" ? "Fit " : "") + Math.round(canvasScale * 100) + "%";
+  zoomLabelBtn.title = `${w}px wide page` + (canvasZoom === "fit"
+    ? " scaled to fit the canvas — click for 100%"
+    : " — click to fit the whole width in the canvas");
+}
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 2];
+zoomGroup.addEventListener("click", (event) => {
+  const act = event.target.closest("[data-zoom]")?.dataset.zoom;
+  if (!act) return;
+  if (act === "fit") canvasZoom = canvasZoom === "fit" ? 1 : "fit";
+  else if (act === "100") canvasZoom = 1;
+  else if (act === "in") canvasZoom = ZOOM_STEPS.find((s) => s > canvasScale + 0.001) ?? 2;
+  else canvasZoom = [...ZOOM_STEPS].reverse().find((s) => s < canvasScale - 0.001) ?? 0.25;
+  layoutCanvas();
+});
+if (window.ResizeObserver) new ResizeObserver(layoutCanvas).observe(els.previewWrap);
+window.addEventListener("resize", layoutCanvas);
+
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
@@ -499,7 +562,10 @@ function previewHtmlWithAssets(html) {
   for (const [path, content] of Object.entries(state.files || {})) {
     if (typeof content === "string" && content.startsWith("data:image/")) {
       out = out.split(`src="${path}"`).join(`src="${content}"`)
-               .split(`src='${path}'`).join(`src='${content}'`);
+               .split(`src='${path}'`).join(`src='${content}'`)
+               .split(`url("${path}")`).join(`url("${content}")`)
+               .split(`url('${path}')`).join(`url('${content}')`)
+               .split(`url(${path})`).join(`url("${content}")`);
     }
   }
   return out;
@@ -742,11 +808,31 @@ function importPageFromHtml(html, pageUrl = "") {
   const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
   doc.querySelectorAll("script,style,noscript,iframe,svg,form").forEach((el) => el.remove());
   const textOf = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
+  // <base href> re-roots relative links/images, as on the server.
+  let effectiveBase = pageUrl || undefined;
+  const baseHref = doc.querySelector("base[href]")?.getAttribute("href");
+  if (baseHref) {
+    try {
+      const resolved = new URL(baseHref, pageUrl || undefined);
+      if (/^https?:$/.test(resolved.protocol)) effectiveBase = resolved.href;
+    } catch { /* keep the page URL */ }
+  }
   const resolve = (href) => {
     try {
-      const url = new URL(href, pageUrl || undefined);
+      const url = new URL(href, effectiveBase);
       return /^(https?|mailto|tel):$/.test(url.protocol) ? url.href : "";
     } catch { return ""; }
+  };
+  const srcsetPick = (srcset) => {
+    let best = "", bestWidth = -1;
+    for (const candidate of String(srcset || "").split(",")) {
+      const parts = candidate.trim().split(/\s+/);
+      if (!parts[0]) continue;
+      const width = /^(\d+)w$/.exec(parts[1] || "")?.[1];
+      const value = width ? Number(width) : 0;
+      if (value > bestWidth) { bestWidth = value; best = parts[0]; }
+    }
+    return best;
   };
   const title = textOf(doc.querySelector("title")) || textOf(doc.querySelector("h1"));
   const description = doc.querySelector('meta[name="description"]')?.getAttribute("content")?.trim() || "";
@@ -764,12 +850,31 @@ function importPageFromHtml(html, pageUrl = "") {
   const inChrome = (el) => el.closest("header,footer,nav");
   const blocks = [];
   const seenText = new Set();
-  doc.querySelectorAll("h1,h2,h3,p,img,a[href]").forEach((el) => {
+  doc.querySelectorAll("h1,h2,h3,p,li,blockquote,tr,img,a[href]").forEach((el) => {
     if (blocks.length >= 60 || inChrome(el)) return;
     const tag = el.tagName.toLowerCase();
     if (tag === "img") {
-      const src = resolve(el.getAttribute("src") || "");
+      // Lazy/picture images: real photo in data-src/srcset or a
+      // <picture><source>, placeholder in src.
+      const pictureSource = el.closest("picture")?.querySelector("source[srcset]");
+      const rawSrc = el.getAttribute("src") || "";
+      const lazy = el.getAttribute("data-src") || el.getAttribute("data-lazy-src") ||
+        srcsetPick(pictureSource?.getAttribute("srcset")) ||
+        srcsetPick(el.getAttribute("data-srcset"));
+      const placeholder = !rawSrc || rawSrc.startsWith("data:") ||
+        /(?:placeholder|spacer|blank|transparent|1x1|pixel)\.[a-z]+(?:\?|$)/i.test(rawSrc);
+      const src = resolve((placeholder && lazy) || rawSrc || lazy ||
+        srcsetPick(el.getAttribute("srcset")));
       if (src && !src.startsWith("data:")) blocks.push({ kind: "image", src, alt: (el.getAttribute("alt") || "").trim().slice(0, 200) });
+      return;
+    }
+    if (tag === "tr") {
+      const cells = [...el.querySelectorAll("th,td")].map(textOf).filter(Boolean);
+      const rowText = cells.join(" — ");
+      if (rowText && !seenText.has(rowText)) {
+        seenText.add(rowText);
+        blocks.push({ kind: "paragraph", text: rowText.slice(0, 600) });
+      }
       return;
     }
     const text = textOf(el);
@@ -784,8 +889,27 @@ function importPageFromHtml(html, pageUrl = "") {
     }
     if (tag === "p" && text.length < 20) return;
     seenText.add(text);
-    blocks.push({ kind: tag === "p" ? "paragraph" : "heading", level: tag === "h1" ? 1 : tag === "h2" ? 2 : 3, text: text.slice(0, 600) });
+    blocks.push({
+      kind: tag === "p" || tag === "li" || tag === "blockquote" ? "paragraph" : "heading",
+      level: tag === "h1" ? 1 : tag === "h2" ? 2 : 3,
+      text: text.slice(0, 600),
+    });
   });
+  // Div-soup pages: text in plain divs/spans still imports.
+  if (!blocks.some((b) => b.kind === "heading" || b.kind === "paragraph")) {
+    const lines = [];
+    doc.querySelectorAll("main div, main span, main section, body > div, body > section").forEach((el) => {
+      if (inChrome(el) || el.querySelector("div, section")) return;
+      const text = textOf(el);
+      if (text.length >= 3 && text.length <= 600 && !lines.includes(text)) lines.push(text);
+    });
+    if (lines.length) {
+      blocks.unshift(
+        { kind: "heading", level: 1, text: lines[0].slice(0, 300) },
+        ...lines.slice(1).map((line) => ({ kind: "paragraph", text: line.slice(0, 600) })),
+      );
+    }
+  }
   const headings = blocks.filter((b) => b.kind === "heading");
   const paragraphs = blocks.filter((b) => b.kind === "paragraph");
   if (!headings.length && !paragraphs.length) {
@@ -941,6 +1065,7 @@ function renderTopbar() {
   });
   els.roleSelect.value = state.role;
   els.previewWrap.dataset.bp = state.breakpoint;
+  layoutCanvas();
   const roleText = {
     public: "Public view — what every visitor sees.",
     staff: "Staff preview — preview only; the server still enforces who can see staff data.",
@@ -2878,18 +3003,78 @@ function themeMediaBackground(preset) {
   }
 }
 
-/** English risk warning (themeRiskWarning in themes.ts). */
+/* Bundled theme artwork (studio/themes/*.svg, generated locally by
+ * studio/themes/generate.mjs) + the human copy each preview shows.
+ * Internal structure ids (hero/header/footer styles, section slugs)
+ * are build data — they must never reach the screen. Everything a
+ * person reads goes through themeSectionLabel/themeArtFor below. */
+const THEME_ART = {
+  "editorial": { eyebrow: "The weekly review", headline: "Stories worth slowing down for", sub: "A narrow reading column, serif headlines and hairline rules — your words lead, everything else steps back.", cta: "Read the latest", alt: "Magazine cover with a burgundy portrait and gold details" },
+  "bold-commerce": { eyebrow: "New season, new prices", headline: "Big offers, front and centre", sub: "A wide shop-first layout with huge headlines, pill buttons and product cards that pop off the page.", cta: "Shop the sale", alt: "Shopping bags with a sale badge" },
+  "minimal-portfolio": { eyebrow: "Selected work", headline: "Quiet space for loud work", sub: "Gallery walls, small type and lots of white space, so every project gets room to breathe.", cta: "View the gallery", alt: "Framed artwork on a clean gallery wall" },
+  "warm-local": { eyebrow: "Open and welcoming", headline: "Your friendly local favourite", sub: "Rounded cards, soft shadows and a warm welcome — made for neighbours finding you nearby.", cta: "Plan your visit", alt: "A welcoming shopfront with a striped awning and plants" },
+  "dark-studio": { eyebrow: "Studio showcase", headline: "Work that glows after dark", sub: "A near-black stage with electric type and glowing panels for portfolios that mean business.", cta: "See the work", alt: "Glowing panels on a dark studio stage" },
+  "classic-corporate": { eyebrow: "Trusted since day one", headline: "Serious business, clearly laid out", sub: "A structured brand header, tidy bordered cards and proof panels clients can check.", cta: "Talk to the team", alt: "Office towers beside a results chart" },
+};
+const THEME_SECTION_LABELS = {
+  hero: "Welcome", "lead-story": "Lead story", "pull-quote": "Reader quote",
+  "article-index": "Latest articles", "newsletter-cta": "Newsletter signup",
+  "product-grid": "Shop the range", "offer-band": "Special offer", reviews: "Customer reviews",
+  faq: "Questions answered", cta: "Get started", gallery: "Gallery", about: "About us",
+  "services-list": "Services", contact: "Contact", services: "Our services",
+  visit: "Visit us", "work-grid": "Recent work", capabilities: "What we do",
+  process: "How it works", testimonial: "Client words", "services-grid": "Our services",
+  stats: "Numbers that matter", "case-studies": "Case studies", team: "Meet the team",
+};
+function themeSectionLabel(slug) {
+  return THEME_SECTION_LABELS[slug]
+    || String(slug || "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+function themeArtFor(preset) {
+  return THEME_ART[preset.id] || {
+    eyebrow: preset.name, headline: "A website that feels like your business",
+    sub: preset.description || "", cta: "Get started", alt: `${preset.name} theme artwork`,
+  };
+}
+/** Project asset path a theme's artwork installs to on apply. */
+function themeAssetPath(preset, kind) {
+  return `assets/theme-${preset.id}-${kind}.svg`;
+}
+/** Copy the bundled artwork into this project (as data URLs under
+ * assets/, like uploaded photos) so the applied homepage, preview
+ * and whole-site export all carry the real image. Best-effort: if
+ * the fetch fails the theme still applies over its gradient. */
+async function installThemeArtwork(preset) {
+  if (!THEME_ART[preset.id]) return;
+  state.files = state.files || {};
+  for (const kind of ["hero", "detail"]) {
+    const path = themeAssetPath(preset, kind);
+    if (typeof state.files[path] === "string" && state.files[path].startsWith("data:image/")) continue;
+    try {
+      const res = await fetch(`./themes/${preset.id}-${kind}.svg`);
+      if (!res.ok) continue;
+      const text = await res.text();
+      state.files[path] = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(text)))}`;
+    } catch { /* gradient fallback still applies */ }
+  }
+}
+
+/** English risk warning (themeRiskWarning in themes.ts) — plain
+ * words only; internal style ids never reach the screen. */
 function themeRiskWarning(preset) {
   const st = themeStructureOf(preset);
+  const order = st.homepageSections.map(themeSectionLabel).join(", ");
   return `Risk warning: applying "${preset.name}" restyles the whole website — ` +
-    `${st.hero.type} hero, ${st.header.style} header, ${st.footer.style} footer, ` +
-    `fonts, colours, spacing, image treatment and shop/blog styling. ` +
-    `Your pages, posts, products and content stay exactly as they are and are never reordered. ` +
+    `a new opening section, header and footer, fonts, colours, spacing, ` +
+    `theme artwork, and shop and blog styling. ` +
+    `Your homepage sections are reordered into this theme's layout (${order}); ` +
+    `every word, photo, post and product is kept, and other pages are never reordered. ` +
     `Preview it first; only publish when you are happy, and version history can roll it back.`;
 }
 
 function themeFontName(stack) {
-  return String(stack || "").split(",")[0].trim().replace(/^'|'$/g, "");
+  const first = String(stack || "").split(",")[0].trim().replace(/^'|'$/g, "");
+  return first === "-apple-system" ? "system" : first.replace(/^-/, "");
 }
 
 function riskConfirm(title, lines) {
@@ -2897,14 +3082,42 @@ function riskConfirm(title, lines) {
 }
 
 /**
- * Apply a theme to one page source: rewrite the STYLE block with the
- * preset's layout personality (container, type scale, heading
- * alignment/weight/tracking/transform, header/footer chrome, body
- * line height, button shape) and the FULL font stacks — writing only
- * the first family left sites with no fallback. Content (BODY) is
- * never touched, so pages/posts/products keep their exact order.
+ * Apply a theme to one page source, in full: rewrite the STYLE
+ * block with the preset's layout personality (container, type
+ * scale, heading alignment/weight/tracking/transform,
+ * header/footer chrome, body line height, button shape) and the
+ * FULL font stacks, then restructure the page itself through the
+ * shared theme-apply core (src/studio/theme-apply.ts): homepage
+ * sections reordered into the theme's section order, hero/cta/
+ * section/header/footer classes applied, shop/blog grids, cards
+ * and prices themed, and the theme classes this page uses
+ * installed into its STYLES block so the CSS actually applies.
+ * Every word and photo is kept exactly once.
  */
-function applyThemeToSource(source, preset) {
+function applyThemeToSource(source, preset, options = {}) {
+  const styled = themeStyleForSource(source, preset);
+  return applyThemeStructureToSource(
+    styled,
+    preset,
+    { ...preset.palette, onBrand: themeOnBrand(preset) },
+    { ...options, installStyles: true },
+  );
+}
+
+/** Homepage = first page / index.html; shop/blog by path or name. */
+function themeOptionsForPage(page, index) {
+  const isHomepage = index === 0 || page.path === "index.html";
+  const label = `${page.path} ${page.name}`.toLowerCase();
+  return {
+    isHomepage,
+    pageKind: isHomepage ? "home"
+      : /shop|store|products/.test(label) ? "shop"
+      : /blog|news|posts|journal/.test(label) ? "blog"
+      : "page",
+  };
+}
+
+function themeStyleForSource(source, preset) {
   const p = preset.palette, l = preset.layout, st = themeStructureOf(preset);
   const chrome = themeChromeColours(preset);
   const tracking = String(preset.headingTracking || "0em").startsWith("-") ? "0em" : preset.headingTracking;
@@ -3219,47 +3432,72 @@ function renderPages() {
 
 let themePreviewId = null;
 
-/** Mini layout mock for a theme card: its own header bar, hero
- * composition, generated media, section order and typography — so
- * the six themes read as six layouts, not six colour swatches. */
+/** Mini homepage for a theme card: its own header, hero copy in
+ * its own type, the bundled theme artwork, section cards and a
+ * footer — so the six themes read as six finished homepages, not
+ * six colour swatches. Human words only, never internal ids. */
 function themeMockHtml(preset, large = false) {
   const p = preset.palette, l = preset.layout, st = themeStructureOf(preset);
   const chrome = themeChromeColours(preset);
+  const art = themeArtFor(preset);
+  const bundled = Boolean(THEME_ART[preset.id]);
   const heroBg = st.hero.type === "full-bleed-offer" ? p.brand
     : st.hero.type === "quiet-gallery" || st.hero.type === "masthead-column" ? p.paper : p.surface;
   const heroFg = st.hero.type === "full-bleed-offer" ? themeOnBrand(preset) : p.ink;
-  const hSize = large ? 30 : 20;
-  return `<div class="theme-mock" style="background:${p.paper};color:${p.ink};font-family:${esc(preset.fonts.body)};border:1px solid ${p.surface};border-radius:${preset.radius}">` +
-    `<div class="theme-mock-header" style="background:${chrome.headerBg};color:${chrome.headerFg};border-bottom:${chrome.headerBorder};text-align:${st.header.align};font-family:${esc(preset.fonts.heading)}">` +
-    `<strong>${esc(preset.name)}</strong><span class="theme-mock-nav">${esc(st.header.style)}</span></div>` +
-    `<div class="theme-mock-hero" style="background:${heroBg};color:${heroFg};text-align:${st.hero.align}">` +
-    `<span class="theme-mock-eyebrow" style="color:${st.hero.type === "full-bleed-offer" ? heroFg : p.brand};letter-spacing:${l.eyebrowTracking}">${esc(st.hero.type)}</span>` +
-    `<strong class="theme-mock-h" style="font-family:${esc(preset.fonts.heading)};font-size:${hSize}px;font-weight:${l.headingWeight};text-transform:${st.typography.headingTransform};font-style:${st.typography.headingStyle};letter-spacing:${preset.headingTracking}">${esc(themeFontName(preset.fonts.heading))} headings</strong>` +
-    `<span class="theme-mock-body" style="line-height:${st.typography.bodyLineHeight}">${esc(themeFontName(preset.fonts.body))} body text, ${esc(l.containerWidth)} column, headings ${esc(l.headingAlign)}.</span>` +
-    `<span class="theme-mock-btn" style="background:${p.brand};color:${themeOnBrand(preset)};border-radius:${preset.buttonRadius}">Button</span></div>` +
-    `<div class="theme-mock-media" role="img" aria-label="${esc(st.image.treatment)} image treatment" style="background:${themeMediaBackground(preset)};aspect-ratio:${st.image.aspect};border-radius:${preset.radius}"></div>` +
-    `<ol class="theme-mock-sections">${st.homepageSections.map((sec) => `<li>${esc(sec)}</li>`).join("")}</ol>` +
-    `<p class="theme-mock-meta">Shop: ${esc(st.shop.layout)}, ${st.shop.columns} columns, ${esc(st.shop.cardStyle)} cards, ${esc(st.shop.priceStyle)} prices.<br>` +
-    `Blog: ${esc(st.blog.layout)}, ${st.blog.columns} column${st.blog.columns === 1 ? "" : "s"}, ${esc(st.blog.cardStyle)} cards, ${esc(st.blog.metaStyle)} meta.<br>` +
-    `Footer: ${esc(st.footer.style)} · Image: ${esc(st.image.treatment)} ${esc(st.image.aspect)}</p></div>`;
+  const centred = st.hero.align === "center";
+  const cards = st.homepageSections.slice(1, 4);
+  const media = bundled
+    ? `<img class="theme-mock-img" src="./themes/${preset.id}-hero.svg" alt="${esc(art.alt)}" loading="eager" style="border-radius:min(${preset.radius},18px)">`
+    : `<div class="theme-mock-img theme-mock-img-fallback" role="img" aria-label="${esc(art.alt)}" style="background:${themeMediaBackground(preset)};border-radius:${preset.radius}"></div>`;
+  const cardMedia = (i) => bundled
+    ? `<img class="theme-mock-card-img" src="./themes/${preset.id}-detail.svg" alt="" loading="lazy" style="object-position:${["left", "center", "right"][i % 3]} center;border-radius:${preset.radius}">`
+    : `<span class="theme-mock-card-img" style="background:${themeMediaBackground(preset)};border-radius:${preset.radius}"></span>`;
+  return `<div class="theme-mock${large ? " theme-mock-large" : ""}" data-theme-mock="${esc(preset.id)}" style="background:${p.paper};color:${p.ink};font-family:${esc(preset.fonts.body)};border:1px solid ${p.surface};border-radius:${preset.radius}">` +
+    `<div class="theme-mock-header" style="background:${chrome.headerBg};color:${chrome.headerFg};border-bottom:${chrome.headerBorder};font-family:${esc(preset.fonts.heading)}">` +
+    `<span class="theme-mock-logo"><span class="theme-mock-mark" style="background:${p.brand};color:${themeOnBrand(preset)};border-radius:${preset.buttonRadius}">${esc(preset.name.charAt(0))}</span><strong>${esc(preset.name)}</strong></span>` +
+    `<span class="theme-mock-nav" aria-hidden="true"><span>Home</span><span>${esc(themeSectionLabel(cards[0] || "services"))}</span><span>Reviews</span><span>Contact</span></span></div>` +
+    `<div class="theme-mock-hero${centred ? " theme-mock-hero-centred" : ""}" style="background:${heroBg};color:${heroFg}">` +
+    `<div class="theme-mock-copy">` +
+    `<span class="theme-mock-eyebrow" style="color:${st.hero.type === "full-bleed-offer" ? heroFg : p.brand};letter-spacing:${l.eyebrowTracking}">${esc(art.eyebrow)}</span>` +
+    `<strong class="theme-mock-h" style="font-family:${esc(preset.fonts.heading)};font-weight:${l.headingWeight};text-transform:${st.typography.headingTransform};font-style:${st.typography.headingStyle};letter-spacing:${preset.headingTracking}">${esc(art.headline)}</strong>` +
+    `<span class="theme-mock-body" style="line-height:${st.typography.bodyLineHeight}">${esc(art.sub)}</span>` +
+    `<span class="theme-mock-actions"><span class="theme-mock-btn" style="background:${st.hero.type === "full-bleed-offer" ? heroFg : p.brand};color:${st.hero.type === "full-bleed-offer" ? p.brand : themeOnBrand(preset)};border-radius:${preset.buttonRadius}">${esc(art.cta)}</span>` +
+    `<span class="theme-mock-btn theme-mock-btn-ghost" style="border:2px solid ${heroFg};color:${heroFg};border-radius:${preset.buttonRadius}">Learn more</span></span></div>` +
+    media + `</div>` +
+    `<div class="theme-mock-cards">${cards.map((sec, i) =>
+      `<span class="theme-mock-card" style="background:${p.surface};border-radius:min(${preset.radius},16px)">${cardMedia(i)}` +
+      `<strong style="font-family:${esc(preset.fonts.heading)}">${esc(themeSectionLabel(sec).replace("Customer reviews", "Reviews").replace("Shop the range", "Shop").replace("Special offer", "Offers").replace("Latest articles", "Articles").replace("Reader quote", "Quote").replace("Lead story", "Story").replace("Our services", "Services"))}</strong>` +
+      `<span class="theme-mock-card-line" style="background:${p.muted}"></span><span class="theme-mock-card-line theme-mock-card-line-short" style="background:${p.muted}"></span></span>`).join("")}</div>` +
+    (large
+      ? `<div class="theme-mock-order"><strong>Homepage order</strong><ol>${st.homepageSections.map((sec) => `<li>${esc(themeSectionLabel(sec))}</li>`).join("")}</ol>` +
+        `<p class="theme-mock-meta">Shop pages use a ${st.shop.columns}-column layout and blog pages ${st.blog.columns === 1 ? "a single reading column" : `${st.blog.columns} columns`}, ` +
+        `set in ${esc(themeFontName(preset.fonts.heading))} headings with ${esc(themeFontName(preset.fonts.body))} body text. The artwork above is included with the theme and installs into your project when you apply it.</p></div>`
+      : "") +
+    `<div class="theme-mock-footer" style="background:${chrome.footerBg};color:${chrome.footerFg};border-top:${chrome.footerBorder}">` +
+    `<span>© Your business</span><span aria-hidden="true">Home · Contact · Privacy</span></div></div>`;
 }
 
-function applyThemePresetConfirmed(preset) {
+async function applyThemePresetConfirmed(preset) {
   if (!riskConfirm(`Apply the "${preset.name}" theme?`, [themeRiskWarning(preset)])) return false;
-  for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+  await installThemeArtwork(preset);
+  state.pages.forEach((page, index) => {
+    page.source = applyThemeToSource(page.source, preset, themeOptionsForPage(page, index));
+  });
   try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
   themePreviewId = null;
   refresh(); renderThemes();
-  toast(`"${preset.name}" theme applied — your content is unchanged. Check the preview, then publish.`);
+  toast(`"${preset.name}" theme applied — homepage restructured into its layout, all your content kept. Check the preview, then publish.`);
   return true;
 }
 
 /** Preview on the real current page, in the preview frame only.
  * Nothing is saved: the next refresh restores the saved page. */
-function previewThemeOnPage(preset) {
+async function previewThemeOnPage(preset) {
   try {
+    await installThemeArtwork(preset);
     const files = buildFiles();
-    files[currentPage().file] = applyThemeToSource(currentPage().source, preset);
+    files[currentPage().file] = applyThemeToSource(
+      currentPage().source, preset, themeOptionsForPage(currentPage(), state.current));
     const build = buildProject(files);
     const pageBuild = build.pages.find((pg) => pg.file === currentPage().file) ?? build.pages[state.current];
     if (!pageBuild?.result.html) throw new Error("the themed page did not compile");
@@ -3277,7 +3515,7 @@ function renderThemes() {
   const current = localStorage.getItem("kelik-hosted-theme") || "";
   const previewPreset = THEME_PRESETS.find((t) => t.id === themePreviewId) || null;
   panel.innerHTML =
-    `<p><strong>Theme presets</strong> — six complete layouts. Each theme has its own hero, header, footer, homepage section order, image treatment, typography and shop/blog styling, not only colours. <strong>Preview a theme before you apply it.</strong> Applying restyles every page; your pages, posts, products and content stay exactly as they are and are never reordered. Publish is verify-gated, and version history can roll back.</p>` +
+    `<p><strong>Theme presets</strong> — six complete layouts. Each theme has its own hero, header, footer, homepage section order, image treatment, typography and shop/blog styling, not only colours. <strong>Preview a theme before you apply it.</strong> Applying restructures your homepage into the theme's section order and restyles every page, shop and blog included; every word, photo, post and product is kept, and other pages are never reordered. Publish is verify-gated, and version history can roll back.</p>` +
     `<div class="theme-grid">` +
     THEME_PRESETS.map((preset) =>
       `<article class="theme-card" data-theme-card="${preset.id}">${themeMockHtml(preset)}` +
@@ -3291,7 +3529,7 @@ function renderThemes() {
       ? `<section class="theme-preview-panel" data-theme-preview-panel aria-label="Theme preview">` +
         `<h3>Preview: ${esc(previewPreset.name)}</h3>${themeMockHtml(previewPreset, true)}` +
         `<p class="theme-risk-note" role="alert">${esc(themeRiskWarning(previewPreset))}</p>` +
-        `<p><strong>Content preserved:</strong> applying this theme restyles layout, fonts and colours only. Your words, photos, pages, posts and products stay exactly as they are, in the same order.</p>` +
+        `<p><strong>Content preserved:</strong> applying this theme reorders your homepage sections into its layout and restyles layout, fonts, colours, shop and blog. Your words, photos, pages, posts and products are all kept; other pages keep their order.</p>` +
         `<div class="shop-actions">` +
         `<button class="btn btn-small" type="button" data-preview-on-page="${previewPreset.id}">Preview on my page</button>` +
         `<button class="btn btn-small btn-primary" type="button" data-apply-theme="${previewPreset.id}">Apply "${esc(previewPreset.name)}"</button>` +
@@ -3445,7 +3683,9 @@ const remainingScreens = createRemainingScreens({
   getRole: () => (state.role === "public" ? "owner" : state.role),
   themePresets: THEME_PRESETS,
   applyThemePreset: (preset) => {
-    for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+    state.pages.forEach((page, index) => {
+      page.source = applyThemeToSource(page.source, preset, themeOptionsForPage(page, index));
+    });
     try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
     refresh();
   },
@@ -4394,6 +4634,7 @@ function init() {
   document.querySelectorAll(".seg-btn[data-bp]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.breakpoint = btn.dataset.bp;
+      canvasZoom = "fit"; // whole page width visible on every device switch
       save();
       renderTopbar();
     });

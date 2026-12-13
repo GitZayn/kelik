@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900" role="img" aria-label="Warm Local Business storefront with awning and plants">
+<title>Warm Local Business storefront with awning and plants</title>
+
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDF8F1"/><stop offset="1" stop-color="#F6EBDD"/></linearGradient></defs>
+<rect width="1200" height="900" fill="url(#sky)"/>
+<circle cx="1020" cy="150" r="84" fill="#E9B44C"/><circle cx="1020" cy="150" r="118" fill="#E9B44C" opacity="0.25"/>
+<rect x="210" y="260" width="780" height="560" rx="36" fill="#FFFFFF"/>
+<rect x="210" y="260" width="780" height="560" rx="36" fill="none" stroke="#E4D2BC" stroke-width="4"/>
+<path d="M170 300 h860 l-60 130 H230 Z" fill="#A45A43"/>
+<path d="M300 300 h65 l-18 130 h-58Z" fill="#FDF8F1" opacity="0.9"/>
+<path d="M430 300 h65 l-18 130 h-58Z" fill="#FDF8F1" opacity="0.9"/>
+<path d="M560 300 h65 l-18 130 h-58Z" fill="#FDF8F1" opacity="0.9"/>
+<path d="M690 300 h65 l-18 130 h-58Z" fill="#FDF8F1" opacity="0.9"/>
+<path d="M820 300 h65 l-18 130 h-58Z" fill="#FDF8F1" opacity="0.9"/>
+<path d="M950 300 h65 l-18 130 h-58Z" fill="#FDF8F1" opacity="0.9"/>
+<rect x="430" y="180" width="340" height="86" rx="43" fill="#7A7C46"/>
+<text x="600" y="237" text-anchor="middle" font-family="Georgia,serif" font-size="40" font-weight="700" fill="#FDF8F1">OPEN · WELCOME</text>
+<rect x="290" y="500" width="300" height="250" rx="24" fill="#F6EBDD"/><rect x="290" y="500" width="300" height="250" rx="24" fill="none" stroke="#A45A43" stroke-width="6"/>
+<path d="M290 625 h300 M440 500 v250" stroke="#A45A43" stroke-width="6"/>
+<circle cx="365" cy="560" r="34" fill="#E9B44C"/><path d="M320 700 c40-60 90-60 130 0Z" fill="#7A7C46"/>
+<rect x="670" y="500" width="220" height="320" rx="110" fill="#A45A43"/><circle cx="845" cy="665" r="13" fill="#FDF8F1"/>
+<rect x="715" y="545" width="130" height="110" rx="55" fill="#F6EBDD"/>
+<g><rect x="120" y="720" width="110" height="100" rx="18" fill="#A45A43"/><path d="M175 720 c-50-70-90-60-95-120 55 5 85 35 95 80 10-55 45-85 95-85-8 62-45 95-95 125Z" fill="#7A7C46"/></g>
+<g><rect x="970" y="720" width="110" height="100" rx="18" fill="#7A7C46"/><path d="M1025 720 c-50-70-90-60-95-120 55 5 85 35 95 80 10-55 45-85 95-85-8 62-45 95-95 125Z" fill="#A45A43"/></g>
+<rect y="820" width="1200" height="80" fill="#EFE0CB"/>
+</svg>

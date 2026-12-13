@@ -66,7 +66,9 @@ import {
   snapSpacing,
   validateBlockProps,
   CSS_PANEL_GROUPS,
+  DISPLAY_PANEL_FIELDS,
   applyCssPanelProps,
+  applyDisplayProps,
   applyCustomCss,
   applyElementCss,
   copySection,
@@ -84,6 +86,11 @@ import {
   setElementId,
   spacingSides,
   spacingProps,
+  FONT_PANEL_OPTIONS,
+  parseGradientValue,
+  gradientValue,
+  getElementAttrs,
+  setElementAttrs,
   SPACING_UNITS,
   listLayers,
   renameLayer,
@@ -183,6 +190,13 @@ export function createBuilder(host, els) {
   // selection change that does not reload the preview.
   let canvasSync = null;
   let clearCanvasMarks = () => {};
+  // Touch drag (pointer events): HTML5 drag-and-drop never fires
+  // for touch, so palette blocks, block handles and layer rows
+  // also drag through pointerdown/move/up with a ghost + the same
+  // drop marks / canvas drop line as mouse drag. Set by
+  // attachPreview: (clientX, clientY, drag) -> canvas index | null.
+  let canvasPointerDrop = null;
+  let touchDrag = null;
   const layerMap = () => {
     const map = new Map();
     try {
@@ -432,7 +446,7 @@ export function createBuilder(host, els) {
   function renderPalette() {
     const categories = [...new Set(BLOCK_PALETTE.map((b) => b.category))];
     els.palette.innerHTML =
-      `<p class="palette-hint">Drag a block onto the page where you want it — or click it to add it after the selected block.</p>` +
+      `<p class="palette-hint">Drag a block onto the page where you want it (on touch, press and hold, then drag) — or click it to add it after the selected block.</p>` +
       `<label class="palette-search"><span class="visually-hidden">Search blocks</span>` +
       `<input type="search" data-palette-search placeholder="Search blocks \u2014 try photo, price, form" value="${esc(paletteQuery)}" autocomplete="off"></label>` +
       categories
@@ -485,6 +499,12 @@ export function createBuilder(host, els) {
         clearDropMarks();
         clearCanvasMarks();
       });
+      attachTouchDrag(
+        btn,
+        () => ({ kind: "palette", blockId: btn.dataset.block }),
+        () => BLOCK_PALETTE.find((b) => b.id === btn.dataset.block)?.name ?? "Block",
+        { hold: true },
+      );
     });
   }
 
@@ -494,6 +514,164 @@ export function createBuilder(host, els) {
     els.sectionList
       .querySelectorAll(".drop-before, .drop-after")
       .forEach((el) => el.classList.remove("drop-before", "drop-after"));
+  }
+
+
+  /* ---------------- touch drag (pointer events) ------------------ */
+
+  // While a touch drag is active the page must not scroll under it.
+  document.addEventListener("touchmove", (event) => {
+    if (touchDrag?.active) event.preventDefault();
+  }, { passive: false });
+
+  function touchDropAt(x, y) {
+    clearDropMarks();
+    dropTarget = null;
+    const hit = document.elementFromPoint(x, y);
+    const row = hit?.closest?.("[data-nav-drag]");
+    const card = hit?.closest?.(".section-card");
+    if (row && card && (drag?.kind === "element" || drag?.kind === "block")) {
+      row.classList.add("drop-after");
+      return { type: "into", index: Number(card.dataset.index), path: row.dataset.navDrag };
+    }
+    if (card) {
+      const index = Number(card.dataset.index);
+      if (drag?.kind === "element") {
+        card.classList.add("drop-after");
+        return { type: "into", index, path: "self" };
+      }
+      if (drag?.kind === "block" && drag.index === index) return null;
+      const rect = card.getBoundingClientRect();
+      const after = y > rect.top + rect.height / 2;
+      card.classList.add(after ? "drop-after" : "drop-before");
+      dropTarget = after ? index + 1 : index;
+      return { type: "at", at: dropTarget };
+    }
+    if (hit && els.sectionList.contains(hit) && drag?.kind === "palette") {
+      return { type: "at", at: listBlocks(host.getSource()).length };
+    }
+    if (canvasPointerDrop && drag?.kind === "palette") {
+      const at = canvasPointerDrop(x, y, drag);
+      if (at !== null && at !== undefined) return { type: "at", at };
+    }
+    clearCanvasMarks();
+    return null;
+  }
+
+  /**
+   * Make an element touch-draggable. `hold` (palette blocks, layer
+   * rows) needs a press-and-hold first so ordinary scrolling and
+   * tapping still work; the block drag handle starts at once.
+   * Mouse keeps the HTML5 drag path above.
+   */
+  function attachTouchDrag(el, getDrag, label, { hold = false } = {}) {
+    el.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch" || touchDrag) return;
+      if (!hold && event.target.closest("button, input, a")) return;
+      if (hold && el.dataset.navDrag && event.target.closest("button")) return;
+      const state = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        active: false,
+        ghost: null,
+        drop: null,
+        timer: null,
+        suppressClick: false,
+      };
+      touchDrag = state;
+      try { el.setPointerCapture(event.pointerId); } catch { /* older browser */ }
+      const begin = () => {
+        if (touchDrag !== state || state.active) return;
+        state.active = true;
+        state.suppressClick = true;
+        drag = getDrag();
+        const ghost = document.createElement("div");
+        ghost.className = "kelik-touch-ghost";
+        ghost.textContent = label();
+        document.body.appendChild(ghost);
+        state.ghost = ghost;
+        el.classList.add("touch-dragging");
+        try { navigator.vibrate?.(10); } catch { /* no haptics */ }
+        moveGhost(state.startX, state.startY);
+        state.drop = touchDropAt(state.startX, state.startY);
+      };
+      const moveGhost = (x, y) => {
+        if (state.ghost) {
+          state.ghost.style.left = `${x + 14}px`;
+          state.ghost.style.top = `${y + 14}px`;
+        }
+      };
+      const cleanup = () => {
+        clearTimeout(state.timer);
+        state.ghost?.remove();
+        el.classList.remove("touch-dragging");
+        clearDropMarks();
+        clearCanvasMarks();
+        drag = null;
+        dropTarget = null;
+        if (touchDrag === state) touchDrag = null;
+        if (state.suppressClick) {
+          const suppress = (clickEvent) => {
+            clickEvent.preventDefault();
+            clickEvent.stopPropagation();
+          };
+          el.addEventListener("click", suppress, { capture: true, once: true });
+          setTimeout(() => el.removeEventListener("click", suppress, { capture: true }), 400);
+        }
+      };
+      if (hold) state.timer = setTimeout(begin, 240);
+      const onMove = (moveEvent) => {
+        if (moveEvent.pointerId !== state.pointerId) return;
+        const dist = Math.hypot(moveEvent.clientX - state.startX, moveEvent.clientY - state.startY);
+        if (!state.active) {
+          if (hold) {
+            // Moved before the hold: this is a scroll, not a drag.
+            if (dist > 10) { cleanup(); detach(); }
+          } else if (dist > 6) {
+            begin();
+          }
+          return;
+        }
+        moveEvent.preventDefault();
+        moveGhost(moveEvent.clientX, moveEvent.clientY);
+        state.drop = touchDropAt(moveEvent.clientX, moveEvent.clientY);
+      };
+      const onUp = (upEvent) => {
+        if (upEvent.pointerId !== state.pointerId) return;
+        detach();
+        const wasActive = state.active;
+        const drop = state.drop;
+        const current = drag;
+        cleanup();
+        if (!wasActive || !drop || !current) return;
+        if (drop.type === "into") {
+          drag = current;
+          dropIntoContainer(drop.index, drop.path);
+        } else if (current.kind === "palette") {
+          insertAt(current.blockId, drop.at);
+        } else if (current.kind === "block") {
+          let to = drop.at;
+          if (current.index < to) to -= 1;
+          if (to !== current.index) {
+            host.applyEdit(() => moveBlock(host.getSource(), current.index, to), { select: to });
+          }
+        }
+      };
+      const onCancel = (cancelEvent) => {
+        if (cancelEvent.pointerId !== state.pointerId) return;
+        detach();
+        cleanup();
+      };
+      const detach = () => {
+        el.removeEventListener("pointermove", onMove);
+        el.removeEventListener("pointerup", onUp);
+        el.removeEventListener("pointercancel", onCancel);
+      };
+      el.addEventListener("pointermove", onMove);
+      el.addEventListener("pointerup", onUp);
+      el.addEventListener("pointercancel", onCancel);
+    });
   }
 
   function blockAction(action, index) {
@@ -716,6 +894,12 @@ export function createBuilder(host, els) {
           row.classList.remove("drop-after");
           dropIntoContainer(index, row.dataset.navDrag);
         });
+        attachTouchDrag(
+          row,
+          () => ({ kind: "element", section: index, path: row.dataset.navDrag }),
+          () => row.querySelector(".nav-label")?.textContent?.trim() || "Element",
+          { hold: true },
+        );
       });
       card.addEventListener("keydown", (event) => {
         if (event.target.closest("[data-act]")) return;
@@ -740,6 +924,14 @@ export function createBuilder(host, els) {
       card.querySelectorAll("[data-act]").forEach((btn) => {
         btn.addEventListener("click", () => blockAction(btn.dataset.act, index));
       });
+      const handle = card.querySelector(".drag-handle");
+      if (handle) {
+        attachTouchDrag(
+          handle,
+          () => ({ kind: "block", index }),
+          () => card.querySelector(".section-label")?.textContent?.trim() || "Block",
+        );
+      }
       card.addEventListener("dragstart", (event) => {
         drag = { kind: "block", index };
         card.classList.add("dragging");
@@ -1083,7 +1275,7 @@ export function createBuilder(host, els) {
     const isContainer = element.styleable !== false;
     const styleProps = isContainer
       ? getElementStyleProps(host.getSource(), index, path)
-      : { base: {}, mobile: {}, tablet: {}, hover: {} };
+      : { base: {}, mobile: {}, tablet: {}, hover: {}, active: {}, focus: {} };
     const target = host.getPropTarget();
     const values = styleProps[target] ?? {};
     const hex = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? "") ? value : "#000000");
@@ -1151,6 +1343,41 @@ export function createBuilder(host, els) {
           </div>
           <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text"
             value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
+        </div>`;
+      }
+      if (f.kind === "gradient") {
+        const grad = parseGradientValue(values[f.prop] ?? "") ?? { type: "linear", angle: 135, from: "#0B3D66", to: "#7C3AED" };
+        return `<div class="prop-row">
+          <label for="prop-${f.prop}">${esc(f.label)}</label>
+          <div class="gradient-preview" data-gradient-preview style="background:${esc(values[f.prop] || "#FFFFFF")};height:36px;border-radius:8px;border:1px solid rgba(0,0,0,.15)" aria-hidden="true"></div>
+          <div class="color-pair">
+            <input type="color" id="color-${f.prop}" data-color-for="${f.prop}" value="${hex(values[f.prop])}" aria-label="${esc(f.label)} colour picker">
+            <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
+          </div>
+          <div class="gradient-builder" role="group" aria-label="Gradient builder">
+            <label>Gradient
+              <select class="prop-input" data-grad-type aria-label="Gradient type">
+                <option value="linear"${grad.type === "linear" ? " selected" : ""}>Linear</option>
+                <option value="radial"${grad.type === "radial" ? " selected" : ""}>Radial</option>
+              </select></label>
+            <label>Angle
+              <input class="prop-input" type="number" min="-360" max="360" step="5" data-grad-angle value="${grad.angle}" aria-label="Gradient angle in degrees"></label>
+            <label>From <input type="color" data-grad-from value="${grad.from}" aria-label="Gradient start colour"></label>
+            <label>To <input type="color" data-grad-to value="${grad.to}" aria-label="Gradient end colour"></label>
+          </div>
+          <p class="prop-note">Pick a flat colour above, or build a two-colour gradient — it writes the background for the device/state picked above.</p>
+        </div>`;
+      }
+      if (f.kind === "font") {
+        const current = values[f.prop] ?? "";
+        return `<div class="prop-row">
+          <label for="prop-${f.prop}">${esc(f.label)}</label>
+          <select class="prop-input" data-font-pick aria-label="Pick a font">
+            <option value="">Pick a font…</option>
+            ${FONT_PANEL_OPTIONS.map((o) => `<option value="${esc(o.value)}" style="font-family:${esc(o.value)}"${current === o.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}
+          </select>
+          <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(current)}" placeholder="${esc(f.placeholder ?? "")}" style="font-family:${esc(current || "inherit")}">
+          <p class="prop-note">System fonts — they render everywhere with no download. Downloadable families are in the page font tools (Advanced).</p>
         </div>`;
       }
       return `<div class="prop-row">
@@ -1244,6 +1471,8 @@ export function createBuilder(host, els) {
         <button class="seg-btn" type="button" data-target="tablet" aria-pressed="${target === "tablet"}">Tablet</button>
         <button class="seg-btn" type="button" data-target="mobile" aria-pressed="${target === "mobile"}">Mobile</button>
         <button class="seg-btn" type="button" data-target="hover" aria-pressed="${target === "hover"}">Hover</button>
+        <button class="seg-btn" type="button" data-target="active" aria-pressed="${target === "active"}">Pressed</button>
+        <button class="seg-btn" type="button" data-target="focus" aria-pressed="${target === "focus"}">Keyboard focus</button>
       </div>
       <p class="prop-note">These values apply on the device picked above. Leave a box empty to use the normal look.</p>
       <h4 class="css-group-head">Visibility</h4>
@@ -1280,10 +1509,25 @@ export function createBuilder(host, els) {
     <div class="prop-pane" data-pane="advanced"${propTab === "advanced" ? "" : " hidden"}>
     <p class="prop-note">For developers. You do not need anything here to build a normal page.</p>
     <div class="prop-group">
+      <h3>${element.kind === "MODAL" ? "Popup rules &amp; display conditions" : "Display conditions"}</h3>
+      <p class="prop-note">Show or hide this element by page, category, author, signed-in state, date, device or referrer${element.kind === "MODAL" ? ", and set when the popup opens on its own" : ""}. Leave empty for always shown.</p>
+      ${DISPLAY_PANEL_FIELDS.filter((f) => !f.popupOnly || element.kind === "MODAL").map((f) => `
+      <div class="prop-row"><label for="prop-${f.prop}">${esc(f.label)}</label>
+      <input class="prop-input" id="prop-${f.prop}" data-display-prop="${f.prop}" type="text" value="${esc(styleProps.base[f.prop] ?? "")}" placeholder="${esc(f.placeholder)}"></div>`).join("")}
+      <p class="prop-note" data-display-error role="alert"></p>
+      <button class="btn btn-small" type="button" data-apply-display>Apply display rules</button>
+    </div>
+    <div class="prop-group">
       <h3>Custom CSS (this element, ${target === "base" ? "desktop" : target})</h3>
       <textarea class="prop-input" data-element-css rows="4" spellcheck="false" placeholder="color: #123456; padding: 24px;">${esc(readElementCss(host.getSource(), index, target === "base" ? "desktop" : target, path))}</textarea>
       <p class="prop-note">Declarations only \u2014 no selector needed. Stored with this element; verify still checks contrast and speed.</p>
       <button class="btn btn-small" type="button" data-apply-element-css>Apply element CSS</button>
+    </div>
+    <div class="prop-group">
+      <h3>Custom attributes</h3>
+      <textarea class="prop-input" data-element-attrs rows="3" spellcheck="false" placeholder="data-track=hero-cta">${esc(Object.entries((() => { try { return getElementAttrs(host.getSource(), index, path); } catch { return {}; } })()).map(([k, v]) => `${k}=${v}`).join("\n"))}</textarea>
+      <p class="prop-note">One per line, name=value. Allowlisted data- hooks and aria- attributes only — reserved runtime names are refused.</p>
+      <button class="btn btn-small" type="button" data-apply-attrs>Apply attributes</button>
     </div>
     <div class="prop-group">
       <h3>Class &amp; ID</h3>
@@ -1335,6 +1579,22 @@ export function createBuilder(host, els) {
       if (!confirm("Apply custom CSS to this page?\n\nIt is scoped to your classes. Custom CSS can still hurt contrast or layout — verify checks the page before publishing.\n\nContinue?")) return;
       try { host.applyEdit(() => applyCustomCss(host.getSource(), css), { keepProps: true, message: "Custom CSS applied to this page" }); }
       catch (err) { if (classError) classError.textContent = err.message; }
+    });
+
+    const displayBtn = els.propPanel.querySelector("[data-apply-display]");
+    if (displayBtn) displayBtn.addEventListener("click", () => {
+      const props = {};
+      els.propPanel.querySelectorAll("[data-display-prop]").forEach((input) => {
+        props[input.dataset.displayProp] = input.value;
+      });
+      const displayError = els.propPanel.querySelector("[data-display-error]");
+      try {
+        host.applyEdit(
+          () => applyDisplayProps(host.getSource(), index, props, path),
+          { keepProps: true, message: "Display rules applied" },
+        );
+        renderProps();
+      } catch (err) { if (displayError) displayError.textContent = err.message; }
     });
 
     els.propPanel.querySelectorAll("[data-text-path]").forEach((input) => {
@@ -1519,6 +1779,48 @@ export function createBuilder(host, els) {
         applyProp(picker.dataset.colorFor, picker.value);
       });
     });
+    const gradControls = els.propPanel.querySelectorAll("[data-grad-type], [data-grad-angle], [data-grad-from], [data-grad-to]");
+    gradControls.forEach((control) => {
+      control.addEventListener("input", () => {
+        try {
+          const value = gradientValue({
+            type: els.propPanel.querySelector("[data-grad-type]")?.value ?? "linear",
+            angle: Number(els.propPanel.querySelector("[data-grad-angle]")?.value ?? 135),
+            from: els.propPanel.querySelector("[data-grad-from]")?.value ?? "#0B3D66",
+            to: els.propPanel.querySelector("[data-grad-to]")?.value ?? "#7C3AED",
+          });
+          const text = els.propPanel.querySelector('[data-prop="BACKGROUND"]');
+          if (text) text.value = value;
+          const preview = els.propPanel.querySelector("[data-gradient-preview]");
+          if (preview) preview.style.background = value;
+          refreshVerdict();
+          applyProp("BACKGROUND", value);
+        } catch (err) { if (classError) classError.textContent = err.message; }
+      });
+    });
+    const fontPick = els.propPanel.querySelector("[data-font-pick]");
+    if (fontPick) fontPick.addEventListener("change", () => {
+      if (!fontPick.value) return;
+      applyProp("FONT", fontPick.value);
+      renderProps();
+    });
+    const attrsBtn = els.propPanel.querySelector("[data-apply-attrs]");
+    if (attrsBtn) attrsBtn.addEventListener("click", () => {
+      const raw = els.propPanel.querySelector("[data-element-attrs]")?.value ?? "";
+      const attrs = {};
+      for (const line of raw.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const eq = trimmed.indexOf("=");
+        if (eq === -1) { if (classError) classError.textContent = "Write one custom attribute per line, like data-track=hero-cta."; return; }
+        attrs[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+      }
+      try {
+        host.applyEdit(() => setElementAttrs(host.getSource(), index, path, attrs),
+          { keepProps: true, message: "Custom attributes applied" });
+        renderProps();
+      } catch (err) { if (classError) classError.textContent = err.message; }
+    });
     const preset = els.propPanel.querySelector("[data-padding-preset]");
     if (preset) {
       preset.addEventListener("change", () => {
@@ -1654,6 +1956,13 @@ export function createBuilder(host, els) {
     doc.body.appendChild(card);
     canvasSync = () => {};
     clearCanvasMarks = () => card.classList.remove("kelik-start-drop");
+    canvasPointerDrop = (clientX, clientY) => {
+      const rect = els.preview.getBoundingClientRect();
+      const inside = clientX >= rect.left && clientX <= rect.right &&
+        clientY >= rect.top && clientY <= rect.bottom;
+      card.classList.toggle("kelik-start-drop", inside);
+      return inside ? 0 : null;
+    };
     const statusEl = card.querySelector("[data-start-status]");
     const setStatus = (message) => { if (statusEl) statusEl.textContent = message; };
     const runStart = async (busyMessage, action) => {
@@ -1778,6 +2087,18 @@ export function createBuilder(host, els) {
         doc.body.appendChild(line);
         clearCanvasMarks = () => { line.hidden = true; };
         canvasSync = () => {};
+        canvasPointerDrop = (clientX, clientY, currentDrag) => {
+          const rect = frame.getBoundingClientRect();
+          if (clientX < rect.left || clientX > rect.right ||
+              clientY < rect.top || clientY > rect.bottom) return null;
+          const def = BLOCK_PALETTE.find((b) => b.id === currentDrag.blockId);
+          line.querySelector(".kelik-drop-label").textContent = `Add ${def ? def.name : "block"} at the end of the page`;
+          line.style.left = "8px";
+          line.style.right = "8px";
+          line.style.top = `${doc.body.scrollHeight - 6}px`;
+          line.hidden = false;
+          return listBlocks(host.getSource()).length;
+        };
         doc.addEventListener("dragover", (event) => {
           if (drag?.kind !== "palette") return;
           event.preventDefault();
@@ -1999,15 +2320,13 @@ export function createBuilder(host, els) {
       });
 
       /* Drag a palette block onto the canvas: the amber line shows
-       * exactly where it will land; click-to-add still works. */
-      doc.addEventListener("dragover", (event) => {
-        if (drag?.kind !== "palette") return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
+       * exactly where it will land; click-to-add still works.
+       * Mouse drag and touch pointer drag share this. */
+      const showCanvasDrop = (clientY) => {
         let at = candidates.length;
         for (let i = 0; i < candidates.length; i++) {
           const rect = candidates[i].getBoundingClientRect();
-          if (event.clientY < rect.top + rect.height / 2) { at = i; break; }
+          if (clientY < rect.top + rect.height / 2) { at = i; break; }
         }
         canvasDropIndex = at;
         const anchor = candidates[Math.min(at, candidates.length - 1)];
@@ -2022,7 +2341,20 @@ export function createBuilder(host, els) {
         dropLine.hidden = false;
         bars.forEach((bar) => { bar.hidden = true; });
         hint.hidden = true;
+        return at;
+      };
+      doc.addEventListener("dragover", (event) => {
+        if (drag?.kind !== "palette") return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        showCanvasDrop(event.clientY);
       });
+      canvasPointerDrop = (clientX, clientY) => {
+        const rect = frame.getBoundingClientRect();
+        if (clientX < rect.left || clientX > rect.right ||
+            clientY < rect.top || clientY > rect.bottom) return null;
+        return showCanvasDrop(clientY - rect.top);
+      };
       doc.addEventListener("dragleave", (event) => {
         if (!event.relatedTarget) { dropLine.hidden = true; canvasDropIndex = null; }
       });

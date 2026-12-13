@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="Editorial detail: ruled columns and a gold initial">
+<title>Editorial detail: ruled columns and a gold initial</title>
+
+<rect width="800" height="600" fill="#FCFAF5"/>
+<rect x="60" y="60" width="680" height="480" fill="none" stroke="#1F1B16" stroke-width="3"/>
+<rect x="60" y="60" width="680" height="10" fill="#7A1F2B"/>
+<text x="110" y="300" font-family="Georgia,serif" font-size="230" font-weight="700" fill="#7A1F2B">A</text>
+<rect x="300" y="150" width="360" height="11" rx="5.5" fill="#6B5D4F" opacity="0.55"/>
+<rect x="300" y="192" width="360" height="11" rx="5.5" fill="#6B5D4F" opacity="0.55"/>
+<rect x="300" y="234" width="300" height="11" rx="5.5" fill="#6B5D4F" opacity="0.55"/>
+<rect x="300" y="276" width="360" height="11" rx="5.5" fill="#6B5D4F" opacity="0.55"/>
+<rect x="300" y="318" width="240" height="11" rx="5.5" fill="#6B5D4F" opacity="0.55"/>
+<rect x="110" y="430" width="580" height="3" fill="#B7791F"/>
+<rect x="110" y="460" width="420" height="10" rx="5" fill="#1F1B16" opacity="0.7"/>
+<rect x="110" y="490" width="300" height="10" rx="5" fill="#1F1B16" opacity="0.7"/>
+</svg>

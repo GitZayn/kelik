@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="Bold Commerce detail: product tiles and price pills">
+<title>Bold Commerce detail: product tiles and price pills</title>
+
+<rect width="800" height="600" fill="#FFF9F5"/>
+<g><rect x="60" y="80" width="200" height="360" rx="28" fill="#D64541"/>
+<circle cx="160" cy="220" r="58" fill="#FFF9F5" opacity="0.9"/>
+<rect x="100" y="320" width="120" height="16" rx="8" fill="#FFF9F5"/><rect x="120" y="352" width="80" height="16" rx="8" fill="#FFF9F5" opacity="0.7"/></g>
+<g><rect x="300" y="80" width="200" height="360" rx="28" fill="#6C3483"/>
+<circle cx="400" cy="220" r="58" fill="#FFF9F5" opacity="0.9"/>
+<rect x="340" y="320" width="120" height="16" rx="8" fill="#FFF9F5"/><rect x="360" y="352" width="80" height="16" rx="8" fill="#FFF9F5" opacity="0.7"/></g>
+<g><rect x="540" y="80" width="200" height="360" rx="28" fill="#FFC53D"/>
+<circle cx="640" cy="220" r="58" fill="#FFF9F5" opacity="0.9"/>
+<rect x="580" y="320" width="120" height="16" rx="8" fill="#FFF9F5"/><rect x="600" y="352" width="80" height="16" rx="8" fill="#FFF9F5" opacity="0.7"/></g>
+<rect x="250" y="485" width="300" height="64" rx="32" fill="#2B1A24"/><text x="400" y="528" text-anchor="middle" font-family="Arial,sans-serif" font-size="30" font-weight="800" fill="#FFF9F5">SHOP NOW</text>
+</svg>

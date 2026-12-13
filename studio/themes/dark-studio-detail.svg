@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="Dark Studio detail: glowing work tiles">
+<title>Dark Studio detail: glowing work tiles</title>
+
+<rect width="800" height="600" fill="#0B1220"/>
+<g><rect x="60" y="90" width="200" height="330" rx="20" fill="#141E33" stroke="#2E7CF6" stroke-width="3"/>
+<circle cx="160" cy="210" r="52" fill="none" stroke="#2E7CF6" stroke-width="8"/>
+<rect x="105" y="310" width="110" height="14" rx="7" fill="#EAF1FF"/><rect x="125" y="342" width="70" height="14" rx="7" fill="#9DB2D8"/></g>
+<g><rect x="300" y="90" width="200" height="330" rx="20" fill="#141E33" stroke="#B6F09C" stroke-width="3"/>
+<circle cx="400" cy="210" r="52" fill="none" stroke="#B6F09C" stroke-width="8"/>
+<rect x="345" y="310" width="110" height="14" rx="7" fill="#EAF1FF"/><rect x="365" y="342" width="70" height="14" rx="7" fill="#9DB2D8"/></g>
+<g><rect x="540" y="90" width="200" height="330" rx="20" fill="#141E33" stroke="#2E7CF6" stroke-width="3"/>
+<circle cx="640" cy="210" r="52" fill="none" stroke="#2E7CF6" stroke-width="8"/>
+<rect x="585" y="310" width="110" height="14" rx="7" fill="#EAF1FF"/><rect x="605" y="342" width="70" height="14" rx="7" fill="#9DB2D8"/></g>
+<rect x="270" y="480" width="260" height="56" rx="28" fill="#2E7CF6"/><text x="400" y="517" text-anchor="middle" font-family="Arial,sans-serif" font-size="26" font-weight="700" fill="#FFFFFF">VIEW WORK</text>
+</svg>
