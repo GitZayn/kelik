@@ -27,25 +27,16 @@ const CANONICAL_NAV = [
   "Customizer / Global Styles", "Menus", "Widgets",
   "Sections library", "Links", "Head & Footer",
   "Shop", "Booking",
-  "Publish", "Extensions", "Database", "Users", "Export / Import",
-  "Admin", "Site settings", "Account & badge",
-  /* Hosted-born screens: editor must gain them, same labels. */
-  "Forms", "SEO", "Data tables", "Live API", "Site health",
+  "Publish", "Extensions", "Database", "Live API", "Users",
+  "Export / Import", "Admin", "Site settings", "Account & badge",
+  /* Hosted-born screens, now in BOTH Studios, same labels/order. */
+  "Forms", "SEO", "Data tables", "Site health",
   "Diagnostics", "QA", "Deploy plan", "Source",
 ];
 
 const KNOWN_GAPS: Record<string, string[]> = {
-  hosted: [], // My Sites + Extensions screens landed hosted-side (unify pass)
-  editor: [
-    "Forms", // form builder model exists (src/studio/form-builder.ts), editor screen not wired
-    "SEO", // seo model exists (src/studio/seo.ts), editor screen not wired
-    "Data tables", // records panel lives inside Admin; no standalone screen
-    "Site health", // site-health model exists, editor screen not wired
-    "Diagnostics", // problems panel inside Edit/Publish; no standalone screen
-    "QA", // proof check inside Publish; no QA checklist screen
-    "Deploy plan", // text card inside Publish; no deploy-plan screen
-    "Source", // template/part source in Site editor; no page-source screen
-  ],
+  hosted: [],
+  editor: [], // Forms/SEO/Data/Health/Diagnostics/QA/Deploy/Source landed editor-side
 };
 
 function editorNavLabels(): string[] {
@@ -118,14 +109,41 @@ describe("studio UI parity lock (localhost ≡ hosted)", () => {
     expect(read("studio/studio.css")).toContain('[data-builder-mode="full"] .side-nav');
   });
 
-  it("hosted sidebar order is the editor NAV order exactly, extras last", () => {
+  it("hosted sidebar order is the editor NAV order exactly", () => {
     const editor = editorNavLabels();
-    const hostedDeduped = [...new Set(hostedNavLabels())];
-    expect(hostedDeduped).toEqual([
-      ...editor,
-      "Forms", "SEO", "Data tables", "Site health",
-      "Diagnostics", "QA", "Deploy plan", "Source",
-    ]);
+    const hosted = hostedNavLabels();
+    // Exact count both sides (39), no duplicate or extra tabs.
+    expect(editor).toHaveLength(39);
+    expect(hosted).toHaveLength(39);
+    expect(hosted).toEqual(editor);
+    expect(editor).toEqual(CANONICAL_NAV);
+  });
+
+  it("hosted-born screens are real editor screens, not dead nav entries", () => {
+    const parity = read("editor/ui/parity-remaining.js");
+    for (const fn of [
+      "renderForms", "renderSeo", "renderDataTables", "renderSiteHealth",
+      "renderDiagnostics", "renderQa", "renderDeployPlan", "renderSource",
+    ]) {
+      expect(parity, `editor parity module missing ${fn}`).toContain(`function ${fn}(`);
+      expect(editorAdmin, `editor shell does not route ${fn}`).toContain(`KelikParity.${fn}`);
+    }
+    // Same headings/actions as hosted, backed by the shared models.
+    for (const label of [
+      "Form builder", "Insert on current page", "Run test submission",
+      "Fill missing canonical URLs", "Download sitemap.xml",
+      "Confirm live facts", "Add deploy files to project", "Save source",
+    ]) {
+      expect(parity, `editor screen missing "${label}"`).toContain(label);
+    }
+    const api = read("src/editor/api.ts");
+    expect(api).toContain('sub === "tools"');
+    for (const op of [
+      "seo-save", "seo-fill-canonicals", "form-insert", "form-test",
+      "health-facts", "deploy-add-files", "source-save",
+    ]) {
+      expect(api, `editor API missing parity op ${op}`).toContain(`op === "${op}"`);
+    }
   });
 
   it("hosted chrome matches localhost: brand in sidebar, View site + Publish topbar", () => {

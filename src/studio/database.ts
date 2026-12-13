@@ -188,7 +188,13 @@ export const openSqlExecutor: SqlExecutorFactory = async (dialect, conn) => {
     return {
       async query(sql, params) {
         const [rows] = await connection.execute(sql, params as never[]);
-        return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+        if (Array.isArray(rows)) return rows as Record<string, unknown>[];
+        // OkPacket: surface affectedRows (the Live API core's
+        // conditional stock decrement reads it).
+        const out: Record<string, unknown>[] = [];
+        (out as unknown as { affectedRows?: number }).affectedRows =
+          (rows as { affectedRows?: number })?.affectedRows;
+        return out;
       },
       async close() {
         await connection.end();
@@ -216,7 +222,9 @@ export const openSqlExecutor: SqlExecutorFactory = async (dialect, conn) => {
   return {
     async query(sql, params) {
       const result = await client.query(sql, params as never[]);
-      return result.rows as Record<string, unknown>[];
+      const rows = result.rows as Record<string, unknown>[];
+      (rows as unknown as { affectedRows?: number }).affectedRows = result.rowCount ?? undefined;
+      return rows;
     },
     async close() {
       await client.end();

@@ -32,14 +32,16 @@ One order, one set of groups and labels, both Studios:
   Customizer / Global Styles · Menus · Widgets · Sections library ·
   Links · Head & Footer
 - **Commerce:** Shop · Booking
-- **System:** Publish · Extensions · Database · Users ·
-  Export / Import · Admin · Site settings · Account & badge · Live API
+- **System:** Publish · Extensions · Database · Live API · Users ·
+  Export / Import · Admin · Site settings · Account & badge ·
+  Forms · SEO · Data tables · Site health · Diagnostics · QA ·
+  Deploy plan · Source
 
-Screens that exist on one side (Forms, SEO, Data tables, Site
-health, Diagnostics, QA, Deploy plan, Source, Edit media) must exist
-on the other with the same label, or be recorded below as an explicit
-gap with a reason. A nav entry must always open a real screen — no
-dead buttons, no placeholder screens.
+Every screen exists on both sides with the same label and order
+(the hosted-born Forms/SEO/Data tables/Site health/Diagnostics/QA/
+Deploy plan/Source screens run in the editor on the same pure
+models, server-side via `/parity/tools`). A nav entry must always
+open a real screen — no dead buttons, no placeholder screens.
 
 ## The guard
 
@@ -57,4 +59,5 @@ the same change, then re-run the guard.
 ## Known gaps (honest list — shrink it, never hide it)
 
 Recorded in the guard test as `KNOWN_GAPS` with reasons. Anything
-listed there is a defect to close, not a design choice.
+listed there is a defect to close, not a design choice. Currently
+empty on both sides — keep it that way.

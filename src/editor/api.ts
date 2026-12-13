@@ -29,7 +29,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { buildSiteModel, type SiteModel } from "./model.js";
+import { buildSiteModel, overlayProvider, type SiteModel } from "./model.js";
 import {
   applyBusinessEdit,
   applyRecordOp,
@@ -262,6 +262,19 @@ import {
 import { liveWrite, readLocalTable, type LiveWriteTarget } from "../live/write.js";
 import { snapshotRowsFor, type LiveRow } from "../live/model.js";
 import { extractDataSchema, type DataTableSchema } from "../data/schema.js";
+import { createSqlApiHandler } from "../data/sql/api-template.js";
+import {
+  applySeoToSource, buildRobotsTxt, buildSitemap, fillCanonicals, seoReport,
+} from "../studio/seo.js";
+import {
+  FORM_FIELD_TYPES, formDefToSource, insertFormIntoPage, submissionToEnquiry,
+  validateFormDef, validateSubmission, type FormDef,
+} from "../studio/form-builder.js";
+import { countSecretsInSource, siteHealth, type SiteHealthFacts } from "../studio/site-health.js";
+import { deployPlan, type DeployTarget } from "../engine/deploy.js";
+import { listDataTables } from "../builder/studio-core.js";
+import { verifyDocument } from "../verify.js";
+import { COMPILER_VERSION } from "../grammar.js";
 import { parse } from "../parser.js";
 import {
   DATABASE_BACKENDS,
@@ -380,6 +393,8 @@ export class EditorApi {
   private stepUps = new Map<string, number>();
   /** Photo uploads staged during the create-site wizard (id → file). */
   private staged = new Map<string, { filename: string; bytes: Buffer }>();
+  /** Signing secret for the in-process Live API core (auto same-origin route). */
+  private readonly liveApiSecret = randomBytes(32).toString("base64url");
 
   constructor(ctx: ApiContext) {
     this.ctx = ctx;
@@ -2078,6 +2093,10 @@ export class EditorApi {
       return this.databaseRoutes(req, store, session, rest.slice(1));
     }
 
+    if (action === "live-api") {
+      return this.liveApiRoutes(req, store, session, rest.slice(1));
+    }
+
     throw new EditorError("KE-NOTFOUND", "Not found.");
   }
 
@@ -3153,6 +3172,171 @@ export class EditorApi {
     };
   }
 
+
+  /**
+   * Hosted-born screens (Forms, SEO, Data tables, Site health,
+   * Diagnostics, QA, Deploy plan, Source) — same pure models the
+   * hosted Studio runs in the browser, computed here against this
+   * website's real files/database choice so both Studios show the
+   * same screens with the same labels and actions (parity lock).
+   */
+  private parityTools(store: EditorStore): Record<string, unknown> {
+    const { state } = this.parityConfig(store);
+    const project = store.project();
+    const pageDefs = project.pages.length > 0
+      ? project.pages
+      : [{ file: project.entry, path: "index.html", label: "Home" }];
+    const pages = pageDefs.map((page) => ({
+      name: page.label,
+      path: page.path,
+      file: page.file,
+      source: store.files().read(page.file) ?? "",
+    }));
+    const origin = typeof state.seoOrigin === "string" ? state.seoOrigin : "";
+    const report = seoReport(pages, origin);
+    const def = (state.formDef && typeof state.formDef === "object"
+      ? state.formDef
+      : {
+          title: "Contact us", action: "", fields: [
+            { name: "Name", type: "text", required: true },
+            { name: "Email", type: "email", required: true },
+            { name: "Message", type: "textarea", required: true },
+          ],
+        }) as FormDef;
+    let formSource = "";
+    try { formSource = formDefToSource(def); } catch { formSource = ""; }
+    const compiled = pages.map((page) => compilePage(project, store.files(), page.file, page.path, "html"));
+    const compileErrors = compiled.reduce(
+      (n, c) => n + c.diagnostics.filter((d) => d.severity === "error").length, 0);
+    const forms = siteForms(pages.map((page) => ({ name: page.path, source: page.source })));
+    const saved = (state.healthFacts && typeof state.healthFacts === "object"
+      ? state.healthFacts : {}) as Record<string, unknown>;
+    const tri = (v: unknown): boolean | null => (v === true || v === false ? v : null);
+    const facts: SiteHealthFacts = {
+      domain: typeof saved.domain === "string" && saved.domain
+        ? saved.domain
+        : origin.replace(/^https?:\/\//, "").replace(/\/$/, ""),
+      httpsOk: tri(saved.httpsOk),
+      sslExpiresAt: typeof saved.sslExpiresAt === "string" ? saved.sslExpiresAt : null,
+      wwwRedirectOk: tri(saved.wwwRedirectOk),
+      databaseKind: this.currentBackend(store) ?? "",
+      databaseLastOkAt: typeof saved.databaseLastOkAt === "string" ? saved.databaseLastOkAt : null,
+      lastBackupAt: typeof saved.lastBackupAt === "string" ? saved.lastBackupAt : null,
+      currentVersion: COMPILER_VERSION,
+      latestVersion: null,
+      compileErrors,
+      unconnectedForms: forms.filter((f) => !f.configured).length,
+      seoGaps: report.pages.filter((pg) => !pg.title.trim() || !pg.description.trim()).length,
+      sitemapReady: tri(saved.sitemapReady),
+      secretsInSource: countSecretsInSource(pages.map((page) => page.source)),
+      accountsWithoutMfa: typeof saved.accountsWithoutMfa === "number" ? saved.accountsWithoutMfa : null,
+    };
+    const qaFor = (index: number): { status: string; label: string; detail: string }[] => {
+      const c = compiled[index] as (typeof compiled)[number];
+      const checks: { status: string; label: string; detail: string }[] = [];
+      const errors = c.diagnostics.filter((d) => d.severity === "error").length;
+      const warnings = c.diagnostics.length - errors;
+      checks.push({
+        status: errors === 0 ? "pass" : "fail",
+        label: "Compiles without errors",
+        detail: errors === 0 ? `${warnings} warning(s)` : `${errors} error(s) — see Diagnostics`,
+      });
+      if (!c.html) {
+        checks.push({ status: "skip", label: "Document checks", detail: "no compiled HTML to check" });
+        return checks;
+      }
+      const proof = verifyDocument(c.html);
+      checks.push({
+        status: proof.ok ? "pass" : "fail",
+        label: "Proof record verifies (verifyDocument)",
+        detail: proof.ok
+          ? `${proof.claims.length} claims recompute exactly · ${proof.bytes.toLocaleString()} bytes`
+          : proof.claims.filter((cl) => !cl.ok).map((cl) => cl.name).join(", ") || "proof mismatch",
+      });
+      for (const claim of proof.claims) {
+        checks.push({ status: claim.ok ? "pass" : "fail", label: `Proof: ${claim.name}`, detail: claim.detail });
+      }
+      const title = /<title>([^<]*)<\/title>/i.exec(c.html)?.[1]?.trim() ?? "";
+      checks.push({ status: title ? "pass" : "fail", label: "Page has a <title>", detail: title || "missing" });
+      const description = /<meta[^>]+name="description"[^>]+content="([^"]*)"/i.exec(c.html)?.[1] ?? "";
+      checks.push({
+        status: description ? "pass" : "warn", label: "Meta description present",
+        detail: description ? `${description.length} characters` : "add DESCRIPTION to HEAD",
+      });
+      const h1s = (c.html.match(/<h1[\s>]/gi) ?? []).length;
+      checks.push({ status: h1s === 1 ? "pass" : "warn", label: "Exactly one H1", detail: `${h1s} found` });
+      const headings = [...c.html.matchAll(/<h([123])[\s>]/gi)].map((m) => Number(m[1]));
+      let skip = false;
+      for (let i = 1; i < headings.length; i += 1) if ((headings[i] as number) > (headings[i - 1] as number) + 1) skip = true;
+      checks.push({
+        status: skip ? "warn" : "pass", label: "Heading order has no skipped levels",
+        detail: headings.join(" → ") || "no headings",
+      });
+      const images = [...c.html.matchAll(/<img[^>]*>/gi)].map((m) => m[0]);
+      const missingAlt = images.filter((img) => !/alt="[^"]+"/i.test(img)).length;
+      checks.push({
+        status: missingAlt === 0 ? "pass" : "fail", label: "Every image has alt text",
+        detail: images.length === 0 ? "no <img> elements" : `${images.length - missingAlt}/${images.length} with alt`,
+      });
+      const badLinks = [...c.html.matchAll(/<a[^>]*>/gi)].filter((m) => !/href="[^"]+"/i.test(m[0])).length;
+      checks.push({
+        status: badLinks === 0 ? "pass" : "warn", label: "Every link has an href",
+        detail: badLinks === 0 ? "all links resolve to a target" : `${badLinks} link(s) without href`,
+      });
+      const lang = /<html[^>]+lang="([^"]+)"/i.exec(c.html)?.[1] ?? "";
+      checks.push({
+        status: lang ? "pass" : "warn", label: "Document language declared",
+        detail: lang || "set LANGUAGE in HEAD",
+      });
+      checks.push({
+        status: c.bytes < 200_000 ? "pass" : "warn", label: "Page weight under 200 KB",
+        detail: `${c.bytes.toLocaleString()} bytes of HTML`,
+      });
+      return checks;
+    };
+    const files: Record<string, string> = { ...this.projectFiles(store) };
+    const kelikJson = store.files().read("kelik.json");
+    if (kelikJson !== null) files["kelik.json"] = kelikJson;
+    for (const page of pages) files[page.file] = page.source;
+    const planFor = (target: DeployTarget): Record<string, unknown> => {
+      try {
+        const plan = deployPlan(target, files);
+        return {
+          target: plan.target, steps: plan.steps, files: plan.files,
+          command: plan.command, toolAvailable: plan.toolAvailable,
+        };
+      } catch (err) {
+        return {
+          target, steps: [`Deploy plan could not be prepared: ${err instanceof Error ? err.message : "unknown error"}`],
+          files: {}, command: null, toolAvailable: false,
+        };
+      }
+    };
+    return {
+      projectName: project.name ?? "",
+      pages,
+      seo: {
+        origin, report,
+        sitemap: (() => { try { return buildSitemap(pages, origin); } catch { return ""; } })(),
+        robots: (() => { try { return buildRobotsTxt(origin); } catch { return ""; } })(),
+      },
+      forms: {
+        def, fieldTypes: FORM_FIELD_TYPES,
+        errors: validateFormDef(def), source: formSource, siteForms: forms,
+      },
+      health: { facts, saved, report: siteHealth(facts, new Date(this.now())) },
+      diagnostics: pages.map((page, i) => ({
+        page: page.name, file: page.file,
+        items: (compiled[i] as (typeof compiled)[number]).diagnostics,
+      })),
+      qa: pages.map((page, i) => ({ page: page.name, file: page.file, checks: qaFor(i) })),
+      deploy: { vercel: planFor("vercel"), "github-pages": planFor("github-pages") },
+      dataTables: pages.map((page) => ({
+        page: page.name, file: page.file, tables: listDataTables(page.source),
+      })),
+    };
+  }
+
   private async parityRoutes(
     req: ApiRequest,
     store: EditorStore,
@@ -3163,13 +3347,16 @@ export class EditorApi {
     if (sub === undefined && req.method === "GET") {
       return { status: 200, json: await this.parityBundle(store, session) };
     }
+    if (sub === "tools" && req.method === "GET") {
+      return { status: 200, json: { ok: true, tools: this.parityTools(store) } };
+    }
     if (sub === "op" && req.method === "POST") {
       const body = this.bodyObject(req, [
         "op", "options", "id", "title", "body", "input", "def", "taxonomy",
         "term", "typeSlug", "entryId", "manifest", "name", "parentId",
         "overrides", "source", "kind", "target", "templateId", "config",
         "booking", "bookingId", "key", "image", "ops", "widgetId", "visible",
-        "page",
+        "page", "origin", "file", "edit", "facts", "target", "values",
       ]);
       const op = this.str(body.op, "op", 48);
       const { state } = this.parityConfig(store);
@@ -3409,6 +3596,128 @@ export class EditorApi {
             return { status: 200, json: { ok: false, problems } };
           }
           return { status: 200, json: { ok: true, plan: planMediaEdit(image, ops) } };
+        } else if (op === "seo-origin") {
+          await this.saveParityState(store, { seoOrigin: this.str(body.origin ?? "", "origin", 300).trim() });
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "seo-save") {
+          const file = safeRelPath(this.str(body.file, "file", 300));
+          const source = store.files().read(file);
+          if (source === null) throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+          const edit = (body.edit ?? {}) as Record<string, unknown>;
+          const next = applySeoToSource(source, {
+            title: this.str(edit.title ?? "", "title", 300),
+            description: this.str(edit.description ?? "", "description", 600),
+            canonical: this.str(edit.canonical ?? "", "canonical", 600),
+            ogImage: this.str(edit.ogImage ?? "", "ogImage", 600),
+            robots: this.str(edit.robots ?? "", "robots", 60),
+          });
+          await store.writeSource(file, next);
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "seo-fill-canonicals") {
+          const tools = this.parityTools(store) as { pages: { name: string; path: string; file: string; source: string }[]; seo: { origin: string } };
+          const filled = fillCanonicals(tools.pages, tools.seo.origin);
+          for (let i = 0; i < filled.length; i += 1) {
+            const page = tools.pages[i] as (typeof tools.pages)[number];
+            const next = (filled[i] as (typeof filled)[number]).source;
+            if (next !== page.source) await store.writeSource(page.file, next);
+          }
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "form-def") {
+          // The Web3Forms key never lands in project files
+          // (kelik.json is exported/committed): the browser keeps
+          // it for the session and passes it only at insert time,
+          // where it becomes the form's public KEY line.
+          const def = { ...((body.def ?? {}) as FormDef) };
+          delete def.key;
+          await this.saveParityState(store, { formDef: def });
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "form-insert") {
+          const file = safeRelPath(this.str(body.file, "file", 300));
+          const source = store.files().read(file);
+          if (source === null) throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+          const def = { ...(this.parityTools(store) as { forms: { def: FormDef } }).forms.def };
+          const sessionKey = typeof body.key === "string" ? body.key.trim() : "";
+          if (sessionKey) def.key = sessionKey;
+          const problems = validateFormDef(def);
+          if (problems.length > 0) {
+            return { status: 200, json: { ok: false, message: problems.join(" ") } };
+          }
+          await store.writeSource(file, insertFormIntoPage(source, def));
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "form-test") {
+          const def = (this.parityTools(store) as { forms: { def: FormDef } }).forms.def;
+          const values = (body.values ?? {}) as Record<string, unknown>;
+          const raw: Record<string, string> = {};
+          for (const field of def.fields) raw[field.name] = String(values[field.name] ?? "");
+          const result = validateSubmission(def, raw, { fillSeconds: 30 });
+          let stored = false;
+          if (result.spam.verdict !== "spam" && Object.keys(result.errors).length === 0
+            && this.currentBackend(store) === "local") {
+            const enquiry = submissionToEnquiry(def, result);
+            const local = this.readLocalInbox(store);
+            this.writeLocalInbox(store, local.store, [
+              { ...enquiry, form_name: enquiry.form, data: JSON.stringify(enquiry) } as unknown as Record<string, unknown>,
+              ...local.rows,
+            ]);
+            stored = true;
+          }
+          return {
+            status: 200,
+            json: {
+              ok: true,
+              verdict: result.spam.verdict, reasons: result.spam.reasons,
+              errors: result.errors, stored,
+              backend: this.currentBackend(store),
+            },
+          };
+        } else if (op === "health-facts") {
+          await this.saveParityState(store, { healthFacts: body.facts });
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "health-backup-now") {
+          const { state } = this.parityConfig(store);
+          const saved = (state.healthFacts && typeof state.healthFacts === "object"
+            ? state.healthFacts : {}) as Record<string, unknown>;
+          await this.saveParityState(store, {
+            healthFacts: { ...saved, lastBackupAt: new Date(this.now()).toISOString() },
+          });
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
+        } else if (op === "deploy-add-files") {
+          const target = this.str(body.target ?? "vercel", "target", 30) as DeployTarget;
+          if (target !== "vercel" && target !== "github-pages") {
+            throw new EditorError("KE-REQUEST", "That deploy target was not understood.");
+          }
+          const tools = this.parityTools(store) as {
+            deploy: Record<string, { files: Record<string, string> }>;
+          };
+          const files = tools.deploy[target]?.files ?? {};
+          for (const [rel, content] of Object.entries(files)) {
+            await store.writeSource(safeRelPath(rel), content);
+          }
+          return {
+            status: 200,
+            json: { ok: true, draft: true, added: Object.keys(files), tools: this.parityTools(store) },
+          };
+        } else if (op === "source-save") {
+          const file = safeRelPath(this.str(body.file, "file", 300));
+          const source = this.str(body.source ?? "", "source", 200000);
+          const project = store.project();
+          const page = project.pages.find((pg) => pg.file === file);
+          if (!page) throw new EditorError("KE-NOTFOUND", "That page does not exist.");
+          const compiled = compilePage(
+            project, overlayProvider(store.files(), { [file]: source }), file, page.path, "html",
+          );
+          if (compiled.hasErrors) {
+            return {
+              status: 200,
+              json: {
+                ok: false,
+                message: "That source does not compile, so nothing was saved. Fix the errors in Diagnostics first.",
+                diagnostics: compiled.diagnostics,
+              },
+            };
+          }
+          await store.writeSource(file, source);
+          return { status: 200, json: { ok: true, draft: true, tools: this.parityTools(store) } };
         } else {
           throw new EditorError("KE-REQUEST", "That action was not understood.");
         }
@@ -4151,6 +4460,81 @@ export class EditorApi {
     }
 
     throw new EditorError("KE-REQUEST", "That database choice was not understood.");
+  }
+
+  /**
+   * Automatic Live API (Zain: no manual API address, no second
+   * sign-in). The Studio session already authenticated this
+   * request (siteRoutes requireAuth + CSRF on mutations), so the
+   * generated SQL API core runs in-process against this website's
+   * own connected MySQL/Postgres database as the signed-in owner.
+   * Only the admin Live API surface is exposed here — public
+   * /live/* reads/orders stay on the deployed generated API.
+   */
+  private async liveApiRoutes(
+    req: ApiRequest,
+    store: EditorStore,
+    session: Session,
+    rest: string[],
+  ): Promise<ApiResponse> {
+    const sub = rest.map((part) => decodeURIComponent(part)).join("/");
+    const allowed =
+      sub === "health" ||
+      /^admin\/live\/(content|products|orders|forms)(\/[A-Za-z0-9._~-]+)?$/.test(sub);
+    if (!allowed) throw new EditorError("KE-NOTFOUND", "Not found.");
+    const backend = this.currentBackend(store);
+    const creds = await this.dbCredentials(store);
+    if ((backend !== "mysql" && backend !== "postgres") || !creds?.sql) {
+      return {
+        status: 409,
+        json: {
+          ok: false,
+          error: {
+            code: "db_not_connected",
+            message:
+              "Connect this website's MySQL or Postgres database first (Database screen). After that this screen signs in automatically — there is no API address to type and no second password.",
+          },
+        },
+      };
+    }
+    const conn = creds.sql;
+    let executor;
+    try {
+      executor = await this.sqlFactory()(backend, conn);
+    } catch {
+      return {
+        status: 502,
+        json: {
+          ok: false,
+          error: {
+            code: "db_unreachable",
+            message: `Kelik could not reach the ${backend === "mysql" ? "MySQL" : "Postgres"} server. Check it is running (Database screen shows the connection health), then reload this screen.`,
+          },
+        },
+      };
+    }
+    try {
+      const handler = createSqlApiHandler(this.siteDataTables(store), backend, conn.tablePrefix, {
+        query: (sql, params) => executor.query(sql, params),
+        secret: this.liveApiSecret,
+        allowedOrigin: req.headers.origin ?? "*",
+        trustedUser: { id: session.username, email: session.username, role: "owner" },
+      });
+      const response = await handler(new Request(`http://kelik-studio.local/${sub}`, {
+        method: req.method,
+        headers: { "Content-Type": "application/json", ...(req.headers.origin ? { Origin: req.headers.origin } : {}) },
+        body: req.method === "GET" || req.method === "HEAD" || req.body === undefined
+          ? undefined
+          : JSON.stringify(req.body),
+      }));
+      const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (req.method !== "GET" && response.ok) {
+        await this.audit(session.username, "live-api", `${req.method} ${sub}`);
+      }
+      return { status: response.status, json };
+    } finally {
+      await executor.close().catch(() => undefined);
+    }
   }
 
   private async databaseRoutes(
