@@ -445,11 +445,19 @@ export function createBuilder(host, els) {
   /** Palette block dropped ON a section/container nests inside it. */
   function insertInto(blockId, index, path) {
     const def = BLOCK_PALETTE.find((b) => b.id === blockId);
+    const nav = listNavigator(host.getSource())[index];
+    let parent = nav;
+    if (path !== "self") {
+      for (const part of path.split(".")) parent = parent?.children?.[Number(part)];
+    }
+    const childIndex = parent?.children?.length ?? 0;
+    const childPath = path === "self" ? String(childIndex) : `${path}.${childIndex}`;
     try {
       host.applyEdit(
         () => addBlockIntoContainer(host.getSource(), blockId, { section: index, path }),
         { select: index, message: `${def ? paletteName(def) : "Block"} added inside — edit it in the Block panel` },
       );
+      selectElement(index, childPath);
     } catch (err) { host.toast(err.message); return; }
     if (host.isPhone()) host.setView("edit");
   }
@@ -554,8 +562,8 @@ export function createBuilder(host, els) {
 
   function clearDropMarks() {
     els.sectionList
-      .querySelectorAll(".drop-before, .drop-after")
-      .forEach((el) => el.classList.remove("drop-before", "drop-after"));
+      .querySelectorAll(".drop-before, .drop-after, .drop-into")
+      .forEach((el) => el.classList.remove("drop-before", "drop-after", "drop-into"));
   }
 
 
@@ -1042,8 +1050,8 @@ export function createBuilder(host, els) {
         const rect = card.getBoundingClientRect();
         const frac = (event.clientY - rect.top) / Math.max(1, rect.height);
         clearDropMarks();
-        if (drag.kind === "palette" && CONTAINER_KINDS.has(card.dataset.kind) && frac > 0.25 && frac < 0.75) {
-          card.classList.add("drop-after");
+        if (drag.kind === "palette" && drag.blockId !== "section" && CONTAINER_KINDS.has(card.dataset.kind) && frac > 0.25 && frac < 0.75) {
+          card.classList.add("drop-into");
           dropTarget = -2; // nest inside this section/container
           return;
         }
@@ -1978,6 +1986,7 @@ export function createBuilder(host, els) {
     ".kelik-canvas-bar button svg{width:14px;height:14px;flex:none}" +
     ".kelik-canvas-bar .kelik-bar-del:hover:not(:disabled){background:#B3261E}" +
     ".kelik-drop-line{position:absolute;z-index:2147483000;height:4px;background:#F59E0B;border-radius:2px;pointer-events:none}" +
+    ".kelik-drop-into{outline:3px solid #F59E0B!important;outline-offset:-3px;background:rgba(245,158,11,.14)!important}" +
     ".kelik-drop-line[hidden]{display:none}" +
     ".kelik-drop-label{position:absolute;left:8px;top:-26px;background:#92400E;color:#fff;border-radius:4px;" +
     "padding:3px 8px;font:600 12px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;white-space:nowrap}" +
@@ -2429,14 +2438,16 @@ export function createBuilder(host, els) {
        * Mouse drag and touch pointer drag share this. */
       const showCanvasDrop = (clientY) => {
         canvasDropInto = null;
+        candidates.forEach((el) => el.classList.remove("kelik-drop-into"));
         // Pointer over the middle of a section/container candidate:
         // the block nests INSIDE it instead of landing beside it.
         for (let i = 0; i < candidates.length; i++) {
           const rect = candidates[i].getBoundingClientRect();
           const frac = (clientY - rect.top) / Math.max(1, rect.height);
           if (frac > 0.2 && frac < 0.8 && CONTAINER_KINDS.has(blocks[i]?.kind) &&
-              drag.blockId !== "section" && drag.blockId !== "container") {
+              drag.blockId !== "section") {
             canvasDropInto = i;
+            candidates[i].classList.add("kelik-drop-into");
             canvasDropIndex = null;
             const view = doc.defaultView;
             const def = BLOCK_PALETTE.find((b) => b.id === drag.blockId);
@@ -2484,7 +2495,7 @@ export function createBuilder(host, els) {
         return showCanvasDrop(clientY - rect.top);
       };
       doc.addEventListener("dragleave", (event) => {
-        if (!event.relatedTarget) { dropLine.hidden = true; canvasDropIndex = null; canvasDropInto = null; }
+        if (!event.relatedTarget) { dropLine.hidden = true; canvasDropIndex = null; canvasDropInto = null; candidates.forEach((el) => el.classList.remove("kelik-drop-into")); }
       });
       doc.addEventListener("drop", (event) => {
         if (drag?.kind !== "palette") return;
@@ -2496,6 +2507,7 @@ export function createBuilder(host, els) {
         dropLine.hidden = true;
         canvasDropIndex = null;
         canvasDropInto = null;
+        candidates.forEach((el) => el.classList.remove("kelik-drop-into"));
         if (into !== null && into !== undefined) insertInto(blockId, into, "self");
         else insertAt(blockId, at);
       });

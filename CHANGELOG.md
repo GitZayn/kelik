@@ -6,6 +6,7 @@
 - **Duplicate screens split**: hosted Comments, Users, Admin, Account & badge, Publish, Deploy plan, Edit and Builder are each their own screen with their own heading and content — no shared panel wearing two names.
 - **Clean URLs in Studio too**: Pages, Builder, SEO, Links and Source show clean addresses (`/`, `/contact/`, `old-page/`) in both Studios — no `.html` filenames shown to the user.
 - **Live API sign-in without typing an address**: on localhost the Live API screen connects through Studio itself — no API address to paste, no second password. The Live API heading is the screen H1 in both Studios.
+- **Drag a Container into a Section**: the Container nests inside the section in both Studios (the section highlights while you drag over it, and the new container is selected after the drop) instead of landing beside it.
 - **Site settings shows your site**: hosted Site settings now shows the current site title instead of blank fields, and sample identity placeholders no longer look like saved data.
 
 ## [3.20.25] — Studio parity, theme replace, Builder layouts (2026-12-14)

@@ -161,6 +161,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-si
 }
 .section-card.drop-before::before { top: -5px; }
 .section-card.drop-after::after { bottom: -5px; }
+.section-card.drop-into { outline: 3px solid #F59E0B; outline-offset: -3px; background: rgba(245, 158, 11, 0.14); }
 .section-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .drag-handle { color: var(--muted); flex: none; cursor: grab; display: inline-flex; }
 .kind-chip {

@@ -5731,13 +5731,15 @@
       dropLine.style.display = "none";
       var dropShield = h("div", { class: "builder-drop-shield", "aria-hidden": "true" });
       dropShield.style.display = "none";
+      var dropHighlight = h("div", { class: "builder-drop-highlight", "aria-hidden": "true" });
+      dropHighlight.style.display = "none";
       // Canvas stage: the preview iframe keeps its true device
       // width (1280/768/390) and is scaled to fit the canvas, so
       // the whole page width is visible — never squashed into the
       // centre column or clipped at the edges. The wrap scrolls
       // when zoomed past fit; the page itself scrolls inside the
       // iframe, so the full height is reachable too.
-      var canvasStage = h("div", { class: "builder-canvas-stage" }, [preview, dropLine, dropShield]);
+      var canvasStage = h("div", { class: "builder-canvas-stage" }, [preview, dropHighlight, dropLine, dropShield]);
       var canvasWrap = h("div", { class: "builder-canvas-wrap" }, [canvasStage]);
       function deviceWidthPx() {
         return parseInt(device === "phone" ? "390px" : device === "tablet" ? "768px" : "1280px", 10);
@@ -5786,11 +5788,12 @@
       // The add op takes an insert index, so a dropped block
       // lands exactly where the drop line pointed.
       function addPaletteBlockInto(b, section) {
+        var childIndex = childCount(section, "self");
         if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
         op({ op: "add-into", blockId: b.id, index: section, toSection: section, toPath: "self" },
           plainBlockName(b) + " added inside the section as a draft \u2014 click it on the page to edit it.")
           .then(function (r) {
-            if (r && r.ok) { selected = section; selectedPath = "self"; drawBlocks(); }
+            if (r && r.ok) { selected = section; selectedPath = String(childIndex); drawBlocks(); }
           });
       }
       function addPaletteBlock(b, at) {
@@ -5808,6 +5811,7 @@
         dropIntoSection = null;
         dropLine.style.display = "none";
         dropShield.style.display = "none";
+        dropHighlight.style.display = "none";
         canvasWrap.classList.remove("builder-drop-active");
       }
       // Pointer height over the preview -> nearest block boundary.
@@ -5827,8 +5831,8 @@
             var frac = r.height ? (y - r.top) / r.height : 0;
             var kind = data.blocks[i] && data.blocks[i].kind;
             if (frac > 0.2 && frac < 0.8 && (kind === "SECTION" || kind === "DIV" || kind === "MAIN") &&
-                draggingPalette && draggingPalette.id !== "section" && draggingPalette.id !== "container") {
-              return { index: i, intoSection: i, lineY: Math.min(logicalH, r.bottom) };
+                draggingPalette && draggingPalette.id !== "section") {
+              return { index: i, intoSection: i, lineY: Math.min(logicalH, r.bottom), intoRect: r };
             }
             if (y < r.top + r.height / 2) return { index: i, lineY: Math.max(0, r.top) };
           }
@@ -5853,12 +5857,24 @@
         dropLine.style.top = Math.round(spot.lineY * canvasScale) + "px";
         dropLine.style.left = "0px";
         dropLine.style.width = canvasStage.style.width;
+        if (spot.intoRect) {
+          dropHighlight.style.display = "";
+          dropHighlight.style.top = Math.round(spot.intoRect.top * canvasScale) + "px";
+          dropHighlight.style.left = Math.round(spot.intoRect.left * canvasScale) + "px";
+          dropHighlight.style.width = Math.round(spot.intoRect.width * canvasScale) + "px";
+          dropHighlight.style.height = Math.round(spot.intoRect.height * canvasScale) + "px";
+          dropHighlight.setAttribute("data-label", "Add " + plainBlockName(draggingPalette) + " inside this section");
+        } else {
+          dropHighlight.style.display = "none";
+        }
       });
       canvasWrap.addEventListener("dragleave", function (e) {
         if (!draggingPalette) return;
         if (e.relatedTarget && canvasWrap.contains(e.relatedTarget)) return;
         dropAt = null;
+        dropIntoSection = null;
         dropLine.style.display = "none";
+        dropHighlight.style.display = "none";
       });
       canvasWrap.addEventListener("drop", function (e) {
         if (!draggingPalette) return;

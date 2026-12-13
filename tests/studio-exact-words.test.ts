@@ -51,3 +51,23 @@ describe("studio exact words (localhost ≡ hosted)", () => {
     expect(read("editor/ui/live-api.js")).toContain('el("h1", { text: "Live API" })');
   });
 });
+
+describe("drag Container into Section nests, highlights, selects (both Studios)", () => {
+  it("canvas nest allows Container, keeps Section top-level, both Studios", () => {
+    const editorAdmin = read("editor/ui/admin.js");
+    const hostedBuilder = read("studio/builder.js");
+    for (const src of [editorAdmin, hostedBuilder]) {
+      expect(src).not.toContain('!== "container"');
+      expect(src).toContain('!== "section"');
+    }
+    // Highlight the target section while dragging over it.
+    expect(editorAdmin).toContain("builder-drop-highlight");
+    expect(read("editor/ui/admin.css")).toContain(".builder-drop-highlight");
+    expect(hostedBuilder).toContain("kelik-drop-into");
+    expect(hostedBuilder).toContain("drop-into");
+    expect(read("studio/studio.css")).toContain(".section-card.drop-into");
+    // After the drop the new nested block is selected, not the section.
+    expect(editorAdmin).toContain("selectedPath = String(childIndex)");
+    expect(hostedBuilder).toContain("selectElement(index, childPath)");
+  });
+});

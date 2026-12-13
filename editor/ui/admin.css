@@ -567,6 +567,16 @@ table.plain tbody tr:hover, .main table tbody tr:hover { background: #eef4fa; }
 }
 .builder-drop-line::before { left: -5px; }
 .builder-drop-line::after { right: -5px; }
+.builder-drop-highlight {
+  position: absolute; z-index: 6; pointer-events: none; border-radius: 6px;
+  outline: 3px solid #F59E0B; outline-offset: -3px;
+  background: rgba(245, 158, 11, 0.14);
+}
+.builder-drop-highlight::after {
+  content: attr(data-label); position: absolute; left: 8px; top: 8px;
+  background: #92400E; color: #fff; border-radius: 4px; padding: 3px 8px;
+  font: 600 12px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap;
+}
 
 /* Selected-section toolbar above the canvas. */
 .builder-section-bar {
