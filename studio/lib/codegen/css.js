@@ -49,6 +49,9 @@ const STYLE_PROPS = {
     OVERFLOW: "overflow",
     BGSIZE: "background-size",
     BGPOSITION: "background-position",
+    OPACITY: "opacity",
+    MAXWIDTH: "max-width",
+    ZINDEX: "z-index",
 };
 /** Explicit box-shadow value ("0 10px 28px rgba(...)") safety check. */
 function isExplicitShadow(value) {
