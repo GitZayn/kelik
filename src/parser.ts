@@ -169,6 +169,8 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "VIDEOBG", "VIDEOPOSTER", "VIDEOBYTES", "VIDEOBGALT",
   "PEEK", "MEGA", "FEATURED", "SPLIT", "HOVERREVEAL", "CARDOVERLAY",
   "ONCLICK",
+  // Builder CSS panel props.
+  "OPACITY", "MAXWIDTH", "ZINDEX",
 ]);
 
 /** FORM delivery prop names (spec 3.5; DESTINATION spec 3.10), allowed as leading FORM prop lines. */

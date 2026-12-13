@@ -115,3 +115,6 @@
 .palette { grid-template-columns: 1fr 1fr; }
 .palette-category { grid-column: 1 / -1; }
 .block-btn span { font-size: 11px; }
+.css-group-head{margin:14px 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;opacity:.75}
+.navigator{margin:6px 0;font-size:12px;opacity:.85}
+.nav-row{padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

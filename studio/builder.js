@@ -51,9 +51,16 @@ import {
   setSectionText,
   snapSpacing,
   validateBlockProps,
+  CSS_PANEL_GROUPS,
+  applyCssPanelProps,
   applyCustomCss,
+  applyElementCss,
+  copySection,
+  listNavigator,
   listSiteClasses,
+  pasteSection,
   readCustomCss,
+  readElementCss,
   setSectionClasses,
   setSectionId,
 } from "./lib/index.js";
@@ -354,12 +361,30 @@ export function createBuilder(host, els) {
         select: index + 1,
         message: "Block duplicated",
       });
+    } else if (action === "copy") {
+      clipboard = copySection(source, index);
+      try { navigator.clipboard?.writeText(clipboard); } catch {}
+      host.toast("Block copied — Paste puts it after the selected block, on any page.");
+      renderBlocks();
+    } else if (action === "paste") {
+      if (!clipboard) { host.toast("Nothing copied yet — Copy a block first."); return; }
+      host.applyEdit(() => pasteSection(source, clipboard, index + 1), { select: index + 1, message: "Block pasted" });
     } else if (action === "del") {
       host.applyEdit(() => removeBlock(source, index), {
         select: Math.max(0, index - 1),
         message: "Block removed — Undo brings it back",
       });
     }
+  }
+
+  let clipboard = "";
+  function navigatorRows(index) {
+    const node = listNavigator(host.getSource())[index];
+    if (!node || node.children.length === 0) return "";
+    const rows = [];
+    const walk = (n) => { rows.push(`<div class="nav-row" style="padding-left:${n.depth * 14}px"><span class="kind-chip">${esc(n.kind)}</span> ${esc(n.label)}</div>`); n.children.forEach(walk); };
+    node.children.forEach(walk);
+    return `<div class="navigator" aria-label="Layers inside this block">${rows.join("")}</div>`;
   }
 
   function renderBlocks() {
@@ -380,10 +405,13 @@ export function createBuilder(host, els) {
           <span class="section-label">${esc(b.label)}</span>
         </div>
         <div class="section-meta">${b.texts.length} editable text${b.texts.length === 1 ? "" : "s"}${b.hasImage ? " · image" : ""}</div>
+        ${navigatorRows(b.index)}
         <div class="section-actions">
           <button class="icon-btn" type="button" data-act="up" title="Move up">${ICONS.up} Up</button>
           <button class="icon-btn" type="button" data-act="down" title="Move down">${ICONS.down} Down</button>
           <button class="icon-btn" type="button" data-act="dup" title="Duplicate">${ICONS.copy} Duplicate</button>
+          <button class="icon-btn" type="button" data-act="copy" title="Copy block">Copy</button>
+          <button class="icon-btn" type="button" data-act="paste" title="Paste copied block after this one">Paste</button>
           <button class="icon-btn danger" type="button" data-act="del" title="Remove">${ICONS.trash} Remove</button>
         </div>
       </article>`,
@@ -515,7 +543,7 @@ export function createBuilder(host, els) {
     const isContainer = CONTAINER_KINDS.has(blockInfo.kind);
     const styleProps = isContainer
       ? getSectionStyleProps(host.getSource(), index)
-      : { base: {}, mobile: {}, tablet: {} };
+      : { base: {}, mobile: {}, tablet: {}, hover: {} };
     const target = host.getPropTarget();
     const values = styleProps[target] ?? {};
     const hex = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? "") ? value : "#000000");
@@ -571,66 +599,42 @@ export function createBuilder(host, els) {
       }
     </div>
     <div class="prop-group">
-      <h3>Style</h3>
+      <h3>CSS</h3>
       ${
         isContainer
           ? `
-      <div class="segmented" role="group" aria-label="Style target">
+      <div class="segmented" role="group" aria-label="CSS device">
         <button class="seg-btn" type="button" data-target="base" aria-pressed="${target === "base"}">Desktop</button>
-        <button class="seg-btn" type="button" data-target="mobile" aria-pressed="${target === "mobile"}">Mobile</button>
         <button class="seg-btn" type="button" data-target="tablet" aria-pressed="${target === "tablet"}">Tablet</button>
+        <button class="seg-btn" type="button" data-target="mobile" aria-pressed="${target === "mobile"}">Mobile</button>
+        <button class="seg-btn" type="button" data-target="hover" aria-pressed="${target === "hover"}">Hover</button>
       </div>
-      <p class="prop-note">Mobile and Tablet edits write a generated <code>studio-*</code> class variant in the .kelik source; Desktop edits write block props. Clear a value to remove it.</p>
+      <p class="prop-note">Values apply to this element on the selected device only. Clear a value to remove it for that device. Tablet is 761–1024px, mobile up to 760px.</p>
+      ${CSS_PANEL_GROUPS.map((group) => `
+      <h4 class="css-group-head">${esc(group.label)}</h4>
+      ${group.fields.map((f) => `
       <div class="prop-row">
-        <label for="prop-BACKGROUND">Background</label>
-        <div class="color-pair">
-          <input type="color" id="color-BACKGROUND" data-color-for="BACKGROUND" value="${hex(values.BACKGROUND)}" aria-label="Background colour picker">
-          <input class="prop-input" id="prop-BACKGROUND" data-prop="BACKGROUND" type="text" value="${esc(values.BACKGROUND ?? "")}" placeholder="#FFFFFF">
-        </div>
-      </div>
-      <div class="prop-row">
-        <label for="prop-COLOR">Text colour</label>
-        <div class="color-pair">
-          <input type="color" id="color-COLOR" data-color-for="COLOR" value="${hex(values.COLOR)}" aria-label="Text colour picker">
-          <input class="prop-input" id="prop-COLOR" data-prop="COLOR" type="text" value="${esc(values.COLOR ?? "")}" placeholder="#1F2937">
-        </div>
-      </div>
+        <label for="prop-${f.prop}">${esc(f.label)}</label>
+        ${f.kind === "color" ? `<div class="color-pair">
+          <input type="color" id="color-${f.prop}" data-color-for="${f.prop}" value="${hex(values[f.prop])}" aria-label="${esc(f.label)} picker">
+          <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
+        </div>` : f.kind === "select" ? `<select class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}">
+          ${(f.options ?? [""]).map((o) => `<option value="${esc(o)}"${(values[f.prop] ?? "") === o ? " selected" : ""}>${o === "" ? "Default" : esc(o)}</option>`).join("")}
+        </select>` : `<input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">`}
+      </div>`).join("")}`).join("")}
       <p class="contrast-verdict ${verdict.level}" data-contrast role="status">${esc(verdict.message)}</p>
-      <div class="prop-row">
-        <label for="prop-PADDING-PRESET">Spacing</label>
-        <select class="prop-input" id="prop-PADDING-PRESET" data-padding-preset aria-label="Spacing preset (8-point scale)">
-          <option value="">Custom…</option>
-          ${PADDING_PRESETS.map(
-            (p) => `<option value="${p}"${values.PADDING === p ? " selected" : ""}>${p}</option>`,
-          ).join("")}
-        </select>
-      </div>
-      <div class="prop-row">
-        <label for="prop-PADDING">Padding</label>
-        <input class="prop-input" id="prop-PADDING" data-prop="PADDING" type="text" value="${esc(values.PADDING ?? "")}" placeholder="48px 24px">
-      </div>
-      ${
-        offScale
-          ? `<p class="prop-note">Off the 8-point scale. <button class="btn btn-small" type="button" data-snap-padding="${esc(snapped)}">Snap to ${esc(snapped)}</button></p>`
-          : ""
-      }
-      <div class="prop-row">
-        <label for="prop-ALIGN">Alignment</label>
-        <select class="prop-input" id="prop-ALIGN" data-prop="ALIGN">
-          <option value=""${!values.ALIGN ? " selected" : ""}>Default</option>
-          <option value="left"${values.ALIGN === "left" ? " selected" : ""}>Left</option>
-          <option value="center"${values.ALIGN === "center" ? " selected" : ""}>Center</option>
-          <option value="right"${values.ALIGN === "right" ? " selected" : ""}>Right</option>
-        </select>
-      </div>
       ${
         issues.length
           ? `<ul class="builder-issues">${issues
               .map((i) => `<li class="${i.level}"><strong>${i.level === "fail" ? "Blocks publish" : "Warning"}:</strong> ${esc(i.message)}</li>`)
               .join("")}</ul>`
           : '<p class="contrast-verdict pass">This block passes Builder checks.</p>'
-      }`
-          : `<p class="prop-note">Style props apply to container blocks (SECTION, DIV, FOOTER…). This ${esc(blockInfo.kind)} block's text is editable above.</p>`
+      }
+      <h4 class="css-group-head">Custom CSS (this element, ${target === "base" ? "desktop" : target})</h4>
+      <textarea class="prop-input" data-element-css rows="4" spellcheck="false" placeholder="color: #123456; padding: 24px;">${esc(readElementCss(host.getSource(), index, target === "base" ? "desktop" : target))}</textarea>
+      <p class="prop-note">Declarations only — no selector needed. Stored with this element; verify still checks contrast and speed.</p>
+      <button class="btn btn-small" type="button" data-apply-element-css>Apply element CSS</button>`
+          : `<p class="prop-note">CSS controls apply to container blocks (SECTION, DIV, FOOTER…). This ${esc(blockInfo.kind)} block's text is editable above.</p>`
       }
     </div>
     <div class="prop-group">
@@ -708,22 +712,23 @@ export function createBuilder(host, els) {
     });
 
     const applyProp = (name, value) => {
-      const props =
-        name === "BACKGROUND"
-          ? { background: value }
-          : name === "COLOR"
-            ? { color: value }
-            : name === "PADDING"
-              ? { padding: value }
-              : { align: value };
       host.applyEdit(
-        () =>
-          target === "base"
-            ? applyBlockProps(host.getSource(), index, props)
-            : setSectionProp(host.getSource(), index, name, value, target),
+        () => applyCssPanelProps(host.getSource(), index, { [name]: value }, target === "base" ? "desktop" : target),
         { keepProps: true, coalesceKey: `prop:${index}:${target}:${name}` },
       );
     };
+    const elementCssBtn = els.propPanel.querySelector("[data-apply-element-css]");
+    if (elementCssBtn) elementCssBtn.addEventListener("click", () => {
+      const css = els.propPanel.querySelector("[data-element-css]").value;
+      if (!confirm("Apply custom CSS to this element?\n\nCustom CSS can still hurt contrast or layout — verify checks the page before publishing.\n\nContinue?")) return;
+      try {
+        host.applyEdit(
+          () => applyElementCss(host.getSource(), index, css, target === "base" ? "desktop" : target),
+          { keepProps: true, message: "Element CSS applied" },
+        );
+        renderProps();
+      } catch (err) { if (classError) classError.textContent = err.message; }
+    });
 
     const verdictEl = els.propPanel.querySelector("[data-contrast]");
     const refreshVerdict = () => {
