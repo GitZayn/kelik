@@ -66,9 +66,21 @@
     });
     return el;
   }
+  var fieldSeq = 0;
   function field(label, input, hint) {
+    /* Associate the label with its control (click-to-focus +
+     * screen readers); inputs wrapped in a span (colour picker)
+     * get the label on their first real control. */
+    var control = input && input.querySelector && !/^(INPUT|SELECT|TEXTAREA)$/.test(input.tagName || "")
+      ? input.querySelector("input, select, textarea")
+      : input;
+    var labelEl = h("label", { text: label });
+    if (control && control.tagName) {
+      if (!control.id) { fieldSeq += 1; control.id = "kelik-field-" + fieldSeq; }
+      labelEl.htmlFor = control.id;
+    }
     return h("div", { class: "field" }, [
-      h("label", { text: label }),
+      labelEl,
       input,
       hint ? h("div", { class: "hint", text: hint }) : null,
     ]);
@@ -514,6 +526,9 @@
     function isActive(n) {
       return state.view === n.id || (n.id === "media" && state.view === "media-edit");
     }
+    /* Tab title follows the screen, same as hosted Studio. */
+    var activeNav = NAV.find(isActive);
+    document.title = (activeNav ? activeNav.label + " — " : "") + "Kelik Studio";
     var sidebar = h("aside", { class: "sidebar" }, [
       h("div", { class: "brand" }, [
         h("div", {}, [h("strong", { text: "Kelik Studio" }), h("span", { text: state.config.mode === "site" ? (state.config.siteName || "site admin") : "your websites, one home" })]),
@@ -632,6 +647,10 @@
     // Sections library screen instead of a blank page; remove
     // once those links point at the single-screen ids above.
     if (state.view === "sitetools") { state.view = "appearance-library"; renderShell(); return; }
+    /* Unknown view id (stale link/palette entry): land on the
+     * Dashboard instead of a blank main panel. */
+    state.view = "dashboard";
+    renderShell();
   }
 
   function needSite(main) {

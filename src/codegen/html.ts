@@ -1616,7 +1616,7 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       }
       if (node.tag === "CALLBAR") {
         const inner = node.children.map((c) => renderNode(c, inForm, ctx, false)).join("");
-        return `<nav class="callbar" aria-label="Quick contact"${style}${ix}>${inner}</nav>`;
+        return `<nav${classAttr(node, props, ctx, ["callbar"])} aria-label="Quick contact"${style}${ix}>${inner}</nav>`;
       }
       if (node.tag === "SIDEBAR") {
         ctx.toggle = (ctx.toggle ?? 0) + 1;
@@ -1832,6 +1832,8 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       return renderCountdown(node, ctx);
     case "OpenHours":
       return renderOpenHours(node, ctx);
+    case "LiveContent":
+      return renderLiveContent(node, ctx);
     case "Counter":
       return renderCounter(node, ctx);
     case "Steps":
@@ -2163,6 +2165,33 @@ function renderOpenHours(node: Extract<BodyNode, { kind: "OpenHours" }>, ctx: Re
 }
 
 /**
+ * LIVECONTENT (3.20.24): static snapshot article carrying the
+ * data-kelik-live-content hook the Live API runtime fills from
+ * the owner's database. Empty snapshot fields render hidden so
+ * live values can appear without a rebuild; the runtime unhides
+ * a field when it fills it.
+ */
+function renderLiveContent(node: Extract<BodyNode, { kind: "LiveContent" }>, ctx: RenderContext): string {
+  const title = propString(node.props, "TITLE") ?? "";
+  const excerpt = propString(node.props, "EXCERPT") ?? "";
+  const body = propString(node.props, "BODY") ?? "";
+  const photo = propString(node.props, "PHOTO") ?? "";
+  const alt = propString(node.props, "ALT") ?? title;
+  const style = instanceStyle(node.props, "LIVECONTENT");
+  const img = photo
+    ? `<img data-kelik-field="photo" src="${escapeAttr(photo)}" alt="${escapeAttr(alt)}">`
+    : `<img data-kelik-field="photo" alt="${escapeAttr(alt)}" hidden>`;
+  return (
+    `<article${classAttr(node, node.props, ctx, ["k-live-content"])} data-kelik-live-content="${escapeAttr(node.slug)}"${style}${ixAttrs(node.props, ctx)}>` +
+    `<h2 data-kelik-field="title">${escapeHtml(title)}</h2>` +
+    `<p data-kelik-field="excerpt"${excerpt ? "" : " hidden"}>${escapeHtml(excerpt)}</p>` +
+    `<div data-kelik-field="body"${body ? "" : " hidden"}>${escapeHtml(body)}</div>` +
+    img +
+    `</article>`
+  );
+}
+
+/**
  * CUSTOM custom-code block: a sandboxed iframe whose srcdoc is the
  * author's verbatim code, attribute-escaped. sandbox="allow-scripts"
  * ONLY — never allow-same-origin — so the code runs in an opaque
@@ -2472,6 +2501,18 @@ export function astVisibleTokens(
       }
       case "OpenHours": {
         tokens.push(`Opening hours: ${propString(node.props, "HOURS") ?? ""}`);
+        return;
+      }
+      case "LiveContent": {
+        const title = propString(node.props, "TITLE") ?? "";
+        if (title) tokens.push(title);
+        const excerpt = propString(node.props, "EXCERPT") ?? "";
+        if (excerpt) tokens.push(excerpt);
+        const body = propString(node.props, "BODY") ?? "";
+        if (body) tokens.push(body);
+        // The snapshot <img> alt is a mirror token (as for IMAGE),
+        // even when the photo itself is still hidden/empty.
+        tokens.push(propString(node.props, "ALT") ?? title);
         return;
       }
       case "Custom":

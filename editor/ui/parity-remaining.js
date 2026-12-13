@@ -64,8 +64,9 @@
     "#/posts/new": "posts", "#/pages/new": "menus", "#/media": "media",
     "#/media/upload": "media-edit", "#/comments": "comments",
     "#/menus": "appearance-menus", "#/widgets": "appearance-widgets",
-    "#/themes": "theme-library", "#/patterns": "appearance-library",
-    "#/users": "users", "#/shop": "shop", "#/booking": "booking-reminders",
+    "#/themes": "themes", "#/patterns": "appearance-library",
+    "#/users": "users", "#/shop": "shop", "#/shop/products": "shop",
+    "#/shop/orders": "shop", "#/booking": "booking-reminders",
     "#/inbox": "inbox", "#/site-health": "appearance-library", "#/publish": "publish",
     "#/search": "dashboard", "#/profile": "settings",
     "#/customizer": "customizer",
@@ -77,6 +78,12 @@
     "#/site-editor": "site-editor", "#/database": "database",
     "#/extensions": "extensions",
   };
+  /* At-a-glance hrefs carry filters ("#/posts?status=draft") —
+   * match on the path part or those Open buttons silently land
+   * back on the Dashboard. Same rule as hosted Studio. */
+  function tabForHref(href) {
+    return TAB_FOR_HREF[String(href || "").split("?")[0]];
+  }
 
   /* ---------------- Dashboard home ---------------- */
   function renderDashboard(main, ctx) {
@@ -102,7 +109,7 @@
           return btn(ctx, item.label, function () {
             if (item.id === "command-palette") return openPalette(ctx);
             if (item.id === "view-site") return say(true, "Publish, then open your live site address to view it.");
-            go(ctx, TAB_FOR_HREF[item.href] || "dashboard");
+            go(ctx, tabForHref(item.href) || "dashboard");
           });
         })));
 
@@ -149,7 +156,7 @@
                 h("strong", { text: String(item.count) + " " + item.label }),
                 " — " + item.hint + (item.needsAttention ? " (needs attention)" : ""),
               ]),
-              btn(ctx, "Open", function () { go(ctx, TAB_FOR_HREF[item.href] || "dashboard"); }));
+              btn(ctx, "Open", function () { go(ctx, tabForHref(item.href) || "dashboard"); }));
           }))));
       }
       if (visible.activity) {
@@ -325,7 +332,7 @@
       var item = results[index];
       if (!item) return;
       closePalette();
-      var view = TAB_FOR_HREF[item.href] || "dashboard";
+      var view = tabForHref(item.href) || "dashboard";
       go(ctx, view);
     }
     function draw() {

@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.24",
+  "compilerVersion": "3.20.25",
   "language": "Kelik",
   "commands": [
     {
@@ -2193,6 +2193,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -2572,6 +2573,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -2663,6 +2665,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -2754,6 +2757,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -2845,6 +2849,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -2936,6 +2941,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -3027,6 +3033,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -3150,6 +3157,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -5136,6 +5144,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -5295,6 +5304,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -5533,6 +5543,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -5623,6 +5634,50 @@
       ],
       "example": "OPENHOURS\n    HOURS \"Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed\"\n    OPEN \"Open now — call us\"\n    CLOSED \"Closed — opens {next}\"\nEND",
       "description": "Live open/closed badge (spec 3.7) computed from HOURS in the visitor's local time, refreshed every minute. Without JavaScript it shows the opening hours text."
+    },
+    {
+      "name": "LIVECONTENT",
+      "kind": "propBlock",
+      "props": [
+        {
+          "name": "TITLE",
+          "type": "string",
+          "required": true,
+          "description": "Snapshot heading shown before the live content loads, without JavaScript, and if the API is unreachable. Replaced by the database row's title on fetch."
+        },
+        {
+          "name": "EXCERPT",
+          "type": "string",
+          "required": false,
+          "description": "Snapshot excerpt (hidden until filled when omitted)."
+        },
+        {
+          "name": "BODY",
+          "type": "string",
+          "required": false,
+          "description": "Snapshot body text (hidden until filled when omitted)."
+        },
+        {
+          "name": "PHOTO",
+          "type": "string",
+          "required": false,
+          "description": "Snapshot photo: an https address or site-relative image path. KL3184 otherwise."
+        },
+        {
+          "name": "ALT",
+          "type": "string",
+          "required": false,
+          "description": "Photo alt text (default: the TITLE)."
+        },
+        {
+          "name": "CLASS",
+          "type": "string",
+          "required": false,
+          "description": "Apply style classes from STYLES."
+        }
+      ],
+      "example": "LIVECONTENT \"welcome\"\n    TITLE \"Welcome\"\n    BODY \"Snapshot text shown until the live content loads.\"\nEND",
+      "description": "Live content slot (3.20.24): LIVECONTENT \"slug\" renders a snapshot article that the Live API runtime fills from the owner's MySQL/Postgres database (edited in Studio → Live API → Content) with no rebuild or redeploy. Needs \"sql\": { \"apiUrl\": \"https://…\" } in kelik.json; without it the snapshot is static. Malformed slug, missing TITLE or a bad PHOTO is KL3184. Canvas draws the snapshot."
     },
     {
       "name": "EFFECT",
@@ -5923,6 +5978,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -6296,6 +6352,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -6860,6 +6917,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -7684,6 +7742,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -8170,6 +8229,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -8261,6 +8321,7 @@
         "MODAL",
         "COUNTDOWN",
         "OPENHOURS",
+        "LIVECONTENT",
         "PLAYGROUND",
         "PRESET",
         "EFFECT",
@@ -10675,6 +10736,10 @@
     {
       "code": "KL3183",
       "meaning": "Invalid global custom CSS: HEAD GLOBALCSS lines contain @import, an external url(), a javascript:/vbscript:/data:text/html URL, expression()/behavior/-moz-binding, HTML markup, a secret-key shape, unbalanced braces/brackets/quotes/comments, or more than 20000 characters (error). The message says in plain language what to remove; edit it in Studio under Appearance → Customizer / Global Styles."
+    },
+    {
+      "code": "KL3184",
+      "meaning": "Invalid LIVECONTENT: the slug is missing or not lowercase letters/numbers/hyphens, the snapshot TITLE is missing, or PHOTO is not an https address or site-relative image path (error). The slug must match the content slug in Studio → Live API → Content."
     },
     {
       "code": "KL4001",

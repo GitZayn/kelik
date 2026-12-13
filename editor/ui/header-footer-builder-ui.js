@@ -8,6 +8,8 @@
   var ITEMS = [
     ["logo", "Logo"], ["menu", "Menu"], ["search", "Search"], ["cart", "Cart"],
     ["social", "Social links"], ["button", "Button"], ["text", "Text"], ["image", "Image"],
+    ["heading", "Heading"], ["link", "Link"], ["phone", "Phone"], ["email", "Email"],
+    ["divider", "Divider"], ["spacer", "Spacer"], ["copyright", "Copyright"],
   ];
   var counter = 0;
   function uid(p) { counter += 1; return p + "-" + counter + "-" + Math.floor(Math.random() * 1e6); }
@@ -26,6 +28,13 @@
     if (kind === "button") { base.text = "Get in touch"; base.url = "contact.html"; }
     if (kind === "text") base.text = "Your text here";
     if (kind === "image") base.alt = "Image";
+    if (kind === "heading") base.text = "Quick links";
+    if (kind === "link") { base.text = "About us"; base.url = "about.html"; }
+    if (kind === "phone") { base.text = "Call 07000 000000"; base.url = "tel:+447000000000"; }
+    if (kind === "email") { base.text = "hello@example.com"; base.url = "mailto:hello@example.com"; }
+    if (kind === "divider") base.text = "Divider";
+    if (kind === "spacer") base.text = "Spacer";
+    if (kind === "copyright") base.text = "\u00a9 " + siteName + ". All rights reserved.";
     return base;
   }
   function defaultDesign(siteName) {
@@ -94,6 +103,10 @@
           if (item.kind === "image" && item.src) return open + '<img src="' + esc(item.src) + '" alt="' + esc(item.alt) + '" style="max-height:60px">' + close;
           if (item.kind === "menu") return open + "<span>Home&nbsp;&nbsp;About&nbsp;&nbsp;Services&nbsp;&nbsp;Contact</span>" + close;
           if (item.kind === "button") return open + '<span style="background:#0B6E4F;color:#fff;padding:8px 16px;border-radius:8px">' + esc(item.text) + "</span>" + close;
+          if (item.kind === "heading") return open + "<strong>" + esc(item.text) + "</strong>" + close;
+          if (item.kind === "divider") return open + '<span style="display:block;border-top:1px solid currentColor;opacity:.4;margin:8px 0"></span>' + close;
+          if (item.kind === "spacer") return open + '<span style="display:block;height:24px"></span>' + close;
+          if (item.kind === "link" || item.kind === "phone" || item.kind === "email") return open + "<u>" + esc(item.text) + "</u>" + close;
           return open + "<span>" + esc(item.text || item.kind) + "</span>" + close;
         }).join("<br>") + "</div>";
       }).join("");

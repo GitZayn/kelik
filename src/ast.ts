@@ -722,6 +722,24 @@ export interface CountdownNode {
  * closed"), OPEN / CLOSED badge templates ({next}, {closes},
  * {hours} placeholders).
  */
+/**
+ * LIVECONTENT (3.20.24): a content slot filled from the owner's
+ * Live API database (Studio → Live API → Content) with no
+ * rebuild/redeploy. The slug names the database row; TITLE /
+ * EXCERPT / BODY / PHOTO / ALT props are the static snapshot
+ * shown before the fetch, without JavaScript, and whenever the
+ * API is unreachable. Needs "sql": { apiUrl } in kelik.json for
+ * the live fetch; without it the snapshot is simply static.
+ */
+export interface LiveContentNode {
+  kind: "LiveContent";
+  /** Database content slug, e.g. "welcome". */
+  slug: string;
+  props: Prop[];
+  span: SourceSpan;
+  slugSpan?: SourceSpan;
+}
+
 export interface OpenHoursNode {
   kind: "OpenHours";
   props: Prop[];
@@ -944,6 +962,7 @@ export type BodyNode =
   | ModalNode
   | CountdownNode
   | OpenHoursNode
+  | LiveContentNode
   | CounterNode
   | FormStepNode
   | StepsNode

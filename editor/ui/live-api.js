@@ -54,25 +54,21 @@
     return String(text || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   }
   function money(minor) { return "£" + (Number(minor || 0) / 100).toFixed(2); }
+  function validApiUrl(value) {
+    var url = String(value || "").trim();
+    if (/[\s\\"'<>?#]/.test(url)) return false;
+    if (/@/.test(url.replace(/^https?:\/\//i, "").split("/")[0] || "")) return false;
+    return /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[A-Za-z0-9._~%/-]*)?$/i.test(url) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[A-Za-z0-9._~%/-]*)?$/i.test(url);
+  }
 
   function render(container) {
     container.innerHTML = "";
     container.classList.add("kelik-live-api");
-    if (!document.getElementById("kelik-live-api-css")) {
-      var style = document.createElement("style");
-      style.id = "kelik-live-api-css";
-      style.textContent =
-        ".kelik-live-api .card{margin:16px 0;padding:20px}" +
-        ".kelik-live-api .field{display:grid;gap:6px;margin:12px 0;min-width:0}" +
-        ".kelik-live-api .field>span{font-weight:600}" +
-        ".kelik-live-api input,.kelik-live-api textarea,.kelik-live-api select{width:100%;max-width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;background:#fff;color:#0f172a}" +
-        ".kelik-live-api textarea{resize:vertical}" +
-        ".kelik-live-api .btn{margin:6px 8px 6px 0}" +
-        ".kelik-live-api .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}" +
-        ".kelik-live-api .snippet{overflow:auto;max-width:100%;box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere}" +
-        ".kelik-live-api a{overflow-wrap:anywhere}";
-      document.head.appendChild(style);
-    }
+    /* Styles live in the Studio stylesheet (admin.css / studio.css,
+       .kelik-live-api rules) — an injected <style> element is blocked
+       by the localhost Studio CSP (style-src 'self'), which left this
+       screen unstyled and overflowing on phones. */
     var apiUrl = "";
     var email = "";
     var token = "";
@@ -81,7 +77,7 @@
       email = localStorage.getItem(LS_EMAIL) || "";
       token = sessionStorage.getItem(SS_TOKEN) || "";
     } catch (e) { /* private mode */ }
-    var state = { content: [], products: [], orders: [], tab: "content" };
+    var state = { content: [], products: [], orders: [], forms: [], formsUnavailable: false, tab: "content" };
     var status = el("p", { class: "sub", role: "status", text: "" });
     var body = el("div", {});
 
@@ -93,8 +89,9 @@
         method: options.method || "GET",
         headers: Object.assign(
           { "Content-Type": "application/json", Accept: "application/json" },
-          token ? { Authorization: "Bearer " + token } : {},
+          token && options.auth !== false ? { Authorization: "Bearer " + token } : {},
         ),
+        cache: "no-store",
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       }).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
@@ -110,17 +107,27 @@
         request("/admin/live/content"),
         request("/admin/live/products"),
         request("/admin/live/orders"),
+        request("/admin/live/forms").then(
+          function (data) { state.formsUnavailable = false; return data; },
+          function () { state.formsUnavailable = true; return { forms: [] }; },
+        ),
       ]).then(function (all) {
         state.content = all[0].content || [];
         state.products = all[1].products || [];
         state.orders = all[2].orders || [];
-        say("Connected. Changes save to your database and show on the live site without redeploying.");
+        state.forms = all[3].forms || [];
+        say(state.formsUnavailable
+          ? "Connected. This API was generated before live form enquiries — regenerate/redeploy the API to receive form submissions here."
+          : "Connected. Changes save to your database and show on the live site without redeploying.");
         draw();
       }).catch(function (err) { say(err.message); draw(); });
     }
 
     function contentCard(item) {
       var slug = input(item ? item.slug : "", "text", "welcome");
+      // Renaming would create a second row and leave the old one
+      // live; the slug is fixed once created (delete + add to rename).
+      if (item) slug.disabled = true;
       var title = input(item ? item.title : "");
       var excerpt = textarea(item ? item.excerpt : "", 2);
       var text = textarea(item ? item.body : "", 5);
@@ -138,7 +145,7 @@
       });
       var children = [
         el("h3", { text: item ? item.title : "New content" }),
-        field("Slug (used by data-kelik-live-content)", slug),
+        field("Slug (used by LIVECONTENT \"slug\" on the page)", slug, item ? "Fixed once created — delete and add again to rename." : ""),
         field("Title", title), field("Excerpt", excerpt), field("Body", text),
         field("Photo address", photo), field("Status", statusSelect), save,
       ];
@@ -156,6 +163,7 @@
 
     function productCard(item) {
       var sku = input(item ? item.sku : "", "text", "lesson-1hr");
+      if (item) sku.disabled = true; // rename = delete + add, else the old SKU stays live
       var name = input(item ? item.name : "");
       var description = textarea(item ? item.description : "", 3);
       var price = input(item ? (item.priceMinor / 100).toFixed(2) : "", "number", "45.00");
@@ -180,7 +188,7 @@
       });
       var children = [
         el("h3", { text: item ? item.name + " — " + money(item.priceMinor) : "New product" }),
-        field("SKU", sku), field("Name", name), field("Description", description),
+        field("SKU", sku, item ? "Fixed once created — delete and add again to rename." : ""), field("Name", name), field("Description", description),
         field("Price (£)", price), field("Stock", stock), field("Photo address", photo),
         field("Status", statusSelect), save,
       ];
@@ -208,11 +216,50 @@
       var lines = (order.items || []).map(function (item) {
         return item.qty + " × " + item.name + " — " + money(item.lineMinor);
       }).join("\n");
+      var meta = order.meta || {};
+      var extra = [];
+      if (order.country || order.postcode) extra.push([order.country, order.postcode].filter(Boolean).join(" "));
+      if (meta.shippingName || order.shippingMinor) extra.push("Shipping: " + (meta.shippingName || "") + " " + money(order.shippingMinor));
+      if (order.taxMinor) extra.push("Tax: " + money(order.taxMinor));
+      if (order.discountMinor) extra.push("Discount: -" + money(order.discountMinor) + (meta.discountCode ? " (" + meta.discountCode + ")" : ""));
+      if (order.clientTotalMinor !== null && order.clientTotalMinor !== undefined && order.clientTotalMinor !== order.totalMinor) {
+        extra.push("Customer total at checkout: " + money(order.clientTotalMinor) + " (items total above is recalculated from database prices)");
+      }
+      Object.keys(order.checkoutFields || {}).forEach(function (key) {
+        extra.push(key + ": " + order.checkoutFields[key]);
+      });
+      if (extra.length) lines += "\n" + extra.join("\n");
       return el("section", { class: "card" }, [
         el("h3", { text: order.customerName + " — " + money(order.totalMinor) + " (" + order.status + ")" }),
         el("p", { class: "sub", text: [order.customerEmail, order.customerPhone, order.address].filter(Boolean).join(" · ") }),
         el("pre", { class: "snippet", text: lines || "No items" }),
         field("Status", statusSelect), save,
+      ]);
+    }
+
+    function formCard(form) {
+      var statusSelect = select(form.status || "new", ["new", "replied", "done"]);
+      var save = el("button", { class: "btn", type: "button", text: "Update status" });
+      save.addEventListener("click", function () {
+        request("/admin/live/forms/" + encodeURIComponent(form.id), {
+          method: "PATCH", body: { status: statusSelect.value },
+        }).then(function () { say("Enquiry status updated in your database."); return loadAll(); })
+          .catch(function (err) { say(err.message); });
+      });
+      var del = el("button", { class: "btn btn-ghost", type: "button", text: "Delete" });
+      del.addEventListener("click", function () {
+        if (!window.confirm("Delete this enquiry? This cannot be undone.")) return;
+        request("/admin/live/forms/" + encodeURIComponent(form.id), { method: "DELETE" })
+          .then(loadAll).catch(function (err) { say(err.message); });
+      });
+      var lines = Object.keys(form.fields || {}).map(function (key) {
+        return key + ": " + form.fields[key];
+      }).join("\n");
+      return el("section", { class: "card" }, [
+        el("h3", { text: (form.name || form.email || "Enquiry") + " (" + (form.status || "new") + ")" }),
+        el("p", { class: "sub", text: [form.email, form.phone, form.createdAt].filter(Boolean).join(" · ") }),
+        el("pre", { class: "snippet", text: lines || form.message || "No fields" }),
+        field("Status", statusSelect), save, del,
       ]);
     }
 
@@ -226,7 +273,7 @@
         return;
       }
       var tabs = el("div", { class: "tabs", role: "tablist" });
-      [["content", "Content"], ["products", "Products"], ["orders", "Orders"]].forEach(function (pair) {
+      [["content", "Content"], ["products", "Products"], ["orders", "Orders"], ["forms", "Form enquiries"]].forEach(function (pair) {
         var btn = el("button", {
           class: "btn" + (state.tab === pair[0] ? "" : " btn-ghost"), type: "button", text: pair[1],
         });
@@ -240,9 +287,13 @@
       } else if (state.tab === "products") {
         state.products.forEach(function (item) { body.appendChild(productCard(item)); });
         body.appendChild(productCard(null));
-      } else {
-        if (!state.orders.length) body.appendChild(el("p", { class: "sub", text: "No live orders yet. Website checkout orders will appear here." }));
+      } else if (state.tab === "orders") {
+        if (!state.orders.length) body.appendChild(el("p", { class: "sub", text: "No live orders yet. Website checkout orders will appear here. Products must exist here with the same SKU as the shop page before checkout can accept them." }));
         state.orders.forEach(function (order) { body.appendChild(orderCard(order)); });
+      } else {
+        if (state.formsUnavailable) body.appendChild(el("p", { class: "sub", text: "This API was generated before live form enquiries. Regenerate and redeploy the API, then form submissions will appear here." }));
+        else if (!state.forms.length) body.appendChild(el("p", { class: "sub", text: "No form enquiries yet. A form with no ACTION posts here automatically once the site is built with sql.apiUrl." }));
+        state.forms.forEach(function (form) { body.appendChild(formCard(form)); });
       }
     }
 
@@ -253,21 +304,27 @@
     var testBtn = el("button", { class: "btn btn-ghost", type: "button", text: "Test connection" });
     testBtn.addEventListener("click", function () {
       apiUrl = apiInput.value.trim();
+      if (!validApiUrl(apiUrl)) { say("API address must be https (http only for localhost), with no password, query or fragment."); return; }
       say("Testing…");
-      request("/health").then(function (data) {
+      request("/health", { auth: false }).then(function (data) {
         say("Connected to your " + (data.backend || "database") + " API.");
       }).catch(function (err) { say("Could not reach that API: " + err.message); });
     });
     var signInBtn = el("button", { class: "btn", type: "button", text: "Sign in" });
     signInBtn.addEventListener("click", function () {
-      apiUrl = apiInput.value.trim();
+      var nextApiUrl = apiInput.value.trim();
       email = emailInput.value.trim();
-      if (!/^https:\/\//i.test(apiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(apiUrl)) {
-        say("API address must be https (http only for localhost).");
+      if (!validApiUrl(nextApiUrl)) {
+        say("API address must be https (http only for localhost), with no password, query or fragment.");
         return;
       }
+      if (nextApiUrl.replace(/\/+$/, "") !== apiUrl.replace(/\/+$/, "")) {
+        token = "";
+        try { sessionStorage.removeItem(SS_TOKEN); } catch (e) { /* ignore */ }
+      }
+      apiUrl = nextApiUrl;
       say("Signing in…");
-      request("/auth/login", { method: "POST", body: { email: email, password: passwordInput.value } })
+      request("/auth/login", { method: "POST", auth: false, body: { email: email, password: passwordInput.value } })
         .then(function (data) {
           passwordInput.value = "";
           token = data.token || "";
@@ -283,6 +340,7 @@
     var signOutBtn = el("button", { class: "btn btn-ghost", type: "button", text: "Sign out" });
     signOutBtn.addEventListener("click", function () {
       token = "";
+      state.content = []; state.products = []; state.orders = []; state.forms = [];
       try { sessionStorage.removeItem(SS_TOKEN); } catch (e) { /* ignore */ }
       say("Signed out.");
       draw();
@@ -291,7 +349,7 @@
     container.appendChild(el("h2", { text: "Live API" }));
     container.appendChild(el("p", {
       class: "sub",
-      text: "Content, products and orders in your own database. Edit here and the published site updates without rebuilding or redeploying. The static site reads /live/content and /live/products; checkout posts to /live/orders; orders are private to owner/editor sign-ins.",
+      text: "Content, products, orders and form enquiries in your own database. Edit here and the published site updates without rebuilding or redeploying. The static site reads /live/content and /live/products; checkout posts to /live/orders and a form with no ACTION posts to /live/forms; orders and enquiries are private to owner/editor sign-ins.",
     }));
     container.appendChild(el("section", { class: "card" }, [
       el("h3", { text: "Your database API" }),

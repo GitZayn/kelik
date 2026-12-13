@@ -321,11 +321,45 @@
   function findList(items, parentId) {
     if (!parentId) return items;
     for (var i = 0; i < items.length; i += 1) {
-      if (items[i].id === parentId) return items[i].children;
+      if (items[i].id === parentId) {
+        if (!Array.isArray(items[i].children)) items[i].children = [];
+        return items[i].children;
+      }
       var found = findList(items[i].children || [], parentId);
       if (found) return found;
     }
     return null;
+  }
+  /* Same rules the shared menu model enforces on save (hosted
+     Studio validates through it on Add; this screen must too,
+     or an invalid item enters the draft and then vanishes or
+     refuses the whole Apply with the menu lost on reload). */
+  function menuUrlProblem(url) {
+    var value = (url || "").trim();
+    if (value === "") return "Give the menu item an address.";
+    if (/^(javascript|vbscript|data):/i.test(value)) return "That address is not allowed in a menu.";
+    if (/^(https?:\/\/|mailto:|tel:|#)/i.test(value)) return null;
+    if (/^\/(?:[?#][^\s"']*)?$/.test(value)) return null; // "/" = home page
+    if (/^(?:\.{0,2}\/)?[a-z0-9][a-z0-9\-._~\/]*(?:[?#][^\s"']*)?$/i.test(value) && value.indexOf("..") === -1) return null;
+    return "Use a page address like about.html, a full https:// address, mailto:, tel: or a #anchor.";
+  }
+  function menuPageKey(path) {
+    return String(path || "").trim().replace(/\\/g, "/").replace(/^\.?\//, "")
+      .replace(/^src\//i, "").replace(/\.kelik$/i, ".html").toLowerCase()
+      .replace(/\/+$/, "").replace(/\/index\.html?$/, "").replace(/\.html?$/, "");
+  }
+  /* A page-address item pointing at a page that does not exist
+     yet makes Apply refuse (broken-link safety check) — warn on
+     Add so it never reads as "menu add nahi ho raha". */
+  function missingPageNote(url) {
+    var value = (url || "").trim();
+    if (/^(https?:\/\/|mailto:|tel:|#)/i.test(value)) return "";
+    var pathOnly = value.split(/[?#]/)[0];
+    if (/\.[a-z0-9]+$/i.test(pathOnly) && !/\.(html?|kelik)$/i.test(pathOnly)) return "";
+    var key = menuPageKey(pathOnly);
+    if (key === "" || key === "index" || key === "home") key = "index";
+    var known = (view.pages || []).some(function (p) { return menuPageKey(p.path) === key; });
+    return known ? "" : " Note: “" + value + "” is not a page on this site yet — create that page first (Pages), or Apply will refuse while this menu is assigned to a location.";
   }
   function renderMenus(main) {
     var menus = draft.menus;
@@ -343,13 +377,19 @@
       )),
       btn("New menu", function () {
         var name = window.prompt("Menu name:");
-        if (!name) return;
+        if (name === null) return;
+        name = name.trim();
+        if (name === "" || name.length > 80) {
+          showMsg("bad", "Give the menu a name (up to 80 characters). Nothing was added.");
+          return;
+        }
         var base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "menu";
         var id = base;
         for (var n = 2; menus.menus.some(function (m) { return m.id === id; }); n += 1) id = base + "-" + n;
         menus.menus.push({ id: id, name: name, items: [] });
         selectedMenuId = id;
         renderTab();
+        showMsg("ok", "Menu “" + name + "” created — add items below, assign it to a location, then click Apply menus to save it.");
       }),
     ];
     if (menu) {
@@ -379,15 +419,37 @@
       children.push(field("Address", url));
       children.push(field("Under", parent));
       children.push(btn("Add item", function () {
+        var labelText = label.value.trim();
+        var urlText = url.value.trim();
+        if (labelText === "" || labelText.length > 80) {
+          showMsg("bad", "Give the menu item a label (up to 80 characters). Nothing was added — your typing is still in the boxes.");
+          return;
+        }
+        var problem = menuUrlProblem(urlText);
+        if (problem) {
+          showMsg("bad", problem + " Nothing was added — your typing is still in the boxes.");
+          return;
+        }
+        if (parent.value) {
+          var parentRow = flatten(menu.items, 1, []).find(function (row) { return row.item.id === parent.value; });
+          if (parentRow && parentRow.depth >= 3) {
+            showMsg("bad", "Menus nest at most 3 levels deep. Nothing was added.");
+            return;
+          }
+        }
         var list = findList(menu.items, parent.value || null);
-        if (!list) return;
+        if (!list) {
+          showMsg("bad", "That parent menu item was not found — reload and try again.");
+          return;
+        }
         list.push({
           id: "item-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6),
-          label: label.value, url: url.value,
-          kind: /^(https?:|mailto:|tel:)/i.test(url.value) ? "custom" : "page",
+          label: labelText, url: urlText,
+          kind: /^(https?:|mailto:|tel:)/i.test(urlText) ? "custom" : "page",
           children: [],
         });
         renderTab();
+        showMsg("ok", "“" + labelText + "” added to “" + menu.name + "” — click Apply menus below to save it into every page." + missingPageNote(urlText));
       }));
       children.push(btn("Delete this menu", function () {
         if (!window.confirm("Delete menu “" + menu.name + "”? Locations using it are cleared.")) return;

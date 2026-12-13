@@ -2465,6 +2465,26 @@ function sceneNode(
       attachIx(dyn, node.props, xc);
       return dyn;
     }
+    case "LiveContent": {
+      // Canvas draws the static snapshot; the live fetch fills
+      // the HTML target's article (canvas has no DOM hook).
+      const title = propString(node.props, "TITLE") ?? "";
+      const excerpt = propString(node.props, "EXCERPT") ?? "";
+      const bodyText = propString(node.props, "BODY") ?? "";
+      const photo = propString(node.props, "PHOTO") ?? "";
+      const children: SceneNode[] = [{ t: "h", l: 2, x: title }];
+      if (excerpt) children.push({ t: "p", x: excerpt });
+      if (bodyText) children.push({ t: "p", x: bodyText });
+      if (photo) {
+        children.push({
+          t: "img", src: photo,
+          alt: propString(node.props, "ALT") ?? title, w: 1200, h: 675,
+        });
+      }
+      const box: SceneNode = { t: "box", k: "section", c: children };
+      attachIx(box, node.props, xc);
+      return box;
+    }
     case "Counter": {
       const decimals = counterDecimals(node);
       const prefix = propString(node.props, "PREFIX") ?? "";

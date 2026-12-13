@@ -73,8 +73,13 @@ const STATIC_HEADERS: [string, string][] = [
   ["Permissions-Policy", "camera=(), microphone=(), geolocation=()"],
 ];
 
+// connect-src https: (plus localhost http) is required by the
+// Live API screen, which talks directly from the browser to the
+// owner's generated database API; style-src 'unsafe-inline'
+// covers that shared screen's injected stylesheet. Scripts stay
+// 'self' only and the panel still cannot be framed.
 const ADMIN_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /**
  * Host security files for a publish. `existing` lists dist-relative
@@ -96,6 +101,12 @@ export function staticHostFiles(
   if (!existing.has("vercel.json")) {
     files["vercel.json"] = `${JSON.stringify(
       {
+        // Clean URLs publish as directory indexes (/about/);
+        // trailingSlash keeps Vercel from redirecting /about/
+        // to /about, which would break the pages' relative
+        // ../ asset and link rebasing on nested pages.
+        cleanUrls: true,
+        trailingSlash: true,
         headers: [
           {
             source: "/(.*)",
