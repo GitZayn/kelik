@@ -4,8 +4,12 @@
  * + identity), Menus, Widgets, Site settings, and
  * Links (permalinks + redirects).
  *
- * Self-contained: injects its tabs/panels into the Studio shell
- * and talks to app.js through window.__kelikBridge. All logic
+ * Self-contained: injects its panels (never tab buttons — each
+ * screen has exactly one entry: an Appearance hub card, or the
+ * Settings card for Site settings) into the Studio shell and
+ * talks to app.js through window.__kelikBridge. Renderers are
+ * registered on window.__kelikSiteToolsScreens so app.js
+ * switchTab() can open a panel that has no tab button. All logic
  * lives in the shared pure model (lib/studio/*), the same code
  * editor Studio uses — state shape is identical in both.
  */
@@ -658,11 +662,17 @@ function renderLinks() {
 }
 
 /* ---------------------------------------------------------------- */
-/* Tab injection                                                     */
+/* Panel injection — no tab buttons                                  */
 /* ---------------------------------------------------------------- */
+/* Duplicate-entry rule: these screens are reached exactly once,    */
+/* from a hub card (Appearance for library/design/sitemenus/        */
+/* widgets/links, Settings for sitesettings). Injecting top tabs    */
+/* here as well gave every screen two entries, so only the panels   */
+/* are created; app.js switchTab() shows the panel and calls the    */
+/* renderer registered below.                                       */
 
-const TABS = [
-  { id: "library", label: "Library", render: renderLibrary },
+const SCREENS = [
+  { id: "library", label: "Sections library", render: renderLibrary },
   { id: "design", label: "Customizer", render: renderDesign },
   { id: "sitemenus", label: "Menus", render: renderMenus },
   { id: "widgets", label: "Widgets", render: renderWidgets },
@@ -671,55 +681,38 @@ const TABS = [
 ];
 
 function renderAll() {
-  for (const tab of TABS) {
-    const panel = $(`#tab-${tab.id}`);
-    if (panel && !panel.hidden) tab.render();
+  for (const screen of SCREENS) {
+    const panel = $(`#tab-${screen.id}`);
+    if (panel && !panel.hidden) screen.render();
   }
 }
 
 function showTab(id) {
+  // Prefer the shell's switchTab: it hides every panel (including
+  // these) and dispatches to the registered renderer.
+  if (bridge()?.openTab) { bridge().openTab(id); return; }
   $$(".tab-panel").forEach((panel) => { panel.hidden = panel.id !== `tab-${id}`; });
-  $$(".tab-btn[data-tab]").forEach((btn) => {
-    btn.setAttribute("aria-selected", btn.dataset.tab === id ? "true" : "false");
-  });
-  TABS.find((t) => t.id === id)?.render();
+  SCREENS.find((screen) => screen.id === id)?.render();
 }
 
 function init() {
   if (!bridge()) return;
-  const tabBar = $(".tabs");
   const bottom = $(".bottom");
-  if (!tabBar || !bottom) return;
-  const toggle = $("#bottomToggle");
-  for (const tab of TABS) {
-    if ($(`#tab-${tab.id}`)) continue;
-    const btn = document.createElement("button");
-    btn.className = "tab-btn";
-    btn.type = "button";
-    btn.setAttribute("role", "tab");
-    btn.dataset.tab = tab.id;
-    btn.textContent = tab.label;
-    btn.addEventListener("click", () => showTab(tab.id));
-    tabBar.insertBefore(btn, toggle);
+  if (!bottom) return;
+  window.__kelikSiteToolsScreens = Object.fromEntries(
+    SCREENS.map((screen) => [screen.id, screen.render]),
+  );
+  for (const screen of SCREENS) {
+    if ($(`#tab-${screen.id}`)) continue;
     const panel = document.createElement("div");
-    panel.id = `tab-${tab.id}`;
+    panel.id = `tab-${screen.id}`;
     panel.className = "tab-panel";
     panel.hidden = true;
     bottom.appendChild(panel);
   }
-  // The shell's own tabs hide our panels when they take over.
-  $$(".tab-btn[data-tab]").forEach((btn) => {
-    if (TABS.some((t) => t.id === btn.dataset.tab)) return;
-    btn.addEventListener("click", () => {
-      for (const tab of TABS) {
-        const panel = $(`#tab-${tab.id}`);
-        if (panel) panel.hidden = true;
-      }
-    });
-  });
   // Deep link for screenshots/support: ?tab=library etc.
   const wanted = new URLSearchParams(location.search).get("tab");
-  if (wanted && TABS.some((t) => t.id === wanted)) showTab(wanted);
+  if (wanted && SCREENS.some((screen) => screen.id === wanted)) showTab(wanted);
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

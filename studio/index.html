@@ -58,9 +58,9 @@
     <button id="deployBtn" class="btn" type="button">Deploy plan</button>
     <button id="downloadKelik" class="btn" type="button">Download .kelik</button>
     <button id="downloadHtml" class="btn" type="button">Download HTML</button>
-    <button id="exportBtn" class="btn btn-quiet" type="button">Export</button>
-    <button id="importBtn" class="btn btn-quiet" type="button">Import</button>
-    <input id="importFile" type="file" accept="application/json,.json" hidden>
+    <button id="exportBtn" class="btn btn-quiet" type="button" title="Export the whole site (.zip) — content and settings, never logins or credentials">Export</button>
+    <button id="importBtn" class="btn btn-quiet" type="button" title="Import a whole-site export (.zip or .json), or an older pages-only project (.json)">Import</button>
+    <input id="importFile" type="file" accept=".zip,application/zip,application/json,.json" hidden>
   </nav>
 </header>
 
@@ -104,21 +104,17 @@
     <button class="tab-btn" type="button" role="tab" data-tab="dashboard">Dashboard</button>
     <button class="tab-btn" type="button" role="tab" data-tab="content-types">Content types</button>
     <button class="tab-btn" type="button" role="tab" data-tab="media-edit">Edit media</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="theme-library">Theme library</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="site-editor">Site editor</button>
     <button class="tab-btn" type="button" role="tab" data-tab="diagnostics">Diagnostics</button>
     <button class="tab-btn" type="button" role="tab" data-tab="qa">QA</button>
     <button class="tab-btn" type="button" role="tab" data-tab="deploy">Deploy plan</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="data">Data &amp; API</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="data">Data tables</button>
     <button class="tab-btn" type="button" role="tab" data-tab="pages">Pages</button>
     <button class="tab-btn" type="button" role="tab" data-tab="posts">Posts</button>
     <button class="tab-btn" type="button" role="tab" data-tab="appearance">Appearance</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="themes">Themes</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="headfooter">Head &amp; Footer</button>
     <button class="tab-btn" type="button" role="tab" data-tab="shop">Shop &amp; Team</button>
     <button class="tab-btn" type="button" role="tab" data-tab="database">Database</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="inbox">Inbox &amp; versions</button>
-    <button class="tab-btn" type="button" role="tab" data-tab="manage">Manage</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="inbox">Inbox &amp; history</button>
+    <button class="tab-btn" type="button" role="tab" data-tab="manage">Users, comments &amp; media</button>
     <button class="tab-btn" type="button" role="tab" data-tab="seo">SEO</button>
     <button class="tab-btn" type="button" role="tab" data-tab="booking">Booking</button>
     <button class="tab-btn" type="button" role="tab" data-tab="forms">Forms</button>

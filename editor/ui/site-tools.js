@@ -1,9 +1,10 @@
-/* Kelik Studio (editor) — Site tools screens: Library
-   (sections/patterns + synced blocks), Design (global styles /
-   customizer + identity), Menus, Widgets, Site settings, and
-   Links (permalinks + redirects).
-   Loaded by index.html; admin.js delegates the "Site tools"
-   view here. All state lives server-side in kelik.json
+/* Kelik Studio (editor) — single screens reached from the
+   sidebar, one nav entry each: Sections library (patterns +
+   synced blocks), Customizer / Global Styles, Menus, Widgets,
+   Links (permalinks + redirects) under Appearance, and Site
+   settings under Settings. There is no combined screen and no
+   duplicate tab bar: admin.js opens exactly one screen here
+   via initialTab. All state lives server-side in kelik.json
    `siteTools` — the same shape hosted Studio uses — and every
    save goes through the build gate on the server. */
 (function () {
@@ -510,7 +511,7 @@
 
   /* ---------------- Shell ---------------- */
   var TABS = [
-    ["library", "Library", renderLibrary],
+    ["library", "Sections library", renderLibrary],
     ["design", "Customizer / Global Styles", renderDesign],
     ["menus", "Menus", renderMenus],
     ["widgets", "Widgets", renderWidgets],
@@ -527,31 +528,36 @@
 
   function render(main, helpers) {
     H = helpers;
+    // Single-screen mode: the sidebar already names this screen,
+    // so no internal tab bar duplicating the nav entries.
+    var single = !!helpers.initialTab;
     if (helpers.initialTab) tab = helpers.initialTab;
     clear(main);
-    main.appendChild(h("h1", { text: helpers.heading || "Site tools" }));
-    if (helpers.heading) {
-      main.appendChild(h("p", { class: "sub", text: "Part of Appearance. The tabs below are the same screens grouped under Site tools — one place, no copies." }));
-    }
+    var found = TABS.find(function (t) { return t[0] === tab; });
+    main.appendChild(h("h1", { text: helpers.heading || (found ? found[1] : "Sections library") }));
     msgBox = h("div", {}, []);
     main.appendChild(msgBox);
     if (!H.state.siteId && H.state.config.mode !== "site") {
-      main.appendChild(alertBox("bad", "Choose a website first (My Sites), then come back to Site tools."));
+      main.appendChild(alertBox("bad", "Choose a website first (My Sites), then come back here."));
       return;
     }
     showMsg("ok", "Loading…");
     H.siteApi("/site-tools").then(function (data) {
       if (!data || data.ok !== true) {
-        showMsg("bad", (data && (data.error || data.message)) || "Site tools could not be loaded.");
+        showMsg("bad", (data && (data.error || data.message)) || "This screen could not be loaded.");
         return;
       }
       view = data.siteTools;
       draft = JSON.parse(JSON.stringify(view.state));
       showMsg("", "");
-      var bar = h("div", { class: "field" }, TABS.map(function (t) {
-        return btn(t[1], function () { tab = t[0]; renderTab(); }, t[0] === tab);
-      }));
-      main.appendChild(bar);
+      if (!single) {
+        // Legacy combined opening only (no nav entry does this):
+        // keep the tab bar so every screen stays reachable.
+        var bar = h("div", { class: "field" }, TABS.map(function (t) {
+          return btn(t[1], function () { tab = t[0]; renderTab(); }, t[0] === tab);
+        }));
+        main.appendChild(bar);
+      }
       tabHost = h("div", {}, []);
       main.appendChild(tabHost);
       renderTab();

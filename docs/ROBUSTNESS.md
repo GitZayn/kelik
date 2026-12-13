@@ -1,5 +1,12 @@
 # Kelik robustness audit
 
+> **Historical snapshot.** This audit covers the **3.7.0**
+> baseline (spec 3.7, audited while 3.8 was in flight). Verdicts,
+> test counts and measured sizes below describe that moment —
+> they are **not** current-state claims for the 3.20.x line.
+> It is kept as the record of what was verified then and which
+> gaps were named; several named gaps have since shipped.
+
 Code-level audit of the documented feature set against the actual
 compiler, renderer, data runtime and tests. This document records
 what was verified, how, and what is weak. It is deliberately

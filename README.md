@@ -15,14 +15,24 @@ Compiler 3.20.11 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
-Kelik Builder and Shop management inside it). New in 3.20.11:
-Studio parity release — Builder nested element styling, per-side
-spacing, background image and flex/grid controls and per-device
-visibility; sections/patterns library, synced blocks, global
-styles, menus, widget areas, site settings and permalinks/
-redirects; users/roles, comments moderation, posts/media depth
-and whole-site export/import; SEO, booking, form builder,
-content REST API and site health screens — in both Studios.
+Kelik Builder and Shop management inside it). Release status:
+npm `latest` is **3.20.10**; **3.20.11 is in this repo, pending
+publish** (installing from npm today gives 3.20.10). New in
+3.20.11: Studio depth release — Appearance grouping (Themes/
+Customizer/Menus/Widgets/Global Styles/Head & Footer), Posts
+admin depth, Dashboard home, custom content types/taxonomies/
+fields, Builder navigator/history/inline editing, motion +
+position CSS controls, QUERY loop block and 19 new palette
+blocks (41 total), font library, media edit, theme
+install/upload/child/preview, booking reminders — in both
+Studios. 3.20.10 was the Studio parity release — Builder nested
+element styling, per-side spacing, background image and
+flex/grid controls and per-device visibility; sections/patterns
+library, synced blocks, global styles, menus, widget areas,
+site settings and permalinks/redirects; users/roles, comments
+moderation, posts/media depth and whole-site export/import;
+SEO, booking, form builder, content REST API and site health
+screens — in both Studios.
 New in 3.20:
 language layer — the speed budget now measures **total page
 weight** (document + measured local subresources such as images
@@ -44,8 +54,12 @@ a Web3Forms form is stated to deliver to email and not read
 back) and **version history with verify-gated rollback**
 (snapshot on publish; a restore that fails verify keeps the
 current version untouched). The public extensions registry
-(two gauntlet-verified extensions, hash-pinned) is ready to
-publish, and Figma import fidelity improves (footer pattern,
+exists today as a prepared, publish-ready copy in this repo
+(`docs/kelik-extensions-repo/`: two gauntlet-verified
+extensions, hash-pinned zips + index) — publishing that folder
+as its own repository is the remaining step, so treat any
+"live marketplace" reading as planned, not shipped (see
+docs/PLUGINS.md §6). Figma import fidelity improves (footer pattern,
 stats overlap, geometry padding — closer, never claimed
 pixel-perfect). New in 3.19:
 language layer — shop parity constructs (§13.23): variable
@@ -141,14 +155,33 @@ Why that matters, in order:
    compiler enforces at build time.
 5. **Lightweight.** Output is a single file with only-needed CSS, system
    fonts, and zero JavaScript unless a button carries an action. A plain
-   page is **1,967 bytes** including its proof record (measured below).
+   page is **2,351 bytes** including its proof record (measured below).
    Lightweight is a real benefit, but it is the supporting claim — the
    four points above are the reason Kelik exists.
 
 Kelik was created by Zain (Zee Developers). The language is specified in
-[`docs/SPEC.md`](docs/SPEC.md) (spec 3.10); the compiler is version 3.10.1.
+[`docs/SPEC.md`](docs/SPEC.md) (spec 3.20); the compiler in this
+repo is version 3.20.11 (npm `latest`: 3.20.10, see above).
+
+Development pace, stated plainly: Kelik is developed rapidly
+with AI assistance — that is how a spec, compiler, Studio and
+Shop of this size exist at this speed. Nothing here is claimed
+on trust because of it: features ship behind the test suite,
+deterministic proof records and QA gates described below, and
+the honest-gap documents (docs/BUILDER-GAP.md,
+docs/ROBUSTNESS.md) record what is weak or missing.
 
 ## Quick start
+
+From npm (published `latest`, currently 3.20.10):
+
+```sh
+npm install -g kelik
+kelik compile your-page.kelik
+kelik editor        # Kelik Studio on localhost
+```
+
+From this repo (3.20.11, pending publish):
 
 ```sh
 npm install
@@ -591,7 +624,9 @@ What that means in practice:
 
 ## Measured output sizes
 
-Compiler `stats.bytes`, Kelik 3.7.0, bundled examples. Every size
+Compiler `stats.bytes` / `stats.gzipBytes` via the programmatic
+`compile()` API (same numbers `kelik bench` reports), Kelik
+3.20.11, bundled examples, measured 2026-12-13. Every size
 includes the embedded proof record and, on canvas, the Reader
 view and mirror. Canvas runtime chunks are feature-gated: pages
 that use columns, carousels, sticky bands, forms or hero images
@@ -599,18 +634,20 @@ pay for those engines; a page with no form ships no form runtime.
 
 | Example | HTML target | gzip | Canvas target | gzip |
 | --- | ---: | ---: | ---: | ---: |
-| `plain.kelik` | 1,967 B | 884 B | 31,143 B | 11,125 B |
-| `contact.kelik` | 5,316 B | 2,234 B | 34,246 B | 12,229 B |
-| `zee-developers.kelik` | 4,944 B | 2,117 B | 45,095 B | 15,688 B |
-| `budget.kelik` (budget 26,000) | 2,935 B | 1,309 B | 38,950 B — over budget, build fails (KL3022) | — |
-| `tutorial.kelik` (TARGET canvas) | — | — | 63,625 B | 21,520 B |
-| `layout.kelik` (TARGET canvas) | 13,059 B | 4,334 B | 83,577 B | 27,591 B |
-| `edit-demo.kelik` (edit mode) | — | — | 69,781 B | 23,006 B |
+| `plain.kelik` | 2,351 B | 1,048 B | 33,071 B | 11,949 B |
+| `contact.kelik` | 6,191 B | 2,534 B | 36,277 B | 13,061 B |
+| `zee-developers.kelik` | 6,383 B | 2,498 B | 47,470 B | 16,665 B |
+| `budget.kelik` (budget 26,000) | 3,655 B | 1,602 B | 41,112 B — over budget, build fails (KL3022) | — |
+| `tutorial.kelik` (TARGET canvas) | — | — | 67,435 B | 23,075 B |
+| `layout.kelik` (TARGET canvas) | 14,809 B | 4,767 B | 89,112 B | 29,732 B |
+| `edit-demo.kelik` (edit mode) | — | — | 73,528 B | 24,486 B |
 
 The edit-mode row includes the edit runtime (edit JS + toolbar +
 the embedded source and span map, which grow with the page),
 reported per compile as the `edit-runtime` part. Growth since
-3.1 (plain page 1,484 B / 17,070 B then) is stated plainly: the
+3.7.0 (plain page 1,967 B html / 31,143 B canvas then; this
+table's previous edition) and since 3.1 (1,484 B / 17,070 B) is
+stated plainly: the
 HTML target gained the skip link, focus-visible styles and a
 larger proof record (accessibility claims); the canvas base
 runtime grew with the pixel-perfect layout engine (exact header
@@ -620,10 +657,10 @@ Feature gating still holds — the form runtime, carousel, table,
 code, data and interaction chunks are emitted only when the
 scene uses them — but the always-on layout/drawing core is
 heavier than it was. The `budget.kelik` canvas row shows the
-budget contract doing its job: at 38,950 B against a 26,000 B
-budget the build fails with KL3022 naming the runtime (30,342 B)
+budget contract doing its job: at 41,112 B against a 26,000 B
+budget the build fails with KL3022 naming the runtime (32,427 B)
 as the largest contributor. Canvas authors should budget
-≈40 KB, or use the HTML target where a 20 KB budget is realistic.
+≈45 KB, or use the HTML target where a 20 KB budget is realistic.
 
 How to read this honestly:
 
@@ -632,13 +669,13 @@ How to read this honestly:
   JavaScript** when the page has no actions, system fonts, minified
   output, lazy images (the hero image loads eagerly for LCP).
   The test suite enforces budgets including the proof record
-  (plain page < 2,100 B; the Zee Developers page < 5,100 B), and
+  (plain page < 2,400 B; the Zee Developers page < 6,400 B), and
   authors can enforce their own with `BUDGET`.
 - The **canvas target** pays a fixed cost: the layout/drawing/
   hit-testing/keyboard runtime + Reader view +
-  scene/theme/mirror/proof (≈31 KB plain, ≈11 KB gzipped).
+  scene/theme/mirror/proof (≈33 KB plain, ≈12 KB gzipped).
   Content growth on top is the engines the page actually uses
-  (plain → full marketing page ≈ +14.0 KB: header/nav geometry,
+  (plain → full marketing page ≈ +14.4 KB: header/nav geometry,
   image handling, menu), and optional chunks (columns, carousel,
   sticky, hero backgrounds, pill links, forms, interactions) are
   emitted only when the scene uses them — measured per compile in
@@ -656,7 +693,7 @@ compiler caught during authoring — is in
 ## Language tour
 
 ```kelik
-// kelik: 3.7
+// kelik: 3.20
 PAGE "Hello"
 
 HEAD
@@ -831,10 +868,11 @@ bytes.
 kelik compile <input.kelik> [-o output.html] [--target html|canvas] [--edit] [--lang en|ur] [--assets kelik-assets.json] [--json]
 kelik check   <input.kelik> [--target html|canvas] [--edit] [--lang en|ur] [--json]
 kelik explain <input.kelik> [--target html|canvas] [--lang en|ur] [--json]
-kelik verify  <file.html> [--json]
+kelik verify  <file.html|dir> [--json] [--report[=proof-report.html]]
 kelik a11y    <input.kelik> [--json] [--strict]
 kelik assets  [dir|files...] [--out dir] [--manifest kelik-assets.json] [--widths 480,960,1440] [--quality 80] [--json]
-kelik build   [dir] [--target html|canvas] [--out dir]
+kelik build   [dir] [--target html|canvas] [--out dir] [--admin] [--proof-report]
+kelik editor  [dir] [--port 4317]
 kelik ast     <input.kelik>
 kelik grammar
 kelik migrate <input.kelik>
@@ -842,12 +880,16 @@ kelik bench   [files...] [--json]
 kelik voice   --transcript <file|-> [-o page.kelik] [--stdout] [--json]
 kelik db create [name] [--file page.kelik] [--json]
 kelik db create --backend supabase [--url <project-url>] [--anon-key <key>] [--out dir] [--json]
+kelik db create --backend mysql|postgres [--api-url <url>] [--target worker|vercel] [--out dir] [--json]
+kelik db user add <email> [--role owner] [--json]
+kelik admin --from page.kelik [--out admin.kelik] [--compile] [--json]
 kelik db migrate [--file page.kelik] [--json]
 kelik db status  [--file page.kelik] [--json]
 kelik db sealkey [--export | --import <base64> | --regen] [--force] [--json]
 kelik db unseal [--json]
 kelik db compact [--days N] [--force] [--json]
 kelik db rotate-password [--json]
+kelik brief [--port 4318] [--out <dir>]
 kelik brief validate <brief.json> [--json]
 kelik generate --brief <brief.json> --out <dir> [--force] [--json]
 kelik repair [dir] [--max-iterations N] [--dry-run] [--json]
@@ -859,7 +901,13 @@ kelik fmt     <files...> [--check] [--json]
 kelik lsp
 kelik add <name> [--registry <url>] [--dir <project>] [--json]
 kelik registry list|search <term> [--registry <url>] [--json]
-kelik new <template> [dir] [--force] [--json]
+kelik new <template> [dir] [--force] [--json]   (kelik new --list lists templates)
+kelik figma <file-url-or-key> [--token <t>] [--out <dir>] [--force] [--json]
+kelik figma --save-token
+kelik create-extension <name> [--dir <parent>] [--force] [--json]
+kelik extension test [dir|zip] [--json]
+kelik extension pack [dir] [--out <file.zip>] [--json]
+kelik extension install <dir|zip> [--dir <project>] [--yes] [--json]
 kelik live serve [dir] [--port 4319]
 kelik --version | --help
 ```
@@ -893,11 +941,12 @@ MCP host — can call Kelik as a tool with guarantees. `kelik mcp`
 }
 ```
 
-Tools: `kelik_grammar` (the language card), `kelik_compile`
+Tools (8): `kelik_grammar` (the language card), `kelik_compile`
 (source or project files → proof + structured diagnostics with
 fixes; never partial success), `kelik_verify` (proof PASS/FAIL),
 `kelik_explain`, `kelik_generate` (brief → generate → repair →
-QA), `kelik_repair`, `kelik_qa`. The server is fully local: no
+QA), `kelik_repair`, `kelik_qa`, `kelik_proof_report` (shareable
+proof report page). The server is fully local: no
 network calls, no file access beyond the inputs it is given.
 Full guide: [`docs/MCP.md`](docs/MCP.md).
 
@@ -1140,16 +1189,18 @@ same `.kelik` source (architecture: [docs/BUILDER.md](docs/BUILDER.md)):
   computed identically on all four backends.
 - **Robustness audit** — [docs/ROBUSTNESS.md](docs/ROBUSTNESS.md)
   maps every documented feature to its module, tests and
-  known gaps, with reproduced verdicts.
+  known gaps, with reproduced verdicts. It is a historical
+  snapshot of the 3.7.0 baseline, not a current-state audit.
 
 ## Ecosystem: registry, templates, share links (v3.10)
 
 - **Component registry** — `kelik add pricing` installs a
   reusable `COMPONENT` into your project's `components/`
   directory and records it in `kelik.json`; pages `USE` it
-  like a local component. The package ships eight components
+  like a local component. The package ships twelve components
   (navbar, hero, pricing, reviews, gallery, faq,
-  contact-form, footer); `kelik registry list|search` explores
+  contact-form, footer, process-steps, mosaic-gallery,
+  stat-counters, consent-banner); `kelik registry list|search` explores
   them. Remote registries are https index URLs (GitHub-hosted
   works), validated before anything installs. Full format +
   publishing guide: [docs/REGISTRY.md](docs/REGISTRY.md).
@@ -1242,9 +1293,9 @@ the analyzer imports it and `grammar.json` serializes it.
 | 24 | Styling system (3.4): STYLES/CLASS with variants, EXTENDS, precise style controls | Done |
 | 25 | Multi-page + integrations (3.5): INCLUDE/LAYOUT/PAGES, design tokens, working forms, ANALYTICS, BUSINESS schema | Done |
 | 26 | AI Website Generation Engine (3.6): brief → generate → repair → QA → deploy, industry packs, MCP-style tool manifest | Done |
-| 27 | Playground (Kelik Studio) | Groundwork done — engine API + Studio contract in docs/ENGINE.md; UI next |
-| 28 | Testing | Audited baseline at 3.7.0 milestone start: 696 passed / 1 failed (TextMate staleness) / 1 skipped — see `docs/ROBUSTNESS.md` |
-| 29 | Release | Prepared (npm pack verified; publish is Zain's step — see RELEASE.md) |
+| 27 | Playground (Kelik Studio) | Done — Studio shipped (`kelik editor` + hosted Studio; Builder, Shop, admin screens) |
+| 28 | Testing | Historical audited baseline at 3.7.0 milestone start: 696 passed / 1 failed (TextMate staleness) / 1 skipped — see `docs/ROBUSTNESS.md` (snapshot, not current counts) |
+| 29 | Release | Published on npm (`latest` 3.20.10); 3.20.11 in repo pending publish — see RELEASE.md |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -1254,7 +1305,7 @@ Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 ```sh
 npm install
 npm run build        # tsc -> dist/
-npm test             # vitest run (see docs/ROBUSTNESS.md for the audited baseline)
+npm test             # vitest run (docs/ROBUSTNESS.md is the historical 3.7.0 audit)
 npm run typecheck    # tsc --noEmit
 npm run gen-grammar  # regenerate grammar.json + TextMate grammar
 ```

@@ -1,6 +1,6 @@
 /* Kelik Studio (editor) — parity-remaining screens: Dashboard
-   home, Content types, Media edit, Theme library, Site editor,
-   Booking reminders, top toolbar + Ctrl+K command palette.
+   home, Content types, Media edit, Installed themes, Site
+   editor, Booking reminders, top toolbar + Ctrl+K palette.
    The shared pure models run server-side (src/studio/* via
    /parity); this file only renders their output and sends ops
    back. State lives in this website's kelik.json — never
@@ -64,10 +64,18 @@
     "#/posts/new": "posts", "#/pages/new": "menus", "#/media": "media",
     "#/media/upload": "media-edit", "#/comments": "comments",
     "#/menus": "appearance-menus", "#/widgets": "appearance-widgets",
-    "#/themes": "theme-library", "#/patterns": "sitetools",
+    "#/themes": "theme-library", "#/patterns": "appearance-library",
     "#/users": "users", "#/shop": "shop", "#/booking": "booking-reminders",
-    "#/inbox": "inbox", "#/site-health": "sitetools", "#/publish": "publish",
+    "#/inbox": "inbox", "#/site-health": "appearance-library", "#/publish": "publish",
     "#/search": "dashboard", "#/profile": "settings",
+    "#/customizer": "customizer",
+    "#/headfooter": "headfooter", "#/links": "appearance-links",
+    "#/site-settings": "site-settings", "#/settings": "settings",
+    "#/settings/general": "site-settings", "#/settings/permalinks": "appearance-links",
+    "#/settings/database": "database", "#/content-types": "content-types",
+    "#/media-edit": "media-edit", "#/theme-library": "theme-library",
+    "#/site-editor": "site-editor", "#/database": "database",
+    "#/extensions": "extensions",
   };
 
   /* ---------------- Dashboard home ---------------- */
@@ -201,7 +209,7 @@
       if (visible["site-health"]) {
         holder.appendChild(card(ctx, "Site health", [
           h("p", { class: "sub", text: "Checks for this site, honestly reported — including anything Kelik cannot check from here." }),
-          btn(ctx, "Open site tools", function () { go(ctx, "sitetools"); }),
+          btn(ctx, "Open Sections library", function () { go(ctx, "appearance-library"); }),
         ]));
       }
       if (visible.shop) {
@@ -215,7 +223,7 @@
           h("p", { class: "sub", text: "New here? Add a page, write a post, or pick a theme — publish only goes live when the verify check passes." }),
           btn(ctx, "Pages", function () { go(ctx, "menus"); }),
           btn(ctx, "Posts", function () { go(ctx, "posts"); }),
-          btn(ctx, "Theme library", function () { go(ctx, "theme-library"); }),
+          btn(ctx, "Installed themes", function () { go(ctx, "theme-library"); }),
         ]));
       }
     }
@@ -244,17 +252,57 @@
     }
     return Math.max(1, 30 - gaps);
   }
+  /* Static list — keep in sync with the Studio nav (admin.js
+     Appearance group). One entry per screen under its current
+     name: Theme presets (built-in designs), Installed themes
+     (install/child/preview), Sections library. Base commands
+     from the server bundle are renamed + deduped by href in
+     paletteCommands(), so no screen ever appears twice.
+     Sections library / Links / Site settings open Site tools,
+     where those screens live. */
   var EXTRA_COMMANDS = [
+    { id: "dashboard", label: "Dashboard", group: "Screens", href: "#/dashboard", keywords: ["home", "overview", "at a glance"] },
+    { id: "pages", label: "Pages", group: "Screens", href: "#/pages", keywords: ["page", "edit page"] },
+    { id: "posts", label: "Posts", group: "Screens", href: "#/posts", keywords: ["blog", "article", "news"] },
+    { id: "media", label: "Media library", group: "Screens", href: "#/media", keywords: ["images", "photos", "files", "upload"] },
+    { id: "theme-presets", label: "Theme presets", group: "Screens", href: "#/themes", keywords: ["themes", "preset", "design", "colours", "fonts", "appearance"] },
+    { id: "installed-themes", label: "Installed themes", group: "Screens", href: "#/theme-library", keywords: ["theme library", "install theme", "child theme", "preview"] },
+    { id: "customizer", label: "Customizer / Global Styles", group: "Screens", href: "#/customizer", keywords: ["global styles", "brand colours", "site fonts", "identity", "whole site", "appearance"] },
+    { id: "sections-library", label: "Sections library", group: "Screens", href: "#/patterns", keywords: ["patterns", "sections", "reusable", "synced blocks"] },
+    { id: "site-editor", label: "Site editor", group: "Screens", href: "#/site-editor", keywords: ["templates", "header", "footer", "parts"] },
+    { id: "head-footer", label: "Head & Footer", group: "Screens", href: "#/headfooter", keywords: ["head", "footer", "meta", "scripts", "appearance"] },
+    { id: "links", label: "Links", group: "Screens", href: "#/links", keywords: ["permalinks", "redirects", "urls"] },
+    { id: "site-settings", label: "Site settings", group: "Screens", href: "#/site-settings", keywords: ["general", "language", "homepage", "search visibility"] },
+    { id: "settings", label: "Settings", group: "Settings", href: "#/settings", keywords: ["account", "password"] },
     { id: "content-types", label: "Content types", group: "Screens", href: "#/content-types", keywords: ["custom post type", "taxonomy", "fields", "entries"] },
     { id: "media-edit", label: "Edit media", group: "Screens", href: "#/media-edit", keywords: ["crop", "rotate", "resize", "flip", "image"] },
-    { id: "theme-library", label: "Theme library", group: "Screens", href: "#/theme-library", keywords: ["install theme", "child theme", "preview"] },
-    { id: "site-editor", label: "Site editor", group: "Screens", href: "#/site-editor", keywords: ["templates", "header", "footer", "parts"] },
-    { id: "booking-reminders", label: "Booking reminders", group: "Screens", href: "#/booking", keywords: ["reminder", "due", "whatsapp"] },
+    { id: "booking-reminders", label: "Booking reminders", group: "Screens", href: "#/booking", keywords: ["booking", "reminder", "due", "whatsapp"] },
   ];
+  /* Base commands whose screen was renamed in this Studio. */
+  var COMMAND_LABELS = {
+    themes: "Theme presets", patterns: "Sections library",
+    booking: "Booking reminders",
+  };
+  function paletteCommands() {
+    var seen = {};
+    return ((bundle && bundle.dashboard.commands) || []).concat(EXTRA_COMMANDS)
+      .map(function (item) {
+        return {
+          id: item.id, group: item.group, href: item.href,
+          label: COMMAND_LABELS[item.id] || item.label,
+          keywords: item.keywords || [],
+        };
+      })
+      .filter(function (item) {
+        if (seen[item.href]) return false;
+        seen[item.href] = true;
+        return true;
+      });
+  }
   function openPalette(ctx) {
     closePalette();
     var h = ctx.h;
-    var commands = ((bundle && bundle.dashboard.commands) || []).concat(EXTRA_COMMANDS);
+    var commands = paletteCommands();
     if (!bundle && ctx.state.siteId) {
       load(ctx).then(function () { if (paletteEl) openPalette(ctx); });
     }
@@ -277,11 +325,7 @@
       var item = results[index];
       if (!item) return;
       closePalette();
-      var view = {
-        "#/content-types": "content-types", "#/media-edit": "media-edit",
-        "#/theme-library": "theme-library", "#/site-editor": "site-editor",
-        "#/booking": "booking-reminders",
-      }[item.href] || TAB_FOR_HREF[item.href] || "dashboard";
+      var view = TAB_FOR_HREF[item.href] || "dashboard";
       go(ctx, view);
     }
     function draw() {
@@ -718,7 +762,7 @@
           showPlan().then(function (plan) {
             if (!plan) return;
             if (!window.confirm("Risk warning: apply this edit" +
-              (image.path ? " and replace " + image.path + " in the media library? The original pixels are overwritten (publish history can roll the site back)." : " and download the edited image?") +
+              (image.path ? " and replace " + image.path + " in the media library? The original pixels are overwritten (saved versions can roll the site back)." : " and download the edited image?") +
               "\n\nContinue?")) return;
             var current = document.createElement("canvas");
             current.width = image.width;
@@ -778,12 +822,12 @@
     }
   }
 
-  /* ---------------- Theme library ---------------- */
+  /* ---------------- Installed themes ---------------- */
   function renderThemeLibrary(main, ctx) {
     var h = ctx.h;
     if (!ctx.state.siteId) return ctx.needSite(main);
-    var holder = shell(ctx, main, "Theme library",
-      "Install themes, make a child theme with your own adjustments, preview before anything changes, and activate with a risk check. A theme changes layout, type scale, header and rhythm — not only colours.");
+    var holder = shell(ctx, main, "Installed themes",
+      "Themes installed on this site: install a theme, make a child theme with your own adjustments, preview before anything changes, and activate with a risk check. A theme changes layout, type scale, header and rhythm — not only colours. Built-in starting designs live under Appearance → Theme presets.");
     load(ctx).then(function (data) {
       if (!data.ok) return fail(ctx, holder, data.error);
       draw();
@@ -813,7 +857,7 @@
             if (!applied.ok) return say(false, applied.message || applied.error);
             return op(ctx, { op: "theme-activated", id: id }).then(function () {
               ui.themePreview = null;
-              draw("Theme activated as a draft — publish is verify-gated, and History can roll back.");
+              draw("Theme activated as a draft — publish is verify-gated, and saved versions can roll back.");
             });
           });
         });
@@ -843,7 +887,7 @@
           }),
           btn(ctx, "Activate", function () { activate(theme.id); }, true),
           theme.source !== "built-in" ? btn(ctx, "Delete", function () {
-            if (!window.confirm("Risk warning: delete this theme from the library? Pages keep their current design until you activate another theme.\n\nContinue?")) return;
+            if (!window.confirm("Risk warning: delete this installed theme? Pages keep their current design until you activate another theme.\n\nContinue?")) return;
             run({ op: "theme-delete", id: theme.id }, "Theme deleted.");
           }) : null,
         ]);

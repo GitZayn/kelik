@@ -18,7 +18,6 @@ import {
   generateSite,
   listDataTables,
   repairProjectFiles,
-  serializeProject,
   verifyDocument,
   COMPILER_VERSION,
   shopItemsFromSource,
@@ -69,8 +68,6 @@ import {
   serialiseComments,
   submitComment,
   listCategories,
-  listTags,
-  scheduleReport,
   searchMedia,
   buildSiteBundle,
   planSiteImport,
@@ -785,10 +782,11 @@ function renderData() {
   const tables = listDataTables(currentPage().source);
   const panel = $("#tab-data");
   if (tables.length === 0) {
-    panel.innerHTML = `<p class="prop-empty">No DATA tables on ${esc(currentPage().name)}. Add a <code>DATA "orders" GITHUB "owner/repo"</code> block with FIELD lines in the Source tab, then bind it with DATATABLE / DATAFORM.</p>`;
+    panel.innerHTML = `<h3>Data tables</h3><p class="prop-empty">No DATA tables on ${esc(currentPage().name)}. Add a <code>DATA "orders" GITHUB "owner/repo"</code> block with FIELD lines in the Source tab, then bind it with DATATABLE / DATAFORM.</p>`;
     return;
   }
   panel.innerHTML =
+    `<h3>Data tables</h3>` +
     `<p>DATA tables declared on <strong>${esc(currentPage().name)}</strong>. The role simulator above is preview-only — these backends enforce access on the server.</p>` +
     tables
       .map((table) => {
@@ -1629,7 +1627,7 @@ function renderUpdateBanner() {
   banner.innerHTML =
     `<strong>Kelik ${esc(status.latest)} is available</strong> (you have ${esc(status.current)}). ` +
     `<a href="${esc(status.changelogUrl)}" target="_blank" rel="noopener">What changed</a> · ` +
-    `Update with <code>${esc(status.command)}</code>, then rebuild — Studio switches only when the verify gate passes, with rollback from Publish history. ` +
+    `Update with <code>${esc(status.command)}</code>, then rebuild — Studio switches only when the verify gate passes, with rollback from Inbox &amp; history. ` +
     `<button class="btn btn-small" type="button" id="copyUpdateCmd">Copy update command</button>`;
   const btn = $("#copyUpdateCmd");
   if (btn) btn.addEventListener("click", () => {
@@ -1751,6 +1749,9 @@ function renderSettings() {
   const status = updateStatus(COMPILER_VERSION, latestVersion);
   const badgeOn = state.pages.some((page) => badgeFromSource(page.source));
   panel.innerHTML =
+    `<h3>Site settings</h3>` +
+    `<p>Site title and tagline, language, admin email, timezone, date format, homepage choice, permalink structure and search-engine visibility for the whole website.</p>` +
+    `<div class="shop-actions"><button class="btn" type="button" id="openSiteSettings">Open Site settings</button></div>` +
     `<h3>Verified badge</h3>` +
     `<p>Show the small “Built with Kelik · verified” badge in this website’s footer. It is off for new websites; turning it on or off applies to every page of this website only.</p>` +
     `<label class="check-line"><input type="checkbox" id="badgeToggle"${badgeOn ? " checked" : ""}> Show verified badge</label>` +
@@ -1786,6 +1787,7 @@ function renderSettings() {
     `<div class="shop-actions"><button class="btn btn-primary" type="submit">Show DNS records</button></div></form>` +
     `<div id="domainRecords"></div>`;
 
+  $("#openSiteSettings").addEventListener("click", () => openStudioTab("sitesettings"));
   $("#badgeToggle").addEventListener("change", (event) => {
     const on = event.target.checked;
     for (const page of state.pages) page.source = applyBadgeToSource(page.source, on);
@@ -2001,7 +2003,7 @@ function renderThemes() {
   const panel = $("#tab-themes");
   const current = localStorage.getItem("kelik-hosted-theme") || "";
   panel.innerHTML =
-    `<p><strong>Themes</strong> — six layout themes. Each changes the layout, type scale, header and rhythm, not only colours. Applying a theme rewrites the page style on every page; your words and photos stay. Preview updates instantly; publish is verify-gated, and version history can roll back.</p>` +
+    `<p><strong>Theme presets</strong> — six layout presets. Each changes the layout, type scale, header and rhythm, not only colours. Applying a preset rewrites the page style on every page; your words and photos stay. Preview updates instantly; publish is verify-gated, and version history can roll back.</p>` +
     `<div class="theme-grid">` +
     THEME_PRESETS.map((preset) =>
       `<article class="theme-card"><div class="theme-swatch" style="background:${preset.palette.paper};color:${preset.palette.ink};border:1px solid ${preset.palette.surface}">` +
@@ -2009,7 +2011,7 @@ function renderThemes() {
       `<strong style="display:block;font-size:20px;margin-top:8px">${esc(preset.name)}</strong>` +
       `<span style="color:${preset.palette.muted};font-size:13px">${esc(preset.layout.containerWidth)} · headings ${esc(preset.layout.headingAlign)}</span></div>` +
       `<p>${esc(preset.description)}</p>` +
-      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply theme"}</button></article>`).join("") +
+      `<button class="btn btn-small ${current === preset.id ? "" : "btn-primary"}" type="button" data-apply-theme="${preset.id}">${current === preset.id ? "Applied — apply again" : "Apply preset"}</button></article>`).join("") +
     `</div>` +
     `<h3>Your own theme</h3>` +
     `<p>Import a <code>kelik-theme.json</code> file (validated before anything changes; scripts and unsafe values are refused), or export the current theme to reuse elsewhere.</p>` +
@@ -2018,7 +2020,7 @@ function renderThemes() {
     `<p id="themeNote" class="prop-empty"></p>`;
   panel.querySelectorAll("[data-apply-theme]").forEach((btn) => btn.addEventListener("click", () => {
     const preset = THEME_PRESETS.find((t) => t.id === btn.dataset.applyTheme);
-    if (!riskConfirm(`Apply the "${preset.name}" theme?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is.", "You can roll back from Inbox & versions after publishing."])) return;
+    if (!riskConfirm(`Apply the "${preset.name}" preset?`, ["Layout, fonts and colours will change on every page.", "Your content stays exactly as it is.", "You can roll back from Inbox & history after publishing."])) return;
     for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
     localStorage.setItem("kelik-hosted-theme", preset.id);
     refresh(); renderThemes();
@@ -2162,11 +2164,13 @@ const remainingScreens = createRemainingScreens({
 remainingScreens.mountCommandPalette();
 
 /* ------------------------------------------------------------------ */
-/* Manage: users/roles, comments, posts depth, media, transfer        */
+/* Users, comments & media (tab id stays "manage" for deep links)     */
 /* Same shared models as editor Studio (src/studio/* via lib). This    */
 /* hosted Studio keeps its working copy in this browser, so accounts  */
 /* and comments here are local to this browser until the website's   */
 /* own database Studio is connected — said plainly, never faked.      */
+/* Posts live only in the Posts tab (one post store) and whole-site   */
+/* export/import only in the top bar — neither is duplicated here.    */
 /* ------------------------------------------------------------------ */
 
 function manageCommentsStore() {
@@ -2181,6 +2185,9 @@ function saveManageComments(store) {
   try { localStorage.setItem("kelik-comments", serialiseComments(store)); } catch { /* in-memory */ }
 }
 
+/** Seed source only: posts shipped inside the project files. The
+ *  Posts tab store is the one live post store; this is read once
+ *  to seed it, never shown as a second posts list. */
 function managePosts() {
   const raw = state.files && state.files["blog/posts.json"];
   if (!raw) return [];
@@ -2192,10 +2199,6 @@ function renderManage() {
   if (!panel) return;
   const commentStore = manageCommentsStore();
   const counts = commentCounts(commentStore);
-  const posts = managePosts();
-  const categories = listCategories(posts);
-  const tags = listTags(posts);
-  const schedule = scheduleReport(posts, new Date());
   const mediaEntries = Object.keys(state.files || {})
     .filter((path) => /^(assets|images)\//.test(path))
     .map((path) => ({
@@ -2206,12 +2209,12 @@ function renderManage() {
   const shownMedia = searchMedia(mediaEntries, { query: mediaQuery, sort: "name" });
 
   panel.innerHTML =
-    `<p><strong>Manage</strong> — users &amp; roles, comments, posts, media and whole-site export/import, using the same models as the database-backed Studio. This hosted copy works in your browser: comments and roles shown here are local to this browser until this website's own database Studio is connected.</p>` +
+    `<p><strong>Users, comments &amp; media</strong> — users &amp; roles, comment moderation and the media files in this browser copy, using the same models as the database-backed Studio. Posts are managed in the Posts tab; whole-site export/import is in the top bar. This hosted copy works in your browser: comments and roles shown here are local to this browser until this website's own database Studio is connected.</p>` +
     `<h3>Users &amp; roles</h3>` +
     `<ul>${STUDIO_ROLES.map((role) => `<li><strong>${esc(role)}</strong> — ${esc(ROLE_LABELS[role])}<br><span class="prop-empty">Can: ${esc(capabilitiesFor(role).join(", "))}</span></li>`).join("")}</ul>` +
     `<p class="prop-empty">Invites and password resets are issued from the database-backed Studio (Users screen), where logins live in this website's own database. Invite/reset codes are shown once and stored only as hashes.</p>` +
     `<h3>Comments (${counts.pending} waiting · ${counts.approved} approved · ${counts.spam} spam · ${counts.trash} trash)</h3>` +
-    `<form id="manageCommentForm"><label>Post slug <input name="postSlug" required value="${esc(posts[0]?.slug || "hello")}"></label>` +
+    `<form id="manageCommentForm"><label>Post slug <input name="postSlug" required value="${esc(hostedPostsLoad().posts[0]?.slug || "hello")}"></label>` +
     `<label>Your name <input name="author" required></label>` +
     `<label>Email (never shown) <input name="email" type="email" required></label>` +
     `<label>Comment <input name="body" required></label>` +
@@ -2226,25 +2229,11 @@ function renderManage() {
           `<div>${["approve", "hold", "spam", "trash"].map((action) =>
             `<button class="btn btn-quiet" type="button" data-manage-comment="${esc(c.id)}" data-manage-action="${action}">${action}</button>`).join(" ")}</div></article>`,
         ).join("")) +
-    `<h3>Posts</h3>` +
-    (posts.length === 0
-      ? `<p class="prop-empty">No blog posts in this browser copy yet. Posts, categories, tags, featured posts, scheduling and revisions are managed in the database-backed Studio (Posts screen); featured posts sort first and scheduled posts stay hidden until their date.</p>`
-      : `<p>${schedule.live} live · ${schedule.drafts} draft(s) · ${schedule.scheduled.length} scheduled${schedule.nextPublishAt ? ` · next: ${esc(new Date(schedule.nextPublishAt).toLocaleString())}` : ""}</p>` +
-        `<p>Categories: ${esc(categories.map((c) => `${c.name} (${c.count})`).join(", ") || "none")}<br>Tags: ${esc(tags.map((t) => `${t.name} (${t.count})`).join(", ") || "none")}</p>` +
-        `<ul>${posts.map((p) => `<li>${esc(p.title)}${p.featured ? " · Featured" : ""} · ${esc(p.status)}</li>`).join("")}</ul>`) +
     `<h3>Media</h3>` +
     `<form id="manageMediaForm"><label>Search media <input name="query" type="search" value="${esc(mediaQuery)}" placeholder="Name, folder, description"></label><button class="btn" type="submit">Search</button></form>` +
     (mediaEntries.length === 0
       ? `<p class="prop-empty">No media files in this browser copy. Folders, search and bulk alt text are in the database-backed Studio (Media screen); folders organise the library only and never move files.</p>`
-      : `<p>${shownMedia.length} of ${mediaEntries.length} file(s)</p><ul>${shownMedia.map((m) => `<li>${esc(m.path)}</li>`).join("")}</ul>`) +
-    `<h3>Export / Import whole site</h3>` +
-    `<p>Export contains content and settings only — never logins, passwords or database credentials. Import shows a plan and risk warning first and never changes this website's selected database.</p>` +
-    `<div><button class="btn" type="button" id="manageExportZip">Download .zip</button> ` +
-    `<button class="btn btn-quiet" type="button" id="manageExportJson">Download .json</button></div>` +
-    `<form id="manageImportForm"><label>Import file (.zip or .json) <input name="file" type="file" accept=".zip,.json"></label>` +
-    `<button class="btn" type="submit">Check import plan</button></form>` +
-    `<p id="manageTransferStatus" role="status">${esc(renderManage.transferStatus || "")}</p>` +
-    `<div id="manageImportPlan"></div>`;
+      : `<p>${shownMedia.length} of ${mediaEntries.length} file(s)</p><ul>${shownMedia.map((m) => `<li>${esc(m.path)}</li>`).join("")}</ul>`);
 
   panel.querySelector("#manageCommentForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2277,118 +2266,90 @@ function renderManage() {
     renderManage.mediaQuery = String(new FormData(event.target).get("query") || "");
     renderManage();
   });
+}
 
-  const collectBundle = () => {
-    const files = [{
-      path: "kelik.json",
-      content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })) }, null, 2),
-      encoding: "utf8",
-    }];
-    for (const page of state.pages) {
-      files.push({ path: page.file.startsWith("src/") ? page.file : `src/${page.file}`, content: page.source, encoding: "utf8" });
+/* Whole-site transfer — the top bar Export/Import is the single
+ * entry. Export is the whole-site bundle (content + settings,
+ * never logins or credentials); Import accepts that bundle
+ * (.zip or .json, plan + risk check first) and older pages-only
+ * project .json files, so earlier exports still open. */
+function collectSiteBundle() {
+  const files = [{
+    path: "kelik.json",
+    content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })) }, null, 2),
+    encoding: "utf8",
+  }];
+  for (const page of state.pages) {
+    files.push({ path: page.file.startsWith("src/") ? page.file : `src/${page.file}`, content: page.source, encoding: "utf8" });
+  }
+  for (const [path, content] of Object.entries(state.files || {})) {
+    if (typeof content === "string" && !files.some((f) => f.path === path)) {
+      files.push({ path, content, encoding: "utf8" });
     }
-    for (const [path, content] of Object.entries(state.files || {})) {
-      if (typeof content === "string" && !files.some((f) => f.path === path)) {
-        files.push({ path, content, encoding: "utf8" });
-      }
-    }
-    return buildSiteBundle({ siteName: state.projectName, files });
-  };
-  const download = (filename, blob) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  };
-  panel.querySelector("#manageExportZip")?.addEventListener("click", () => {
-    download("kelik-site-export.zip", new Blob([siteBundleToZip(collectBundle())], { type: "application/zip" }));
-    renderManage.transferStatus = "Export downloaded — content and settings only, never logins or credentials.";
-    renderManage();
-  });
-  panel.querySelector("#manageExportJson")?.addEventListener("click", () => {
-    download("kelik-site-export.json", new Blob([JSON.stringify(collectBundle(), null, 2)], { type: "application/json" }));
-    renderManage.transferStatus = "Export downloaded — content and settings only, never logins or credentials.";
-    renderManage();
-  });
-  panel.querySelector("#manageImportForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const file = event.target.querySelector('input[name="file"]')?.files?.[0];
-    const planHolder = panel.querySelector("#manageImportPlan");
-    if (!file || !planHolder) {
-      renderManage.transferStatus = "Choose an export file first.";
-      renderManage();
-      return;
-    }
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const isZip = bytes.length > 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
-      const bundle = isZip
-        ? siteBundleFromZip(bytes)
-        : JSON.parse(new TextDecoder().decode(bytes));
-      const existing = ["kelik.json", ...state.pages.map((p) => (p.file.startsWith("src/") ? p.file : `src/${p.file}`)), ...Object.keys(state.files || {})];
-      const plan = planSiteImport(bundle, existing);
-      planHolder.innerHTML =
-        `<article class="data-table-card"><strong>Import plan — ${esc(plan.siteName)}</strong>` +
-        `<p>${plan.totalFiles} file(s): ${plan.overwrite.length} replace existing, ${plan.create.length} new.</p>` +
-        `<ul>${plan.riskLines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` +
-        `<button class="btn" type="button" id="manageImportApply">I understand the risk — import into this browser copy</button></article>`;
-      planHolder.querySelector("#manageImportApply")?.addEventListener("click", () => {
-        if (!window.confirm("Risk warning: " + plan.riskLines.join(" "))) return;
-        state.files = state.files || {};
-        for (const entry of bundle.files) {
-          if (entry.encoding === "utf8") state.files[entry.path] = entry.content;
-        }
-        const pageFiles = bundle.files.filter((f) => f.encoding === "utf8" && f.path.endsWith(".kelik"));
-        if (pageFiles.length > 0) {
-          state.pages = pageFiles.map((f) => ({
-            name: f.path.split("/").pop().replace(/\.kelik$/, ""),
-            file: f.path,
-            path: f.path.replace(/^src\//, "").replace(/\.kelik$/, ".html"),
-            source: f.content,
-          }));
-          state.current = 0;
-        }
-        save();
-        renderManage.transferStatus = `Imported ${plan.totalFiles} file(s) into this browser copy. Logins and the selected database are unchanged. Check the site, then publish.`;
-        renderManage();
-      });
-    } catch (err) {
-      renderManage.transferStatus = err instanceof Error ? err.message : "That import file was not understood.";
-      renderManage();
-    }
-  });
+  }
+  return buildSiteBundle({ siteName: state.projectName, files });
+}
+
+function importSiteBundle(bundle) {
+  const existing = ["kelik.json", ...state.pages.map((p) => (p.file.startsWith("src/") ? p.file : `src/${p.file}`)), ...Object.keys(state.files || {})];
+  const plan = planSiteImport(bundle, existing);
+  if (!riskConfirm(`Import "${plan.siteName}" into this browser copy?`, [
+    `${plan.totalFiles} file(s): ${plan.overwrite.length} replace existing, ${plan.create.length} new.`,
+    ...plan.riskLines,
+  ])) return false;
+  state.files = state.files || {};
+  for (const entry of bundle.files) {
+    if (entry.encoding === "utf8") state.files[entry.path] = entry.content;
+  }
+  const pageFiles = bundle.files.filter((f) => f.encoding === "utf8" && f.path.endsWith(".kelik"));
+  if (pageFiles.length > 0) {
+    state.pages = pageFiles.map((f) => ({
+      name: f.path.split("/").pop().replace(/\.kelik$/, ""),
+      file: f.path,
+      path: f.path.replace(/^src\//, "").replace(/\.kelik$/, ".html"),
+      source: f.content,
+    }));
+    state.current = 0;
+    state.selected = 0;
+  }
+  if (bundle.siteName) state.projectName = bundle.siteName;
+  refresh();
+  toast(`Imported ${plan.totalFiles} file(s) into this browser copy — logins and the selected database are unchanged. Check the site, then publish.`);
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
 /* Appearance hub + Posts admin depth                                  */
-/* Appearance groups the existing screens (Themes, Customizer /        */
-/* Global Styles, Menus, Widgets, Head & Footer) — no dead links,      */
-/* every card opens the real screen. Posts mirrors the shared pure     */
+/* Appearance is the single entry to the look-and-layout screens
+/* (Theme presets, Installed themes, Customizer, Menus, Widgets,
+/* Sections library, Head & Footer, Site editor, Links) — none of
+/* them also has a top tab. No dead links: every card opens the
+/* real screen through openStudioTab/switchTab. Posts mirrors the shared pure     */
 /* model in src/studio/posts-admin.ts (search/filter/bulk/quick-edit/  */
 /* permalink/validation); hosted posts live in this browser until the  */
 /* website's own database Studio is connected — labelled, not faked.   */
 /* ------------------------------------------------------------------ */
 
+/** Open a Studio screen by id. Works whether or not the screen has
+ *  a top tab button — hub-card screens (Appearance, Site settings)
+ *  deliberately have none, so this must not depend on clicking one. */
 function openStudioTab(name) {
-  const btn = document.querySelector(`.tab-btn[data-tab="${name}"]`);
-  if (btn) { btn.click(); return true; }
-  switchTab(name);
-  return false;
+  return switchTab(name);
 }
 
 function renderAppearance() {
   const panel = $("#tab-appearance");
   if (!panel) return;
   const cards = [
-    ["themes", "Themes", "Six layout themes — layout, type scale, header and rhythm, not only colours. Import/export your own theme."],
+    ["themes", "Theme presets", "Six layout presets — layout, type scale, header and rhythm, not only colours. Import/export your own theme."],
+    ["theme-library", "Installed themes", "Install themes, create a child theme, preview and activate with a risk check."],
     ["design", "Customizer / Global Styles", "Brand colours, fonts, heading sizes, buttons, spacing and site identity, applied to every page."],
     ["sitemenus", "Menus", "Named menus with nested items and custom links, assigned to header, footer, sidebar and mobile locations."],
     ["widgets", "Widgets", "Small blocks around the page — text, links, contact details, an image or a menu — per widget area."],
+    ["library", "Sections library", "Reusable sections and synced blocks — save a section once, insert it on any page, edit synced copies everywhere at once."],
     ["headfooter", "Head & Footer", "Custom head links/meta and footer content, per page or site-wide, with a risk check before saving."],
-    ["theme-library", "Theme library", "Install themes, create a child theme, preview and activate with a risk check."],
     ["site-editor", "Site editor", "Templates for home, single, archive and 404, plus header/footer parts and assignments."],
+    ["links", "Links", "Page addresses (permalinks) and redirects — rename an address and the old one keeps working."],
   ];
   panel.innerHTML =
     `<p><strong>Appearance</strong> — everything that decides how your site looks, in one place. Each card opens the real screen; changes preview instantly and publish is verify-gated.</p>` +
@@ -2747,14 +2708,19 @@ function renderPosts() {
 }
 
 
+/** Show one screen panel and render it. Panels without a top tab
+ *  button (Appearance hub cards, Site settings, site-tools screens)
+ *  are first-class: every .tab-panel is hidden except the target,
+ *  so no screen can stay visible underneath another. Returns false
+ *  (changing nothing) when the screen does not exist. */
 function switchTab(name) {
+  const target = $(`#tab-${name}`);
+  if (!target) return false;
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["dashboard", "content-types", "media-edit", "theme-library", "site-editor", "diagnostics", "qa", "deploy", "data", "pages", "posts", "appearance", "themes", "shop", "database", "inbox", "manage", "headfooter", "seo", "booking", "forms", "api", "health", "settings", "source"].forEach((tab) => {
-    const panel = $(`#tab-${tab}`);
-    if (!panel) return;
-    panel.hidden = tab !== name;
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.hidden = panel !== target;
   });
   if (name === "qa") renderQa();
   if (name === "deploy") renderDeploy();
@@ -2781,6 +2747,10 @@ function switchTab(name) {
   if (name === "settings") renderSettings();
   if (name === "source") renderSource();
   if (name === "diagnostics") renderDiagnostics();
+  // Site-tools screens (library/design/sitemenus/widgets/
+  // sitesettings/links) register their renderers here.
+  window.__kelikSiteToolsScreens?.[name]?.();
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3018,12 +2988,13 @@ function init() {
   });
 
   $("#exportBtn").addEventListener("click", () => {
-    const project = {
-      name: state.projectName,
-      pages: state.pages.map((p) => ({ name: p.name, source: p.source })),
-    };
-    download(`${slugify(state.projectName)}-studio-project.json`, serializeProject(project), "application/json");
-    toast("Project exported (pages only — generated layouts/styles stay in Studio)");
+    try {
+      download(`${slugify(state.projectName)}-site-export.zip`,
+        siteBundleToZip(collectSiteBundle()), "application/zip");
+      toast("Whole site exported (.zip) — content and settings only, never logins or credentials");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+    }
   });
 
   $("#importBtn").addEventListener("click", () => $("#importFile").click());
@@ -3032,7 +3003,21 @@ function init() {
     event.target.value = "";
     if (!file) return;
     try {
-      const project = deserializeProject(await file.text());
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const isZip = bytes.length > 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+      if (isZip) {
+        importSiteBundle(siteBundleFromZip(bytes));
+        return;
+      }
+      const text = new TextDecoder().decode(bytes);
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch { /* deserializeProject reports it below */ }
+      if (parsed && parsed.format === "kelik-site") {
+        importSiteBundle(parsed);
+        return;
+      }
+      // Older pages-only project export — still opens.
+      const project = deserializeProject(text);
       state = {
         ...state,
         projectName: project.name,
@@ -3077,5 +3062,5 @@ function init() {
   fetchLatestVersion().then((v) => { latestVersion = v; renderUpdateBanner(); }).catch(() => {});
 }
 
-window.__kelikBridge = { getState: () => state, save, refresh, toast, currentPage };
+window.__kelikBridge = { getState: () => state, save, refresh, toast, currentPage, openTab: openStudioTab };
 init();

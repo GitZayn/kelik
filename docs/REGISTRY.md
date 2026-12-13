@@ -46,7 +46,7 @@ command.
 
 ## The built-in registry
 
-The kelik package ships eight components in `registry/`:
+The kelik package ships twelve components in `registry/`:
 
 | Name | Component | What it does |
 | --- | --- | --- |
@@ -58,6 +58,10 @@ The kelik package ships eight components in `registry/`:
 | `faq` | `Faq` | Three questions in an accessible accordion |
 | `contact-form` | `ContactForm` | Enquiry form delivered via Web3Forms once a key is set |
 | `footer` | `Footer` | Brand, tagline, links (slot), copyright |
+| `process-steps` | `ProcessSteps` | Numbered process steps (1..n) with titles and text |
+| `mosaic-gallery` | `MosaicGallery` | Asymmetric photo grid: first photo spans 2x2, captions overlaid |
+| `stat-counters` | `StatCounters` | Three animated stat counters; final values are the real numbers you set |
+| `consent-banner` | `ConsentBanner` | Cookie consent banner: analytics stays off until the visitor accepts |
 
 Every component compiles standalone, is responsive (columns
 stack, the header collapses to the built-in hamburger), and

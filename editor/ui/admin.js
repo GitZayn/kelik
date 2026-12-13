@@ -303,16 +303,17 @@
     { id: "builder", label: "Builder", icon: "▦" },
     { id: "posts", label: "Posts", icon: "✒" },
     { id: "content-types", label: "Content types", icon: "▤" },
-    { id: "themes", label: "Themes", icon: "◑", group: "Appearance" },
-    { id: "theme-library", label: "Theme library", icon: "◑", group: "Appearance" },
+    { id: "themes", label: "Theme presets", icon: "◑", group: "Appearance" },
+    { id: "theme-library", label: "Installed themes", icon: "◑", group: "Appearance" },
     { id: "site-editor", label: "Site editor", icon: "⌗", group: "Appearance" },
     { id: "customizer", label: "Customizer / Global Styles", icon: "◐", group: "Appearance" },
     { id: "appearance-menus", label: "Menus", icon: "≣", group: "Appearance" },
     { id: "appearance-widgets", label: "Widgets", icon: "▦", group: "Appearance" },
+    { id: "appearance-library", label: "Sections library", icon: "▦", group: "Appearance" },
+    { id: "appearance-links", label: "Links", icon: "⇅", group: "Appearance" },
     { id: "headfooter", label: "Head & Footer", icon: "⌗", group: "Appearance" },
     { id: "comments", label: "Comments", icon: "✉" },
     { id: "media", label: "Media", icon: "▣" },
-    { id: "media-edit", label: "Edit media", icon: "▣" },
     { id: "shop", label: "Shop", icon: "◈" },
     { id: "booking-reminders", label: "Booking", icon: "✉" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
@@ -323,8 +324,8 @@
     { id: "transfer", label: "Export / Import", icon: "⇅" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
-    { id: "sitetools", label: "Site tools", icon: "▦" },
-    { id: "settings", label: "Settings", icon: "☰" },
+    { id: "site-settings", label: "Site settings", icon: "☰", group: "Settings" },
+    { id: "settings", label: "Account & badge", icon: "⚿", group: "Settings" },
   ];
 
   /* One-time per website: until its database is set up, Studio
@@ -387,7 +388,7 @@
         }));
       }
       items.push(h("button", {
-        class: "nav-btn" + (state.view === n.id ? " active" : ""),
+        class: "nav-btn" + (state.view === n.id || (n.id === "media" && state.view === "media-edit") ? " active" : ""),
         type: "button",
         style: n.group ? "padding-left:28px" : "",
         onclick: function () { state.view = n.id; renderShell(); },
@@ -407,7 +408,7 @@
     var main = h("main", { class: "main", id: "main" });
     var tabs = h("nav", { class: "bottom-tabs" }, navItems.map(function (n) {
       return h("button", {
-        class: state.view === n.id ? "active" : "",
+        class: state.view === n.id || (n.id === "media" && state.view === "media-edit") ? "active" : "",
         type: "button",
         onclick: function () { state.view = n.id; renderShell(); },
       }, [h("span", { class: "tab-ico", text: n.icon }), n.label.replace(" Website", "")]);
@@ -454,11 +455,18 @@
     if (state.view === "inbox") return renderInbox(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
-    if (state.view === "sitetools") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state });
     if (state.view === "customizer") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "design", heading: "Appearance — Customizer / Global Styles" });
     if (state.view === "appearance-menus") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "menus", heading: "Appearance — Menus" });
     if (state.view === "appearance-widgets") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "widgets", heading: "Appearance — Widgets" });
+    if (state.view === "appearance-library") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "library", heading: "Appearance — Sections library" });
+    if (state.view === "appearance-links") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "links", heading: "Appearance — Links" });
+    if (state.view === "site-settings") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state, initialTab: "settings", heading: "Settings — Site settings" });
     if (state.view === "settings") return renderSettings(main);
+    // Legacy combined view id: old hash aliases / dashboard links
+    // outside this file still land here. Send them to the single
+    // Sections library screen instead of a blank page; remove
+    // once those links point at the single-screen ids above.
+    if (state.view === "sitetools") { state.view = "appearance-library"; renderShell(); return; }
   }
 
   function needSite(main) {
@@ -1377,7 +1385,7 @@
       var data = currentData();
       body.appendChild(rowEditor(
         "Head links",
-        "rel + https address (+ optional type). Examples: alternate feed, icon, canonical, webmention. Stylesheets and scripts are refused here — they belong in Themes or a Custom code block.",
+        "rel + https address (+ optional type). Examples: alternate feed, icon, canonical, webmention. Stylesheets and scripts are refused here — they belong in Theme presets or a Custom code block.",
         data.links,
         [
           { key: "rel", label: "rel", placeholder: "alternate" },
@@ -1477,7 +1485,7 @@
 
   /* ---------- Settings ---------- */
   function renderSettings(main) {
-    main.appendChild(h("h1", { text: "Settings" }));
+    main.appendChild(h("h1", { text: "Account & badge" }));
     var err = h("div", {});
     var newPassword = textInput("", { type: "password", autocomplete: "new-password" });
     main.appendChild(h("div", { class: "card" }, [
@@ -2196,12 +2204,12 @@
     });
   }
 
-  /* ---------- Themes ---------- */
+  /* ---------- Theme presets ---------- */
   function renderThemes(main) {
     if (!state.siteId) return needSite(main);
-    main.appendChild(h("h1", { text: "Themes" }));
-    main.appendChild(h("p", { class: "sub", text: "One click restyles your whole website. Every theme is checked for readable colours on your content — anything too faint is adjusted automatically and explained. Applying a theme is a draft until you publish, and you can go back any time from Publish & History." }));
-    var holder = h("div", {}, [alertBox("info", "Loading themes…")]);
+    main.appendChild(h("h1", { text: "Theme presets" }));
+    main.appendChild(h("p", { class: "sub", text: "One click restyles your whole website with a ready-made preset. Every preset is checked for readable colours on your content — anything too faint is adjusted automatically and explained. Applying a theme is a draft until you publish, and you can go back any time from Publish & History." }));
+    var holder = h("div", {}, [alertBox("info", "Loading theme presets…")]);
     main.appendChild(holder);
     siteApi("/themes").then(function (data) {
       clear(holder);
@@ -2863,6 +2871,12 @@
     if (!state.siteId) return needSite(main);
     main.appendChild(h("h1", { text: "Media" }));
     main.appendChild(h("p", { class: "sub", text: "All your website photos in one place. Uploads are checked, resized for phones automatically, and ready to use anywhere. Photos without a description are flagged — descriptions help screen-reader visitors and Google." }));
+    main.appendChild(h("div", { class: "row" }, [
+      h("button", {
+        class: "btn", type: "button", text: "Edit media — crop, rotate, resize",
+        onclick: function () { state.view = "media-edit"; renderShell(); },
+      }),
+    ]));
     var holder = h("div", {}, [alertBox("info", "Loading your photos…")]);
     main.appendChild(holder);
     siteApi("/media").then(function (data) {
@@ -4487,9 +4501,9 @@
 
       function drawTools() {
         clear(toolsHolder);
-        // History panel: named steps, click to jump.
-        toolsHolder.appendChild(h("h3", { text: "History" }));
-        toolsHolder.appendChild(h("p", { class: "sub", text: "Steps from this Builder session — click one to jump back to it. Saved drafts and publish history live on the History screen." }));
+        // Session steps panel: named steps, click to jump.
+        toolsHolder.appendChild(h("h3", { text: "Session steps" }));
+        toolsHolder.appendChild(h("p", { class: "sub", text: "Steps from this Builder session — click one to jump back to it. Saved drafts and publish history live on the Publish screen." }));
         historySteps.forEach(function (step, idx) {
           var jump = h("button", {
             class: "btn btn-small btn-ghost", type: "button", text: "Jump here",

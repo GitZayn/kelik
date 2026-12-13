@@ -107,7 +107,7 @@ for (const [device, width, height] of [["desktop", 1440, 1000], ["mobile-390", 3
     document.querySelector('.tab-btn[data-tab="appearance"]').click();
     return document.querySelectorAll("[data-appearance-open]").length;
   });
-  check(`hosted ${device} appearance cards`, appearanceCards === 5);
+  check(`hosted ${device} appearance cards`, appearanceCards === 9);
   // every Appearance card opens a real, visible screen
   for (const target of ["themes", "design", "sitemenus", "widgets", "headfooter"]) {
     const visible = await hpage.evaluate((t) => {
@@ -146,7 +146,7 @@ for (const [device, width, height] of [["desktop", 1440, 1000], ["mobile-390", 3
   const overflow = await epage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check(`editor ${device} posts no-overflow`, overflow <= 1);
   await epage.screenshot({ path: join(out, `editor-posts-${device}.png`), fullPage: device === "desktop" });
-  for (const [label, shot] of [["Customizer / Global Styles", "customizer"], ["Menus", "menus"], ["Widgets", "widgets"], ["Themes", "themes"], ["Head & Footer", "headfooter"]]) {
+  for (const [label, shot] of [["Customizer / Global Styles", "customizer"], ["Menus", "menus"], ["Widgets", "widgets"], ["Theme presets", "themes"], ["Head & Footer", "headfooter"]]) {
     const btn = epage.locator(".sidebar .nav-btn", { hasText: label }).first();
     if (!(await btn.count())) { check(`editor ${device} appearance ${label} present`, false); continue; }
     // On phones the sidebar is hidden and the same items live in

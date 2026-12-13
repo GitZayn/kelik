@@ -1,7 +1,7 @@
 /**
  * Kelik Studio (hosted) — parity-remaining screens: Dashboard
- * home, Content types, Media edit, Theme library, Site editor,
- * booking reminders, the top toolbar and the Ctrl+K command
+ * home, Content types, Media edit, Installed themes, Site
+ * editor, booking reminders, the top toolbar and the Ctrl+K command
  * palette. Each screen renders a pure model from lib/studio/*.js
  * (the same code the tests cover and the editor Studio uses).
  *
@@ -107,7 +107,7 @@ export function createRemainingScreens(ctx) {
       welcome: `<div class="shop-card"><h4>Welcome</h4><p>New here? Add a page, write a post, or pick a theme — publish only goes live when the verify check passes.</p>
         <button class="btn btn-small" type="button" data-dash-open="pages">Pages</button>
         <button class="btn btn-small" type="button" data-dash-open="posts">Posts</button>
-        <button class="btn btn-small" type="button" data-dash-open="themes">Themes</button></div>`,
+        <button class="btn btn-small" type="button" data-dash-open="themes">Theme presets</button></div>`,
     };
 
     panel.innerHTML =
@@ -171,24 +171,67 @@ export function createRemainingScreens(ctx) {
   }
 
   /* ---------------- Command palette (Ctrl+K) ---------------- */
+  /* Static list — keep in sync with the Studio nav (index.html /
+   * app.js Appearance hub). One entry per screen, under its
+   * current name: Theme presets (built-in designs), Installed
+   * themes (install/child/preview), Sections library. Alias
+   * entries share the href of a base command from
+   * lib/studio/dashboard.js (Themes / Patterns / Booking) so the
+   * new names are searchable; results are renamed and deduped
+   * by href below, so no screen ever appears twice. */
   const EXTRA_COMMANDS = [
-    { id: "dashboard-home", label: "Dashboard home", group: "Screens", href: "#/dashboard", keywords: ["home", "overview"] },
+    { id: "appearance", label: "Appearance", group: "Screens", href: "#/appearance", keywords: ["design", "look", "hub"] },
+    { id: "theme-presets", label: "Theme presets", group: "Screens", href: "#/themes", keywords: ["themes", "preset", "design", "colours", "fonts"] },
+    { id: "installed-themes", label: "Installed themes", group: "Screens", href: "#/theme-library", keywords: ["theme library", "install theme", "child theme", "preview theme"] },
+    { id: "customizer", label: "Customizer / Global Styles", group: "Screens", href: "#/customizer", keywords: ["global styles", "brand colours", "site fonts", "identity", "whole site"] },
+    { id: "sections-library", label: "Sections library", group: "Screens", href: "#/patterns", keywords: ["patterns", "sections", "reusable", "synced blocks"] },
+    { id: "site-editor", label: "Site editor", group: "Screens", href: "#/site-editor", keywords: ["templates", "header", "footer", "parts"] },
+    { id: "head-footer", label: "Head & Footer", group: "Screens", href: "#/headfooter", keywords: ["head", "footer", "meta", "scripts"] },
     { id: "content-types", label: "Content types", group: "Screens", href: "#/content-types", keywords: ["custom post type", "taxonomy", "fields", "entries"] },
     { id: "media-edit", label: "Edit media", group: "Screens", href: "#/media-edit", keywords: ["crop", "rotate", "resize", "flip", "image"] },
-    { id: "theme-library", label: "Theme library", group: "Screens", href: "#/theme-library", keywords: ["install theme", "child theme", "preview theme"] },
-    { id: "site-editor", label: "Site editor", group: "Screens", href: "#/site-editor", keywords: ["templates", "header", "footer", "parts"] },
-    { id: "booking-reminders", label: "Booking reminders", group: "Screens", href: "#/booking", keywords: ["reminder", "due", "whatsapp"] },
+    { id: "booking-reminders", label: "Booking & reminders", group: "Screens", href: "#/booking", keywords: ["booking", "appointments", "reminder", "due", "whatsapp"] },
+    { id: "links", label: "Links", group: "Screens", href: "#/links", keywords: ["permalinks", "redirects", "urls"] },
+    { id: "site-settings", label: "Site settings", group: "Screens", href: "#/site-settings", keywords: ["general", "language", "homepage", "search visibility"] },
+    { id: "settings", label: "Settings", group: "Settings", href: "#/settings", keywords: ["badge", "email", "account"] },
+    { id: "seo", label: "SEO", group: "Screens", href: "#/seo", keywords: ["search", "meta", "sitemap"] },
+    { id: "forms", label: "Forms", group: "Screens", href: "#/forms", keywords: ["form builder", "contact form"] },
+    { id: "database", label: "Database", group: "Screens", href: "#/database", keywords: ["mysql", "postgres", "connection"] },
   ];
+  /* Base commands whose screen was renamed; applied to results. */
+  const COMMAND_LABELS = {
+    themes: "Theme presets", patterns: "Sections library",
+    booking: "Booking & reminders", menus: "Menus", widgets: "Widgets",
+  };
   const TAB_FOR_HREF = {
     "#/dashboard": "dashboard", "#/pages": "pages", "#/posts": "posts",
-    "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "media-edit",
-    "#/media/upload": "media-edit", "#/comments": "manage", "#/menus": "appearance",
-    "#/widgets": "appearance", "#/themes": "themes", "#/patterns": "appearance",
+    "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "manage",
+    "#/media/upload": "media-edit", "#/comments": "manage", "#/menus": "sitemenus",
+    "#/widgets": "widgets", "#/themes": "themes", "#/patterns": "library",
     "#/users": "manage", "#/shop": "shop", "#/booking": "booking",
     "#/inbox": "inbox", "#/site-health": "health", "#/publish": "deploy",
     "#/content-types": "content-types", "#/media-edit": "media-edit",
     "#/theme-library": "theme-library", "#/site-editor": "site-editor",
+    "#/appearance": "appearance", "#/customizer": "design",
+    "#/headfooter": "headfooter", "#/links": "links",
+    "#/site-settings": "sitesettings", "#/settings": "settings",
+    "#/seo": "seo", "#/forms": "forms", "#/database": "database",
+    "#/settings/general": "sitesettings", "#/settings/permalinks": "links",
+    "#/settings/database": "database", "#/profile": "settings",
+    "#/search": "dashboard",
   };
+  /* Rename + dedupe search results so each screen shows once,
+   * under its current name, whichever alias matched. */
+  function paletteResults(query) {
+    const seen = new Set();
+    return searchCommands(query, { role: role(), extra: EXTRA_COMMANDS, limit: 60 })
+      .map((r) => ({ ...r, item: { ...r.item, label: COMMAND_LABELS[r.item.id] || r.item.label } }))
+      .filter((r) => {
+        if (seen.has(r.item.href)) return false;
+        seen.add(r.item.href);
+        return true;
+      })
+      .slice(0, 12);
+  }
   let paletteEl = null;
   function closeCommandPalette() {
     paletteEl?.remove();
@@ -197,7 +240,7 @@ export function createRemainingScreens(ctx) {
   function openCommandPalette() {
     closeCommandPalette();
     let selected = 0;
-    let results = searchCommands("", { role: role(), extra: EXTRA_COMMANDS });
+    let results = paletteResults("");
     paletteEl = document.createElement("div");
     paletteEl.className = "modal-backdrop";
     paletteEl.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Search Studio">
@@ -225,7 +268,7 @@ export function createRemainingScreens(ctx) {
       openTab(TAB_FOR_HREF[result.item.href] || "dashboard");
     };
     input.addEventListener("input", () => {
-      results = searchCommands(input.value, { role: role(), extra: EXTRA_COMMANDS });
+      results = paletteResults(input.value);
       selected = 0;
       draw();
     });
@@ -604,7 +647,7 @@ export function createRemainingScreens(ctx) {
   }
   renderMediaEdit.status = "";
 
-  /* ---------------- Theme library ---------------- */
+  /* ---------------- Installed themes ---------------- */
   let themePreview = null;
   function themeLibrary() {
     const builtIns = ctx.themePresets || [];
@@ -618,8 +661,8 @@ export function createRemainingScreens(ctx) {
     const library = themeLibrary();
     const themes = listThemes(library, builtIns);
     panel.innerHTML =
-      `<h3>Theme library</h3>
-       <p>Install themes, make a child theme with your own adjustments, preview before anything changes, and activate with a risk check. A theme changes layout, type scale, header and rhythm — not only colours.</p>
+      `<h3>Installed themes</h3>
+       <p>Themes installed on this site: install a theme, make a child theme with your own adjustments, preview before anything changes, and activate with a risk check. A theme changes layout, type scale, header and rhythm — not only colours. Built-in starting designs live under <strong>Appearance → Theme presets</strong>.</p>
        ${localNote}
        <p id="themeLibraryStatus" role="status">${esc(renderThemeLibrary.status || "")}</p>
        ${themePreview ? `<div class="shop-card"><h4>Previewing: ${esc(themePreview.theme.name)}</h4>
@@ -669,7 +712,7 @@ export function createRemainingScreens(ctx) {
         save(next);
         themePreview = null;
         if (ctx.applyThemePreset) ctx.applyThemePreset(resolveTheme(next, builtIns, id));
-        status(`Theme activated. Publish is verify-gated, and version history can roll back.`);
+        status(`Theme activated. Publish is verify-gated, and saved versions can roll back.`);
       } catch (err) { status(err.message); }
     };
     panel.querySelectorAll("[data-theme-preview]").forEach((btn) =>
@@ -683,7 +726,7 @@ export function createRemainingScreens(ctx) {
       btn.addEventListener("click", () => activate(btn.dataset.themeActivate)));
     panel.querySelectorAll("[data-theme-delete]").forEach((btn) =>
       btn.addEventListener("click", () => {
-        if (!confirm("Risk warning: delete this theme from the library? Pages keep their current design until you activate another theme.\n\nContinue?")) return;
+        if (!confirm("Risk warning: delete this installed theme? Pages keep their current design until you activate another theme.\n\nContinue?")) return;
         try { save(deleteTheme(themeLibrary(), btn.dataset.themeDelete)); status("Theme deleted."); }
         catch (err) { status(err.message); }
       }));
@@ -888,7 +931,8 @@ export function createRemainingScreens(ctx) {
     card.className = "shop-card";
     card.id = "bookingReminders";
     card.innerHTML =
-      `<h4>Booking reminders</h4>
+      `<h4>Reminders</h4>
+       <p class="prop-empty">Part of Booking &amp; reminders — appointments are above; this card is only the reminder rules and due queue.</p>
        <p>${esc(BOOKING_REMINDER_NOTE)}</p>
        <p id="reminderStatus" role="status">${esc(renderBookingReminders.status || "")}</p>
        <label class="check-line"><input type="checkbox" id="remindersEnabled"${config.enabled ? " checked" : ""}> Reminders on</label>

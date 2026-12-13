@@ -189,8 +189,20 @@ unless the owner chooses to delete them.
 
 ## 6. Publish to the registry
 
-The public registry lives in the `kelik-extensions` repository.
-To publish:
+Status, plainly: the public registry is **prepared but not yet
+published as a live hosted registry**. What exists today is a
+publish-ready copy inside the Kelik repo at
+`docs/kelik-extensions-repo/` — index, sources and hash-pinned
+zips for two verified extensions (`whatsapp-chat`,
+`opening-hours`, both by Zee Developers). Publishing that
+folder as the `kelik-extensions` repository is the remaining
+step; until then there is no live marketplace to browse, and
+installing from a local folder/zip (above) is the working path.
+The built-in component registry (`kelik add`, docs/REGISTRY.md)
+is separate and ships in the package today.
+
+Once the repository is published, publishing an extension
+works like this:
 
 1. Fork the repository and add your extension under
    `extensions/<your-name>/` (the same folder `kelik extension

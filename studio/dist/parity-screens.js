@@ -433,7 +433,7 @@ export function createParityScreens(ctx) {
         store("kelik-enquiries-formbuilder", [...existing, enquiry]);
         renderForms.status = result.spam.verdict === "review"
           ? `Accepted but flagged for review (${result.spam.reasons.join(" ")}) — see the Inbox.`
-          : "Accepted — see it in Inbox & versions.";
+          : "Accepted — see it in Inbox & history.";
       }
       renderForms();
     });

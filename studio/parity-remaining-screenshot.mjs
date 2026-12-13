@@ -154,7 +154,13 @@ for (const [device, width, height] of [["desktop", 1440, 1000], ["mobile-390", 3
     await hpage.waitForTimeout(300);
   }
   for (const tab of ["dashboard", "content-types", "media-edit", "theme-library", "site-editor", "booking"]) {
-    await hpage.evaluate((t) => document.querySelector(`.tab-btn[data-tab="${t}"]`).click(), tab);
+    await hpage.evaluate((t) => {
+      const btn = document.querySelector(`.tab-btn[data-tab="${t}"]`);
+      if (btn) { btn.click(); return; }
+      // Appearance-hub-only screens: open via the hub card.
+      document.querySelector('.tab-btn[data-tab="appearance"]')?.click();
+      document.querySelector(`[data-appearance-open="${t}"]`)?.click();
+    }, tab);
     await hpage.waitForTimeout(450);
     const panel = await hpage.evaluate((t) => {
       const el = document.querySelector(`#tab-${t}`);
@@ -184,7 +190,7 @@ for (const [device, width, height] of [["desktop", 1440, 1000], ["mobile-390", 3
     (document.querySelector("#sectionList")?.textContent || "") +
     (document.querySelector("#propPanel")?.textContent || "") +
     (document.querySelector("#palette")?.textContent || ""));
-  check(`hosted ${device} builder tools`, /History|Classes|Font/.test(builderText));
+  check(`hosted ${device} builder tools`, /Session steps|Classes|Font/.test(builderText));
   check(`hosted ${device} builder no-overflow`, (await overflowOf(hpage)) <= 1);
   await hpage.screenshot({ path: join(out, `hosted-builder-${device}.png`) });
   console.log("hosted", device, "consoleErrors", herr.length, herr.slice(0, 3));
@@ -218,12 +224,17 @@ for (const [device, width, height] of [["desktop", 1440, 1000], ["mobile-390", 3
   for (const [label, shot, needle] of [
     ["Dashboard", "dashboard", "At a glance"],
     ["Content types", "content-types", "Team members"],
-    ["Edit media", "media-edit", "Choose an image"],
-    ["Theme library", "theme-library", "Install a theme"],
+    ["Media", "media-edit", "Choose an image"],
+    ["Installed themes", "theme-library", "Install a theme"],
     ["Site editor", "site-editor", "Templates"],
     ["Booking", "booking", "Reminder rules"],
   ]) {
     check(`editor ${device} ${shot} nav`, await clickNav(label));
+    if (shot === "media-edit") {
+      await epage.waitForTimeout(800);
+      await epage.evaluate(() => [...document.querySelectorAll("#main button")]
+        .find((b) => b.textContent.includes("Edit media"))?.click());
+    }
     await epage.waitForFunction((n) =>
       (document.querySelector("#main")?.textContent || "").includes(n),
       needle, { timeout: 5000 }).catch(() => {});
@@ -242,7 +253,7 @@ for (const [device, width, height] of [["desktop", 1440, 1000], ["mobile-390", 3
   await epage.waitForTimeout(900);
   const eBuilder = await epage.evaluate(() => document.querySelector("#main")?.textContent || "");
   check(`editor ${device} builder tools`,
-    eBuilder.includes("History") && eBuilder.includes("Classes") &&
+    eBuilder.includes("Session steps") && eBuilder.includes("Classes") &&
     eBuilder.includes("Font library") && eBuilder.includes("Latest posts (query loop)"));
   check(`editor ${device} builder no-overflow`, (await overflowOf(epage)) <= 1);
   await epage.screenshot({ path: join(out, `editor-builder-${device}.png`) });

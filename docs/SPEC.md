@@ -66,7 +66,8 @@ conventional semantic HTML/CSS (§7.2); an opt-in canvas target draws
 the entire page on an HTML `<canvas>` element with a semantic mirror
 and Reader view (§7.1). Target selection is specified in §7.3.
 
-This document is the normative specification of Kelik v3.0: its alphabet,
+This document is the normative specification of Kelik (current
+spec version in the header above): its alphabet,
 lexical structure, grammar, meaning, output targets, diagnostics, project
 format, and security rules. The compiler implements it as
 Lexer → Parser → AST → Semantic Analysis → Code Generation.

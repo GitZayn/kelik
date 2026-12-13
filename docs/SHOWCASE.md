@@ -7,8 +7,10 @@ form — written in Kelik. `examples/showcase-driving-school/html-equivalent/`
 is the same site hand-written in HTML/CSS/JS. This document reports
 the measured comparison, including where Kelik does **not** win.
 
-All numbers measured with Kelik 2.0.0 (`kelik bench`, `kelik compile
---json`, `wc`). Kelik pages declare `BUDGET "12KB"` and
+All numbers in the tables below were measured with Kelik 2.0.0
+(`kelik bench`, `kelik compile --json`, `wc`) and are kept as a
+historical snapshot — output has grown since (see the
+re-measurement note at the end). Kelik pages declare `BUDGET "12KB"` and
 `BADGE TRUE`; output sizes include the embedded proof record
 (~1.1 KB per page) and the visible proof badge.
 
@@ -26,9 +28,11 @@ All numbers measured with Kelik 2.0.0 (`kelik bench`, `kelik compile
 
 Honest read: **a near-tie on raw line count.** Kelik's per-page
 lines are longer because each `.kelik` file repeats its `HEAD`,
-`STYLE`, header/nav and footer — Kelik 2.0 has no includes or
-templates, so shared chrome is copy-pasted (a real limitation for
-multi-page sites; see below). The HTML version amortises its CSS
+`STYLE`, header/nav and footer — Kelik 2.0 had no includes or
+templates, so shared chrome was copy-pasted. That limitation is
+obsolete: `INCLUDE`/`LAYOUT`/`PAGES` shipped in spec 3.5 and
+`COMPONENT`/`USE` templates in 3.8, so shared chrome is written
+once today; this showcase's sources still predate them. The HTML version amortises its CSS
 and JS across pages. What the line count hides is *what the lines
 can express*: every Kelik line is one of a closed vocabulary of
 commands, so a Kelik file either compiles or fails with a
@@ -136,10 +140,11 @@ supporting benefit, not the headline.
 
 ## Limitations this showcase exposes
 
-- **No includes/templates:** shared header/nav/footer/STYLE are
-  repeated in all four `.kelik` files. A header change means
-  editing four files. (The hand-written site shares one CSS/JS,
-  though its header markup is likewise repeated per page.)
+- **No includes/templates (obsolete, 2.0.0-era):** shared
+  header/nav/footer/STYLE were repeated in all four `.kelik`
+  files. Since spec 3.5 (`INCLUDE`/`LAYOUT`) and 3.8
+  (`COMPONENT`/`USE`) this is written once; the showcase
+  sources have not been rewritten to use them.
 - **Self-contained pages repeat their CSS** on every navigation;
   a shared external stylesheet would win on multi-page repeat
   visits. Kelik optimises for single-file pages.
@@ -150,3 +155,28 @@ supporting benefit, not the headline.
   backend in either); Kelik's `SUBMIT_FORM` validates required
   fields and shows a thank-you state, the hand-written JS does the
   same. A real site needs a form endpoint in both cases.
+
+## Re-measured with Kelik 3.20.11 (2026-12-13)
+
+Same showcase sources, programmatic `compile()` `stats.bytes` /
+`gzipBytes`, for current numbers alongside the 2.0.0 snapshot
+above:
+
+| Page | Kelik html target | gzip | Kelik canvas target | gzip |
+| --- | ---: | ---: | ---: | ---: |
+| Home | 7,386 B | 2,908 B | 62,376 B — over the declared 12 KB budget, KL3022 | — |
+| Prices | 7,787 B | 2,954 B | 60,164 B — over budget, KL3022 | — |
+| Recent passes | 7,817 B | 2,875 B | 62,741 B — over budget, KL3022 | — |
+| Contact | 11,779 B | 4,369 B | 62,127 B — over budget, KL3022 | — |
+
+Honest read, updated: Kelik's html pages are roughly **1.8–2.3×
+the 2.0.0 sizes** (proof record, accessibility claims, a11y
+baseline, interaction/form runtimes). Against the unchanged
+hand-written equivalent, a first visit is now about a tie
+(home 7,386 B in one request vs 7,258 B across three) and
+repeat visits favour the hand-written site's cached CSS/JS
+more clearly than in 2.0.0. The canvas target is far over this
+showcase's 12 KB budget and the budget contract refuses it —
+canvas is for pages that budget ≈45 KB+, not lightweight
+marketing pages. Lightweight output is a supporting benefit;
+the guarantees are the reason to use Kelik.

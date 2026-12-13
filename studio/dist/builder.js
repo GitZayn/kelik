@@ -320,7 +320,7 @@ export function createBuilder(host, els) {
     const entry = panelHistory.entries[panelHistory.index];
     history.reset(entry.source);
     host.setSourceDirect(entry.source);
-    host.toast(`History: ${entry.label}`);
+    host.toast(`Session step: ${entry.label}`);
   }
 
   /* ---------------- shell sync ---------------------------------- */
@@ -774,8 +774,12 @@ export function createBuilder(host, els) {
   }
 
 
-  /* ---- parity-remaining tools: layer/style, history, classes,
-   * fonts, templates (shared pure models from lib) ---- */
+  /* ---- parity-remaining tools: layer/style, session steps,
+   * classes (this page), fonts, layout files (shared pure
+   * models from lib). Whole-site design lives in Appearance ->
+   * Customizer / Global Styles; templates and header/footer
+   * parts live in the Site editor — these panels only point
+   * there, they are not second homes for them. ---- */
   function renderBuilderTools(index, path) {
     const source = host.getSource();
     const layer = layerMap().get(`${index}|${path}`);
@@ -797,7 +801,8 @@ export function createBuilder(host, els) {
       <p class="prop-note" data-tools-error role="alert"></p>
     </div>
     <div class="prop-group">
-      <h3>History</h3>
+      <h3>Session steps</h3>
+      <p class="prop-note">Edits made in this Builder session on this page. Saved versions and rollback are separate — use Save / Rollback in the Builder bar.</p>
       ${panelHistory.entries.length === 0
         ? '<p class="prop-empty">No edits yet this session.</p>'
         : `<ol class="history-list">${panelHistory.entries.map((entry, i) => `
@@ -805,7 +810,9 @@ export function createBuilder(host, els) {
           <p class="prop-note">Click a step to jump back or forward to it. Editing after a jump starts a new branch.</p>`}
     </div>
     <div class="prop-group">
-      <h3>Classes manager</h3>
+      <h3>Classes (this page)</h3>
+      <p class="prop-note">Reusable classes defined on this page only. Whole-site colours, fonts and spacing live in <strong>Appearance → Customizer / Global Styles</strong>.</p>
+      <div class="section-actions"><button class="icon-btn" type="button" data-open-screen="design">Open Customizer / Global Styles</button></div>
       ${classes.length === 0
         ? '<p class="prop-empty">No reusable classes on this page yet. Add one in Class &amp; ID above.</p>'
         : classes.map((c) => `
@@ -821,6 +828,7 @@ export function createBuilder(host, els) {
     </div>
     <div class="prop-group">
       <h3>Font library</h3>
+      <p class="prop-note">Applying a font here sets it on <strong>this page</strong>. The site-wide body and heading fonts are set in <strong>Appearance → Customizer / Global Styles</strong> and apply to every page.</p>
       <div class="prop-row"><label for="font-search">Search fonts</label>
       <input class="prop-input" id="font-search" data-font-search type="search" value="${esc(fontQuery)}" placeholder="e.g. serif, Inter, mono"></div>
       ${fonts.map((f) => `
@@ -832,9 +840,11 @@ export function createBuilder(host, els) {
         </span></div>`).join("") || '<p class="prop-empty">No fonts match that search.</p>'}
     </div>
     <div class="prop-group">
-      <h3>Templates</h3>
+      <h3>Layout files</h3>
+      <p class="prop-note">The layout and partial files behind this page, editable as source. Templates and shared header/footer parts have one home: <strong>Appearance → Site editor</strong>.</p>
+      <div class="section-actions"><button class="icon-btn" type="button" data-open-screen="site-editor">Open Site editor</button></div>
       ${templates.length === 0
-        ? '<p class="prop-empty">No layout/header/footer templates in this project yet. Templates appear here when the project has layout or partial files.</p>'
+        ? '<p class="prop-empty">No layout or partial files in this project yet. They appear here when the project has layout or partial files; create templates and header/footer parts in the Site editor.</p>'
         : templates.map((t) => `
         <div class="shop-row"><span><strong>${esc(t.name)}</strong> <span class="prop-note">${esc(t.kind)} · ${esc(t.file)} · used by ${t.usedBy.length} page(s)</span></span>
         <button class="icon-btn" type="button" data-template-edit="${esc(t.file)}">Edit</button></div>`).join("")}
@@ -842,7 +852,7 @@ export function createBuilder(host, els) {
         <p class="prop-note">${esc(templateEditWarning(editingTemplate))}</p>
         <textarea class="prop-input" data-template-source rows="10" spellcheck="false">${esc(editingTemplate.source)}</textarea>
         <div class="section-actions">
-          <button class="btn btn-small" type="button" data-template-save="${esc(editingTemplate.file)}">Save template</button>
+          <button class="btn btn-small" type="button" data-template-save="${esc(editingTemplate.file)}">Save layout file</button>
           <button class="icon-btn" type="button" data-template-cancel>Cancel</button>
         </div>` : ""}
     </div>`;
@@ -870,6 +880,27 @@ export function createBuilder(host, els) {
     });
     els.propPanel.querySelectorAll("[data-history-jump]").forEach((btn) => {
       btn.addEventListener("click", () => jumpHistory(Number(btn.dataset.historyJump)));
+    });
+    // Cross-links to the one home of whole-site design / templates.
+    // The shell owns navigation: click its tab button when present,
+    // otherwise point at the Appearance hub instead of dead-ending.
+    els.propPanel.querySelectorAll("[data-open-screen]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const wanted = btn.dataset.openScreen;
+        const tab = document.querySelector(`.tab-btn[data-tab="${wanted}"]`);
+        if (tab) { tab.click(); return; }
+        // Appearance is the single nav entry: open the hub, then
+        // its card for the wanted screen.
+        const hub = document.querySelector('.tab-btn[data-tab="appearance"]');
+        if (hub) {
+          hub.click();
+          document.querySelector(`[data-appearance-open="${wanted}"]`)?.click();
+          return;
+        }
+        host.toast(wanted === "site-editor"
+          ? "Open Appearance → Site editor for templates and header/footer parts."
+          : "Open Appearance → Customizer / Global Styles for whole-site design.");
+      });
     });
     els.propPanel.querySelectorAll("[data-class-rename]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -931,13 +962,13 @@ export function createBuilder(host, els) {
       const source = els.propPanel.querySelector("[data-template-source]")?.value ?? "";
       const files = host.getProjectFiles ? host.getProjectFiles() : {};
       const template = listTemplates(files).find((t) => t.file === file);
-      if (!template) { err("That template was not found in this project."); return; }
-      if (!confirm(`Risk warning: ${templateEditWarning(template)}\n\nSave this template?`)) return;
+      if (!template) { err("That layout file was not found in this project."); return; }
+      if (!confirm(`Risk warning: ${templateEditWarning(template)}\n\nSave this layout file?`)) return;
       try {
         const result = applyTemplateEdit(files, file, source);
         if (host.applyProjectFiles) host.applyProjectFiles(result.files);
         templateEditFile = "";
-        host.toast(`Template "${template.name}" saved`);
+        host.toast(`Layout file "${template.name}" saved`);
         renderProps();
       } catch (e) { err(e.message); }
     });
@@ -1094,7 +1125,7 @@ export function createBuilder(host, els) {
       }
     </div>
     <div class="prop-group">
-      <h3>CSS</h3>
+      <h3>Style (this element)</h3>
       ${
         isContainer
           ? `
@@ -1132,9 +1163,9 @@ export function createBuilder(host, els) {
     </div>
     <div class="prop-group">
       <h3>Class &amp; ID</h3>
-      <div class="prop-row"><label for="prop-CLASS">Classes</label>
-      <input class="prop-input" id="prop-CLASS" data-class-field type="text" list="site-classes" value="${esc((values.CLASS ?? "").split(/\s+/).filter((n) => n && !n.startsWith("studio-")).join(" "))}" placeholder="my-box featured"></div>
-      <datalist id="site-classes">${listSiteClasses(host.getSource()).filter((n) => !n.startsWith("studio-")).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <div class="prop-row"><label for="prop-CLASS">Classes on this block</label>
+      <input class="prop-input" id="prop-CLASS" data-class-field type="text" list="page-classes" value="${esc((values.CLASS ?? "").split(/\s+/).filter((n) => n && !n.startsWith("studio-")).join(" "))}" placeholder="my-box featured"></div>
+      <datalist id="page-classes">${listSiteClasses(host.getSource()).filter((n) => !n.startsWith("studio-")).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
       <p class="prop-note">Your own classes for this block — reuse a class to style many blocks the same way.</p>
       <div class="prop-row"><label for="prop-ID">ID</label>
       <input class="prop-input" id="prop-ID" data-id-field type="text" value="${esc(values.ID ?? "")}" placeholder="about-us"></div>
@@ -1142,7 +1173,7 @@ export function createBuilder(host, els) {
       <p class="prop-note" data-class-error role="alert"></p>
       <h3>Custom CSS (this page)</h3>
       <textarea class="prop-input" data-custom-css rows="5" spellcheck="false" placeholder=".my-box { color: #123456; padding: 24px; }">${esc(readCustomCss(host.getSource()))}</textarea>
-      <p class="prop-note">Scoped to your classes and stored in the page source. !important and external imports are refused; verify still checks contrast and speed.</p>
+      <p class="prop-note">Scoped to your classes and stored in this page's source only — it does not change other pages. Whole-site design lives in <strong>Appearance → Customizer / Global Styles</strong>. !important and external imports are refused; verify still checks contrast and speed.</p>
       <button class="btn btn-small" type="button" data-apply-css>Apply custom CSS</button>
     </div>
     ${renderBuilderTools(index, path)}`;
@@ -1167,7 +1198,7 @@ export function createBuilder(host, els) {
     if (cssBtn) cssBtn.addEventListener("click", () => {
       const css = els.propPanel.querySelector("[data-custom-css]").value;
       if (!confirm("Apply custom CSS to this page?\n\nIt is scoped to your classes. Custom CSS can still hurt contrast or layout — verify checks the page before publishing.\n\nContinue?")) return;
-      try { host.applyEdit(() => applyCustomCss(host.getSource(), css), { keepProps: true, message: "Custom CSS applied" }); }
+      try { host.applyEdit(() => applyCustomCss(host.getSource(), css), { keepProps: true, message: "Custom CSS applied to this page" }); }
       catch (err) { if (classError) classError.textContent = err.message; }
     });
 

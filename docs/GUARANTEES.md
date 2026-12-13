@@ -1,6 +1,8 @@
-# Kelik Guarantees (v3.10, Track A)
+# Kelik Guarantees (introduced v3.10, Track A; current spec 3.20)
 
-This document states precisely what Kelik 3.10 checks, what it
+This document states precisely what Kelik checks (the guarantee
+set landed in 3.10 and has grown since — e.g. total-page-weight
+budgets in 3.20; SPEC.md is normative where they differ), what it
 does not check, and where the checking models stop. It is the
 honest companion to SPEC.md §13.13. If a claim here and SPEC.md
 disagree, SPEC.md wins and this file is a bug.

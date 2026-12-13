@@ -12,7 +12,7 @@ one can and cannot do, and the exact contract between them.
 | Path | Input | Who understands it | Needs AI? | Status |
 | --- | --- | --- | --- | --- |
 | 1. Command transcripts | Spoken-style commands as text | A deterministic rule-based parser (`kelik voice`) | No | **Built (v2.3)** |
-| 2. Real microphone listening | Your actual voice | The browser (Web Speech API) turns speech into a transcript, then Path 1 parses it | No | Contract defined; the microphone UI lives in Kelik Studio (not built yet) |
+| 2. Real microphone listening | Your actual voice | The browser (Web Speech API) turns speech into a transcript, then Path 1 parses it | No | Contract defined; Kelik Studio is built, but the microphone capture UI is not wired into it yet |
 | 3. Free-form intent | "Make a website for my bakery with a menu and contact form" | An AI agent reading `grammar.json` + `AGENTS.md` | Yes — the agent | Works today with any capable agent |
 
 The deterministic parser in Path 1 **does not understand free-form
@@ -177,9 +177,11 @@ the parser does not invent one — those commands stay English.
 
 `kelik voice` consumes **text**. Turning a real voice into that text
 happens in the browser, in Kelik Studio (the web editor), using the
-Web Speech API (`SpeechRecognition`). Studio itself is **not built in
-this milestone** — this section is the integration contract it will
-implement, so the two halves meet cleanly.
+Web Speech API (`SpeechRecognition`). Kelik Studio itself is
+built and shipped (`kelik editor` + hosted Studio), but the
+microphone capture UI is **not wired into it yet** — this
+section is the integration contract it will implement, so the
+two halves meet cleanly.
 
 ### The contract
 

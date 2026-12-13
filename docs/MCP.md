@@ -90,7 +90,9 @@ deliberately not an MCP tool.
 
 ## Example session
 
-A real session against `kelik-mcp` 3.9.0 (abridged):
+A real session against `kelik-mcp` 3.9.0 (abridged; historical
+transcript — the current server reports its own version and
+serves 8 tools including `kelik_proof_report`):
 
 ```jsonc
 // → initialize

@@ -107,8 +107,15 @@ describe("parity-remaining UI wiring", () => {
     ]) {
       expect(hostedScreens, needle).toContain(needle);
     }
-    for (const tab of ["dashboard", "content-types", "media-edit", "theme-library", "site-editor"]) {
+    for (const tab of ["dashboard", "content-types", "media-edit"]) {
       expect(hostedIndex, tab).toContain(`data-tab="${tab}"`);
+      expect(hostedApp, tab).toContain(tab);
+    }
+    // Installed themes + Site editor live under the Appearance hub only
+    // (duplicate top tabs removed): panel + card, no tab button.
+    for (const tab of ["theme-library", "site-editor"]) {
+      expect(hostedIndex, tab).toContain(`id="tab-${tab}"`);
+      expect(hostedIndex, tab).not.toContain(`data-tab="${tab}"`);
       expect(hostedApp, tab).toContain(tab);
     }
     expect(hostedApp).toContain("createRemainingScreens");
@@ -117,12 +124,15 @@ describe("parity-remaining UI wiring", () => {
 
   it("editor nav, dispatch and screens are wired", () => {
     for (const view of [
-      "dashboard", "content-types", "media-edit", "theme-library",
+      "dashboard", "content-types", "theme-library",
       "site-editor", "booking-reminders",
     ]) {
       expect(editorAdmin, view).toContain(`id: "${view}"`);
       expect(editorAdmin, view).toContain(`state.view === "${view}"`);
     }
+    // Edit media is opened from the Media screen (duplicate nav removed).
+    expect(editorAdmin).not.toContain('id: "media-edit"');
+    expect(editorAdmin).toContain('state.view === "media-edit"');
     expect(editorAdmin).toContain("window.KelikParity");
     expect(editorAdmin).toContain("mountPalette");
     expect(editorIndex).toContain("parity-remaining.js");
