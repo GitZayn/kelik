@@ -11,7 +11,7 @@
  * The parser emits KL3005 and keeps the first block; see parser.ts.
  */
 import { error, warning } from "./diagnostics.js";
-import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
+import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, CURSORS, PLACEMENTS, QUERY_ORDERS, QUERY_POST_FIELDS, QUERY_PRODUCT_FIELDS, QUERY_SORTS, isValidTransition, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
 import { closestMatch } from "./fixes.js";
 import { getProp, walkBody } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
@@ -2795,6 +2795,7 @@ class Analyzer {
         this.checkDuplicateProps(props.filter((p) => p.name !== "DESTINATION"), "FORM");
         this.checkValueKinds(props, FORM_PROP_SPECS, "FORM");
         this.checkColourAndLengthProps(props, "FORM");
+        this.checkEffectStyleProps(props, "FORM");
         const action = getProp(props, "ACTION");
         const key = getProp(props, "KEY");
         const inputs = [];
@@ -3019,6 +3020,83 @@ class Analyzer {
         }
     }
     /**
+     * Transform / placement / reveal-timing style props:
+     * TRANSITION/SCALE/ROTATE/CURSOR/PLACEMENT are KL3010 when
+     * malformed, TRANSLATEX/TRANSLATEY/OFFSET* are KL3026 lengths,
+     * REVEALDURATION/REVEALDELAY are KL3048 interaction timing.
+     * Called from every style context (STYLE, rules, classes,
+     * container instances, prop blocks, FORM).
+     */
+    checkEffectStyleProps(props, context) {
+        const bad = (code, prop, expected, fixValue) => {
+            this.reportError(code, `Invalid ${prop.name} "${String(prop.value)}" in ${context}: expected ${expected}`, prop.span, fixValue === undefined
+                ? undefined
+                : {
+                    description: `Change ${prop.name} to "${fixValue}"`,
+                    edits: [
+                        {
+                            line: prop.span.line,
+                            column: prop.span.column,
+                            endLine: prop.span.endLine,
+                            endColumn: prop.span.endColumn,
+                            newText: `${prop.name} "${fixValue}"`,
+                        },
+                    ],
+                });
+        };
+        const str = (name) => {
+            const prop = getProp(props, name);
+            return prop !== undefined && typeof prop.value === "string" ? prop : undefined;
+        };
+        const transition = str("TRANSITION");
+        if (transition !== undefined && !isValidTransition(transition.value)) {
+            bad("KL3010", transition, 'a transition such as "all 300ms ease" (property, duration in ms/s, optional easing and delay; no url() or javascript:)', "all 300ms ease");
+        }
+        const scale = str("SCALE");
+        if (scale !== undefined) {
+            const v = scale.value.trim();
+            const ok = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s+(?:\d+(?:\.\d+)?|\.\d+))?$/.test(v) &&
+                v.split(/\s+/).every((n) => Number(n) > 0 && Number(n) <= 10);
+            if (!ok)
+                bad("KL3010", scale, 'a scale factor above 0 and at most 10, e.g. "1.05"', "1.05");
+        }
+        const rotate = str("ROTATE");
+        if (rotate !== undefined) {
+            const v = rotate.value.trim();
+            if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/.test(v) || Math.abs(parseFloat(v)) > 360) {
+                bad("KL3010", rotate, 'degrees between -360 and 360, e.g. "-2deg"', "0deg");
+            }
+        }
+        for (const name of ["TRANSLATEX", "TRANSLATEY"]) {
+            const prop = str(name);
+            if (prop !== undefined && !/^(?:-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/.test(prop.value.trim())) {
+                bad("KL3026", prop, 'a px or % shift, e.g. "12px" or "-50%"', "0px");
+            }
+        }
+        for (const [name, allowed] of [["CURSOR", CURSORS], ["PLACEMENT", PLACEMENTS]]) {
+            const prop = str(name);
+            if (prop !== undefined && !allowed.includes(prop.value.trim().toLowerCase())) {
+                const closest = closestMatch(prop.value.trim().toLowerCase(), [...allowed]);
+                bad("KL3010", prop, `one of ${allowed.join(", ")}`, closest ?? allowed[0]);
+            }
+        }
+        for (const name of ["OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM"]) {
+            const prop = str(name);
+            if (prop !== undefined && !/^(?:auto|-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/i.test(prop.value.trim())) {
+                bad("KL3026", prop, 'a px or % offset or "auto", e.g. "16px"', "0px");
+            }
+        }
+        for (const name of ["REVEALDURATION", "REVEALDELAY"]) {
+            const prop = str(name);
+            if (prop !== undefined) {
+                const m = /^(\d{1,5})(?:ms)?$/i.exec(prop.value.trim());
+                if (m === null || Number(m[1]) > 10000) {
+                    bad("KL3048", prop, 'milliseconds from 0 to 10000, e.g. "900" or "900ms"', name === "REVEALDURATION" ? "600" : "0");
+                }
+            }
+        }
+    }
+    /**
      * Spec 3.0 layout style values: SHADOW/TRANSFORM/STICKY/OVERLAY/
      * VISIBLE enumerations (KL3010), LETTERSPACING and margins
      * (KL3026), BACKGROUNDIMAGE URL policy (KL3003), and STICKY
@@ -3077,6 +3155,7 @@ class Analyzer {
         enumCheck("OVERFLOW", ["hidden", "visible"]);
         enumCheck("HIDE", ["small", "mid"]);
         enumCheck("BGSIZE", ["cover", "contain", "auto"]);
+        this.checkEffectStyleProps(props, context);
         const sticky = getProp(props, "STICKY");
         if (sticky !== undefined && owner !== null && owner !== "HEADER") {
             const value = typeof sticky.value === "string" ? sticky.value.trim().toLowerCase() : "";
@@ -3125,8 +3204,9 @@ class Analyzer {
             if (typeof prop.value !== "string")
                 continue;
             const value = prop.value;
-            if (/[<>{};]/.test(value) || /url\s*\(/i.test(value) || /expression\s*\(/i.test(value)) {
-                this.reportError("KL3019", `Invalid style value for ${prop.name}: values must not contain < > { } ; url( or expression(`, prop.span);
+            if (/[<>{};]/.test(value) || /url\s*\(/i.test(value) || /expression\s*\(/i.test(value) ||
+                /javascript:|vbscript:/i.test(value)) {
+                this.reportError("KL3019", `Invalid style value for ${prop.name}: values must not contain < > { } ; url( expression( javascript: or vbscript:`, prop.span);
             }
         }
     }
@@ -4424,13 +4504,57 @@ class Analyzer {
             }
         }
         for (const { node, inForm } of binds) {
-            if (inForm) {
-                this.reportError("KL3129", `BIND "${node.table}" sits inside a FORM: bindings render content rows, not form fields — move the BIND outside the FORM`, node.span);
+            const queryProp = getProp(node.props, "QUERY");
+            const isQuery = queryProp !== undefined &&
+                (queryProp.value === true || String(queryProp.value).trim().toLowerCase() === "true");
+            const label = isQuery ? `QUERY "${node.table}"` : `BIND "${node.table}"`;
+            if (queryProp !== undefined && !isQuery &&
+                !(queryProp.value === false || String(queryProp.value).trim().toLowerCase() === "false")) {
+                this.reportError("KL3177", `Invalid QUERY "${String(queryProp.value)}" in ${label}: the QUERY marker is "true" (written by the QUERY block) or absent`, queryProp.span);
             }
-            this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "CLASS", "ID", "LIVE"]), `BIND "${node.table}"`);
-            this.checkDuplicateProps(node.props, `BIND "${node.table}"`);
+            if (inForm) {
+                this.reportError("KL3129", `${label} sits inside a FORM: bindings render content rows, not form fields — move the ${isQuery ? "QUERY" : "BIND"} outside the FORM`, node.span);
+            }
+            this.checkUnknownProps(node.props, isQuery
+                ? new Set(["EMPTY", "CLASS", "ID", "QUERY", "LIMIT", "SORT", "ORDER", "LIVE", "REFRESH"])
+                : new Set(["EMPTY", "REFRESH", "CLASS", "ID", "LIVE", "QUERY"]), label);
+            this.checkDuplicateProps(node.props, label);
+            if (isQuery) {
+                // QUERY is a compile-time loop: live refresh props would
+                // promise freshness the snapshot cannot keep (KL3177).
+                for (const name of ["LIVE", "REFRESH"]) {
+                    const prop = getProp(node.props, name);
+                    if (prop !== undefined) {
+                        this.reportError("KL3177", `${name} on ${label}: QUERY renders a build-time snapshot and never refreshes at runtime — use BIND "${node.table}" LIVE for live refresh, or remove ${name}`, prop.span);
+                    }
+                }
+                const limitProp = getProp(node.props, "LIMIT");
+                if (limitProp !== undefined) {
+                    const raw = typeof limitProp.value === "string" ? limitProp.value.trim() : "";
+                    const n = Number(raw);
+                    if (!/^\d+$/.test(raw) || n < 1 || n > 100) {
+                        this.reportError("KL3177", `Invalid LIMIT "${String(limitProp.value)}" in ${label}: expected a whole number of rows from "1" to "100"`, limitProp.span, {
+                            description: 'Change LIMIT to "3"',
+                            edits: [{ line: limitProp.span.line, column: limitProp.span.column, endLine: limitProp.span.endLine, endColumn: limitProp.span.endColumn, newText: 'LIMIT "3"' }],
+                        });
+                    }
+                }
+                for (const [name, allowed] of [["SORT", QUERY_SORTS], ["ORDER", QUERY_ORDERS]]) {
+                    const prop = getProp(node.props, name);
+                    if (prop !== undefined && !(typeof prop.value === "string" && allowed.includes(prop.value.trim().toLowerCase()))) {
+                        const closest = typeof prop.value === "string"
+                            ? closestMatch(prop.value.trim().toLowerCase(), [...allowed]) ?? allowed[0]
+                            : allowed[0];
+                        this.reportError("KL3177", `Invalid ${name} "${String(prop.value)}" in ${label}: expected one of ${allowed.join(", ")}`, prop.span, {
+                            description: `Change ${name} to "${closest}"`,
+                            edits: [{ line: prop.span.line, column: prop.span.column, endLine: prop.span.endLine, endColumn: prop.span.endColumn, newText: `${name} "${closest}"` }],
+                        });
+                    }
+                }
+            }
             const liveProp = getProp(node.props, "LIVE");
-            if (liveProp !== undefined &&
+            if (!isQuery &&
+                liveProp !== undefined &&
                 liveProp.value !== true &&
                 liveProp.value !== false &&
                 !(typeof liveProp.value === "string" && ["TRUE", "FALSE"].includes(liveProp.value.trim().toUpperCase()))) {
@@ -4448,7 +4572,7 @@ class Analyzer {
                 });
             }
             const refreshProp = getProp(node.props, "REFRESH");
-            if (refreshProp !== undefined) {
+            if (!isQuery && refreshProp !== undefined) {
                 const raw = typeof refreshProp.value === "string" ? refreshProp.value.trim() : "";
                 const n = Number(raw);
                 if (!Number.isInteger(n) || !(n === 0 || (n >= LIVE_REFRESH_MIN && n <= LIVE_REFRESH_MAX))) {
@@ -4467,12 +4591,22 @@ class Analyzer {
                 }
             }
             const table = byName.get(node.table);
-            if (table === undefined) {
-                const closest = closestMatch(node.table, [...byName.keys()]);
-                this.reportError("KL3121", `BIND "${node.table}" names a table with no DATA block: declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`, node.tableSpan ?? node.span, closest === null || node.tableSpan === undefined
+            // QUERY "posts"/"products" need no DATA declaration: the
+            // built-in field list validates placeholders, and rows come
+            // from build-supplied snapshots (or SHOP products).
+            const builtinFields = isQuery && table === undefined
+                ? node.table === "posts" ? QUERY_POST_FIELDS
+                    : node.table === "products" ? QUERY_PRODUCT_FIELDS
+                        : null
+                : null;
+            if (table === undefined && builtinFields === null) {
+                const closest = closestMatch(node.table, [...byName.keys(), ...(isQuery ? ["posts", "products"] : [])]);
+                this.reportError("KL3121", isQuery
+                    ? `QUERY "${node.table}" names no source: use "posts", "products", or declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`
+                    : `BIND "${node.table}" names a table with no DATA block: declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`, node.tableSpan ?? node.span, closest === null || node.tableSpan === undefined
                     ? undefined
                     : {
-                        description: `Bind to DATA "${closest}"`,
+                        description: isQuery ? `Query "${closest}" instead` : `Bind to DATA "${closest}"`,
                         edits: [
                             {
                                 line: node.tableSpan.line,
@@ -4485,11 +4619,11 @@ class Analyzer {
                     });
                 continue;
             }
-            const live = bindingIsLive(node, table);
+            const live = !isQuery && bindingIsLive(node, table);
             const schema = schemas.get(node.table);
             // Template shape (KL3126).
             if (node.template.length === 0) {
-                this.reportError("KL3126", `BIND "${node.table}" has no TEMPLATE: add a TEMPLATE block with one row's content, e.g. H3 "{${table.fields[0]?.name ?? "name"}}"`, node.span, {
+                this.reportError("KL3126", `${label} has no TEMPLATE: add a TEMPLATE block with one row's content, e.g. H3 "{${table?.fields[0]?.name ?? builtinFields?.[0] ?? "name"}}"`, node.span, {
                     description: "Add a TEMPLATE block",
                     edits: [
                         {
@@ -4497,7 +4631,7 @@ class Analyzer {
                             column: 1,
                             endLine: node.span.line + 1,
                             endColumn: 1,
-                            newText: `    TEMPLATE\n        P "{${table.fields[0]?.name ?? "name"}}"\n    END TEMPLATE\n`,
+                            newText: `    TEMPLATE\n        P "{${table?.fields[0]?.name ?? builtinFields?.[0] ?? "name"}}"\n    END TEMPLATE\n`,
                         },
                     ],
                 });
@@ -4505,7 +4639,7 @@ class Analyzer {
             const checkTemplate = (nodes) => {
                 for (const child of nodes) {
                     if (!LIVE_TEMPLATE_KINDS.has(child.kind)) {
-                        this.reportError("KL3126", `BIND "${node.table}" TEMPLATE holds a ${child.kind} node: templates render text, containers, links, images and buttons only (no forms, inputs, data views, calls or nested bindings)`, child.span);
+                        this.reportError("KL3126", `${label} TEMPLATE holds a ${child.kind} node: templates render text, containers, links, images and buttons only (no forms, inputs, data views, calls or nested bindings)`, child.span);
                         continue;
                     }
                     if (child.kind === "Container" || child.kind === "Use" || child.kind === "Plugin") {
@@ -4516,14 +4650,42 @@ class Analyzer {
             checkTemplate(node.template);
             // Placeholder fields (KL3122 unknown, KL3124 private exposure).
             const fieldByName = new Map((schema?.fields ?? []).map((f) => [f.name, f]));
+            const knownFields = new Set(builtinFields ?? [...fieldByName.keys()]);
+            if (isQuery && table !== undefined) {
+                // QUERY row aliases (codegen/query.ts): title/name and
+                // image spellings resolve from each other.
+                if (knownFields.has("name"))
+                    knownFields.add("title");
+                if (knownFields.has("title"))
+                    knownFields.add("name");
+                if (knownFields.has("cover") || knownFields.has("photo"))
+                    knownFields.add("image");
+            }
             for (const { name, node: holder } of templatePlaceholders(node.template)) {
                 const field = fieldByName.get(name);
-                if (field === undefined) {
-                    const closest = closestMatch(name, [...fieldByName.keys()]);
-                    this.reportError("KL3122", `BIND "${node.table}" TEMPLATE references {${name}}, but DATA "${node.table}" declares no field "${name}"${closest ? ` — did you mean {${closest}}?` : ""}`, holder.span);
+                if (!knownFields.has(name)) {
+                    const closest = closestMatch(name, [...knownFields]);
+                    this.reportError("KL3122", builtinFields !== null
+                        ? `${label} TEMPLATE references {${name}}, but "${node.table}" rows carry no field "${name}" (fields: ${builtinFields.join(", ")})${closest ? ` — did you mean {${closest}}?` : ""}`
+                        : `${label} TEMPLATE references {${name}}, but DATA "${node.table}" declares no field "${name}"${closest ? ` — did you mean {${closest}}?` : ""}`, holder.span);
                 }
-                else if (!isLiveExposedField(field)) {
-                    this.reportError("KL3124", `BIND "${node.table}" TEMPLATE renders {${name}}, but field "${name}" is ${field.owner ? "OWNER" : field.type === "PASSWORD" ? "a PASSWORD" : "PRIVATE/ENCRYPTED"}: live bindings publish public content only — remove the placeholder or make the field public`, holder.span);
+                else if (field !== undefined && !isLiveExposedField(field)) {
+                    this.reportError("KL3124", `${label} TEMPLATE renders {${name}}, but field "${name}" is ${field.owner ? "OWNER" : field.type === "PASSWORD" ? "a PASSWORD" : "PRIVATE/ENCRYPTED"}: bindings publish public content only — remove the placeholder or make the field public`, holder.span);
+                }
+            }
+            // QUERY SORT field must exist on the source (KL3177).
+            if (isQuery) {
+                const sortProp = getProp(node.props, "SORT");
+                const sort = typeof sortProp?.value === "string" ? sortProp.value.trim().toLowerCase() : "";
+                const sortFields = {
+                    date: ["date", "created", "date_label"],
+                    title: ["title", "name"],
+                    price: ["price", "amount"],
+                };
+                const wanted = sortFields[sort];
+                if (sortProp !== undefined && wanted !== undefined && knownFields.size > 0 &&
+                    !wanted.some((field) => knownFields.has(field))) {
+                    this.reportError("KL3177", `${label} SORT "${sort}" needs a ${wanted.join(" or ")} field, but "${node.table}" carries none (fields: ${[...knownFields].join(", ")})`, sortProp.span);
                 }
             }
             // Placeholders hiding in non-placeholder props (KL3126).
@@ -4535,7 +4697,7 @@ class Analyzer {
                             if (typeof prop.value === "string" && extractPlaceholders(prop.value).length > 0) {
                                 const allowed = ["URL", "SOURCE", "SRC", "ALT", "CAPTION", "TEXT", "LABEL", "TITLE"].includes(prop.name);
                                 if (!allowed) {
-                                    this.reportError("KL3126", `BIND "${node.table}" TEMPLATE puts a {field} placeholder in ${prop.name}: placeholders belong in text or in URL/SOURCE/ALT/CAPTION/TEXT/LABEL/TITLE props`, prop.span);
+                                    this.reportError("KL3126", `${label} TEMPLATE puts a {field} placeholder in ${prop.name}: placeholders belong in text or in URL/SOURCE/ALT/CAPTION/TEXT/LABEL/TITLE props`, prop.span);
                                 }
                             }
                         }
@@ -4545,7 +4707,7 @@ class Analyzer {
                 }
             };
             scanProps(node.template);
-            if (!live)
+            if (!live || table === undefined)
                 continue;
             // LOCAL tables report KL3137 in checkData; live read checks
             // would only duplicate it.
@@ -5534,7 +5696,7 @@ class Analyzer {
                     // Live-Data (spec 3.12): table/placeholder checks live
                     // in checkLive; here the template children walk like
                     // any content, and the binding props are validated.
-                    this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "LIVE", "CLASS", "ID"]), "BIND");
+                    this.checkUnknownProps(node.props, new Set(["EMPTY", "REFRESH", "LIVE", "CLASS", "ID", "QUERY", "LIMIT", "SORT", "ORDER"]), "BIND");
                     this.checkDuplicateProps(node.props, "BIND");
                     this.checkClassRefs(node.props, "BIND");
                     this.walkNodes(node.template, { ...context, topLevel: false }, inputIds);
@@ -5620,6 +5782,7 @@ class Analyzer {
                 ? new Set(["WIDTH", "RADIUS"])
                 : new Set());
         this.checkClassRefs(node.props, label);
+        this.checkEffectStyleProps(node.props, label);
         for (const required of REQUIRED_PROPS[kind]) {
             if (getProp(node.props, required) === undefined) {
                 this.reportError("KL3002", `Missing required property ${required} in ${label}`, node.span, missingPropFix(node.span, required, label));

@@ -39,7 +39,7 @@ export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProjec
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
-export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, SPACING_UNITS, applyCssPanelProps, getElementStyleProps, getElementVisibility, isStyleableKind, setElementClasses, setElementId, setElementProp, setElementVisibility, spacingProps, spacingSides, applyCustomCss, applyElementCss, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
+export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, SPACING_UNITS, applyCssPanelProps, getElementStyleProps, getElementVisibility, isStyleableKind, setElementClasses, setElementId, setElementProp, setElementVisibility, spacingProps, spacingSides, applyCustomCss, applyElementCss, preserveLayerMeta, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
@@ -66,6 +66,7 @@ export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
 // the Studio tabs render. Bookings never collect card data; API
 // keys are stored hashed; health checks report "unknown" rather
 // than faking a pass.
+export { BOOKING_DEFAULTS, assertNoCardData, availableSlots, availableSlotsRange, bookingCalendar, bookingConfirmation, bookingFormSource, bookingIcs, createBooking, minutesToTime, setBookingStatus, timeToMinutes, upcomingBookings, validateService, validateBookingSettings, weekdayOf, } from "./studio/booking.js";
 // Kelik CMS parity depth: users/roles, comments, posts depth,
 // media depth and whole-site transfer — shared pure models for
 // both Studios (browser-safe; storage stays per-website).
@@ -79,3 +80,18 @@ export { MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SITE_BUNDLE_FORMAT, SITE_BUNDLE_VER
 // widget areas, site settings, permalinks/redirects — one
 // shared pure model for both Studios, stored in kelik.json
 // under `siteTools` (editor) / project state (hosted).
+// Kelik Studio parity — remaining batch (3.20.10): builder layers /
+// style paste / classes / history / inline edit / drag-between-
+// containers / templates, dashboard home, content types, media
+// editing plans, theme library, site editor, font library, posts
+// admin depth and booking reminders. Pure, browser-safe models
+// shared by both Studios; storage stays per-website.
+export { formatLayerComment, parseLayerMeta, isLayerLocked, listLayers, applyLayerMeta, renameLayer, setLayerLocked, removeLayerMeta, lockedLayerMessage, assertUnlocked, STYLE_PASTE_PROPS, extractStyleProps, applyStyleProps, pasteStyleOnly, listClasses, renameClass, classDeleteWarning, deleteClass, editClassProps, HISTORY_DEFAULT_CAP, createHistory, currentHistoryEntry, canUndoHistory, canRedoHistory, pushHistory, undoHistory, redoHistory, jumpToHistory, applyInlineTextEdit, moveBlock as moveBlockIntoContainer, listTemplates, templateEditWarning, applyTemplateEdit, } from "./studio/builder-remaining.js";
+export { atAGlance, attentionTotal, ACTIVITY_LABELS, relativeTime, activityFeed, createQuickDraft, listQuickDrafts, updateQuickDraft, deleteQuickDraft, quickDraftToPost, publishQuickDraft, DASHBOARD_WIDGETS, defaultScreenOptions, parseScreenOptions, toggleWidget, visibleWidgets, helpTabs, toolbarItems, COMMAND_ITEMS, fuzzyScore, searchCommands, moveCommandSelection, } from "./studio/dashboard.js";
+export { CONTENT_SLUG_PATTERN, RESERVED_CONTENT_SLUGS, emptyContentStore, validateFieldDef, validateTaxonomyDef, validateContentTypeDef, validateFieldValue, validateEntryValues, getContentType, getTaxonomy, registerTaxonomy, registerContentType, addTerm, termAndDescendants, termTree, createEntry, getEntry, updateEntry, deleteEntry, listEntries, archivePermalink, entryPermalink, termPermalink, parseContentStore, serialiseContentStore, } from "./studio/content-types.js";
+export { MEDIA_EDIT_RUNTIME_NOTE, IMAGE_SIZE_BOXES, validateMediaEdit, fitWithin, sizedPath, regenerateSizesList, planMediaEdit, cropForAspect, applyEditToMetadata, } from "./studio/media-edit.js";
+export { emptyThemeLibrary, listThemes, resolveTheme, THEME_UPLOAD_LIMITS, validateThemeUpload, installTheme, validateThemeOverrides, createChildTheme, updateChildTheme, deleteTheme, diffThemes, previewTheme, discardThemePreview, themeActivationWarning, activateTheme, parseThemeLibrary, } from "./studio/theme-library.js";
+export { SITE_TEMPLATE_KINDS, defaultSiteTemplate, defaultTemplatePart, emptySiteEditorState, siteEditorFromProject, listSiteTemplates, listTemplateParts, getSiteTemplate, getTemplatePart, partEditWarning, editTemplatePart, editSiteTemplate, createSiteTemplate, assignmentKey, assignTemplate, clearTemplateAssignment, resolveTemplate, revertSiteTemplate, revertTemplatePart, discoveredTemplateWarning, parseSiteEditorState, } from "./studio/site-editor.js";
+export { FONT_LIBRARY, searchFonts, findFont, validateFontLibraryEntry, selfHostedFontEntry, applyFontToSource, } from "./studio/font-library.js";
+export { SLUG_PATTERN, postDisplayStatus, DISPLAY_STATUS_LABELS, searchPosts, filterPosts, postStatusCounts, bulkPostAction, bulkActionRiskLines, quickEditPost, postPermalink, validatePostEditor, } from "./studio/posts-admin.js";
+export { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey, validateReminderConfig, parseReminderConfig, dueReminders, markReminderSent, markRemindersSent, reminderMessage, } from "./studio/booking.js";

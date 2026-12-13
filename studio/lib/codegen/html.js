@@ -8,7 +8,7 @@
 import { getProp, walkBody } from "../ast.js";
 import { DATA_STRINGS, callLabel, dataFormButton, dataSchemaByName, dataViewEditable, dataViewLabels, dataViewTitle, effectiveSubmitMode, extractActions, extractApis, extractDataSchema, extractFunctions, extractPayments, extractSchedules, extractTriggers, joinHeaderLabel, labelFor, payLabel, proofDataClaim, rowCallLabel, } from "../data/schema.js";
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
-import { collectBindings, liveConfigScript, proofLiveClaim, substituteTemplate, } from "../live/model.js";
+import { liveConfigScript, proofLiveClaim, substituteTemplate, } from "../live/model.js";
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
 import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
@@ -19,6 +19,7 @@ import { fontFaceCss, fontPreloads, googleFontsUrl, } from "../assets/fonts.js";
 import { manifestBytesFor, srcsetFor, } from "../assets/manifest.js";
 import { sizesAttr } from "../assets/plan.js";
 import { generatedClasses, styleDecls } from "./css.js";
+import { isQueryNode, queryBindings } from "./query.js";
 import { EFFECT_HOST_TAGS, PARTICLE_SPEEDS, containerEffectKinds, containerEffects, effectsInventory, proofEffectsClaim, revealTargets, } from "../effects/model.js";
 import { BADGE_URL, assembleWithProof, byteLen, contrastPairsHtml, extractResourceUrls, extractTokens, pageBadge, pageBudgetBytes, pageBudgetRelaxed, pageRequestBudget, tapTargetsHtml, proofCommentTag, proofMetaTag, } from "../proof.js";
 export const pluginHelpers = { escapeHtml, escapeAttr, getProp };
@@ -672,7 +673,8 @@ function renderBind(node, ctx) {
     }
     const classProp = propString(node.props, "CLASS");
     const idProp = propString(node.props, "ID");
-    const cls = classProp ? ` class="k-bind ${escapeAttr(classProp)}"` : ` class="k-bind"`;
+    const query = isQueryNode(node);
+    const cls = ` class="k-bind${query ? " k-query" : ""}${classProp ? ` ${escapeAttr(classProp)}` : ""}"`;
     const idAttr = idProp ? ` id="${escapeAttr(idProp)}"` : "";
     const liveAttrs = binding.live
         ? ` data-kelik-live="true" data-kelik-live-state="snapshot" data-kelik-live-rows="${binding.snapshot.length}"`
@@ -680,7 +682,8 @@ function renderBind(node, ctx) {
     const empty = binding.snapshot.length === 0
         ? `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
         : `<p class="k-bind-empty" data-kelik-bind-empty hidden></p>`;
-    return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
+    const queryAttr = query ? ` data-kelik-query="${escapeAttr(binding.table)}"` : "";
+    return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${queryAttr}${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
 }
 function renderDataView(node, ctx) {
     const table = ctx.data.get(node.table);
@@ -1767,7 +1770,7 @@ function renderCustom(node) {
  */
 export function astVisibleTokens(ast, registry, badgeText, live) {
     const tokens = [];
-    const liveByNode = new Map((ast.page ? collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map((b) => [b.node, b]));
+    const liveByNode = new Map((ast.page ? queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map((b) => [b.node, b]));
     const rules = new Map();
     for (const rule of ast.page?.style?.rules ?? []) {
         rules.set(rule.selector.toUpperCase(), rule.props);
@@ -2123,7 +2126,7 @@ export function assembleHtml(ast, css, js, registry, options = {}) {
         registry,
         rules,
         data: dataSchemaByName(page ? extractDataSchema(page) : []),
-        liveBindings: new Map((page ? collectBindings(page, extractDataSchema(page), options.live, options.liveSnapshots) : []).map((b) => [b.node, b])),
+        liveBindings: new Map((page ? queryBindings(page, extractDataSchema(page), options.live, options.liveSnapshots) : []).map((b) => [b.node, b])),
         liveTpl: new Map(),
         payments: page ? extractPayments(page) : [],
         ix: interactionInventory(ast),
@@ -2279,7 +2282,7 @@ export function generateHtmlFull(ast, css, js, registry, budgetBytes, assets, re
                 effects: proofEffectsClaim(effectsInventory(ast)),
                 assets: assets ? proofAssetsClaim(ast, assets) : undefined,
                 live: ast.page
-                    ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
+                    ? proofLiveClaim(queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
                     : undefined,
                 custom: proofCustomClaim(ast),
                 parts: {

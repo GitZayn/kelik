@@ -1,7 +1,7 @@
 /**
  * Kelik Studio (hosted) — Site tools screens: Library
- * (sections/patterns + synced blocks), Design (global styles /
- * customizer + identity), Menus, Widgets, Site settings, and
+ * (sections/patterns + synced blocks), Customizer / Global Styles (global styles
+ * + identity), Menus, Widgets, Site settings, and
  * Links (permalinks + redirects).
  *
  * Self-contained: injects its tabs/panels into the Studio shell
@@ -303,7 +303,7 @@ function renderDesign() {
   const fontOptions = (selected) =>
     FONT_CHOICES.map((f) => `<option value="${esc(f.name)}"${f.name === selected ? " selected" : ""}>${esc(f.name)}${f.kind === "google" ? " (Google Fonts)" : ""}</option>`).join("");
   panel.innerHTML =
-    `<h3>Design — global styles</h3>` +
+    `<h3>Customizer — global styles</h3>` +
     `<p>Site-wide colours, fonts, heading sizes, buttons, spacing and identity. Applying rewrites the STYLE block on every page — ordinary Kelik source, checked by the same proofs.</p>` +
     (warnings.length ? `<p class="alert-bad" role="alert">${warnings.map(esc).join("<br>")}</p>` : "") +
     `<h4>Colours</h4><div class="shop-row">` +
@@ -663,7 +663,7 @@ function renderLinks() {
 
 const TABS = [
   { id: "library", label: "Library", render: renderLibrary },
-  { id: "design", label: "Design", render: renderDesign },
+  { id: "design", label: "Customizer", render: renderDesign },
   { id: "sitemenus", label: "Menus", render: renderMenus },
   { id: "widgets", label: "Widgets", render: renderWidgets },
   { id: "sitesettings", label: "Site settings", render: renderSiteSettings },
