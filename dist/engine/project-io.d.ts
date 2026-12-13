@@ -8,9 +8,11 @@
  * the CLI uses (INCLUDE/LAYOUT/tokens/styles/pages).
  */
 import { existsSync } from "node:fs";
+import type { ComponentNode } from "../ast.js";
 import { type CompileResult } from "../compiler.js";
-import type { ExpandOptions } from "../expand.js";
-import { type ProjectPageEntry } from "../project.js";
+import { type Diagnostic } from "../diagnostics.js";
+import { type ExpandOptions } from "../expand.js";
+import { type ProjectComponent, type ProjectPageEntry } from "../project.js";
 import type { LiveProjectConfig } from "../live/model.js";
 export type ProjectFiles = Record<string, string>;
 /**
@@ -32,6 +34,8 @@ export interface ProjectConfig {
     outDir: string;
     target: "html" | "canvas" | null;
     layouts: Record<string, string>;
+    /** Installed registry components (kelik.json "components", spec 3.10). */
+    components: Record<string, ProjectComponent>;
     tokens: Record<string, string>;
     styles: string | null;
     pages: ProjectPageEntry[];
@@ -51,6 +55,20 @@ export declare function readProjectFiles(dir: string): ProjectFiles;
 export declare function writeProjectFiles(dir: string, files: ProjectFiles): string[];
 /** Parse kelik.json from a file map with engine defaults. */
 export declare function projectConfig(files: ProjectFiles): ProjectConfig;
+/**
+ * Load installed registry components (kelik.json "components")
+ * from the file map — the in-memory twin of the registry's
+ * disk loader (loadInstalledComponents). Without this, QA /
+ * repair / deploy compiled template pages with no COMPONENT
+ * map and every USE of a shipped component (Hero, Pricing, …)
+ * failed KL3070 "unknown component", even though `kelik build`
+ * (which loads them from disk) succeeded. Parsed fresh on each
+ * call so pages never share mutable component nodes.
+ */
+export declare function loadComponentsFromFiles(files: ProjectFiles, config: ProjectConfig): {
+    components: ComponentNode[];
+    diagnostics: Diagnostic[];
+};
 /** Build ExpandOptions backed by a file map (mirrors the CLI's disk resolvers). */
 export declare function expandOptionsFromFiles(files: ProjectFiles, config: ProjectConfig, pagePath: string): ExpandOptions;
 export interface PageBuild {

@@ -18,7 +18,7 @@ import { qaProjectFiles } from "./qa.js";
 export { PAGE_KINDS, TONES, slugifyName, stableJson, } from "./brief.js";
 export { PACKS, PACK_IDS, getPack } from "./packs.js";
 export { chunkColumns, generateSite, resolvePalette, } from "./generate.js";
-export { buildProject, expandOptionsFromFiles, projectConfig, readProjectFiles, writeProjectFiles, } from "./project-io.js";
+export { buildProject, expandOptionsFromFiles, loadComponentsFromFiles, projectConfig, readProjectFiles, writeProjectFiles, } from "./project-io.js";
 export { repairProjectFiles, } from "./repair.js";
 export { qaProjectFiles, QA_VIEWPORTS, TAP_TARGET_MIN, OVERFLOW_TOLERANCE, } from "./qa.js";
 export { deployPlan, deployProject, } from "./deploy.js";

@@ -16,7 +16,7 @@ import { type QaOptions, type QaReport } from "./qa.js";
 export { PAGE_KINDS, TONES, slugifyName, stableJson, type Brief, type BriefDiagnostic, type BriefPhoto, type BriefReview, type BriefService, type BriefValidation, type PageKind, } from "./brief.js";
 export { PACKS, PACK_IDS, getPack, type IndustryPack, type PackPage } from "./packs.js";
 export { chunkColumns, generateSite, resolvePalette, type EngineTodo, type GenerateResult, type Palette, } from "./generate.js";
-export { buildProject, expandOptionsFromFiles, projectConfig, readProjectFiles, writeProjectFiles, type PageBuild, type ProjectBuild, type ProjectConfig, type ProjectFiles, } from "./project-io.js";
+export { buildProject, expandOptionsFromFiles, loadComponentsFromFiles, projectConfig, readProjectFiles, writeProjectFiles, type PageBuild, type ProjectBuild, type ProjectConfig, type ProjectFiles, } from "./project-io.js";
 export { repairProjectFiles, type AppliedFix, type RepairIteration, type RepairOptions, type RepairReport, } from "./repair.js";
 export { qaProjectFiles, QA_VIEWPORTS, TAP_TARGET_MIN, OVERFLOW_TOLERANCE, type QaCheck, type QaOptions, type QaReport, type QaScreenshot, type QaStatus, } from "./qa.js";
 export { deployPlan, deployProject, type DeployPlan, type DeployResult, type DeployTarget, } from "./deploy.js";
