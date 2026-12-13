@@ -54,6 +54,8 @@ import {
   checkPropagation,
   applyHeadFooterToSource,
   applyHeaderFooterDesign,
+  assignLayoutToPage,
+  pageLayoutAssignment,
   headFooterFromSource,
   layoutFromDesign,
   validateHeadFooterData,
@@ -2231,22 +2233,43 @@ function renderHeadFooter() {
   wireRemove();
 
   if (window.KelikHeaderFooterBuilder) {
+    const layoutPages = state.pages.filter((p) => p.file.startsWith("layouts/") && p.file.endsWith(".kelik"));
+    const library = [{ name: "main", isDefault: true }];
+    for (const p of layoutPages) {
+      const name = p.file.replace(/^layouts\//, "").replace(/\.kelik$/, "");
+      if (name !== "main") library.push({ name, isDefault: false });
+    }
     window.KelikHeaderFooterBuilder.mount($("#hfbMount"), {
       siteName: state.projectName,
-      onSave: async (design) => {
+      library,
+      pages: state.pages
+        .filter((p) => !p.file.startsWith("layouts/"))
+        .map((p) => ({ file: p.file, label: p.name || p.file, layout: pageLayoutAssignment(p.source) })),
+      onAssign: async (file, layout) => {
+        const page = state.pages.find((p) => p.file === file);
+        if (page) page.source = assignLayoutToPage(page.source, layout);
+        refresh();
+        toast(layout ? `Page now uses the "${layout}" header/footer` : "Page now uses the default header/footer");
+      },
+      onSave: async (design, name) => {
         const problems = validateHeaderFooterDesign(design);
         if (problems.length > 0) throw new Error(problems.join(" "));
-        const layoutPage = state.pages.find((p) => p.file === "layouts/main.kelik");
+        const slug = (name || "main").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "main";
+        const file = `layouts/${slug}.kelik`;
+        const layoutPage = state.pages.find((p) => p.file === file);
         if (layoutPage) {
           layoutPage.source = applyHeaderFooterDesign(layoutPage.source, design);
         } else {
           state.pages.push({
-            file: "layouts/main.kelik", path: "layouts/main.html",
-            name: "Shared layout", source: layoutFromDesign(design, state.projectName),
+            file, path: `layouts/${slug}.html`,
+            name: slug === "main" ? "Shared layout" : `Layout: ${slug}`,
+            source: layoutFromDesign(design, state.projectName, slug),
           });
         }
         refresh();
-        toast("Header & footer design saved to every page");
+        toast(slug === "main"
+          ? "Default header & footer design saved to every page"
+          : `Header/footer design "${slug}" saved — assign it to pages above`);
       },
     });
   }

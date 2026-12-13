@@ -35,6 +35,12 @@ export interface ChromeItem {
 export interface ChromeColumn {
   id: string;
   items: ChromeItem[];
+  /** Advanced: owner's own CSS class(es) for the column, space separated. */
+  className?: string;
+  /** Advanced: owner's own element id for the column. */
+  htmlId?: string;
+  /** Advanced: declarations for the column's class. */
+  customCss?: string;
 }
 
 export interface HeaderDesign {
@@ -192,16 +198,20 @@ function parseCustomCss(css: string): { prop: string; value: string }[] {
   return decls;
 }
 
-export function chromeItemClasses(item: ChromeItem): string[] {
+export function chromeItemClasses(item: { className?: string }): string[] {
   return (item.className ?? "").split(/\s+/).filter((c) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(c));
 }
+
+export const chromeColumnClasses = chromeItemClasses;
 
 /** STYLES definitions for every owner class used in the design. */
 export function chromeStylesLines(design: HeaderFooterDesign, indent = ""): string[] {
   const defs = new Map<string, string[]>();
   const collect = (columns: ChromeColumn[]) => {
-    for (const col of columns) for (const item of col.items) {
+    for (const col of columns) for (const item of [col, ...col.items]) {
       for (const cls of chromeItemClasses(item)) {
+        // Default row/col utilities need no STYLES definition.
+        if (/^(row|col-(md-|sm-)?([1-9]|1[0-2]))$/.test(cls) && !item.customCss) continue;
         if (!defs.has(cls)) defs.set(cls, []);
       }
       const classes = chromeItemClasses(item);
@@ -327,15 +337,55 @@ function itemLines(item: ChromeItem, indent: string, forceDrop?: ReadonlySet<str
   });
 }
 
+function columnClassIdLines(column: ChromeColumn, indent: string): string[] {
+  const classes = chromeColumnClasses(column);
+  const htmlId = (column.htmlId ?? "").trim();
+  return [
+    ...(classes.length > 0 ? [`${indent}    CLASS ${q(classes.join(" "))}`] : []),
+    ...(htmlId ? [`${indent}    ID ${q(htmlId)}`] : []),
+  ];
+}
+
 function columnsLines(columns: ChromeColumn[], indent: string): string[] {
-  const usable = columns.filter((c) => c.items.length > 0);
+  // A styled empty column is still emitted: its class/id/CSS must
+  // not silently vanish just because it holds no items yet.
+  const usable = columns.filter(
+    (c) => c.items.length > 0 || chromeColumnClasses(c).length > 0 || (c.htmlId ?? "").trim(),
+  );
   if (usable.length === 0) return [];
   if (usable.length === 1) {
-    return (usable[0] as ChromeColumn).items.flatMap((item) => itemLines(item, indent));
+    const only = usable[0] as ChromeColumn;
+    const classId = columnClassIdLines(only, indent);
+    if (classId.length === 0) {
+      return only.items.flatMap((item) => itemLines(item, indent));
+    }
+    // One column, but styled: wrap it so class/id/CSS land on a DIV.
+    return [
+      `${indent}DIV`,
+      ...classId,
+      ...only.items.flatMap((item) => itemLines(item, `${indent}    `)),
+      `${indent}END`,
+    ];
+  }
+  // Columns carrying col-N utilities lay out as a flex row so the
+  // percentages are of the header/footer width, not of a grid cell.
+  const usesColUtility = usable.some((c) =>
+    chromeColumnClasses(c).some((n) => /^col-(md-|sm-)?([1-9]|1[0-2])$/.test(n)));
+  if (usesColUtility) {
+    const lines = [`${indent}DIV`, `${indent}    CLASS "row"`];
+    for (const column of usable.slice(0, 4)) {
+      lines.push(`${indent}    DIV`);
+      lines.push(...columnClassIdLines(column, `${indent}    `));
+      for (const item of column.items) lines.push(...itemLines(item, `${indent}        `));
+      lines.push(`${indent}    END`);
+    }
+    lines.push(`${indent}END`);
+    return lines;
   }
   const lines = [`${indent}COLUMNS`];
   for (const column of usable.slice(0, 4)) {
     lines.push(`${indent}    DIV`);
+    lines.push(...columnClassIdLines(column, `${indent}    `));
     for (const item of column.items) lines.push(...itemLines(item, `${indent}        `));
     lines.push(`${indent}    END`);
   }
@@ -486,9 +536,13 @@ export function applyHeaderFooterDesign(layoutSource: string, design: HeaderFoot
 }
 
 /** A fresh shared layout carrying the owner's design. */
-export function layoutFromDesign(design: HeaderFooterDesign, siteName = "Your site"): string {
+export function layoutFromDesign(
+  design: HeaderFooterDesign,
+  siteName = "Your site",
+  layoutName = "main",
+): string {
   return [
-    `LAYOUT "main"`,
+    `LAYOUT ${q(layoutName)}`,
     ``,
     `HEAD`,
     `    LANGUAGE "English"`,
@@ -511,9 +565,39 @@ export function layoutFromDesign(design: HeaderFooterDesign, siteName = "Your si
 
 export function validateHeaderFooterDesign(design: HeaderFooterDesign): string[] {
   const problems: string[] = [];
+  const checkAdvanced = (
+    owner: { className?: string; htmlId?: string; customCss?: string },
+    where: string,
+    what: string,
+  ) => {
+    if (owner.className && chromeItemClasses(owner).length !== owner.className.trim().split(/\s+/).filter(Boolean).length) {
+      problems.push(`A class name on ${what} in the ${where.toLowerCase()} is not valid — use letters, numbers, - and _, starting with a letter.`);
+    }
+    if (owner.htmlId && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(owner.htmlId.trim())) {
+      problems.push(`An id on ${what} in the ${where.toLowerCase()} is not valid — use letters, numbers, - and _, starting with a letter.`);
+    }
+    if (owner.customCss && /!important|@import|url\s*\(|expression\s*\(|javascript:|<|>/i.test(owner.customCss)) {
+      problems.push(`Custom CSS on ${what} in the ${where.toLowerCase()} contains something refused (!important, imports, url(), or angle brackets).`);
+    }
+    if (owner.customCss) {
+      // Never silently drop a declaration: name what cannot be
+      // applied so the owner can fix or remove it.
+      for (const { prop, value } of parseCustomCss(owner.customCss)) {
+        if (!value) {
+          problems.push(`Custom CSS on ${what} in the ${where.toLowerCase()} has a line Kelik could not read: "${prop}" — write it as "${prop}: value;", for example "color: #123456;".`);
+        } else if (!CSS_PROP_MAP[prop]) {
+          problems.push(`Custom CSS on ${what} in the ${where.toLowerCase()} uses "${prop}", which Kelik does not support yet — remove it, or use one of: ${Object.keys(CSS_PROP_MAP).join(", ")}.`);
+        }
+      }
+    }
+    if (owner.customCss && chromeItemClasses(owner).length === 0) {
+      problems.push(`Custom CSS on ${what} in the ${where.toLowerCase()} needs a class name first — the CSS applies to that class.`);
+    }
+  };
   const check = (columns: ChromeColumn[], where: string) => {
     if (columns.length > 4) problems.push(`${where} can have at most 4 columns.`);
-    for (const column of columns) {
+    columns.forEach((column, ci) => {
+      checkAdvanced(column, where, `column ${ci + 1}`);
       for (const item of column.items) {
         if ((item.kind === "button" || item.kind === "social" || item.kind === "cart") && !item.url.trim()) {
           problems.push(`A ${item.kind} in the ${where.toLowerCase()} needs a link address.`);
@@ -521,34 +605,12 @@ export function validateHeaderFooterDesign(design: HeaderFooterDesign): string[]
         if (item.kind === "image" && !item.src.trim()) {
           problems.push(`An image in the ${where.toLowerCase()} needs a picture.`);
         }
-        if (item.className && chromeItemClasses(item).length !== item.className.trim().split(/\s+/).filter(Boolean).length) {
-          problems.push(`A class name in the ${where.toLowerCase()} is not valid — use letters, numbers, - and _, starting with a letter.`);
-        }
-        if (item.htmlId && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.htmlId.trim())) {
-          problems.push(`An id in the ${where.toLowerCase()} is not valid — use letters, numbers, - and _, starting with a letter.`);
-        }
-        if (item.customCss && /!important|@import|url\s*\(|expression\s*\(|javascript:|<|>/i.test(item.customCss)) {
-          problems.push(`Custom CSS in the ${where.toLowerCase()} contains something refused (!important, imports, url(), or angle brackets).`);
-        }
-        if (item.customCss) {
-          // Never silently drop a declaration: name what cannot be
-          // applied so the owner can fix or remove it.
-          for (const { prop, value } of parseCustomCss(item.customCss)) {
-            if (!value) {
-              problems.push(`Custom CSS in the ${where.toLowerCase()} has a line Kelik could not read: "${prop}" — write it as "${prop}: value;", for example "color: #123456;".`);
-            } else if (!CSS_PROP_MAP[prop]) {
-              problems.push(`Custom CSS in the ${where.toLowerCase()} uses "${prop}", which Kelik does not support yet — remove it, or use one of: ${Object.keys(CSS_PROP_MAP).join(", ")}.`);
-            }
-          }
-        }
-        if (item.customCss && chromeItemClasses(item).length === 0) {
-          problems.push(`Custom CSS in the ${where.toLowerCase()} needs a class name first — the CSS applies to that class.`);
-        }
+        checkAdvanced(item, where, `an item`);
         if (item.url && /^\s*javascript:/i.test(item.url)) {
           problems.push(`A link in the ${where.toLowerCase()} uses an unsafe address.`);
         }
       }
-    }
+    });
   };
   check(design.header.columns, "Header");
   check(design.footer.columns, "Footer");
@@ -556,4 +618,41 @@ export function validateHeaderFooterDesign(design: HeaderFooterDesign): string[]
     problems.push("The mobile menu breakpoint must be between 320 and 1600 pixels.");
   }
   return problems;
+}
+
+/** Header/footer library: each named design is a named layout
+ * (layouts/<name>.kelik); "main" is the default every page uses
+ * unless assigned another design with LAYOUT "<name>". */
+export function headerFooterSlug(name: string): string {
+  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug || "main";
+}
+
+export function layoutNameFromSource(source: string): string | null {
+  const m = /^\s*LAYOUT\s+"([^"]+)"/m.exec(source);
+  return m ? (m[1] as string) : null;
+}
+
+/** The design a page uses: its LAYOUT name, or null for the default. */
+export function pageLayoutAssignment(source: string): string | null {
+  const name = layoutNameFromSource(source);
+  return name && name !== "main" ? name : null;
+}
+
+/** Assign a page to a named design (null = back to the default). */
+export function assignLayoutToPage(source: string, layoutName: string | null): string {
+  const lines = source.split("\n");
+  const at = lines.findIndex((l) => /^\s*LAYOUT\s+"[^"]+"\s*$/.test(l));
+  if (!layoutName || layoutName === "main") {
+    if (at !== -1) lines.splice(at, 1);
+    return lines.join("\n");
+  }
+  const line = `LAYOUT "${headerFooterSlug(layoutName)}"`;
+  if (at !== -1) {
+    lines[at] = line;
+    return lines.join("\n");
+  }
+  const bodyAt = lines.findIndex((l) => /^\s*BODY\s*$/.test(l));
+  lines.splice(bodyAt === -1 ? lines.length : bodyAt, 0, line);
+  return lines.join("\n");
 }

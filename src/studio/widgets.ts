@@ -17,7 +17,7 @@ import {
   removeBlock,
   replaceBlock,
 } from "./source-blocks.js";
-import { renderMenuBlock, validateMenuUrl, type SiteMenusState } from "./site-menus.js";
+import { normalizeMenuUrl, renderMenuBlock, validateMenuUrl, type SiteMenusState } from "./site-menus.js";
 
 export type WidgetAreaId = "header-top" | "sidebar" | "below-content" | "footer-1" | "footer-2";
 
@@ -181,7 +181,7 @@ export function moveWidget(
 
 /* ---------------- Rendering / applying ---------------- */
 
-function renderWidget(widget: Widget, menus: SiteMenusState | undefined, indent: string): string[] {
+function renderWidget(widget: Widget, menus: SiteMenusState | undefined, indent: string, knownPagePaths: readonly string[] = []): string[] {
   const lines: string[] = [`${indent}DIV`];
   const inner = `${indent}    `;
   if (widget.title.trim() !== "") lines.push(`${inner}H3 ${quoteKelik(widget.title.trim())}`);
@@ -197,7 +197,7 @@ function renderWidget(widget: Widget, menus: SiteMenusState | undefined, indent:
         lines.push(
           `${inner}LINK`,
           `${inner}    TEXT ${quoteKelik(link.label.trim())}`,
-          `${inner}    URL ${quoteKelik(link.url.trim())}`,
+          `${inner}    URL ${quoteKelik(normalizeMenuUrl(link.url, "page", knownPagePaths))}`,
           `${inner}END`,
         );
       }
@@ -242,7 +242,7 @@ function renderWidget(widget: Widget, menus: SiteMenusState | undefined, indent:
       if (menu) {
         // Sidebar location marker is only a stamp here; the block
         // is nested inside the widget area section.
-        lines.push(...renderMenuBlock(menu, "sidebar", inner, `kelik-widget-menu-${widget.id}`).split("\n"));
+        lines.push(...renderMenuBlock(menu, "sidebar", inner, `kelik-widget-menu-${widget.id}`, knownPagePaths).split("\n"));
       }
       break;
     }
@@ -257,12 +257,13 @@ export function renderWidgetArea(
   widgets: Widget[],
   menus?: SiteMenusState,
   indent = "    ",
+  knownPagePaths: readonly string[] = [],
 ): string {
   const lines = [
     `${indent}SECTION`,
     `${indent}    ID ${quoteKelik(`kelik-widgets-${area}`)}`,
   ];
-  for (const widget of widgets) lines.push(...renderWidget(widget, menus, `${indent}    `));
+  for (const widget of widgets) lines.push(...renderWidget(widget, menus, `${indent}    `, knownPagePaths));
   lines.push(`${indent}END`);
   return lines.join("\n");
 }
@@ -278,6 +279,7 @@ export function applyWidgetAreaToSource(
   area: WidgetAreaId,
   widgets: Widget[],
   menus?: SiteMenusState,
+  knownPagePaths: readonly string[] = [],
 ): { source: string; notes: string[] } {
   const notes: string[] = [];
   const marked = findMarkedBlock(source, `kelik-widgets-${area}`);
@@ -285,11 +287,11 @@ export function applyWidgetAreaToSource(
     return { source: marked ? removeBlock(source, marked) : source, notes };
   }
   if (marked) {
-    return { source: replaceBlock(source, marked, renderWidgetArea(area, widgets, menus, marked.indent)), notes };
+    return { source: replaceBlock(source, marked, renderWidgetArea(area, widgets, menus, marked.indent, knownPagePaths)), notes };
   }
   const lines = source.split("\n");
   const insertAt = (at: number, indent: string) => {
-    lines.splice(at, 0, renderWidgetArea(area, widgets, menus, indent));
+    lines.splice(at, 0, renderWidgetArea(area, widgets, menus, indent, knownPagePaths));
     return lines.join("\n");
   };
 
@@ -328,7 +330,7 @@ export function applyWidgetAreaToSource(
     notes.push("No footer or body end on this page, so the footer widgets were not placed here.");
     return { source, notes };
   }
-  lines.splice(bodyEnd, 0, "    FOOTER", renderWidgetArea(area, widgets, menus, "        "), "    END");
+  lines.splice(bodyEnd, 0, "    FOOTER", renderWidgetArea(area, widgets, menus, "        ", knownPagePaths), "    END");
   return { source: lines.join("\n"), notes };
 }
 
@@ -337,13 +339,14 @@ export function applyWidgetsToSource(
   source: string,
   state: WidgetAreasState,
   menus?: SiteMenusState,
+  knownPagePaths: readonly string[] = [],
 ): { source: string; notes: string[] } {
   const problems = validateWidgets(state, menus);
   if (problems.length > 0) throw new Error(problems[0]);
   let out = source;
   const notes: string[] = [];
   for (const area of WIDGET_AREAS) {
-    const result = applyWidgetAreaToSource(out, area.id, state[area.id], menus);
+    const result = applyWidgetAreaToSource(out, area.id, state[area.id], menus, knownPagePaths);
     out = result.source;
     notes.push(...result.notes);
   }

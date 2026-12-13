@@ -38,7 +38,10 @@ function page(headExtra: string, body = '    H1 "Hello"\n    P "A light page."')
 }
 
 const PLAIN = page("");
-const BUDGET_PAGE = page('    BUDGET "40KB"\n    BADGE TRUE');
+// 42KB: canvas runtime grew with the MAK parity pack (fullbleed,
+// overlay controls, traffic markers, row/col widths); measured
+// ~40.6KB for this page, so the fixture budget sits above it.
+const BUDGET_PAGE = page('    BUDGET "42KB"\n    BADGE TRUE');
 
 function stripProof(doc: string): string {
   return doc
@@ -73,9 +76,9 @@ describe("budget contract (KL3021/KL3022/KL3023)", () => {
     for (const target of ["canvas", "html"] as const) {
       const result = compile(BUDGET_PAGE, { target });
       expect(result.html).not.toBeNull();
-      expect(result.stats.budgetLimit).toBe(40000);
+      expect(result.stats.budgetLimit).toBe(42000);
       expect(result.stats.budgetOk).toBe(true);
-      expect(result.proof?.budget).toEqual([40000, true]);
+      expect(result.proof?.budget).toEqual([42000, true]);
     }
   });
 
@@ -371,14 +374,14 @@ describe("grammar, printer and bench integration", () => {
   it("BUDGET/BADGE round-trip through the printer", () => {
     const { ast } = parse(BUDGET_PAGE);
     const printed = print(ast!);
-    expect(printed).toContain('BUDGET "40KB"');
+    expect(printed).toContain('BUDGET "42KB"');
     expect(printed).toContain("BADGE TRUE");
     expect(compile(printed).html).not.toBeNull();
   });
 
   it("bench reports budget compliance", () => {
     const [row] = runBench([{ name: "budget", source: BUDGET_PAGE }]);
-    expect(row?.budget).toBe(40000);
+    expect(row?.budget).toBe(42000);
     expect(row?.budgetOk).toBe(true);
     expect(row?.budgetOverBy).toBe(0);
     expect(row?.budgetUsedPct).toBeGreaterThan(0);
@@ -461,7 +464,7 @@ describe("cli: verify / check / bench", () => {
     writeFileSync(join(dir, "budget.kelik"), BUDGET_PAGE);
     expect(await main(["bench", "budget.kelik"])).toBe(0);
     expect(stdoutText).toContain("Budget");
-    expect(stdoutText).toContain("40000 OK");
+    expect(stdoutText).toContain("42000 OK");
   });
 });
 

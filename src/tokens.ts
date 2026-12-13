@@ -106,6 +106,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "CONSENT",
   "BACKTOTOP",
   "PEEK",
+  "FULLBLEED",
+  "CONTROLS",
   "MEGA",
   "SPLIT",
   "WORDS",

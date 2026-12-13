@@ -149,6 +149,14 @@ export interface ApplySiteToolsOptions {
   widgets?: boolean;
   settings?: boolean;
   synced?: boolean;
+  /** Published paths of every page, for resolving menu links
+   *  typed as "Home2" / "src/builder-page.kelik" to the real
+   *  address. Defaults to the paths of `pages` being applied. */
+  knownPagePaths?: readonly string[];
+}
+
+function isUntouchedDefaults(value: unknown, defaults: unknown): boolean {
+  return JSON.stringify(value) === JSON.stringify(defaults);
 }
 
 /**
@@ -166,6 +174,17 @@ export function applySiteToolsToPages(
   const problems = validateSiteTools(state);
   if (problems.length > 0) throw new Error(problems[0]);
   const notes: string[] = [...globalStylesContrastWarnings(state.globalStyles)];
+  const knownPagePaths =
+    options.knownPagePaths ?? pages.map((p) => p.path).filter((p) => p !== "");
+  // A menu (or widget/library) save carries the whole state,
+  // including never-customised defaults. Writing those defaults
+  // into the layout/pages restyled the site (white background,
+  // Georgia headings, English language) on a menu-only save —
+  // untouched defaults are not an instruction to restyle.
+  const applyStyles =
+    options.globalStyles !== false && !isUntouchedDefaults(state.globalStyles, GLOBAL_STYLES_DEFAULTS);
+  const applySettings =
+    options.settings !== false && !isUntouchedDefaults(state.settings, SITE_SETTINGS_DEFAULTS);
   let out = pages.map((p) => ({ ...p }));
 
   if (options.synced !== false) {
@@ -177,22 +196,22 @@ export function applySiteToolsToPages(
 
   out = out.map((page) => {
     let source = page.source;
-    if (options.globalStyles !== false) {
+    if (applyStyles) {
       const result = applyGlobalStylesToSource(source, state.globalStyles);
       source = result.source;
       for (const note of result.notes) if (!notes.includes(note)) notes.push(note);
     }
     if (options.menus !== false) {
-      const result = applyMenusToSource(source, state.menus);
+      const result = applyMenusToSource(source, state.menus, knownPagePaths);
       source = result.source;
       for (const note of result.notes) if (!notes.includes(note)) notes.push(note);
     }
     if (options.widgets !== false) {
-      const result = applyWidgetsToSource(source, state.widgets, state.menus);
+      const result = applyWidgetsToSource(source, state.widgets, state.menus, knownPagePaths);
       source = result.source;
       for (const note of result.notes) if (!notes.includes(note)) notes.push(note);
     }
-    if (options.settings !== false) {
+    if (applySettings) {
       source = applySiteSettingsToSource(source, state.settings);
     }
     return { ...page, source };

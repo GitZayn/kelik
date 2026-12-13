@@ -224,7 +224,8 @@ describe("Builder batch 2: per-device visibility + navigator eye", () => {
 
   it("panel groups cover background + flex, spacing fields carry sides", () => {
     const groups = CSS_PANEL_GROUPS.map((g) => g.id);
-    expect(groups).toEqual(["spacing", "typography", "colours", "background", "size", "flex", "border", "effects", "motion", "position"]);
+    // Size first: container width is the prominent control (Zain).
+    expect(groups).toEqual(["size", "spacing", "typography", "colours", "background", "flex", "border", "effects", "motion", "position"]);
     expect(field("PADDING").sides).toEqual(["PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT"]);
     expect(field("BACKGROUNDIMAGE").kind).toBe("image");
     expect(field("RATIOS").kind).toBe("ratios");
