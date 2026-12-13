@@ -40,6 +40,8 @@ export declare function setFeatured(posts: Post[], slug: string, featured: boole
 export interface ScheduleReport {
     live: number;
     drafts: number;
+    /** Posts in Trash (never counted as drafts or scheduled). */
+    trashed: number;
     scheduled: {
         slug: string;
         title: string;

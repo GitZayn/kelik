@@ -22,6 +22,8 @@ function isVisiblePost(post, now) {
     return !Number.isNaN(at) && at <= now.getTime();
 }
 function displayStatus(post, now) {
+    if (post.status === "trash")
+        return "trash";
     if (post.status !== "published")
         return "draft";
     return isVisiblePost(post, now) ? "live" : "scheduled";
@@ -39,6 +41,10 @@ export function termSlug(name) {
 function taxonomy(posts, field) {
     const byKey = new Map();
     for (const post of posts) {
+        // Trashed posts do not count towards a term (rename/delete
+        // below still apply to them, so a restore stays consistent).
+        if (post.status === "trash")
+            continue;
         for (const name of post[field]) {
             const key = name.toLowerCase();
             const term = byKey.get(key) ?? { name, slug: termSlug(name), count: 0, posts: [] };
@@ -118,6 +124,7 @@ export function scheduleReport(posts, now) {
     return {
         live: posts.filter((p) => displayStatus(p, now) === "live").length,
         drafts: posts.filter((p) => displayStatus(p, now) === "draft").length,
+        trashed: posts.filter((p) => displayStatus(p, now) === "trash").length,
         scheduled,
         nextPublishAt: scheduled[0]?.publishAt ?? null,
     };
@@ -127,6 +134,9 @@ export function schedulePost(posts, slug, publishAt) {
     const target = posts.find((p) => p.slug === slug);
     if (!target)
         throw new Error("That post was not found.");
+    if (target.status === "trash") {
+        throw new Error("That post is in Trash. Restore it to Drafts first, then schedule it.");
+    }
     if (publishAt !== null && Number.isNaN(Date.parse(publishAt))) {
         throw new Error("That publish date is not a valid date.");
     }
@@ -222,6 +232,22 @@ export function restorePostRevision(posts, revisions, revisionId, now = new Date
         tags: [...(revision.post.tags ?? [])],
         updatedAt: now.toISOString(),
     };
+    // Trash is sticky across a revision restore: restoring an old
+    // version never resurrects a trashed post live, and restoring
+    // a snapshot taken in Trash never trashes a live post. Moving
+    // in/out of Trash is its own explicit action.
+    if (current.status === "trash" || revision.post.status === "trash") {
+        restored.status = current.status;
+        if (current.status === "trash") {
+            if (current.trashedAt !== undefined)
+                restored.trashedAt = current.trashedAt;
+            else
+                delete restored.trashedAt;
+        }
+        else {
+            delete restored.trashedAt;
+        }
+    }
     return { posts: posts.map((p) => (p.slug === current.slug ? restored : p)), restored };
 }
 /** Plain-English diff summary between two post versions. */

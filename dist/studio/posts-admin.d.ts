@@ -4,16 +4,13 @@
  * quick edit, permalink preview, editor validation) as one pure,
  * browser-safe model shared by both Studios.
  *
- * Built on the existing post shape (blog.ts). The stored status
- * there is only "draft" | "published" (a future publishAt means
- * scheduled); this model adds "trash" as an admin-only status so
- * hosted Studio (local posts state) can offer a real trash can.
- * Editor Studio's server store has no trash status yet — its UI
- * labels that limit and maps trash to draft (recoverable), it
- * never fakes a server-side trash. See the Posts screens.
+ * Built on the existing post shape (blog.ts): the stored status
+ * is "draft" | "published" | "trash" (a future publishAt means
+ * scheduled), in the server store and hosted Studio alike, so
+ * both Studios offer the same real trash can.
  */
-import type { Post } from "./blog.js";
-export type AdminPostStatus = "draft" | "published" | "trash";
+import type { Post, PostStatus } from "./blog.js";
+export type AdminPostStatus = PostStatus;
 export type AdminPost = Omit<Post, "status"> & {
     status: AdminPostStatus;
 };

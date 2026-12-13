@@ -157,6 +157,8 @@ export interface LeafNode {
    * string was missing (KL2004 recovery).
    */
   textSpan?: SourceSpan;
+  /** Builder block construct this leaf normalised from, if any. */
+  origin?: BlockOrigin;
 }
 
 export type ContainerTag =
@@ -185,9 +187,28 @@ export interface ContainerNode {
   props: Prop[];
   children: BodyNode[];
   span: SourceSpan;
+  /** Builder block construct this container normalised from, if any. */
+  origin?: BlockOrigin;
 }
 
-export type PropBlockKind = "Image" | "Link" | "Button" | "Input" | "Video" | "Slide";
+export type PropBlockKind = "Image" | "Link" | "Button" | "Input" | "Video" | "Slide" | "Audio";
+
+/**
+ * Origin marker for Builder block constructs that normalise onto an
+ * existing node shape at parse time (the QUERY → BIND pattern):
+ * POSTTITLE becomes a one-row Bind, CALENDAR a TABLE container,
+ * TEMPLATEPART an Include, EXTENSION a Use, and so on. The marker
+ * keeps the authored command, its quoted argument and its prop
+ * lines so semantic analysis can validate them (KL3178), the
+ * formatter can keep the authored END label, and expansion can
+ * render an honest placeholder when a part/component is missing.
+ * Code generation renders the normalised node and ignores origin.
+ */
+export interface BlockOrigin {
+  command: string;
+  arg?: string | null;
+  props: Prop[];
+}
 
 export interface PropBlockNode {
   kind: PropBlockKind;
@@ -201,6 +222,8 @@ export interface PropBlockNode {
    * lives on the `TEXT` prop's `valueSpan` instead.
    */
   textSpan?: SourceSpan;
+  /** Builder block construct this block normalised from, if any. */
+  origin?: BlockOrigin;
 }
 
 export interface FormNode {
@@ -210,6 +233,8 @@ export interface FormNode {
   props?: Prop[];
   children: BodyNode[];
   span: SourceSpan;
+  /** Builder block construct this form normalised from, if any. */
+  origin?: BlockOrigin;
 }
 
 /** ACCOUNT block (spec 3.3): page-level login declaration for Kelik Data. */
@@ -420,7 +445,16 @@ export interface BindNode {
   props: Prop[];
   /** Template body nodes (one row's worth of content). */
   template: BodyNode[];
+  /**
+   * Fallback body nodes rendered instead of the EMPTY note when the
+   * snapshot has no rows (POSTIMAGE's placeholder image). Set only
+   * by block-construct normalisation; BIND/QUERY source has no
+   * fallback syntax.
+   */
+  fallback?: BodyNode[];
   span: SourceSpan;
+  /** Builder block construct this binding normalised from, if any. */
+  origin?: BlockOrigin;
 }
 
 /**
@@ -535,6 +569,8 @@ export interface UseNode {
   children: BodyNode[];
   span: SourceSpan;
   nameSpan?: SourceSpan;
+  /** EXTENSION when placed as an extension component, if any. */
+  origin?: BlockOrigin;
 }
 
 /**
@@ -549,6 +585,8 @@ export interface IncludeNode {
   span: SourceSpan;
   /** Span of the path string literal (for diagnostics/fixes). */
   pathSpan?: SourceSpan;
+  /** TEMPLATEPART when placed as a template part, if any. */
+  origin?: BlockOrigin;
 }
 
 /**
@@ -571,6 +609,8 @@ export interface SlotNode {
 export interface PagesNode {
   kind: "Pages";
   span: SourceSpan;
+  /** PAGELIST when placed as a page-list block, if any. */
+  origin?: BlockOrigin;
 }
 
 /** One TAB of a TABS widget (spec 3.6): a label plus its panel content. */

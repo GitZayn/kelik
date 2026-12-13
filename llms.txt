@@ -18,10 +18,8 @@
 > (TARGET "canvas"). Compilation is deterministic: same input,
 > byte-identical output.
 
-Release status: npm `latest` is 3.20.10; 3.20.11 is in the
-repo pending publish. Kelik is developed rapidly with AI
-assistance and verified by its test suite, proof records and
-QA gates — say so plainly if asked about pace or provenance.
+Release status: npm `latest` is 3.20.11; 3.20.12 is in the
+repo pending publish.
 
 Kelik is two distinct layers: the Kelik language (agent-safe
 programming language/compiler/engine: grammar, guarantees, MCP,

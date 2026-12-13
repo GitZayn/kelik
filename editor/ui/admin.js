@@ -295,38 +295,93 @@
   }
 
   /* ---------- app shell ---------- */
+  /* Grouped like a mature CMS admin menu: every screen exactly
+     once, grouped Content / Appearance / Commerce / System
+     (Dashboard / My Sites / Create stay ungrouped at the top). */
   var NAV = [
-    { id: "dashboard", label: "Dashboard", icon: "▤" },
-    { id: "sites", label: "My Sites", icon: "▦" },
-    { id: "create", label: "Create Website", icon: "+" },
-    { id: "edit", label: "Edit", icon: "✎" },
-    { id: "builder", label: "Builder", icon: "▦" },
-    { id: "posts", label: "Posts", icon: "✒" },
-    { id: "content-types", label: "Content types", icon: "▤" },
-    { id: "themes", label: "Theme presets", icon: "◑", group: "Appearance" },
-    { id: "theme-library", label: "Installed themes", icon: "◑", group: "Appearance" },
-    { id: "site-editor", label: "Site editor", icon: "⌗", group: "Appearance" },
-    { id: "customizer", label: "Customizer / Global Styles", icon: "◐", group: "Appearance" },
-    { id: "appearance-menus", label: "Menus", icon: "≣", group: "Appearance" },
-    { id: "appearance-widgets", label: "Widgets", icon: "▦", group: "Appearance" },
-    { id: "appearance-library", label: "Sections library", icon: "▦", group: "Appearance" },
-    { id: "appearance-links", label: "Links", icon: "⇅", group: "Appearance" },
-    { id: "headfooter", label: "Head & Footer", icon: "⌗", group: "Appearance" },
-    { id: "comments", label: "Comments", icon: "✉" },
-    { id: "media", label: "Media", icon: "▣" },
-    { id: "shop", label: "Shop", icon: "◈" },
-    { id: "booking-reminders", label: "Booking", icon: "✉" },
-    { id: "extensions", label: "Extensions", icon: "⬡" },
-    { id: "menus", label: "Pages", icon: "≣" },
-    { id: "database", label: "Database", icon: "▤" },
-    { id: "inbox", label: "Form Inbox", icon: "✉" },
-    { id: "users", label: "Users", icon: "⚿" },
-    { id: "transfer", label: "Export / Import", icon: "⇅" },
-    { id: "admin", label: "Admin", icon: "⚙" },
-    { id: "publish", label: "Publish", icon: "▲" },
-    { id: "site-settings", label: "Site settings", icon: "☰", group: "Settings" },
-    { id: "settings", label: "Account & badge", icon: "⚿", group: "Settings" },
+    { id: "dashboard", label: "Dashboard", icon: "dashboard" },
+    { id: "sites", label: "My Sites", icon: "globe" },
+    { id: "create", label: "Create Website", icon: "plus" },
+    { id: "edit", label: "Edit", icon: "edit", group: "Content" },
+    { id: "builder", label: "Builder", icon: "builder", group: "Content" },
+    { id: "posts", label: "Posts", icon: "posts", group: "Content" },
+    { id: "content-types", label: "Content types", icon: "layers", group: "Content" },
+    { id: "menus", label: "Pages", icon: "pages", group: "Content" },
+    { id: "media", label: "Media", icon: "media", group: "Content" },
+    { id: "comments", label: "Comments", icon: "comments", group: "Content" },
+    { id: "inbox", label: "Form Inbox", icon: "inbox", group: "Content" },
+    { id: "themes", label: "Theme presets", icon: "droplet", group: "Appearance" },
+    { id: "theme-library", label: "Installed themes", icon: "grid", group: "Appearance" },
+    { id: "site-editor", label: "Site editor", icon: "code", group: "Appearance" },
+    { id: "customizer", label: "Customizer / Global Styles", icon: "sliders", group: "Appearance" },
+    { id: "appearance-menus", label: "Menus", icon: "list", group: "Appearance" },
+    { id: "appearance-widgets", label: "Widgets", icon: "widgets", group: "Appearance" },
+    { id: "appearance-library", label: "Sections library", icon: "sections", group: "Appearance" },
+    { id: "appearance-links", label: "Links", icon: "link", group: "Appearance" },
+    { id: "headfooter", label: "Head & Footer", icon: "headfooter", group: "Appearance" },
+    { id: "shop", label: "Shop", icon: "cart", group: "Commerce" },
+    { id: "booking-reminders", label: "Booking", icon: "calendar", group: "Commerce" },
+    { id: "publish", label: "Publish", icon: "publish", group: "System" },
+    { id: "extensions", label: "Extensions", icon: "extensions", group: "System" },
+    { id: "database", label: "Database", icon: "database", group: "System" },
+    { id: "users", label: "Users", icon: "users", group: "System" },
+    { id: "transfer", label: "Export / Import", icon: "transfer", group: "System" },
+    { id: "admin", label: "Admin", icon: "shield", group: "System" },
+    { id: "site-settings", label: "Site settings", icon: "gear", group: "System" },
+    { id: "settings", label: "Account & badge", icon: "account", group: "System" },
   ];
+
+  /* Inline SVG nav icons (stroke, currentColor) — no unicode
+     glyphs, no emoji, no icon font to load. */
+  var NAV_ICON_PATHS = {
+    dashboard: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
+    globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
+    plus: "M12 5v14M5 12h14",
+    edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+    builder: "M4 4h16v16H4zM4 9h16M9 9v11",
+    posts: "M6 2h8l4 4v16H6zM14 2v4h4M9 12h6M9 16h6",
+    layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+    pages: "M6 3h9l3 3v15H6zM15 3v3h3",
+    media: "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M9 8.5h.01",
+    comments: "M4 5h16v11H9l-5 4z",
+    inbox: "M5 5h14l2 8v6H3v-6zM3 13h6l2 3h2l2-3h6",
+    droplet: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
+    grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    code: "M8 6l-6 6 6 6M16 6l6 6-6 6",
+    sliders: "M5 7h8M19 7h0M5 12h2M13 12h6M5 17h10M21 17h0M16 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+    list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
+    widgets: "M4 4h16v16H4zM15 4v16M15 12h5",
+    sections: "M5 4h14v16H5zM5 9.5h14M5 15h14",
+    link: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1.5 1.5M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1.5-1.5",
+    headfooter: "M4 5h16M4 19h16M9 9.5L6.5 12 9 14.5M15 9.5l2.5 2.5-2.5 2.5",
+    cart: "M3 4h2l2.5 12h10L20 8H6M9.5 20h.01M17 20h.01",
+    calendar: "M5 5h14v15H5zM5 10h14M8 3v4M16 3v4",
+    publish: "M12 16V4M6 10l6-6 6 6M4 20h16",
+    extensions: "M9 4h6v5h5v6h-5v5H9v-5H4V9h5z",
+    database: "M5 5c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zM5 5v14c0 1.7 3.1 3 7 3s7-1.3 7-3V5M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3",
+    users: "M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
+    transfer: "M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8",
+    shield: "M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",
+    gear: "M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2.1 2.1M16.9 16.9L19 19M19 5l-2.1 2.1M7.1 16.9L5 19",
+    account: "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
+    logout: "M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3M16 17l5-5-5-5M21 12H9",
+    eye: "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  };
+  function navIcon(name) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "nav-ico");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", NAV_ICON_PATHS[name] || NAV_ICON_PATHS.grid);
+    svg.appendChild(path);
+    return svg;
+  }
 
   /* One-time per website: until its database is set up, Studio
      opens on Database setup (then the owner login stored in
@@ -375,6 +430,11 @@
       if (state.config.mode === "site" && (n.id === "sites" || n.id === "create")) return false;
       return true;
     });
+    var currentSite = state.sites.find(function (site) { return site.id === state.siteId; });
+    var siteName = (currentSite && currentSite.name) || state.config.siteName || "Kelik Studio";
+    function isActive(n) {
+      return state.view === n.id || (n.id === "media" && state.view === "media-edit");
+    }
     var sidebar = h("aside", { class: "sidebar" }, [
       h("div", { class: "brand" }, [
         h("div", {}, [h("strong", { text: "Kelik Studio" }), h("span", { text: state.config.mode === "site" ? (state.config.siteName || "site admin") : "your websites, one home" })]),
@@ -382,38 +442,65 @@
     ].concat(navItems.flatMap(function (n, i) {
       var items = [];
       if (n.group && (!navItems[i - 1] || navItems[i - 1].group !== n.group)) {
-        items.push(h("div", {
-          class: "nav-group-heading", text: n.group,
-          style: "padding:14px 14px 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.65",
-        }));
+        items.push(h("div", { class: "nav-group-heading", text: n.group }));
       }
       items.push(h("button", {
-        class: "nav-btn" + (state.view === n.id || (n.id === "media" && state.view === "media-edit") ? " active" : ""),
+        class: "nav-btn" + (isActive(n) ? " active" : ""),
         type: "button",
-        style: n.group ? "padding-left:28px" : "",
+        "aria-current": isActive(n) ? "page" : "false",
         onclick: function () { state.view = n.id; renderShell(); },
-      }, [n.icon + "  " + n.label]));
+      }, [navIcon(n.icon), h("span", { class: "nav-label", text: n.label })]));
       return items;
     })).concat([
       h("div", { class: "spacer" }),
       h("div", { class: "user-line", text: "Logged in as " + (state.username || "") }),
       h("button", {
-        class: "nav-btn", type: "button", text: "Log out",
+        class: "nav-btn", type: "button",
         onclick: function () {
           api("/api/auth/logout", { method: "POST", body: {} }).then(function () { location.reload(); });
         },
-      }),
+      }, [navIcon("logout"), h("span", { class: "nav-label", text: "Log out" })]),
     ]));
 
-    var main = h("main", { class: "main", id: "main" });
+    /* Slim top admin bar: site name, preview + publish
+       shortcuts (existing routes/views only), current user. */
+    var topActions = [];
+    if (state.siteId && currentSite && currentSite.pages && currentSite.pages[0]) {
+      topActions.push(h("a", {
+        class: "topbar-btn", target: "_blank", rel: "noopener",
+        href: apiBase() + "/api/site/" + encodeURIComponent(state.siteId) + "/preview/" + encodeURIComponent(currentSite.pages[0].path),
+      }, [navIcon("eye"), h("span", { text: "View site" })]));
+    }
+    if (state.siteId) {
+      topActions.push(h("button", {
+        class: "topbar-btn topbar-publish", type: "button",
+        onclick: function () { state.view = "publish"; renderShell(); },
+      }, [navIcon("publish"), h("span", { text: "Publish" })]));
+    }
+    var topbar = h("header", { class: "topbar" }, [
+      h("div", { class: "topbar-site" }, [
+        h("strong", { text: siteName }),
+        currentSite && currentSite.draft
+          ? h("span", { class: "topbar-draft", text: "Draft changes" })
+          : null,
+      ]),
+      h("div", { class: "topbar-actions" }, topActions),
+      h("div", { class: "topbar-user", text: state.username || "" }),
+    ]);
+
+    var main = h("main", { class: "main view-" + state.view, id: "main" });
     var tabs = h("nav", { class: "bottom-tabs" }, navItems.map(function (n) {
       return h("button", {
-        class: state.view === n.id || (n.id === "media" && state.view === "media-edit") ? "active" : "",
+        class: isActive(n) ? "active" : "",
         type: "button",
+        "aria-current": isActive(n) ? "page" : "false",
         onclick: function () { state.view = n.id; renderShell(); },
-      }, [h("span", { class: "tab-ico", text: n.icon }), n.label.replace(" Website", "")]);
+      }, [navIcon(n.icon), h("span", { class: "tab-label", text: n.label.replace(" Website", "") })]);
     }));
-    app.appendChild(h("div", { class: "shell" }, [sidebar, main]));
+    app.appendChild(h("div", { class: "shell" }, [
+      sidebar,
+      h("div", { class: "content-wrap" }, [topbar, main]),
+    ]));
     app.appendChild(tabs);
     renderView(main);
   }
@@ -2389,12 +2476,307 @@
   /* Mature list table (search, status/category filters, bulk
      actions, quick edit) + full editor (featured image, excerpt,
      schedule, revisions, permalink preview), mirroring the pure
-     model in src/studio/posts-admin.ts. Honest limit: the server
-     post store has no "trash" status yet, so Trash here moves a
-     post to Draft (private and recoverable) and says so — it is
-     never faked as a server trash can. Bulk actions call the
+     model in src/studio/posts-admin.ts. Trash is a real server
+     status: trashed posts are private, restorable to Drafts, and
+     permanent delete only works from Trash. Bulk actions call the
      existing per-post endpoints (save/delete); there is no bulk
      endpoint yet. */
+  /* ---------- Classic editor (Posts & Pages) ----------
+     Familiar classic-admin layout, Kelik's own branding:
+     big title, Add Media, Visual/Text tabs, formatting
+     toolbar, large editor, side boxes on the right,
+     Screen Options + Help up top. Body text uses the same
+     simple format the blog renderer supports (paragraphs,
+     ## headings, - lists, > quotes, links, images) — the
+     toolbar only offers formatting that really renders. */
+  function mdToHtml(md) {
+    var esc = function (t) {
+      return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    };
+    var safeUrl = function (url) {
+      return /^(https?:|mailto:|tel:|#|\/|\.|[a-z0-9])/i.test(url) && !/^javascript:/i.test(url)
+        ? url.replace(/"/g, "%22") : "#";
+    };
+    var inline = function (t) {
+      return esc(t).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, label, url) {
+        return '<a href="' + safeUrl(url) + '">' + label + "</a>";
+      });
+    };
+    return String(md || "").split(/\n\s*\n/).map(function (block) {
+      var b = block.trim();
+      if (!b) return "";
+      var img = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(b);
+      if (img) return '<p><img alt="' + esc(img[1]).replace(/"/g, "&quot;") +
+        '" src="' + safeUrl(img[2]) + '" style="max-width:100%"></p>';
+      if (b.indexOf("### ") === 0) return "<h3>" + inline(b.slice(4)) + "</h3>";
+      if (b.indexOf("## ") === 0 || b.indexOf("# ") === 0) return "<h2>" + inline(b.replace(/^#+ /, "")) + "</h2>";
+      var lines = b.split("\n").map(function (l) { return l.trim(); }).filter(Boolean);
+      if (lines.every(function (l) { return l.indexOf("- ") === 0 || l.indexOf("* ") === 0; })) {
+        return "<ul>" + lines.map(function (l) { return "<li>" + inline(l.slice(2)) + "</li>"; }).join("") + "</ul>";
+      }
+      if (lines.every(function (l) { return l.indexOf("> ") === 0; })) {
+        return "<blockquote>" + inline(lines.map(function (l) { return l.slice(2); }).join(" ")) + "</blockquote>";
+      }
+      return "<p>" + inline(lines.join(" ")) + "</p>";
+    }).filter(Boolean).join("\n") || "<p></p>";
+  }
+  function htmlToMd(root) {
+    var inline = function (node) {
+      var out = "";
+      Array.prototype.forEach.call(node.childNodes, function (n) {
+        if (n.nodeType === 3) out += n.textContent;
+        else if (n.tagName === "A") out += "[" + n.textContent.trim() + "](" + (n.getAttribute("href") || "") + ")";
+        else if (n.tagName === "IMG") out += "![" + (n.getAttribute("alt") || "") + "](" + (n.getAttribute("src") || "") + ")";
+        else if (n.tagName === "BR") out += " ";
+        else out += inline(n);
+      });
+      return out.replace(/\s+/g, " ").trim();
+    };
+    var blocks = [];
+    Array.prototype.forEach.call(root.childNodes, function (n) {
+      if (n.nodeType === 3) { if (n.textContent.trim()) blocks.push(n.textContent.trim()); return; }
+      var tag = n.tagName;
+      if (tag === "H1" || tag === "H2") blocks.push("## " + inline(n));
+      else if (tag === "H3" || tag === "H4") blocks.push("### " + inline(n));
+      else if (tag === "UL" || tag === "OL") {
+        blocks.push(Array.prototype.map.call(n.querySelectorAll("li"), function (li) {
+          return "- " + inline(li);
+        }).join("\n"));
+      } else if (tag === "BLOCKQUOTE") blocks.push("> " + inline(n));
+      else if (tag === "IMG") blocks.push("![" + (n.getAttribute("alt") || "") + "](" + (n.getAttribute("src") || "") + ")");
+      else { var t = inline(n); if (t) blocks.push(t); }
+    });
+    return blocks.filter(Boolean).join("\n\n");
+  }
+  function classicSideBox(title, bodyChildren, openByDefault) {
+    var body = h("div", { class: "classic-box-body" }, bodyChildren);
+    var box = h("section", { class: "card classic-box" }, [
+      h("button", {
+        class: "classic-box-head", type: "button",
+        "aria-expanded": openByDefault === false ? "false" : "true",
+        onclick: function () {
+          var open = body.style.display === "none";
+          body.style.display = open ? "" : "none";
+          this.setAttribute("aria-expanded", open ? "true" : "false");
+          this.classList.toggle("closed", !open);
+        },
+      }, [h("span", { text: title }), h("span", { class: "classic-box-caret", "aria-hidden": "true", text: "▾" })]),
+      body,
+    ]);
+    if (openByDefault === false) {
+      body.style.display = "none";
+      box.querySelector(".classic-box-head").classList.add("closed");
+    }
+    box.dataset.boxTitle = title;
+    return box;
+  }
+  /* opts: { heading, titleInput, permalinkEl, bodyArea, visualNote,
+     onAddMedia(insertText), belowEditor:[], sideBoxes:[],
+     helpText, visualBuilder: optional {label, onOpen, previewEl} }
+     Returns { el, syncFromVisual, isVisual } */
+  function classicEditor(opts) {
+    var mode = "visual";
+    var visual = h("div", {
+      class: "classic-visual", contenteditable: "true", role: "textbox",
+      "aria-multiline": "true", "aria-label": "Editor (visual)",
+    });
+    var wordCount = h("span", { class: "classic-wordcount" });
+    function countWords() {
+      var text = mode === "visual" ? visual.textContent : opts.bodyArea.value;
+      var n = (text.trim().match(/\S+/g) || []).length;
+      wordCount.textContent = "Word count: " + n;
+    }
+    function syncFromVisual() {
+      if (mode === "visual" && !opts.visualBuilder) opts.bodyArea.value = htmlToMd(visual);
+    }
+    function insertAtCursor(text) {
+      if (mode === "visual" && !opts.visualBuilder) {
+        visual.focus();
+        document.execCommand("insertText", false, text);
+      } else {
+        var ta = opts.bodyArea;
+        var start = ta.selectionStart || ta.value.length;
+        ta.value = ta.value.slice(0, start) + text + ta.value.slice(ta.selectionEnd || start);
+        ta.focus();
+        ta.selectionStart = ta.selectionEnd = start + text.length;
+      }
+      countWords();
+    }
+    function wrapSelection(before, after, placeholder) {
+      if (mode === "visual" && !opts.visualBuilder) {
+        visual.focus();
+        var sel = String(window.getSelection() || "");
+        document.execCommand("insertText", false, before + (sel || placeholder) + after);
+        return;
+      }
+      var ta = opts.bodyArea;
+      var start = ta.selectionStart || 0, end = ta.selectionEnd || 0;
+      var chosen = ta.value.slice(start, end) || placeholder;
+      ta.value = ta.value.slice(0, start) + before + chosen + after + ta.value.slice(end);
+      ta.focus();
+      ta.selectionStart = start + before.length;
+      ta.selectionEnd = start + before.length + chosen.length;
+      countWords();
+    }
+    function linePrefix(prefix) {
+      if (mode === "visual" && !opts.visualBuilder) {
+        visual.focus();
+        if (prefix === "## ") document.execCommand("formatBlock", false, "h2");
+        else if (prefix === "### ") document.execCommand("formatBlock", false, "h3");
+        else if (prefix === "- ") document.execCommand("insertUnorderedList");
+        else if (prefix === "> ") document.execCommand("formatBlock", false, "blockquote");
+        countWords();
+        return;
+      }
+      var ta = opts.bodyArea;
+      var start = ta.selectionStart || 0;
+      var lineStart = ta.value.lastIndexOf("\n", start - 1) + 1;
+      ta.value = ta.value.slice(0, lineStart) + prefix + ta.value.slice(lineStart);
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = start + prefix.length;
+      countWords();
+    }
+    var formatSelect = h("select", { class: "input classic-format", "aria-label": "Paragraph format" }, [
+      h("option", { value: "", text: "Paragraph" }),
+      h("option", { value: "## ", text: "Heading" }),
+      h("option", { value: "### ", text: "Small heading" }),
+    ]);
+    formatSelect.addEventListener("change", function () {
+      if (formatSelect.value) linePrefix(formatSelect.value);
+      else if (mode === "visual" && !opts.visualBuilder) { visual.focus(); document.execCommand("formatBlock", false, "p"); }
+      formatSelect.value = "";
+    });
+    function toolBtn(label, title, fn) {
+      return h("button", { class: "classic-tool", type: "button", text: label, title: title, onclick: fn });
+    }
+    var toolbar = h("div", { class: "classic-toolbar", role: "toolbar", "aria-label": "Formatting" }, [
+      formatSelect,
+      toolBtn("• List", "Bulleted list", function () { linePrefix("- "); }),
+      toolBtn("❝ Quote", "Quote", function () { linePrefix("> "); }),
+      toolBtn("Link", "Add a link", function () {
+        var url = window.prompt("Link address (e.g. prices.html or https://example.co.uk):", "");
+        if (url) wrapSelection("[", "](" + url.trim() + ")", "link words");
+      }),
+      toolBtn("Add Media", "Insert a photo from your Media library", function () {
+        opts.onAddMedia(function (m) {
+          if (mode === "visual" && !opts.visualBuilder) {
+            visual.focus();
+            document.execCommand("insertHTML", false,
+              '<p><img alt="' + String(m.alt || "").replace(/"/g, "&quot;") +
+              '" src="' + String(m.path).replace(/"/g, "%22") + '" style="max-width:100%"></p><p></p>');
+            countWords();
+          } else {
+            insertAtCursor("\n\n![" + (m.alt || "Describe this photo") + "](" + m.path + ")\n\n");
+          }
+        });
+      }),
+    ]);
+    var visualPane = h("div", { class: "classic-pane" });
+    var textPane = h("div", { class: "classic-pane" }, [opts.bodyArea]);
+    if (opts.visualBuilder) {
+      visualPane.appendChild(h("div", { class: "classic-builder-note" }, [
+        h("p", { class: "sub", text: opts.visualBuilder.note }),
+        h("button", { class: "btn", type: "button", text: opts.visualBuilder.label, onclick: opts.visualBuilder.onOpen }),
+      ]));
+      if (opts.visualBuilder.previewEl) visualPane.appendChild(opts.visualBuilder.previewEl);
+    } else {
+      visual.innerHTML = mdToHtml(opts.bodyArea.value);
+      visualPane.appendChild(visual);
+    }
+    var tabVisual = h("button", { class: "classic-tab active", type: "button", text: "Visual", role: "tab", "aria-selected": "true" });
+    var tabText = h("button", { class: "classic-tab", type: "button", text: "Text", role: "tab", "aria-selected": "false" });
+    function setMode(next) {
+      if (next === mode) return;
+      if (next === "text") syncFromVisual();
+      if (next === "visual" && !opts.visualBuilder) visual.innerHTML = mdToHtml(opts.bodyArea.value);
+      mode = next;
+      visualPane.style.display = mode === "visual" ? "" : "none";
+      textPane.style.display = mode === "text" ? "" : "none";
+      tabVisual.classList.toggle("active", mode === "visual");
+      tabText.classList.toggle("active", mode === "text");
+      tabVisual.setAttribute("aria-selected", mode === "visual" ? "true" : "false");
+      tabText.setAttribute("aria-selected", mode === "text" ? "true" : "false");
+      countWords();
+    }
+    tabVisual.addEventListener("click", function () { setMode("visual"); });
+    tabText.addEventListener("click", function () { setMode("text"); });
+    textPane.style.display = "none";
+    visual.addEventListener("input", countWords);
+    opts.bodyArea.addEventListener("input", countWords);
+
+    var screenPanel = h("div", { class: "card classic-screen-panel" });
+    screenPanel.style.display = "none";
+    var helpPanel = h("div", { class: "card classic-screen-panel" }, [
+      h("h3", { text: "Help" }),
+      h("p", { class: "sub", text: opts.helpText }),
+    ]);
+    helpPanel.style.display = "none";
+    var sideCol = h("div", { class: "classic-side" }, opts.sideBoxes);
+    screenPanel.appendChild(h("h3", { text: "Screen Options" }));
+    screenPanel.appendChild(h("p", { class: "sub", text: "Tick the boxes you want to see on this screen." }));
+    opts.sideBoxes.forEach(function (box) {
+      var check = h("input", { type: "checkbox" });
+      check.checked = true;
+      check.addEventListener("change", function () { box.style.display = check.checked ? "" : "none"; });
+      screenPanel.appendChild(h("label", { class: "check-line" }, [check, " " + box.dataset.boxTitle]));
+    });
+
+    opts.titleInput.classList.add("classic-title");
+    var mainCol = h("div", { class: "classic-main" }, [
+      opts.titleInput,
+      opts.permalinkEl || null,
+      h("div", { class: "classic-media-row" }, [
+        h("button", {
+          class: "btn btn-small btn-ghost", type: "button", text: "Add Media",
+          onclick: function () {
+            opts.onAddMedia(function (m) {
+              if (mode === "visual" && !opts.visualBuilder) {
+                visual.focus();
+                document.execCommand("insertHTML", false,
+                  '<p><img alt="' + String(m.alt || "").replace(/"/g, "&quot;") +
+                  '" src="' + String(m.path).replace(/"/g, "%22") + '" style="max-width:100%"></p><p></p>');
+                countWords();
+              } else {
+                insertAtCursor("\n\n![" + (m.alt || "Describe this photo") + "](" + m.path + ")\n\n");
+              }
+            });
+          },
+        }),
+        h("span", { class: "sub", text: opts.visualNote || "" }),
+      ]),
+      h("div", { class: "classic-editor-box" }, [
+        h("div", { class: "classic-tabs", role: "tablist", "aria-label": "Editor mode" }, [tabVisual, tabText]),
+        toolbar,
+        visualPane,
+        textPane,
+        h("div", { class: "classic-editor-foot" }, [wordCount,
+          h("span", { class: "sub", text: "Blank line = new paragraph" })]),
+      ]),
+    ].concat(opts.belowEditor || []));
+    var el = h("div", { class: "classic-editor" }, [
+      h("div", { class: "classic-top" }, [
+        h("h2", { class: "classic-heading", text: opts.heading }),
+        h("div", { class: "classic-top-btns" }, [
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Screen Options",
+            onclick: function () {
+              screenPanel.style.display = screenPanel.style.display === "none" ? "" : "none";
+              helpPanel.style.display = "none";
+            } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Help",
+            onclick: function () {
+              helpPanel.style.display = helpPanel.style.display === "none" ? "" : "none";
+              screenPanel.style.display = "none";
+            } }),
+        ]),
+      ]),
+      screenPanel,
+      helpPanel,
+      h("div", { class: "classic-layout" }, [mainCol, sideCol]),
+    ]);
+    countWords();
+    return { el: el, syncFromVisual: syncFromVisual, insertAtCursor: insertAtCursor };
+  }
+
   function renderPosts(main) {
     if (!state.siteId) return needSite(main);
     main.appendChild(h("h1", { text: "Posts" }));
@@ -2451,7 +2833,7 @@
         h("option", { value: "", text: "Bulk action…" }),
         h("option", { value: "publish", text: "Publish now" }),
         h("option", { value: "draft", text: "Move to Draft" }),
-        h("option", { value: "trash", text: "Move to Trash (= Draft, see note)" }),
+        h("option", { value: "trash", text: "Move to Trash" }),
         h("option", { value: "delete", text: "Delete for good" }),
       ]);
 
@@ -2517,7 +2899,7 @@
         var risk = {
           publish: slugs.length + " " + noun + " will go live straight away (any future schedule is cleared). Visitors and search engines can see them once you publish the site.",
           draft: slugs.length + " " + noun + " will become private drafts. Once you publish the site, visitors following old links will get a not-found page.",
-          trash: slugs.length + " " + noun + " will move to Trash. Honest limit: this website's post store has no trash status yet, so they become private drafts — recoverable any time from Drafts, never deleted.",
+          trash: slugs.length + " " + noun + " will move to Trash — private and recoverable any time from Trash, never deleted.",
           "delete": slugs.length + " " + noun + " will be deleted for good. This cannot be undone. Visitors following old links will get a not-found page.",
         }[action];
         if (!window.confirm("Risk warning: " + risk + "\n\nContinue?")) return;
@@ -2525,9 +2907,11 @@
           var post = data.posts.find(function (p) { return p.slug === slug; });
           return function () {
             if (action === "delete") return siteApi("/posts/delete", { method: "POST", body: { slug: slug } });
+            if (action === "trash") return siteApi("/posts/trash", { method: "POST", body: { slug: slug } });
+            if (action === "restore") return siteApi("/posts/restore", { method: "POST", body: { slug: slug } });
             var patch = action === "publish"
               ? { status: "published", publishAt: null }
-              : { status: "draft" }; // draft + trash (see note)
+              : { status: "draft" };
             return siteApi("/posts/save", { method: "POST", body: savePostBody(post, patch) });
           };
         });
@@ -2607,12 +2991,12 @@
       }
 
       function quickEditRow(post) {
-        var title = textInput(post.title);
+        var title = textInput(post.title, { placeholder: "Add title", "aria-label": "Post title" });
         var slug = textInput(post.slug);
         var status = h("select", { class: "input" }, [
           h("option", { value: "draft", text: "Draft" }),
           h("option", { value: "published", text: "Published" }),
-          h("option", { value: "trash", text: "Trash (= Draft, see note)" }),
+          h("option", { value: "trash", text: "Trash" }),
         ]);
         status.value = post.status || "draft";
         var categories = textInput((post.categories || []).join(", "));
@@ -2641,7 +3025,7 @@
                   method: "POST",
                   body: savePostBody(post, {
                     title: title.value.trim(), slug: slug.value.trim().toLowerCase(),
-                    status: status.value === "trash" ? "draft" : status.value,
+                    status: status.value,
                     categories: splitList(categories.value), tags: splitList(tags.value),
                   }),
                 }).then(function (r) {
@@ -2684,11 +3068,11 @@
         post = post || { slug: "", title: "", body: "", excerpt: "", cover: "", coverAlt: "", categories: [], tags: [], author: "", status: "draft", publishAt: null, seoTitle: "", seoDescription: "" };
         var title = textInput(post.title);
         var slug = textInput(post.slug, { placeholder: "auto from the title" });
-        var permalinkPreview = h("div", { class: "sub", text: "Permalink preview: " + permalink(post) });
+        var permalinkPreview = h("div", { class: "classic-permalink", text: "Permalink: " + permalink(post) });
         slug.addEventListener("input", function () {
-          permalinkPreview.textContent = "Permalink preview: " + permalink({ slug: slug.value.trim() });
+          permalinkPreview.textContent = "Permalink: " + permalink({ slug: slug.value.trim() });
         });
-        var bodyArea = h("textarea", { class: "input post-body-input", rows: "14" });
+        var bodyArea = h("textarea", { class: "input post-body-input classic-textarea", rows: "18", "aria-label": "Post text" });
         bodyArea.value = post.body || "";
         var excerpt = h("textarea", { class: "input", rows: "3" });
         excerpt.value = post.excerpt || "";
@@ -2701,7 +3085,7 @@
         var status = h("select", { class: "input" }, [
           h("option", { value: "draft", text: "Draft (private)" }),
           h("option", { value: "published", text: "Published" }),
-          h("option", { value: "trash", text: "Trash (= Draft, see note)" }),
+          h("option", { value: "trash", text: "Trash" }),
         ]);
         status.value = post.status || "draft";
         var publishAt = h("input", { class: "input", type: "datetime-local" });
@@ -2747,82 +3131,177 @@
           });
         }
 
-        var card = h("div", { class: "card" }, [
-          h("h3", { text: isNew ? "Write a post" : "Edit post" }),
-          err,
-          field("Title", title),
-          field("Slug (web address)", slug, "Lowercase letters, numbers and hyphens. Leave empty to use the title."),
-          permalinkPreview,
-          field("Post text", bodyArea, "Blank line = new paragraph. ## Heading · - list item · > quote · [link text](page.html) · ![photo description](assets/photo.jpg)"),
-          field("Excerpt (summary shown in the blog list)", excerpt, "Leave empty to use the first paragraph."),
-          coverLabel,
-          h("div", { class: "row" }, [
-            h("button", {
-              class: "btn btn-small", type: "button", text: "Choose featured image from Media",
-              onclick: function () {
-                mediaPicker(function (m) {
-                  coverState.path = m.path;
-                  coverLabel.textContent = "Featured image: " + m.path;
-                  if (!coverAlt.value && m.alt) coverAlt.value = m.alt;
-                });
-              },
-            }),
-            h("button", {
-              class: "btn btn-small btn-ghost", type: "button", text: "No featured image",
-              onclick: function () { coverState.path = ""; coverLabel.textContent = "No featured image (a branded placeholder is used)."; },
-            }),
-          ]),
-          field("Featured image description (alt text)", coverAlt),
-          field("Categories (comma separated)", categories),
-          field("Tags (comma separated)", tags),
-          field("Author", author),
-          field("Status", status),
-          field("Schedule — publish on (leave empty to go live straight away)", publishAt, "A future date keeps the post hidden everywhere until then — pages, RSS and live data included."),
-          field("Search title (optional)", seoTitle),
-          field("Search description (optional)", seoDescription),
-          h("label", { class: "row" }, [featured, " Featured post (shown first on the blog page)"]),
-          h("div", { class: "row" }, [
-            h("button", {
-              class: "btn", type: "button", text: "Save post",
-              onclick: function () {
-                var splitList = function (v) { return v.split(",").map(function (s) { return s.trim(); }).filter(Boolean); };
-                var input = {
-                  title: title.value, slug: slug.value.trim(), status: status.value,
-                  categories: splitList(categories.value), tags: splitList(tags.value),
-                  excerpt: excerpt.value, cover: coverState.path, coverAlt: coverAlt.value,
-                  publishAt: publishAt.value ? new Date(publishAt.value).toISOString() : null,
-                };
-                var problems = validateEditorInput(input, isNew ? "" : post.slug);
-                if (problems.length) { clear(err); err.appendChild(alertBox("bad", problems.join(" "))); return; }
-                siteApi("/posts/save", {
-                  method: "POST",
-                  body: {
-                    originalSlug: isNew ? "" : post.slug,
-                    slug: input.slug,
-                    title: title.value,
-                    body: bodyArea.value,
-                    excerpt: excerpt.value,
-                    cover: coverState.path,
-                    coverAlt: coverAlt.value,
-                    categories: input.categories,
-                    tags: input.tags,
-                    author: author.value,
-                    status: status.value === "trash" ? "draft" : status.value,
-                    publishAt: input.publishAt,
-                    seoTitle: seoTitle.value,
-                    seoDescription: seoDescription.value,
-                    featured: featured.checked,
-                  },
-                }).then(function (r) {
-                  if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
-                  renderShell();
-                });
-              },
-            }),
-            h("button", { class: "btn btn-ghost", type: "button", text: "Cancel", onclick: function () { clear(editorHolder); } }),
-          ]),
-          revisionsHolder,
+        var classic = null;
+        function doSave(statusOverride) {
+          if (classic) classic.syncFromVisual();
+          if (statusOverride) status.value = statusOverride;
+          var splitList = function (v) { return v.split(",").map(function (x) { return x.trim(); }).filter(Boolean); };
+          var input = {
+            title: title.value, slug: slug.value.trim(), status: status.value,
+            categories: splitList(categories.value), tags: splitList(tags.value),
+            excerpt: excerpt.value, cover: coverState.path, coverAlt: coverAlt.value,
+            publishAt: publishAt.value ? new Date(publishAt.value).toISOString() : null,
+          };
+          var problems = validateEditorInput(input, isNew ? "" : post.slug);
+          if (problems.length) { clear(err); err.appendChild(alertBox("bad", problems.join(" "))); return; }
+          siteApi("/posts/save", {
+            method: "POST",
+            body: {
+              originalSlug: isNew ? "" : post.slug,
+              slug: input.slug,
+              title: title.value,
+              body: bodyArea.value,
+              excerpt: excerpt.value,
+              cover: coverState.path,
+              coverAlt: coverAlt.value,
+              categories: input.categories,
+              tags: input.tags,
+              author: author.value,
+              status: status.value,
+              publishAt: input.publishAt,
+              seoTitle: seoTitle.value,
+              seoDescription: seoDescription.value,
+              featured: featured.checked,
+            },
+          }).then(function (r) {
+            if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
+            renderShell();
+          });
+        }
+        var visibility = h("select", { class: "input", "aria-label": "Visibility" }, [
+          h("option", { value: "public", text: "Public" }),
+          h("option", { value: "private", text: "Private (draft)" }),
         ]);
+        visibility.value = post.status === "published" ? "public" : "private";
+        visibility.addEventListener("change", function () {
+          status.value = visibility.value === "public" ? "published" : "draft";
+        });
+        status.addEventListener("change", function () {
+          visibility.value = status.value === "published" ? "public" : "private";
+        });
+        var coverPreview = h("div", { class: "classic-cover-preview" });
+        function drawCover() {
+          clear(coverPreview);
+          coverLabel.textContent = coverState.path
+            ? "Featured image: " + coverState.path
+            : "No featured image (a branded placeholder is used).";
+          if (coverState.path) {
+            coverPreview.appendChild(h("img", {
+              src: apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
+                "/preview/" + coverState.path.split("/").map(encodeURIComponent).join("/"),
+              alt: coverAlt.value || "",
+            }));
+          }
+        }
+        drawCover();
+        var catChecks = h("div", { class: "classic-check-list" });
+        (data.categories || []).forEach(function (c) {
+          var check = h("input", { type: "checkbox" });
+          check.checked = (post.categories || []).some(function (x) {
+            return x.toLowerCase() === c.name.toLowerCase();
+          });
+          check.addEventListener("change", function () {
+            var list = categories.value.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+            list = list.filter(function (x) { return x.toLowerCase() !== c.name.toLowerCase(); });
+            if (check.checked) list.push(c.name);
+            categories.value = list.join(", ");
+          });
+          catChecks.appendChild(h("label", { class: "check-line" }, [check, " " + c.name]));
+        });
+        var tagCloud = h("div", { class: "row" }, (data.tags || []).slice(0, 12).map(function (t) {
+          return h("button", {
+            class: "btn btn-small btn-ghost", type: "button", text: t.name,
+            onclick: function () {
+              var list = tags.value.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+              if (!list.some(function (x) { return x.toLowerCase() === t.name.toLowerCase(); })) list.push(t.name);
+              tags.value = list.join(", ");
+            },
+          });
+        }));
+        classic = classicEditor({
+          heading: isNew ? "Add New Post" : "Edit Post",
+          titleInput: title,
+          permalinkEl: h("div", {}, [
+            permalinkPreview,
+            field("Slug (web address)", slug, "Lowercase letters, numbers and hyphens. Leave empty to use the title."),
+          ]),
+          bodyArea: bodyArea,
+          visualNote: "Visual shows how it will read; Text shows the simple formatting marks.",
+          onAddMedia: function (insert) { mediaPicker(insert); },
+          helpText: "Write in Visual like a document, or switch to Text to see the simple marks (## heading, - list, > quote). Add Media drops a photo in at the cursor. Save Draft keeps the post private; Publish makes it live on the site (a future date schedules it). Categories group posts together; tags are loose labels. The featured image is the big photo shown with the post.",
+          belowEditor: [
+            classicSideBox("Excerpt", [
+              field("Excerpt (summary shown in the blog list)", excerpt, "Leave empty to use the first paragraph."),
+            ]),
+            classicSideBox("Search listing (optional)", [
+              field("Search title", seoTitle),
+              field("Search description", seoDescription),
+            ], false),
+            revisionsHolder,
+          ],
+          sideBoxes: [
+            classicSideBox("Publish", [
+              h("div", { class: "row" }, [
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Save Draft",
+                  onclick: function () { doSave("draft"); } }),
+                h("a", { class: "btn btn-small btn-ghost", target: "_blank", rel: "noopener",
+                  href: apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
+                    "/preview/" + encodeURIComponent("blog/" + (post.slug || "post") + ".html"),
+                  text: "Preview" }),
+              ]),
+              field("Status", status),
+              field("Visibility", visibility, "Public = published. Private keeps it a draft only you can see."),
+              field("Publish date", publishAt, "Leave empty to go live straight away. A future date schedules the post — hidden everywhere until then."),
+              h("label", { class: "check-line" }, [featured, " Featured post (shown first)"]),
+              h("div", { class: "classic-publish-foot" }, [
+                isNew
+                  ? h("button", { class: "classic-trash", type: "button", text: "Cancel",
+                      onclick: function () { clear(editorHolder); } })
+                  : h("button", { class: "classic-trash", type: "button", text: "Move to Trash",
+                      onclick: function () { bulk("trash", [post.slug]); } }),
+                h("button", { class: "btn classic-publish-btn", type: "button",
+                  text: isNew ? "Publish" : "Update",
+                  onclick: function () { doSave("published"); } }),
+              ]),
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Save post",
+                onclick: function () { doSave(); } }),
+            ]),
+            classicSideBox("Categories", [
+              catChecks,
+              field("Categories (comma separated)", categories, "Tick above or type new ones here."),
+            ]),
+            classicSideBox("Tags", [
+              field("Tags (comma separated)", tags),
+              (data.tags || []).length ? h("p", { class: "sub", text: "Tap to add:" }) : null,
+              tagCloud,
+            ]),
+            classicSideBox("Featured Image", [
+              coverPreview,
+              coverLabel,
+              h("div", { class: "row" }, [
+                h("button", {
+                  class: "btn btn-small", type: "button", text: "Set featured image",
+                  onclick: function () {
+                    mediaPicker(function (m) {
+                      coverState.path = m.path;
+                      if (!coverAlt.value && m.alt) coverAlt.value = m.alt;
+                      drawCover();
+                    });
+                  },
+                }),
+                h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Remove",
+                  onclick: function () { coverState.path = ""; drawCover(); },
+                }),
+              ]),
+              field("Featured image description (alt text)", coverAlt),
+            ]),
+            classicSideBox("Author", [
+              field("Author", author, "Shown with the post. Leave empty to use the blog author."),
+            ], false),
+          ],
+        });
+        var card = h("div", { class: "card classic-card" }, [err, classic.el]);
         editorHolder.appendChild(card);
         card.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
@@ -2831,7 +3310,7 @@
         h("div", { class: "spread" }, [
           h("div", { style: "min-width:220px;flex:1" }, [field("Search", search)]),
           h("div", { style: "min-width:180px" }, [field("Category", categoryFilter)]),
-          h("button", { class: "btn", type: "button", text: "Write a post", onclick: function () { drawEditor(null); } }),
+          h("button", { class: "btn", type: "button", text: "Add New Post", onclick: function () { drawEditor(null); } }),
         ]),
         h("div", { class: "row" }, [
           h("div", { style: "min-width:220px" }, [field("Bulk actions", bulkAction)]),
@@ -2843,7 +3322,7 @@
             },
           }),
         ]),
-        h("p", { class: "sub", text: "Note: this website's post store has no trash status yet, so Trash moves a post to Draft (private and recoverable) — Delete is the permanent one, and it always asks first." }),
+        h("p", { class: "sub", text: "Trash is private and recoverable — Restore brings a post back to Drafts. Permanent delete only works from Trash, and it always asks first." }),
       ]));
       if ((data.categories || []).length || (data.tags || []).length) {
         holder.appendChild(h("div", { class: "card" }, [
@@ -3864,8 +4343,8 @@
   /* ---------- Menus ---------- */
   function renderMenus(main) {
     if (!state.siteId) return needSite(main);
-    main.appendChild(h("h1", { text: "Pages & menus" }));
-    main.appendChild(h("p", { class: "sub", text: "Add pages, duplicate them, delete them, and choose which appear in your website menus and in what order. New pages appear in every menu at once, open in Edit and Builder, and the safety check makes sure no link breaks." }));
+    main.appendChild(h("h1", { text: "Pages" }));
+    main.appendChild(h("p", { class: "sub", text: "Add a page, edit pages in the classic editor or visually in the Builder, and choose which appear in your website menus and in what order. The safety check makes sure no link breaks." }));
     var holder = h("div", {}, [alertBox("info", "Loading your menu…")]);
     main.appendChild(holder);
     siteApi("/menus").then(function (data) {
@@ -3874,7 +4353,14 @@
       var msg = h("div", {});
       holder.appendChild(msg);
       var items = data.menus.map(function (m) { return { file: m.file, path: m.path, label: m.label, inMenu: m.inMenu, isHome: m.isHome }; });
+      var editorHolder = h("div", {});
       var listHolder = h("div", {});
+      holder.appendChild(h("div", { class: "row" }, [
+        h("button", { class: "btn", type: "button", text: "Add New Page",
+          onclick: function () { drawPageEditor(null); } }),
+        h("span", { class: "sub", text: "or pick Edit on a page below" }),
+      ]));
+      holder.appendChild(editorHolder);
       function draw() {
         clear(listHolder);
         items.forEach(function (item, index) {
@@ -3905,6 +4391,10 @@
                     var tmp = items[index + 1]; items[index + 1] = items[index]; items[index] = tmp;
                     draw();
                   },
+                }),
+                h("button", {
+                  class: "btn btn-small", type: "button", text: "Edit",
+                  onclick: function () { drawPageEditor(item); },
                 }),
                 h("button", {
                   class: "btn btn-small btn-ghost", type: "button", text: "Open in Builder",
@@ -3940,30 +4430,278 @@
           ]));
         });
       }
-      holder.appendChild(listHolder);
-      draw();
-      var newTitle = textInput("", { placeholder: "About us" });
-      var newSlug = textInput("", { placeholder: "about (optional)" });
-      var newInMenu = h("input", { type: "checkbox" }); newInMenu.checked = true;
-      holder.appendChild(h("div", { class: "card" }, [
-        h("h3", { text: "Add a page" }),
-        h("p", { class: "sub", text: "The new page joins your menus and opens in Edit and Builder straight away. Saved as a draft — publish when ready." }),
-        field("Page title", newTitle),
-        field("Page address", newSlug, "Lowercase letters and hyphens. Leave empty to use the title."),
-        h("label", { class: "check-line" }, [newInMenu, " Show in menus"]),
-        h("button", {
-          class: "btn", type: "button", text: "Add page",
-          onclick: function () {
-            siteApi("/menus/add", {
-              method: "POST",
-              body: { title: newTitle.value, slug: newSlug.value, duplicateOf: "", inMenu: newInMenu.checked },
-            }).then(function (r) {
-              if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
-              renderShell();
+
+      function builderOp(file, body) {
+        body.file = file;
+        return siteApi("/builder/op", { method: "POST", body: body }).then(function (r) {
+          if (!r.ok) throw new Error(r.error || "Builder change failed.");
+          return r;
+        });
+      }
+      function setBlockTexts(file, index, pairs) {
+        var chain = Promise.resolve();
+        pairs.forEach(function (pair) {
+          chain = chain.then(function () {
+            return builderOp(file, { op: "text", index: index, path: pair[0], value: pair[1] });
+          });
+        });
+        return chain;
+      }
+      function addImageBlock(file, media, to) {
+        return builderOp(file, { op: "add", blockId: "image", to: to }).then(function (r) {
+          var idx = to === undefined ? r.blocks.length - 1 : to;
+          var texts = (r.blocks[idx] && r.blocks[idx].texts) || [];
+          var pairs = [];
+          texts.forEach(function (t) {
+            if (/#prop:SOURCE$/.test(t.path)) pairs.push([t.path, media.path]);
+            if (/#prop:ALT$/.test(t.path)) pairs.push([t.path, media.alt || ""]);
+          });
+          return setBlockTexts(file, idx, pairs);
+        });
+      }
+      function drawPageEditor(item) {
+        clear(editorHolder);
+        var isNew = !item;
+        var err = h("div", {});
+        var title = textInput(isNew ? "" : item.label, { placeholder: "Add title", "aria-label": "Page title" });
+        var slug = textInput("", { placeholder: "about (optional)", "aria-label": "Page address" });
+        var bodyArea = h("textarea", { class: "input classic-textarea", rows: "18", "aria-label": "Page text" });
+        var originalTexts = [];
+        if (isNew) {
+          bodyArea.value = "";
+        } else {
+          bodyArea.value = "Loading page text…";
+          loadModel().then(function () {
+            var page = (state.model.pages || []).find(function (pg) { return pg.path === item.path; });
+            originalTexts = page ? page.editables.filter(function (e) { return !e.isImage; }) : [];
+            bodyArea.value = originalTexts.map(function (e) { return e.text; }).join("\n\n");
+          }).catch(function () { bodyArea.value = ""; });
+        }
+        var status = h("select", { class: "input", "aria-label": "Status" }, [
+          h("option", { value: "draft", text: "Draft" }),
+          h("option", { value: "published", text: "Published (via Publish screen)" }),
+        ]);
+        var visibility = h("select", { class: "input", "aria-label": "Visibility" }, [
+          h("option", { value: "public", text: "Public — shown in menus" }),
+          h("option", { value: "hidden", text: "Hidden from menus" }),
+        ]);
+        visibility.value = isNew || item.inMenu ? "public" : "hidden";
+        var order = h("input", { class: "input", type: "number", min: "1", "aria-label": "Menu order" });
+        order.value = isNew ? String(items.length + 1) : String(items.indexOf(item) + 1);
+        var featuredState = { path: "", alt: "" };
+        var featuredLabel = h("div", { class: "sub", text: "No featured image set in this editor yet." });
+        var classic = null;
+
+        function applyMenuOrder(list, file, wantedOrder) {
+          var idx = list.findIndex(function (i) { return i.file === file; });
+          if (idx === -1) return Promise.resolve();
+          var entry = list.splice(idx, 1)[0];
+          var at = Math.max(0, Math.min(list.length, (parseInt(wantedOrder, 10) || list.length + 1) - 1));
+          list.splice(at, 0, entry);
+          return siteApi("/menus/apply", {
+            method: "POST",
+            body: { items: list.map(function (i) { return { file: i.file, label: i.label, inMenu: i.inMenu }; }) },
+          }).then(function (r) { if (!r.ok) throw new Error(r.error); });
+        }
+        function saveExisting(goPublish) {
+          var paragraphs = bodyArea.value.split(/\n\s*\n/).map(function (t) { return t.trim(); });
+          if (classic) classic.syncFromVisual();
+          paragraphs = bodyArea.value.split(/\n\s*\n/).map(function (t) { return t.trim(); });
+          var chain = Promise.resolve();
+          if (paragraphs.length !== originalTexts.length) {
+            clear(err);
+            err.appendChild(alertBox("bad", "The number of text blocks changed (" + originalTexts.length +
+              " on the page, " + paragraphs.length + " here), so the words were not saved from Text mode — " +
+              "adding or removing blocks is a Builder job (Visual tab). Title, visibility and order below still save."));
+          } else {
+            originalTexts.forEach(function (e, i) {
+              if (paragraphs[i] === e.text) return;
+              chain = chain.then(function () {
+                return siteApi("/edit", { method: "POST",
+                  body: { file: item.file, section: e.section, path: e.path, value: paragraphs[i] } })
+                  .then(function (r) { if (!r.ok) throw new Error(r.error); });
+              });
+            });
+          }
+          item.label = title.value.trim() || item.label;
+          item.inMenu = visibility.value === "public";
+          chain.then(function () { return applyMenuOrder(items.slice(), item.file, order.value); })
+            .then(function () {
+              if (goPublish || status.value === "published") { state.view = "publish"; renderShell(); return; }
+              clear(err);
+              err.appendChild(alertBox("ok", "Page saved as a draft. Publish to make it live."));
+            })
+            .catch(function (e) { clear(err); err.appendChild(alertBox("bad", e.message)); });
+        }
+        function saveNew(goPublish) {
+          if (!title.value.trim()) {
+            clear(err); err.appendChild(alertBox("bad", "Give the page a title first.")); return;
+          }
+          if (classic) classic.syncFromVisual();
+          var oldFiles = items.map(function (i) { return i.file; });
+          siteApi("/menus/add", {
+            method: "POST",
+            body: { title: title.value.trim(), slug: slug.value.trim(), duplicateOf: "",
+              inMenu: visibility.value === "public" },
+          }).then(function (r) {
+            if (!r.ok) throw new Error(r.error);
+            var menus = r.menus || [];
+            var created = menus.find(function (m) { return oldFiles.indexOf(m.file) === -1; }) || menus[menus.length - 1];
+            if (!created) throw new Error("Page created, but Kelik could not find it to add your text.");
+            var chain = Promise.resolve();
+            bodyArea.value.split(/\n\s*\n/).map(function (t) { return t.trim(); }).filter(Boolean)
+              .forEach(function (para) {
+                chain = chain.then(function () {
+                  var img = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(para);
+                  if (img) return addImageBlock(created.file, { path: img[2], alt: img[1] }, undefined);
+                  var isHeading = para.indexOf("## ") === 0 || para.indexOf("# ") === 0;
+                  return builderOp(created.file, { op: "add", blockId: isHeading ? "heading" : "text" })
+                    .then(function (rr) {
+                      var idx = rr.blocks.length - 1;
+                      var t = ((rr.blocks[idx] && rr.blocks[idx].texts) || [])[0];
+                      return t ? setBlockTexts(created.file, idx,
+                        [[t.path, para.replace(/^#+ /, "")]]) : null;
+                    });
+                });
+              });
+            if (featuredState.path) {
+              chain = chain.then(function () {
+                return addImageBlock(created.file, featuredState, 0);
+              });
+            }
+            return chain.then(function () {
+              var list = menus.map(function (m) {
+                return { file: m.file, label: m.label, inMenu: m.inMenu };
+              });
+              return applyMenuOrder(list, created.file, order.value);
+            });
+          }).then(function () {
+            if (goPublish || status.value === "published") { state.view = "publish"; renderShell(); return; }
+            renderShell();
+          }).catch(function (e) { clear(err); err.appendChild(alertBox("bad", e.message)); });
+        }
+        function save(goPublish) { if (isNew) saveNew(goPublish); else saveExisting(goPublish); }
+
+        var previewFrame = null;
+        if (!isNew) {
+          previewFrame = h("iframe", { class: "builder-preview classic-page-preview",
+            title: "Page preview — open the Builder to edit visually" });
+          previewFrame.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
+            "/preview/" + encodeURIComponent(item.path);
+        }
+        classic = classicEditor({
+          heading: isNew ? "Add New Page" : "Edit Page",
+          titleInput: title,
+          permalinkEl: isNew
+            ? h("div", {}, [
+                h("div", { class: "classic-permalink", text: "Permalink: your-site/" + (slug.value || "page-address") + ".html" }),
+                field("Page address (slug)", slug, "Lowercase letters and hyphens. Leave empty to use the title."),
+              ])
+            : h("div", { class: "classic-permalink", text: "Permalink: " + item.path }),
+          bodyArea: bodyArea,
+          visualNote: "Visual is the Builder — drag blocks, click to edit. Text edits the words.",
+          visualBuilder: {
+            note: isNew
+              ? "Save the page first, then shape it visually in the Builder — drag blocks, click anything to edit it."
+              : "This is your page. Open the Builder to edit it visually — drag blocks, click anything, double-click words to type.",
+            label: isNew ? "Save first, then open Builder" : "Open in Builder (Visual)",
+            onOpen: function () {
+              if (isNew) { saveNew(false); return; }
+              state.builderFile = item.file; state.view = "builder"; renderShell();
+            },
+            previewEl: previewFrame,
+          },
+          onAddMedia: function (insert) {
+            mediaPicker(function (m) {
+              if (isNew) { insert(m); return; }
+              addImageBlock(item.file, m, undefined).then(function () {
+                clear(err);
+                err.appendChild(alertBox("ok", "Photo added to the page as a draft — see it in the Builder (Visual tab)."));
+              }).catch(function (e) { clear(err); err.appendChild(alertBox("bad", e.message)); });
             });
           },
-        }),
-      ]));
+          helpText: "Visual mode is the Kelik Builder: drag blocks to reorder, click anything to select it, double-click words to type right there. Text mode lists the page's words in order — edit them in place (adding or removing whole blocks is a Builder job). Save Draft keeps changes private; Publish runs the proof check and makes the site live. Visibility controls whether the page appears in menus; Order sets its menu position.",
+          belowEditor: [],
+          sideBoxes: [
+            classicSideBox("Publish", [
+              h("div", { class: "row" }, [
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Save Draft",
+                  onclick: function () { status.value = "draft"; save(false); } }),
+                isNew
+                  ? h("span", { class: "sub", text: "Preview after saving" })
+                  : h("a", { class: "btn btn-small btn-ghost", target: "_blank", rel: "noopener",
+                      href: apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
+                        "/preview/" + encodeURIComponent(item.path),
+                      text: "Preview" }),
+              ]),
+              field("Status", status),
+              field("Visibility", visibility),
+              h("p", { class: "sub", text: "Publish date: immediately, when you publish the site. (Pages cannot be scheduled — posts can.)" }),
+              h("div", { class: "classic-publish-foot" }, [
+                isNew || item.isHome
+                  ? h("button", { class: "classic-trash", type: "button", text: "Cancel",
+                      onclick: function () { clear(editorHolder); } })
+                  : h("button", { class: "classic-trash", type: "button", text: "Move to Trash",
+                      onclick: function () {
+                        if (!window.confirm("Risk warning: delete " + item.path + "? The page leaves your menus and, once published, visitors get a not-found page. Pages linking to it must be fixed first — Kelik refuses while links remain.")) return;
+                        siteApi("/menus/delete", { method: "POST", body: { file: item.file } })
+                          .then(function (r) {
+                            if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
+                            renderShell();
+                          });
+                      } }),
+                h("button", { class: "btn classic-publish-btn", type: "button", text: "Publish",
+                  onclick: function () { save(true); } }),
+              ]),
+            ]),
+            classicSideBox("Page Attributes", [
+              field("Parent", h("select", { class: "input", disabled: "disabled" }, [
+                h("option", { text: "(no parent — pages are top level)" }),
+              ]), "Kelik pages are flat; use menus to group them."),
+              field("Template", h("select", { class: "input" }, [
+                h("option", { text: "Default template" }),
+              ]), "Header/footer templates live in Builder → More tools."),
+              field("Order", order, "Menu position, 1 = first."),
+            ]),
+            classicSideBox("Featured Image", [
+              featuredLabel,
+              h("button", {
+                class: "btn btn-small", type: "button", text: "Set featured image",
+                onclick: function () {
+                  mediaPicker(function (m) {
+                    featuredState = { path: m.path, alt: m.alt || "" };
+                    if (isNew) {
+                      featuredLabel.textContent = "Featured image: " + m.path + " (added at the top when you save)";
+                      return;
+                    }
+                    addImageBlock(item.file, featuredState, 0).then(function () {
+                      featuredLabel.textContent = "Featured image added at the top of the page (draft): " + m.path;
+                    }).catch(function (e) { clear(err); err.appendChild(alertBox("bad", e.message)); });
+                  });
+                },
+              }),
+              h("p", { class: "sub", text: "Kelik pages carry their photo on the page itself, so this adds it as the first block." }),
+            ]),
+            classicSideBox("Custom Fields", [
+              h("p", { class: "sub", text: "No custom fields on Kelik pages yet. Extra data lives in Admin lists; extra styling lives in Builder → Advanced." }),
+            ], false),
+            classicSideBox("Discussion", [
+              h("p", { class: "sub", text: "Comments are a site-wide setting in Kelik." }),
+              h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Open Comments settings",
+                onclick: function () { state.view = "comments"; renderShell(); } }),
+            ], false),
+            classicSideBox("Author", [
+              h("p", { class: "sub", text: "Edited by " + (state.username || "you") + ". Pages do not carry a byline." }),
+            ], false),
+          ],
+        });
+        var card = h("div", { class: "card classic-card" }, [err, classic.el]);
+        editorHolder.appendChild(card);
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+
+      holder.appendChild(listHolder);
+      draw();
       holder.appendChild(h("button", {
         class: "btn", type: "button", text: "Save menu",
         onclick: function () {
@@ -4246,7 +4984,7 @@
   function renderBuilder(main) {
     if (!state.siteId) return needSite(main);
     main.appendChild(h("h1", { text: "Builder" }));
-    main.appendChild(h("p", { class: "sub", text: "Build the page visually: drag blocks to reorder, click a block to edit it, add new blocks from the palette. Changes are drafts until you publish — and publish only goes live when the proof check passes." }));
+    main.appendChild(h("p", { class: "sub builder-steps", text: "Easy as 1-2-3:  1  Click anything on the page to select it (double-click text to type right there).   2  Change its words or look on the right, or add a new block on the left.   3  Everything saves as a draft by itself — press Publish when you are happy." }));
     var holder = h("div", {}, [alertBox("info", "Loading Builder…")]);
     main.appendChild(holder);
     var undoStack = [];
@@ -4267,9 +5005,27 @@
       clear(holder);
       var msg = h("div", {});
       holder.appendChild(msg);
-      function say(ok, text) { clear(msg); msg.appendChild(alertBox(ok ? "ok" : "bad", text)); }
-      var selected = -1;
+      function say(ok, text) {
+        clear(msg); msg.appendChild(alertBox(ok ? "ok" : "bad", text));
+        if (toolbarRefs.status) toolbarRefs.status.textContent = ok ? "Draft saved" : "Not saved — see the message above";
+      }
+      function refreshToolbar() {
+        if (toolbarRefs.undo) toolbarRefs.undo.disabled = !undoStack.length;
+        if (toolbarRefs.redo) toolbarRefs.redo.disabled = !redoStack.length;
+        ["desktop", "phone"].forEach(function (d) {
+          var b = toolbarRefs[d];
+          if (!b) return;
+          b.className = "btn btn-small" + (device === d ? "" : " btn-ghost");
+          b.setAttribute("aria-pressed", device === d ? "true" : "false");
+        });
+      }
+      var selected = data.blocks.length ? 0 : -1;
       var selectedPath = "self";
+      var panelTab = "content";
+      var openGroups = { colours: true, typography: true, spacing: true };
+      var openTools = {};
+      var openMore = {};
+      var toolbarRefs = {};
       var device = "desktop";
       var cssDevice = "desktop";
       var clipboard = "";
@@ -4388,8 +5144,10 @@
           });
           if (flat.length !== data.blocks.length) return;
           var style = doc.createElement("style");
-          style.textContent = ".kelik-builder-selected{outline:3px solid #F59E0B;outline-offset:-3px}" +
-            ".kelik-builder-element{outline:3px solid #0B6E4F;outline-offset:-3px}[data-kelik-block]{cursor:pointer}";
+          style.textContent = ".kelik-builder-selected{outline:3px solid #2271b1;outline-offset:-3px}" +
+            ".kelik-builder-element{outline:3px solid #0B6E4F;outline-offset:-3px}[data-kelik-block]{cursor:pointer}" +
+            "[data-kelik-block]:hover{outline:2px dashed #72aee6;outline-offset:-2px}" +
+            "[data-kelik-path]:hover{outline:2px dashed #0B6E4F;outline-offset:-2px}";
           doc.head.appendChild(style);
           var TAG_FOR = { H1: "H1", H2: "H2", H3: "H3", P: "P", LINK: "A", BUTTON: "BUTTON",
             IMAGE: "IMG", LIST: "UL", ITEM: "LI", NAV: "NAV", HEADER: "HEADER", FOOTER: "FOOTER",
@@ -4421,6 +5179,7 @@
               var hit = event.target.closest ? event.target.closest("[data-kelik-path]") : null;
               selected = i;
               selectedPath = hit && el.contains(hit) ? hit.getAttribute("data-kelik-path") : "self";
+              panelTab = "content";
               drawBlocks();
             }, true);
             el.addEventListener("dblclick", function (event) {
@@ -4501,9 +5260,21 @@
 
       function drawTools() {
         clear(toolsHolder);
+        var host = toolsHolder;
+        function toolSection(key, titleEl, hint) {
+          var det = h("details", { class: "builder-fold" });
+          if (openTools[key]) det.open = true;
+          det.addEventListener("toggle", function () { openTools[key] = det.open; });
+          var sum = h("summary", { class: "builder-fold-sum" }, [titleEl]);
+          var body = h("div", { class: "builder-fold-body" });
+          if (hint) body.appendChild(h("p", { class: "sub", text: hint }));
+          det.appendChild(sum); det.appendChild(body);
+          toolsHolder.appendChild(det);
+          host = body;
+        }
         // Session steps panel: named steps, click to jump.
-        toolsHolder.appendChild(h("h3", { text: "Session steps" }));
-        toolsHolder.appendChild(h("p", { class: "sub", text: "Steps from this Builder session — click one to jump back to it. Saved drafts and publish history live on the Publish screen." }));
+        toolSection("steps", h("h3", { text: "Session steps" }),
+          "Steps from this Builder session — click one to jump back to it. Saved drafts and publish history live on the Publish screen.");
         historySteps.forEach(function (step, idx) {
           var jump = h("button", {
             class: "btn btn-small btn-ghost", type: "button", text: "Jump here",
@@ -4524,7 +5295,7 @@
             },
           });
           if (idx === historyIndex || !step.source) jump.disabled = true;
-          toolsHolder.appendChild(h("div", { class: "spread" }, [
+          host.appendChild(h("div", { class: "spread" }, [
             h("span", {}, [
               h("strong", { text: step.label }),
               h("span", { class: "sub", text: " · " + step.at + (idx === historyIndex ? " · current" : "") }),
@@ -4533,16 +5304,17 @@
           ]));
         });
         // Classes manager.
-        toolsHolder.appendChild(h("h3", { text: "Classes" }));
+        toolSection("classes", h("h3", { text: "Classes (advanced)" }),
+          "Reusable style names for this page. Most people never need this.");
         var classes = (data.classes || []).filter(function (c) { return c.name.indexOf("studio-") !== 0; });
         if (!classes.length) {
-          toolsHolder.appendChild(h("p", { class: "sub", text: "No classes on this page yet — add one in Class & ID on a selected element, then manage it here." }));
+          host.appendChild(h("p", { class: "sub", text: "No classes on this page yet — add one in Class & ID on a selected element, then manage it here." }));
         }
         classes.forEach(function (cls) {
           var propsText = Object.keys(cls.base || {}).map(function (k) {
             return k + "=" + cls.base[k];
           }).join(", ");
-          toolsHolder.appendChild(h("div", { class: "spread" }, [
+          host.appendChild(h("div", { class: "spread" }, [
             h("span", {}, [
               h("strong", { text: "." + cls.name }),
               " — used " + cls.uses + " time(s)" +
@@ -4588,16 +5360,17 @@
           ]));
         });
         // Font library picker.
-        toolsHolder.appendChild(h("h3", { text: "Font library" }));
+        toolSection("fonts", h("h3", { text: "Fonts for the whole site" }),
+          "Pick one font for body text and one for headings, everywhere on the site.");
         var search = textInput(fontQuery, { type: "search", placeholder: "Search fonts — e.g. serif, inter, mono" });
-        toolsHolder.appendChild(field("Search fonts", search));
-        toolsHolder.appendChild(h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Search",
+        host.appendChild(field("Search fonts", search));
+        host.appendChild(h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Search",
           onclick: function () { fontQuery = search.value; drawTools(); } }));
         var q = fontQuery.trim().toLowerCase();
         (data.fonts || []).filter(function (font) {
           return !q || (font.family + " " + font.category + " " + font.source).toLowerCase().indexOf(q) !== -1;
         }).slice(0, 12).forEach(function (font) {
-          toolsHolder.appendChild(h("div", { class: "spread" }, [
+          host.appendChild(h("div", { class: "spread" }, [
             h("span", {}, [
               h("strong", { text: font.family }),
               h("span", { class: "sub", text: " · " + font.category + " · " + font.source +
@@ -4618,13 +5391,13 @@
           ]));
         });
         // Template editing (partials).
-        toolsHolder.appendChild(h("h3", { text: "Templates" }));
+        toolSection("templates", h("h3", { text: "Header & footer templates (advanced)" }));
         var templates = data.templates || [];
         if (!templates.length) {
-          toolsHolder.appendChild(h("p", { class: "sub", text: "No header/footer templates in this project — the site editor screen manages template kinds and assignments." }));
+          host.appendChild(h("p", { class: "sub", text: "No header/footer templates in this project — the site editor screen manages template kinds and assignments." }));
         }
         templates.forEach(function (tpl) {
-          toolsHolder.appendChild(h("div", { class: "spread" }, [
+          host.appendChild(h("div", { class: "spread" }, [
             h("span", {}, [
               h("strong", { text: tpl.name }),
               h("span", { class: "sub", text: " · " + tpl.file + " · " + tpl.kind }),
@@ -4638,8 +5411,8 @@
           if (editingTemplate === tpl.file) {
             var area = h("textarea", { class: "input", rows: "10", spellcheck: "false" });
             area.value = tpl.source;
-            toolsHolder.appendChild(field(tpl.name + " source (Kelik)", area));
-            toolsHolder.appendChild(h("button", { class: "btn btn-small", type: "button", text: "Save template",
+            host.appendChild(field(tpl.name + " source (Kelik)", area));
+            host.appendChild(h("button", { class: "btn btn-small", type: "button", text: "Save template",
               onclick: function () {
                 op({ op: "template-edit", index: Math.max(0, selected),
                   templateFile: tpl.file, value: area.value })
@@ -4660,47 +5433,97 @@
       function drawPanel() {
         clear(panelHolder);
         if (selected < 0 || !data.blocks[selected]) {
-          panelHolder.appendChild(h("p", { class: "sub", text: "Click a block to edit its text, colours and spacing here." }));
+          panelHolder.appendChild(h("h3", { text: "Nothing selected yet" }));
+          panelHolder.appendChild(h("p", { class: "sub", text: "Click anything on the page in the middle — a heading, a photo, a button — and its settings appear here. Double-click words to type right on the page." }));
+          panelHolder.appendChild(h("p", { class: "sub", text: "Want something new? Pick a block on the left and it is added for you." }));
           return;
         }
         var block = data.blocks[selected];
         var element = findElement(block, selectedPath) || findElement(block, "self");
         selectedPath = element.path;
-        panelHolder.appendChild(h("h3", { text: (selectedPath === "self" ? "Block: " : element.kind + ": ") + (element.label || block.label) }));
+        var plainKind = { SECTION: "Section", HEADER: "Header", FOOTER: "Footer", NAV: "Menu",
+          H1: "Main heading", H2: "Heading", H3: "Small heading", P: "Text", LINK: "Link / button",
+          BUTTON: "Button", IMAGE: "Photo", LIST: "List", ITEM: "List item", FORM: "Form",
+          TABLE: "Table", VIDEO: "Video", DIV: "Box", MAIN: "Page" }[element.kind] || element.kind;
+        panelHolder.appendChild(h("div", { class: "builder-sel-head" }, [
+          h("span", { class: "badge badge-live", text: "Selected" }),
+          h("h3", { text: plainKind + (element.label ? " — " + element.label : "") }),
+        ]));
         if (selectedPath !== "self") {
           panelHolder.appendChild(h("button", {
-            class: "btn btn-small btn-ghost", type: "button", text: "Back to whole block",
+            class: "btn btn-small btn-ghost", type: "button", text: "Select the whole block instead",
             onclick: function () { selectedPath = "self"; drawBlocks(); },
           }));
         }
-        (block.texts || []).filter(function (t) {
+        var contentPane = h("div", { class: "builder-pane" });
+        var stylePane = h("div", { class: "builder-pane" });
+        var advancedPane = h("div", { class: "builder-pane" });
+        var panes = { content: contentPane, style: stylePane, advanced: advancedPane };
+        var tabBar = h("div", { class: "builder-tabs", role: "tablist", "aria-label": "Settings" },
+          [["content", "Content", "Words & photos"], ["style", "Style", "Colours & spacing"],
+           ["advanced", "Advanced", "Only if you need it"]].map(function (t) {
+            return h("button", {
+              class: "builder-tab" + (panelTab === t[0] ? " active" : ""), type: "button",
+              role: "tab", "aria-selected": panelTab === t[0] ? "true" : "false",
+              title: t[2], text: t[1],
+              onclick: function () { panelTab = t[0]; drawPanel(); },
+            });
+          }));
+        panelHolder.appendChild(tabBar);
+        Object.keys(panes).forEach(function (k) {
+          panes[k].style.display = panelTab === k ? "" : "none";
+          panelHolder.appendChild(panes[k]);
+        });
+        var pane = contentPane;
+        pane.appendChild(h("p", { class: "sub", text: "Change the words below and press Save, or double-click the words on the page and type there." }));
+        var shownTexts = (block.texts || []).filter(function (t) {
           var np = t.path.split("#")[0];
           return selectedPath === "self" || np === selectedPath || np.indexOf(selectedPath + ".") === 0;
-        }).forEach(function (t) {
+        });
+        if (!shownTexts.length) {
+          pane.appendChild(h("p", { class: "sub", text: "No words to change in this part. Try the Style tab for colours and spacing." }));
+        }
+        shownTexts.forEach(function (t) {
           var input = textInput(t.text);
-          panelHolder.appendChild(field((t.path.split("#")[1] || "Text").replace("prop:", ""), input));
-          panelHolder.appendChild(h("button", {
-            class: "btn btn-small", type: "button", text: "Save text",
-            onclick: function () { op({ op: "text", index: selected, path: t.path, value: input.value }, "Text saved as a draft."); },
+          var rawLabel = (t.path.split("#")[1] || "Text").replace("prop:", "");
+          var plainLabel = { TEXT: "Words", H1: "Main heading", H2: "Heading", H3: "Small heading",
+            P: "Paragraph", ALT: "Photo description (for screen readers)", CAPTION: "Photo caption",
+            URL: "Link address", SOURCE: "Photo file", TITLE: "Title", LABEL: "Label" }[rawLabel.toUpperCase()] || rawLabel;
+          pane.appendChild(field(plainLabel, input));
+          pane.appendChild(h("button", {
+            class: "btn btn-small", type: "button", text: "Save",
+            onclick: function () { op({ op: "text", index: selected, path: t.path, value: input.value }, "Saved as a draft."); },
           }));
         });
-        panelHolder.appendChild(h("h3", { text: "CSS" }));
+        pane.appendChild(h("h4", { text: "Whole block" }));
+        pane.appendChild(h("div", { class: "row" }, [
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Duplicate block",
+            onclick: function () { op({ op: "duplicate", index: selected }, "Block duplicated (draft)."); } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Delete block",
+            onclick: function () {
+              if (window.confirm("Risk warning: delete this block from the draft page? Its text and styling are removed; Undo can bring it back before you leave the Builder.")) op({ op: "remove", index: selected });
+            } }),
+        ]));
+        pane = stylePane;
+        pane.appendChild(h("p", { class: "sub", text: "Make it look right. Start with Colours and Space — the rest is there when you want it. Press Save style at the bottom when done." }));
+        pane.appendChild(h("h4", { text: "Style for which screen?" }));
         var deviceRow = h("div", { class: "row" }, ["desktop", "tablet", "mobile", "hover"].map(function (d) {
           return h("button", {
             class: "btn btn-small" + (cssDevice === d ? "" : " btn-ghost"), type: "button",
-            text: d.charAt(0).toUpperCase() + d.slice(1), "aria-pressed": cssDevice === d ? "true" : "false",
+            text: { desktop: "Computer", tablet: "Tablet", mobile: "Phone", hover: "Mouse over" }[d],
+            "aria-pressed": cssDevice === d ? "true" : "false",
             onclick: function () { cssDevice = d; drawPanel(); },
           });
         }));
-        panelHolder.appendChild(deviceRow);
-        panelHolder.appendChild(h("p", { class: "sub", text: "Values apply to this element on the selected device only. Clear a value to remove it for that device. Tablet is 761–1024px, mobile up to 760px." }));
+        pane.appendChild(deviceRow);
+        pane.appendChild(h("p", { class: "sub", text: "Changes below apply only to the screen you picked. Computer is the normal one — most people only change that. Empty a box to remove that setting." }));
         var cssValues = (element.styles && element.styles[cssDevice]) || {};
         var cssInputs = {};
         var spacingInputs = {};
         // Visibility toggles (eye per device)
-        panelHolder.appendChild(h("h4", { text: "Visibility" }));
+        pane.appendChild(h("h4", { text: "Show or hide" }));
         var vis = element.visibility || { desktop: true, tablet: true, mobile: true };
-        panelHolder.appendChild(h("div", { class: "row" }, ["desktop", "tablet", "mobile"].map(function (d) {
+        pane.appendChild(h("div", { class: "row" }, ["desktop", "tablet", "mobile"].map(function (d) {
           var btn = h("button", {
             class: "btn btn-small" + (vis[d] ? " btn-ghost" : ""), type: "button",
             "aria-pressed": vis[d] ? "false" : "true",
@@ -4710,12 +5533,24 @@
                 (vis[d] ? "Hidden" : "Shown") + " on " + d + " (draft).");
             },
           });
-          btn.innerHTML = eyeSvg(vis[d]) + " " + d;
+          btn.innerHTML = eyeSvg(vis[d]) + " " + ({ desktop: "Computer", tablet: "Tablet", mobile: "Phone" }[d]);
           return btn;
         })));
-        panelHolder.appendChild(h("p", { class: "sub", text: "Hidden elements stay in the page source — the eye brings them back." }));
+        pane.appendChild(h("p", { class: "sub", text: "Tap an eye to hide this part on that screen. Tap again to bring it back — nothing is deleted." }));
+        var groupHost = pane;
         (data.cssGroups || []).forEach(function (group) {
-          panelHolder.appendChild(h("h4", { text: group.label }));
+          var plainGroup = { spacing: "Space around it", typography: "Text look",
+            colours: "Colours", background: "Background photo", size: "Size",
+            flex: "Layout inside (advanced)", border: "Border & shadow",
+            effects: "Effects (advanced)", motion: "Movement (advanced)",
+            position: "Position (advanced)" }[group.id] || group.label;
+          var fold = h("details", { class: "builder-fold" });
+          if (openGroups[group.id]) fold.open = true;
+          fold.addEventListener("toggle", function () { openGroups[group.id] = fold.open; });
+          fold.appendChild(h("summary", { class: "builder-fold-sum" }, [h("h4", { text: plainGroup })]));
+          groupHost = h("div", { class: "builder-fold-body" });
+          fold.appendChild(groupHost);
+          pane.appendChild(fold);
           group.fields.forEach(function (f) {
             if (f.kind === "spacing") {
               var parts = (cssValues[f.prop] || "").trim().split(/\s+/).filter(Boolean);
@@ -4743,7 +5578,7 @@
                 });
               });
               spacingInputs[f.prop] = { field: f, inputs: inputs, unitSelect: unitSelect };
-              panelHolder.appendChild(field(f.label, h("div", {}, [
+              groupHost.appendChild(field(f.label, h("div", {}, [
                 h("div", { class: "spacing-grid" }, inputs.map(function (inp, si) {
                   return h("label", { class: "spacing-side" }, [sideNames[si], inp]);
                 }).concat([h("label", { class: "spacing-side" }, ["Unit", unitSelect])])),
@@ -4763,7 +5598,7 @@
                 var picker = h("input", { type: "color", "aria-label": f.label + " picker" });
                 picker.value = /^#[0-9a-f]{6}$/i.test(cssValues[f.prop] || "") ? cssValues[f.prop] : "#000000";
                 picker.addEventListener("input", function () { input.value = picker.value; });
-                panelHolder.appendChild(field(f.label, h("div", { class: "row" }, [picker, input])));
+                groupHost.appendChild(field(f.label, h("div", { class: "row" }, [picker, input])));
                 cssInputs[f.prop] = input;
                 return;
               }
@@ -4775,7 +5610,7 @@
                   },
                 });
                 cssInputs[f.prop] = input;
-                panelHolder.appendChild(field(f.label, h("div", {}, [input, pickBtn])));
+                groupHost.appendChild(field(f.label, h("div", {}, [input, pickBtn])));
                 return;
               }
               if (f.kind === "ratios") {
@@ -4789,16 +5624,17 @@
                   return btn;
                 }));
                 cssInputs[f.prop] = input;
-                panelHolder.appendChild(field(f.label, h("div", {}, [presetRow, input])));
+                groupHost.appendChild(field(f.label, h("div", {}, [presetRow, input])));
                 return;
               }
             }
             cssInputs[f.prop] = input;
-            panelHolder.appendChild(field(f.label, input));
+            groupHost.appendChild(field(f.label, input));
           });
         });
-        panelHolder.appendChild(h("button", {
-          class: "btn btn-small", type: "button", text: "Save CSS (" + cssDevice + ")",
+        pane.appendChild(h("button", {
+          class: "btn btn-small builder-save-style", type: "button",
+          text: "Save style (" + ({ desktop: "computer", tablet: "tablet", mobile: "phone", hover: "mouse over" }[cssDevice]) + ")",
           onclick: function () {
             var props = {};
             Object.keys(cssInputs).forEach(function (k) { props[k] = cssInputs[k].value; });
@@ -4811,13 +5647,15 @@
                   ? raw : raw + s.unitSelect.value;
               });
             });
-            op({ op: "css-panel", index: selected, path: selectedPath, device: cssDevice, props: props }, "CSS saved as a draft.");
+            op({ op: "css-panel", index: selected, path: selectedPath, device: cssDevice, props: props }, "Style saved as a draft.");
           },
         }));
+        pane = advancedPane;
+        pane.appendChild(h("p", { class: "sub", text: "For developers and fine-tuning. Everything here is optional — your page works without touching any of it." }));
         var elementCss = h("textarea", { class: "input", rows: "4", placeholder: "color: #123456; padding: 24px;" });
         elementCss.value = (element.elementCss && element.elementCss[cssDevice]) || "";
-        panelHolder.appendChild(field("Custom CSS (this element, " + cssDevice + ")", elementCss, "Declarations only — no selector needed. Stored with this element; verify still checks the page."));
-        panelHolder.appendChild(h("button", {
+        pane.appendChild(field("Custom CSS (this element, " + cssDevice + ")", elementCss, "Declarations only — no selector needed. Stored with this element; verify still checks the page."));
+        pane.appendChild(h("button", {
           class: "btn btn-small", type: "button", text: "Apply element CSS",
           onclick: function () {
             if (window.confirm("Risk warning: apply custom CSS to this element? Custom CSS can still hurt contrast or layout. Verify checks the page before publishing.")) {
@@ -4828,9 +5666,9 @@
         var baseValues = (element.styles && element.styles.desktop) || {};
         var cls = textInput((baseValues.CLASS || "").split(/\s+/).filter(function (n) { return n && n.indexOf("studio-") !== 0; }).join(" "), { placeholder: "my-box featured" });
         var idf = textInput(baseValues.ID || "", { placeholder: "about-us" });
-        panelHolder.appendChild(field("Classes", cls, "Your own classes. Reuse: " + ((data.siteClasses || []).filter(function (n) { return n.indexOf("studio-") !== 0; }).join(", ") || "none yet")));
-        panelHolder.appendChild(field("ID", idf, "Unique on this page — link to it with #your-id."));
-        panelHolder.appendChild(h("button", {
+        pane.appendChild(field("Classes", cls, "Your own classes. Reuse: " + ((data.siteClasses || []).filter(function (n) { return n.indexOf("studio-") !== 0; }).join(", ") || "none yet")));
+        pane.appendChild(field("ID", idf, "Unique on this page — link to it with #your-id."));
+        pane.appendChild(h("button", {
           class: "btn btn-small", type: "button", text: "Save class & ID",
           onclick: function () {
             op({ op: "classes", index: selected, path: selectedPath, value: cls.value }, "Classes saved as a draft.").then(function () {
@@ -4840,8 +5678,8 @@
         }));
         var css = h("textarea", { class: "input", rows: "5", placeholder: ".my-box { color: #123456; padding: 24px; }" });
         css.value = data.customCss || "";
-        panelHolder.appendChild(field("Custom CSS (this page)", css, "Scoped to your classes, stored in the page source. !important and external imports are refused."));
-        panelHolder.appendChild(h("button", {
+        pane.appendChild(field("Custom CSS (this page)", css, "Scoped to your classes, stored in the page source. !important and external imports are refused."));
+        pane.appendChild(h("button", {
           class: "btn btn-small", type: "button", text: "Apply custom CSS",
           onclick: function () {
             if (window.confirm("Risk warning: apply custom CSS to this page? It is scoped to your classes, but can still hurt contrast or layout. Verify checks the page before publishing.")) {
@@ -4850,8 +5688,8 @@
           },
         }));
         var layer = layerFor(selected, selectedPath);
-        panelHolder.appendChild(h("h4", { text: "Layer & style" }));
-        panelHolder.appendChild(h("p", { class: "sub", text:
+        pane.appendChild(h("h4", { text: "Name, lock & copy style" }));
+        pane.appendChild(h("p", { class: "sub", text:
           (layer && layer.name ? "Layer \"" + layer.name + "\"" : "Unnamed layer") +
           (layer && layer.locked ? " — locked: editing, deleting and moving it are refused until you unlock it." : "") +
           " Double-click text in the preview to edit it inline. Drag a navigator row onto a container to move it inside." }));
@@ -4880,7 +5718,7 @@
                 "Style pasted (draft).");
             } }),
         ]);
-        panelHolder.appendChild(layerRow);
+        pane.appendChild(layerRow);
       }
 
       function drawBlocks() {
@@ -4897,7 +5735,7 @@
               h("div", {}, [
                 h("strong", { text: layerName(i, "self", block.label) +
                   (layerLocked(i, "self") ? " (locked)" : "") }),
-                h("div", { class: "sub", text: block.kind + (block.inMain ? "" : " · outside main") }),
+                h("div", { class: "sub", text: ({ SECTION: "Section", HEADER: "Header", FOOTER: "Footer", NAV: "Menu", MAIN: "Page" }[block.kind] || block.kind) + (block.inMain ? "" : " · outside main") }),
               h("div", { class: "navigator", "aria-label": "Layers inside this block" }, (block.navigator || []).map(function (n) {
                 var rows = [];
                 (function walk(node) {
@@ -4962,9 +5800,9 @@
               })),
               ]),
               h("div", { class: "row" }, [
-                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "↑", "aria-label": "Move block up",
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Move up", "aria-label": "Move block up",
                   onclick: function (e) { e.stopPropagation(); if (i > 0) op({ op: "move", index: i, to: i - 1 }); } }),
-                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "↓", "aria-label": "Move block down",
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Move down", "aria-label": "Move block down",
                   onclick: function (e) { e.stopPropagation(); if (i < data.blocks.length - 1) op({ op: "move", index: i, to: i + 1 }); } }),
                 h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Duplicate",
                   onclick: function (e) { e.stopPropagation(); op({ op: "duplicate", index: i }); } }),
@@ -5001,70 +5839,174 @@
             var from = Number(payload);
             if (!isNaN(from) && from !== i) op({ op: "move", index: from, to: i });
           });
+          // Obvious drag handle + collapsed extras: beginners see
+          // label, Move up/down and More — nothing else shouts.
+          var spread = row.querySelector(".spread");
+          var handle = h("span", { class: "builder-drag", title: "Drag to move this block", "aria-hidden": "true" });
+          handle.innerHTML = '<svg viewBox="0 0 10 18" width="10" height="18" fill="currentColor"><circle cx="2.5" cy="2.5" r="1.6"/><circle cx="7.5" cy="2.5" r="1.6"/><circle cx="2.5" cy="9" r="1.6"/><circle cx="7.5" cy="9" r="1.6"/><circle cx="2.5" cy="15.5" r="1.6"/><circle cx="7.5" cy="15.5" r="1.6"/></svg>';
+          if (spread) spread.insertBefore(handle, spread.firstChild);
+          var navEl = row.querySelector(".navigator");
+          if (navEl && navEl.children.length) {
+            var parts = h("details", { class: "builder-parts" });
+            if (i === selected) parts.open = true;
+            parts.appendChild(h("summary", { text: "Parts inside this block" }));
+            navEl.parentNode.insertBefore(parts, navEl);
+            parts.appendChild(navEl);
+            parts.addEventListener("click", function (e) { e.stopPropagation(); });
+          }
+          var actions = spread ? spread.querySelector(":scope > .row") : null;
+          if (actions && actions.children.length > 2) {
+            var more = h("details", { class: "builder-more" });
+            if (openMore[i]) more.open = true;
+            more.addEventListener("toggle", function () { openMore[i] = more.open; });
+            more.appendChild(h("summary", { text: "More" }));
+            var moreBody = h("div", { class: "row builder-more-body" });
+            while (actions.children.length > 2) moreBody.appendChild(actions.children[2]);
+            more.appendChild(moreBody);
+            actions.appendChild(more);
+            more.addEventListener("click", function (e) { e.stopPropagation(); });
+          }
+          row.addEventListener("dragstart", function () { row.classList.add("builder-dragging"); });
+          row.addEventListener("dragend", function () { row.classList.remove("builder-dragging"); });
           blocksHolder.appendChild(row);
         });
         drawPanel();
         drawTools();
+        refreshToolbar();
       }
 
-      var paletteHolder = h("div", { class: "grid-2" }, data.palette.map(function (b) {
+      var paletteSearch = textInput("", { type: "search", placeholder: "Search blocks — e.g. photo, price, form", "aria-label": "Search blocks" });
+      var paletteList = h("div", { class: "builder-palette-list" });
+      var MOST_USED = ["heading", "text", "image", "button", "section", "columns"];
+      var PLAIN_NAME = { "query-posts": "Latest posts (auto)", "custom-code": "Custom code (advanced)",
+        "template-part": "Shared part (advanced)", "extension-component": "Extension part (advanced)" };
+      var PLAIN_DESC = { "custom-code": "For developers: your own code, sandboxed.",
+        "query-posts": "Shows your newest posts automatically.",
+        "container": "An empty box you can style and fill.",
+        "form": "Enquiry form visitors can send you.",
+        "spacer": "Empty breathing room between blocks." };
+      function paletteTile(b) {
         return h("button", {
-          class: "card pick-card", type: "button",
+          class: "builder-tile", type: "button",
+          title: "Add a " + (PLAIN_NAME[b.id] || b.name) + " block" + (selected >= 0 ? " after the selected block" : " at the end of the page"),
           onclick: function () {
             if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
             op({ op: "add", blockId: b.id, to: selected >= 0 ? selected + 1 : data.blocks.length },
-              b.name + " block added as a draft.");
+              (PLAIN_NAME[b.id] || b.name) + " block added as a draft — click it on the page to edit it.");
           },
         }, [
-          h("strong", { text: b.name }),
-          h("div", { class: "sub", text: b.category + " · " + b.description }),
+          h("span", { class: "builder-tile-plus", text: "+", "aria-hidden": "true" }),
+          h("span", { class: "builder-tile-text" }, [
+            h("strong", { text: PLAIN_NAME[b.id] || b.name }),
+            h("span", { class: "sub", text: PLAIN_DESC[b.id] || b.description }),
+          ]),
         ]);
-      }));
+      }
+      function drawPalette() {
+        clear(paletteList);
+        var q = paletteSearch.value.trim().toLowerCase();
+        var match = function (b) {
+          return !q || ((PLAIN_NAME[b.id] || b.name) + " " + (PLAIN_DESC[b.id] || b.description) + " " + b.category)
+            .toLowerCase().indexOf(q) !== -1;
+        };
+        var groups = [];
+        if (!q) {
+          groups.push(["Most used", data.palette.filter(function (b) { return MOST_USED.indexOf(b.id) !== -1; })]);
+        }
+        [["Content", "Words & content"], ["Layout", "Layout"], ["Media", "Photos & media"],
+         ["Commerce", "Selling"], ["Engagement", "Contact & extras"]].forEach(function (pair) {
+          groups.push([pair[1], data.palette.filter(function (b) {
+            return b.category === pair[0] && (q || MOST_USED.indexOf(b.id) === -1);
+          })]);
+        });
+        var shown = 0;
+        groups.forEach(function (g) {
+          var items = g[1].filter(match);
+          if (!items.length) return;
+          shown += items.length;
+          paletteList.appendChild(h("h4", { class: "builder-palette-head", text: g[0] }));
+          items.forEach(function (b) { paletteList.appendChild(paletteTile(b)); });
+        });
+        if (!shown) paletteList.appendChild(h("p", { class: "sub", text: "No block matches \"" + paletteSearch.value + "\". Try \"photo\", \"price\" or \"form\"." }));
+      }
+      paletteSearch.addEventListener("input", drawPalette);
+      drawPalette();
 
-      holder.appendChild(h("div", { class: "card" }, [
-        field("Page", pageSelect),
-        h("div", { class: "row" }, [
-          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Desktop",
-            onclick: function () { device = "desktop"; refreshPreview(); } }),
-          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Phone",
-            onclick: function () { device = "phone"; refreshPreview(); } }),
-          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Undo",
-            onclick: function () {
-              var prev = undoStack.pop();
-              if (prev === undefined) { say(false, "Nothing to undo."); return; }
-              siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "restore", source: prev } })
-                .then(function (r) {
-                  if (!r.ok) { say(false, r.error); return; }
-                  redoStack.push(r.source);
-                  data.blocks = r.blocks; selected = -1; selectedPath = "self";
-                  say(true, "Undone. Saved as a draft.");
-                  drawBlocks(); refreshPreview();
-                });
-            } }),
-          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Redo",
-            onclick: function () {
-              var next = redoStack.pop();
-              if (next === undefined) { say(false, "Nothing to redo."); return; }
-              siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "restore", source: next } })
-                .then(function (r) {
-                  if (!r.ok) { say(false, r.error); return; }
-                  undoStack.push(r.source);
-                  data.blocks = r.blocks; selected = -1; selectedPath = "self";
-                  say(true, "Redone. Saved as a draft.");
-                  drawBlocks(); refreshPreview();
-                });
-            } }),
-          h("button", { class: "btn btn-small", type: "button", text: "Publish",
-            onclick: function () { state.view = "publish"; renderShell(); } }),
-        ]),
-        preview,
+      var undoBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Undo",
+        title: "Undo the last change",
+        onclick: function () {
+          var prev = undoStack.pop();
+          if (prev === undefined) { say(false, "Nothing to undo."); return; }
+          siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "restore", source: prev } })
+            .then(function (r) {
+              if (!r.ok) { say(false, r.error); return; }
+              redoStack.push(r.source);
+              data.blocks = r.blocks; selected = -1; selectedPath = "self";
+              say(true, "Undone. Saved as a draft.");
+              drawBlocks(); refreshPreview();
+            });
+        } });
+      var redoBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Redo",
+        title: "Redo the change you just undid",
+        onclick: function () {
+          var next = redoStack.pop();
+          if (next === undefined) { say(false, "Nothing to redo."); return; }
+          siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "restore", source: next } })
+            .then(function (r) {
+              if (!r.ok) { say(false, r.error); return; }
+              undoStack.push(r.source);
+              data.blocks = r.blocks; selected = -1; selectedPath = "self";
+              say(true, "Redone. Saved as a draft.");
+              drawBlocks(); refreshPreview();
+            });
+        } });
+      var desktopBtn = h("button", { class: "btn btn-small", type: "button", text: "Computer",
+        "aria-pressed": "true",
+        onclick: function () { device = "desktop"; refreshPreview(); refreshToolbar(); } });
+      var phoneBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Phone",
+        "aria-pressed": "false",
+        onclick: function () { device = "phone"; refreshPreview(); refreshToolbar(); } });
+      var statusEl = h("span", { class: "builder-status", text: "Changes save as a draft automatically" });
+      toolbarRefs = { undo: undoBtn, redo: redoBtn, desktop: desktopBtn, phone: phoneBtn, status: statusEl };
+
+      holder.appendChild(h("div", { class: "card builder-toolbar" }, [
+        h("label", { class: "builder-page-pick" }, [h("span", { text: "Page" }), pageSelect]),
+        h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Preview size" }, [desktopBtn, phoneBtn]),
+        h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Undo and redo" }, [undoBtn, redoBtn]),
+        statusEl,
+        h("button", { class: "btn builder-publish", type: "button", text: "Publish",
+          title: "Check everything and make your drafts live",
+          onclick: function () { state.view = "publish"; renderShell(); } }),
       ]));
-      holder.appendChild(h("h2", { text: "Blocks on this page" }));
-      holder.appendChild(blocksHolder);
-      holder.appendChild(h("div", { class: "card" }, [h("h3", { text: "Edit selected block" }), panelHolder]));
-      holder.appendChild(h("div", { class: "card" }, [h("h3", { text: "Builder tools" }), toolsHolder]));
-      holder.appendChild(h("h2", { text: "Add a block" }));
-      holder.appendChild(paletteHolder);
+      holder.appendChild(h("div", { class: "builder-layout" }, [
+        h("aside", { class: "card builder-add", "aria-label": "Add a block" }, [
+          h("h2", { text: "Add a block" }),
+          h("p", { class: "sub", text: "Tap one and it appears on the page, after the block you selected. Then click it to make it yours." }),
+          paletteSearch,
+          paletteList,
+        ]),
+        h("section", { class: "card builder-canvas", "aria-label": "Your page" }, [
+          h("div", { class: "builder-canvas-hint" }, [
+            h("strong", { text: "Your page" }),
+            h("span", { text: "Click anything to select it · Double-click words to type right there" }),
+          ]),
+          preview,
+        ]),
+        h("aside", { class: "card builder-settings", "aria-label": "Settings for the selected block" }, [
+          h("h2", { text: "Settings" }),
+          panelHolder,
+        ]),
+        h("section", { class: "builder-blocks", "aria-label": "Blocks on this page, in order" }, [
+          h("h2", { text: "Page order" }),
+          h("p", { class: "sub", text: "Top to bottom, as visitors see it. Drag a block by its dotted handle to move it, or use Move up / Move down." }),
+          blocksHolder,
+        ]),
+      ]));
+      holder.appendChild(h("div", { class: "card builder-tools-card" }, [
+        h("h3", { text: "More tools" }),
+        h("p", { class: "sub", text: "History, fonts and advanced bits — tucked away until you need them." }),
+        toolsHolder,
+      ]));
       drawBlocks();
       refreshPreview();
     }

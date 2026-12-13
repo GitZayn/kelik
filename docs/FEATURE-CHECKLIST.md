@@ -167,3 +167,30 @@ Five pure models (`dashboard.ts`, `content-types.ts`,
 for every "Shipped 3.20.11" row above is UI wiring in both
 Studios with screenshot proof (desktop + 390) before it can
 be called shipped.
+
+## 3.20.12 completion pass (2026-12-13)
+
+Closed: all missing palette blocks (69 total, 28 new language
+commands incl. AUDIO/FOOTNOTES/PULLQUOTE/post family/comments/
+site family); repeater/group/relationship fields; entry DB
+tables (auto-created) + archive/single/term page generation;
+booking reminders send via owner https endpoint (2xx only);
+real server Trash; layer comments survive structural edits;
+hosted Studio connects to the website's own Studio server;
+media attachment detail + replace-keeping-URL plan; theme
+variations; single/archive/404/search template generation;
+extension hooks registry; application passwords; autosave,
+post formats, sticky; live TLS probing (unknown on failure);
+migration import (WXR + HTML); hosted content-API handler;
+provider-hosted form/booking payment links (return never marks
+paid).
+
+Honest remainder (named, not zero): dynamic blocks need build
+snapshot rows supplied by CLI/Studio wiring or they render
+fallback text; entry pages + SQL save/load not yet called from
+publish/CLI/editor API; group/repeater/relationship field UI
+in Studios pending; hooks have no call sites yet; app-password
+storage/UI, autosave editor wiring, variations UI, attachment
+detail UI/persistence, migration apply UI + media fetching,
+hosted API server mount, payment webhook endpoint + signature
+verification, pattern marketplace. Multisite: never.

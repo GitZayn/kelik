@@ -13,6 +13,13 @@ that before anyone can install your extension — which is why
 site owners can trust it, and why your extension cannot break
 their site.
 
+> Not to be confused with the programmatic plugin API
+> (`plugin:NAME` commands registered in code): those are trusted
+> local code with compiler-level trust, and their `renderHtml()`
+> output is inserted into the page as-is, unsanitized. Everything
+> in this guide is the declarative model — no code, no raw HTML,
+> permission-audited.
+
 ## 1. Scaffold
 
 ```bash

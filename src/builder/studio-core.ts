@@ -309,62 +309,136 @@ function kindOf(node: BodyNode): string {
  * Navigator layer names/locks live in `// kelik:layer …` comment
  * lines (see studio/builder-remaining.ts) and the printer strips
  * comments, so a print-based edit would silently drop them.
- * `preserveLayerMeta(before, after)` re-applies each comment to
- * the block at the same section index + node path + kind in the
- * printed source. That is exact for non-structural edits (text,
- * props, CSS, classes, ids) — the ones wrapped below. Structural
- * edits (move/delete/duplicate/insert) shift positions, so they
- * deliberately do not re-apply positionally: a name could land
- * on the wrong block. Those paths keep meta only when the edit
- * itself is textual (drag-between-containers moves the comment
- * with the block).
+ *
+ * Two mechanisms, both exact:
+ * - `preserveLayerMeta(before, after)` re-applies each comment to
+ *   the block at the same BODY address + kind in the printed
+ *   source. That covers non-structural edits (text, props, CSS,
+ *   classes, ids), where addresses do not move.
+ * - Structural edits (move/delete/duplicate/insert/paste) track
+ *   comments by node identity instead: the comment map is keyed
+ *   by the AST node object before the edit, and after the edit
+ *   each surviving/moved node is looked up at its new address.
+ *   A name therefore follows its own block even when positions
+ *   shift or two blocks are identical, a deleted block's comment
+ *   goes with it, and inserted blocks keep any layer comments
+ *   they arrived with (copy/paste).
  */
 const LAYER_COMMENT_RE = /^[ \t]*\/\/[ \t]*kelik:layer\b.*$/;
 
-function layerCommentsByAddress(source: string): Map<string, string> {
-  const out = new Map<string, string>();
-  let ast: ProgramNode;
-  try { ast = parseOrThrow(source); } catch { return out; }
-  if (ast.page?.body === null || ast.page?.body === undefined) return out;
+interface LayerComment {
+  comment: string;
+  kind: string;
+}
+
+/** Layer comments in `source`, keyed by the AST node they name. */
+function layerCommentsByNode(
+  roots: WalkNode[],
+  source: string,
+): Map<WalkNode, LayerComment> {
+  const out = new Map<WalkNode, LayerComment>();
   const lines = source.split("\n");
-  const walk = (node: WalkNode, section: number, path: string): void => {
+  const walk = (node: WalkNode): void => {
     const before = lines[node.span.line - 2];
     if (before !== undefined && LAYER_COMMENT_RE.test(before)) {
-      out.set(`${section}|${path}|${kindOf(node as BodyNode)}`, before.trim());
+      out.set(node, { comment: before.trim(), kind: kindOf(node as BodyNode) });
     }
-    childList(node).forEach((child, i) =>
-      walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+    childList(node).forEach(walk);
   };
-  sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+  roots.forEach(walk);
   return out;
 }
 
-/** Re-apply layer comments from `before` onto printed `after`. */
-export function preserveLayerMeta(before: string, after: string): string {
-  const wanted = layerCommentsByAddress(before);
-  if (wanted.size === 0) return after;
+/** Capture a page's layer comments by node identity, pre-edit. */
+function captureLayerMeta(ast: ProgramNode, source: string): Map<WalkNode, LayerComment> {
+  if (ast.page?.body === null || ast.page?.body === undefined) return new Map();
+  return layerCommentsByNode(bodyChildren(ast), source);
+}
+
+/**
+ * Address (BODY child index path, e.g. "2.1.0") of every node
+ * carrying a layer comment, computed on the current AST shape.
+ */
+function layerCommentsByBodyAddress(
+  ast: ProgramNode,
+  byNode: Map<WalkNode, LayerComment>,
+): Map<string, LayerComment> {
+  const out = new Map<string, LayerComment>();
+  if (byNode.size === 0 || ast.page?.body === null || ast.page?.body === undefined) return out;
+  const walk = (node: WalkNode, address: string): void => {
+    const found = byNode.get(node);
+    if (found !== undefined) out.set(address, found);
+    childList(node).forEach((child, i) => walk(child, `${address}.${i}`));
+  };
+  bodyChildren(ast).forEach((child, i) => walk(child, String(i)));
+  return out;
+}
+
+/** Insert layer comments into printed source at BODY addresses. */
+function applyLayerComments(
+  printed: string,
+  wanted: Map<string, LayerComment>,
+): string {
+  if (wanted.size === 0) return printed;
   let ast: ProgramNode;
-  try { ast = parseOrThrow(after); } catch { return after; }
-  if (ast.page?.body === null || ast.page?.body === undefined) return after;
-  const lines = after.split("\n");
+  try { ast = parseOrThrow(printed); } catch { return printed; }
+  if (ast.page?.body === null || ast.page?.body === undefined) return printed;
+  const lines = printed.split("\n");
   const inserts: { line: number; text: string }[] = [];
-  const walk = (node: WalkNode, section: number, path: string): void => {
-    const comment = wanted.get(`${section}|${path}|${kindOf(node as BodyNode)}`);
-    if (comment !== undefined) {
+  const walk = (node: WalkNode, address: string): void => {
+    const found = wanted.get(address);
+    if (found !== undefined && found.kind === kindOf(node as BodyNode)) {
       const at = node.span.line - 1;
       const indent = /^[ \t]*/.exec(lines[at] ?? "")?.[0] ?? "";
       if (!LAYER_COMMENT_RE.test(lines[at - 1] ?? "")) {
-        inserts.push({ line: at, text: `${indent}${comment}` });
+        inserts.push({ line: at, text: `${indent}${found.comment}` });
       }
     }
-    childList(node).forEach((child, i) =>
-      walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+    childList(node).forEach((child, i) => walk(child, `${address}.${i}`));
   };
-  sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+  bodyChildren(ast).forEach((child, i) => walk(child, String(i)));
   for (const insert of inserts.sort((a, b) => b.line - a.line)) {
     lines.splice(insert.line, 0, insert.text);
   }
   return lines.join("\n");
+}
+
+/**
+ * Print an edited AST and re-apply the layer comments captured
+ * by node identity before the edit, at each node's new address.
+ */
+function printWithLayerMeta(
+  ast: ProgramNode,
+  byNode: Map<WalkNode, LayerComment>,
+): string {
+  return applyLayerComments(print(ast), layerCommentsByBodyAddress(ast, byNode));
+}
+
+/**
+ * Copy layer comments from a subtree onto its clone (duplicate /
+ * copy / inserted fragment), node for node.
+ */
+function copyLayerMetaSubtree(
+  from: WalkNode,
+  to: WalkNode,
+  byNode: Map<WalkNode, LayerComment>,
+): void {
+  const found = byNode.get(from);
+  if (found !== undefined) byNode.set(to, found);
+  const fromChildren = childList(from);
+  const toChildren = childList(to);
+  fromChildren.forEach((child, i) => {
+    const twin = toChildren[i];
+    if (twin !== undefined) copyLayerMetaSubtree(child, twin, byNode);
+  });
+}
+
+/** Re-apply layer comments from `before` onto printed `after`. */
+export function preserveLayerMeta(before: string, after: string): string {
+  let beforeAst: ProgramNode;
+  try { beforeAst = parseOrThrow(before); } catch { return after; }
+  const byNode = captureLayerMeta(beforeAst, before);
+  return applyLayerComments(after, layerCommentsByBodyAddress(beforeAst, byNode));
 }
 
 /** String props Studio exposes as editable texts on prop-block nodes. */
@@ -426,7 +500,8 @@ function collectTexts(node: WalkNode, nodePath: string, out: SectionText[]): voi
     case "Button":
     case "Input":
     case "Video":
-    case "Slide": {
+    case "Slide":
+    case "Audio": {
       // Block-form text lives on the TEXT prop; inline text on `text`.
       push("text", node.text ?? propString(node.props, "TEXT"));
       pushEditableProps(node.props);
@@ -516,6 +591,7 @@ export function listSections(source: string): SectionInfo[] {
  */
 export function moveSection(source: string, from: number, to: number): string {
   const ast = parseOrThrow(source);
+  const layerMeta = captureLayerMeta(ast, source);
   const entries = sectionEntries(ast);
   const fromEntry = entryAt(entries, from);
   if (!Number.isInteger(to) || to < 0 || to >= entries.length) {
@@ -533,23 +609,27 @@ export function moveSection(source: string, from: number, to: number): string {
   } else {
     insertBeforeEntry(ast, target, [node]);
   }
-  return print(ast);
+  return printWithLayerMeta(ast, layerMeta);
 }
 
 /** Delete the section at `index`. Returns the printed source. */
 export function deleteSection(source: string, index: number): string {
   const ast = parseOrThrow(source);
+  const layerMeta = captureLayerMeta(ast, source);
   const entry = entryAt(sectionEntries(ast), index);
   entry.parent.splice(entry.indexInParent, 1);
-  return print(ast);
+  return printWithLayerMeta(ast, layerMeta);
 }
 
 /** Duplicate the section at `index`, inserting the copy after it. */
 export function duplicateSection(source: string, index: number): string {
   const ast = parseOrThrow(source);
+  const layerMeta = captureLayerMeta(ast, source);
   const entry = entryAt(sectionEntries(ast), index);
-  entry.parent.splice(entry.indexInParent + 1, 0, cloneNode(entry.node));
-  return print(ast);
+  const copy = cloneNode(entry.node);
+  copyLayerMetaSubtree(entry.node, copy, layerMeta);
+  entry.parent.splice(entry.indexInParent + 1, 0, copy);
+  return printWithLayerMeta(ast, layerMeta);
 }
 
 /**
@@ -559,6 +639,7 @@ export function duplicateSection(source: string, index: number): string {
  */
 export function insertSnippet(source: string, atIndex: number, snippetBodySource: string): string {
   const ast = parseOrThrow(source);
+  const layerMeta = captureLayerMeta(ast, source);
   const { children: fragment, diagnostics } = parseBodyFragment(snippetBodySource);
   const error = diagnostics.find((d) => d.severity === "error");
   if (error !== undefined) {
@@ -567,7 +648,18 @@ export function insertSnippet(source: string, atIndex: number, snippetBodySource
   if (fragment.length === 0) {
     throw new Error("Snippet is empty: it contains no body commands");
   }
-  const nodes = fragment.map((node) => cloneNode(node));
+  // Layer comments the fragment arrived with (copy/paste) ride
+  // along on the cloned nodes; existing blocks keep theirs by
+  // identity even though the insert shifts their positions.
+  const fragmentMeta = layerCommentsByNode(fragment, snippetBodySource);
+  const nodes = fragment.map((node) => {
+    const copy = cloneNode(node);
+    copyLayerMetaSubtree(node, copy, fragmentMeta);
+    for (const [key, value] of fragmentMeta) {
+      if (!layerMeta.has(key)) layerMeta.set(key, value);
+    }
+    return copy;
+  });
   const entries = sectionEntries(ast);
   const at = Math.max(0, Math.min(atIndex, entries.length));
   const target = entries[at];
@@ -582,7 +674,7 @@ export function insertSnippet(source: string, atIndex: number, snippetBodySource
   } else {
     insertBeforeEntry(ast, target, nodes);
   }
-  return print(ast);
+  return printWithLayerMeta(ast, layerMeta);
 }
 
 /* ------------------------------------------------------------------ */
@@ -646,7 +738,8 @@ export function setSectionText(
     case "Button":
     case "Input":
     case "Video":
-    case "Slide": {
+    case "Slide":
+    case "Audio": {
       // Write back where the text lives: an existing TEXT prop wins,
       // otherwise the inline text slot (the printer folds it back to
       // a TEXT prop when the block also carries props).
@@ -1873,12 +1966,15 @@ export function listNavigator(source: string): NavigatorNode[] {
  */
 export function copySection(source: string, index: number): string {
   const ast = parseOrThrow(source);
+  const layerMeta = captureLayerMeta(ast, source);
   const entry = entryAt(sectionEntries(ast), index);
   const shell = parseOrThrow(blankPageSource("Copy"));
   const body = shell.page?.body;
   if (!body) throw new Error("Could not copy this block.");
-  body.children = [cloneNode(entry.node)];
-  const printed = print(shell);
+  const copy = cloneNode(entry.node);
+  copyLayerMetaSubtree(entry.node, copy, layerMeta);
+  body.children = [copy];
+  const printed = printWithLayerMeta(shell, layerMeta);
   const lines = printed.split("\n");
   const start = lines.findIndex((l) => l.trim() === "BODY");
   const end = lines.findIndex((l) => l.trim() === "END BODY");
