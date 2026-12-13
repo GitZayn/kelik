@@ -58,6 +58,24 @@ import {
   validateHeadFooterData,
   applyBadgeToSource,
   badgeFromSource,
+  STUDIO_ROLES,
+  ROLE_LABELS,
+  capabilitiesFor,
+  commentCounts,
+  emptyCommentStore,
+  listComments,
+  moderateComments,
+  parseCommentsFile,
+  serialiseComments,
+  submitComment,
+  listCategories,
+  listTags,
+  scheduleReport,
+  searchMedia,
+  buildSiteBundle,
+  planSiteImport,
+  siteBundleFromZip,
+  siteBundleToZip,
 } from "./lib/index.js";
 import {
   ENQUIRY_STATUSES,
@@ -77,6 +95,7 @@ import {
   versionLabel,
 } from "./lib/studio/versions.js";
 import { createBuilder } from "./builder.js";
+import { createParityScreens } from "./parity-screens.js";
 
 /* ------------------------------------------------------------------ */
 /* Built-in demo project                                               */
@@ -2064,11 +2083,222 @@ function renderDatabase() {
 /* Tabs                                                                */
 /* ------------------------------------------------------------------ */
 
+const parityScreens = createParityScreens({
+  getState: () => state,
+  esc,
+  toast,
+  refresh: () => refresh(),
+  download,
+  compilerVersion: COMPILER_VERSION,
+  getLatestVersion: () => latestVersion,
+  compileErrors: () => lastDiagnostics.filter((d) => d.severity === "error").length,
+});
+
+/* ------------------------------------------------------------------ */
+/* Manage: users/roles, comments, posts depth, media, transfer        */
+/* Same shared models as editor Studio (src/studio/* via lib). This    */
+/* hosted Studio keeps its working copy in this browser, so accounts  */
+/* and comments here are local to this browser until the website's   */
+/* own database Studio is connected — said plainly, never faked.      */
+/* ------------------------------------------------------------------ */
+
+function manageCommentsStore() {
+  try {
+    const raw = localStorage.getItem("kelik-comments");
+    if (raw) return parseCommentsFile(raw).store;
+  } catch { /* local only */ }
+  return emptyCommentStore();
+}
+
+function saveManageComments(store) {
+  try { localStorage.setItem("kelik-comments", serialiseComments(store)); } catch { /* in-memory */ }
+}
+
+function managePosts() {
+  const raw = state.files && state.files["blog/posts.json"];
+  if (!raw) return [];
+  try { return JSON.parse(raw).posts || []; } catch { return []; }
+}
+
+function renderManage() {
+  const panel = $("#tab-manage");
+  if (!panel) return;
+  const commentStore = manageCommentsStore();
+  const counts = commentCounts(commentStore);
+  const posts = managePosts();
+  const categories = listCategories(posts);
+  const tags = listTags(posts);
+  const schedule = scheduleReport(posts, new Date());
+  const mediaEntries = Object.keys(state.files || {})
+    .filter((path) => /^(assets|images)\//.test(path))
+    .map((path) => ({
+      path, alt: "", folder: "", kind: path.split(".").pop() || "",
+      bytes: (state.files[path] || "").length, addedAt: "", usedIn: [], missingAlt: true,
+    }));
+  const mediaQuery = renderManage.mediaQuery || "";
+  const shownMedia = searchMedia(mediaEntries, { query: mediaQuery, sort: "name" });
+
+  panel.innerHTML =
+    `<p><strong>Manage</strong> — users &amp; roles, comments, posts, media and whole-site export/import, using the same models as the database-backed Studio. This hosted copy works in your browser: comments and roles shown here are local to this browser until this website's own database Studio is connected.</p>` +
+    `<h3>Users &amp; roles</h3>` +
+    `<ul>${STUDIO_ROLES.map((role) => `<li><strong>${esc(role)}</strong> — ${esc(ROLE_LABELS[role])}<br><span class="prop-empty">Can: ${esc(capabilitiesFor(role).join(", "))}</span></li>`).join("")}</ul>` +
+    `<p class="prop-empty">Invites and password resets are issued from the database-backed Studio (Users screen), where logins live in this website's own database. Invite/reset codes are shown once and stored only as hashes.</p>` +
+    `<h3>Comments (${counts.pending} waiting · ${counts.approved} approved · ${counts.spam} spam · ${counts.trash} trash)</h3>` +
+    `<form id="manageCommentForm"><label>Post slug <input name="postSlug" required value="${esc(posts[0]?.slug || "hello")}"></label>` +
+    `<label>Your name <input name="author" required></label>` +
+    `<label>Email (never shown) <input name="email" type="email" required></label>` +
+    `<label>Comment <input name="body" required></label>` +
+    `<button class="btn" type="submit">Submit test comment</button></form>` +
+    `<p id="manageCommentStatus" role="status">${esc(renderManage.status || "")}</p>` +
+    (commentStore.comments.length === 0
+      ? `<p class="prop-empty">No comments yet. New comments are held for approval; spam is held automatically with its reason.</p>`
+      : listComments(commentStore).map((c) =>
+          `<article class="data-table-card"><strong>${esc(c.author)}</strong> · ${esc(c.postSlug)} · ${esc(c.status)}` +
+          `<p>${esc(c.body)}</p>` +
+          (c.spamReason ? `<p class="prop-empty">Held: ${esc(c.spamReason)}</p>` : "") +
+          `<div>${["approve", "hold", "spam", "trash"].map((action) =>
+            `<button class="btn btn-quiet" type="button" data-manage-comment="${esc(c.id)}" data-manage-action="${action}">${action}</button>`).join(" ")}</div></article>`,
+        ).join("")) +
+    `<h3>Posts</h3>` +
+    (posts.length === 0
+      ? `<p class="prop-empty">No blog posts in this browser copy yet. Posts, categories, tags, featured posts, scheduling and revisions are managed in the database-backed Studio (Posts screen); featured posts sort first and scheduled posts stay hidden until their date.</p>`
+      : `<p>${schedule.live} live · ${schedule.drafts} draft(s) · ${schedule.scheduled.length} scheduled${schedule.nextPublishAt ? ` · next: ${esc(new Date(schedule.nextPublishAt).toLocaleString())}` : ""}</p>` +
+        `<p>Categories: ${esc(categories.map((c) => `${c.name} (${c.count})`).join(", ") || "none")}<br>Tags: ${esc(tags.map((t) => `${t.name} (${t.count})`).join(", ") || "none")}</p>` +
+        `<ul>${posts.map((p) => `<li>${esc(p.title)}${p.featured ? " · Featured" : ""} · ${esc(p.status)}</li>`).join("")}</ul>`) +
+    `<h3>Media</h3>` +
+    `<form id="manageMediaForm"><label>Search media <input name="query" type="search" value="${esc(mediaQuery)}" placeholder="Name, folder, description"></label><button class="btn" type="submit">Search</button></form>` +
+    (mediaEntries.length === 0
+      ? `<p class="prop-empty">No media files in this browser copy. Folders, search and bulk alt text are in the database-backed Studio (Media screen); folders organise the library only and never move files.</p>`
+      : `<p>${shownMedia.length} of ${mediaEntries.length} file(s)</p><ul>${shownMedia.map((m) => `<li>${esc(m.path)}</li>`).join("")}</ul>`) +
+    `<h3>Export / Import whole site</h3>` +
+    `<p>Export contains content and settings only — never logins, passwords or database credentials. Import shows a plan and risk warning first and never changes this website's selected database.</p>` +
+    `<div><button class="btn" type="button" id="manageExportZip">Download .zip</button> ` +
+    `<button class="btn btn-quiet" type="button" id="manageExportJson">Download .json</button></div>` +
+    `<form id="manageImportForm"><label>Import file (.zip or .json) <input name="file" type="file" accept=".zip,.json"></label>` +
+    `<button class="btn" type="submit">Check import plan</button></form>` +
+    `<p id="manageTransferStatus" role="status">${esc(renderManage.transferStatus || "")}</p>` +
+    `<div id="manageImportPlan"></div>`;
+
+  panel.querySelector("#manageCommentForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    try {
+      const comment = submitComment(commentStore, {
+        postSlug: String(form.get("postSlug") || ""),
+        author: String(form.get("author") || ""),
+        email: String(form.get("email") || ""),
+        body: String(form.get("body") || ""),
+      });
+      saveManageComments(commentStore);
+      renderManage.status = comment.status === "approved"
+        ? "Comment is live."
+        : "Comment is waiting for approval" + (comment.spamReason ? ` (${comment.spamReason})` : "") + ".";
+    } catch (err) {
+      renderManage.status = err instanceof Error ? err.message : "That comment could not be saved.";
+    }
+    renderManage();
+  });
+  panel.querySelectorAll("[data-manage-comment]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      moderateComments(commentStore, [btn.dataset.manageComment], btn.dataset.manageAction);
+      saveManageComments(commentStore);
+      renderManage.status = "Comment updated.";
+      renderManage();
+    }));
+  panel.querySelector("#manageMediaForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    renderManage.mediaQuery = String(new FormData(event.target).get("query") || "");
+    renderManage();
+  });
+
+  const collectBundle = () => {
+    const files = [{
+      path: "kelik.json",
+      content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })) }, null, 2),
+      encoding: "utf8",
+    }];
+    for (const page of state.pages) {
+      files.push({ path: page.file.startsWith("src/") ? page.file : `src/${page.file}`, content: page.source, encoding: "utf8" });
+    }
+    for (const [path, content] of Object.entries(state.files || {})) {
+      if (typeof content === "string" && !files.some((f) => f.path === path)) {
+        files.push({ path, content, encoding: "utf8" });
+      }
+    }
+    return buildSiteBundle({ siteName: state.projectName, files });
+  };
+  const download = (filename, blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+  panel.querySelector("#manageExportZip")?.addEventListener("click", () => {
+    download("kelik-site-export.zip", new Blob([siteBundleToZip(collectBundle())], { type: "application/zip" }));
+    renderManage.transferStatus = "Export downloaded — content and settings only, never logins or credentials.";
+    renderManage();
+  });
+  panel.querySelector("#manageExportJson")?.addEventListener("click", () => {
+    download("kelik-site-export.json", new Blob([JSON.stringify(collectBundle(), null, 2)], { type: "application/json" }));
+    renderManage.transferStatus = "Export downloaded — content and settings only, never logins or credentials.";
+    renderManage();
+  });
+  panel.querySelector("#manageImportForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const file = event.target.querySelector('input[name="file"]')?.files?.[0];
+    const planHolder = panel.querySelector("#manageImportPlan");
+    if (!file || !planHolder) {
+      renderManage.transferStatus = "Choose an export file first.";
+      renderManage();
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const isZip = bytes.length > 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+      const bundle = isZip
+        ? siteBundleFromZip(bytes)
+        : JSON.parse(new TextDecoder().decode(bytes));
+      const existing = ["kelik.json", ...state.pages.map((p) => (p.file.startsWith("src/") ? p.file : `src/${p.file}`)), ...Object.keys(state.files || {})];
+      const plan = planSiteImport(bundle, existing);
+      planHolder.innerHTML =
+        `<article class="data-table-card"><strong>Import plan — ${esc(plan.siteName)}</strong>` +
+        `<p>${plan.totalFiles} file(s): ${plan.overwrite.length} replace existing, ${plan.create.length} new.</p>` +
+        `<ul>${plan.riskLines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` +
+        `<button class="btn" type="button" id="manageImportApply">I understand the risk — import into this browser copy</button></article>`;
+      planHolder.querySelector("#manageImportApply")?.addEventListener("click", () => {
+        if (!window.confirm("Risk warning: " + plan.riskLines.join(" "))) return;
+        state.files = state.files || {};
+        for (const entry of bundle.files) {
+          if (entry.encoding === "utf8") state.files[entry.path] = entry.content;
+        }
+        const pageFiles = bundle.files.filter((f) => f.encoding === "utf8" && f.path.endsWith(".kelik"));
+        if (pageFiles.length > 0) {
+          state.pages = pageFiles.map((f) => ({
+            name: f.path.split("/").pop().replace(/\.kelik$/, ""),
+            file: f.path,
+            path: f.path.replace(/^src\//, "").replace(/\.kelik$/, ".html"),
+            source: f.content,
+          }));
+          state.current = 0;
+        }
+        save();
+        renderManage.transferStatus = `Imported ${plan.totalFiles} file(s) into this browser copy. Logins and the selected database are unchanged. Check the site, then publish.`;
+        renderManage();
+      });
+    } catch (err) {
+      renderManage.transferStatus = err instanceof Error ? err.message : "That import file was not understood.";
+      renderManage();
+    }
+  });
+}
+
 function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "pages", "themes", "shop", "database", "inbox", "headfooter", "settings", "source"].forEach((tab) => {
+  ["diagnostics", "qa", "deploy", "data", "pages", "themes", "shop", "database", "inbox", "manage", "headfooter", "seo", "booking", "forms", "api", "health", "settings", "source"].forEach((tab) => {
     $(`#tab-${tab}`).hidden = tab !== name;
   });
   if (name === "qa") renderQa();
@@ -2079,7 +2309,13 @@ function switchTab(name) {
   if (name === "database") renderDatabase();
   if (name === "shop") renderShop();
   if (name === "inbox") renderInbox();
+  if (name === "manage") renderManage();
   if (name === "headfooter") renderHeadFooter();
+  if (name === "seo") parityScreens.renderSeo();
+  if (name === "booking") parityScreens.renderBooking();
+  if (name === "forms") parityScreens.renderForms();
+  if (name === "api") parityScreens.renderApi();
+  if (name === "health") parityScreens.renderHealth();
   if (name === "settings") renderSettings();
   if (name === "source") renderSource();
   if (name === "diagnostics") renderDiagnostics();
@@ -2379,4 +2615,5 @@ function init() {
   fetchLatestVersion().then((v) => { latestVersion = v; renderUpdateBanner(); }).catch(() => {});
 }
 
+window.__kelikBridge = { getState: () => state, save, refresh, toast, currentPage };
 init();

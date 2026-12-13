@@ -118,3 +118,31 @@
 .css-group-head{margin:14px 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;opacity:.75}
 .navigator{margin:6px 0;font-size:12px;opacity:.85}
 .nav-row{padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-row{display:flex;align-items:center;gap:4px;padding:1px 0}
+.nav-pick{flex:1;min-width:0;display:flex;gap:6px;align-items:center;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:2px 4px;border-radius:6px}
+.nav-pick:hover{background:rgba(127,127,127,.15)}
+.nav-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-selected .nav-pick{background:rgba(245,158,11,.22);outline:1px solid #F59E0B}
+.nav-eye{background:none;border:0;color:inherit;cursor:pointer;padding:3px;border-radius:6px;line-height:0}
+.nav-eye:hover{background:rgba(127,127,127,.15)}
+.nav-hidden{opacity:.45}
+.spacing-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.spacing-side{display:flex;flex-direction:column;gap:2px;font-size:11px;min-width:0}
+.spacing-side .prop-input{width:100%;box-sizing:border-box}
+.spacing-link{display:flex;gap:6px;align-items:center;font-size:12px;grid-column:1/-1}
+.spacing-label{font-size:13px}
+.visibility-row{display:flex;gap:6px;flex-wrap:wrap}
+.vis-btn{display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid rgba(127,127,127,.4);border-radius:999px;background:none;color:inherit;cursor:pointer;text-transform:capitalize}
+.vis-off{opacity:.5;text-decoration:line-through}
+.ratio-presets{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}
+.ratio-btn{display:flex;flex-direction:column;gap:3px;align-items:stretch;padding:5px 7px;border:1px solid rgba(127,127,127,.4);border-radius:8px;background:none;color:inherit;cursor:pointer;font-size:11px}
+.ratio-on{outline:2px solid #F59E0B}
+.ratio-bar{display:grid;gap:2px;width:52px;height:12px}
+.ratio-bar i{background:rgba(127,127,127,.55);border-radius:2px;display:block}
+.bg-preview{max-width:100%;max-height:120px;border-radius:8px;margin-top:6px;object-fit:cover}
+.spacing-row{display:block}
+.spacing-label{display:block;margin-bottom:4px}
+.spacing-grid .spacing-side:last-of-type{grid-column:1/-1}
+.navigator{overflow:hidden;max-width:100%}
+.nav-row{max-width:100%;box-sizing:border-box}
+.nav-eye{flex:none}

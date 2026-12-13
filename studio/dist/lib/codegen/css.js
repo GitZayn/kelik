@@ -52,6 +52,11 @@ const STYLE_PROPS = {
     OPACITY: "opacity",
     MAXWIDTH: "max-width",
     ZINDEX: "z-index",
+    PADDINGTOP: "padding-top",
+    PADDINGRIGHT: "padding-right",
+    PADDINGBOTTOM: "padding-bottom",
+    PADDINGLEFT: "padding-left",
+    DIRECTION: "flex-direction",
 };
 /** Explicit box-shadow value ("0 10px 28px rgba(...)") safety check. */
 function isExplicitShadow(value) {
@@ -66,6 +71,7 @@ function isExplicitShadow(value) {
  */
 export function styleDecls(props, opts = {}) {
     const out = [];
+    const bgParts = {};
     const push = (prop, value) => {
         out.push([prop, value]);
     };
@@ -154,9 +160,65 @@ export function styleDecls(props, opts = {}) {
                 push("transform", `translateY(-${value})`);
             continue;
         }
+        if (name === "JUSTIFY" || name === "ALIGNITEMS") {
+            const v = value.toLowerCase();
+            const mapped = v === "start" ? "flex-start" : v === "end" ? "flex-end" : v;
+            if (["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly", "stretch", "baseline"].includes(mapped)) {
+                push(name === "JUSTIFY" ? "justify-content" : "align-items", mapped);
+            }
+            continue;
+        }
+        if (name === "WRAP") {
+            const v = value.toLowerCase();
+            if (v === "true" || v === "wrap") {
+                push("display", "flex");
+                push("flex-wrap", "wrap");
+            }
+            else if (v === "wrap-reverse") {
+                push("display", "flex");
+                push("flex-wrap", "wrap-reverse");
+            }
+            else if (v === "false" || v === "nowrap")
+                push("flex-wrap", "nowrap");
+            continue;
+        }
+        if (name === "RATIOS") {
+            // COLUMNS instance ratios ride the generated class so the
+            // tablet/mobile stacking rules can override them; a class
+            // rule (per-device variant) or a plain grid box emits here.
+            if (!opts.classRule && opts.selector === "COLUMNS")
+                continue;
+            const parts = value.split(",").map((t) => t.trim()).filter(Boolean);
+            if (parts.length > 0 && parts.every((p) => p === "auto" || /^[0-9.]+(fr|px)$/.test(p))) {
+                push("grid-template-columns", parts.join(" "));
+            }
+            continue;
+        }
+        if (name === "BACKGROUNDIMAGE" || name === "OVERLAY" || name === "BGALT") {
+            // Desktop instance props render through the hero layer in
+            // html.ts. In a class rule (per-device / hover variants) the
+            // image and overlay wash compile to background-image here.
+            if (opts.classRule && name !== "BGALT")
+                bgParts[name] = value;
+            continue;
+        }
         const cssProp = STYLE_PROPS[name];
         if (cssProp)
             push(cssProp, value);
+    }
+    if (opts.classRule && (bgParts.BACKGROUNDIMAGE || bgParts.OVERLAY)) {
+        const layers = [];
+        const overlay = bgParts.OVERLAY?.trim().toLowerCase();
+        const wash = overlay === "dark" ? "rgba(0,0,0,0.45)"
+            : overlay === "light" ? "rgba(255,255,255,0.55)"
+                : bgParts.OVERLAY && isSafeValue(bgParts.OVERLAY) ? bgParts.OVERLAY : null;
+        if (wash)
+            layers.push(`linear-gradient(${wash},${wash})`);
+        const img = bgParts.BACKGROUNDIMAGE?.trim();
+        if (img && !/["'()\\\s]/.test(img) && !/^javascript:/i.test(img))
+            layers.push(`url("${img}")`);
+        if (layers.length > 0)
+            push("background-image", layers.join(","));
     }
     return out;
 }
@@ -1338,7 +1400,7 @@ export function generateCss(ast) {
             continue;
         const flat = flattenClass(def, classByName, new Set());
         const base = new Map();
-        applyProps(base, flat.base);
+        applyProps(base, flat.base, { classRule: true });
         // Structural class props that styleDecls does not map.
         const baseMap = new Map();
         for (const p of flat.base)
@@ -1371,7 +1433,7 @@ export function generateCss(ast) {
             if (!variantProps || variantProps.length === 0)
                 continue;
             const decls = new Map();
-            applyProps(decls, variantProps);
+            applyProps(decls, variantProps, { classRule: true });
             if (decls.size > 0)
                 css += `.${def.name}${pseudo}{${declsToCss(decls)}}`;
         }
@@ -1380,7 +1442,7 @@ export function generateCss(ast) {
             if (!variantProps || variantProps.length === 0)
                 continue;
             const decls = new Map();
-            applyProps(decls, variantProps);
+            applyProps(decls, variantProps, { classRule: true });
             const vMap = new Map();
             for (const p of variantProps)
                 if (typeof p.value === "string")

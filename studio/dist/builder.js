@@ -63,6 +63,14 @@ import {
   readElementCss,
   setSectionClasses,
   setSectionId,
+  getElementStyleProps,
+  getElementVisibility,
+  setElementVisibility,
+  setElementClasses,
+  setElementId,
+  spacingSides,
+  spacingProps,
+  SPACING_UNITS,
 } from "./lib/index.js";
 
 const CONTAINER_KINDS = new Set([
@@ -120,6 +128,27 @@ export function createBuilder(host, els) {
   let versionsKey = null;
   let drag = null; // { kind: "block", index } | { kind: "palette", blockId }
   let dropTarget = null;
+  // Nested element selection (batch 2): node path inside the
+  // selected block ("self" = the block itself).
+  let selectedPath = "self";
+  let lastSelectedIndex = -1;
+  const eyeSvg = (open) => open
+    ? '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18"/><path d="M10.6 6.2A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3.2 3.6M6.6 6.9A16.6 16.6 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9"/></svg>';
+  function eyeDevice() {
+    const target = host.getPropTarget();
+    return target === "tablet" || target === "mobile" ? target : "desktop";
+  }
+  function selectElement(index, path) {
+    selectedPath = path;
+    lastSelectedIndex = index;
+    host.select(index);
+    if (host.isPhone()) host.setView("edit");
+  }
+  function syncSelectedPath() {
+    const index = host.getSelected();
+    if (index !== lastSelectedIndex) { selectedPath = "self"; lastSelectedIndex = index; }
+  }
 
   /* ---------------- versions (save / publish / rollback) -------- */
 
@@ -381,13 +410,26 @@ export function createBuilder(host, els) {
   function navigatorRows(index) {
     const node = listNavigator(host.getSource())[index];
     if (!node || node.children.length === 0) return "";
+    const device = eyeDevice();
     const rows = [];
-    const walk = (n) => { rows.push(`<div class="nav-row" style="padding-left:${n.depth * 14}px"><span class="kind-chip">${esc(n.kind)}</span> ${esc(n.label)}</div>`); n.children.forEach(walk); };
+    const walk = (n) => {
+      const visible = n.visibility[device];
+      const isSel = index === host.getSelected() && selectedPath === n.path;
+      rows.push(`<div class="nav-row${isSel ? " nav-selected" : ""}" style="padding-left:${n.depth * 14}px">
+        <button class="nav-pick" type="button" data-nav-path="${esc(n.path)}" aria-pressed="${isSel}" title="Select this ${esc(n.kind)} element to style it">
+          <span class="kind-chip">${esc(n.kind)}</span> <span class="nav-label">${esc(n.label)}</span>
+        </button>
+        <button class="nav-eye${visible ? "" : " nav-hidden"}" type="button" data-nav-eye="${esc(n.path)}"
+          aria-pressed="${!visible}" title="${visible ? "Hide" : "Show"} this element on ${device}">${eyeSvg(visible)}</button>
+      </div>`);
+      n.children.forEach(walk);
+    };
     node.children.forEach(walk);
-    return `<div class="navigator" aria-label="Layers inside this block">${rows.join("")}</div>`;
+    return `<div class="navigator" aria-label="Layers inside this block — click an element to style it, eye shows or hides it on ${device}">${rows.join("")}</div>`;
   }
 
   function renderBlocks() {
+    syncSelectedPath();
     const blocks = listBlocks(host.getSource());
     if (blocks.length === 0) {
       els.sectionList.innerHTML =
@@ -421,9 +463,27 @@ export function createBuilder(host, els) {
     els.sectionList.querySelectorAll(".section-card").forEach((card) => {
       const index = Number(card.dataset.index);
       card.addEventListener("click", (event) => {
-        if (event.target.closest("[data-act]")) return;
-        host.select(index);
-        if (host.isPhone()) host.setView("edit");
+        if (event.target.closest("[data-act]") || event.target.closest(".navigator")) return;
+        selectElement(index, "self");
+      });
+      card.querySelectorAll("[data-nav-path]").forEach((btn) => {
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          selectElement(index, btn.dataset.navPath);
+        });
+      });
+      card.querySelectorAll("[data-nav-eye]").forEach((btn) => {
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const path = btn.dataset.navEye;
+          const device = eyeDevice();
+          const visible = getElementVisibility(host.getSource(), index, path)[device];
+          selectedPath = path; lastSelectedIndex = index;
+          host.applyEdit(
+            () => setElementVisibility(host.getSource(), index, path, device, !visible),
+            { message: `${visible ? "Hidden" : "Shown"} on ${device}` },
+          );
+        });
       });
       card.addEventListener("keydown", (event) => {
         if (event.target.closest("[data-act]")) return;
@@ -521,7 +581,17 @@ export function createBuilder(host, els) {
     return { label: base, ordinal: seen[base] };
   }
 
+  function findNavNode(index, path) {
+    const root = listNavigator(host.getSource())[index];
+    if (!root) return null;
+    let found = root;
+    const walk = (n) => { if (n.path === path) found = n; n.children.forEach(walk); };
+    walk(root);
+    return found;
+  }
+
   function renderProps() {
+    syncSelectedPath();
     const blocks = listBlocks(host.getSource());
     const selected = Math.min(host.getSelected(), Math.max(0, blocks.length - 1));
     const blockInfo = blocks[selected];
@@ -530,9 +600,16 @@ export function createBuilder(host, els) {
       return;
     }
     const index = blockInfo.index;
+    const path = selectedPath;
+    const element = findNavNode(index, path) ?? { kind: blockInfo.kind, label: blockInfo.label, styleable: true, visibility: getElementVisibility(host.getSource(), index) };
+    const inElement = (textPath) => {
+      const nodePath = textPath.split("#")[0];
+      return path === "self" || nodePath === path || nodePath.startsWith(`${path}.`);
+    };
     // Alt gets its own field below; keep it out of the generic list.
     const seen = {};
     const texts = blockInfo.texts
+      .filter((t) => inElement(t.path))
       .filter((t) => !t.path.endsWith("#prop:ALT"))
       .map((t) => ({ ...t, ...textFieldLabel(t, seen) }));
     const counts = {};
@@ -540,9 +617,9 @@ export function createBuilder(host, els) {
       counts[t.label] = (counts[t.label] ?? 0) + 1;
     });
 
-    const isContainer = CONTAINER_KINDS.has(blockInfo.kind);
+    const isContainer = element.styleable !== false;
     const styleProps = isContainer
-      ? getSectionStyleProps(host.getSource(), index)
+      ? getElementStyleProps(host.getSource(), index, path)
       : { base: {}, mobile: {}, tablet: {}, hover: {} };
     const target = host.getPropTarget();
     const values = styleProps[target] ?? {};
@@ -560,10 +637,75 @@ export function createBuilder(host, els) {
     const snapped = values.PADDING ? snapSpacing(values.PADDING) : null;
     const offScale = snapped !== null && snapped !== values.PADDING.trim();
 
+    const pageImages = [...new Set(
+      [...host.getSource().matchAll(/(?:SOURCE|BACKGROUNDIMAGE)\s+"([^"]+)"/g)].map((m) => m[1]),
+    )];
+    const ratioPresets = ["1fr,1fr", "2fr,1fr", "1fr,2fr", "1fr,1fr,1fr", "2fr,1fr,1fr", "auto,auto"];
+    const renderCssField = (f) => {
+      if (f.kind === "spacing") {
+        const sides = spacingSides(values, f);
+        const unitOf = (v) => (SPACING_UNITS.find((u) => v.endsWith(u)) ?? "px");
+        const unit = unitOf(sides.top || sides.right || "0px");
+        const num = (v) => v.replace(/(px|%|em|rem|vw)$/, "");
+        const sideInput = (key, label) => `
+          <label class="spacing-side">${label}
+            <input class="prop-input" type="text" inputmode="decimal" data-spacing="${f.prop}:${key}"
+              value="${esc(sides[key] === "auto" ? "auto" : num(sides[key]))}" placeholder="0" aria-label="${esc(f.label)} ${label}">
+          </label>`;
+        return `<div class="prop-row spacing-row">
+          <span class="spacing-label">${esc(f.label)}</span>
+          <div class="spacing-grid">
+            ${sideInput("top", "Top")}${sideInput("right", "Right")}${sideInput("bottom", "Bottom")}${sideInput("left", "Left")}
+            <label class="spacing-side">Unit
+              <select class="prop-input" data-spacing-unit="${f.prop}" aria-label="${esc(f.label)} unit">
+                ${SPACING_UNITS.map((u) => `<option value="${u}"${u === unit ? " selected" : ""}>${u}</option>`).join("")}
+              </select></label>
+            <label class="spacing-link"><input type="checkbox" data-spacing-link="${f.prop}"> Link sides</label>
+          </div></div>`;
+      }
+      if (f.kind === "image") {
+        return `<div class="prop-row">
+          <label for="prop-${f.prop}">${esc(f.label)}</label>
+          <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text"
+            value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
+          ${pageImages.length ? `<select class="prop-input" data-media-pick="${f.prop}" aria-label="Pick an image already used on this page">
+            <option value="">Pick from images on this page…</option>
+            ${pageImages.map((u) => `<option value="${esc(u)}">${esc(u.split("/").pop())}</option>`).join("")}
+          </select>` : ""}
+          ${values[f.prop] ? `<img class="bg-preview" src="${esc(values[f.prop])}" alt="">` : ""}
+        </div>`;
+      }
+      if (f.kind === "ratios") {
+        return `<div class="prop-row">
+          <label for="prop-${f.prop}">${esc(f.label)}</label>
+          <div class="ratio-presets" role="group" aria-label="Column ratio presets">
+            ${ratioPresets.map((r) => {
+              const parts = r.split(",").map((x) => x === "auto" ? "1fr" : x);
+              return `<button class="ratio-btn${(values[f.prop] ?? "") === r ? " ratio-on" : ""}" type="button" data-ratio="${r}" title="${r}">
+                <span class="ratio-bar" style="grid-template-columns:${parts.join(" ")}">${parts.map(() => "<i></i>").join("")}</span>${esc(r)}
+              </button>`;
+            }).join("")}
+          </div>
+          <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text"
+            value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
+        </div>`;
+      }
+      return `<div class="prop-row">
+        <label for="prop-${f.prop}">${esc(f.label)}</label>
+        ${f.kind === "color" ? `<div class="color-pair">
+          <input type="color" id="color-${f.prop}" data-color-for="${f.prop}" value="${hex(values[f.prop])}" aria-label="${esc(f.label)} picker">
+          <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
+        </div>` : f.kind === "select" ? `<select class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}">
+          ${(f.options ?? [""]).map((o) => `<option value="${esc(o)}"${(values[f.prop] ?? "") === o ? " selected" : ""}>${o === "" ? "Default" : esc(f.optionLabels?.[o] ?? o)}</option>`).join("")}
+        </select>` : `<input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">`}
+      </div>`;
+    };
+    const visibility = element.visibility;
     els.propPanel.innerHTML = `
     <div class="prop-section-head">
-      <span class="kind-chip">${esc(blockInfo.kind)}</span>
-      <div class="section-label">${esc(blockInfo.label)}</div>
+      <span class="kind-chip">${esc(element.kind)}</span>
+      <div class="section-label">${esc(element.label || blockInfo.label)}</div>
+      ${path !== "self" ? `<button class="icon-btn" type="button" data-select-block>Back to whole block</button>` : ""}
       <div class="section-actions">
         <button class="icon-btn" type="button" data-block-act="dup">${ICONS.copy} Duplicate</button>
         <button class="icon-btn danger" type="button" data-block-act="del">${ICONS.trash} Remove</button>
@@ -610,18 +752,16 @@ export function createBuilder(host, els) {
         <button class="seg-btn" type="button" data-target="hover" aria-pressed="${target === "hover"}">Hover</button>
       </div>
       <p class="prop-note">Values apply to this element on the selected device only. Clear a value to remove it for that device. Tablet is 761–1024px, mobile up to 760px.</p>
+      <h4 class="css-group-head">Visibility</h4>
+      <div class="visibility-row" role="group" aria-label="Show or hide this element per device">
+        ${["desktop", "tablet", "mobile"].map((d) => `
+        <button class="vis-btn${visibility[d] ? "" : " vis-off"}" type="button" data-visibility="${d}" aria-pressed="${!visibility[d]}"
+          title="${visibility[d] ? "Hide" : "Show"} on ${d}">${eyeSvg(visibility[d])} ${d}</button>`).join("")}
+      </div>
+      <p class="prop-note">Hidden elements stay in the page source — the eye brings them back. The navigator eye toggles the device tab you are on.</p>
       ${CSS_PANEL_GROUPS.map((group) => `
       <h4 class="css-group-head">${esc(group.label)}</h4>
-      ${group.fields.map((f) => `
-      <div class="prop-row">
-        <label for="prop-${f.prop}">${esc(f.label)}</label>
-        ${f.kind === "color" ? `<div class="color-pair">
-          <input type="color" id="color-${f.prop}" data-color-for="${f.prop}" value="${hex(values[f.prop])}" aria-label="${esc(f.label)} picker">
-          <input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">
-        </div>` : f.kind === "select" ? `<select class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}">
-          ${(f.options ?? [""]).map((o) => `<option value="${esc(o)}"${(values[f.prop] ?? "") === o ? " selected" : ""}>${o === "" ? "Default" : esc(o)}</option>`).join("")}
-        </select>` : `<input class="prop-input" id="prop-${f.prop}" data-prop="${f.prop}" type="text" value="${esc(values[f.prop] ?? "")}" placeholder="${esc(f.placeholder ?? "")}">`}
-      </div>`).join("")}`).join("")}
+      ${group.fields.map(renderCssField).join("")}`).join("")}
       <p class="contrast-verdict ${verdict.level}" data-contrast role="status">${esc(verdict.message)}</p>
       ${
         issues.length
@@ -631,10 +771,10 @@ export function createBuilder(host, els) {
           : '<p class="contrast-verdict pass">This block passes Builder checks.</p>'
       }
       <h4 class="css-group-head">Custom CSS (this element, ${target === "base" ? "desktop" : target})</h4>
-      <textarea class="prop-input" data-element-css rows="4" spellcheck="false" placeholder="color: #123456; padding: 24px;">${esc(readElementCss(host.getSource(), index, target === "base" ? "desktop" : target))}</textarea>
+      <textarea class="prop-input" data-element-css rows="4" spellcheck="false" placeholder="color: #123456; padding: 24px;">${esc(readElementCss(host.getSource(), index, target === "base" ? "desktop" : target, path))}</textarea>
       <p class="prop-note">Declarations only — no selector needed. Stored with this element; verify still checks contrast and speed.</p>
       <button class="btn btn-small" type="button" data-apply-element-css>Apply element CSS</button>`
-          : `<p class="prop-note">CSS controls apply to container blocks (SECTION, DIV, FOOTER…). This ${esc(blockInfo.kind)} block's text is editable above.</p>`
+          : `<p class="prop-note">This ${esc(element.kind)} cannot carry style props — select the block or an element inside it. Its text is editable above.</p>`
       }
     </div>
     <div class="prop-group">
@@ -660,12 +800,12 @@ export function createBuilder(host, els) {
     const classError = els.propPanel.querySelector("[data-class-error]");
     const classField = els.propPanel.querySelector("[data-class-field]");
     if (classField) classField.addEventListener("change", () => {
-      try { host.applyEdit(() => setSectionClasses(host.getSource(), index, classField.value), { keepProps: true }); }
+      try { host.applyEdit(() => setElementClasses(host.getSource(), index, path, classField.value), { keepProps: true }); }
       catch (err) { if (classError) classError.textContent = err.message; }
     });
     const idField = els.propPanel.querySelector("[data-id-field]");
     if (idField) idField.addEventListener("change", () => {
-      try { host.applyEdit(() => setSectionId(host.getSource(), index, idField.value), { keepProps: true }); renderProps(); }
+      try { host.applyEdit(() => setElementId(host.getSource(), index, path, idField.value), { keepProps: true }); renderProps(); }
       catch (err) { if (classError) classError.textContent = err.message; }
     });
     const cssBtn = els.propPanel.querySelector("[data-apply-css]");
@@ -713,8 +853,8 @@ export function createBuilder(host, els) {
 
     const applyProp = (name, value) => {
       host.applyEdit(
-        () => applyCssPanelProps(host.getSource(), index, { [name]: value }, target === "base" ? "desktop" : target),
-        { keepProps: true, coalesceKey: `prop:${index}:${target}:${name}` },
+        () => applyCssPanelProps(host.getSource(), index, { [name]: value }, target === "base" ? "desktop" : target, path),
+        { keepProps: true, coalesceKey: `prop:${index}:${path}:${target}:${name}` },
       );
     };
     const elementCssBtn = els.propPanel.querySelector("[data-apply-element-css]");
@@ -723,11 +863,69 @@ export function createBuilder(host, els) {
       if (!confirm("Apply custom CSS to this element?\n\nCustom CSS can still hurt contrast or layout — verify checks the page before publishing.\n\nContinue?")) return;
       try {
         host.applyEdit(
-          () => applyElementCss(host.getSource(), index, css, target === "base" ? "desktop" : target),
+          () => applyElementCss(host.getSource(), index, css, target === "base" ? "desktop" : target, path),
           { keepProps: true, message: "Element CSS applied" },
         );
         renderProps();
       } catch (err) { if (classError) classError.textContent = err.message; }
+    });
+
+    const backBtn = els.propPanel.querySelector("[data-select-block]");
+    if (backBtn) backBtn.addEventListener("click", () => selectElement(index, "self"));
+    els.propPanel.querySelectorAll("[data-visibility]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const device = btn.dataset.visibility;
+        const visible = getElementVisibility(host.getSource(), index, path)[device];
+        host.applyEdit(
+          () => setElementVisibility(host.getSource(), index, path, device, !visible),
+          { message: `${visible ? "Hidden" : "Shown"} on ${device}` },
+        );
+      });
+    });
+    els.propPanel.querySelectorAll("[data-media-pick]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        if (!sel.value) return;
+        applyProp(sel.dataset.mediaPick, sel.value);
+        renderProps();
+      });
+    });
+    els.propPanel.querySelectorAll("[data-ratio]").forEach((btn) => {
+      btn.addEventListener("click", () => { applyProp("RATIOS", btn.dataset.ratio); renderProps(); });
+    });
+    // Per-side spacing: four fields + unit + link. Values write the
+    // side props for the current device; "auto" passes through.
+    const applySpacing = (baseProp) => {
+      const field = CSS_PANEL_GROUPS.flatMap((g) => g.fields).find((f) => f.prop === baseProp);
+      if (!field) return;
+      const unit = els.propPanel.querySelector(`[data-spacing-unit="${baseProp}"]`)?.value ?? "px";
+      const sides = {};
+      for (const key of ["top", "right", "bottom", "left"]) {
+        const raw = els.propPanel.querySelector(`[data-spacing="${baseProp}:${key}"]`)?.value.trim() ?? "";
+        sides[key] = raw === "" ? "" : raw === "auto" || /(px|%|em|rem|vw)$/.test(raw) ? raw : `${raw}${unit}`;
+      }
+      host.applyEdit(
+        () => applyCssPanelProps(host.getSource(), index, spacingProps(field, sides),
+          target === "base" ? "desktop" : target, path),
+        { keepProps: true, coalesceKey: `spacing:${index}:${path}:${target}:${baseProp}` },
+      );
+    };
+    els.propPanel.querySelectorAll("[data-spacing]").forEach((input) => {
+      const [baseProp, key] = input.dataset.spacing.split(":");
+      const apply = debounce(() => applySpacing(baseProp), 450);
+      input.addEventListener("input", () => {
+        const linked = els.propPanel.querySelector(`[data-spacing-link="${baseProp}"]`)?.checked;
+        if (linked) {
+          els.propPanel.querySelectorAll(`[data-spacing^="${baseProp}:"]`).forEach((other) => {
+            if (other !== input) other.value = input.value;
+          });
+        }
+        apply();
+      });
+      input.addEventListener("change", () => { applySpacing(baseProp); renderProps(); });
+      void key;
+    });
+    els.propPanel.querySelectorAll("[data-spacing-unit]").forEach((sel) => {
+      sel.addEventListener("change", () => { applySpacing(sel.dataset.spacingUnit); renderProps(); });
     });
 
     const verdictEl = els.propPanel.querySelector("[data-contrast]");
@@ -810,17 +1008,44 @@ export function createBuilder(host, els) {
         style.id = "kelik-builder-style";
         style.textContent =
           ".kelik-builder-selected{outline:3px solid #F59E0B;outline-offset:-3px}" +
+          ".kelik-builder-element{outline:3px solid #0B6E4F;outline-offset:-3px}" +
           "[data-kelik-block]{cursor:pointer}";
         doc.head.appendChild(style);
       }
+      // Nested canvas selection: match navigator elements to preview
+      // DOM nodes (tag + label, document order) and tag them, so a
+      // click on a heading/button/image selects that element.
+      const TAG_FOR = { H1: "H1", H2: "H2", H3: "H3", P: "P", LINK: "A", BUTTON: "BUTTON",
+        IMAGE: "IMG", LIST: "UL", ITEM: "LI", NAV: "NAV", HEADER: "HEADER", FOOTER: "FOOTER",
+        SECTION: "SECTION", FORM: "FORM", TABLE: "TABLE", ROW: "TR", CELL: "TD", VIDEO: "VIDEO" };
+      const nav = listNavigator(host.getSource());
       candidates.forEach((el, i) => {
         el.dataset.kelikBlock = String(i);
-        el.classList.toggle("kelik-builder-selected", i === host.getSelected());
+        el.classList.toggle("kelik-builder-selected", i === host.getSelected() && selectedPath === "self");
+        const used = new Set([el]);
+        const annotate = (node) => {
+          for (const child of node.children) {
+            const tag = TAG_FOR[child.kind] ?? "DIV";
+            const label = (child.label ?? "").trim().slice(0, 40);
+            const match = [...el.querySelectorAll(tag.toLowerCase())].find((cand) =>
+              !used.has(cand) &&
+              (label === "" || (cand.textContent ?? "").includes(label) || (cand.getAttribute("alt") ?? "") === label));
+            if (match) {
+              used.add(match);
+              match.dataset.kelikPath = child.path;
+              match.classList.toggle("kelik-builder-element",
+                i === host.getSelected() && selectedPath === child.path);
+            }
+            annotate(child);
+          }
+        };
+        if (nav[i]) annotate(nav[i]);
         el.addEventListener(
           "click",
           (event) => {
             event.preventDefault();
-            host.select(i);
+            const hit = event.target.closest("[data-kelik-path]");
+            selectElement(i, hit && el.contains(hit) ? hit.dataset.kelikPath : "self");
           },
           true,
         );
