@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.8";
+export const COMPILER_VERSION = "3.20.9";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -217,6 +217,9 @@ export const STYLE_PROPS = [
     { name: "SPLIT", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115." },
     { name: "HOVERREVEAL", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118." },
     { name: "CARDOVERLAY", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch." },
+    { name: "OPACITY", type: "string", required: false, description: "Element opacity 0 to 1, e.g. \"0.85\" (CSS opacity)." },
+    { name: "MAXWIDTH", type: "string", required: false, description: "Maximum element width, e.g. \"1100px\" (CSS max-width)." },
+    { name: "ZINDEX", type: "string", required: false, description: "Stacking order, e.g. \"2\" (CSS z-index)." },
     { name: "ONCLICK", type: "string", required: false, description: "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047." },
 ];
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
