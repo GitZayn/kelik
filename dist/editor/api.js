@@ -43,6 +43,7 @@ import { deleteMedia, listMedia, replaceMedia, setMediaAlt, uploadMedia, } from 
 import { applyExtensionSettings, insertExtension, installExtension, listExtensions, uninstallExtension, } from "../studio/extensions.js";
 import { addPage, applyMenus, deletePage, getMenus } from "../studio/menus.js";
 import { applyHeadFooter, getHeadFooter } from "../studio/head-footer.js";
+import { applyBadge, getBadge } from "../studio/badge.js";
 import { SHOP_SETTINGS_DEFAULTS, deleteDiscountFromSource, deleteProductFromSource, deleteShopBlockFromSource, enableShopInSource, shopBlocksFromSource, shopItemsFromSource, shopSettingsFromSource, skuFromName, updateShopSettingsInSource, upsertDiscountInSource, upsertProductInSource, upsertShopBlockInSource, } from "../studio/shop.js";
 import { BLOCK_PALETTE, addBlock, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
 import { applyCustomCss, listSiteClasses, readCustomCss, setSectionClasses, setSectionId, setSectionText } from "../builder/studio-core.js";
@@ -1315,6 +1316,17 @@ export class EditorApi {
             const headFooter = await applyHeadFooter(store, { scope, file }, data);
             await this.audit(session.username, "head-footer", `Head & footer updated (${scope}${file ? ` ${file}` : ""})`);
             return { status: 200, json: { ok: true, draft: true, headFooter } };
+        }
+        if (action === "badge" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, badge: getBadge(store) } };
+        }
+        if (action === "badge" && rest[1] === "apply" && req.method === "POST") {
+            const body = this.bodyObject(req, ["on"]);
+            if (typeof body.on !== "boolean")
+                throw new EditorError("KE-REQUEST", "The badge setting was not understood.");
+            const badge = await applyBadge(store, body.on);
+            await this.audit(session.username, "badge", `Verified badge ${body.on ? "shown" : "hidden"} on every page`);
+            return { status: 200, json: { ok: true, draft: true, badge } };
         }
         if (action === "inbox") {
             return this.inboxRoutes(req, store, session, rest.slice(1));
