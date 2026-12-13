@@ -11,7 +11,7 @@
  * The parser emits KL3005 and keeps the first block; see parser.ts.
  */
 import { error, warning } from "./diagnostics.js";
-import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, CURSORS, PLACEMENTS, QUERY_BUILTIN_FIELDS, QUERY_BUILTIN_SOURCES, QUERY_ORDERS, QUERY_SORTS, isValidTransition, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
+import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, CURSORS, PLACEMENTS, QUERY_BUILTIN_FIELDS, QUERY_BUILTIN_SOURCES, QUERY_ORDERS, QUERY_SORTS, isValidTransition, ALIGN_SELF_VALUES, FLIP_VALUES, isValidClipPath, isValidCustomAttrName, isValidCustomAttrValue, isValidMask, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
 import { closestMatch } from "./fixes.js";
 import { isAllowedUrl, isSafeCssValue } from "./safety.js";
 import { getProp, walkBody } from "./ast.js";
@@ -20,6 +20,7 @@ import { headExtras, validateHeadExtras } from "./head-extras.js";
 import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
 import { EFFECT_HOST_TAGS, EFFECT_KINDS, EFFECT_OPTIONS, PARTICLE_MAX_COUNT, PARTICLE_PAGE_MAX, containerEffects, effectChildren, resolveEffect, revealTargets, } from "./effects/model.js";
 import { ID_VERBS, REVEAL_KINDS, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseHours, parseShowIf, } from "./interactions/model.js";
+import { POPUP_PROP_NAMES, parseDisplayCondition, parsePopupDevices, parsePopupFrequency, parsePopupReferrers, parsePopupSchedule, parsePopupTriggers, } from "./display/model.js";
 import { validateFontDef } from "./assets/fonts.js";
 import { a11yIssues } from "./a11y.js";
 import { LIVE_PROP_BLOCK_KINDS, LIVE_REFRESH_MAX, LIVE_REFRESH_MIN, LIVE_TEMPLATE_KINDS, bindingIsLive, extractPlaceholders, isLiveExposedField, resolveLiveReadUrl, tableIsLive, templatePlaceholders, } from "./live/model.js";
@@ -49,14 +50,15 @@ function propBlockSpec(kind) {
         throw new Error(`grammar.ts is missing command for ${kind}`);
     return spec;
 }
+const DISPLAY_PROP_NAMES = ["SHOWWHEN", "HIDEWHEN"];
 const PROP_BLOCK_PROPS = {
-    Image: new Set(propNamesOf(propBlockSpec("Image"))),
-    Link: new Set(propNamesOf(propBlockSpec("Link"))),
-    Button: new Set(propNamesOf(propBlockSpec("Button"))),
-    Input: new Set(propNamesOf(propBlockSpec("Input"))),
-    Video: new Set(propNamesOf(propBlockSpec("Video"))),
-    Audio: new Set(propNamesOf(propBlockSpec("Audio"))),
-    Slide: new Set(propNamesOf(propBlockSpec("Slide"))),
+    Image: new Set([...propNamesOf(propBlockSpec("Image")), ...DISPLAY_PROP_NAMES]),
+    Link: new Set([...propNamesOf(propBlockSpec("Link")), ...DISPLAY_PROP_NAMES]),
+    Button: new Set([...propNamesOf(propBlockSpec("Button")), ...DISPLAY_PROP_NAMES]),
+    Input: new Set([...propNamesOf(propBlockSpec("Input")), ...DISPLAY_PROP_NAMES]),
+    Video: new Set([...propNamesOf(propBlockSpec("Video")), ...DISPLAY_PROP_NAMES]),
+    Audio: new Set([...propNamesOf(propBlockSpec("Audio")), ...DISPLAY_PROP_NAMES]),
+    Slide: new Set([...propNamesOf(propBlockSpec("Slide")), ...DISPLAY_PROP_NAMES]),
 };
 const REQUIRED_PROPS = {
     Image: requiredPropNamesOf(propBlockSpec("Image")),
@@ -941,6 +943,8 @@ class Analyzer {
         ]), "SHOP");
         scanSecrets(node.props, "SHOP");
         this.checkDuplicateProps(node.props, "SHOP");
+        // CLASS on SHOP renders on the shop section (theme shop styling).
+        this.checkClassRefs(node.props, "SHOP");
         if (node.products.length === 0) {
             this.reportError("KL3164", "SHOP has no products: add PRODUCT blocks with NAME and PRICE", node.span);
         }
@@ -1498,6 +1502,12 @@ class Analyzer {
         for (const name of names) {
             if (known.has(name)) {
                 this.usedClasses.add(name);
+                // EXTENDS bases are applied through the child class.
+                let base = known.get(name)?.extends;
+                while (base && known.has(base) && !this.usedClasses.has(base)) {
+                    this.usedClasses.add(base);
+                    base = known.get(base)?.extends;
+                }
                 fixed.push(name);
             }
             else {
@@ -1531,7 +1541,10 @@ class Analyzer {
             return;
         for (const def of styles.classes) {
             const ownFile = def.span.file === undefined || def.span.file === page.span.file;
-            if (ownFile && !this.usedClasses.has(def.name)) {
+            // Compiler hook classes (theme shop/blog styling) are applied
+            // by the shop/bind renderers, not by a CLASS prop.
+            const hookClass = /^k-(?:shop|bind)-/.test(def.name);
+            if (ownFile && !hookClass && !this.usedClasses.has(def.name)) {
                 this.reportWarning("KL3046", `CLASS "${def.name}" is defined but never applied on this page: apply it with CLASS "${def.name}" or remove it`, def.nameSpan);
             }
         }
@@ -1711,6 +1724,78 @@ class Analyzer {
                     }
                 }
             }
+            // Display conditions (SHOWWHEN/HIDEWHEN) on any element,
+            // and popup rules (TRIGGER/FREQUENCY/…) on MODAL only.
+            for (const name of ["SHOWWHEN", "HIDEWHEN"]) {
+                const prop = getProp(props, name);
+                if (prop === undefined)
+                    continue;
+                const raw = typeof prop.value === "string" ? prop.value : "";
+                if (parseDisplayCondition(raw) === null) {
+                    this.reportError("KL3179", `Invalid ${name} "${raw}": expected comma-separated clauses like "page:post, category:news|sport, device:mobile" (keys: page, path, category, tag, author, user, device, referrer, campaign, after, before, date; "|" separates alternatives)`, prop.valueSpan ?? prop.span, {
+                        description: `Use ${name} "page:home" or another valid condition`,
+                        edits: [
+                            {
+                                line: (prop.valueSpan ?? prop.span).line,
+                                column: (prop.valueSpan ?? prop.span).column,
+                                endLine: (prop.valueSpan ?? prop.span).endLine,
+                                endColumn: (prop.valueSpan ?? prop.span).endColumn,
+                                newText: '"page:home"',
+                            },
+                        ],
+                    });
+                }
+            }
+            if ((node.kind === "Input" || node.kind === "Slide") &&
+                (getProp(props, "SHOWWHEN") !== undefined || getProp(props, "HIDEWHEN") !== undefined)) {
+                this.reportError("KL3179", `SHOWWHEN/HIDEWHEN on ${node.kind.toUpperCase()} would hide the control but leave its label/caption behind: wrap it in a DIV and put the condition on the DIV`, node.span);
+            }
+            for (const name of POPUP_PROP_NAMES) {
+                const prop = getProp(props, name);
+                if (prop === undefined)
+                    continue;
+                if (node.kind !== "Modal") {
+                    this.reportError("KL3180", `${name} belongs on a MODAL (popup rules open a dialog automatically), not ${node.kind.toUpperCase()}: move it inside the MODAL block`, prop.span);
+                    continue;
+                }
+                const raw = typeof prop.value === "string" ? prop.value : "";
+                const invalid = (expected) => {
+                    this.reportError("KL3180", `Invalid ${name} "${String(prop.value)}": expected ${expected}`, prop.valueSpan ?? prop.span);
+                };
+                if (name === "TRIGGER") {
+                    const triggers = parsePopupTriggers(raw);
+                    if (triggers === null) {
+                        invalid('"load:5s", "scroll:50%", "element:<id>", "idle:30s" or "exit" (comma-separated, any one fires)');
+                    }
+                    else {
+                        for (const trigger of triggers) {
+                            if (trigger.kind === "element" && !byId.has(String(trigger.value))) {
+                                const closest = closestMatch(String(trigger.value), [...byId.keys()]);
+                                this.reportError("KL3180", `TRIGGER element:"${String(trigger.value)}" has no target: no element declares ID "${String(trigger.value)}"`, prop.valueSpan ?? prop.span, closest === null
+                                    ? { description: `Add ID "${String(trigger.value)}" to the element that should trigger the popup`, edits: [] }
+                                    : undefined);
+                            }
+                        }
+                    }
+                }
+                else if (name === "FREQUENCY" && parsePopupFrequency(raw) === null) {
+                    invalid('"once", "session", "always", "cap:3" or "cap:3/7d"');
+                }
+                else if (name === "DEVICE" && parsePopupDevices(raw) === null) {
+                    invalid('"mobile", "tablet", "desktop" or alternatives like "mobile|tablet"');
+                }
+                else if (name === "REFERRER" && parsePopupReferrers(raw) === null) {
+                    invalid('host text like "google.com|bing.com" or "direct"');
+                }
+                else if (name === "SCHEDULE" && parsePopupSchedule(raw) === null) {
+                    invalid('a date window like "2026-12-01..2026-12-31" (either end may be omitted)');
+                }
+                else if (name === "CLOSEAFTERSUBMIT" &&
+                    !(prop.value === true || prop.value === false ||
+                        (typeof prop.value === "string" && /^(true|false)$/i.test(prop.value.trim())))) {
+                    invalid('"true" or "false"');
+                }
+            }
             if (node.kind === "Playground") {
                 // Spec 3.9 PLAYGROUND validation (KL3076).
                 if (node.presets.length === 0) {
@@ -1788,10 +1873,10 @@ class Analyzer {
                         ],
                     });
                 }
-                this.checkUnknownProps(node.props, new Set(["LABEL", "DONE", "CLASS"]), "COUNTDOWN");
+                this.checkUnknownProps(node.props, new Set(["LABEL", "DONE", "CLASS", ...DISPLAY_PROP_NAMES]), "COUNTDOWN");
             }
             if (node.kind === "OpenHours") {
-                this.checkUnknownProps(node.props, new Set(["HOURS", "OPEN", "CLOSED", "CLASS"]), "OPENHOURS");
+                this.checkUnknownProps(node.props, new Set(["HOURS", "OPEN", "CLOSED", "CLASS", ...DISPLAY_PROP_NAMES]), "OPENHOURS");
                 const hours = getProp(node.props, "HOURS");
                 if (hours === undefined) {
                     this.reportError("KL3048", `OPENHOURS is missing HOURS: add HOURS "Mo-Fr 09:00-17:00; Su closed"`, node.span, missingPropFix(node.span, "HOURS", "OPENHOURS"));
@@ -1801,7 +1886,7 @@ class Analyzer {
                 }
             }
             if (node.kind === "Modal") {
-                this.checkUnknownProps(node.props, new Set([...STYLE_PROPS, "TITLE", "CLOSE"]), "MODAL");
+                this.checkUnknownProps(node.props, new Set([...STYLE_PROPS, "TITLE", "CLOSE", ...POPUP_PROP_NAMES]), "MODAL");
             }
         };
         const visit = (nodes, inForm, formFields) => {
@@ -1838,6 +1923,20 @@ class Analyzer {
             }
         };
         visit(page.body?.children ?? [], false, new Set());
+        // A MODAL with a TRIGGER opens itself; it needs no opener.
+        walkBody(page.body?.children ?? [], (node) => {
+            if (node.kind === "Modal") {
+                const trigger = getProp(node.props, "TRIGGER");
+                if (trigger !== undefined) {
+                    referenced.add(node.id);
+                    const parsed = typeof trigger.value === "string" ? parsePopupTriggers(trigger.value) : null;
+                    for (const t of parsed ?? []) {
+                        if (t.kind === "element")
+                            referenced.add(String(t.value));
+                    }
+                }
+            }
+        });
         for (const decl of inv.ids) {
             if (!referenced.has(decl.id)) {
                 this.reportWarning("KL3049", decl.kind === "modal"
@@ -1905,7 +2004,7 @@ class Analyzer {
         const visit = (nodes, parent) => {
             for (const node of nodes) {
                 if (node.kind === "Counter") {
-                    this.checkUnknownProps(node.props, new Set(["PREFIX", "SUFFIX", "LABEL", "DURATION", "DECIMALS", "CLASS", "ID", "REVEAL"]), "COUNTER");
+                    this.checkUnknownProps(node.props, new Set(["PREFIX", "SUFFIX", "LABEL", "DURATION", "DECIMALS", "CLASS", "ID", "REVEAL", ...DISPLAY_PROP_NAMES]), "COUNTER");
                     if (!/^-?\d+(\.\d+)?$/.test(node.value.trim())) {
                         this.reportError("KL3109", `Invalid COUNTER value "${node.value}": expected a number such as "9.7" or "12500" (the final value the counter counts up to)`, node.valueSpan ?? node.span, {
                             description: 'Use a numeric value such as "100"',
@@ -2559,6 +2658,10 @@ class Analyzer {
             // Spec 3.20.4: LINK/META/FOOTERLINK/FOOTERTEXT repeat by design.
             if (context === "HEAD" && ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name))
                 continue;
+            // ATTR repeats by design (one line per custom attribute);
+            // duplicate attribute names are KL3010 in checkCustomAttrs.
+            if (prop.name === "ATTR")
+                continue;
             if (seen.has(prop.name)) {
                 this.reportWarning("KL3007", `Duplicate property ${prop.name} in ${context}: the first value wins`, prop.span);
             }
@@ -2789,6 +2892,7 @@ class Analyzer {
         this.checkValueKinds(props, FORM_PROP_SPECS, "FORM");
         this.checkColourAndLengthProps(props, "FORM");
         this.checkEffectStyleProps(props, "FORM");
+        this.checkCustomAttrs(props, "FORM", true);
         const action = getProp(props, "ACTION");
         const key = getProp(props, "KEY");
         const inputs = [];
@@ -3048,10 +3152,58 @@ class Analyzer {
         const scale = str("SCALE");
         if (scale !== undefined) {
             const v = scale.value.trim();
-            const ok = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s+(?:\d+(?:\.\d+)?|\.\d+))?$/.test(v) &&
-                v.split(/\s+/).every((n) => Number(n) > 0 && Number(n) <= 10);
+            const ok = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+-?(?:\d+(?:\.\d+)?|\.\d+))?$/.test(v) &&
+                v.split(/\s+/).every((n) => Number(n) !== 0 && Math.abs(Number(n)) <= 10);
             if (!ok)
-                bad("KL3010", scale, 'a scale factor above 0 and at most 10, e.g. "1.05"', "1.05");
+                bad("KL3010", scale, 'a non-zero scale factor with magnitude at most 10, e.g. "1.05" (a negative factor flips that axis, e.g. "-1 1")', "1.05");
+        }
+        for (const name of ["SKEWX", "SKEWY"]) {
+            const prop = str(name);
+            if (prop !== undefined) {
+                const v = prop.value.trim();
+                if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/.test(v) || Math.abs(parseFloat(v)) > 89) {
+                    bad("KL3010", prop, 'degrees between -89 and 89, e.g. "-6deg"', "0deg");
+                }
+            }
+        }
+        const flip = str("FLIP");
+        if (flip !== undefined && !FLIP_VALUES.includes(flip.value.trim().toLowerCase())) {
+            bad("KL3010", flip, `one of ${FLIP_VALUES.join(", ")}`, "none");
+        }
+        const alignSelf = str("ALIGNSELF");
+        if (alignSelf !== undefined && ![...ALIGN_SELF_VALUES, "flex-start", "flex-end"].includes(alignSelf.value.trim().toLowerCase())) {
+            bad("KL3010", alignSelf, `one of ${ALIGN_SELF_VALUES.join(", ")}`, "auto");
+        }
+        const order = str("ORDER");
+        if (order !== undefined) {
+            const v = order.value.trim();
+            if (!/^-?\d+$/.test(v) || Math.abs(Number(v)) > 9999) {
+                bad("KL3010", order, 'an integer from -9999 to 9999, e.g. "-1"', "0");
+            }
+        }
+        for (const name of ["FLEXGROW", "FLEXSHRINK"]) {
+            const prop = str(name);
+            if (prop !== undefined) {
+                const v = prop.value.trim();
+                if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v) || Number(v) > 100) {
+                    bad("KL3010", prop, 'a number from 0 to 100, e.g. "1"', "1");
+                }
+            }
+        }
+        const flexBasis = str("FLEXBASIS");
+        if (flexBasis !== undefined) {
+            const v = flexBasis.value.trim().toLowerCase();
+            if (!["auto", "content"].includes(v) && !/^(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|vw|vh|ch)$/.test(v) && v !== "0") {
+                bad("KL3026", flexBasis, 'a length or percentage such as "240px" or "33%", or "auto" / "content"', "auto");
+            }
+        }
+        const mask = str("MASK");
+        if (mask !== undefined && !isValidMask(mask.value)) {
+            bad("KL3010", mask, 'a gradient mask such as "linear-gradient(180deg, #000 60%, transparent)" or "none" (url() masks are refused)', "none");
+        }
+        const clipPath = str("CLIPPATH");
+        if (clipPath !== undefined && !isValidClipPath(clipPath.value)) {
+            bad("KL3010", clipPath, 'a clip shape such as "inset(0 0 20% 0 round 16px)", "circle(50% at 50% 50%)" or "polygon(0 0, 100% 0, 100% 85%, 0 100%)", or "none"', "none");
         }
         const rotate = str("ROTATE");
         if (rotate !== undefined) {
@@ -3086,6 +3238,42 @@ class Analyzer {
                 if (m === null || Number(m[1]) > 10000) {
                     bad("KL3048", prop, 'milliseconds from 0 to 10000, e.g. "900" or "900ms"', name === "REVEALDURATION" ? "600" : "0");
                 }
+            }
+        }
+    }
+    /**
+     * Custom attributes: ATTR "data-track" "hero" lines. Only
+     * allowlisted data- and aria- names with plain-text values pass
+     * (KL3010 otherwise); the same attribute twice is KL3010, and
+     * ATTR in STYLE / a STYLES class is refused — attributes belong
+     * on the element itself, a class cannot carry them.
+     */
+    checkCustomAttrs(props, context, onElement) {
+        const seen = new Set();
+        for (const prop of props) {
+            if (prop.name !== "ATTR")
+                continue;
+            if (!onElement) {
+                this.reportError("KL3010", `ATTR in ${context}: custom attributes belong on the element itself, not in STYLE or a STYLES class — move the ATTR line onto the element`, prop.span);
+                continue;
+            }
+            const name = typeof prop.arg === "string" ? prop.arg.trim().toLowerCase() : "";
+            const value = typeof prop.value === "string" ? prop.value : "";
+            if (name === "aria-label") {
+                this.reportError("KL3010", `ATTR "aria-label" in ${context}: use the ARIA prop for the accessible label instead`, prop.span);
+                continue;
+            }
+            if (!isValidCustomAttrName(name)) {
+                this.reportError("KL3010", `Invalid ATTR "${name}" in ${context}: only allowlisted data-* hooks (not the reserved data-kelik-* runtime names) and known aria-* attributes are accepted`, prop.span);
+                continue;
+            }
+            if (seen.has(name)) {
+                this.reportError("KL3010", `Duplicate ATTR "${name}" in ${context}: each custom attribute may be set once per element`, prop.span);
+                continue;
+            }
+            seen.add(name);
+            if (!isValidCustomAttrValue(name, value)) {
+                this.reportError("KL3010", `Invalid ATTR "${name}" value "${value}" in ${context}: plain text up to 200 characters (boolean aria attributes take "true" or "false")`, prop.span);
             }
         }
     }
@@ -3150,6 +3338,7 @@ class Analyzer {
         enumCheck("HIDE", ["small", "mid"]);
         enumCheck("BGSIZE", ["cover", "contain", "auto"]);
         this.checkEffectStyleProps(props, context);
+        this.checkCustomAttrs(props, context, !(context === "STYLE" || context.startsWith("STYLE ") || context.startsWith("CLASS ")));
         const sticky = getProp(props, "STICKY");
         if (sticky !== undefined && owner !== null && owner !== "HEADER") {
             const value = typeof sticky.value === "string" ? sticky.value.trim().toLowerCase() : "";
@@ -3195,6 +3384,10 @@ class Analyzer {
     /** KL3019: style values must not break out of their declaration. */
     checkStyleValues(props) {
         for (const prop of props) {
+            // ATTR values are attribute text (escaped on output, checked
+            // by checkCustomAttrs), not CSS declarations.
+            if (prop.name === "ATTR")
+                continue;
             if (typeof prop.value !== "string")
                 continue;
             const value = prop.value;
@@ -5372,12 +5565,14 @@ class Analyzer {
                     // Spec 3.7 heading style overrides (CODE adds box props).
                     if (node.props && node.props.length > 0) {
                         this.checkUnknownProps(node.props, node.tag === "CODE"
-                            ? new Set(["SIZE", "PADDING", "COLOR", "BACKGROUND", "RADIUS", "LINEHEIGHT", "FONT", "MARGINTOP", "MARGINBOTTOM", "CLASS"])
-                            : new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS"]), node.tag);
+                            ? new Set(["SIZE", "PADDING", "COLOR", "BACKGROUND", "RADIUS", "LINEHEIGHT", "FONT", "MARGINTOP", "MARGINBOTTOM", "CLASS", "ALIGNSELF", "ORDER", "ATTR"])
+                            : new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS", "ALIGNSELF", "ORDER", "ATTR"]), node.tag);
                         this.checkDuplicateProps(node.props, node.tag);
                         this.checkStyleValues(node.props);
                         this.checkColourAndLengthProps(node.props, node.tag);
                         this.checkClassRefs(node.props, node.tag);
+                        this.checkEffectStyleProps(node.props, node.tag);
+                        this.checkCustomAttrs(node.props, node.tag, true);
                     }
                     // Spec 3.1 heading accents: each segment must occur in
                     // the heading text, in order, without overlapping, and
@@ -5872,6 +6067,7 @@ class Analyzer {
                 : new Set());
         this.checkClassRefs(node.props, label);
         this.checkEffectStyleProps(node.props, label);
+        this.checkCustomAttrs(node.props, label, true);
         for (const required of REQUIRED_PROPS[kind]) {
             if (getProp(node.props, required) === undefined) {
                 this.reportError("KL3002", `Missing required property ${required} in ${label}`, node.span, missingPropFix(node.span, required, label));
