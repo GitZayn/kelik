@@ -18,8 +18,8 @@
 > (TARGET "canvas"). Compilation is deterministic: same input,
 > byte-identical output.
 
-Release status: npm `latest` is 3.20.11; 3.20.13 is in the
-repo pending publish. New in 3.20.13: one shared header/footer
+Release status: npm `latest` is 3.20.13; 3.20.14 is in the
+repo pending publish. New in 3.20.14: one shared header/footer
 for the whole website — the layout applies automatically to
 every page/post/archive/single/404/search/shop page; edit once,
 all pages update; LAYOUT "none" is the explicit per-page hide;

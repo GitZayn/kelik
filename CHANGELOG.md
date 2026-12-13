@@ -1,6 +1,10 @@
 # Changelog
 
-## [3.20.13] — One header, one footer release (2026-12-13; in repo, pending npm publish)
+## [3.20.14] — Editor white-page fix (2026-12-13)
+
+`kelik editor` served a white page in 3.20.13: an unescaped quote in the Head & Footer help text (`LAYOUT "none"`) broke editor/ui/admin.js parsing, so the Studio never rendered. Fixed the escaping and added tests/shipped-js-syntax.test.ts, which parses every shipped browser JS file (editor/ui + studio) so a syntax error can never ship again. Verified from a fresh npm install: editor loads the Studio setup screen with no page errors.
+
+## [3.20.13] — One header, one footer release (2026-12-13)
 
 The website's shared layout — its header and footer, defined once in Studio Appearance (Site editor header/footer parts, Head & Footer) — now applies automatically to every page: normal pages, blog index and posts, content-type archive/single/term pages, generated single/archive/404/search pages, and the shop page. Pages no longer need to repeat `LAYOUT "main"`; the project build, Studio publish, CLI and engine all resolve the one shared layout (`main`, else first declared, else an on-disk `layouts/main.kelik`). Editing the layout once updates every page at the next build. A page hides the shared header/footer only explicitly with `LAYOUT "none"`. A page's own top-level HEADER/FOOTER that duplicates the layout chrome is left out with a plain-English warning, so the chrome never doubles and never differs between pages (the current-page nav highlight is the only per-page difference). Generated template pages carry the real site-title header/footer even before the owner edits the parts — no placeholder chrome. Studio Head & Footer screens (both Studios) state the rule. Tests: tests/site-chrome.test.ts (identical chrome across home/about/shop, edit-once, explicit hide, duplicate strip, generated pages).
 

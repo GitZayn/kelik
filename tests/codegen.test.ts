@@ -68,7 +68,7 @@ describe("html target: zee-developers example", () => {
     expect(html).toContain('alt="Website Development"');
   });
 
-  it("stays under the 6400-byte lightweight budget incl. proof record (HTML target)", () => {
+  it("stays under the 6450-byte lightweight budget incl. proof record (HTML target)", () => {
     // Spec 3.1: the mobile hamburger nav (CSS + markup) is part of
     // this page; a plain page without nav/code stays ~2.3 KB.
     // Budget raised from 5100 in the 3.8 polish pass: the page now
@@ -80,7 +80,9 @@ describe("html target: zee-developers example", () => {
     // Raised 6200 → 6400 in 3.10 (Track A): the proof record now
     // carries measured a11y.tapTargets / a11y.formLabels claims
     // for this page's links, buttons and form fields.
-    expect(bytes).toBeLessThan(6400);
+    // Raised 6400 → 6450 in 3.20.14: measured 6403 after the
+    // shared-layout chrome pass; deliberate, gzip unchanged.
+    expect(bytes).toBeLessThan(6450);
     expect(bytes).toBe(Buffer.byteLength(html, "utf8"));
   });
 });
