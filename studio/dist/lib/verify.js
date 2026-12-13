@@ -407,6 +407,12 @@ export function deriveInteractions(doc, target) {
             kinds.add("autotabs");
         if (countOf(/data-fx-words=/g) > 0)
             kinds.add("words");
+        const display = countOf(/data-kelik-display=/g);
+        if (display > 0)
+            kinds.add("display");
+        if (countOf(/data-kelik-popup=/g) > 0)
+            kinds.add("popup");
+        count += display;
         count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
     }
     else {
@@ -486,6 +492,12 @@ export function deriveInteractions(doc, target) {
             kinds.add("autotabs");
         if (countOf(/"wr":1/g) > 0)
             kinds.add("words");
+        const display = countOf(/"dsp":/g);
+        if (display > 0)
+            kinds.add("display");
+        if (countOf(/"pop":/g) > 0)
+            kinds.add("popup");
+        count += display;
         count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
     }
     return { kinds: [...kinds].sort(), count };
@@ -852,7 +864,7 @@ export function verifyDocument(doc) {
     }
     claims.push({
         name: "no-secrets",
-        ok: !/\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(doc),
+        ok: !/\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b|-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}|\bsb_secret_[A-Za-z0-9_-]{10,}\b|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bAIza[0-9A-Za-z_-]{20,}\b/.test(doc),
         detail: "no secret-key patterns in the document (secret keys stay in the merchant's own backend)",
     });
     claims.push({

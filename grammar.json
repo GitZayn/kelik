@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.15",
+  "compilerVersion": "3.20.16",
   "language": "Kelik",
   "commands": [
     {
@@ -681,6 +681,18 @@
           "description": "Spec 3.7. Inside a FORM: show this element only while another field matches, e.g. SHOWIF \"Experience EQUALS Yes\" (operators EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). Hidden fields are disabled so they never submit. Unknown fields are KL3047."
         },
         {
+          "name": "SHOWWHEN",
+          "type": "string",
+          "required": false,
+          "description": "Display condition: show this element only when every clause holds, e.g. SHOWWHEN \"page:post, category:news|sport, device:mobile\". Clause keys: page (home/page/post/archive/search/404/shop/product or a path slug), path, category, tag, author, user (signed-in/signed-out or a role), device (mobile/tablet/desktop), referrer (host text or direct), campaign (utm_campaign), after/before/date (ISO dates). Page/category/author clauses the compiler can decide are resolved at compile time (a non-matching element is left out of both targets and the mirror); visitor clauses (user/device/referrer/campaign/date) are checked by the fixed runtime from a data attribute, and the element starts hidden until the condition is proven. Malformed conditions are KL3179."
+        },
+        {
+          "name": "HIDEWHEN",
+          "type": "string",
+          "required": false,
+          "description": "Display exclusion: hide this element when any clause holds, e.g. HIDEWHEN \"page:404, user:signed-in\". Same clause vocabulary as SHOWWHEN; combine both for include-and-exclude targeting. Compile-decidable exclusions prune the element from both targets and the mirror; visitor-dependent exclusions start visible and hide only when the runtime proves them. Malformed conditions are KL3179."
+        },
+        {
           "name": "OPEN",
           "type": "string",
           "required": false,
@@ -907,7 +919,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -1000,6 +1012,86 @@
             "auto"
           ],
           "description": "Print/fragmentation break after this element (CSS break-after): \"page\" starts a new printed page after it, \"column\" a new column, \"avoid\" keeps the next content with it, \"auto\" is the default. PAGEBREAK is the ready-made form (KL3010 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "STYLE\n    BACKGROUND \"#F5F8FC\"\n    BUTTON\n        BACKGROUND \"#1677FF\"\n    END\nEND STYLE",
@@ -1553,6 +1645,18 @@
           "description": "Spec 3.7. Inside a FORM: show this element only while another field matches, e.g. SHOWIF \"Experience EQUALS Yes\" (operators EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). Hidden fields are disabled so they never submit. Unknown fields are KL3047."
         },
         {
+          "name": "SHOWWHEN",
+          "type": "string",
+          "required": false,
+          "description": "Display condition: show this element only when every clause holds, e.g. SHOWWHEN \"page:post, category:news|sport, device:mobile\". Clause keys: page (home/page/post/archive/search/404/shop/product or a path slug), path, category, tag, author, user (signed-in/signed-out or a role), device (mobile/tablet/desktop), referrer (host text or direct), campaign (utm_campaign), after/before/date (ISO dates). Page/category/author clauses the compiler can decide are resolved at compile time (a non-matching element is left out of both targets and the mirror); visitor clauses (user/device/referrer/campaign/date) are checked by the fixed runtime from a data attribute, and the element starts hidden until the condition is proven. Malformed conditions are KL3179."
+        },
+        {
+          "name": "HIDEWHEN",
+          "type": "string",
+          "required": false,
+          "description": "Display exclusion: hide this element when any clause holds, e.g. HIDEWHEN \"page:404, user:signed-in\". Same clause vocabulary as SHOWWHEN; combine both for include-and-exclude targeting. Compile-decidable exclusions prune the element from both targets and the mirror; visitor-dependent exclusions start visible and hide only when the runtime proves them. Malformed conditions are KL3179."
+        },
+        {
           "name": "OPEN",
           "type": "string",
           "required": false,
@@ -1779,7 +1883,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -1872,6 +1976,86 @@
             "auto"
           ],
           "description": "Print/fragmentation break after this element (CSS break-after): \"page\" starts a new printed page after it, \"column\" a new column, \"avoid\" keeps the next content with it, \"auto\" is the default. PAGEBREAK is the ready-made form (KL3010 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "CLASS \"btn-primary\" EXTENDS \"btn\"\n    BACKGROUND \"#03409e\"\nEND",
@@ -2026,6 +2210,32 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.7. Apply style classes from STYLES to this heading (SIZE/WEIGHT/COLOR/ALIGN/FONT/margins from the class; the heading's own props win)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This heading's own cross-axis alignment inside a flex/grid parent (CSS align-self)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this heading among flex/grid siblings (CSS order), -9999 to 9999."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute: ATTR \"data-track\" \"hero\" — allowlisted data-*/aria-* names only (see STYLE ATTR)."
         }
       ],
       "example": "H1 \"Main heading\"",
@@ -2082,6 +2292,32 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.7. Apply style classes from STYLES to this heading (SIZE/WEIGHT/COLOR/ALIGN/FONT/margins from the class; the heading's own props win)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This heading's own cross-axis alignment inside a flex/grid parent (CSS align-self)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this heading among flex/grid siblings (CSS order), -9999 to 9999."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute: ATTR \"data-track\" \"hero\" — allowlisted data-*/aria-* names only (see STYLE ATTR)."
         }
       ],
       "example": "H2 \"Section heading\"",
@@ -2138,6 +2374,32 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.7. Apply style classes from STYLES to this heading (SIZE/WEIGHT/COLOR/ALIGN/FONT/margins from the class; the heading's own props win)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This heading's own cross-axis alignment inside a flex/grid parent (CSS align-self)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this heading among flex/grid siblings (CSS order), -9999 to 9999."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute: ATTR \"data-track\" \"hero\" — allowlisted data-*/aria-* names only (see STYLE ATTR)."
         }
       ],
       "example": "H3 \"Sub heading\"",
@@ -2994,7 +3256,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -3075,6 +3337,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "IMAGE\n    SOURCE \"/images/hero.jpg\"\n    ALT \"Hero image\"\n    RADIUS \"12px\"\nEND",
@@ -3166,7 +3508,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -3247,6 +3589,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "SLIDE\n    SOURCE \"/photos/pass.jpg\"\n    ALT \"A learner who just passed\"\n    CAPTION \"Jobin — Passed in Leighton Buzzard\"\nEND",
@@ -3434,7 +3856,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -3515,6 +3937,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "LINK\n    TEXT \"About\"\n    URL \"/about\"\nEND",
@@ -3718,7 +4220,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -3799,6 +4301,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "BUTTON\n    TEXT \"Get Started\"\n    ACTION \"OPEN_CONTACT\"\nEND",
@@ -3949,7 +4531,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -4030,6 +4612,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "INPUT\n    TYPE \"EMAIL\"\n    NAME \"Email\"\n    REQUIRED TRUE\nEND",
@@ -4103,7 +4765,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -4184,6 +4846,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "VIDEO\n    SOURCE \"/videos/tour.mp4\"\n    POSTER \"/videos/tour.jpg\"\n    TITLE \"Studio tour\"\n    LIGHTBOX \"true\"\nEND",
@@ -4591,6 +5333,54 @@
           "description": "Spec 3.7. Close button text (default \"Close\")."
         },
         {
+          "name": "TRIGGER",
+          "type": "string",
+          "required": false,
+          "description": "Popup trigger: open automatically without a click. Comma-separated, any one fires: \"load:5s\" (delay after page load), \"scroll:50%\" (scroll depth), \"element:pricing\" (the element with that ID scrolls into view; unknown ids are KL3180), \"idle:30s\" (inactivity), \"exit\" (exit intent — pointer leaves towards the browser chrome). Click opening via ONCLICK keeps working. Malformed triggers are KL3180."
+        },
+        {
+          "name": "FREQUENCY",
+          "type": "string",
+          "required": false,
+          "description": "How often an automatic popup may open: \"once\" (once per browser), \"session\" (once per tab session), \"always\" (every trigger), \"cap:3\" or \"cap:3/7d\" (at most 3 opens, optionally in a rolling 7-day window). Counted only when the popup actually opens; stored in the visitor's browser storage. Malformed values are KL3180."
+        },
+        {
+          "name": "DEVICE",
+          "type": "string",
+          "required": false,
+          "description": "Popup device rule: \"mobile\", \"tablet\", \"desktop\" or alternatives like \"mobile|tablet\" (widths: mobile up to 760px, tablet to 1024px). Automatic triggers only fire on matching devices; a click opener still works everywhere unless SHOWWHEN also gates it. KL3180 otherwise."
+        },
+        {
+          "name": "REFERRER",
+          "type": "string",
+          "required": false,
+          "description": "Popup referrer rule: host text alternatives such as \"google.com|bing.com\", or \"direct\" for visitors with no referrer. Automatic triggers only fire for matching referrers. KL3180 otherwise."
+        },
+        {
+          "name": "SCHEDULE",
+          "type": "string",
+          "required": false,
+          "description": "Popup schedule window: \"2026-12-01..2026-12-31\" or datetimes; either end may be omitted. A bare end date covers that whole day in the visitor's local time. Automatic triggers only fire inside the window. KL3180 otherwise."
+        },
+        {
+          "name": "CLOSEAFTERSUBMIT",
+          "type": "boolean",
+          "required": false,
+          "description": "TRUE closes the popup shortly after a form inside it is confirmed submitted (the success message shows first). Only a confirmed 2xx submission counts — never a failed or unconnected form."
+        },
+        {
+          "name": "SHOWWHEN",
+          "type": "string",
+          "required": false,
+          "description": "Popup display condition: where this popup may appear, e.g. SHOWWHEN \"page:post, category:news\" (see the SHOWWHEN element prop). Gates automatic triggers and click opening alike."
+        },
+        {
+          "name": "HIDEWHEN",
+          "type": "string",
+          "required": false,
+          "description": "Popup display exclusion, e.g. HIDEWHEN \"page:404, user:signed-in\". Same vocabulary as SHOWWHEN."
+        },
+        {
           "name": "CLASS",
           "type": "string",
           "required": false,
@@ -4682,7 +5472,7 @@
         "EXTENSION"
       ],
       "example": "MODAL \"book\"\n    TITLE \"Book a lesson\"\n    P \"Call 07729 820644 or send the form.\"\nEND",
-      "description": "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror."
+      "description": "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it and no TRIGGER is set). TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE/CLOSEAFTERSUBMIT make it a popup with automatic opening rules, and SHOWWHEN/HIDEWHEN target where it may appear (KL3179/KL3180 when malformed). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror."
     },
     {
       "name": "COUNTDOWN",
@@ -5190,7 +5980,7 @@
           "name": "SCALE",
           "type": "string",
           "required": false,
-          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+          "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
         },
         {
           "name": "ROTATE",
@@ -5271,6 +6061,86 @@
           "type": "string",
           "required": false,
           "description": "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)."
+        },
+        {
+          "name": "ALIGNSELF",
+          "type": "string",
+          "required": false,
+          "values": [
+            "auto",
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+        },
+        {
+          "name": "ORDER",
+          "type": "string",
+          "required": false,
+          "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXGROW",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXSHRINK",
+          "type": "string",
+          "required": false,
+          "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+        },
+        {
+          "name": "FLEXBASIS",
+          "type": "string",
+          "required": false,
+          "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+        },
+        {
+          "name": "MASK",
+          "type": "string",
+          "required": false,
+          "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+        },
+        {
+          "name": "CLIPPATH",
+          "type": "string",
+          "required": false,
+          "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWX",
+          "type": "string",
+          "required": false,
+          "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "SKEWY",
+          "type": "string",
+          "required": false,
+          "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+        },
+        {
+          "name": "FLIP",
+          "type": "string",
+          "required": false,
+          "values": [
+            "none",
+            "horizontal",
+            "vertical",
+            "both"
+          ],
+          "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+        },
+        {
+          "name": "ATTR",
+          "type": "string",
+          "required": false,
+          "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
         }
       ],
       "example": "AUDIO\n    SOURCE \"/audio/episode-12.mp3\"\n    TITLE \"Episode 12: Getting started\"\nEND AUDIO",
@@ -8027,6 +8897,18 @@
       "description": "Spec 3.7. Inside a FORM: show this element only while another field matches, e.g. SHOWIF \"Experience EQUALS Yes\" (operators EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). Hidden fields are disabled so they never submit. Unknown fields are KL3047."
     },
     {
+      "name": "SHOWWHEN",
+      "type": "string",
+      "required": false,
+      "description": "Display condition: show this element only when every clause holds, e.g. SHOWWHEN \"page:post, category:news|sport, device:mobile\". Clause keys: page (home/page/post/archive/search/404/shop/product or a path slug), path, category, tag, author, user (signed-in/signed-out or a role), device (mobile/tablet/desktop), referrer (host text or direct), campaign (utm_campaign), after/before/date (ISO dates). Page/category/author clauses the compiler can decide are resolved at compile time (a non-matching element is left out of both targets and the mirror); visitor clauses (user/device/referrer/campaign/date) are checked by the fixed runtime from a data attribute, and the element starts hidden until the condition is proven. Malformed conditions are KL3179."
+    },
+    {
+      "name": "HIDEWHEN",
+      "type": "string",
+      "required": false,
+      "description": "Display exclusion: hide this element when any clause holds, e.g. HIDEWHEN \"page:404, user:signed-in\". Same clause vocabulary as SHOWWHEN; combine both for include-and-exclude targeting. Compile-decidable exclusions prune the element from both targets and the mirror; visitor-dependent exclusions start visible and hide only when the runtime proves them. Malformed conditions are KL3179."
+    },
+    {
       "name": "OPEN",
       "type": "string",
       "required": false,
@@ -8253,7 +9135,7 @@
       "name": "SCALE",
       "type": "string",
       "required": false,
-      "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
+      "description": "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)."
     },
     {
       "name": "ROTATE",
@@ -8346,6 +9228,86 @@
         "auto"
       ],
       "description": "Print/fragmentation break after this element (CSS break-after): \"page\" starts a new printed page after it, \"column\" a new column, \"avoid\" keeps the next content with it, \"auto\" is the default. PAGEBREAK is the ready-made form (KL3010 otherwise)."
+    },
+    {
+      "name": "ALIGNSELF",
+      "type": "string",
+      "required": false,
+      "values": [
+        "auto",
+        "start",
+        "center",
+        "end",
+        "stretch",
+        "baseline"
+      ],
+      "description": "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)."
+    },
+    {
+      "name": "ORDER",
+      "type": "string",
+      "required": false,
+      "description": "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)."
+    },
+    {
+      "name": "FLEXGROW",
+      "type": "string",
+      "required": false,
+      "description": "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)."
+    },
+    {
+      "name": "FLEXSHRINK",
+      "type": "string",
+      "required": false,
+      "description": "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)."
+    },
+    {
+      "name": "FLEXBASIS",
+      "type": "string",
+      "required": false,
+      "description": "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)."
+    },
+    {
+      "name": "MASK",
+      "type": "string",
+      "required": false,
+      "description": "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)."
+    },
+    {
+      "name": "CLIPPATH",
+      "type": "string",
+      "required": false,
+      "description": "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)."
+    },
+    {
+      "name": "SKEWX",
+      "type": "string",
+      "required": false,
+      "description": "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+    },
+    {
+      "name": "SKEWY",
+      "type": "string",
+      "required": false,
+      "description": "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)."
+    },
+    {
+      "name": "FLIP",
+      "type": "string",
+      "required": false,
+      "values": [
+        "none",
+        "horizontal",
+        "vertical",
+        "both"
+      ],
+      "description": "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)."
+    },
+    {
+      "name": "ATTR",
+      "type": "string",
+      "required": false,
+      "description": "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)."
     }
   ],
   "headProps": [
@@ -9540,6 +10502,14 @@
     {
       "code": "KL3178",
       "meaning": "Invalid Builder block construct (error, or warning for a missing TEMPLATEPART/EXTENSION): a NOTE outside FOOTNOTES, an empty FOOTNOTES, a malformed CALENDAR MONTH, a LIMIT outside 1-100, an invalid POSTTITLE LEVEL or LOGINOUT MODE, READMORE/AVATAR missing what they need to render, an unknown or duplicate prop on one of these blocks, or a TEMPLATEPART/EXTENSION whose part/component is not installed yet (warning, visible placeholder rendered)."
+    },
+    {
+      "code": "KL3179",
+      "meaning": "Invalid display condition: a SHOWWHEN/HIDEWHEN value is malformed (unknown clause key, empty value, device outside mobile/tablet/desktop, or a bad date/range), or a category/tag clause cannot be decided because the compile was given no category context (error for malformed values; warning for the undecidable clause, which then never matches at runtime). Clauses: page/path/category/tag/author/user/device/referrer/campaign/after/before/date, comma = all must hold for SHOWWHEN, | = alternatives."
+    },
+    {
+      "code": "KL3180",
+      "meaning": "Invalid popup rule: a MODAL TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE value is malformed, a TRIGGER element:<id> names no element on the page, CLOSEAFTERSUBMIT is not true/false, or a popup-rule prop sits on something that is not a MODAL (error). Triggers: load:<delay>, scroll:<percent>, element:<id>, idle:<delay>, exit."
     },
     {
       "code": "KL4001",

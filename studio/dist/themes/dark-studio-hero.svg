@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900" role="img" aria-label="Dark Studio neon stage with glowing panels">
+<title>Dark Studio neon stage with glowing panels</title>
+
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1220"/><stop offset="1" stop-color="#141E33"/></linearGradient>
+<radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2E7CF6" stop-opacity="0.55"/><stop offset="1" stop-color="#2E7CF6" stop-opacity="0"/></radialGradient></defs>
+<rect width="1200" height="900" fill="url(#bg)"/>
+<circle cx="820" cy="330" r="380" fill="url(#glow)"/>
+<path d="M0 900 L300 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M120 900 L360 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M240 900 L420 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M360 900 L480 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M480 900 L540 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M600 900 L600 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M720 900 L660 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M840 900 L720 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M960 900 L780 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M1080 900 L840 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M1200 900 L900 620" stroke="#2E7CF6" stroke-width="2" opacity="0.35"/>
+<path d="M0 660 H1200" stroke="#2E7CF6" stroke-width="2" opacity="0.3"/>
+<path d="M0 720 H1200" stroke="#2E7CF6" stroke-width="2" opacity="0.3"/>
+<path d="M0 800 H1200" stroke="#2E7CF6" stroke-width="2" opacity="0.3"/>
+<path d="M0 900 H1200" stroke="#2E7CF6" stroke-width="2" opacity="0.3"/>
+<rect x="120" y="150" width="560" height="380" rx="24" fill="#101A2E" stroke="#2E7CF6" stroke-width="3"/>
+<circle cx="180" cy="205" r="12" fill="#B6F09C"/><circle cx="220" cy="205" r="12" fill="#2E7CF6"/><circle cx="260" cy="205" r="12" fill="#9DB2D8"/>
+<rect x="170" y="265" width="330" height="18" rx="9" fill="#EAF1FF" opacity="0.9"/>
+<rect x="170" y="311" width="440" height="18" rx="9" fill="#EAF1FF" opacity="0.9"/>
+<rect x="170" y="357" width="260" height="18" rx="9" fill="#EAF1FF" opacity="0.9"/>
+<rect x="170" y="425" width="180" height="52" rx="26" fill="#B6F09C"/><rect x="375" y="425" width="150" height="52" rx="26" fill="none" stroke="#2E7CF6" stroke-width="3"/>
+<rect x="740" y="210" width="340" height="250" rx="24" fill="#141E33" stroke="#B6F09C" stroke-width="3"/>
+<path d="M780 400 L860 320 L930 355 L1040 255" fill="none" stroke="#B6F09C" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1040" cy="255" r="16" fill="#B6F09C"/>
+<rect x="740" y="500" width="340" height="120" rx="24" fill="#101A2E" stroke="#2E7CF6" stroke-width="3"/>
+<rect x="780" y="540" width="220" height="14" rx="7" fill="#9DB2D8" opacity="0.9"/>
+<rect x="780" y="576" width="160" height="14" rx="7" fill="#9DB2D8" opacity="0.9"/>
+<path d="M150 120 l18 44 44 18 -44 18 -18 44 -18 -44 -44 -18 44 -18Z" fill="#B6F09C"/>
+</svg>

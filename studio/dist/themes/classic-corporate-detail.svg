@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="Classic Corporate detail: service cards and stats">
+<title>Classic Corporate detail: service cards and stats</title>
+
+<rect width="800" height="600" fill="#F8FAFC"/>
+<g><rect x="55" y="80" width="215" height="280" rx="12" fill="#FFFFFF" stroke="#D7E1EC" stroke-width="3"/>
+<rect x="55" y="80" width="215" height="14" fill="#1D3A8F"/>
+<circle cx="162" cy="190" r="44" fill="#EAF0F6"/><path d="M140 192 l16 16 30 -34" fill="none" stroke="#0E7C7B" stroke-width="9" stroke-linecap="round"/>
+<rect x="95" y="270" width="135" height="14" rx="7" fill="#1E2A38"/><rect x="115" y="300" width="95" height="14" rx="7" fill="#5B6B7C"/></g>
+<g><rect x="300" y="80" width="215" height="280" rx="12" fill="#FFFFFF" stroke="#D7E1EC" stroke-width="3"/>
+<rect x="300" y="80" width="215" height="14" fill="#0E7C7B"/>
+<circle cx="407" cy="190" r="44" fill="#EAF0F6"/><path d="M385 192 l16 16 30 -34" fill="none" stroke="#0E7C7B" stroke-width="9" stroke-linecap="round"/>
+<rect x="340" y="270" width="135" height="14" rx="7" fill="#1E2A38"/><rect x="360" y="300" width="95" height="14" rx="7" fill="#5B6B7C"/></g>
+<g><rect x="545" y="80" width="215" height="280" rx="12" fill="#FFFFFF" stroke="#D7E1EC" stroke-width="3"/>
+<rect x="545" y="80" width="215" height="14" fill="#1D3A8F"/>
+<circle cx="652" cy="190" r="44" fill="#EAF0F6"/><path d="M630 192 l16 16 30 -34" fill="none" stroke="#0E7C7B" stroke-width="9" stroke-linecap="round"/>
+<rect x="585" y="270" width="135" height="14" rx="7" fill="#1E2A38"/><rect x="605" y="300" width="95" height="14" rx="7" fill="#5B6B7C"/></g>
+<rect x="55" y="420" width="690" height="110" rx="12" fill="#1D3A8F"/>
+<text x="170" y="492" text-anchor="middle" font-family="Arial,sans-serif" font-size="44" font-weight="800" fill="#FFFFFF">120+</text>
+<text x="400" y="492" text-anchor="middle" font-family="Arial,sans-serif" font-size="44" font-weight="800" fill="#FFFFFF">14 yrs</text>
+<text x="630" y="492" text-anchor="middle" font-family="Arial,sans-serif" font-size="44" font-weight="800" fill="#FFFFFF">98%</text>
+</svg>

@@ -18,8 +18,7 @@
 > (TARGET "canvas"). Compilation is deterministic: same input,
 > byte-identical output.
 
-Release status: npm `latest` is 3.20.14; 3.20.15 is in the
-repo pending publish. New in 3.20.15: drag-onto-canvas Builder with section handles, click-to-replace photos, describe/import-a-website simple start, six complete distinct themes
+Release status: npm `latest` is 3.20.15; 3.20.16 is in the repo pending publish. New in 3.20.16: display conditions, popup triggers/rules, align-self/order/mask, gradient/font pickers, full-page Builder canvas with zoom, themes restructure homepage with generated images. One header, one footer
 for the whole website — the layout applies automatically to
 every page/post/archive/single/404/search/shop page; edit once,
 all pages update; LAYOUT "none" is the explicit per-page hide;

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.16] — Conditions, popups, canvas, real themes (2026-12-13)
+
+- Display conditions (SHOWWHEN/HIDEWHEN by page/category/author/user/date/device/referrer) and popup triggers/rules: load, scroll depth, scroll-to-element, inactivity, exit intent, frequency, device, referrer, schedule, close after form submit.
+- Style depth: align-self, order, flex grow/shrink/basis, mask/clip-path, skew/flip, allowlisted custom attributes, visual gradient + font pickers, active/focus states.
+- Builder canvas shows the full page at true device widths (1280/768/390) scaled to fit, with zoom/fit/100% controls and scroll — no clipped partial page.
+- Themes fixed live: hosted Studio module load repaired, no code showing in themes UI, each theme restructures the homepage with its own generated hero/detail images, shop/blog theme CSS applied. Duplicate-id guard on palette insert, touch drag, URL import smoke-tested.
+
 ## [3.20.15] — Builder anyone can use + complete themes (2026-12-13)
 
 - Builder (both Studios): drag blocks from the left panel straight onto the page with a visible landing line (click-to-add kept), section toolbar on hover/select (add above/below, duplicate, delete, move), click a photo to replace it (upload, project photos, or link), double-click words to edit with an on-canvas hint, tablet preview.

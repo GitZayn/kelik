@@ -16,6 +16,19 @@
 import { error, warning } from "./diagnostics.js";
 import { getProp, walkBody, } from "./ast.js";
 import { parseBodyFragment, parseLayoutFile } from "./parser.js";
+/**
+ * Pick the website's one shared layout: "main" when present,
+ * otherwise the first declared layout, otherwise a layouts/main.kelik
+ * file that exists even without a kelik.json entry.
+ */
+export function defaultLayoutName(layouts, mainLayoutFileExists = false) {
+    if (layouts["main"])
+        return "main";
+    const names = Object.keys(layouts);
+    if (names.length > 0)
+        return names[0];
+    return mainLayoutFileExists ? "main" : null;
+}
 const MAX_INCLUDE_DEPTH = 16;
 const MAX_COMPONENT_DEPTH = 16;
 /** Deep-clone an AST fragment (spans are plain data, JSON-safe). */
@@ -82,6 +95,10 @@ function expandComponents(nodes, components, options, registry, diagnostics, sta
 }
 function expandOneUse(node, components, options, registry, diagnostics, stack) {
     const component = components.get(node.component);
+    if (component === undefined && node.origin?.command === "EXTENSION") {
+        diagnostics.push(warning("KL3178", `EXTENSION "${node.component}" is not installed yet: install the extension that provides the "${node.component}" component, or declare COMPONENT "${node.component}" on this page. A placeholder is rendered until then.`, node.nameSpan ?? node.span));
+        return [placeholderLeaf(`Extension component "${node.component}" will appear here once it is installed.`, node.span)];
+    }
     if (component === undefined) {
         const suggestion = suggestName(node.component, [...components.keys()]);
         const diag = error("KL3070", suggestion
@@ -458,6 +475,11 @@ function expandOneInclude(node, options, registry, diagnostics, stack, fromFile)
         return [];
     }
     const resolved = options.resolveInclude?.(node.path, fromFile) ?? null;
+    if (resolved === null && node.origin?.command === "TEMPLATEPART") {
+        const partName = node.origin.arg ?? node.path;
+        diagnostics.push(warning("KL3178", `TEMPLATEPART "${partName}" could not be resolved: create ${node.path} with the part's body commands. A placeholder is rendered until then.`, node.pathSpan ?? node.span));
+        return [placeholderLeaf(`Template part "${partName}" will appear here once ${node.path} exists.`, node.span)];
+    }
     if (resolved === null) {
         diagnostics.push(error("KL3038", options.resolveInclude
             ? `INCLUDE "${node.path}" could not be resolved: the partial file was not found`
@@ -575,9 +597,17 @@ function fillSlot(nodes, content, state) {
     return out;
 }
 function applyLayout(page, options, registry, diagnostics) {
-    if (page.layout === null)
+    // Explicit opt-out: LAYOUT "none" is the only way a page hides
+    // the website's shared header/footer.
+    if (page.layout !== null && page.layout.name.trim().toLowerCase() === "none")
         return null;
-    const { name, span } = page.layout;
+    const effectiveLayout = page.layout ??
+        (options.defaultLayout
+            ? { name: options.defaultLayout, span: page.span }
+            : null);
+    if (effectiveLayout === null)
+        return null;
+    const { name, span } = effectiveLayout;
     const resolved = options.resolveLayout?.(name) ?? null;
     if (resolved === null) {
         diagnostics.push(error("KL3039", options.resolveLayout
@@ -615,8 +645,23 @@ function applyLayout(page, options, registry, diagnostics) {
     const layoutChildren = layout.body
         ? expandIncludes(layout.body.children, options, registry, diagnostics, [resolved.file], resolved.file)
         : [];
+    // One header, one footer: when the shared layout already carries
+    // a top-level HEADER/FOOTER, a page's own top-level copy is the
+    // same site chrome written twice — drop the page copy (with a
+    // warning) so every page shows the identical header/footer and
+    // editing the layout once updates the whole website.
+    const layoutChrome = new Set(layoutChildren
+        .filter((n) => n.kind === "Container" && (n.tag === "HEADER" || n.tag === "FOOTER"))
+        .map((n) => n.tag));
+    const ownContent = pageContent.filter((node) => {
+        if (node.kind === "Container" && layoutChrome.has(node.tag)) {
+            diagnostics.push(warning("KL3039", `This page has its own ${node.tag}, but the website's shared layout already provides the same ${node.tag.toLowerCase()} on every page — the page copy was left out. Edit the layout once to change it everywhere, or write LAYOUT "none" on this page to hide the shared header/footer here.`, node.span));
+            return false;
+        }
+        return true;
+    });
     const state = { slots: 0 };
-    const mergedChildren = fillSlot(layoutChildren, pageContent, state);
+    const mergedChildren = fillSlot(layoutChildren, ownContent, state);
     if (state.slots === 0) {
         diagnostics.push(error("KL3039", `Layout "${name}" has no SLOT: add SLOT "content" where the page content belongs`, span));
     }
@@ -672,12 +717,23 @@ function makeLink(label, url, active, span) {
         props.push({ name: "ACTIVE", value: true, span });
     return { kind: "Link", props, text: null, span };
 }
+/** Visible placeholder for a block whose target is not installed yet. */
+function placeholderLeaf(text, span) {
+    return { kind: "Leaf", tag: "P", text, span };
+}
 function expandPagesNodes(nodes, options, diagnostics) {
     const out = [];
     for (const node of nodes) {
         if (node.kind === "Pages") {
             const pages = options.pages ?? [];
             if (pages.length === 0) {
+                if (node.origin?.command === "PAGELIST") {
+                    const empty = node.origin.props.find((p) => p.name === "EMPTY");
+                    out.push(placeholderLeaf(typeof empty?.value === "string" && empty.value.trim() !== ""
+                        ? empty.value
+                        : "Page list appears here once the project pages are known.", node.span));
+                    continue;
+                }
                 diagnostics.push(warning("KL3039", "PAGES has no project page list to generate from: add a \"pages\" array to kelik.json", node.span));
                 continue;
             }
@@ -824,6 +880,7 @@ function allPropLists(page) {
             node.kind === "Input" ||
             node.kind === "Video" ||
             node.kind === "Slide" ||
+            node.kind === "Audio" ||
             node.kind === "Custom") {
             lists.push(node.props ?? []);
         }

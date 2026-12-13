@@ -75,7 +75,7 @@ const __kelikPath = (() => {
 const path = __kelikPath;
 import { compile } from "../compiler.js";
 import { error, hasErrors, spanAt } from "../diagnostics.js";
-import { tagComponentFile } from "../expand.js";
+import { defaultLayoutName, tagComponentFile } from "../expand.js";
 import { parseComponentFile, parseStylesFile } from "../parser.js";
 import { parseBudget, parseRequestBudget } from "../proof.js";
 import { parseProjectJson, projectDataRepos, } from "../project.js";
@@ -269,6 +269,7 @@ export function expandOptionsFromFiles(files, config, pagePath) {
             const rel = config.layouts[name] ?? `layouts/${name}.kelik`;
             return resolveFrom(files, rel);
         },
+        defaultLayout: defaultLayoutName(config.layouts, resolveFrom(files, "layouts/main.kelik") !== null),
         tokens: config.tokens,
         projectStyles: (() => {
             if (!config.styles)

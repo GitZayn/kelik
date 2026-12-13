@@ -5,7 +5,11 @@
  * the fields as JSON to the endpoint, shows the success message
  * only after a confirmed 2xx response, and shows an honest error
  * otherwise. A honeypot field (bots fill it, humans never see it)
- * drops spam silently. A FORM without ACTION — or a Web3Forms
+ * drops spam silently; a 3s resubmit cooldown blunts click-spam
+ * (real rate limiting is the endpoint's job — there is no Kelik
+ * server in this path) and fetches use credentials:'omit' so a
+ * same-origin endpoint never receives cookies (no CSRF surface).
+ * A FORM without ACTION — or a Web3Forms
  * form whose KEY is missing/placeholder — refuses to send and
  * says so, instead of the old fake "received" message.
  *
@@ -189,6 +193,7 @@ export const FORM_RUNTIME_JS = "document.querySelectorAll('.kelik-form').forEach
     "f.addEventListener('submit',function(e){e.preventDefault();" +
     "var hp=f.querySelector('[name=\"botcheck\"]');" +
     "if(hp&&hp.checked){f.reset();say(f.getAttribute('data-success')||'',true);return}" +
+    "var now=Date.now();if(f._kelikLast&&now-f._kelikLast<3000){say('Please wait a few seconds before sending again.',false);return}f._kelikLast=now;" +
     "var ep=f.getAttribute('data-endpoint');" +
     "if(!ep||f.getAttribute('data-configured')!=='1'){say('This form is not connected to an inbox yet, so your message was not sent.',false);return}" +
     "var btn=f.querySelector('button[type=\"submit\"]');" +
@@ -196,9 +201,9 @@ export const FORM_RUNTIME_JS = "document.querySelectorAll('.kelik-form').forEach
     "var data={};new FormData(f).forEach(function(v,k){if(k!=='botcheck')data[k]=v});" +
     "var key=f.getAttribute('data-key');if(key)data.access_key=key;" +
     "var subj=f.getAttribute('data-subject');if(subj)data.subject=subj;" +
-    "fetch(ep,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})" +
+    "fetch(ep,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})" +
     ".then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return{ok:r.ok,j:j}})})" +
-    ".then(function(res){if(btn)btn.disabled=false;if(res.ok&&(!res.j||res.j.success!==false)){say(f.getAttribute('data-success')||'',true);f.reset()}else{say(f.getAttribute('data-error')||'',false)}})" +
+    ".then(function(res){if(btn)btn.disabled=false;if(res.ok&&(!res.j||res.j.success!==false)){say(f.getAttribute('data-success')||'',true);f.reset();try{f.dispatchEvent(new CustomEvent('kelik:form-success',{bubbles:true}))}catch(e){}}else{say(f.getAttribute('data-error')||'',false)}})" +
     ".catch(function(){if(btn)btn.disabled=false;say(f.getAttribute('data-error')||'',false)});" +
     "})});";
 /**
@@ -214,6 +219,7 @@ export const FORM_RUNTIME_ROUTED_JS = "document.querySelectorAll('.kelik-form').
     "f.addEventListener('submit',function(e){e.preventDefault();" +
     "var hp=f.querySelector('[name=\"botcheck\"]');" +
     "if(hp&&hp.checked){f.reset();say(f.getAttribute('data-success')||'',true);return}" +
+    "var now=Date.now();if(f._kelikLast&&now-f._kelikLast<3000){say('Please wait a few seconds before sending again.',false);return}f._kelikLast=now;" +
     "var ep=f.getAttribute('data-endpoint');" +
     "var dsts=null;try{dsts=JSON.parse(f.getAttribute('data-destinations')||'null')}catch(x){}" +
     "if(f.getAttribute('data-configured')!=='1'||(!ep&&!(dsts&&dsts.length))){say('This form is not connected to an inbox yet, so your message was not sent.',false);return}" +
@@ -221,12 +227,12 @@ export const FORM_RUNTIME_ROUTED_JS = "document.querySelectorAll('.kelik-form').
     "if(btn)btn.disabled=true;say('Sending\\u2026',true);" +
     "var all={};new FormData(f).forEach(function(v,k){if(k!=='botcheck')all[k]=v});" +
     "var key=f.getAttribute('data-key');var subj=f.getAttribute('data-subject');" +
-    "function send(u,data){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})" +
+    "function send(u,data){return fetch(u,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})" +
     ".then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return r.ok&&(!j||j.success!==false)})})}" +
     "var jobs;" +
     "if(dsts&&dsts.length){jobs=dsts.map(function(d){var data={};(d.f||[]).forEach(function(k){if(k in all)data[k]=all[k]});if(d.w){if(key)data.access_key=key;if(subj)data.subject=subj}return send(d.u,data)})}" +
     "else{var data={};for(var k in all)data[k]=all[k];if(key)data.access_key=key;if(subj)data.subject=subj;jobs=[send(ep,data)]}" +
-    "Promise.all(jobs).then(function(oks){if(btn)btn.disabled=false;if(oks.every(function(o){return o})){say(f.getAttribute('data-success')||'',true);f.reset()}else{say(f.getAttribute('data-error')||'',false)}})" +
+    "Promise.all(jobs).then(function(oks){if(btn)btn.disabled=false;if(oks.every(function(o){return o})){say(f.getAttribute('data-success')||'',true);f.reset();try{f.dispatchEvent(new CustomEvent('kelik:form-success',{bubbles:true}))}catch(e){}}else{say(f.getAttribute('data-error')||'',false)}})" +
     ".catch(function(){if(btn)btn.disabled=false;say(f.getAttribute('data-error')||'',false)});" +
     "})});";
 /** True when any form on the page uses routed destinations. */

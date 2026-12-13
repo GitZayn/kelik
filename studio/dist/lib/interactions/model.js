@@ -15,6 +15,7 @@
  */
 import { getProp, walkBody } from "../ast.js";
 import { containerEffects, revealTargets } from "../effects/model.js";
+import { hasDisplayProps, hasPopupProps } from "../display/model.js";
 /** ONCLICK verbs (spec 3.7). TOGGLE/SHOW/HIDE/OPEN/CLOSE take an element id. */
 export const CLICK_VERBS = ["TOGGLE", "SHOW", "HIDE", "OPEN", "CLOSE", "COPY", "SHARE"];
 /** Verbs whose argument is an element id. */
@@ -361,6 +362,7 @@ function nodeProps(node) {
         node.kind === "Input" ||
         node.kind === "Video" ||
         node.kind === "Slide" ||
+        node.kind === "Audio" ||
         node.kind === "Tabs" ||
         node.kind === "Accordion" ||
         node.kind === "Modal" ||
@@ -411,6 +413,8 @@ export function interactionInventory(ast) {
         hasPeek: false,
         hasStickySplit: false,
         hasWordReveal: false,
+        hasDisplay: false,
+        hasPopup: false,
         initiallyHidden: new Set(),
         kinds: [],
         count: 0,
@@ -537,6 +541,12 @@ export function interactionInventory(ast) {
         }
         if (propStringOf(props, "SHOWIF") !== undefined)
             inv.hasShowIf = true;
+        if (hasDisplayProps(props)) {
+            inv.hasDisplay = true;
+            inv.count += 1;
+        }
+        if (node.kind === "Modal" && hasPopupProps(props))
+            inv.hasPopup = true;
         const onclick = propStringOf(props, "ONCLICK");
         if (onclick !== undefined) {
             const action = parseClickAction(onclick);
@@ -614,6 +624,10 @@ export function interactionInventory(ast) {
         kinds.push("sticky");
     if (inv.hasWordReveal)
         kinds.push("words");
+    if (inv.hasDisplay)
+        kinds.push("display");
+    if (inv.hasPopup)
+        kinds.push("popup");
     inv.kinds = kinds.sort();
     return inv;
 }

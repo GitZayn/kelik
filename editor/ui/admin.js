@@ -5138,6 +5138,8 @@
       var openMore = {};
       var toolbarRefs = {};
       var device = "desktop";
+      var canvasZoom = "fit"; // "fit" (full page width visible) or a scale like 1 = 100%
+      var canvasScale = 1;
       var cssDevice = "desktop";
       var draggingPalette = null; // palette block being dragged to the canvas
       var dropAt = null;          // block index the drop line points at
@@ -5220,7 +5222,7 @@
       function findElement(block, path) {
         if (!block || path === "self") {
           return block ? { kind: block.kind, label: block.label, path: "self", styleable: true,
-            styles: block.styles, elementCss: block.elementCss, visibility: block.visibility } : null;
+            styles: block.styles, elementCss: block.elementCss, attrs: block.attrs, visibility: block.visibility } : null;
         }
         var found = null;
         (function walk(nodes) {
@@ -5345,7 +5347,7 @@
         canvasBlocks = [];
         preview.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
           "/preview/" + encodeURIComponent(data.page.path) + "?t=" + Date.now();
-        preview.style.maxWidth = device === "phone" ? "390px" : device === "tablet" ? "768px" : "100%";
+        layoutCanvas();
       }
 
       function op(body, doneText, opts) {
@@ -5389,7 +5391,53 @@
       dropLine.style.display = "none";
       var dropShield = h("div", { class: "builder-drop-shield", "aria-hidden": "true" });
       dropShield.style.display = "none";
-      var canvasWrap = h("div", { class: "builder-canvas-wrap" }, [preview, dropLine, dropShield]);
+      // Canvas stage: the preview iframe keeps its true device
+      // width (1280/768/390) and is scaled to fit the canvas, so
+      // the whole page width is visible — never squashed into the
+      // centre column or clipped at the edges. The wrap scrolls
+      // when zoomed past fit; the page itself scrolls inside the
+      // iframe, so the full height is reachable too.
+      var canvasStage = h("div", { class: "builder-canvas-stage" }, [preview, dropLine, dropShield]);
+      var canvasWrap = h("div", { class: "builder-canvas-wrap" }, [canvasStage]);
+      function deviceWidthPx() {
+        return parseInt(device === "phone" ? "390px" : device === "tablet" ? "768px" : "1280px", 10);
+      }
+      function layoutCanvas() {
+        if (!canvasWrap.clientWidth) return;
+        var padX = 24, padY = 24;
+        var availW = Math.max(200, canvasWrap.clientWidth - padX);
+        var availH = Math.max(240, canvasWrap.clientHeight - padY);
+        var w = deviceWidthPx();
+        canvasScale = canvasZoom === "fit" ? Math.min(1, availW / w) : canvasZoom;
+        var logicalH = Math.round(Math.max(480, Math.min(1400, availH / canvasScale)));
+        preview.style.width = w + "px";
+        preview.style.height = logicalH + "px";
+        preview.style.maxWidth = "none";
+        preview.style.transform = "scale(" + canvasScale + ")";
+        var stageW = Math.round(w * canvasScale);
+        canvasStage.style.width = stageW + "px";
+        canvasStage.style.height = Math.round(logicalH * canvasScale) + "px";
+        canvasStage.style.marginLeft = Math.max(0, Math.floor((availW - stageW) / 2)) + "px";
+        if (toolbarRefs.zoomLabel) {
+          toolbarRefs.zoomLabel.textContent =
+            (canvasZoom === "fit" ? "Fit " : "") + Math.round(canvasScale * 100) + "%";
+          toolbarRefs.zoomLabel.title = w + "px wide page" + (canvasZoom === "fit"
+            ? " scaled to fit the canvas — click for 100%"
+            : " — click to fit the whole width in the canvas");
+        }
+      }
+      var ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 2];
+      function stepCanvasZoom(dir) {
+        var next = dir > 0 ? ZOOM_STEPS[ZOOM_STEPS.length - 1] : ZOOM_STEPS[0];
+        for (var i = 0; i < ZOOM_STEPS.length; i++) {
+          if (dir > 0 && ZOOM_STEPS[i] > canvasScale + 0.001) { next = ZOOM_STEPS[i]; break; }
+          if (dir < 0 && ZOOM_STEPS[i] < canvasScale - 0.001) next = ZOOM_STEPS[i];
+        }
+        canvasZoom = next;
+        layoutCanvas();
+      }
+      if (window.ResizeObserver) new ResizeObserver(layoutCanvas).observe(canvasWrap);
+      window.addEventListener("resize", layoutCanvas);
 
       function plainBlockName(b) {
         return (typeof PLAIN_NAME !== "undefined" && PLAIN_NAME[b.id]) || b.name;
@@ -5419,18 +5467,22 @@
       // to blocks, fall back to an even split of the preview height.
       function dropIndexFor(clientY) {
         var rect = preview.getBoundingClientRect();
-        var y = clientY - rect.top;
+        // Pointer is in scaled canvas pixels; block rects inside
+        // the preview are unscaled iframe pixels. lineY is
+        // returned unscaled and scaled again by the caller.
+        var y = (clientY - rect.top) / canvasScale;
+        var logicalH = rect.height / canvasScale;
         if (canvasBlocks.length === data.blocks.length && canvasBlocks.length) {
           for (var i = 0; i < canvasBlocks.length; i++) {
             var r = canvasBlocks[i].getBoundingClientRect();
             if (y < r.top + r.height / 2) return { index: i, lineY: Math.max(0, r.top) };
           }
           var last = canvasBlocks[canvasBlocks.length - 1].getBoundingClientRect();
-          return { index: data.blocks.length, lineY: Math.min(rect.height, last.bottom) };
+          return { index: data.blocks.length, lineY: Math.min(logicalH, last.bottom) };
         }
-        var frac = rect.height ? Math.max(0, Math.min(1, y / rect.height)) : 1;
+        var frac = logicalH ? Math.max(0, Math.min(1, y / logicalH)) : 1;
         var index = Math.round(frac * data.blocks.length);
-        return { index: index, lineY: data.blocks.length ? (index / data.blocks.length) * rect.height : rect.height / 2 };
+        return { index: index, lineY: data.blocks.length ? (index / data.blocks.length) * logicalH : logicalH / 2 };
       }
       // The shield sits over the iframe only while a palette block
       // is being dragged, so dragover/drop reach this page instead
@@ -5442,9 +5494,9 @@
         var spot = dropIndexFor(e.clientY);
         dropAt = spot.index;
         dropLine.style.display = "";
-        dropLine.style.top = (preview.offsetTop + spot.lineY) + "px";
-        dropLine.style.left = preview.offsetLeft + "px";
-        dropLine.style.width = preview.offsetWidth + "px";
+        dropLine.style.top = Math.round(spot.lineY * canvasScale) + "px";
+        dropLine.style.left = "0px";
+        dropLine.style.width = canvasStage.style.width;
       });
       canvasWrap.addEventListener("dragleave", function (e) {
         if (!draggingPalette) return;
@@ -6024,10 +6076,10 @@
         pane = stylePane;
         pane.appendChild(h("p", { class: "sub", text: "Make it look right. Start with Colours and Space — the rest is there when you want it. Press Save style at the bottom when done." }));
         pane.appendChild(h("h4", { text: "Style for which screen?" }));
-        var deviceRow = h("div", { class: "row" }, ["desktop", "tablet", "mobile", "hover"].map(function (d) {
+        var deviceRow = h("div", { class: "row" }, ["desktop", "tablet", "mobile", "hover", "active", "focus"].map(function (d) {
           return h("button", {
             class: "btn btn-small" + (cssDevice === d ? "" : " btn-ghost"), type: "button",
-            text: { desktop: "Computer", tablet: "Tablet", mobile: "Phone", hover: "Mouse over" }[d],
+            text: { desktop: "Computer", tablet: "Tablet", mobile: "Phone", hover: "Mouse over", active: "Pressed", focus: "Keyboard focus" }[d],
             "aria-pressed": cssDevice === d ? "true" : "false",
             onclick: function () { cssDevice = d; drawPanel(); },
           });
@@ -6054,6 +6106,33 @@
           return btn;
         })));
         pane.appendChild(h("p", { class: "sub", text: "Tap an eye to hide this part on that screen. Tap again to bring it back — nothing is deleted." }));
+        // Display conditions + popup rules (SHOWWHEN/HIDEWHEN and,
+        // for a popup, its triggers/frequency/device/referrer/
+        // schedule). Plain rule text; the server validates it.
+        var displayFold = h("details", { class: "builder-fold" });
+        if (openGroups.display) displayFold.open = true;
+        displayFold.addEventListener("toggle", function () { openGroups.display = displayFold.open; });
+        displayFold.appendChild(h("summary", { class: "builder-fold-sum" }, [h("h4", { text: element.kind === "MODAL" ? "Popup rules & display conditions" : "Display conditions" })]));
+        var displayBody = h("div", { class: "builder-fold-body" });
+        displayFold.appendChild(displayBody);
+        pane.appendChild(displayFold);
+        displayBody.appendChild(h("p", { class: "sub", text: "Show or hide this part by page, category, author, signed-in state, date, device or referrer. Leave empty for always shown." }));
+        var displayValues = (element.styles && element.styles.desktop) || {};
+        var displayInputs = {};
+        (data.displayFields || []).forEach(function (f) {
+          if (f.popupOnly && element.kind !== "MODAL") return;
+          var input = textInput(displayValues[f.prop] || "", { placeholder: f.placeholder || "" });
+          displayInputs[f.prop] = input;
+          displayBody.appendChild(field(f.label, input));
+        });
+        displayBody.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Save display rules",
+          onclick: function () {
+            var props = {};
+            Object.keys(displayInputs).forEach(function (k) { props[k] = displayInputs[k].value; });
+            op({ op: "display-panel", index: selected, path: selectedPath, props: props }, "Display rules saved (draft).");
+          },
+        }));
         var groupHost = pane;
         (data.cssGroups || []).forEach(function (group) {
           var plainGroup = { spacing: "Space around it", typography: "Text look",
@@ -6130,6 +6209,63 @@
                 groupHost.appendChild(field(f.label, h("div", {}, [input, pickBtn])));
                 return;
               }
+              if (f.kind === "gradient") {
+                var gradMatch = /^linear-gradient\(\s*(-?\d+)deg\s*,\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)$/i.exec(cssValues[f.prop] || "")
+                  || /^radial-gradient\(\s*(?:circle\s*,\s*)?(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)$/i.exec(cssValues[f.prop] || "");
+                var isRadial = /^radial-gradient/i.test(cssValues[f.prop] || "");
+                var gradType = h("select", { class: "input", "aria-label": "Gradient type" }, [
+                  h("option", { value: "linear", text: "Linear gradient" }),
+                  h("option", { value: "radial", text: "Radial gradient" }),
+                ]);
+                gradType.value = isRadial ? "radial" : "linear";
+                var gradAngle = textInput(gradMatch && !isRadial ? gradMatch[1] : "135", { type: "number", "aria-label": "Gradient angle in degrees" });
+                var gradFrom = h("input", { type: "color", "aria-label": "Gradient start colour" });
+                gradFrom.value = gradMatch ? (isRadial ? gradMatch[1] : gradMatch[2]) : "#0b3d66";
+                var gradTo = h("input", { type: "color", "aria-label": "Gradient end colour" });
+                gradTo.value = gradMatch ? (isRadial ? gradMatch[2] : gradMatch[3]) : "#7c3aed";
+                var gradPreview = h("div", { "aria-hidden": "true" });
+                gradPreview.style.cssText = "height:36px;border-radius:8px;border:1px solid rgba(0,0,0,.15);background:" + (cssValues[f.prop] || "#ffffff");
+                var composeGrad = function () {
+                  input.value = gradType.value === "radial"
+                    ? "radial-gradient(circle, " + gradFrom.value.toUpperCase() + ", " + gradTo.value.toUpperCase() + ")"
+                    : "linear-gradient(" + (parseInt(gradAngle.value, 10) || 0) + "deg, " + gradFrom.value.toUpperCase() + ", " + gradTo.value.toUpperCase() + ")";
+                  gradPreview.style.background = input.value;
+                };
+                [gradType, gradAngle, gradFrom, gradTo].forEach(function (c) {
+                  c.addEventListener("input", composeGrad);
+                });
+                var flatPicker = h("input", { type: "color", "aria-label": f.label + " colour picker" });
+                flatPicker.value = /^#[0-9a-f]{6}$/i.test(cssValues[f.prop] || "") ? cssValues[f.prop] : "#000000";
+                flatPicker.addEventListener("input", function () {
+                  input.value = flatPicker.value;
+                  gradPreview.style.background = flatPicker.value;
+                });
+                cssInputs[f.prop] = input;
+                groupHost.appendChild(field(f.label, h("div", {}, [
+                  gradPreview,
+                  h("div", { class: "row" }, [flatPicker, input]),
+                  h("div", { class: "row" }, [gradType, gradAngle, gradFrom, gradTo]),
+                ]), "Pick a flat colour, or build a two-colour gradient. Save style applies it."));
+                return;
+              }
+              if (f.kind === "font") {
+                var fontPick = h("select", { class: "input", "aria-label": "Pick a font" },
+                  [h("option", { value: "", text: "Pick a font\u2026" })].concat(
+                    (data.fontOptions || []).map(function (o) {
+                      var opt = h("option", { value: o.value, text: o.label });
+                      opt.style.fontFamily = o.value;
+                      return opt;
+                    })));
+                fontPick.value = cssValues[f.prop] || "";
+                fontPick.addEventListener("change", function () {
+                  if (fontPick.value) { input.value = fontPick.value; input.style.fontFamily = fontPick.value; }
+                });
+                input.style.fontFamily = cssValues[f.prop] || "";
+                cssInputs[f.prop] = input;
+                groupHost.appendChild(field(f.label, h("div", {}, [fontPick, input]),
+                  "System fonts \u2014 no download. Or type a font stack."));
+                return;
+              }
               if (f.kind === "ratios") {
                 var presets = ["1fr,1fr", "2fr,1fr", "1fr,2fr", "1fr,1fr,1fr", "2fr,1fr,1fr", "auto,auto"];
                 var presetRow = h("div", { class: "row" }, presets.map(function (r) {
@@ -6151,7 +6287,7 @@
         });
         pane.appendChild(h("button", {
           class: "btn btn-small builder-save-style", type: "button",
-          text: "Save style (" + ({ desktop: "computer", tablet: "tablet", mobile: "phone", hover: "mouse over" }[cssDevice]) + ")",
+          text: "Save style (" + ({ desktop: "computer", tablet: "tablet", mobile: "phone", hover: "mouse over", active: "pressed", focus: "keyboard focus" }[cssDevice]) + ")",
           onclick: function () {
             var props = {};
             Object.keys(cssInputs).forEach(function (k) { props[k] = cssInputs[k].value; });
@@ -6178,6 +6314,19 @@
             if (window.confirm("Risk warning: apply custom CSS to this element? Custom CSS can still hurt contrast or layout. Verify checks the page before publishing.")) {
               op({ op: "element-css", index: selected, path: selectedPath, device: cssDevice, value: elementCss.value }, "Element CSS saved as a draft.");
             }
+          },
+        }));
+        var attrsBox = h("textarea", { class: "input", rows: "3", placeholder: "data-track=hero-cta" });
+        attrsBox.value = Object.keys(element.attrs || {}).map(function (k) {
+          return k + "=" + element.attrs[k];
+        }).join("\n");
+        pane.appendChild(field("Custom attributes", attrsBox,
+          "One per line, name=value. Allowlisted data- hooks and aria- attributes only."));
+        pane.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Save attributes",
+          onclick: function () {
+            op({ op: "attrs", index: selected, path: selectedPath, value: attrsBox.value },
+              "Custom attributes saved as a draft.");
           },
         }));
         var baseValues = (element.styles && element.styles.desktop) || {};
@@ -6494,20 +6643,33 @@
             });
         } });
       var desktopBtn = h("button", { class: "btn btn-small", type: "button", text: "Computer",
-        "aria-pressed": "true",
-        onclick: function () { device = "desktop"; refreshPreview(); refreshToolbar(); } });
+        "aria-pressed": "true", title: "1280px wide page, scaled to fit the canvas",
+        onclick: function () { device = "desktop"; canvasZoom = "fit"; refreshPreview(); refreshToolbar(); } });
       var tabletBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Tablet",
-        "aria-pressed": "false",
-        onclick: function () { device = "tablet"; refreshPreview(); refreshToolbar(); } });
+        "aria-pressed": "false", title: "768px wide page, scaled to fit the canvas",
+        onclick: function () { device = "tablet"; canvasZoom = "fit"; refreshPreview(); refreshToolbar(); } });
       var phoneBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Phone",
-        "aria-pressed": "false",
-        onclick: function () { device = "phone"; refreshPreview(); refreshToolbar(); } });
+        "aria-pressed": "false", title: "390px wide page, scaled to fit the canvas",
+        onclick: function () { device = "phone"; canvasZoom = "fit"; refreshPreview(); refreshToolbar(); } });
+      var zoomOutBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "\u2212",
+        "aria-label": "Zoom out", title: "Zoom out",
+        onclick: function () { stepCanvasZoom(-1); } });
+      var zoomLabelBtn = h("button", { class: "btn btn-small btn-ghost builder-zoom-label", type: "button",
+        text: "Fit", "aria-label": "Canvas zoom — click to fit the whole page width, or 100%",
+        onclick: function () { canvasZoom = canvasZoom === "fit" ? 1 : "fit"; layoutCanvas(); } });
+      var zoomInBtn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "+",
+        "aria-label": "Zoom in", title: "Zoom in",
+        onclick: function () { stepCanvasZoom(1); } });
+      var zoom100Btn = h("button", { class: "btn btn-small btn-ghost", type: "button", text: "100%",
+        "aria-label": "Zoom to 100% (true size, canvas scrolls)", title: "True size — the canvas scrolls sideways",
+        onclick: function () { canvasZoom = 1; layoutCanvas(); } });
       var statusEl = h("span", { class: "builder-status", text: "Changes save as a draft automatically" });
-      toolbarRefs = { undo: undoBtn, redo: redoBtn, desktop: desktopBtn, tablet: tabletBtn, phone: phoneBtn, status: statusEl };
+      toolbarRefs = { undo: undoBtn, redo: redoBtn, desktop: desktopBtn, tablet: tabletBtn, phone: phoneBtn, status: statusEl, zoomLabel: zoomLabelBtn };
 
       holder.appendChild(h("div", { class: "card builder-toolbar" }, [
         h("label", { class: "builder-page-pick" }, [h("span", { text: "Page" }), pageSelect]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Preview size" }, [desktopBtn, tabletBtn, phoneBtn]),
+        h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Canvas zoom" }, [zoomOutBtn, zoomLabelBtn, zoomInBtn, zoom100Btn]),
         h("div", { class: "builder-toolbar-group", role: "group", "aria-label": "Undo and redo" }, [undoBtn, redoBtn]),
         statusEl,
         h("button", { class: "btn builder-publish", type: "button", text: "Publish",

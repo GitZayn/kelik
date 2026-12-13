@@ -140,7 +140,7 @@ export const LIVE_TEMPLATE_KINDS = new Set([
 ]);
 /** Prop-block kinds (IMAGE/LINK/BUTTON/…) as AST kind strings. */
 export const LIVE_PROP_BLOCK_KINDS = new Set([
-    "Image", "Link", "Button", "Input", "Video", "Slide",
+    "Image", "Link", "Button", "Input", "Video", "Slide", "Audio",
 ]);
 /* ------------------------------------------------------------------ */
 /* Snapshot rows                                                       */
@@ -180,10 +180,22 @@ export function snapshotHashOf(rows) {
 /* ------------------------------------------------------------------ */
 /* Read-URL resolution                                                 */
 /* ------------------------------------------------------------------ */
-/** https URL, or http on localhost (development/demo endpoints). */
+/**
+ * https URL, or http on localhost (development/demo endpoints).
+ * URLs carrying credentials (`https://user:pass@host/…`) are
+ * refused: the read URL is embedded in the published page, so
+ * userinfo in kelik.json would leak with it. Whitespace, control
+ * characters and backslashes are refused too — browsers strip or
+ * reinterpret them when resolving, so the fetched URL could
+ * differ from the one that was validated.
+ */
 export function isLiveUrlAllowed(url) {
+    if (/[\s\\\u0000-\u001f\u007f]/.test(url))
+        return false;
     try {
         const parsed = new URL(url);
+        if (parsed.username !== "" || parsed.password !== "")
+            return false;
         if (parsed.protocol === "https:")
             return parsed.hostname !== "";
         if (parsed.protocol === "http:") {
@@ -194,6 +206,38 @@ export function isLiveUrlAllowed(url) {
     catch {
         return false;
     }
+}
+/**
+ * True when a value that would be embedded in the page as a
+ * public/anon key is actually secret-shaped (Supabase sb_secret_
+ * or service-role JWT, Stripe/GitHub secret shapes). kelik.json
+ * is project input an agent may be handed; a secret pasted into
+ * `live.anonKey` must never be compiled into the page or sent as
+ * a Bearer token to the configured endpoint.
+ */
+export function isSecretShapedKey(value) {
+    if (/\bsb_secret_[A-Za-z0-9_-]{10,}\b/.test(value))
+        return true;
+    if (/\b(?:sk_live|sk_test|rk_live|rk_test|whsec)_[A-Za-z0-9]{8,}\b/.test(value))
+        return true;
+    if (/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}/.test(value))
+        return true;
+    const jwt = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.exec(value);
+    if (jwt) {
+        try {
+            const payload = jwt[0].split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+            const json = decodeURIComponent(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="))
+                .split("")
+                .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
+                .join(""));
+            if (JSON.parse(json).role === "service_role")
+                return true;
+        }
+        catch {
+            /* undecodable JWT: not proven secret-shaped */
+        }
+    }
+    return false;
 }
 /**
  * Resolve the anonymous read URL for a live table:
@@ -213,20 +257,20 @@ export function resolveLiveReadUrl(table, config) {
         // generated API's live route); other readUrl overrides serve
         // the <table>.json envelope shape.
         if (config.backend === "mysql" || config.backend === "postgres")
-            return `${base}/${table.name}`;
-        return `${base}/${table.name}.json`;
+            return `${base}/${encodeURIComponent(table.name)}`;
+        return `${base}/${encodeURIComponent(table.name)}.json`;
     }
     if (table.backend === "supabase") {
         const url = (config?.url ?? table.supabase?.url ?? "").replace(/\/+$/, "");
         if (!isLiveUrlAllowed(url))
             return null;
-        return `${url}/rest/v1/${table.name}?select=*&order=created.asc`;
+        return `${url}/rest/v1/${encodeURIComponent(table.name)}?select=*&order=created.asc`;
     }
     if (table.backend === "mysql" || table.backend === "postgres") {
         const api = (table.sql?.apiUrl ?? "").replace(/\/+$/, "");
         if (!isLiveUrlAllowed(api))
             return null;
-        return `${api}/live/${table.name}`;
+        return `${api}/live/${encodeURIComponent(table.name)}`;
     }
     if (config?.backend === "mysql" || config?.backend === "postgres" || config?.backend === "local") {
         // Studio chose a SQL/local backend (spec 3.14) but no read
@@ -234,16 +278,33 @@ export function resolveLiveReadUrl(table, config) {
         return null;
     }
     const repo = config?.repo ?? table.repo;
+    // Reject "." / ".." segments: `../other` as owner or repo, or a
+    // branch like `../../other/repo/main`, would let kelik.json
+    // point the anonymous read at a different repository than the
+    // one the page declares (browsers normalise dot segments).
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo))
         return null;
+    if (repo.split("/").some((seg) => seg === "." || seg === ".."))
+        return null;
     const branch = config?.branch ?? "main";
-    return `https://raw.githubusercontent.com/${repo}/${branch}/data/${table.name}.json`;
+    if (branch === "" ||
+        /[\s\\\u0000-\u001f\u007f?#]/.test(branch) ||
+        branch.split("/").some((seg) => seg === "" || seg === "." || seg === "..")) {
+        return null;
+    }
+    return `https://raw.githubusercontent.com/${repo}/${branch}/data/${encodeURIComponent(table.name)}.json`;
 }
-/** Supabase anon key for read headers (config wins over table). */
+/**
+ * Supabase anon key for read headers (config wins over table).
+ * A secret-shaped value (sb_secret_, service-role JWT, …) is
+ * refused — returned as "" so it is never embedded in the page
+ * or sent to the endpoint; the read then fails closed.
+ */
 export function resolveLiveAnonKey(table, config) {
     if (table.backend !== "supabase")
         return "";
-    return config?.anonKey ?? table.supabase?.anonKey ?? "";
+    const key = config?.anonKey ?? table.supabase?.anonKey ?? "";
+    return isSecretShapedKey(key) ? "" : key;
 }
 /* ------------------------------------------------------------------ */
 /* Binding collection                                                  */

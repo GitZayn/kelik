@@ -282,6 +282,11 @@ function summariseBlock(node) {
             const source = propString(node.props, "SOURCE") ?? "";
             return { kind: "VIDEO", summary: `A video from ${source === "" ? "(no source)" : source}.` };
         }
+        case "Audio": {
+            const source = propString(node.props, "SOURCE") ?? "";
+            const title = propString(node.props, "TITLE");
+            return { kind: "AUDIO", summary: `An audio player${title ? ` for "${excerpt(title)}"` : ""} from ${source === "" ? "(no source)" : source}.` };
+        }
         case "Slide": {
             const alt = propString(node.props, "ALT");
             const caption = propString(node.props, "CAPTION");

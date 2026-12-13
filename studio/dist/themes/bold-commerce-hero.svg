@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900" role="img" aria-label="Bold Commerce shopping scene with bags and a price badge">
+<title>Bold Commerce shopping scene with bags and a price badge</title>
+
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D64541"/><stop offset="1" stop-color="#6C3483"/></linearGradient></defs>
+<rect width="1200" height="900" fill="url(#bg)"/>
+<path d="M0 700 L1200 380 V900 H0 Z" fill="#2B1A24" opacity="0.28"/>
+<circle cx="180" cy="170" r="110" fill="#FFF9F5" opacity="0.16"/><circle cx="1060" cy="760" r="170" fill="#FFF9F5" opacity="0.12"/>
+<ellipse cx="600" cy="800" rx="430" ry="46" fill="#2B1A24" opacity="0.35"/>
+<g><path d="M330 380 h300 l-28 400 h-244 Z" fill="#FFF9F5"/><path d="M405 380 a75 90 0 0 1 150 0" fill="none" stroke="#FFF9F5" stroke-width="26"/>
+<circle cx="480" cy="560" r="86" fill="#D64541"/><text x="480" y="585" text-anchor="middle" font-family="Arial,sans-serif" font-size="72" font-weight="800" fill="#FFF9F5">%</text></g>
+<g><path d="M650 460 h260 l-24 320 h-212 Z" fill="#FDEEE6"/><path d="M715 460 a65 78 0 0 1 130 0" fill="none" stroke="#FDEEE6" stroke-width="22"/>
+<rect x="715" y="560" width="130" height="18" rx="9" fill="#6C3483"/><rect x="740" y="600" width="80" height="18" rx="9" fill="#D64541"/></g>
+<g transform="rotate(-12 925 250)"><circle cx="925" cy="250" r="128" fill="#FFC53D"/><circle cx="925" cy="250" r="104" fill="none" stroke="#2B1A24" stroke-width="5" stroke-dasharray="4 12"/>
+<text x="925" y="238" text-anchor="middle" font-family="Arial,sans-serif" font-size="44" font-weight="800" fill="#2B1A24">SALE</text>
+<text x="925" y="305" text-anchor="middle" font-family="Arial,sans-serif" font-size="66" font-weight="800" fill="#D64541">-40%</text></g>
+<rect x="120" y="120" width="210" height="58" rx="29" fill="#FFF9F5"/><text x="225" y="159" text-anchor="middle" font-family="Arial,sans-serif" font-size="28" font-weight="800" fill="#6C3483">NEW IN</text>
+<path d="M150 560 l14 34 34 14 -34 14 -14 34 -14 -34 -34 -14 34 -14Z" fill="#FFC53D"/>
+<path d="M1050 650 l14 34 34 14 -34 14 -14 34 -14 -34 -34 -14 34 -14Z" fill="#FFC53D"/>
+<path d="M240 740 l14 34 34 14 -34 14 -14 34 -14 -34 -34 -14 34 -14Z" fill="#FFC53D"/>
+</svg>

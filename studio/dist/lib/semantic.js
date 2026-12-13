@@ -11,18 +11,20 @@
  * The parser emits KL3005 and keeps the first block; see parser.ts.
  */
 import { error, warning } from "./diagnostics.js";
-import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, CURSORS, PLACEMENTS, QUERY_ORDERS, QUERY_POST_FIELDS, QUERY_PRODUCT_FIELDS, QUERY_SORTS, isValidTransition, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
+import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, CURSORS, PLACEMENTS, QUERY_BUILTIN_FIELDS, QUERY_BUILTIN_SOURCES, QUERY_ORDERS, QUERY_SORTS, isValidTransition, ALIGN_SELF_VALUES, FLIP_VALUES, isValidClipPath, isValidCustomAttrName, isValidCustomAttrValue, isValidMask, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
 import { closestMatch } from "./fixes.js";
+import { isAllowedUrl, isSafeCssValue } from "./safety.js";
 import { getProp, walkBody } from "./ast.js";
 import { pluginHelpers } from "./plugins.js";
 import { headExtras, validateHeadExtras } from "./head-extras.js";
 import { NAMED_COLOR_NAMES, contrastRatio, parseBudget, parseRequestBudget } from "./proof.js";
 import { EFFECT_HOST_TAGS, EFFECT_KINDS, EFFECT_OPTIONS, PARTICLE_MAX_COUNT, PARTICLE_PAGE_MAX, containerEffects, effectChildren, resolveEffect, revealTargets, } from "./effects/model.js";
 import { ID_VERBS, REVEAL_KINDS, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseHours, parseShowIf, } from "./interactions/model.js";
+import { POPUP_PROP_NAMES, parseDisplayCondition, parsePopupDevices, parsePopupFrequency, parsePopupReferrers, parsePopupSchedule, parsePopupTriggers, } from "./display/model.js";
 import { validateFontDef } from "./assets/fonts.js";
 import { a11yIssues } from "./a11y.js";
 import { LIVE_PROP_BLOCK_KINDS, LIVE_REFRESH_MAX, LIVE_REFRESH_MIN, LIVE_TEMPLATE_KINDS, bindingIsLive, extractPlaceholders, isLiveExposedField, resolveLiveReadUrl, tableIsLive, templatePlaceholders, } from "./live/model.js";
-import { extractDataSchema } from "./data/schema.js";
+import { extractDataSchema, isSupabaseSecretKey, jwtRoleClaim } from "./data/schema.js";
 import { CUSTOM_HEIGHT_RE, CUSTOM_NAME_RE, forbiddenCustomCode } from "./custom.js";
 // Kelik Studio browser shim: base64url → UTF-8 without Buffer.
 const __kelikB64Utf8 = (value) => {
@@ -48,6 +50,7 @@ const PROP_BLOCK_COMMAND_NAMES = {
     Input: "INPUT",
     Video: "VIDEO",
     Slide: "SLIDE",
+    Audio: "AUDIO",
 };
 function propBlockSpec(kind) {
     const spec = commandByName(PROP_BLOCK_COMMAND_NAMES[kind]);
@@ -55,13 +58,15 @@ function propBlockSpec(kind) {
         throw new Error(`grammar.ts is missing command for ${kind}`);
     return spec;
 }
+const DISPLAY_PROP_NAMES = ["SHOWWHEN", "HIDEWHEN"];
 const PROP_BLOCK_PROPS = {
-    Image: new Set(propNamesOf(propBlockSpec("Image"))),
-    Link: new Set(propNamesOf(propBlockSpec("Link"))),
-    Button: new Set(propNamesOf(propBlockSpec("Button"))),
-    Input: new Set(propNamesOf(propBlockSpec("Input"))),
-    Video: new Set(propNamesOf(propBlockSpec("Video"))),
-    Slide: new Set(propNamesOf(propBlockSpec("Slide"))),
+    Image: new Set([...propNamesOf(propBlockSpec("Image")), ...DISPLAY_PROP_NAMES]),
+    Link: new Set([...propNamesOf(propBlockSpec("Link")), ...DISPLAY_PROP_NAMES]),
+    Button: new Set([...propNamesOf(propBlockSpec("Button")), ...DISPLAY_PROP_NAMES]),
+    Input: new Set([...propNamesOf(propBlockSpec("Input")), ...DISPLAY_PROP_NAMES]),
+    Video: new Set([...propNamesOf(propBlockSpec("Video")), ...DISPLAY_PROP_NAMES]),
+    Audio: new Set([...propNamesOf(propBlockSpec("Audio")), ...DISPLAY_PROP_NAMES]),
+    Slide: new Set([...propNamesOf(propBlockSpec("Slide")), ...DISPLAY_PROP_NAMES]),
 };
 const REQUIRED_PROPS = {
     Image: requiredPropNamesOf(propBlockSpec("Image")),
@@ -69,6 +74,7 @@ const REQUIRED_PROPS = {
     Button: requiredPropNamesOf(propBlockSpec("Button")),
     Input: requiredPropNamesOf(propBlockSpec("Input")),
     Video: requiredPropNamesOf(propBlockSpec("Video")),
+    Audio: requiredPropNamesOf(propBlockSpec("Audio")),
     Slide: requiredPropNamesOf(propBlockSpec("Slide")),
 };
 /* Spec 3.0 size validation (KL3026), extended spec 3.10. */
@@ -437,7 +443,6 @@ function missingPropFix(nodeSpan, propName, label) {
         ],
     };
 }
-const ALLOWED_URL_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
 /** Slugify an INPUT name the way code generation derives element IDs. */
 export function slugify(name) {
     return name
@@ -510,20 +515,13 @@ function fieldLineText(field) {
 /**
  * A URL is acceptable when it is relative (starts with /, ./, ../, #,
  * or carries no scheme at all) or uses http:, https:, mailto: or tel:.
- * Anything else — javascript:, data:text/html, vbscript:, ... — is
- * rejected. Whitespace and control characters are stripped before the
- * scheme check so obfuscations like " java\tscript:" cannot slip past.
+ * Anything else — javascript:, data:text/html, vbscript:, and the
+ * protocol-relative forms //host, \\host, /\host (browsers resolve
+ * them cross-origin) — is rejected. Detection runs on a
+ * control-stripped copy (see safety.ts) so obfuscations like
+ * " java\tscript:" cannot slip past.
  */
-function isValidUrl(raw) {
-    const cleaned = raw.replace(/[\u0000-\u0020\u007f]/g, "");
-    if (cleaned === "")
-        return false;
-    const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
-    if (schemeMatch === null)
-        return true; // relative reference, no scheme
-    const scheme = schemeMatch[1].toLowerCase();
-    return ALLOWED_URL_SCHEMES.has(scheme);
-}
+const isValidUrl = isAllowedUrl;
 /** Normalise a public page path: no leading ./ or /, forward slashes. */
 export function normalizePagePath(path) {
     return path.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/^\//, "");
@@ -953,6 +951,8 @@ class Analyzer {
         ]), "SHOP");
         scanSecrets(node.props, "SHOP");
         this.checkDuplicateProps(node.props, "SHOP");
+        // CLASS on SHOP renders on the shop section (theme shop styling).
+        this.checkClassRefs(node.props, "SHOP");
         if (node.products.length === 0) {
             this.reportError("KL3164", "SHOP has no products: add PRODUCT blocks with NAME and PRICE", node.span);
         }
@@ -1006,6 +1006,7 @@ class Analyzer {
                 "EXTERNALURL", "EXTERNALBUTTON",
             ]), "PRODUCT");
             scanSecrets(product.props, "PRODUCT");
+            this.checkUrlProp(getProp(product.props, "PHOTO"), "PRODUCT");
             if (!product.sku.trim())
                 this.reportError("KL3161", "PRODUCT is missing its SKU", product.span);
             if (skus.has(product.sku))
@@ -1130,6 +1131,7 @@ class Analyzer {
                     "DOWNLOAD", "BACKORDERS",
                 ]), "VARIATION");
                 scanSecrets(variation.props, "VARIATION");
+                this.checkUrlProp(getProp(variation.props, "PHOTO"), "VARIATION");
                 if (!variation.sku.trim()) {
                     this.reportError("KL3167", `PRODUCT "${product.sku}" has a VARIATION missing its SKU`, variation.span);
                 }
@@ -1508,6 +1510,12 @@ class Analyzer {
         for (const name of names) {
             if (known.has(name)) {
                 this.usedClasses.add(name);
+                // EXTENDS bases are applied through the child class.
+                let base = known.get(name)?.extends;
+                while (base && known.has(base) && !this.usedClasses.has(base)) {
+                    this.usedClasses.add(base);
+                    base = known.get(base)?.extends;
+                }
                 fixed.push(name);
             }
             else {
@@ -1541,7 +1549,10 @@ class Analyzer {
             return;
         for (const def of styles.classes) {
             const ownFile = def.span.file === undefined || def.span.file === page.span.file;
-            if (ownFile && !this.usedClasses.has(def.name)) {
+            // Compiler hook classes (theme shop/blog styling) are applied
+            // by the shop/bind renderers, not by a CLASS prop.
+            const hookClass = /^k-(?:shop|bind)-/.test(def.name);
+            if (ownFile && !hookClass && !this.usedClasses.has(def.name)) {
                 this.reportWarning("KL3046", `CLASS "${def.name}" is defined but never applied on this page: apply it with CLASS "${def.name}" or remove it`, def.nameSpan);
             }
         }
@@ -1721,6 +1732,78 @@ class Analyzer {
                     }
                 }
             }
+            // Display conditions (SHOWWHEN/HIDEWHEN) on any element,
+            // and popup rules (TRIGGER/FREQUENCY/…) on MODAL only.
+            for (const name of ["SHOWWHEN", "HIDEWHEN"]) {
+                const prop = getProp(props, name);
+                if (prop === undefined)
+                    continue;
+                const raw = typeof prop.value === "string" ? prop.value : "";
+                if (parseDisplayCondition(raw) === null) {
+                    this.reportError("KL3179", `Invalid ${name} "${raw}": expected comma-separated clauses like "page:post, category:news|sport, device:mobile" (keys: page, path, category, tag, author, user, device, referrer, campaign, after, before, date; "|" separates alternatives)`, prop.valueSpan ?? prop.span, {
+                        description: `Use ${name} "page:home" or another valid condition`,
+                        edits: [
+                            {
+                                line: (prop.valueSpan ?? prop.span).line,
+                                column: (prop.valueSpan ?? prop.span).column,
+                                endLine: (prop.valueSpan ?? prop.span).endLine,
+                                endColumn: (prop.valueSpan ?? prop.span).endColumn,
+                                newText: '"page:home"',
+                            },
+                        ],
+                    });
+                }
+            }
+            if ((node.kind === "Input" || node.kind === "Slide") &&
+                (getProp(props, "SHOWWHEN") !== undefined || getProp(props, "HIDEWHEN") !== undefined)) {
+                this.reportError("KL3179", `SHOWWHEN/HIDEWHEN on ${node.kind.toUpperCase()} would hide the control but leave its label/caption behind: wrap it in a DIV and put the condition on the DIV`, node.span);
+            }
+            for (const name of POPUP_PROP_NAMES) {
+                const prop = getProp(props, name);
+                if (prop === undefined)
+                    continue;
+                if (node.kind !== "Modal") {
+                    this.reportError("KL3180", `${name} belongs on a MODAL (popup rules open a dialog automatically), not ${node.kind.toUpperCase()}: move it inside the MODAL block`, prop.span);
+                    continue;
+                }
+                const raw = typeof prop.value === "string" ? prop.value : "";
+                const invalid = (expected) => {
+                    this.reportError("KL3180", `Invalid ${name} "${String(prop.value)}": expected ${expected}`, prop.valueSpan ?? prop.span);
+                };
+                if (name === "TRIGGER") {
+                    const triggers = parsePopupTriggers(raw);
+                    if (triggers === null) {
+                        invalid('"load:5s", "scroll:50%", "element:<id>", "idle:30s" or "exit" (comma-separated, any one fires)');
+                    }
+                    else {
+                        for (const trigger of triggers) {
+                            if (trigger.kind === "element" && !byId.has(String(trigger.value))) {
+                                const closest = closestMatch(String(trigger.value), [...byId.keys()]);
+                                this.reportError("KL3180", `TRIGGER element:"${String(trigger.value)}" has no target: no element declares ID "${String(trigger.value)}"`, prop.valueSpan ?? prop.span, closest === null
+                                    ? { description: `Add ID "${String(trigger.value)}" to the element that should trigger the popup`, edits: [] }
+                                    : undefined);
+                            }
+                        }
+                    }
+                }
+                else if (name === "FREQUENCY" && parsePopupFrequency(raw) === null) {
+                    invalid('"once", "session", "always", "cap:3" or "cap:3/7d"');
+                }
+                else if (name === "DEVICE" && parsePopupDevices(raw) === null) {
+                    invalid('"mobile", "tablet", "desktop" or alternatives like "mobile|tablet"');
+                }
+                else if (name === "REFERRER" && parsePopupReferrers(raw) === null) {
+                    invalid('host text like "google.com|bing.com" or "direct"');
+                }
+                else if (name === "SCHEDULE" && parsePopupSchedule(raw) === null) {
+                    invalid('a date window like "2026-12-01..2026-12-31" (either end may be omitted)');
+                }
+                else if (name === "CLOSEAFTERSUBMIT" &&
+                    !(prop.value === true || prop.value === false ||
+                        (typeof prop.value === "string" && /^(true|false)$/i.test(prop.value.trim())))) {
+                    invalid('"true" or "false"');
+                }
+            }
             if (node.kind === "Playground") {
                 // Spec 3.9 PLAYGROUND validation (KL3076).
                 if (node.presets.length === 0) {
@@ -1798,10 +1881,10 @@ class Analyzer {
                         ],
                     });
                 }
-                this.checkUnknownProps(node.props, new Set(["LABEL", "DONE", "CLASS"]), "COUNTDOWN");
+                this.checkUnknownProps(node.props, new Set(["LABEL", "DONE", "CLASS", ...DISPLAY_PROP_NAMES]), "COUNTDOWN");
             }
             if (node.kind === "OpenHours") {
-                this.checkUnknownProps(node.props, new Set(["HOURS", "OPEN", "CLOSED", "CLASS"]), "OPENHOURS");
+                this.checkUnknownProps(node.props, new Set(["HOURS", "OPEN", "CLOSED", "CLASS", ...DISPLAY_PROP_NAMES]), "OPENHOURS");
                 const hours = getProp(node.props, "HOURS");
                 if (hours === undefined) {
                     this.reportError("KL3048", `OPENHOURS is missing HOURS: add HOURS "Mo-Fr 09:00-17:00; Su closed"`, node.span, missingPropFix(node.span, "HOURS", "OPENHOURS"));
@@ -1811,7 +1894,7 @@ class Analyzer {
                 }
             }
             if (node.kind === "Modal") {
-                this.checkUnknownProps(node.props, new Set([...STYLE_PROPS, "TITLE", "CLOSE"]), "MODAL");
+                this.checkUnknownProps(node.props, new Set([...STYLE_PROPS, "TITLE", "CLOSE", ...POPUP_PROP_NAMES]), "MODAL");
             }
         };
         const visit = (nodes, inForm, formFields) => {
@@ -1848,6 +1931,20 @@ class Analyzer {
             }
         };
         visit(page.body?.children ?? [], false, new Set());
+        // A MODAL with a TRIGGER opens itself; it needs no opener.
+        walkBody(page.body?.children ?? [], (node) => {
+            if (node.kind === "Modal") {
+                const trigger = getProp(node.props, "TRIGGER");
+                if (trigger !== undefined) {
+                    referenced.add(node.id);
+                    const parsed = typeof trigger.value === "string" ? parsePopupTriggers(trigger.value) : null;
+                    for (const t of parsed ?? []) {
+                        if (t.kind === "element")
+                            referenced.add(String(t.value));
+                    }
+                }
+            }
+        });
         for (const decl of inv.ids) {
             if (!referenced.has(decl.id)) {
                 this.reportWarning("KL3049", decl.kind === "modal"
@@ -1915,7 +2012,7 @@ class Analyzer {
         const visit = (nodes, parent) => {
             for (const node of nodes) {
                 if (node.kind === "Counter") {
-                    this.checkUnknownProps(node.props, new Set(["PREFIX", "SUFFIX", "LABEL", "DURATION", "DECIMALS", "CLASS", "ID", "REVEAL"]), "COUNTER");
+                    this.checkUnknownProps(node.props, new Set(["PREFIX", "SUFFIX", "LABEL", "DURATION", "DECIMALS", "CLASS", "ID", "REVEAL", ...DISPLAY_PROP_NAMES]), "COUNTER");
                     if (!/^-?\d+(\.\d+)?$/.test(node.value.trim())) {
                         this.reportError("KL3109", `Invalid COUNTER value "${node.value}": expected a number such as "9.7" or "12500" (the final value the counter counts up to)`, node.valueSpan ?? node.span, {
                             description: 'Use a numeric value such as "100"',
@@ -1949,6 +2046,9 @@ class Analyzer {
                     boolProp(node.props, "LIGHTBOX", "KL3110", "VIDEO LIGHTBOX");
                     boolProp(node.props, "ONVIEW", "KL3110", "VIDEO ONVIEW");
                     bytesProp(node.props, "BYTES", node.span);
+                }
+                if (node.kind === "Audio") {
+                    boolProp(node.props, "LOOP", "KL3110", "AUDIO LOOP");
                 }
                 if (node.kind === "Tabs") {
                     const auto = getProp(node.props, "AUTO");
@@ -2566,6 +2666,10 @@ class Analyzer {
             // Spec 3.20.4: LINK/META/FOOTERLINK/FOOTERTEXT repeat by design.
             if (context === "HEAD" && ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name))
                 continue;
+            // ATTR repeats by design (one line per custom attribute);
+            // duplicate attribute names are KL3010 in checkCustomAttrs.
+            if (prop.name === "ATTR")
+                continue;
             if (seen.has(prop.name)) {
                 this.reportWarning("KL3007", `Duplicate property ${prop.name} in ${context}: the first value wins`, prop.span);
             }
@@ -2796,6 +2900,7 @@ class Analyzer {
         this.checkValueKinds(props, FORM_PROP_SPECS, "FORM");
         this.checkColourAndLengthProps(props, "FORM");
         this.checkEffectStyleProps(props, "FORM");
+        this.checkCustomAttrs(props, "FORM", true);
         const action = getProp(props, "ACTION");
         const key = getProp(props, "KEY");
         const inputs = [];
@@ -3055,10 +3160,58 @@ class Analyzer {
         const scale = str("SCALE");
         if (scale !== undefined) {
             const v = scale.value.trim();
-            const ok = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s+(?:\d+(?:\.\d+)?|\.\d+))?$/.test(v) &&
-                v.split(/\s+/).every((n) => Number(n) > 0 && Number(n) <= 10);
+            const ok = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+-?(?:\d+(?:\.\d+)?|\.\d+))?$/.test(v) &&
+                v.split(/\s+/).every((n) => Number(n) !== 0 && Math.abs(Number(n)) <= 10);
             if (!ok)
-                bad("KL3010", scale, 'a scale factor above 0 and at most 10, e.g. "1.05"', "1.05");
+                bad("KL3010", scale, 'a non-zero scale factor with magnitude at most 10, e.g. "1.05" (a negative factor flips that axis, e.g. "-1 1")', "1.05");
+        }
+        for (const name of ["SKEWX", "SKEWY"]) {
+            const prop = str(name);
+            if (prop !== undefined) {
+                const v = prop.value.trim();
+                if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/.test(v) || Math.abs(parseFloat(v)) > 89) {
+                    bad("KL3010", prop, 'degrees between -89 and 89, e.g. "-6deg"', "0deg");
+                }
+            }
+        }
+        const flip = str("FLIP");
+        if (flip !== undefined && !FLIP_VALUES.includes(flip.value.trim().toLowerCase())) {
+            bad("KL3010", flip, `one of ${FLIP_VALUES.join(", ")}`, "none");
+        }
+        const alignSelf = str("ALIGNSELF");
+        if (alignSelf !== undefined && ![...ALIGN_SELF_VALUES, "flex-start", "flex-end"].includes(alignSelf.value.trim().toLowerCase())) {
+            bad("KL3010", alignSelf, `one of ${ALIGN_SELF_VALUES.join(", ")}`, "auto");
+        }
+        const order = str("ORDER");
+        if (order !== undefined) {
+            const v = order.value.trim();
+            if (!/^-?\d+$/.test(v) || Math.abs(Number(v)) > 9999) {
+                bad("KL3010", order, 'an integer from -9999 to 9999, e.g. "-1"', "0");
+            }
+        }
+        for (const name of ["FLEXGROW", "FLEXSHRINK"]) {
+            const prop = str(name);
+            if (prop !== undefined) {
+                const v = prop.value.trim();
+                if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v) || Number(v) > 100) {
+                    bad("KL3010", prop, 'a number from 0 to 100, e.g. "1"', "1");
+                }
+            }
+        }
+        const flexBasis = str("FLEXBASIS");
+        if (flexBasis !== undefined) {
+            const v = flexBasis.value.trim().toLowerCase();
+            if (!["auto", "content"].includes(v) && !/^(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|vw|vh|ch)$/.test(v) && v !== "0") {
+                bad("KL3026", flexBasis, 'a length or percentage such as "240px" or "33%", or "auto" / "content"', "auto");
+            }
+        }
+        const mask = str("MASK");
+        if (mask !== undefined && !isValidMask(mask.value)) {
+            bad("KL3010", mask, 'a gradient mask such as "linear-gradient(180deg, #000 60%, transparent)" or "none" (url() masks are refused)', "none");
+        }
+        const clipPath = str("CLIPPATH");
+        if (clipPath !== undefined && !isValidClipPath(clipPath.value)) {
+            bad("KL3010", clipPath, 'a clip shape such as "inset(0 0 20% 0 round 16px)", "circle(50% at 50% 50%)" or "polygon(0 0, 100% 0, 100% 85%, 0 100%)", or "none"', "none");
         }
         const rotate = str("ROTATE");
         if (rotate !== undefined) {
@@ -3093,6 +3246,42 @@ class Analyzer {
                 if (m === null || Number(m[1]) > 10000) {
                     bad("KL3048", prop, 'milliseconds from 0 to 10000, e.g. "900" or "900ms"', name === "REVEALDURATION" ? "600" : "0");
                 }
+            }
+        }
+    }
+    /**
+     * Custom attributes: ATTR "data-track" "hero" lines. Only
+     * allowlisted data- and aria- names with plain-text values pass
+     * (KL3010 otherwise); the same attribute twice is KL3010, and
+     * ATTR in STYLE / a STYLES class is refused — attributes belong
+     * on the element itself, a class cannot carry them.
+     */
+    checkCustomAttrs(props, context, onElement) {
+        const seen = new Set();
+        for (const prop of props) {
+            if (prop.name !== "ATTR")
+                continue;
+            if (!onElement) {
+                this.reportError("KL3010", `ATTR in ${context}: custom attributes belong on the element itself, not in STYLE or a STYLES class — move the ATTR line onto the element`, prop.span);
+                continue;
+            }
+            const name = typeof prop.arg === "string" ? prop.arg.trim().toLowerCase() : "";
+            const value = typeof prop.value === "string" ? prop.value : "";
+            if (name === "aria-label") {
+                this.reportError("KL3010", `ATTR "aria-label" in ${context}: use the ARIA prop for the accessible label instead`, prop.span);
+                continue;
+            }
+            if (!isValidCustomAttrName(name)) {
+                this.reportError("KL3010", `Invalid ATTR "${name}" in ${context}: only allowlisted data-* hooks (not the reserved data-kelik-* runtime names) and known aria-* attributes are accepted`, prop.span);
+                continue;
+            }
+            if (seen.has(name)) {
+                this.reportError("KL3010", `Duplicate ATTR "${name}" in ${context}: each custom attribute may be set once per element`, prop.span);
+                continue;
+            }
+            seen.add(name);
+            if (!isValidCustomAttrValue(name, value)) {
+                this.reportError("KL3010", `Invalid ATTR "${name}" value "${value}" in ${context}: plain text up to 200 characters (boolean aria attributes take "true" or "false")`, prop.span);
             }
         }
     }
@@ -3142,6 +3331,7 @@ class Analyzer {
         enumCheck("VALIGN", ["top", "center", "bottom"]);
         enumCheck("JUSTIFY", ["start", "center", "end", "space-between", "space-around", "space-evenly", "flex-start", "flex-end"]);
         enumCheck("DIRECTION", ["row", "column", "row-reverse", "column-reverse"]);
+        enumCheck("BREAKAFTER", ["page", "column", "avoid", "auto"]);
         enumCheck("ALIGNITEMS", ["start", "center", "end", "stretch", "baseline", "flex-start", "flex-end"]);
         enumCheck("ANCHOR", ["bottom", "top"]);
         enumCheck("MARKER", ["bullet", "check"]);
@@ -3156,6 +3346,7 @@ class Analyzer {
         enumCheck("HIDE", ["small", "mid"]);
         enumCheck("BGSIZE", ["cover", "contain", "auto"]);
         this.checkEffectStyleProps(props, context);
+        this.checkCustomAttrs(props, context, !(context === "STYLE" || context.startsWith("STYLE ") || context.startsWith("CLASS ")));
         const sticky = getProp(props, "STICKY");
         if (sticky !== undefined && owner !== null && owner !== "HEADER") {
             const value = typeof sticky.value === "string" ? sticky.value.trim().toLowerCase() : "";
@@ -3201,12 +3392,15 @@ class Analyzer {
     /** KL3019: style values must not break out of their declaration. */
     checkStyleValues(props) {
         for (const prop of props) {
+            // ATTR values are attribute text (escaped on output, checked
+            // by checkCustomAttrs), not CSS declarations.
+            if (prop.name === "ATTR")
+                continue;
             if (typeof prop.value !== "string")
                 continue;
             const value = prop.value;
-            if (/[<>{};]/.test(value) || /url\s*\(/i.test(value) || /expression\s*\(/i.test(value) ||
-                /javascript:|vbscript:/i.test(value)) {
-                this.reportError("KL3019", `Invalid style value for ${prop.name}: values must not contain < > { } ; url( expression( javascript: or vbscript:`, prop.span);
+            if (!isSafeCssValue(value)) {
+                this.reportError("KL3019", `Invalid style value for ${prop.name}: values must not contain < > { } ;, CSS comments, or resource-loading functions such as url( or image-set( (in any escape spelling)`, prop.span);
             }
         }
     }
@@ -3322,23 +3516,11 @@ class Analyzer {
      * compiled into a page. The anon key (role "anon") is public by
      * design and is allowed in an ANONKEY prop only.
      */
-    static SUPABASE_SECRET_RE = /\bsb_secret_[A-Za-z0-9_-]{10,}\b/;
-    static JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
-    /** The `role` claim of a JWT payload, or null when undecodable. */
-    static jwtRole(value) {
-        const match = Analyzer.JWT_RE.exec(value);
-        if (!match)
-            return null;
-        try {
-            const payload = match[0].split(".")[1];
-            const json = __kelikB64Utf8(payload);
-            const parsed = JSON.parse(json);
-            return typeof parsed.role === "string" ? parsed.role : null;
-        }
-        catch {
-            return null;
-        }
-    }
+    // Detection lives in data/schema.ts (isSupabaseSecretKey /
+    // jwtRoleClaim): whitespace-tolerant and payload-claim based,
+    // so a line-wrapped service_role JWT is still caught. A regex
+    // over the raw text alone was evadable by wrapping the key.
+    static JWT_RE = /[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
     /**
      * KL3030: a token-like string or a TOKEN property anywhere in the
      * source is a hard error. Tokens are entered at runtime on the
@@ -3347,7 +3529,7 @@ class Analyzer {
      */
     scanForSecrets(page) {
         const scanValue = (value, span, valueSpan) => {
-            if (Analyzer.SUPABASE_SECRET_RE.test(value) || Analyzer.jwtRole(value) === "service_role") {
+            if (isSupabaseSecretKey(value)) {
                 this.reportError("KL3030", "This looks like a Supabase secret (service-role) key. Secret keys bypass row-level security and must never appear in Kelik source — they would be published with the page and give every visitor full database access. Use the anon (public) key in ANONKEY instead, and rotate this secret key in the Supabase dashboard now: it must be treated as exposed.", valueSpan ?? span, valueSpan === undefined
                     ? undefined
                     : {
@@ -4595,14 +4777,12 @@ class Analyzer {
             // built-in field list validates placeholders, and rows come
             // from build-supplied snapshots (or SHOP products).
             const builtinFields = isQuery && table === undefined
-                ? node.table === "posts" ? QUERY_POST_FIELDS
-                    : node.table === "products" ? QUERY_PRODUCT_FIELDS
-                        : null
+                ? (QUERY_BUILTIN_FIELDS[node.table] ?? null)
                 : null;
             if (table === undefined && builtinFields === null) {
-                const closest = closestMatch(node.table, [...byName.keys(), ...(isQuery ? ["posts", "products"] : [])]);
+                const closest = closestMatch(node.table, [...byName.keys(), ...(isQuery ? QUERY_BUILTIN_SOURCES : [])]);
                 this.reportError("KL3121", isQuery
-                    ? `QUERY "${node.table}" names no source: use "posts", "products", or declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`
+                    ? `QUERY "${node.table}" names no source: use ${QUERY_BUILTIN_SOURCES.map((n) => `"${n}"`).join(", ")}, or declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`
                     : `BIND "${node.table}" names a table with no DATA block: declare DATA "${node.table}" first (with FIELDs and RECORD seeds for the snapshot)`, node.tableSpan ?? node.span, closest === null || node.tableSpan === undefined
                     ? undefined
                     : {
@@ -5057,10 +5237,11 @@ class Analyzer {
                 ],
             });
         }
-        else if (Analyzer.jwtRole(anonValue) === "service_role" || Analyzer.SUPABASE_SECRET_RE.test(anonValue)) {
+        else if (isSupabaseSecretKey(anonValue)) {
             // KL3030 already fired in scanForSecrets; nothing more to say.
         }
-        else if (!Analyzer.JWT_RE.test(anonValue) && !anonValue.startsWith("sb_publishable_")) {
+        else if (!anonValue.startsWith("sb_publishable_") &&
+            !(Analyzer.JWT_RE.test(anonValue.replace(/\s+/g, "")) && jwtRoleClaim(anonValue) === "anon")) {
             this.reportError("KL3057", `ANONKEY in DATA "${table.name}" does not look like a Supabase anon key (a JWT starting "eyJ" or an sb_publishable_ key): copy the anon/public key from Supabase → Settings → API`, anon?.span ?? table.span);
         }
         // PUBLIC + PRIVATE (KL3058): the Supabase mirror of KL3033.
@@ -5383,6 +5564,7 @@ class Analyzer {
     }
     walkNodes(nodes, context, inputIds) {
         for (const node of nodes) {
+            this.checkBlockOrigin(node);
             switch (node.kind) {
                 case "Leaf": {
                     if (!KNOWN_LEAF_TAGS.has(node.tag)) {
@@ -5391,12 +5573,14 @@ class Analyzer {
                     // Spec 3.7 heading style overrides (CODE adds box props).
                     if (node.props && node.props.length > 0) {
                         this.checkUnknownProps(node.props, node.tag === "CODE"
-                            ? new Set(["SIZE", "PADDING", "COLOR", "BACKGROUND", "RADIUS", "LINEHEIGHT", "FONT", "MARGINTOP", "MARGINBOTTOM", "CLASS"])
-                            : new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS"]), node.tag);
+                            ? new Set(["SIZE", "PADDING", "COLOR", "BACKGROUND", "RADIUS", "LINEHEIGHT", "FONT", "MARGINTOP", "MARGINBOTTOM", "CLASS", "ALIGNSELF", "ORDER", "ATTR"])
+                            : new Set(["SIZE", "WEIGHT", "COLOR", "ALIGN", "MARGINTOP", "MARGINBOTTOM", "FONT", "CLASS", "ALIGNSELF", "ORDER", "ATTR"]), node.tag);
                         this.checkDuplicateProps(node.props, node.tag);
                         this.checkStyleValues(node.props);
                         this.checkColourAndLengthProps(node.props, node.tag);
                         this.checkClassRefs(node.props, node.tag);
+                        this.checkEffectStyleProps(node.props, node.tag);
+                        this.checkCustomAttrs(node.props, node.tag, true);
                     }
                     // Spec 3.1 heading accents: each segment must occur in
                     // the heading text, in order, without overlapping, and
@@ -5592,7 +5776,8 @@ class Analyzer {
                 case "Button":
                 case "Input":
                 case "Video":
-                case "Slide": {
+                case "Slide":
+                case "Audio": {
                     this.checkPropBlock(node, context, inputIds);
                     break;
                 }
@@ -5700,6 +5885,8 @@ class Analyzer {
                     this.checkDuplicateProps(node.props, "BIND");
                     this.checkClassRefs(node.props, "BIND");
                     this.walkNodes(node.template, { ...context, topLevel: false }, inputIds);
+                    if (node.fallback)
+                        this.walkNodes(node.fallback, { ...context, topLevel: false }, inputIds);
                     break;
                 }
                 default: {
@@ -5764,6 +5951,111 @@ class Analyzer {
         }
         this.walkNodes(node.children, context, inputIds);
     }
+    /**
+     * Builder block constructs (KL3178): validate the authored prop
+     * lines kept in the node's origin marker against the grammar
+     * table for that command, plus construct-specific rules the
+     * normalised node cannot express (CALENDAR month shape, LIMIT
+     * range, READMORE/AVATAR completeness, FOOTNOTES/NOTE placement,
+     * TEMPLATEPART name slug). Missing TEMPLATEPART/EXTENSION targets
+     * are expansion warnings, not errors here.
+     */
+    checkBlockOrigin(node) {
+        const origin = "origin" in node ? node.origin : undefined;
+        if (origin === undefined)
+            return;
+        const { command, props } = origin;
+        const spec = commandByName(command);
+        if (spec === undefined)
+            return;
+        const fail = (message, span = node.span) => {
+            this.reportError("KL3178", message, span);
+        };
+        const known = new Set(spec.props.map((p) => p.name));
+        for (const prop of props) {
+            if (!known.has(prop.name)) {
+                const closest = closestMatch(prop.name, [...known]);
+                fail(`Unknown property ${prop.name} in ${command}${closest ? ` — did you mean ${closest}?` : ""} (${command} takes: ${[...known].join(", ") || "no properties"})`, prop.span);
+            }
+        }
+        const seen = new Set();
+        for (const prop of props) {
+            if (seen.has(prop.name))
+                fail(`Duplicate property ${prop.name} in ${command}`, prop.span);
+            seen.add(prop.name);
+        }
+        for (const propSpec of spec.props) {
+            const prop = getProp(props, propSpec.name);
+            if (prop === undefined) {
+                if (propSpec.required) {
+                    fail(`Missing required property ${propSpec.name} in ${command}: add a line ${propSpec.name} "…" inside the ${command} block`);
+                }
+                continue;
+            }
+            if (propSpec.values !== undefined && typeof prop.value === "string" &&
+                !propSpec.values.includes(prop.value.trim().toLowerCase())) {
+                fail(`Invalid ${propSpec.name} "${prop.value}" in ${command}: expected one of ${propSpec.values.join(", ")}`, prop.span);
+            }
+            if (["URL", "LOGINURL", "LOGOUTURL", "SOURCE"].includes(propSpec.name)) {
+                this.checkUrlProp(prop, command);
+            }
+        }
+        const limit = getProp(props, "LIMIT");
+        if (limit !== undefined) {
+            const raw = typeof limit.value === "string" ? limit.value.trim() : "";
+            const n = Number(raw);
+            if (!/^\d+$/.test(raw) || n < 1 || n > 100) {
+                fail(`Invalid LIMIT "${String(limit.value)}" in ${command}: expected a whole number of rows from "1" to "100"`, limit.span);
+            }
+        }
+        switch (command) {
+            case "NOTE":
+                fail("NOTE belongs inside FOOTNOTES: wrap footnote lines in a FOOTNOTES block so they number in order");
+                break;
+            case "FOOTNOTES":
+                if (node.kind === "Container" && node.children.length === 0) {
+                    fail("FOOTNOTES has no NOTE lines: add at least one NOTE \"…\" inside the block");
+                }
+                break;
+            case "CALENDAR": {
+                const month = getProp(props, "MONTH");
+                const raw = typeof month?.value === "string" ? month.value.trim() : "";
+                const match = /^(\d{4})-(\d{2})$/.exec(raw);
+                if (month !== undefined && (match === null || Number(match[2]) < 1 || Number(match[2]) > 12)) {
+                    fail(`Invalid MONTH "${raw}" in CALENDAR: expected YYYY-MM such as "2026-12"`, month.span);
+                }
+                break;
+            }
+            case "AVATAR": {
+                const source = getProp(props, "SOURCE");
+                const name = getProp(props, "NAME");
+                const hasSource = typeof source?.value === "string" && source.value.trim() !== "";
+                const hasName = typeof name?.value === "string" && name.value.trim() !== "";
+                if (!hasSource && !hasName) {
+                    fail("AVATAR needs SOURCE \"…\" (with ALT) or NAME \"…\" for the initials fallback");
+                }
+                const size = getProp(props, "SIZE");
+                if (size !== undefined && typeof size.value === "string" && !isImageSize(size.value)) {
+                    fail(`Invalid SIZE "${size.value}" in AVATAR: expected a size such as "64px"`, size.span);
+                }
+                break;
+            }
+            case "TEMPLATEPART": {
+                const name = origin.arg ?? "";
+                if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) {
+                    fail(`Invalid TEMPLATEPART name "${name}": use a lowercase slug such as "header" (the part file is partials/${name || "name"}.kelik)`);
+                }
+                break;
+            }
+            case "EXTENSION":
+                if ((origin.arg ?? "").trim() === "") {
+                    fail("EXTENSION needs the installed component name, e.g. EXTENSION \"Testimonials\"");
+                }
+                break;
+            default:
+                break;
+        }
+    }
     checkPropBlock(node, context, inputIds) {
         const kind = node.kind;
         const label = kind.toUpperCase();
@@ -5783,14 +6075,21 @@ class Analyzer {
                 : new Set());
         this.checkClassRefs(node.props, label);
         this.checkEffectStyleProps(node.props, label);
+        this.checkCustomAttrs(node.props, label, true);
         for (const required of REQUIRED_PROPS[kind]) {
             if (getProp(node.props, required) === undefined) {
                 this.reportError("KL3002", `Missing required property ${required} in ${label}`, node.span, missingPropFix(node.span, required, label));
             }
         }
-        // URL safety: LINK URL, IMAGE/VIDEO SOURCE.
+        // URL safety: LINK/BUTTON URL, IMAGE/VIDEO/SLIDE SOURCE and
+        // its SRC alias, LINK/BUTTON ICON, VIDEO POSTER. Every prop
+        // codegen emits into href/src/poster is checked, aliases
+        // included — an unchecked alias is a bypass, not a shortcut.
         this.checkUrlProp(getProp(node.props, "URL"), label);
         this.checkUrlProp(getProp(node.props, "SOURCE"), label);
+        this.checkUrlProp(getProp(node.props, "SRC"), label);
+        this.checkUrlProp(getProp(node.props, "ICON"), label);
+        this.checkUrlProp(getProp(node.props, "POSTER"), label);
         // Spec 3.10: local LINK targets must exist among the known pages.
         if (kind === "Link") {
             const urlProp = getProp(node.props, "URL");
