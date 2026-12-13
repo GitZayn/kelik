@@ -369,6 +369,14 @@ export declare function applyDisplayProps(source: string, sectionIndex: number, 
  * upserts each declaration for that device (visual panel values for
  * the same device live in the same variant and are kept); clear a
  * single value from its visual control.
+ *
+ * The declaration must visibly win: conflicting instance props
+ * (inline style) are first moved into the class base — desktop
+ * keeps their value there when the declaration targets another
+ * device, and shorthand sides the declaration does not name are
+ * preserved — then each declaration is written last in its target
+ * list, so it beats the moved props in the compiled cascade.
+ * Non-conflicting instance props are untouched.
  */
 export declare function applyElementCss(source: string, sectionIndex: number, css: string, device?: CssPanelDevice, nodePath?: string): string;
 /** This element's custom CSS for one device, as declarations text. */

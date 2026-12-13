@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.20.20] — Header/footer save, optional create, custom CSS applies (2026-12-13)
+
+- Header/Footer Builder save fixed: the design was spliced into the layout STYLE block (first bare HEADER/FOOTER), corrupting generated/template layouts and refusing every save. Search is now scoped after BODY; regression tests on generated + template layouts.
+- Create Website is optional: answer questions, start blank, or build your own theme. No required fields (name/type default). Created sites open immediately; editing/Builder/Themes work without a database (setup optional, any time). Selected site persists across reloads. Blank sites no longer link to ungenerated pages.
+- Custom CSS actually applies: Builder element CSS wins over inline instance props; header/footer item class/id/custom CSS are saved through the editor API (were stripped), button items honour custom CSS, unsupported properties error by name instead of silently dropping.
+- Builder Words save fixed (text path lock check). Refusal messages no longer repeat the same sentence.
+- QA: MAK Driving School homepage rebuilt inside Studio only (blank start, media upload of MAK images, header/footer custom design, Builder sections/prices, class + custom CSS colour verified on canvas).
+
 ## [3.20.19] — Builder heading / section / container fix (2026-12-13)
 
 - Heading is just a heading: the palette Heading no longer forces a supporting line under it (add a Text block only if you want one). Every navigator element now has its own Delete in both Studios — deleting the supporting line (or any one element) never deletes the heading or the rest of the block. Undo brings it back; locked elements still refuse.
