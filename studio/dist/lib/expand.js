@@ -223,6 +223,7 @@ function substituteProps(nodes, values, component, use, diagnostics) {
             case "Accordion":
             case "Countdown":
             case "OpenHours":
+            case "LiveContent":
             case "Custom":
             case "Steps":
             case "Mosaic":
@@ -966,7 +967,7 @@ const UNSETTABLE_PROP_NAMES = new Set([
     "SIDEBAR", "ROW", "COLUMNS", "CAROUSEL", "CALLBAR",
     "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "SLIDE",
     "FORM", "DATATABLE", "DATAFORM", "DATASTATS", "INCLUDE", "SLOT", "PAGES",
-    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "SHOP", "CUSTOM",
+    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "LIVECONTENT", "CALL", "SHOP", "CUSTOM",
     "PAYBUTTON", "PLAYGROUND", "PRESET", "USE", "FIELD",
 ]);
 /** Validate one COMPONENT's PROP declarations and template (KL3070/KL3071). */

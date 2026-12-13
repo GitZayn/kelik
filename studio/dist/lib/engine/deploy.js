@@ -134,7 +134,7 @@ export function deployPlan(target, files) {
         return {
             target,
             files: {
-                "vercel.json": `${JSON.stringify({ $schema: "https://openapi.vercel.sh/vercel.json", cleanUrls: true }, null, 2)}\n`,
+                "vercel.json": `${JSON.stringify({ $schema: "https://openapi.vercel.sh/vercel.json", cleanUrls: true, trailingSlash: true }, null, 2)}\n`,
             },
             command: ["vercel", "deploy", outDir, "--prod", "--yes"],
             toolAvailable: available,

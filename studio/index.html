@@ -9,53 +9,26 @@
 <link rel="stylesheet" href="./builder.css">
 </head>
 <body data-view="preview" data-screen="admin">
-<header class="topbar">
-  <div class="brand">
-    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="7" fill="#0B3D66"/><path d="M11 8v16M11 16l8-8M12.5 14.5L21 24" stroke="#F59E0B" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <div class="brand-text">
-      <strong>Kelik Studio</strong>
-      <span>the CMS · Kelik Builder inside</span>
-    </div>
-  </div>
-
-  <div class="top-group project-group">
-    <label class="field-label" for="projectName">Project</label>
-    <input id="projectName" class="text-input project-name" type="text" autocomplete="off">
-  </div>
-
-  <nav class="top-actions" aria-label="Studio actions">
-    <button id="briefBtn" class="btn btn-primary" type="button">Brief → Generate</button>
-    <button id="repairBtn" class="btn" type="button">Repair</button>
-    <button id="qaBtn" class="btn" type="button">QA</button>
-    <button id="deployBtn" class="btn" type="button">Deploy plan</button>
-    <details class="top-more">
-      <summary class="btn" aria-haspopup="menu">More</summary>
-      <div class="top-more-menu" role="menu">
-        <button id="downloadKelik" class="btn btn-quiet" type="button">Download .kelik</button>
-        <button id="downloadHtml" class="btn btn-quiet" type="button">Download HTML</button>
-        <button id="exportBtn" class="btn btn-quiet" type="button" title="Export the whole site (.zip) — content and settings, never logins or credentials">Export</button>
-        <button id="importBtn" class="btn btn-quiet" type="button" title="Import a whole-site export (.zip or .json), or an older pages-only project (.json)">Import</button>
-      </div>
-    </details>
-    <input id="importFile" type="file" accept=".zip,application/zip,application/json,.json" hidden>
-  </nav>
-</header>
-
 <div class="admin-shell">
   <nav class="side-nav" aria-label="Studio">
-    <!-- Sidebar mirrors the localhost editor Studio NAV exactly:
-         same order, groups and labels. Where one hosted screen
-         serves two editor entries (Edit/Builder canvas,
-         Comments/Users, Admin/Account & badge, Publish/Deploy
-         plan) both entries open that real screen. My Sites and
-         Extensions have no hosted screen yet, so they are not
-         listed rather than shown as dead buttons. Hosted-only
-         screens (Forms, SEO, Data tables, API, Site health,
-         Diagnostics, QA, Deploy plan, Source) sit after the
-         editor entries in their group. -->
+    <div class="brand">
+      <div class="brand-text">
+        <strong>Kelik Studio</strong>
+        <span>your websites, one home</span>
+      </div>
+    </div>
+    <!-- Sidebar = localhost editor Studio NAV exactly: same
+         order, groups, labels and icons. Hosted-only screens
+         (Forms, SEO, Data tables, Site health, Diagnostics,
+         QA, Deploy plan, Source) follow Account & badge in
+         System until the editor gains them. Edit/Builder are
+         the one hosted canvas; Comments/Users, Admin/Account
+         & badge and Publish/Deploy plan share one screen each,
+         titled by the entry clicked. -->
     <div class="side-group">
       <button class="tab-btn" type="button" role="tab" data-tab="dashboard">Dashboard</button>
-      <button class="side-btn" type="button" data-nav="create">Create Website</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="sites">My Sites</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="create">Create Website</button>
     </div>
     <div class="side-group">
       <p class="side-group-label">Content</p>
@@ -67,8 +40,6 @@
       <button class="tab-btn" type="button" role="tab" data-tab="media-edit">Media</button>
       <button class="tab-btn" type="button" role="tab" data-tab="manage">Comments</button>
       <button class="tab-btn" type="button" role="tab" data-tab="inbox">Form Inbox</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="forms">Forms</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="seo">SEO</button>
     </div>
     <div class="side-group">
       <p class="side-group-label">Appearance</p>
@@ -90,6 +61,7 @@
     <div class="side-group">
       <p class="side-group-label">System</p>
       <button class="tab-btn" type="button" role="tab" data-tab="deploy">Publish</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="extensions">Extensions</button>
       <button class="tab-btn" type="button" role="tab" data-tab="database">Database</button>
       <button class="tab-btn" type="button" role="tab" data-tab="api">Live API</button>
       <button class="tab-btn" type="button" role="tab" data-tab="manage">Users</button>
@@ -97,6 +69,8 @@
       <button class="tab-btn" type="button" role="tab" data-tab="settings">Admin</button>
       <button class="tab-btn" type="button" role="tab" data-tab="sitesettings">Site settings</button>
       <button class="tab-btn" type="button" role="tab" data-tab="settings">Account &amp; badge</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="forms">Forms</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="seo">SEO</button>
       <button class="tab-btn" type="button" role="tab" data-tab="data">Data tables</button>
       <button class="tab-btn" type="button" role="tab" data-tab="health">Site health</button>
       <button class="tab-btn" type="button" role="tab" data-tab="diagnostics">Diagnostics</button>
@@ -107,12 +81,43 @@
   </nav>
 
   <div class="admin-main">
-    <div class="builder-toolbar">
-      <button id="builderBack" class="btn btn-small" type="button">← Dashboard</button>
+  <header class="topbar">
+    <div class="topbar-site">
+      <label class="visually-hidden" for="projectName">Website name</label>
+      <input id="projectName" class="text-input project-name" type="text" autocomplete="off" aria-label="Website name">
+      <span id="draftBadge" class="topbar-draft" hidden>Draft changes</span>
+    </div>
+    <nav class="top-actions" aria-label="Studio actions">
+      <button id="viewSiteBtn" class="btn topbar-btn" type="button"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="9.5" r="2.5" transform="translate(0 2.5)"/></svg>View site</button>
+      <button id="topPublishBtn" class="btn topbar-btn topbar-publish" type="button"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Publish</button>
+      <details class="top-more">
+        <summary class="btn topbar-btn" aria-haspopup="menu">More</summary>
+        <div class="top-more-menu" role="menu">
+          <button id="briefBtn" class="btn btn-quiet" type="button">Brief → Generate</button>
+          <button id="repairBtn" class="btn btn-quiet" type="button">Repair</button>
+          <button id="qaBtn" class="btn btn-quiet" type="button">QA</button>
+          <button id="deployBtn" class="btn btn-quiet" type="button">Deploy plan</button>
+          <button id="downloadKelik" class="btn btn-quiet" type="button">Download .kelik</button>
+          <button id="downloadHtml" class="btn btn-quiet" type="button">Download HTML</button>
+          <button id="exportBtn" class="btn btn-quiet" type="button" title="Export the whole site (.zip) — content and settings, never logins or credentials">Export</button>
+          <button id="importBtn" class="btn btn-quiet" type="button" title="Import a whole-site export (.zip or .json), or an older pages-only project (.json)">Import</button>
+        </div>
+      </details>
+      <input id="importFile" type="file" accept=".zip,application/zip,application/json,.json" hidden>
+    </nav>
+  </header>
+    <div class="builder-head">
+      <div>
+        <h1 class="builder-title">Builder</h1>
+        <p class="builder-sub">Easy as 1-2-3: 1 Click anything on the page to select it (double-click text to type right there). 2 Change its words or look on the right, or drag a new block from the left onto the page (tapping it works too). 3 Everything saves as a draft by itself — press Publish when you are happy.</p>
+      </div>
       <div class="segmented builder-mode-toggle" role="group" aria-label="Builder layout">
         <button class="seg-btn" type="button" data-builder-mode="inside" aria-pressed="true" title="Builder inside Studio, with the Studio sidebar">Inside Studio</button>
         <button class="seg-btn" type="button" data-builder-mode="full" aria-pressed="false" title="Builder on its own full page, no Studio sidebar — more room for the canvas">Full page</button>
       </div>
+    </div>
+    <div class="builder-toolbar">
+      <button id="builderBack" class="btn btn-small" type="button">← Dashboard</button>
       <div class="top-group page-group">
         <label class="field-label" for="pageSelect">Page</label>
         <select id="pageSelect" class="select-input"></select>
@@ -126,9 +131,9 @@
       <div class="top-group">
         <span class="field-label" id="bpLabel">Preview</span>
         <div class="segmented" role="group" aria-labelledby="bpLabel">
-          <button class="seg-btn" type="button" data-bp="desktop">Desktop</button>
+          <button class="seg-btn" type="button" data-bp="desktop">Computer</button>
           <button class="seg-btn" type="button" data-bp="tablet">Tablet</button>
-          <button class="seg-btn" type="button" data-bp="mobile" title="390px phone preview">Mobile 390</button>
+          <button class="seg-btn" type="button" data-bp="mobile" title="390px phone preview">Phone</button>
         </div>
       </div>
 
@@ -171,7 +176,7 @@
 
       <aside class="panel panel-right" aria-label="Block properties">
         <section class="panel-block">
-          <h2>Block settings</h2>
+          <h2>Settings</h2>
           <div id="propPanel"></div>
         </section>
       </aside>
@@ -181,7 +186,63 @@
     <section class="bottom" aria-label="Details">
       <h1 id="screenTitle" class="screen-title">Dashboard</h1>
       <button id="bottomToggle" class="btn btn-small btn-quiet bottom-toggle" type="button" hidden>Hide</button>
-      <div id="tab-dashboard" class="tab-panel" hidden></div>
+      <div id="tab-dashboard" class="tab-panel tab-panel-plain" hidden></div>
+      <div id="tab-sites" class="tab-panel tab-panel-plain" hidden>
+        <p class="screen-sub">Every website you manage with Kelik. Pick one to edit, or create a new one.</p>
+        <div class="create-grid">
+          <div class="studio-card">
+            <h3 id="mySiteName">My Website</h3>
+            <p class="screen-sub" id="mySiteMeta">This website lives in this browser until its own database Studio is connected.</p>
+            <div class="shop-actions">
+              <button class="btn btn-primary" type="button" data-open-tab="dashboard">Open</button>
+              <button class="btn" type="button" data-open-nav="builder">Builder</button>
+              <button class="btn" type="button" data-open-tab="deploy">Publish</button>
+            </div>
+          </div>
+          <div class="studio-card">
+            <h3>Create a new website</h3>
+            <p class="screen-sub">Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards. Creating replaces the website in this browser — export first if you want to keep it.</p>
+            <div class="shop-actions">
+              <button class="btn btn-primary" type="button" data-open-tab="create">Create Website</button>
+              <button class="btn" type="button" data-open-tab="transfer">Import a website</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="tab-create" class="tab-panel tab-panel-plain" hidden>
+        <p class="screen-sub">Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards.</p>
+        <div class="create-grid">
+          <div class="studio-card">
+            <h3>Answer questions</h3>
+            <p class="screen-sub">Tell Kelik about the business and it builds the website for you. Every answer is optional — skip anything and change it later.</p>
+            <button class="btn btn-primary" type="button" data-create-mode="questions">Start the questions</button>
+          </div>
+          <div class="studio-card">
+            <h3>Start blank</h3>
+            <p class="screen-sub">A minimal website with one home page. No questions — add pages and blocks yourself in Edit and Builder.</p>
+            <button class="btn btn-primary" type="button" data-create-mode="blank">Create blank website</button>
+          </div>
+          <div class="studio-card">
+            <h3>Build my theme</h3>
+            <p class="screen-sub">Start blank and go straight to Themes, where you can make your own theme — colours, layout, header and footer — your way.</p>
+            <button class="btn btn-primary" type="button" data-create-mode="theme">Create and open Themes</button>
+          </div>
+        </div>
+        <p class="prop-empty">Creating a website replaces the one in this browser — export first (Export / Import) if you want to keep it.</p>
+      </div>
+      <div id="tab-extensions" class="tab-panel tab-panel-plain" hidden>
+        <p class="screen-sub">Extensions add features to this website. In this hosted copy they install into the website in this browser; on your own hosting the same screen installs into your website's Studio.</p>
+        <div class="studio-card">
+          <h3>Installed in this browser</h3>
+          <p class="prop-empty" id="extensionsEmpty">No extensions installed yet. The built-in screens — Shop, Booking, Forms, SEO and Live API — already cover the common extras; install an extension only when you need more.</p>
+          <div class="shop-actions">
+            <button class="btn" type="button" data-open-tab="shop">Open Shop</button>
+            <button class="btn" type="button" data-open-tab="booking">Open Booking</button>
+            <button class="btn" type="button" data-open-tab="forms">Open Forms</button>
+            <button class="btn" type="button" data-open-tab="api">Open Live API</button>
+          </div>
+        </div>
+      </div>
       <div id="tab-content-types" class="tab-panel" hidden></div>
       <div id="tab-media-edit" class="tab-panel" hidden></div>
       <div id="tab-theme-library" class="tab-panel" hidden></div>

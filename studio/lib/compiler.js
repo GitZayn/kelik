@@ -232,15 +232,32 @@ function compileInner(source, options = {}) {
                 // Live orders: a SHOP with no explicit ORDERS endpoint
                 // posts checkout orders to the owner's Live API, where
                 // totals are recalculated from database prices.
+                const liveBase = options.sql.apiUrl.replace(/\/+$/, "");
                 walkBody(ast.page.body?.children ?? [], (node) => {
-                    if (node.kind !== "Shop")
-                        return;
-                    if (!node.props.some((prop) => prop.name.toUpperCase() === "ORDERS")) {
-                        node.props.push({
-                            name: "ORDERS",
-                            value: `${options.sql.apiUrl.replace(/\/+$/, "")}/live/orders`,
-                            span: node.span,
-                        });
+                    if (node.kind === "Shop") {
+                        if (!node.props.some((prop) => prop.name.toUpperCase() === "ORDERS")) {
+                            node.props.push({
+                                name: "ORDERS",
+                                value: `${liveBase}/live/orders`,
+                                span: node.span,
+                            });
+                        }
+                    }
+                    // Live forms: a FORM with no ACTION and no declared
+                    // DESTINATIONs posts enquiries to the owner's Live
+                    // API inbox (readable in Studio's Live API screen)
+                    // instead of refusing to send. An explicit ACTION
+                    // (web3forms/https) or DESTINATION routing always wins.
+                    if (node.kind === "Form") {
+                        const names = (node.props ?? []).map((prop) => prop.name.toUpperCase());
+                        if (!names.includes("ACTION") && !names.includes("DESTINATION")) {
+                            node.props = node.props ?? [];
+                            node.props.push({
+                                name: "ACTION",
+                                value: `${liveBase}/live/forms`,
+                                span: node.span,
+                            });
+                        }
                     }
                 });
             }

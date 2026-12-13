@@ -50,7 +50,7 @@ const BODY_COMMANDS = new Set([
     ...CONTAINER_TAGS,
     ...Object.keys(PROP_BLOCK_KINDS),
     "FORM", "DATATABLE", "DATAFORM", "INCLUDE", "SLOT", "PAGES", "TABS",
-    "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL", "PAYBUTTON",
+    "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "LIVECONTENT", "CALL", "PAYBUTTON",
     "PLAYGROUND", "PRESET", "EFFECT",
     "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
     "AUDIO", "PULLQUOTE", "FOOTNOTES", "NOTE", "PAGEBREAK", "READMORE",
@@ -1647,7 +1647,7 @@ class Parser {
             return false;
         const specials = new Set([
             "FORM", "DATATABLE", "DATAFORM", "DATASTATS", "INCLUDE", "SLOT", "PAGES",
-            "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "CALL",
+            "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "LIVECONTENT", "CALL",
             "PAYBUTTON", "USE", "FIELD", "EFFECT",
         ]);
         if (specials.has(word))
@@ -2425,6 +2425,8 @@ class Parser {
             return this.parseCountdown();
         if (word === "OPENHOURS")
             return this.parseOpenHours();
+        if (word === "LIVECONTENT")
+            return this.parseLiveContent();
         if (word === "EFFECT")
             return this.parseEffect();
         if (word === "COUNTER")
@@ -3424,6 +3426,40 @@ class Parser {
         const { props, last } = this.parsePropBlockBody("OPENHOURS", opener);
         this.blockStack.pop();
         return { kind: "OpenHours", props, span: spanBetween(opener.span, last.span) };
+    }
+    /** Parse LIVECONTENT (3.20.24): LIVECONTENT "slug" + snapshot prop block. */
+    parseLiveContent() {
+        const opener = this.advance(); // LIVECONTENT
+        let slug = "";
+        let slugSpan;
+        let last = opener;
+        const slugToken = this.peek();
+        if (slugToken.kind === "String") {
+            this.advance();
+            slug = tokenText(slugToken);
+            slugSpan = slugToken.span;
+            last = slugToken;
+        }
+        else {
+            this.report("KL3184", `Expected a quoted content slug after LIVECONTENT, found ${describe(slugToken)}`, slugToken.span, {
+                description: 'Add the slug from Studio → Live API → Content: LIVECONTENT "welcome"',
+                edits: [{
+                        line: opener.span.endLine, column: opener.span.endColumn,
+                        endLine: opener.span.endLine, endColumn: opener.span.endColumn,
+                        newText: ' "welcome"',
+                    }],
+            });
+        }
+        if (slug !== "")
+            last = this.expectEndOfLine("LIVECONTENT", last);
+        this.blockStack.push("END LIVECONTENT");
+        const body = this.parsePropBlockBody("LIVECONTENT", opener);
+        this.blockStack.pop();
+        return {
+            kind: "LiveContent", slug, props: body.props,
+            span: spanBetween(opener.span, body.last.span),
+            ...(slugSpan ? { slugSpan } : {}),
+        };
     }
     /** Parse a COUNTER (spec 3.11): COUNTER "9.7" with optional prop block. */
     parseCounter() {

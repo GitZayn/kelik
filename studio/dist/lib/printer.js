@@ -370,6 +370,12 @@ function printBodyNode(node, level, out) {
             out.push(`${indent(level)}END CUSTOM`);
             return;
         }
+        case "LiveContent": {
+            out.push(`${indent(level)}LIVECONTENT ${quoted(node.slug)}`);
+            printProps(node.props, level + 1, out);
+            out.push(`${indent(level)}END LIVECONTENT`);
+            return;
+        }
         case "OpenHours": {
             out.push(`${indent(level)}OPENHOURS`);
             printProps(node.props, level + 1, out);

@@ -46,6 +46,7 @@ import {
   createMenu,
   deleteMenu,
   flattenMenu,
+  menuPageKey,
   moveMenuItem,
   removeMenuItem,
   renameMenu,
@@ -531,15 +532,31 @@ function renderMenus() {
   });
   $("#menuItemAdd")?.addEventListener("click", () => {
     try {
+      const label = $("#menuItemLabel").value.trim();
+      const url = $("#menuItemUrl").value.trim();
       state().siteTools = {
         ...t,
         menus: addMenuItem(t.menus, menu.id, {
-          label: $("#menuItemLabel").value,
-          url: $("#menuItemUrl").value,
+          label,
+          url,
           parentId: $("#menuItemParent").value || null,
         }),
       };
       bridge().save(); renderMenus();
+      // Same guidance as editor Studio: the item is saved, but
+      // only Apply writes it into pages — and a page address
+      // with no such page yet will refuse that Apply.
+      let note = "";
+      if (!/^(https?:\/\/|mailto:|tel:|#)/i.test(url)) {
+        const pathOnly = url.split(/[?#]/)[0];
+        const isFile = /\.[a-z0-9]+$/i.test(pathOnly) && !/\.(html?|kelik)$/i.test(pathOnly);
+        let key = menuPageKey(pathOnly);
+        if (key === "" || key === "index" || key === "home") key = "index";
+        if (!isFile && !pages().some((p) => menuPageKey(p.path) === key)) {
+          note = ` Note: “${url}” is not a page on this site yet — create that page first, or Apply will refuse while this menu is assigned to a location.`;
+        }
+      }
+      bridge().toast(`“${label}” added to “${menu.name}” — click Apply menus to write it into every page.${note}`);
     } catch (err) { fail(err); }
   });
   $$("[data-menu-move]", panel).forEach((btn) => btn.addEventListener("click", () => {

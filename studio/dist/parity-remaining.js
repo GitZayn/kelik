@@ -76,12 +76,17 @@ export function createRemainingScreens(ctx) {
     const help = helpTabs("dashboard");
     const helpTab = renderDashboard.helpTab || help[0]?.id;
     const toolbar = toolbarItems(role());
+    /* At-a-glance hrefs carry filters ("#/posts?status=draft",
+     * "#/shop/orders?status=pending") — match on the path part or
+     * those Open buttons silently land back on the Dashboard. */
     const tabFor = (href) => ({
       "#/dashboard": "dashboard", "#/pages": "pages", "#/posts": "posts",
-      "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "manage",
+      "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "media-edit",
       "#/media/upload": "media-edit", "#/comments": "manage",
-      "#/shop/orders": "shop", "#/search": "dashboard", "#/profile": "settings",
-    })[href];
+      "#/shop": "shop", "#/shop/products": "shop", "#/shop/orders": "shop",
+      "#/inbox": "inbox", "#/booking": "booking", "#/users": "manage",
+      "#/search": "dashboard", "#/profile": "settings",
+    })[String(href || "").split("?")[0]];
 
     const widgetHtml = {
       "at-a-glance": `<div class="shop-card"><h4>At a glance</h4>
@@ -110,18 +115,20 @@ export function createRemainingScreens(ctx) {
         <button class="btn btn-small" type="button" data-dash-open="themes">Theme presets</button></div>`,
     };
 
+    /* Localhost Dashboard order: sub, toolbar, Screen options +
+     * Help as open cards, then the widgets — two-column grid
+     * (studio.css). The shell owns the Dashboard heading. */
     panel.innerHTML =
-      `<div class="shop-card" role="toolbar" aria-label="Studio toolbar">` +
+      `<p class="screen-sub">Your site at a glance. Press <strong>Ctrl+K</strong> (Cmd+K on a Mac) anywhere in Studio to search screens and actions.</p>` +
+      localNote +
+      `<div class="dash-toolbar" role="toolbar" aria-label="Studio toolbar">` +
       toolbar.map((item) => `<button class="btn btn-small" type="button" data-toolbar="${esc(item.id)}" data-href="${esc(item.href)}">${esc(item.label)}</button>`).join(" ") +
       `</div>` +
-      `<h3>Dashboard</h3>` +
-      `<p>Your site at a glance. Press <strong>Ctrl+K</strong> (Cmd+K on a Mac) anywhere in Studio to search screens and actions.</p>` +
-      localNote +
-      `<details class="shop-card"><summary>Screen options</summary>
+      `<details class="shop-card dash-card" open><summary>Screen options</summary>
         <p>Choose which dashboard widgets show. Your choice is saved with your own account on this website.</p>
         ${DASHBOARD_WIDGETS.map((w) => `<label class="check-line"><input type="checkbox" data-widget-toggle="${esc(w.id)}"${options.hidden.includes(w.id) ? "" : " checked"}> ${esc(w.label)} — ${esc(w.description)}</label>`).join("")}
       </details>` +
-      `<details class="shop-card"><summary>Help</summary>
+      `<details class="shop-card dash-card" open><summary>Help</summary>
         <div role="tablist" aria-label="Dashboard help">
           ${help.map((t) => `<button class="btn btn-small" type="button" role="tab" aria-selected="${t.id === helpTab}" data-help-tab="${esc(t.id)}">${esc(t.label)}</button>`).join(" ")}
         </div>
@@ -265,7 +272,7 @@ export function createRemainingScreens(ctx) {
       if (!result) return;
       closeCommandPalette();
       if (result.item.href === "/") { toast("Publish, then open your live site address to view it."); return; }
-      openTab(TAB_FOR_HREF[result.item.href] || "dashboard");
+      openTab(TAB_FOR_HREF[String(result.item.href || "").split("?")[0]] || "dashboard");
     };
     input.addEventListener("input", () => {
       results = paletteResults(input.value);
