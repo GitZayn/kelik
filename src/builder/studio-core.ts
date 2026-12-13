@@ -2145,6 +2145,75 @@ function parseCssDeclarations(css: string): [string, string][] {
 }
 
 /**
+ * Instance props that would shadow a custom-CSS declaration.
+ * Instance props compile to an inline `style="…"`, which beats every
+ * class rule — base, media-query variant and :hover alike — so a
+ * declaration stored only in the studio-* class is invisible while a
+ * conflicting instance prop exists ("custom CSS apply nahi ho raha").
+ * !important is refused by design, so the fix is to move the
+ * conflicting instance props into the studio-* class base (see
+ * applyElementCss), where the declaration — written after them, or
+ * into a later-emitted variant — wins the cascade.
+ *
+ * Groups are shorthand/longhand families: an inline `padding:…`
+ * shadows a class `padding-top:…`, and an inline `padding-top:…`
+ * shadows one side of a class `padding:…`, so both directions
+ * conflict. A few props emit another property as a side effect
+ * (WRAP emits display, STROKE emits color, ELLIPSIS emits overflow,
+ * STICKY emits position) and conflict the same way.
+ */
+const ELEMENT_CSS_CONFLICT_GROUPS: readonly (readonly string[])[] = [
+  ["PADDING", "PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT"],
+  ["MARGIN", "MARGINTOP", "MARGINRIGHT", "MARGINBOTTOM", "MARGINLEFT"],
+  ["BORDER", "BORDERTOP", "BORDERRIGHT", "BORDERBOTTOM", "BORDERLEFT"],
+  ["DISPLAY", "WRAP"],
+  ["COLOR", "STROKE"],
+  ["OVERFLOW", "ELLIPSIS"],
+  ["PLACEMENT", "STICKY"],
+];
+
+/**
+ * Directional conflicts: an inline BACKGROUND shorthand resets
+ * background-size/-position, shadowing class longhands — but an
+ * inline size/position (or background image layer) over a class
+ * BACKGROUND is the user's own layering and is kept.
+ */
+const ELEMENT_CSS_EXTRA_CONFLICTS: Record<string, readonly string[]> = {
+  BGSIZE: ["BACKGROUND"],
+  BGPOSITION: ["BACKGROUND"],
+};
+
+/** Breakpoint instance props whose generated mobile rule is emitted
+ * after the studio-* mobile variant, mapped to the prop they set. */
+const ELEMENT_CSS_MOBILE_PROPS: Record<string, string> = {
+  PADDING: "PADDINGSMALL",
+  PADDINGTOP: "PADDINGSMALL",
+  PADDINGRIGHT: "PADDINGSMALL",
+  PADDINGBOTTOM: "PADDINGSMALL",
+  PADDINGLEFT: "PADDINGSMALL",
+  SIZE: "SIZESMALL",
+  WIDTH: "WIDTHSMALL",
+  HEIGHT: "HEIGHTSMALL",
+};
+
+function elementCssConflicts(declared: string): Set<string> {
+  const out = new Set<string>([declared, ...(ELEMENT_CSS_EXTRA_CONFLICTS[declared] ?? [])]);
+  for (const group of ELEMENT_CSS_CONFLICT_GROUPS) {
+    if (group.includes(declared)) for (const name of group) out.add(name);
+  }
+  return out;
+}
+
+/** Upsert moving the prop to the end, so it is emitted after every
+ * prop already in the list (shorthand/longhand order decides). */
+function upsertPropLast(props: Prop[], name: string, value: string, span: SourceSpan): void {
+  for (let i = props.length - 1; i >= 0; i -= 1) {
+    if (props[i].name === name) props.splice(i, 1);
+  }
+  props.push({ name, value, span });
+}
+
+/**
  * Per-element custom CSS (declarations only, no selector). Stored in
  * the element's generated studio-* class — base for desktop, the
  * TABLET/MOBILE/HOVER variant for the other targets — so it travels
@@ -2152,6 +2221,14 @@ function parseCssDeclarations(css: string): [string, string][] {
  * upserts each declaration for that device (visual panel values for
  * the same device live in the same variant and are kept); clear a
  * single value from its visual control.
+ *
+ * The declaration must visibly win: conflicting instance props
+ * (inline style) are first moved into the class base — desktop
+ * keeps their value there when the declaration targets another
+ * device, and shorthand sides the declaration does not name are
+ * preserved — then each declaration is written last in its target
+ * list, so it beats the moved props in the compiled cascade.
+ * Non-conflicting instance props are untouched.
  */
 export function applyElementCss(
   source: string,
@@ -2166,14 +2243,65 @@ export function applyElementCss(
   const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
   const def = ensureStudioClass(page, section, sectionIndex, nodePath);
   const span = section.span ?? FALLBACK_SPAN;
-  if (device === "desktop") {
-    for (const [name, value] of decls) upsertProp(def.props, name, value, span);
-  } else {
-    const variant = def.variants[device] ?? { props: [], span };
-    def.variants[device] = variant;
-    for (const [name, value] of decls) upsertProp(variant.props, name, value, span);
-    if (variant.props.length === 0) delete def.variants[device];
+  const props = elementProps(section) ?? [];
+  const conflicts = new Set<string>();
+  for (const [name] of decls) {
+    for (const conflict of elementCssConflicts(name)) conflicts.add(conflict);
   }
+  // Move conflicting instance props into the class base, in their
+  // original order, so the cascade they produced inline is kept —
+  // minus the shadow they cast over the new declarations.
+  const moved = props.filter((prop) => conflicts.has(prop.name));
+  if (moved.length > 0) {
+    const kept = props.filter((prop) => !conflicts.has(prop.name));
+    props.length = 0;
+    props.push(...kept);
+    for (const prop of moved) {
+      const value = typeof prop.value === "boolean" ? (prop.value ? "TRUE" : "FALSE") : prop.value;
+      upsertPropLast(def.props, prop.name, value, span);
+    }
+  }
+  const target =
+    device === "desktop"
+      ? def.props
+      : (def.variants[device] ??= { props: [], span }).props;
+  // A mobile declaration also loses to the generated rule from a
+  // *SMALL instance prop (emitted after class variants): fold that
+  // value into the mobile variant first, under the declaration.
+  if (device === "mobile") {
+    for (const [name] of decls) {
+      const smallName = ELEMENT_CSS_MOBILE_PROPS[name];
+      if (smallName === undefined) continue;
+      const at = props.findIndex((prop) => prop.name === smallName);
+      if (at === -1) continue;
+      const [small] = props.splice(at, 1);
+      const baseName = name.startsWith("PADDING") ? "PADDING" : name;
+      if (typeof small.value === "string") upsertPropLast(target, baseName, small.value, span);
+    }
+  }
+  // HIDE compiles to a generated display:none emitted after class
+  // variants; a display declaration for a hidden device must win,
+  // so drop HIDE and keep the other device hidden via its variant.
+  if (device !== "desktop" && decls.some(([name]) => name === "DISPLAY")) {
+    const at = props.findIndex((prop) => prop.name === "HIDE");
+    const hide = at === -1 ? "" : String(props[at].value).trim().toLowerCase();
+    const hidesDevice =
+      (device === "mobile" && (hide === "small" || hide === "mid")) ||
+      (device === "tablet" && hide === "mid");
+    if (hidesDevice) {
+      props.splice(at, 1);
+      if (hide === "mid" && (device === "mobile" || device === "tablet")) {
+        const other = device === "mobile" ? "tablet" : "mobile";
+        const variant = def.variants[other] ?? { props: [], span };
+        def.variants[other] = variant;
+        if (!variant.props.some((prop) => prop.name === "DISPLAY")) {
+          upsertPropLast(variant.props, "DISPLAY", "none", span);
+        }
+      }
+    }
+  }
+  for (const [name, value] of decls) upsertPropLast(target, name, value, span);
+  if (device !== "desktop" && target.length === 0) delete def.variants[device];
   return preserveLayerMeta(source, print(ast));
 }
 
