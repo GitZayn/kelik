@@ -470,6 +470,8 @@ export type SceneNode = {
 } & IxFields) | ({
     t: "in";
     name: string;
+    /** Visible label (LABEL prop / humanised NAME); name is the key. */
+    lab?: string;
     type: string;
     ph: string;
     req: number;

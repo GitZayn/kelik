@@ -49,6 +49,7 @@ import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
 import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtrasTags } from "../head-extras.js";
+import { globalCssStyleTag } from "../global-css.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
 import { queryBindings } from "./query.js";
 import { customFallbackLabel, customHeightPx, customTitle, proofCustomClaim } from "../custom.js";
@@ -1243,6 +1244,8 @@ function scenePropBlock(node, inForm, ec, sc = { rules: new Map(), classes: new 
             const input = {
                 t: "in",
                 name: propString(props, "NAME") ?? "field",
+                lab: propString(props, "LABEL") ??
+                    (propString(props, "NAME") ?? "field").replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
                 type,
                 ph: propString(props, "PLACEHOLDER") ?? "",
                 req: propTruthy(props, "REQUIRED") ? 1 : 0,
@@ -1435,6 +1438,22 @@ function sceneNode(node, inForm, registry, ec, sc = { rules: new Map(), classes:
         }
         case "Container": {
             if (node.tag === "CAROUSEL") {
+                // Content slides (DIV/SECTION) and BIND rows (reviews
+                // carousel) have no canvas slide scene: render them as a
+                // stacked box so the content, mirror and live-binding
+                // proof all survive on the canvas target. Arrows/dots are
+                // an html-target feature; canvas shows every card.
+                if (node.children.some((c) => c.kind !== "Slide")) {
+                    const st = boxStyle("CAROUSEL", node.props ?? [], sc);
+                    const box = {
+                        t: "box",
+                        k: "stack",
+                        c: node.children.map((c) => sceneNode(c, inForm, registry, ec, sc, dc, pc, xc)),
+                        ...(st ? { st } : {}),
+                    };
+                    attachIx(box, node.props ?? [], xc);
+                    return box;
+                }
                 const st = boxStyle("CAROUSEL", node.props ?? [], sc);
                 const slides = node.children
                     .filter((c) => c.kind === "Slide")
@@ -2261,14 +2280,14 @@ function mirrorNode(node, ctx) {
         case "in": {
             ctx.field += 1;
             const id = node.id ?? `kelik-f-${ctx.field}`;
-            const label = `<label for="${escapeAttr(id)}">${escapeHtml(node.name)}</label>`;
+            const label = `<label for="${escapeAttr(id)}">${escapeHtml(node.lab ?? node.name)}</label>`;
             const fieldAttr = ` data-kelik-field="${escapeAttr(fieldSlug(node.name))}"`;
             const wrap = (inner) => node.sif ? `<div${mirrorIx(node, false)}>${inner}</div>` : inner;
             if (node.type === "PILLS") {
                 const pills = (node.opts ?? [])
                     .map((o) => `<label><input type="checkbox" name="${escapeAttr(fieldSlug(node.name))}" value="${escapeAttr(o)}"${fieldAttr}${node.req ? ` data-required="1"` : ""}>${escapeHtml(o)}</label>`)
                     .join("");
-                return wrap(`<fieldset${node.req ? ` data-required="1"` : ""}><legend>${escapeHtml(node.name)}</legend>${pills}</fieldset>`);
+                return wrap(`<fieldset${node.req ? ` data-required="1"` : ""}><legend>${escapeHtml(node.lab ?? node.name)}</legend>${pills}</fieldset>`);
             }
             if (node.type === "SELECT") {
                 const opts = (node.opts ?? [])
@@ -3393,7 +3412,7 @@ ${feat.pill ? `  if(n.bg){var m=pillMetrics(n),ef=n.full||(W<=760&&n.mob&&n.mob.
 ${feat.img ? ` if(n.t==='img'){var iw,ih,nw0=n.nw||0,nh0=n.nh||0;if(!nw0){var im0=imgFor(n.src);nw0=im0._kw||im0.naturalWidth;nh0=im0._kh||im0.naturalHeight}var asp2=pickAspect(n),ew=(W<=760&&n.wS)?n.wS:n.w,eh=(W<=760&&n.hS)?n.hS:n.h;if(asp2){iw=ew?Math.min(ew,w):w;ih=iw*asp2[1]/asp2[0]}else if(n.fit){iw=ew?Math.min(ew,w):w;ih=eh;if(W<760&&!n.hS)ih=Math.min(ih,Math.round(iw*1.2))}else{if(ew){iw=Math.min(ew,w)}else if(nw0){iw=Math.min(nw0,w)}else{iw=Math.min(w,640)}if(eh){ih=eh*(iw/(ew||iw))}else if(nw0){ih=iw*nh0/nw0}else{ih=Math.min(360,iw*0.5625)}}var im=imgFor(pickSrc(n.vars,n.src,iw*DPR));items.push({k:'img',x:alignX(AL||T.align,x,w,iw),y:y,w:iw,h:ih,im:im,alt:n.alt,r:n.r||0,r4:n.r4||null,fit:n.fit?1:0,pos:n.pos||0,posx:(W<=760&&n.posSx!==undefined)?n.posSx:(W<=1024&&n.posMx!==undefined)?n.posMx:(n.posx!==undefined?n.posx:0.5),posy:(W<=760&&n.posSy!==undefined)?n.posSy:(W<=1024&&n.posMy!==undefined)?n.posMy:(n.posy!==undefined?n.posy:(n.pos===0?0:n.pos===2?1:0.5)),bd:n.bd||'',shx:n.shx||'',hov:n.hov||null,act2:n.act2||null,foc:n.foc||null,n:n});return y+ih+(T.spc>=0?T.spc:14)}` : ""}
 ${feat.vid ? ` if(n.t==='vid'){var vw=Math.min(w,800),vh=n.aud?64:vw*0.5625;items.push({k:'vid',x:alignX(T.align,x,w,vw),y:y,w:vw,h:vh,n:n});hits.push({x:alignX(T.align,x,w,vw),y:y,w:vw,h:vh,kind:${feat.vlight ? `n.lb?'vidlb':'vid'` : `'vid'`},n:n});return y+vh+14}
 ` : ""}
- if(n.t==='in'){${feat.pills ? `if(n.type==='PILLS'){var plfs=n.ls||T.base-2,pllh=plfs*1.6;items.push({k:'tx',lines:[{s:n.name,x:x,y:y+(pllh-plfs*1.117)/2}],font:font(plfs,800),color:FG||T.fg,ls:0});var py2=y+pllh+7,px2=x,rowH2=48;var chosen=String(n.v||'').split(',').filter(Boolean);cx.font=font(T.base,1);cx.letterSpacing='0px';for(var poi=0;poi<(n.opts||[]).length;poi++){var opt=n.opts[poi];var ow2=cx.measureText(opt).width+52;if(px2+ow2>x+w&&px2>x){px2=x;py2+=rowH2+10}items.push({k:'pillopt',x:px2,y:py2,w:ow2,h:rowH2,txt:opt,on:chosen.indexOf(opt)>=0?1:0,n:n});hits.push({x:px2,y:py2,w:ow2,h:rowH2,kind:'pill',n:n,val:opt,fo:(n.fo||0)+poi});px2+=ow2+10}return py2+rowH2}` : ""}if(T.spc<0&&!n.hgt&&!n.pad&&!n.sz){var iw2=Math.min(560,w);items.push({k:'tx',lines:[{s:n.name,x:x,y:y}],font:font(T.base-2,1),color:T.fg,ls:0});y+=T.base+2;items.push({k:'in',x:x,y:y,w:iw2,h:40,n:n});var hi=hits.length;hits.push({x:x,y:y,w:iw2,h:40,kind:'in',n:n});if(firstInput<0)firstInput=hi;return y+52}var lfs2=n.ls||T.base-2,llh2=lfs2*1.6;items.push({k:'tx',lines:[{s:n.name,x:x,y:y+(llh2-lfs2*1.117)/2}],font:font(lfs2,800),color:FG||T.fg,ls:0});var iy=y+llh2+7,ih2=n.hgt||(n.type==='TEXTAREA'?130:52);items.push({k:'in',x:x,y:iy,w:w,h:ih2,n:n});var hi2=hits.length;hits.push({x:x,y:iy,w:w,h:ih2,kind:'in',n:n});if(firstInput<0)firstInput=hi2;if(SELN===n&&n.opts){var oy=iy+ih2+4;for(var oi=0;oi<n.opts.length;oi++){hits.push({x:x,y:oy+oi*40,w:w,h:40,kind:'selopt',n:n,val:n.opts[oi]})}}return iy+ih2}
+ if(n.t==='in'){${feat.pills ? `if(n.type==='PILLS'){var plfs=n.ls||T.base-2,pllh=plfs*1.6;items.push({k:'tx',lines:[{s:n.lab||n.name,x:x,y:y+(pllh-plfs*1.117)/2}],font:font(plfs,800),color:FG||T.fg,ls:0});var py2=y+pllh+7,px2=x,rowH2=48;var chosen=String(n.v||'').split(',').filter(Boolean);cx.font=font(T.base,1);cx.letterSpacing='0px';for(var poi=0;poi<(n.opts||[]).length;poi++){var opt=n.opts[poi];var ow2=cx.measureText(opt).width+52;if(px2+ow2>x+w&&px2>x){px2=x;py2+=rowH2+10}items.push({k:'pillopt',x:px2,y:py2,w:ow2,h:rowH2,txt:opt,on:chosen.indexOf(opt)>=0?1:0,n:n});hits.push({x:px2,y:py2,w:ow2,h:rowH2,kind:'pill',n:n,val:opt,fo:(n.fo||0)+poi});px2+=ow2+10}return py2+rowH2}` : ""}if(T.spc<0&&!n.hgt&&!n.pad&&!n.sz){var iw2=Math.min(560,w);items.push({k:'tx',lines:[{s:n.lab||n.name,x:x,y:y}],font:font(T.base-2,1),color:T.fg,ls:0});y+=T.base+2;items.push({k:'in',x:x,y:y,w:iw2,h:40,n:n});var hi=hits.length;hits.push({x:x,y:y,w:iw2,h:40,kind:'in',n:n});if(firstInput<0)firstInput=hi;return y+52}var lfs2=n.ls||T.base-2,llh2=lfs2*1.6;items.push({k:'tx',lines:[{s:n.lab||n.name,x:x,y:y+(llh2-lfs2*1.117)/2}],font:font(lfs2,800),color:FG||T.fg,ls:0});var iy=y+llh2+7,ih2=n.hgt||(n.type==='TEXTAREA'?130:52);items.push({k:'in',x:x,y:iy,w:w,h:ih2,n:n});var hi2=hits.length;hits.push({x:x,y:iy,w:w,h:ih2,kind:'in',n:n});if(firstInput<0)firstInput=hi2;if(SELN===n&&n.opts){var oy=iy+ih2+4;for(var oi=0;oi<n.opts.length;oi++){hits.push({x:x,y:oy+oi*40,w:w,h:40,kind:'selopt',n:n,val:n.opts[oi]})}}return iy+ih2}
 ${feat.bind ? " if(n.t==='bind'){return layKids(n,x,w,y)}\n" : ""} if(n.t==='form'){if(formY<0)formY=y;var fy=y;if(n.title)fy=addText(n.title,{s:T.h2.s,b:T.h2.w,c:T.h2.c,a:T.h2.a,lh:T.h2.lh,ls:T.h2.ls,tr:T.h2.tr,hd:1},x,w,fy+8,10);${feat.wizard ? `if(n.wiz&&n.steps&&n.steps.length){var wcur=n._step||0;if(wcur<0||wcur>=n.steps.length)wcur=0;n._step=wcur;fy=addText('Step '+(wcur+1)+' of '+n.steps.length,{s:T.base,b:1,c:FG||T.fg,a:'left',lh:1.4,ls:0,tr:0},x,w,fy,6);items.push({k:'wizbar',x:x,y:fy,w:w,h:6,frac:(wcur+1)/n.steps.length});fy+=18;fy=addText(n.steps[wcur].label,{s:T.h3.s,b:T.h3.w,c:FG||T.h3.c,a:'left',lh:T.h3.lh,ls:T.h3.ls,tr:T.h3.tr,hd:1},x,w,fy,8);for(var wsi=0;wsi<n.steps[wcur].c.length;wsi++){fy=lay(n.steps[wcur].c[wsi],x,w,fy);if(T.spc>=0&&n.steps[wcur].c[wsi].t==='in')fy+=16}for(var woi=0;woi<n.c.length;woi++)fy=lay(n.c[woi],x,w,fy);var prevTxt=n.prevL||'Previous',nextTxt=n.nextL||'Next';var pm2=btnMetrics({x:prevTxt}),nm2=btnMetrics({x:nextTxt});var pw3=Math.max(120,pm2.w),nw3=Math.max(120,nm2.w);items.push({k:'cbtn2',x:x,y:fy,w:pw3,h:48,txt:prevTxt,dis:wcur===0?1:0});hits.push({x:x,y:fy,w:pw3,h:48,kind:'wizprev',n:n,fo:(n.fo||0)+900});if(wcur<n.steps.length-1){items.push({k:'cbtn2',x:x+pw3+12,y:fy,w:nw3,h:48,txt:nextTxt,primary:1});hits.push({x:x+pw3+12,y:fy,w:nw3,h:48,kind:'wiznext',n:n,fo:(n.fo||0)+901})}fy+=62;if(n.msg)fy=addText(n.msg,{s:T.p.s,b:1,c:n.st===2?'#137333':n.st===3?'#d93025':T.p.c,a:'left',lh:1.5},x,w,fy,12);else if(n.done)fy=addText('Thank you! Your message has been received.',{s:T.p.s,b:1,c:'#137333',a:'left',lh:1.5},x,w,fy,12);return fy+(T.spc>=0?T.spc:10)}` : ""}if(n.cols===2&&W>=760){var fgap=n.gap||16,fcw=(w-fgap)/2,rowY=fy,rowB=fy,col=0;for(var fi3=0;fi3<n.c.length;fi3++){var fc=n.c[fi3];if(fc.t==='in'&&!fc.full){var fx2=x+col*(fcw+fgap);var fb2=lay(fc,fx2,fcw,rowY);if(fb2>rowB)rowB=fb2;col++;if(col>=2){col=0;rowY=rowB+fgap;rowB=rowY}}else{if(col>0){col=0;rowY=rowB+fgap;rowB=rowY}var fb3=lay(fc,x,w,rowY);rowY=fb3+fgap;rowB=rowY}}fy=col>0?rowB:rowY-fgap}else{for(var i2=0;i2<n.c.length;i2++){fy=lay(n.c[i2],x,w,fy);if(T.spc>=0&&n.c[i2].t==='in')fy+=16}}if(n.msg)fy=addText(n.msg,{s:T.p.s,b:1,c:n.st===2?'#137333':n.st===3?'#d93025':T.p.c,a:'left',lh:1.5},x,w,fy,12);else if(n.done)fy=addText('Thank you! Your message has been received.',{s:T.p.s,b:1,c:'#137333',a:'left',lh:1.5},x,w,fy,12);return fy+(T.spc>=0?T.spc:10)}
 ${feat.quote ? ` if(n.t==='quote'){var qf='italic '+font(T.p.s,0),qlh=Math.round(T.p.s*1.4),qlines=wrap(n.x,qf,w-20,0),qout=[];for(var qi=0;qi<qlines.length;qi++)qout.push({s:qlines[qi],x:x+16,y:y+qi*qlh});var qh=qlines.length*qlh;items.push({k:'bar',x:x,y:y,w:4,h:qh});items.push({k:'tx',lines:qout,font:qf,color:T.p.c,ls:0});var qy=y+qh+4;if(n.attr)qy=addText('\\u2014 '+n.attr,{s:T.base-2,b:0,c:T.p.c,a:'left',lh:1.5},x+16,w-16,qy,8);return qy+10}
 ` : ""}
@@ -4596,6 +4615,9 @@ export function assembleCanvas(ast, registry, options = {}) {
         : "";
     html += `<style>${fontCss}${options.edit ? shellCss(feat0.callbar, theme.bg) + EDIT_CSS + dataCss : shellCss(feat0.callbar, theme.bg) + dataCss}</style>`;
     html += `<noscript><style>${options.edit ? NOSCRIPT_CSS + "#kelik-editbar{display:none}" : NOSCRIPT_CSS}</style></noscript>`;
+    // Site-wide custom CSS (Reader/mirror + shell; the canvas
+    // drawing itself is not CSS-styled).
+    html += globalCssStyleTag(ast);
     html += "</head><body>";
     html += `<a class="k-skip" href="#kelik-text">Skip to content</a>`;
     html += READER_BUTTON;

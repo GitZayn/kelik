@@ -179,8 +179,8 @@ export class LocalStore {
     }
     async writeAsset(relPath, bytes) {
         const rel = safeRelPath(relPath);
-        if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-            throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+        if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+            throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
         }
         const absolute = this.resolve(rel);
         mkdirSync(path.dirname(absolute), { recursive: true });
@@ -188,8 +188,8 @@ export class LocalStore {
     }
     async deleteAsset(relPath) {
         const rel = safeRelPath(relPath);
-        if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-            throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+        if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+            throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
         }
         const absolute = this.resolve(rel);
         if (!existsSync(absolute))
@@ -218,7 +218,7 @@ export class LocalStore {
         rmSync(absolute, { force: true });
     }
     listAssets() {
-        return this.listFiles("").filter((p) => (p.startsWith("assets/") || p.startsWith("images/")) && !p.endsWith(".json"));
+        return this.listFiles("").filter((p) => (p.startsWith("assets/") || p.startsWith("images/") || p.startsWith("fonts/")) && !p.endsWith(".json"));
     }
     readAsset(relPath) {
         // Preview assets: project assets/ first, then the published
@@ -297,7 +297,7 @@ export class LocalStore {
         // Copy the asset trees into the published site (uploads,
         // library originals and responsive variants — spec 3.13;
         // mirrors `kelik build`).
-        for (const folder of ["assets", "images"]) {
+        for (const folder of ["assets", "images", "fonts"]) {
             const from = path.join(this.root, folder);
             if (!existsSync(from))
                 continue;

@@ -52,7 +52,7 @@ export function adminFiles(project) {
     files["admin/config.json"] = `${JSON.stringify(config, null, 2)}\n`;
     return files;
 }
-const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'; base-uri 'self'; form-action 'self' https:";
+const STATIC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; frame-ancestors 'self'; base-uri 'self'; form-action 'self' https:";
 const STATIC_HEADERS = [
     ["Content-Security-Policy", STATIC_CSP],
     ["Strict-Transport-Security", "max-age=31536000; includeSubDomains"],

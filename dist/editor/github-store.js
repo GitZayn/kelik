@@ -143,16 +143,16 @@ export class GitHubStore {
     }
     async writeAsset(relPath, bytes) {
         const rel = safeRelPath(relPath);
-        if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-            throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+        if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+            throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
         }
         this.uploads.set(rel, bytes);
         this.pendingDeletes.delete(rel);
     }
     async deleteAsset(relPath) {
         const rel = safeRelPath(relPath);
-        if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-            throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+        if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+            throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
         }
         this.uploads.delete(rel);
         this.pendingDeletes.add(rel);
@@ -168,7 +168,7 @@ export class GitHubStore {
     listAssets() {
         const fromTree = (this.treeCache ?? []).map((e) => e.path);
         const all = new Set([...fromTree, ...this.uploads.keys()]);
-        return [...all].filter((p) => (p.startsWith("assets/") || p.startsWith("images/")) &&
+        return [...all].filter((p) => (p.startsWith("assets/") || p.startsWith("images/") || p.startsWith("fonts/")) &&
             !p.endsWith(".json") &&
             !this.pendingDeletes.has(p));
     }

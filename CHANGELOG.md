@@ -1,5 +1,28 @@
 # Changelog
 
+## [3.20.23] — Install setup, reviews plugin, global CSS, custom fonts (2026-12-13)
+
+- **Install-time setup**: Studio asks for the database and the site details (website name, admin email, username, password) once, at install — the database is installed (tables auto-created) and the owner login stored in it. Opening Studio afterwards never asks for the database again; the post-open database banner and onboarding database steps are gone.
+
+- **Your own fonts**: Appearance → Customizer / Global Styles (both Studios) gains a font upload (.woff2/.woff/.ttf/.otf, 5 MB, real-font magic-byte check — renamed files refused). The file ships with the site in `fonts/`, the family joins the heading/body font lists and the Builder font library, and every uploaded weight/style gets a `FONT` declaration on every page so classes/global CSS can use it too. Editor route `POST /fonts/upload` (manage-settings), hosted keeps the file in the browser copy and exports/imports it as a real binary; removal clears stale declarations.
+- **Google Fonts**: the customizer list now offers the full Google set (Inter, Poppins, Montserrat, Open Sans, Roboto, Lato, Work Sans, DM Sans, Lora, Playfair Display, Merriweather, Oswald, Bebas Neue, Caveat) and loads each family's full weight range (e.g. Montserrat 400–800, previously only 400/700). Published-site and editor CSPs now allow fonts.googleapis.com/fonts.gstatic.com, which previously blocked Google fonts from loading at all.
+- `LIST MARKER "check"` gains `MARKERCOLOR "#RRGGBB"` — tick circles in any colour (pink ticks on one price card, blue on the next).
+- Builder palette (81 blocks): **Floating WhatsApp button** (fixed bottom-corner chat button) and **Photo card with badge** (badge label over the photo corner, e.g. PASSED on a pass photo).
+
+
+- Global custom CSS: one place for the whole website's CSS (Appearance → Customizer / Global Styles in both Studios) — textarea + save stamps HEAD `GLOBALCSS` lines into the layout (or every page, blog included), emitted after Kelik's CSS on every compiled page and the Builder canvas preview, overriding the defaults. @import, external url()s and javascript: URLs refused in plain language (KL3183); proof claims the CSS unverified and verify recomputes it. Default global CSS shipped: responsive `.container` (mobile full width, tablet max 720px, desktop max 1140px) / `.container-fluid`, `.flex-row` / `.flex-col`, and the `.row` + `.col-N` / `.col-md-N` / `.col-sm-N` media-query column system — only classes a page uses are emitted, and user global CSS overrides any of it.
+
+- **Google Reviews plugin**:
+
+- New declarative extension `examples/extensions/google-reviews` (v1.0.2): EXCELLENT header with the Google "G", star row, configurable based-on count, and review cards (initials avatar circle, reviewer, stars, text, source line) in an arrows+dots carousel, driven by an editable `google-reviews` data table. Honest placeholder seed — real reviews only. Passes the full extension gauntlet (0 external requests).
+- Builder palette gains a **Google reviews** block (Engagement) with the same design as editable placeholder cards.
+- Named icon `ICON "google"` renders the four-colour Google G as inline SVG on LINK/BUTTON (no external request).
+- `BIND` inside `CAROUSEL` now turns each data row into a slide (empty table shows its EMPTY note as one slide; a LIVE bind warns it is snapshot-only in a carousel).
+- Proof fix: form visible-text tokens now use the field LABEL (humanised NAME fallback) like the renderer, instead of the raw NAME key — pages with labelled forms (e.g. MAK enquiry form) failed `kelik verify` visible-hash and blocked extension installs.
+- MAK test site: plugin installed, homepage reviews section replaced with `USE "GoogleReviews"` (based-on 814, the site's existing 6 real review texts; real reviewer names/initials/dates verified from the live widget — no invented names).
+
+- **MAK exactness engine fixes**: full-bleed sections are truly edge-to-edge (the site-wide wrap max-width no longer overrides them) and the header social nav no longer clips its first icon.
+
 ## [3.20.22] — Menus, columns, container width, headers per page (2026-12-13)
 
 - Menus apply fixed: applying a menu (including a home item pointing at the builder page) no longer refused by the safety check with a duplicated unreadable-page message; header save no longer refuses a home link as a missing page.

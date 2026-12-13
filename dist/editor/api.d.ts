@@ -136,6 +136,8 @@ export declare class EditorApi {
     private parityContentStore;
     private parityThemeLibrary;
     private paritySiteEditor;
+    /** Uploaded custom fonts (fonts/ in the project) as library entries. */
+    private customFontEntries;
     /** Project .kelik files map (pages, layouts, partials). */
     private projectFiles;
     private parityBundle;
@@ -165,6 +167,10 @@ export declare class EditorApi {
     /** Record the choice in kelik.json (identifiers only, never secrets). */
     private recordDatabaseChoice;
     private parseSqlForm;
+    /** Install the chosen database into a site (one time, permanent).
+     * Used by the install-time setup wizard AND the Database screen,
+     * so the database is set up once at install and never asked again. */
+    private installDatabase;
     private databaseRoutes;
     private inboxRowToEnquiry;
     private localInboxFile;

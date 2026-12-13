@@ -51,7 +51,7 @@ export interface EditorStore {
     /**
      * Write a binary asset at an exact project-relative path
      * (spec 3.13 media library: variants, crop replacements).
-     * The path must live under assets/ or images/.
+     * The path must live under assets/, images/ or fonts/ (custom fonts).
      */
     writeAsset(relPath: string, bytes: Buffer): Promise<void>;
     /**
@@ -66,7 +66,7 @@ export interface EditorStore {
      * file; GitHub-backed stores record it for the next publish.
      */
     deleteSource(relPath: string): Promise<void>;
-    /** Binary asset paths under assets/ and images/ (spec 3.13). */
+    /** Binary asset paths under assets/, images/ and fonts/ (spec 3.13). */
     listAssets(): string[];
     /** Read a binary asset for preview serving (project-relative). */
     readAsset(relPath: string): Buffer | null;
