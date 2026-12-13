@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.20.17] — Header Builder + Footer Builder (2026-12-13)
+
+- Design your own custom header and footer in both Studios: drag logo, menu, search, cart, social links, buttons, text and images into up to 4 columns, click to edit, sticky/transparent header, colours and spacing, mobile hamburger breakpoint/side/label, footer bottom line. Saved into the shared layout behind the build gate, so it appears on every page automatically. A theme's header/footer is only the starting point — the owner's design wins.
+
 ## [3.20.16] — Conditions, popups, canvas, real themes (2026-12-13)
 
 - Display conditions (SHOWWHEN/HIDEWHEN by page/category/author/user/date/device/referrer) and popup triggers/rules: load, scroll depth, scroll-to-element, inactivity, exit intent, frequency, device, referrer, schedule, close after form submit.
