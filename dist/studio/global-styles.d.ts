@@ -14,12 +14,22 @@
  * owner can fix it; the compiler's own contrast guarantee still
  * has the final say at publish.
  */
+import { applyGlobalCssToSource, globalCssFromSource } from "../global-css.js";
+export { applyGlobalCssToSource, globalCssFromSource };
 export interface SiteIdentity {
     title: string;
     tagline: string;
     /** Logo image path/URL, e.g. "assets/logo.png". Empty = text brand. */
     logo: string;
     logoAlt: string;
+}
+/** One uploaded custom font file shipped with the site. */
+export interface CustomFont {
+    family: string;
+    /** Site-relative path, e.g. "fonts/my-brand-700.woff2". */
+    path: string;
+    weight: number;
+    style: "normal" | "italic";
 }
 export interface GlobalStyles {
     colours: {
@@ -35,6 +45,13 @@ export interface GlobalStyles {
         heading: string;
         body: string;
     };
+    /**
+     * Uploaded custom fonts (Appearance → Customizer → Fonts).
+     * Each gets a FONT declaration on every page, so the family
+     * works as heading/body font and in classes/global CSS.
+     * The font files themselves ship in fonts/ with the site.
+     */
+    customFonts: CustomFont[];
     /** Base text size, e.g. "17px". */
     baseSize: string;
     headingSizes: {
@@ -54,14 +71,25 @@ export interface GlobalStyles {
         sectionPadding: string;
     };
     identity: SiteIdentity;
+    /**
+     * The owner's site-wide custom CSS (one place for the whole
+     * website). Stamped as HEAD GLOBALCSS lines — layout HEAD
+     * when the site has a layout, otherwise every page — and
+     * emitted after Kelik's generated CSS, overriding the
+     * default container/flex/col utilities. "" = none.
+     */
+    customCss: string;
 }
 export declare const GLOBAL_STYLES_DEFAULTS: GlobalStyles;
 /** Font choices offered in the customizer. `google` fonts get a
- * FONT declaration when applied; system fonts need none. */
+ * FONT declaration (with these weights) when applied; system
+ * fonts need none. Uploaded custom fonts join the same picker
+ * from GlobalStyles.customFonts. */
 export declare const FONT_CHOICES: {
     name: string;
     kind: "system" | "google";
     stack: string;
+    weights: number[];
 }[];
 /** Plain-language validation. Empty array = safe to apply. */
 export declare function validateGlobalStyles(styles: GlobalStyles): string[];

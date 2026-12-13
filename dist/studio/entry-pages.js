@@ -18,6 +18,7 @@
  */
 import { overlayProvider } from "../editor/model.js";
 import { bodyToKelikLines, dateLabel, excerptFromBody, relFrom } from "./blog.js";
+import { globalCssFromConfigJson, globalCssLines } from "../global-css.js";
 import { archivePermalink, entryPermalink, getContentType, getTaxonomy, listEntries, resolveRelationship, termAndDescendants, } from "./content-types.js";
 /** Published entries of a type, newest first — the visibility gate. */
 export function visibleEntries(store, typeSlug) {
@@ -66,7 +67,7 @@ function pageSource(title, headProps, options, sectionChildren, generatedNote) {
         `// kelik: 3.13`,
         `// ${generatedNote}`,
         `PAGE ${q(title)}`,
-        ...block("HEAD", null, headProps),
+        ...block("HEAD", null, [...headProps, ...globalCssLines(options.globalCss ?? "", "")]),
         ...(options.layout ? [`LAYOUT ${q(options.layout)}`] : []),
         ...block("BODY", null, [
             ...block("MAIN", null, block("SECTION", null, sectionChildren)),
@@ -401,6 +402,7 @@ export function prepareEntryPages(project, files, store, options = {}) {
         siteName: options.siteName ?? project.name,
         siteUrl: options.siteUrl,
         layout,
+        globalCss: options.globalCss ?? globalCssFromConfigJson(files.read("kelik.json")),
     });
     const overlay = {};
     for (const page of pages)

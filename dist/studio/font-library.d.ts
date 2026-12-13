@@ -52,6 +52,33 @@ export declare function findFont(family: string, source?: FontSourceKind): FontL
 export declare function validateFontLibraryEntry(font: FontLibraryEntry): string[];
 /** Build a validated self-hosted entry for a font file the owner ships. */
 export declare function selfHostedFontEntry(family: string, path: string, weights?: number[], category?: FontCategory): FontLibraryEntry;
+export declare const CUSTOM_FONT_MAX_BYTES = 5000000;
+export type CustomFontFormat = "woff2" | "woff" | "ttf" | "otf";
+export interface CustomFontUpload {
+    family: string;
+    /** Site-relative path the file ships at, e.g. fonts/my-brand-700.woff2 */
+    path: string;
+    weight: number;
+    style: "normal" | "italic";
+    format: CustomFontFormat;
+    bytes: number;
+}
+/**
+ * Validate an uploaded custom font file by its actual bytes
+ * (magic signature must match the extension — a renamed image
+ * or script is refused), and derive the family, weight, style
+ * and site path it will ship at. Family/weight can be given
+ * explicitly; otherwise they are read from the file name, e.g.
+ * "MyBrand-BoldItalic.woff2" -> family "My Brand", 700, italic.
+ * Throws plain-language errors.
+ */
+export declare function inspectFontUpload(filename: string, bytes: Uint8Array, options?: {
+    family?: string;
+    weight?: number;
+    style?: "normal" | "italic";
+}): CustomFontUpload;
+/** Library entry for an uploaded custom font (self-hosted). */
+export declare function customFontEntry(upload: CustomFontUpload): FontLibraryEntry;
 export interface ApplyFontOptions {
     /** "body" (default) sets STYLE FONT; "heading" sets H1/H2/H3 rules; "both" does both. */
     target?: "body" | "heading" | "both";

@@ -8,6 +8,7 @@
 import { getProp } from "./ast.js";
 import { stableStringify } from "./proof.js";
 import { headExtrasClaim } from "./head-extras.js";
+import { globalCssClaim } from "./global-css.js";
 /**
  * The page's analytics provider: a GA4 measurement ID, "vercel"
  * (Vercel Web Analytics + Speed Insights, first-party scripts
@@ -252,7 +253,10 @@ export function proofIntegrationsClaim(ast) {
     const extras = headExtrasClaim(ast);
     if (extras)
         claim.headExtras = extras;
-    return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined || claim.headExtras !== undefined
+    const globalCss = globalCssClaim(ast);
+    if (globalCss)
+        claim.globalCss = globalCss;
+    return claim.analytics !== undefined || claim.business !== undefined || claim.article !== undefined || claim.headExtras !== undefined || claim.globalCss !== undefined
         ? claim
         : undefined;
 }

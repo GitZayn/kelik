@@ -7,6 +7,7 @@
  */
 import { type ProgramNode } from "./ast.js";
 import { type HeadExtrasClaim } from "./head-extras.js";
+import { type GlobalCssClaim } from "./global-css.js";
 /**
  * The page's analytics provider: a GA4 measurement ID, "vercel"
  * (Vercel Web Analytics + Speed Insights, first-party scripts
@@ -79,5 +80,7 @@ export interface ProofIntegrationsClaim {
     };
     /** Custom head links/meta + footer extras claim (spec 3.20.4). */
     headExtras?: HeadExtrasClaim;
+    /** Site-wide custom CSS claim (unverified owner CSS). */
+    globalCss?: GlobalCssClaim;
 }
 export declare function proofIntegrationsClaim(ast: ProgramNode): ProofIntegrationsClaim | undefined;

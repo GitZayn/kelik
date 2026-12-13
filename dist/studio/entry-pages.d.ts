@@ -39,6 +39,8 @@ export interface EntryPagesOptions {
     layout?: string | null;
     /** Absolute site origin for canonical / OG URLs, e.g. https://example.co.uk */
     siteUrl?: string;
+    /** Site-wide custom CSS stamped into generated pages' HEAD. */
+    globalCss?: string;
 }
 export interface GeneratedEntryPages {
     pages: EntryPage[];

@@ -26,6 +26,7 @@ import { EditorError } from "../editor/edits.js";
 import { THEME_PRESETS, resolveThemePalette } from "./themes.js";
 import { themeClassSpecs, themeStylesBlockText } from "./theme-apply.js";
 import { COMMENTS_FILE, parseCommentsFile, publicComments } from "./comments.js";
+import { globalCssLines } from "../global-css.js";
 export const POSTS_FILE = "blog/posts.json";
 export const BLOG_INDEX_FILE = "src/blog.kelik";
 export const BLOG_PLACEHOLDER = "assets/blog-placeholder.svg";
@@ -431,6 +432,28 @@ export function assertNoUnpublishedLeak(slugs, posts, now) {
 function q(value) {
     return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, " ")}"`;
 }
+/**
+ * Site-wide custom CSS for generated blog pages: read from the
+ * project state (kelik.json siteTools.globalStyles.customCss)
+ * so blog index/post pages carry the same global CSS as every
+ * other page, layout or not. Invalid CSS is left for the
+ * compiler's KL3183 to refuse at build, never silently dropped.
+ */
+function globalCssHeadProps(files) {
+    try {
+        const raw = files.read("kelik.json");
+        if (!raw)
+            return [];
+        const config = JSON.parse(raw);
+        const siteTools = config.siteTools;
+        const globalStyles = siteTools?.globalStyles;
+        const css = globalStyles?.customCss;
+        return typeof css === "string" ? globalCssLines(css, "") : [];
+    }
+    catch {
+        return [];
+    }
+}
 function indentLines(lines, levels) {
     const pad = "    ".repeat(levels);
     return lines.map((l) => (l === "" ? l : pad + l));
@@ -765,6 +788,7 @@ function blogIndexSource(project, files, blog, rows) {
         `TITLE ${q(title)}`,
         ...(blog.description ? [`DESCRIPTION ${q(blog.description)}`] : []),
         ...(canonical ? [`CANONICAL ${q(canonical)}`] : []),
+        ...globalCssHeadProps(files),
     ];
     const cardTemplate = block("DIV", null, [
         `CLASS "post-card"`,
@@ -841,6 +865,7 @@ function postPageSource(project, files, blog, post, neighbours, comments = []) {
         ...(published && isIsoDateTime(published) ? [`PUBLISHED ${q(published)}`] : []),
         ...(canonical ? [`CANONICAL ${q(canonical)}`] : []),
         ...(ogImage ? [`OGIMAGE ${q(ogImage)}`] : []),
+        ...globalCssHeadProps(files),
     ];
     const metaBits = [dateLabel(post.publishAt, post.updatedAt)];
     if (author)
