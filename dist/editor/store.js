@@ -76,6 +76,10 @@ export function siteSourcePaths(project, list) {
     // rollback restores posts and library metadata with the site.
     if (list("").includes("blog/posts.json"))
         paths.add("blog/posts.json");
+    if (list("").includes("blog/comments.json"))
+        paths.add("blog/comments.json");
+    if (list("").includes("blog/revisions.json"))
+        paths.add("blog/revisions.json");
     if (list("").includes("assets/media.json"))
         paths.add("assets/media.json");
     return [...paths].filter((p) => p.endsWith(".kelik") || p.endsWith(".json"));

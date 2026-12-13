@@ -39,7 +39,7 @@ export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProjec
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
-export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, applyCssPanelProps, applyCustomCss, applyElementCss, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
+export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, SPACING_UNITS, applyCssPanelProps, getElementStyleProps, getElementVisibility, isStyleableKind, setElementClasses, setElementId, setElementProp, setElementVisibility, spacingProps, spacingSides, applyCustomCss, applyElementCss, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
@@ -71,4 +71,35 @@ export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
 // to email and cannot be read back); rollback is verify-gated.
 export { ENQUIRY_STATUSES, enquiryCounts, enquirySourceLabel, fetchEnquiries, formInbox, normaliseEnquiry, setEnquiryStatus, siteForms, } from "./studio/inbox.js";
 export { addVersion, createVersionSnapshot, listVersions, planRollback, versionLabel, } from "./studio/versions.js";
+// Kelik Studio growth screens: SEO, booking, form builder depth,
+// content REST API and site health — pure, browser-safe models
+// the Studio tabs render. Bookings never collect card data; API
+// keys are stored hashed; health checks report "unknown" rather
+// than faking a pass.
+export { applySeoToSource, buildRobotsTxt, buildSitemap, fillCanonicals, pageSeo, seoFiles, seoReport, } from "./studio/seo.js";
+export { BOOKING_DEFAULTS, assertNoCardData, availableSlots, availableSlotsRange, bookingCalendar, bookingConfirmation, bookingFormSource, bookingIcs, createBooking, minutesToTime, setBookingStatus, timeToMinutes, upcomingBookings, validateService, validateBookingSettings, weekdayOf, } from "./studio/booking.js";
+export { FORM_FIELD_TYPES, formDefToSource, insertFormIntoPage, spamCheck, submissionToEnquiry, validateFormDef, validateSubmission, } from "./studio/form-builder.js";
+export { contentApiDocs, contentStoreFromPages, createApiKey, handleContentApiRequest, revokeApiKey, sha256Hex, slugifyContent, } from "./studio/content-api.js";
+export { countSecretsInSource, siteHealth, } from "./studio/site-health.js";
+// Kelik CMS parity depth: users/roles, comments, posts depth,
+// media depth and whole-site transfer — shared pure models for
+// both Studios (browser-safe; storage stays per-website).
+export { CAPABILITIES, INVITE_TTL_MS, RESET_TTL_MS, ROLE_LABELS, STUDIO_ROLES, acceptInvite, accountStatus, canSignIn, capabilitiesFor, changeRole, finishPasswordReset, inviteUser, isStudioRole, normaliseRole, publicUser, removeUser, resendInvite, roleCan, setAccountStatus, startPasswordReset, userCounts, } from "./studio/users.js";
+export { COMMENTS_FILE, COMMENT_SETTINGS_DEFAULTS, commentCounts, countLinks, emptyCommentStore, emptyCommentTrash, listComments, moderateComment, moderateComments, parseCommentsFile, publicComments, serialiseComments, spamReasonFor, submitComment, updateCommentSettings, } from "./studio/comments.js";
+export { MAX_REVISIONS_PER_POST, REVISIONS_FILE, addPostRevision, deleteTerm, featuredPosts, listCategories, listPostRevisions, listTags, parseRevisionsFile, postsInTerm, renameTerm, restorePostRevision, revisionDiffSummary, schedulePost, scheduleReport, serialiseRevisions, setFeatured, termSlug, } from "./studio/posts-depth.js";
+export { bulkAltPlan, mediaFolderCounts, mediaSummary, searchMedia, suggestedAltFromPath, } from "./studio/media-depth.js";
+export { MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SITE_BUNDLE_FORMAT, SITE_BUNDLE_VERSION, base64ToBytes, buildSiteBundle, bundleBytes, bundlePathProblem, bytesToBase64, crc32, isTextBundlePath, planSiteImport, siteBundleFromZip, siteBundleToZip, siteImportRiskLines, validateSiteBundle, } from "./studio/site-transfer.js";
+// Kelik Studio site tools (parity screens): sections/patterns
+// library, synced blocks, global styles/customizer, menus,
+// widget areas, site settings, permalinks/redirects — one
+// shared pure model for both Studios, stored in kelik.json
+// under `siteTools` (editor) / project state (hosted).
+export { PATTERN_CATEGORIES, STARTER_PATTERNS, deletePattern, duplicatePattern, exportPatterns, findPattern, importPatterns, insertPattern, listPatterns, parsePatternLibrary, patternId, renamePattern, savePattern, saveSectionAsPattern, updatePatternSource, validatePatternSource, } from "./studio/patterns.js";
+export { convertSectionToSynced, countSyncedUses, createSyncedBlock, deleteSyncedBlock, detachSyncedBlock, editSyncedBlockEverywhere, ensureSyncedDeclaration, insertSyncedBlock, parseSyncedLibrary, propagateSyncedBlock, removeSyncedBlock, syncedComponentName, syncedDeclaration, syncedUsage, } from "./studio/synced-blocks.js";
+export { FONT_CHOICES, GLOBAL_STYLES_DEFAULTS, applyGlobalStylesToSource, globalStylesContrastWarnings, globalStylesFromSource, parseGlobalStyles, validateGlobalStyles, } from "./studio/global-styles.js";
+export { MENU_LOCATIONS, MENU_MAX_DEPTH, SITE_MENUS_EMPTY, addMenuItem, applyMenuToSource, applyMenusToSource, assignMenu, createMenu, deleteMenu, flattenMenu, menuFromPages, menuItemId, moveMenuItem, parseSiteMenus, removeMenuItem, renameMenu, renderMenuBlock, updateMenuItem, validateMenuUrl, validateSiteMenus, } from "./studio/site-menus.js";
+export { WIDGET_AREAS, WIDGET_AREAS_EMPTY, WIDGET_TYPES, addWidget, applyWidgetAreaToSource, applyWidgetsToSource, moveWidget, newWidget, parseWidgetAreas, removeWidget, renderWidgetArea, updateWidget, validateWidgets, } from "./studio/widgets.js";
+export { COMMON_TIMEZONES, DATE_FORMATS, PERMALINK_STRUCTURES, SITE_SETTINGS_DEFAULTS, applySiteSettingsToSource, parseSiteSettings, validateSiteSettings, } from "./studio/site-settings.js";
+export { REDIRECT_STATUSES, addRedirect, deleteRedirect, normaliseSitePath, parseRedirects, permalinkFor, redirectOutputFiles, redirectPageHtml, renamePagePermalink, resolveRedirect, slugifyPermalink, updateRedirect, validateRedirect, } from "./studio/permalinks.js";
+export { SITE_TOOLS_EMPTY, applyHomepageChoice, applySiteToolsToPages, parseSiteTools, siteToolsFromConfig, siteToolsIntoConfig, siteToolsSummary, validateSiteTools, } from "./studio/site-tools.js";
 //# sourceMappingURL=index.js.map

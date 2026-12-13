@@ -104,6 +104,26 @@ export declare class EditorApi {
     private createSiteRoute;
     private checklistRoute;
     private siteRoutes;
+    private tokenHash;
+    private newToken;
+    private readStudioAccounts;
+    private writeStudioAccount;
+    /** The acting account: DB account when present, else workspace owner. */
+    private actorAccount;
+    private requireCapability;
+    private requireAnyCapability;
+    private postsDepthRoutes;
+    private commentsRoutes;
+    private usersRoutes;
+    private collectSiteBundle;
+    private bundleFromBody;
+    private transferRoutes;
+    /**
+     * Public, token-gated endpoints (no session): comment submit,
+     * invite accept, password-reset finish. Tokens are checked by
+     * hash, attempts are rate-limited, answers stay generic.
+     */
+    private publicRoutes;
     private shopActor;
     private shopPage;
     private writeShopSource;

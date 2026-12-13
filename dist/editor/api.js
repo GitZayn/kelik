@@ -24,7 +24,8 @@
  * - Every security-relevant action is audit-logged; lockouts,
  *   publishes and password changes are flagged as alerts.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildSiteModel } from "./model.js";
@@ -39,14 +40,21 @@ import { processUpload, UploadError } from "./uploads.js";
 import { PACKS } from "../engine/packs.js";
 import { THEME_PRESETS, planTheme, resolveThemePalette, resolveThemePreset, themeCandidate, themeManifest, themeManifestFromZip, validateThemeManifest, } from "../studio/themes.js";
 import { POSTS_FILE, displayStatus, parsePostsFile, postPath, prepareBlog, serialisePosts, validatePostForSave, } from "../studio/blog.js";
-import { deleteMedia, listMedia, replaceMedia, setMediaAlt, uploadMedia, } from "../studio/media.js";
+import { bulkSetMediaAlt, deleteMedia, listMedia, listMediaFolders, renameMediaFolder, replaceMedia, setMediaAlt, setMediaFolder, uploadMedia, } from "../studio/media.js";
+import { mediaSummary, searchMedia } from "../studio/media-depth.js";
+import { COMMENTS_FILE, commentCounts, emptyCommentTrash, listComments, moderateComments, parseCommentsFile, serialiseComments, submitComment, updateCommentSettings, } from "../studio/comments.js";
+import { REVISIONS_FILE, addPostRevision, deleteTerm, listCategories, listPostRevisions, listTags, parseRevisionsFile, renameTerm, restorePostRevision, revisionDiffSummary, schedulePost, scheduleReport, serialiseRevisions, setFeatured, } from "../studio/posts-depth.js";
+import { ROLE_LABELS, STUDIO_ROLES, acceptInvite, changeRole, finishPasswordReset, inviteUser, isStudioRole, publicUser, removeUser, resendInvite, roleCan, setAccountStatus, startPasswordReset, userCounts, } from "../studio/users.js";
+import { base64ToBytes, buildSiteBundle, bytesToBase64, isTextBundlePath, planSiteImport, siteBundleFromZip, siteBundleToZip, validateSiteBundle, } from "../studio/site-transfer.js";
 import { applyExtensionSettings, insertExtension, installExtension, listExtensions, uninstallExtension, } from "../studio/extensions.js";
 import { addPage, applyMenus, deletePage, getMenus } from "../studio/menus.js";
 import { applyHeadFooter, getHeadFooter } from "../studio/head-footer.js";
+import { applySiteTools, getSiteTools } from "../studio/site-tools-store.js";
+import { parseSiteTools } from "../studio/site-tools.js";
 import { applyBadge, getBadge } from "../studio/badge.js";
 import { SHOP_SETTINGS_DEFAULTS, deleteDiscountFromSource, deleteProductFromSource, deleteShopBlockFromSource, enableShopInSource, shopBlocksFromSource, shopItemsFromSource, shopSettingsFromSource, skuFromName, updateShopSettingsInSource, upsertDiscountInSource, upsertProductInSource, upsertShopBlockInSource, } from "../studio/shop.js";
 import { BLOCK_PALETTE, addBlock, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
-import { CSS_PANEL_GROUPS, applyCssPanelProps, applyCustomCss, applyElementCss, copySection, getSectionStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionText } from "../builder/studio-core.js";
+import { CSS_PANEL_GROUPS, applyCssPanelProps, applyCustomCss, applyElementCss, copySection, getElementStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setElementClasses, setElementId, setElementVisibility, setSectionText } from "../builder/studio-core.js";
 import { applyPluginSettings, inspectPluginFromRegistry, inspectPluginZip, installPluginFromRegistry, installPluginZip, insertPluginComponent, listPlugins, pluginGallery, uninstallPlugin, } from "../studio/plugins.js";
 import { liveWrite, readLocalTable } from "../live/write.js";
 import { snapshotRowsFor } from "../live/model.js";
@@ -221,6 +229,9 @@ export class EditorApi {
                 status: 200,
                 json: { ok: true, packs: Object.values(PACKS).map((p) => ({ id: p.id, label: p.label })) },
             };
+        }
+        if (rest[0] === "site" && rest[1] && rest[2] === "public") {
+            return this.publicRoutes(req, rest[1], rest.slice(3));
         }
         if (rest[0] === "site" && rest[1])
             return this.siteRoutes(req, rest[1], rest.slice(2));
@@ -1006,6 +1017,9 @@ export class EditorApi {
                     ok: true,
                     blog: project.blog,
                     problems,
+                    categories: listCategories(posts),
+                    tags: listTags(posts),
+                    schedule: scheduleReport(posts, now),
                     posts: posts.map((p) => ({ ...p, displayStatus: displayStatus(p, now), path: postPath(p) })),
                 },
             };
@@ -1044,17 +1058,28 @@ export class EditorApi {
         if (action === "posts" && rest[1] === "save" && req.method === "POST") {
             const body = this.bodyObject(req, [
                 "originalSlug", "slug", "title", "body", "excerpt", "cover", "coverAlt",
-                "categories", "tags", "author", "status", "publishAt", "seoTitle", "seoDescription",
+                "categories", "tags", "author", "status", "publishAt", "seoTitle", "seoDescription", "featured",
             ]);
             if (store.project().blog === null) {
                 throw new EditorError("KE-BLOG", "Turn the blog on first (Posts → Start your blog).");
             }
+            const actor = await this.requireAnyCapability(store, session, ["edit_posts", "edit_own_posts"]);
             const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
             const post = validatePostForSave(body, posts, new Date());
+            if (post.status === "published" && !roleCan(actor.role, "publish_posts")) {
+                throw new EditorError("KE-FORBIDDEN", "Your role can write posts for review but cannot publish. Save it as a draft.");
+            }
+            if (!roleCan(actor.role, "edit_posts") && post.author !== "" &&
+                post.author.toLowerCase() !== actor.username.toLowerCase() &&
+                post.author.toLowerCase() !== (actor.displayName ?? "").toLowerCase()) {
+                throw new EditorError("KE-FORBIDDEN", "Your role can only edit your own posts.");
+            }
             const originalSlug = typeof body.originalSlug === "string" ? body.originalSlug.trim() : "";
             const next = posts.filter((p) => p.slug !== post.slug && p.slug !== originalSlug);
             next.push(post);
             await store.writeSource(POSTS_FILE, serialisePosts(next));
+            const revisions = parseRevisionsFile(store.files().read(REVISIONS_FILE)).revisions;
+            await store.writeSource(REVISIONS_FILE, serialiseRevisions(addPostRevision(revisions, post, session.username, new Date(this.now()))));
             await this.audit(session.username, "post-save", `Saved post "${post.title}" (${displayStatus(post, new Date())})`);
             return {
                 status: 200,
@@ -1062,6 +1087,7 @@ export class EditorApi {
             };
         }
         if (action === "posts" && rest[1] === "delete" && req.method === "POST") {
+            await this.requireAnyCapability(store, session, ["edit_posts"]);
             const body = this.bodyObject(req, ["slug"]);
             const slug = this.str(body.slug, "slug", 120);
             const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
@@ -1073,9 +1099,62 @@ export class EditorApi {
             return { status: 200, json: { ok: true, draft: true } };
         }
         if (action === "media" && rest[1] === undefined && req.method === "GET") {
-            return { status: 200, json: { ok: true, media: listMedia(store) } };
+            const media = listMedia(store);
+            return { status: 200, json: { ok: true, media, folders: listMediaFolders(store), summary: mediaSummary(media) } };
+        }
+        if (action === "media" && rest[1] === "search" && req.method === "POST") {
+            const body = this.bodyObject(req, ["query", "folder", "kind", "missingAltOnly", "unusedOnly", "sort"]);
+            const media = searchMedia(listMedia(store), {
+                query: typeof body.query === "string" ? this.str(body.query, "query", 200) : undefined,
+                folder: typeof body.folder === "string" ? body.folder : undefined,
+                kind: typeof body.kind === "string" ? body.kind : undefined,
+                missingAltOnly: body.missingAltOnly === true,
+                unusedOnly: body.unusedOnly === true,
+                sort: (["newest", "oldest", "name", "largest", "smallest"].includes(body.sort)
+                    ? body.sort
+                    : "newest"),
+            });
+            return { status: 200, json: { ok: true, media, summary: mediaSummary(media) } };
+        }
+        if (action === "media" && rest[1] === "bulk-alt" && req.method === "POST") {
+            await this.requireAnyCapability(store, session, ["manage_media"]);
+            const body = this.bodyObject(req, ["paths", "alt", "updates"]);
+            let updates;
+            if (Array.isArray(body.updates)) {
+                updates = body.updates.slice(0, 500).map((raw) => {
+                    const r = raw;
+                    return { path: safeRelPath(this.str(r?.path, "path", 300)), alt: this.str(r?.alt, "alt", 500) };
+                });
+            }
+            else if (Array.isArray(body.paths)) {
+                const alt = this.str(body.alt, "alt", 500);
+                updates = body.paths.slice(0, 500).map((path) => ({ path: safeRelPath(this.str(path, "path", 300)), alt }));
+            }
+            else {
+                throw new EditorError("KE-REQUEST", "Pick photos and give the alt text.");
+            }
+            const changed = await bulkSetMediaAlt(store, updates);
+            await this.audit(session.username, "media-bulk-alt", `Alt text set on ${changed} photo(s)`);
+            return { status: 200, json: { ok: true, draft: true, changed } };
+        }
+        if (action === "media" && rest[1] === "folder" && rest[2] === undefined && req.method === "POST") {
+            const body = this.bodyObject(req, ["paths", "folder"]);
+            if (!Array.isArray(body.paths))
+                throw new EditorError("KE-REQUEST", "Pick photos first.");
+            const paths = body.paths.slice(0, 500).map((path) => safeRelPath(this.str(path, "path", 300)));
+            const folder = this.str(body.folder ?? "", "folder", 80);
+            const changed = await setMediaFolder(store, paths, folder);
+            await this.audit(session.username, "media-folder", `${changed} photo(s) moved to folder "${folder || "(unfiled)"}"`);
+            return { status: 200, json: { ok: true, draft: true, changed, folders: listMediaFolders(store) } };
+        }
+        if (action === "media" && rest[1] === "folder" && rest[2] === "rename" && req.method === "POST") {
+            const body = this.bodyObject(req, ["from", "to"]);
+            const changed = await renameMediaFolder(store, this.str(body.from, "from", 80), this.str(body.to ?? "", "to", 80));
+            await this.audit(session.username, "media-folder-rename", `Folder renamed (${changed} photo(s))`);
+            return { status: 200, json: { ok: true, draft: true, changed, folders: listMediaFolders(store) } };
         }
         if (action === "media" && rest[1] === "upload" && req.method === "POST") {
+            await this.requireAnyCapability(store, session, ["upload_media", "manage_media"]);
             if (!req.rawBody || req.rawBody.length === 0) {
                 throw new EditorError("KE-MEDIA", "No image was received.");
             }
@@ -1101,6 +1180,7 @@ export class EditorApi {
             return { status: 200, json: { ok: true, draft: true } };
         }
         if (action === "media" && rest[1] === "delete" && req.method === "POST") {
+            await this.requireAnyCapability(store, session, ["manage_media"]);
             const body = this.bodyObject(req, ["path", "force"]);
             const relPath = safeRelPath(this.str(body.path, "path", 300));
             const force = body.force === true;
@@ -1269,6 +1349,50 @@ export class EditorApi {
             await this.audit(session.username, "page-delete", `Page deleted: ${file}`);
             return { status: 200, json: { ok: true, draft: true, menus } };
         }
+        if (action === "site-tools" && rest[1] === undefined && req.method === "GET") {
+            return { status: 200, json: { ok: true, siteTools: getSiteTools(store) } };
+        }
+        if (action === "site-tools" && rest[1] === "apply" && req.method === "POST") {
+            const body = this.bodyObject(req, ["state", "action", "riskConfirmed"]);
+            const state = parseSiteTools(body.state);
+            // Risk gate: hiding the site from search can remove it
+            // from results — confirm in plain English first.
+            const wasHidden = getSiteTools(store).state.settings.hideFromSearch;
+            if (state.settings.hideFromSearch && !wasHidden && body.riskConfirmed !== true) {
+                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: hiding this site from search engines asks them to remove every page from search results. Visitors with the address can still open it, but new customers will not find it. Confirm you understand before saving." } };
+            }
+            const rawAction = (body.action ?? { kind: "apply" });
+            const kind = typeof rawAction.kind === "string" ? rawAction.kind : "apply";
+            const file = typeof rawAction.file === "string" && rawAction.file !== ""
+                ? safeRelPath(this.str(rawAction.file, "file", 300)) : "";
+            const index = typeof rawAction.atIndex === "number" ? Math.max(0, Math.floor(rawAction.atIndex))
+                : typeof rawAction.sectionIndex === "number" ? Math.max(0, Math.floor(rawAction.sectionIndex)) : 0;
+            let siteAction = { kind: "apply" };
+            if (kind === "insert-pattern") {
+                siteAction = { kind, patternId: this.str(rawAction.patternId, "patternId", 120), file, atIndex: index };
+            }
+            else if (kind === "save-section-pattern") {
+                siteAction = { kind, file, sectionIndex: index, name: this.str(rawAction.name, "name", 120) };
+            }
+            else if (kind === "insert-synced") {
+                siteAction = { kind, blockId: this.str(rawAction.blockId, "blockId", 120), file, atIndex: index };
+            }
+            else if (kind === "convert-section-synced") {
+                siteAction = { kind, file, sectionIndex: index, name: this.str(rawAction.name, "name", 120) };
+            }
+            else if (kind === "delete-synced") {
+                siteAction = { kind, blockId: this.str(rawAction.blockId, "blockId", 120), mode: rawAction.mode === "remove" ? "remove" : "detach" };
+            }
+            else if (kind === "rename-page") {
+                siteAction = { kind, file, slug: this.str(rawAction.slug, "slug", 120) };
+            }
+            else if (kind !== "apply") {
+                throw new EditorError("KE-REQUEST", "That site-tools action was not understood.");
+            }
+            const view = await applySiteTools(store, state, siteAction);
+            await this.audit(session.username, "site-tools", `Site tools updated (${kind})`);
+            return { status: 200, json: { ok: true, draft: true, siteTools: view, notes: view.notes } };
+        }
         if (action === "head-footer" && rest[1] === undefined && req.method === "GET") {
             return { status: 200, json: { ok: true, headFooter: getHeadFooter(store) } };
         }
@@ -1328,11 +1452,648 @@ export class EditorApi {
             await this.audit(session.username, "badge", `Verified badge ${body.on ? "shown" : "hidden"} on every page`);
             return { status: 200, json: { ok: true, draft: true, badge } };
         }
+        if (action === "posts" && rest[1] !== undefined) {
+            return this.postsDepthRoutes(req, store, session, rest.slice(1));
+        }
+        if (action === "comments") {
+            return this.commentsRoutes(req, store, session, rest.slice(1));
+        }
+        if (action === "users") {
+            return this.usersRoutes(req, store, session, rest.slice(1));
+        }
+        if (action === "transfer") {
+            return this.transferRoutes(req, store, session, rest.slice(1));
+        }
         if (action === "inbox") {
             return this.inboxRoutes(req, store, session, rest.slice(1));
         }
         if (action === "database") {
             return this.databaseRoutes(req, store, session, rest.slice(1));
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    /* ---------------- parity depth: posts/comments/users/transfer ----------------
+     * Shared models live in src/studio/{posts-depth,comments,users,
+     * site-transfer}.ts so both Studios behave identically. Accounts
+     * stay in this website's own selected database (or the labelled
+     * local-only store); capability checks use the signed-in user's
+     * account role when one exists, else the workspace owner. */
+    tokenHash(token) {
+        return createHash("sha256").update(token).digest("hex");
+    }
+    newToken() {
+        return randomBytes(32).toString("base64url");
+    }
+    async readStudioAccounts(store) {
+        const backend = this.currentBackend(store);
+        const project = store.project();
+        if (backend === "mysql" || backend === "postgres") {
+            const creds = await this.dbCredentials(store);
+            if (!creds?.sql)
+                throw new EditorError("KE-DB", "No saved database connection. Run the database installation first, then create the owner login.");
+            const executor = await this.sqlFactory()(backend, creds.sql);
+            try {
+                return await sqlReadStudioLogins(executor, backend, creds.sql.tablePrefix);
+            }
+            finally {
+                await executor.close().catch(() => undefined);
+            }
+        }
+        if (backend === "supabase") {
+            const creds = await this.dbCredentials(store);
+            const url = project.database?.url ?? project.live?.url ?? project.supabase?.url;
+            const key = creds?.supabaseServiceKey ?? process.env.KELIK_SUPABASE_SERVICE_KEY;
+            if (!url || !key)
+                throw new EditorError("KE-DB", "Supabase service key is not saved on this server, so Studio logins cannot be read from your database yet.");
+            const fetchFn = this.ctx.fetchFn ?? fetch;
+            const res = await fetchFn(`${url.replace(/\/+$/, "")}/rest/v1/${studioLoginsTableName("kelik_")}?select=*&order=created_at.asc`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+            if (!res.ok)
+                throw new EditorError("KE-DB", "The studio_logins table is not ready in Supabase yet. Create it with the SQL Studio shows, keep Row Level Security on, then try again.");
+            const rows = (await res.json());
+            return rows.map((r) => ({
+                username: String(r.username),
+                role: isStudioRole(r.role) ? r.role : "subscriber",
+                status: r.status === "invited" || r.status === "disabled" ? r.status : "active",
+                email: r.email ? String(r.email) : undefined,
+                displayName: r.display_name ? String(r.display_name) : undefined,
+                inviteTokenHash: r.invite_token_hash ? String(r.invite_token_hash) : undefined,
+                inviteExpiresAt: r.invite_expires_at ? String(r.invite_expires_at) : undefined,
+                resetTokenHash: r.reset_token_hash ? String(r.reset_token_hash) : undefined,
+                resetExpiresAt: r.reset_expires_at ? String(r.reset_expires_at) : undefined,
+                invitedBy: r.invited_by ? String(r.invited_by) : undefined,
+                hash: String(r.password_hash), salt: String(r.password_salt),
+                totpSecret: String(r.totp_secret), lastTotpStep: Number(r.last_totp_step ?? -1),
+                recoveryHash: r.recovery_hash ? String(r.recovery_hash) : undefined,
+                recoverySalt: r.recovery_salt ? String(r.recovery_salt) : undefined,
+                recoveryUsedAt: r.recovery_used_at ? String(r.recovery_used_at) : undefined,
+                createdAt: String(r.created_at), passwordChangedAt: String(r.password_changed_at),
+            }));
+        }
+        return store.getLocalStudioLogins ? store.getLocalStudioLogins() : [];
+    }
+    async writeStudioAccount(store, account, all) {
+        const backend = this.currentBackend(store);
+        const project = store.project();
+        if (backend === "mysql" || backend === "postgres") {
+            const creds = await this.dbCredentials(store);
+            if (!creds?.sql)
+                throw new EditorError("KE-DB", "No saved database connection. Run the database installation first.");
+            const executor = await this.sqlFactory()(backend, creds.sql);
+            try {
+                await sqlWriteStudioLogin(executor, backend, creds.sql.tablePrefix, account);
+            }
+            finally {
+                await executor.close().catch(() => undefined);
+            }
+            return;
+        }
+        if (backend === "supabase") {
+            const creds = await this.dbCredentials(store);
+            const url = project.database?.url ?? project.live?.url ?? project.supabase?.url;
+            const key = creds?.supabaseServiceKey ?? process.env.KELIK_SUPABASE_SERVICE_KEY;
+            if (!url || !key)
+                throw new EditorError("KE-DB", "Supabase service key is not saved on this server.");
+            const fetchFn = this.ctx.fetchFn ?? fetch;
+            const res = await fetchFn(`${url.replace(/\/+$/, "")}/rest/v1/${studioLoginsTableName("kelik_")}`, {
+                method: "POST",
+                headers: { apikey: key, Authorization: `Bearer ${key}`, "content-type": "application/json", Prefer: "resolution=merge-duplicates" },
+                body: JSON.stringify({
+                    username: account.username, role: account.role, status: account.status ?? "active",
+                    email: account.email ?? null, display_name: account.displayName ?? null,
+                    invite_token_hash: account.inviteTokenHash ?? null, invite_expires_at: account.inviteExpiresAt ?? null,
+                    reset_token_hash: account.resetTokenHash ?? null, reset_expires_at: account.resetExpiresAt ?? null,
+                    invited_by: account.invitedBy ?? null,
+                    password_hash: account.hash, password_salt: account.salt, totp_secret: account.totpSecret,
+                    last_totp_step: account.lastTotpStep, recovery_hash: account.recoveryHash ?? null,
+                    recovery_salt: account.recoverySalt ?? null, recovery_used_at: account.recoveryUsedAt ?? null,
+                    created_at: account.createdAt, password_changed_at: account.passwordChangedAt,
+                }),
+            });
+            if (!res.ok)
+                throw new EditorError("KE-DB", "Supabase refused the login write. If this table was created before roles/invites, re-run the auto-table SQL Studio shows (it only adds columns), then try again.");
+            return;
+        }
+        if (!store.setLocalStudioLogins)
+            throw new EditorError("KE-DB", "This Studio cannot store local-only logins.");
+        await store.setLocalStudioLogins(all);
+    }
+    /** The acting account: DB account when present, else workspace owner. */
+    async actorAccount(store, session) {
+        let accounts = [];
+        try {
+            accounts = await this.readStudioAccounts(store);
+        }
+        catch { /* owner fallback below */ }
+        const mine = accounts.find((a) => a.username.toLowerCase() === session.username.toLowerCase());
+        if (mine) {
+            if (mine.status !== undefined && mine.status !== "active") {
+                throw new EditorError("KE-FORBIDDEN", "This account is not active. Ask the owner to re-enable it.");
+            }
+            return mine;
+        }
+        return {
+            username: session.username, role: "owner", status: "active",
+            hash: "", salt: "", totpSecret: "", lastTotpStep: -1,
+            createdAt: new Date(this.now()).toISOString(),
+            passwordChangedAt: new Date(this.now()).toISOString(),
+        };
+    }
+    async requireCapability(store, session, capability) {
+        const actor = await this.actorAccount(store, session);
+        if (!roleCan(actor.role, capability)) {
+            throw new EditorError("KE-FORBIDDEN", `Your role (${actor.role}) cannot do that. Ask the owner or an admin.`);
+        }
+        return actor;
+    }
+    async requireAnyCapability(store, session, capabilities) {
+        const actor = await this.actorAccount(store, session);
+        if (!capabilities.some((c) => roleCan(actor.role, c))) {
+            throw new EditorError("KE-FORBIDDEN", `Your role (${actor.role}) cannot do that. Ask the owner or an admin.`);
+        }
+        return actor;
+    }
+    async postsDepthRoutes(req, store, session, rest) {
+        const sub = rest[0];
+        const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+        if (sub === "taxonomy" && req.method === "POST") {
+            const body = this.bodyObject(req, ["field", "action", "from", "to"]);
+            const field = body.field === "tags" ? "tags" : "categories";
+            const from = this.str(body.from, "from", 60);
+            const result = body.action === "delete"
+                ? deleteTerm(posts, field, from)
+                : renameTerm(posts, field, from, this.str(body.to, "to", 60));
+            await store.writeSource(POSTS_FILE, serialisePosts(result.posts));
+            await this.audit(session.username, "post-taxonomy", `${field} "${from}" ${body.action === "delete" ? "removed from" : "renamed on"} ${result.changed} post(s)`);
+            return { status: 200, json: { ok: true, draft: true, changed: result.changed, categories: listCategories(result.posts), tags: listTags(result.posts) } };
+        }
+        if (sub === "featured" && req.method === "POST") {
+            const body = this.bodyObject(req, ["slug", "featured"]);
+            const next = setFeatured(posts, this.str(body.slug, "slug", 120), body.featured === true);
+            await store.writeSource(POSTS_FILE, serialisePosts(next));
+            await this.audit(session.username, "post-featured", `Post ${body.featured === true ? "featured" : "unfeatured"}`);
+            return { status: 200, json: { ok: true, draft: true } };
+        }
+        if (sub === "schedule" && req.method === "POST") {
+            const body = this.bodyObject(req, ["slug", "publishAt"]);
+            const publishAt = body.publishAt === null || body.publishAt === "" || body.publishAt === undefined
+                ? null
+                : this.str(body.publishAt, "publishAt", 40);
+            const next = schedulePost(posts, this.str(body.slug, "slug", 120), publishAt);
+            await store.writeSource(POSTS_FILE, serialisePosts(next));
+            await this.audit(session.username, "post-schedule", publishAt ? `Post scheduled for ${publishAt}` : "Post schedule cleared");
+            return { status: 200, json: { ok: true, draft: true, schedule: scheduleReport(next, new Date(this.now())) } };
+        }
+        if (sub === "revisions" && rest[1] === undefined && req.method === "POST") {
+            const body = this.bodyObject(req, ["slug"]);
+            const slug = this.str(body.slug, "slug", 120);
+            const revisions = parseRevisionsFile(store.files().read(REVISIONS_FILE)).revisions;
+            const current = posts.find((p) => p.slug === slug);
+            return {
+                status: 200,
+                json: {
+                    ok: true,
+                    revisions: listPostRevisions(revisions, slug).map((r) => ({
+                        id: r.id, slug: r.slug, savedAt: r.savedAt, savedBy: r.savedBy,
+                        title: r.post.title,
+                        changes: current ? revisionDiffSummary(r.post, current) : [],
+                    })),
+                },
+            };
+        }
+        if (sub === "revisions" && rest[1] === "restore" && req.method === "POST") {
+            const body = this.bodyObject(req, ["id"]);
+            const revisions = parseRevisionsFile(store.files().read(REVISIONS_FILE)).revisions;
+            const { posts: next, restored } = restorePostRevision(posts, revisions, this.str(body.id, "id", 80), new Date(this.now()));
+            await store.writeSource(POSTS_FILE, serialisePosts(next));
+            await store.writeSource(REVISIONS_FILE, serialiseRevisions(addPostRevision(revisions, restored, session.username, new Date(this.now()))));
+            await this.audit(session.username, "post-revision-restore", `Restored revision of "${restored.title}"`);
+            return { status: 200, json: { ok: true, draft: true, post: restored } };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    async commentsRoutes(req, store, session, rest) {
+        const sub = rest[0];
+        const { store: commentStore, problems } = parseCommentsFile(store.files().read(COMMENTS_FILE));
+        if (sub === undefined && req.method === "GET") {
+            return {
+                status: 200,
+                json: {
+                    ok: true, problems,
+                    settings: commentStore.settings,
+                    counts: commentCounts(commentStore),
+                    comments: listComments(commentStore),
+                },
+            };
+        }
+        await this.requireCapability(store, session, "moderate_comments");
+        if (sub === "moderate" && req.method === "POST") {
+            const body = this.bodyObject(req, ["ids", "action"]);
+            if (!Array.isArray(body.ids))
+                throw new EditorError("KE-REQUEST", "Pick comments first.");
+            const action = body.action;
+            if (!["approve", "hold", "spam", "trash", "restore", "delete"].includes(action)) {
+                throw new EditorError("KE-REQUEST", "That moderation action was not understood.");
+            }
+            const changed = moderateComments(commentStore, body.ids.map((id) => this.str(id, "id", 80)), action);
+            await store.writeSource(COMMENTS_FILE, serialiseComments(commentStore));
+            await this.audit(session.username, "comment-moderate", `${action}: ${changed} comment(s)`);
+            return { status: 200, json: { ok: true, draft: true, changed, counts: commentCounts(commentStore) } };
+        }
+        if (sub === "settings" && req.method === "POST") {
+            const body = this.bodyObject(req, ["holdAll", "maxLinks", "blockedWords", "closeAfterDays"]);
+            const settings = updateCommentSettings(commentStore, {
+                holdAll: body.holdAll === true,
+                maxLinks: typeof body.maxLinks === "number" ? body.maxLinks : undefined,
+                blockedWords: Array.isArray(body.blockedWords)
+                    ? body.blockedWords.map((w) => this.str(w, "blockedWords", 60))
+                    : undefined,
+                closeAfterDays: typeof body.closeAfterDays === "number" ? body.closeAfterDays : undefined,
+            });
+            await store.writeSource(COMMENTS_FILE, serialiseComments(commentStore));
+            await this.audit(session.username, "comment-settings", "Comment moderation settings updated");
+            return { status: 200, json: { ok: true, draft: true, settings } };
+        }
+        if (sub === "empty-trash" && req.method === "POST") {
+            this.bodyObject(req, []);
+            const removed = emptyCommentTrash(commentStore);
+            await store.writeSource(COMMENTS_FILE, serialiseComments(commentStore));
+            await this.audit(session.username, "comment-empty-trash", `${removed} trashed comment(s) deleted for good`, true);
+            return { status: 200, json: { ok: true, draft: true, removed, counts: commentCounts(commentStore) } };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    async usersRoutes(req, store, session, rest) {
+        const sub = rest[0];
+        const backend = this.currentBackend(store);
+        const storage = loginStorageFor(backend);
+        if (sub === undefined && req.method === "GET") {
+            const actor = await this.requireCapability(store, session, "manage_users");
+            let accounts = [];
+            let readError = null;
+            try {
+                accounts = await this.readStudioAccounts(store);
+            }
+            catch (err) {
+                readError = err instanceof Error ? err.message : "Users could not be read.";
+            }
+            return {
+                status: 200,
+                json: {
+                    ok: true, backend, storage, readError,
+                    actor: publicUser(actor),
+                    roles: STUDIO_ROLES.map((role) => ({ role, label: ROLE_LABELS[role] })),
+                    counts: userCounts(accounts),
+                    users: accounts.map(publicUser),
+                },
+            };
+        }
+        if (req.method !== "POST")
+            throw new EditorError("KE-NOTFOUND", "Not found.");
+        if (!this.stepUpFresh(session)) {
+            throw new EditorError("KE-STEPUP", "Please confirm your password and code to manage users.");
+        }
+        const actor = await this.requireCapability(store, session, "manage_users");
+        if (backend === null) {
+            return { status: 200, json: { ok: false, code: "KE-DB-FIRST", message: storage.warning, storage } };
+        }
+        const accounts = await this.readStudioAccounts(store);
+        try {
+            if (sub === "invite") {
+                const body = this.bodyObject(req, ["username", "email", "displayName", "role", "localOnlyConfirmed"]);
+                if (storage.kind === "local-only" && body.localOnlyConfirmed !== true) {
+                    return { status: 200, json: { ok: false, code: "KE-DB-FIRST", message: storage.warning, storage } };
+                }
+                if (!isStudioRole(body.role))
+                    throw new EditorError("KE-REQUEST", "Pick a role for the new user.");
+                const token = this.newToken();
+                const account = inviteUser(accounts, actor, {
+                    username: this.str(body.username, "username", 60),
+                    email: typeof body.email === "string" ? body.email : undefined,
+                    displayName: typeof body.displayName === "string" ? body.displayName : undefined,
+                    role: body.role,
+                    tokenHash: this.tokenHash(token),
+                    now: new Date(this.now()),
+                }, (base) => {
+                    // Placeholder credentials until the invite is accepted:
+                    // a random unusable password hash + fresh TOTP secret.
+                    const placeholder = hashPassword(randomBytes(32).toString("base64url"));
+                    return {
+                        ...base, hash: placeholder.hash, salt: placeholder.salt,
+                        totpSecret: newTotpSecret(), lastTotpStep: -1,
+                    };
+                });
+                await this.writeStudioAccount(store, account, accounts);
+                await this.audit(session.username, "user-invited", `${account.role} invite for ${account.username}`, true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true, user: publicUser(account), inviteToken: token,
+                        message: "Invite created. Share this one-time invite code with the user — it is shown once, expires in 7 days, and only its hash is stored. Kelik does not email it for you.",
+                    },
+                };
+            }
+            if (sub === "resend-invite") {
+                const body = this.bodyObject(req, ["username"]);
+                const token = this.newToken();
+                const account = resendInvite(accounts, actor, this.str(body.username, "username", 60), this.tokenHash(token), new Date(this.now()));
+                await this.writeStudioAccount(store, account, accounts);
+                await this.audit(session.username, "user-invite-resent", `Invite re-issued for ${account.username}`, true);
+                return { status: 200, json: { ok: true, user: publicUser(account), inviteToken: token, message: "New invite code issued — the old one no longer works. It is shown once." } };
+            }
+            if (sub === "role") {
+                const body = this.bodyObject(req, ["username", "role"]);
+                if (!isStudioRole(body.role))
+                    throw new EditorError("KE-REQUEST", "Pick a role.");
+                const account = changeRole(accounts, actor, this.str(body.username, "username", 60), body.role);
+                await this.writeStudioAccount(store, account, accounts);
+                await this.audit(session.username, "user-role", `${account.username} is now ${account.role}`, true);
+                return { status: 200, json: { ok: true, user: publicUser(account) } };
+            }
+            if (sub === "status") {
+                const body = this.bodyObject(req, ["username", "status"]);
+                if (body.status !== "active" && body.status !== "disabled") {
+                    throw new EditorError("KE-REQUEST", "Status must be active or disabled.");
+                }
+                const account = setAccountStatus(accounts, actor, this.str(body.username, "username", 60), body.status);
+                await this.writeStudioAccount(store, account, accounts);
+                await this.audit(session.username, "user-status", `${account.username} ${body.status}`, true);
+                return { status: 200, json: { ok: true, user: publicUser(account) } };
+            }
+            if (sub === "remove") {
+                const body = this.bodyObject(req, ["username"]);
+                const username = this.str(body.username, "username", 60);
+                const remaining = removeUser(accounts, actor, username);
+                if (backend === "mysql" || backend === "postgres" || backend === "supabase") {
+                    // No delete path in the logins table helpers: disable is
+                    // the honest equivalent and keeps the audit trail.
+                    const account = accounts.find((a) => a.username.toLowerCase() === username.toLowerCase());
+                    await this.writeStudioAccount(store, account, accounts);
+                    await this.audit(session.username, "user-removed", `${username} disabled (database logins are disabled, not deleted)`, true);
+                    return { status: 200, json: { ok: true, message: "User disabled. Database logins are disabled rather than deleted, so the record stays auditable." } };
+                }
+                if (!store.setLocalStudioLogins)
+                    throw new EditorError("KE-DB", "This Studio cannot store local-only logins.");
+                await store.setLocalStudioLogins(remaining);
+                await this.audit(session.username, "user-removed", `${username} removed`, true);
+                return { status: 200, json: { ok: true, message: "User removed." } };
+            }
+            if (sub === "reset-start") {
+                const body = this.bodyObject(req, ["username"]);
+                const token = this.newToken();
+                const account = startPasswordReset(accounts, this.str(body.username, "username", 60), this.tokenHash(token), new Date(this.now()));
+                if (!account)
+                    return { status: 200, json: { ok: false, message: "That user cannot reset a password (unknown, invited or disabled)." } };
+                await this.writeStudioAccount(store, account, accounts);
+                await this.audit(session.username, "user-reset-started", `Password reset code issued for ${account.username}`, true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true, resetToken: token,
+                        message: "Reset code created. Share it with the user yourself — shown once, expires in 1 hour, only its hash is stored. Kelik does not email it for you.",
+                    },
+                };
+            }
+        }
+        catch (err) {
+            if (err instanceof EditorError)
+                throw err;
+            return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "That did not work." } };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    collectSiteBundle(store) {
+        const project = store.project();
+        const files = [];
+        const seen = new Set();
+        const addText = (path) => {
+            if (seen.has(path))
+                return;
+            const content = store.files().read(path);
+            if (content === null)
+                return;
+            seen.add(path);
+            files.push({ path, content, encoding: "utf8" });
+        };
+        const list = store.files().list;
+        for (const path of siteSourcePaths(project, (prefix) => list?.(prefix) ?? []))
+            addText(path);
+        if (list) {
+            for (const path of list("")) {
+                if (seen.has(path))
+                    continue;
+                if (/^(src|layouts|components|blog)\//.test(path) && isTextBundlePath(path))
+                    addText(path);
+                else if (path === "assets/media.json" || path === "kelik-assets.json")
+                    addText(path);
+            }
+        }
+        for (const path of store.listAssets()) {
+            if (seen.has(path))
+                continue;
+            const bytes = store.readAsset(path);
+            if (!bytes)
+                continue;
+            seen.add(path);
+            files.push(isTextBundlePath(path)
+                ? { path, content: bytes.toString("utf8"), encoding: "utf8" }
+                : { path, content: bytesToBase64(new Uint8Array(bytes)), encoding: "base64" });
+        }
+        return buildSiteBundle({ siteName: project.name, files, exportedAt: new Date(this.now()) });
+    }
+    bundleFromBody(body) {
+        if (typeof body.zipBase64 === "string" && body.zipBase64 !== "") {
+            if (body.zipBase64.length > 90 * 1024 * 1024) {
+                throw new EditorError("KE-TRANSFER", "That zip is too large to import safely (over 64 MB).");
+            }
+            return siteBundleFromZip(base64ToBytes(body.zipBase64), (bytes) => new Uint8Array(inflateRawSync(bytes)));
+        }
+        const problems = validateSiteBundle(body.bundle);
+        if (problems.length > 0)
+            throw new EditorError("KE-TRANSFER", problems[0]);
+        return body.bundle;
+    }
+    async transferRoutes(req, store, session, rest) {
+        const sub = rest[0];
+        await this.requireCapability(store, session, "import_export");
+        if (sub === "export" && req.method === "POST") {
+            const body = this.bodyObject(req, ["format"]);
+            const bundle = this.collectSiteBundle(store);
+            await this.audit(session.username, "site-export", `Whole site exported (${bundle.files.length} files, ${body.format === "zip" ? "zip" : "json"})`, true);
+            if (body.format === "zip") {
+                return {
+                    status: 200,
+                    json: {
+                        ok: true, filename: "kelik-site-export.zip",
+                        zipBase64: bytesToBase64(siteBundleToZip(bundle)),
+                        files: bundle.files.length,
+                        message: "Export ready. It contains content and settings only — never logins, passwords or database credentials.",
+                    },
+                };
+            }
+            return {
+                status: 200,
+                json: {
+                    ok: true, filename: "kelik-site-export.json", bundle,
+                    message: "Export ready. It contains content and settings only — never logins, passwords or database credentials.",
+                },
+            };
+        }
+        if (sub === "import" && rest[1] === "inspect" && req.method === "POST") {
+            const body = this.bodyObject(req, ["bundle", "zipBase64"]);
+            let bundle;
+            try {
+                bundle = this.bundleFromBody(body);
+            }
+            catch (err) {
+                return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "That import file was not understood." } };
+            }
+            const existing = [
+                ...siteSourcePaths(store.project(), (prefix) => store.files().list?.(prefix) ?? []),
+                ...store.listAssets(),
+                ...(store.files().list?.("") ?? []),
+            ];
+            const plan = planSiteImport(bundle, [...new Set(existing)]);
+            return { status: 200, json: { ok: true, plan } };
+        }
+        if (sub === "import" && rest[1] === "apply" && req.method === "POST") {
+            if (!this.stepUpFresh(session)) {
+                throw new EditorError("KE-STEPUP", "Please confirm your password and code to import a whole site.");
+            }
+            const body = this.bodyObject(req, ["bundle", "zipBase64", "riskConfirmed"]);
+            let bundle;
+            try {
+                bundle = this.bundleFromBody(body);
+            }
+            catch (err) {
+                return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "That import file was not understood." } };
+            }
+            const existing = [...new Set([
+                    ...siteSourcePaths(store.project(), (prefix) => store.files().list?.(prefix) ?? []),
+                    ...store.listAssets(),
+                    ...(store.files().list?.("") ?? []),
+                ])];
+            const plan = planSiteImport(bundle, existing);
+            if (body.riskConfirmed !== true) {
+                return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: " + plan.riskLines.join(" "), plan } };
+            }
+            for (const file of bundle.files) {
+                if (file.encoding === "base64" && !/^(assets|images)\//.test(file.path)) {
+                    return { status: 200, json: { ok: false, message: `"${file.path}" is a binary file outside assets/ or images/ and cannot be imported. Nothing was written.` } };
+                }
+            }
+            // Settings last, so a failure mid-import keeps the old config.
+            const ordered = [...bundle.files].sort((a, b) => (a.path === "kelik.json" ? 1 : 0) - (b.path === "kelik.json" ? 1 : 0));
+            for (const file of ordered) {
+                const path = safeRelPath(file.path);
+                if (file.encoding === "base64") {
+                    await store.writeAsset(path, Buffer.from(base64ToBytes(file.content)));
+                }
+                else {
+                    await store.writeSource(path, file.content);
+                }
+            }
+            await this.audit(session.username, "site-import", `Whole site imported: ${plan.overwrite.length} replaced, ${plan.create.length} added (draft, not published)`, true);
+            return {
+                status: 200,
+                json: {
+                    ok: true, draft: true, plan,
+                    message: `Imported ${plan.totalFiles} file(s) into the draft (${plan.overwrite.length} replaced, ${plan.create.length} new). Logins and the selected database are unchanged. Check the site, then publish.`,
+                },
+            };
+        }
+        throw new EditorError("KE-NOTFOUND", "Not found.");
+    }
+    /**
+     * Public, token-gated endpoints (no session): comment submit,
+     * invite accept, password-reset finish. Tokens are checked by
+     * hash, attempts are rate-limited, answers stay generic.
+     */
+    async publicRoutes(req, siteId, rest) {
+        if (req.method !== "POST")
+            throw new EditorError("KE-NOTFOUND", "Not found.");
+        const store = this.storeForRequest(siteId);
+        if (rest[0] === "comments" && rest[1] === undefined) {
+            const body = this.bodyObject(req, ["postSlug", "parentId", "author", "email", "body", "website"]);
+            const email = typeof body.email === "string" ? body.email : "";
+            if (this.limiter.lockedForMs(`comment:${email}`, this.now()) > 0) {
+                return { status: 200, json: { ok: false, message: "Too many comments just now — please wait a few minutes." } };
+            }
+            const { posts } = parsePostsFile(store.files().read(POSTS_FILE));
+            const post = posts.find((p) => p.slug === body.postSlug);
+            if (!post || displayStatus(post, new Date(this.now())) !== "live") {
+                return { status: 200, json: { ok: false, message: "That post was not found." } };
+            }
+            const { store: commentStore } = parseCommentsFile(store.files().read(COMMENTS_FILE));
+            try {
+                const comment = submitComment(commentStore, {
+                    postSlug: post.slug,
+                    parentId: typeof body.parentId === "string" ? body.parentId : undefined,
+                    author: this.str(body.author, "author", 80),
+                    email: this.str(body.email, "email", 200),
+                    body: this.str(body.body, "body", 5000),
+                    website: typeof body.website === "string" ? body.website : undefined,
+                    postPublishedAt: post.publishAt ?? post.updatedAt,
+                }, new Date(this.now()));
+                await store.writeSource(COMMENTS_FILE, serialiseComments(commentStore));
+                if (comment.status === "spam")
+                    this.limiter.recordFailure(`comment:${email}`, this.now());
+                return {
+                    status: 200,
+                    json: {
+                        ok: true,
+                        status: comment.status === "approved" ? "approved" : "pending",
+                        message: comment.status === "approved"
+                            ? "Thanks — your comment is live."
+                            : "Thanks — your comment is waiting for approval and will appear once approved and the site is published again.",
+                    },
+                };
+            }
+            catch (err) {
+                return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "That comment could not be saved." } };
+            }
+        }
+        if (rest[0] === "users" && (rest[1] === "accept-invite" || rest[1] === "reset-finish")) {
+            const body = this.bodyObject(req, ["username", "token", "password"]);
+            const username = this.str(body.username, "username", 60);
+            const token = this.str(body.token, "token", 200);
+            const password = this.str(body.password, "password", 200);
+            if (this.limiter.lockedForMs(`token:${username}`, this.now()) > 0) {
+                return { status: 200, json: { ok: false, message: "Too many attempts — please wait a few minutes and try again." } };
+            }
+            const problem = passwordProblem(password);
+            if (problem)
+                return { status: 200, json: { ok: false, message: problem } };
+            const breach = await checkBreachedPassword(password, this.ctx.fetchFn);
+            if (breach.breached)
+                return { status: 200, json: { ok: false, message: BREACHED_MESSAGE } };
+            const accounts = await this.readStudioAccounts(store);
+            try {
+                const account = rest[1] === "accept-invite"
+                    ? acceptInvite(accounts, username, this.tokenHash(token), new Date(this.now()))
+                    : finishPasswordReset(accounts, username, this.tokenHash(token), new Date(this.now()));
+                const hashed = hashPassword(password);
+                account.hash = hashed.hash;
+                account.salt = hashed.salt;
+                account.passwordChangedAt = new Date(this.now()).toISOString();
+                await this.writeStudioAccount(store, account, accounts);
+                this.limiter.recordSuccess(`token:${username}`);
+                await this.audit(account.username, rest[1] === "accept-invite" ? "user-invite-accepted" : "user-password-reset", `${account.username} set a new password`, true);
+                return {
+                    status: 200,
+                    json: {
+                        ok: true,
+                        totpSecret: rest[1] === "accept-invite" ? account.totpSecret : undefined,
+                        otpauth: rest[1] === "accept-invite" ? otpauthUrl(account.totpSecret, account.username, "Kelik Studio") : undefined,
+                        message: rest[1] === "accept-invite"
+                            ? "Welcome — your account is active. Add the authenticator secret to your authenticator app, then sign in."
+                            : "Password reset. Sign in with the new password.",
+                    },
+                };
+            }
+            catch (err) {
+                this.limiter.recordFailure(`token:${username}`, this.now());
+                return { status: 200, json: { ok: false, message: err instanceof Error ? err.message : "That code is not valid." } };
+            }
         }
         throw new EditorError("KE-NOTFOUND", "Not found.");
     }
@@ -1607,21 +2368,35 @@ export class EditorApi {
        publish stays verify-gated on the Publish screen. */
     /** Builder blocks enriched with per-device CSS panel values. */
     builderBlocks(source) {
-        return listBlocks(source).map((b) => {
+        const nav = listNavigator(source);
+        const enrich = (node) => {
             let styles = { desktop: {}, tablet: {}, mobile: {}, hover: {} };
             let elementCss = { desktop: "", tablet: "", mobile: "", hover: "" };
-            try {
-                const sp = getSectionStyleProps(source, b.index);
-                styles = { desktop: sp.base, tablet: sp.tablet, mobile: sp.mobile, hover: sp.hover };
-                elementCss = {
-                    desktop: readElementCss(source, b.index, "desktop"),
-                    tablet: readElementCss(source, b.index, "tablet"),
-                    mobile: readElementCss(source, b.index, "mobile"),
-                    hover: readElementCss(source, b.index, "hover"),
-                };
+            if (node.styleable) {
+                try {
+                    const sp = getElementStyleProps(source, node.index, node.path);
+                    styles = { desktop: sp.base, tablet: sp.tablet, mobile: sp.mobile, hover: sp.hover };
+                    elementCss = {
+                        desktop: readElementCss(source, node.index, "desktop", node.path),
+                        tablet: readElementCss(source, node.index, "tablet", node.path),
+                        mobile: readElementCss(source, node.index, "mobile", node.path),
+                        hover: readElementCss(source, node.index, "hover", node.path),
+                    };
+                }
+                catch { /* element without style props */ }
             }
-            catch { /* non-container block: no CSS panel values */ }
-            return { ...b, styles, elementCss, navigator: listNavigator(source)[b.index]?.children ?? [] };
+            return { ...node, styles, elementCss, children: node.children.map(enrich) };
+        };
+        return listBlocks(source).map((b) => {
+            const root = nav[b.index];
+            const enriched = root ? enrich(root) : null;
+            return {
+                ...b,
+                styles: enriched?.styles ?? { desktop: {}, tablet: {}, mobile: {}, hover: {} },
+                elementCss: enriched?.elementCss ?? { desktop: "", tablet: "", mobile: "", hover: "" },
+                visibility: root?.visibility ?? { desktop: true, tablet: true, mobile: true },
+                navigator: enriched?.children ?? [],
+            };
         });
     }
     builderPage(store, file) {
@@ -1700,10 +2475,17 @@ export class EditorApi {
                     next = applyBlockProps(page.source, index, props);
                 }
                 else if (op === "classes") {
-                    next = setSectionClasses(page.source, index, this.str(body.value, "value", 300));
+                    next = setElementClasses(page.source, index, typeof body.path === "string" ? body.path : "self", this.str(body.value, "value", 300));
                 }
                 else if (op === "id") {
-                    next = setSectionId(page.source, index, this.str(body.value, "value", 120));
+                    next = setElementId(page.source, index, typeof body.path === "string" ? body.path : "self", this.str(body.value, "value", 120));
+                }
+                else if (op === "visibility") {
+                    const deviceRaw = typeof body.device === "string" ? body.device : "desktop";
+                    if (!["desktop", "tablet", "mobile"].includes(deviceRaw)) {
+                        throw new EditorError("KE-BUILDER", "That device was not understood.");
+                    }
+                    next = setElementVisibility(page.source, index, typeof body.path === "string" ? body.path : "self", deviceRaw, this.str(body.value, "value", 16) === "show");
                 }
                 else if (op === "css-panel" || op === "element-css") {
                     const deviceRaw = typeof body.device === "string" ? body.device : "desktop";
@@ -1711,8 +2493,9 @@ export class EditorApi {
                         throw new EditorError("KE-BUILDER", "That device was not understood.");
                     }
                     const device = deviceRaw;
+                    const nodePath = typeof body.path === "string" ? body.path : "self";
                     if (op === "element-css") {
-                        next = applyElementCss(page.source, index, this.str(body.value, "value", 20000), device);
+                        next = applyElementCss(page.source, index, this.str(body.value, "value", 20000), device, nodePath);
                     }
                     else {
                         if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
@@ -1722,7 +2505,7 @@ export class EditorApi {
                         for (const [key, value] of Object.entries(body.props)) {
                             props[key] = this.str(value, key, 200);
                         }
-                        next = applyCssPanelProps(page.source, index, props, device);
+                        next = applyCssPanelProps(page.source, index, props, device, nodePath);
                     }
                 }
                 else if (op === "custom-css") {
