@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.20.26] — One Studio, exact words (2026-12-14)
+
+- **Exact parity, word for word**: localhost and hosted Studio now show the same 39 tabs in the same order with the same labels, the same screen headings (one H1 per screen, no repeated or prefixed titles), the same button words and the same placeholders. An exact-words guard test fails if the two Studios drift.
+- **Duplicate screens split**: hosted Comments, Users, Admin, Account & badge, Publish, Deploy plan, Edit and Builder are each their own screen with their own heading and content — no shared panel wearing two names.
+- **Clean URLs in Studio too**: Pages, Builder, SEO, Links and Source show clean addresses (`/`, `/contact/`, `old-page/`) in both Studios — no `.html` filenames shown to the user.
+- **Live API sign-in without typing an address**: on localhost the Live API screen connects through Studio itself — no API address to paste, no second password. The Live API heading is the screen H1 in both Studios.
+- **Site settings shows your site**: hosted Site settings now shows the current site title instead of blank fields, and sample identity placeholders no longer look like saved data.
+
 ## [3.20.25] — Studio parity, theme replace, Builder layouts (2026-12-14)
 
 - **Theme apply replaces cleanly**: applying a second theme no longer overlaps the first — old theme classes/inline styles at canonical indent are recognised and removed in both Studios, duplicate STYLE blocks heal, and Global Styles sync to the new theme (owner classes, content, custom CSS and uploaded fonts preserved).
