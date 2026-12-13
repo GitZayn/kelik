@@ -24,7 +24,11 @@
  * is inserted into the page as-is. Therefore a plugin MUST escape
  * every piece of user text it interpolates, using the helpers it is
  * handed (helpers.escapeHtml for text, helpers.escapeAttr for
- * attribute values). renderCanvas() ops are data, not markup, so
+ * attribute values, helpers.safeUrl for href/src URLs — attribute
+ * escaping alone does not stop a javascript: href). This raw-emit
+ * trust applies ONLY to programmatic plugins loaded as local code;
+ * declarative extension packages (docs/PLUGINS.md) run no code and
+ * cannot emit raw HTML. renderCanvas() ops are data, not markup, so
  * they need no escaping — the canvas generator JSON-escapes them.
  * Only load plugins from sources you trust, the same rule as any
  * code you run locally.
@@ -36,6 +40,7 @@
  * fails loudly instead of silently dropping content.
  */
 import { error, spanAt } from "./diagnostics.js";
+import { safeUrl } from "./safety.js";
 /** Escape text-node content: & < > (local copy; codegen has its own). */
 export function escapeHtml(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -51,6 +56,7 @@ function getPropImpl(props, name) {
 export const pluginHelpers = {
     escapeHtml,
     escapeAttr,
+    safeUrl,
     getProp: getPropImpl,
 };
 /**

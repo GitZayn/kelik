@@ -63,8 +63,12 @@ function fieldOk(f,v){
   }
 }
 function urlOk(t){
-  if(/\\s/.test(t))return false;
-  if(/^https?:\\/\\//i.test(t)){try{return new URL(t).hostname!==''}catch(e){return false}}
+  // Browsers strip tabs/newlines and leading C0 controls and treat
+  // backslashes as slashes when resolving URLs, so "java\\tscript:…"
+  // or "\\\\evil.example" would not mean what this check sees.
+  // Reject any whitespace/control/backslash outright.
+  if(/[\\s\\\\\\u0000-\\u001f\\u007f]/.test(t))return false;
+  if(/^https?:\\/\\//i.test(t)){try{var u=new URL(t);return u.hostname!==''&&!u.username&&!u.password}catch(e){return false}}
   if(/^(mailto|tel):/i.test(t))return t.length>7;
   if(/^[a-z][a-z0-9+.-]*:/i.test(t))return false;
   if(/^\\/\\//.test(t))return false;
@@ -125,16 +129,25 @@ function renderRows(binding,rows){
     var texts=[];var tn;
     while((tn=walker.nextNode()))texts.push(tn);
     texts.forEach(function(t){if(t.nodeValue.indexOf('{')>=0)t.nodeValue=subst(t.nodeValue,row)});
-    node.querySelectorAll('[href],[src]').forEach(function(el){
+    // Include the template root itself (querySelectorAll only sees
+    // descendants, so a root <a href="{url}"> would skip the check).
+    // Every href/src — substituted or static — must pass urlOk, and
+    // event-handler/srcdoc attributes never survive the swap: the
+    // template is compiler-generated, but a tampered config must
+    // not turn the row swap into a markup-injection sink. Values
+    // themselves only ever land in text nodes / setAttribute.
+    var all=[node].concat(Array.prototype.slice.call(node.querySelectorAll('*')));
+    all.forEach(function(el){
+      if(!el.attributes)return;
+      Array.prototype.slice.call(el.attributes).forEach(function(a){
+        if(/^on/i.test(a.name)||a.name==='srcdoc'||a.name==='formaction')el.removeAttribute(a.name);
+      });
       ['href','src'].forEach(function(attr){
         var v=el.getAttribute(attr);
-        if(v&&v.indexOf('{')>=0){
-          var next=subst(v,row);
-          if(urlOk(next))el.setAttribute(attr,next);
-        }
+        if(v===null)return;
+        var next=v.indexOf('{')>=0?subst(v,row):v;
+        if(urlOk(next))el.setAttribute(attr,next);else el.removeAttribute(attr);
       });
-    });
-    node.querySelectorAll('[alt],[title],[aria-label]').forEach(function(el){
       ['alt','title','aria-label'].forEach(function(attr){
         var v=el.getAttribute(attr);
         if(v&&v.indexOf('{')>=0)el.setAttribute(attr,subst(v,row));
@@ -196,10 +209,12 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  * carries a BIND. Rows reserve their height during a swap via
  * an inline min-height set by the runtime; the empty note is a
  * plain paragraph. No animation — content swaps are instant so
- * reduced-motion needs no special case.
+ * reduced-motion needs no special case. The rows default is a
+ * :where() rule so a theme's k-bind-rows class (blog columns/gap)
+ * overrides it.
  */
 export const LIVE_CSS = [
-    ".k-bind-rows{display:grid;gap:20px}",
+    ":where(.k-bind-rows){display:grid;gap:20px}",
     ".k-bind-row{display:block;min-width:0}",
     ".k-bind-empty{margin:0}",
 ].join("");
