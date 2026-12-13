@@ -17,9 +17,10 @@
  * - Table creation is additive only: CREATE TABLE IF NOT EXISTS
  *   and ADD COLUMN for what is missing. Nothing is ever dropped
  *   or retyped by an install or migration.
- * - Switching backends copies rows through the typed schema
- *   (validate → write → count + hash verify) and leaves the old
- *   backend untouched until the owner confirms.
+ * - The selected database is permanent for the website (Zain
+ *   rule): Studio never switches or disconnects it. Only export
+ *   and import into the same database are allowed; changing
+ *   database means starting over with a new website setup.
  *
  * The SQL driver boundary is SqlExecutor: production opens
  * mysql2 / pg (optional dependencies, loaded lazily); tests and
