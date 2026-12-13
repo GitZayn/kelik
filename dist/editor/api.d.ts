@@ -127,6 +127,11 @@ export declare class EditorApi {
     private recordDatabaseChoice;
     private parseSqlForm;
     private databaseRoutes;
+    private inboxRowToEnquiry;
+    private localInboxFile;
+    private readLocalInbox;
+    private writeLocalInbox;
+    private inboxRoutes;
     /** Push every table's current rows to the chosen backend (spec 3.14). */
     private syncDatabaseOnPublish;
     private syncBlogLive;
