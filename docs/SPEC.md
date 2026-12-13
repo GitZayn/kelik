@@ -5348,3 +5348,40 @@ the proof record claims `display`/`popup` interaction kinds and
 verify re-derives them from the shipped markers. Builder's
 Advanced panel edits these props with the same validation, and
 the hosted editor exposes them through its display-panel op.
+
+### 13.31 Global custom CSS + default container/flex/col system (spec 3.20)
+
+One place for the whole website's CSS: Appearance → Customizer /
+Global Styles in both Studios carries a **Global custom CSS**
+textarea. It persists in the project state
+(`siteTools.globalStyles.customCss` in kelik.json / hosted
+project state) and saving stamps it as repeatable HEAD
+`GLOBALCSS "…"` lines (one CSS line per prop) into the shared
+layout HEAD when the site has a layout, otherwise every page
+HEAD; generated blog index/post pages read the same state.
+A page GLOBALCSS set replaces the layout set whole. Compilation
+emits the CSS verbatim in `<style data-kelik-global-css>` after
+Kelik's generated CSS on every page (both targets; canvas
+Reader/mirror), so the Builder canvas preview — the compiled
+page — matches the published page, and user rules override the
+defaults. Clearing the box removes the stamp everywhere;
+hand-written GLOBALCSS lines are adopted into the box on load.
+Validation (**KL3183**, plain language, same rules in Studio
+and compiler): @import, external url()s, javascript:/vbscript:/
+data:text/html URLs, expression()/behavior/-moz-binding, HTML
+markup, secret-key shapes, unbalanced braces/brackets/quotes/
+comments and >20000 characters are refused. Raw owner CSS is
+not contrast/layout-verified: the proof record claims it under
+integrations.globalCss as unverified (bytes + hash) and
+`kelik verify` recomputes it from the emitted block.
+
+Default global CSS ships with every site (shown read-only in
+the same screen; only classes a page uses are emitted):
+responsive `.container` (mobile ≤760px full width with 16px
+side padding, tablet 761–1024px max 720px, desktop >1024px max
+1140px, centred) and `.container-fluid`, `.flex-row` /
+`.flex-col`, `.row`, and the column system `.col-1`…`.col-12`
+(N/12 of the row, desktop) with `.col-md-N` (tablet) and
+`.col-sm-N` (mobile) media queries. A site's own STYLES class
+of the same name layers over the default, and global custom
+CSS overrides both.

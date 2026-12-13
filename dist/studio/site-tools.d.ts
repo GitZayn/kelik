@@ -49,10 +49,16 @@ export declare function siteToolsSummary(state: SiteToolsState): {
     menuLocationsAssigned: number;
     widgets: number;
     redirects: number;
+    /** Characters of site-wide custom CSS (0 = none). */
+    globalCssChars: number;
     contrastWarnings: string[];
 };
 export interface ApplySiteToolsOptions {
     globalStyles?: boolean;
+    /** Stamp/clear the site-wide custom CSS. Defaults to the
+     *  globalStyles setting; the editor store sets it explicitly
+     *  (layout carries the CSS, pages inherit it). */
+    globalCss?: boolean;
     menus?: boolean;
     widgets?: boolean;
     settings?: boolean;

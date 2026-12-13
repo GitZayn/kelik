@@ -62,6 +62,7 @@ import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.j
 import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtras, headExtrasTags } from "../head-extras.js";
+import { globalCssStyleTag } from "../global-css.js";
 import {
   autoWidgetId,
   clickActionAttr,
@@ -655,7 +656,8 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
         const style = decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
         const label = propTruthy(props, "ICONONLY") ? "" : escapeHtml(text);
         const aria = propTruthy(props, "ICONONLY") ? ` aria-label="${escapeAttr(text)}"` : "";
-        return `<a${href}${classAttr(node, props, ctx, ["pill"])}${active}${ariaDis}${aria}${style}${ixAttrs(props, ctx)}>${iconHtml}${label}</a>`;
+        const pillClasses = ["pill", ...(propTruthy(props, "ACTIVE") ? ["active"] : []), ...(propTruthy(props, "ICONONLY") ? ["k-icononly"] : [])];
+        return `<a${href}${classAttr(node, props, ctx, pillClasses)}${active}${ariaDis}${aria}${style}${ixAttrs(props, ctx)}>${iconHtml}${label}</a>`;
       }
       const active = propTruthy(props, "ACTIVE") ? ` aria-current="page"` : "";
       const structural = propTruthy(props, "ACTIVE") ? ["k-link", "active"] : ["k-link"];
@@ -715,6 +717,11 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
       const id = uniqueId(ctx, `f-${slugify(name)}`);
       const typeRaw = (propString(props, "TYPE") ?? "TEXT").trim().toUpperCase();
       const placeholder = propString(props, "PLACEHOLDER");
+      // LABEL is the visible field label; NAME is the submission key
+      // and must never leak into the UI raw (availability_time).
+      const fieldLabel =
+        propString(props, "LABEL") ??
+        name.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
       const disabled = (propString(props, "DISABLED") ?? "").trim().toLowerCase() === "true";
       const labelSize = propString(props, "LABELSIZE");
       const labelStyle =
@@ -741,7 +748,7 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
               `<label class="k-pill"><input type="checkbox" name="${escapeAttr(name)}" value="${escapeAttr(opt)}" data-kelik-field="${escapeAttr(fieldSlug(name))}"${disabled ? " disabled" : ""}>${escapeHtml(opt)}</label>`,
           )
           .join("");
-        let pillsHtml = `<fieldset class="k-pills"${req}${controlClass}${controlStyle}><legend${labelStyle}>${escapeHtml(name)}</legend>${pills}</fieldset>`;
+        let pillsHtml = `<fieldset class="k-pills"${req}${controlClass}${controlStyle}><legend${labelStyle}>${escapeHtml(fieldLabel)}</legend>${pills}</fieldset>`;
         if (ctx.formCols === 2) {
           const full = (propString(props, "FULL") ?? "").trim().toLowerCase() === "true";
           pillsHtml = `<div class="k-field${full ? " k-full" : ""}">${pillsHtml}</div>`;
@@ -757,7 +764,7 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
         }
         return pillsHtml;
       }
-      let html = `<label for="${escapeAttr(id)}"${labelStyle}>${escapeHtml(name)}</label>`;
+      let html = `<label for="${escapeAttr(id)}"${labelStyle}>${escapeHtml(fieldLabel)}</label>`;
       if (typeRaw === "SELECT") {
         const opts = (propString(props, "OPTIONS") ?? "")
           .split("|")
@@ -1398,6 +1405,9 @@ const SOCIAL_SVG: Record<string,string> = {
   mail:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>',
   'map-pin':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
   star:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z"/></svg>',
+  // Google "G" (reviews plugin): the official four-colour mark as
+  // inline SVG — no external request, no image file to host.
+  google:'<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.6 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>',
 };
 function socialIconHtml(icon: string | undefined, size: string | undefined): string {
   if (!icon) return "";
@@ -1499,12 +1509,36 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       }
       if (node.tag === "CAROUSEL") {
         const slides = node.children.filter((c) => c.kind === "Slide" || (c.kind === "Container" && (c.tag === "DIV" || c.tag === "SECTION"))) as BodyNode[];
+        const bindChildren = node.children.filter((c) => c.kind === "Bind") as BindNode[];
         const heightRaw =
           propString(props, "HEIGHT") ?? ruleProp(ctx, "CAROUSEL", "HEIGHT") ?? "380px";
         const height = isSafeCssValue(heightRaw) ? heightRaw.trim() : "380px";
         const pvRaw = propString(props, "VISIBLE") ?? ruleProp(ctx, "CAROUSEL", "VISIBLE") ?? "1";
         const pv = Math.min(4, Math.max(1, parseInt(pvRaw, 10) || 1));
         const structured = slides.some((s) => s.kind === "Slide" && propString((s as PropBlockNode).props, "NAME") !== undefined);
+        // BIND rows become slides after any static slides (reviews plugin:
+        // one review card per data row). The snapshot is baked in
+        // exactly like renderBind; an empty table shows its EMPTY
+        // note as a single slide so the section never looks broken.
+        const bindSlideHtml: string[] = [];
+        for (const bind of bindChildren) {
+          const binding = ctx.liveBindings.get(bind);
+          if (binding === undefined || binding.snapshot.length === 0) {
+            const emptyHtml =
+              bind.fallback !== undefined && bind.fallback.length > 0
+                ? bind.fallback.map((child) => renderNode(child, false, ctx, false)).join("")
+                : `<p class="k-bind-empty">${escapeHtml(binding?.emptyText ?? "Nothing here yet.")}</p>`;
+            bindSlideHtml.push(`<div class="car-slide">${emptyHtml}</div>`);
+          } else {
+            for (const row of binding.snapshot) {
+              const rowHtml = substituteTemplate(bind.template, row)
+                .map((child) => renderNode(child, false, ctx, false))
+                .join("");
+              bindSlideHtml.push(`<div class="car-slide">${rowHtml}</div>`);
+            }
+          }
+        }
+        const slideCount = slides.length + bindSlideHtml.length;
         const figures = slides
           .map((slide, slideIndex) => {
             if (slide.kind === "Container") {
@@ -1539,14 +1573,20 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
               : ` style="height:${escapeAttr(height)};object-fit:cover;width:100%"`;
             return `<figure><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="${slideIndex < pv ? "eager" : "lazy"}" decoding="${slideIndex < pv ? "sync" : "async"}"${srcsetAttrs(ctx, src)}${imgStyle}>${captionHtml}</figure>`;
           })
-          .join("");
-        const dots = slides
+          .join("") + bindSlideHtml.join("");
+        const dots = Array.from({ length: slideCount })
           .map(
             (_s, i) =>
               `<button type="button" class="car-dot${i === 0 ? " active" : ""}" data-i="${i}" aria-label="Slide ${i + 1}"></button>`,
           )
           .join("");
-        const extra = style ? style.slice(8, -1) : "";
+        // HEIGHT sizes the slide images, not the carousel box:
+        // on the container it clips captions/controls into the
+        // next section.
+        const extra = (style ? style.slice(8, -1) : "")
+          .split(";")
+          .filter((d) => d && !d.startsWith("height:"))
+          .join(";");
         const combined = ` style="--pv:${pv}${extra ? `;${extra}` : ""}"`;
         // Spec 3.11 PEEK: finite peek carousel — the next slide
         // peeks from the edge and arrows disable at the ends.
@@ -2322,7 +2362,13 @@ export function astVisibleTokens(
         );
         return;
       case "Input": {
-        tokens.push(propString(node.props, "NAME") ?? "field");
+        // Visible label, matching the renderer: LABEL prop, else
+        // the humanised NAME (the raw submission key never shows).
+        const inputName = propString(node.props, "NAME") ?? "field";
+        tokens.push(
+          propString(node.props, "LABEL") ??
+            inputName.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+        );
         // A SELECT's prompt + options are body text (mirrors the
         // canvas scene-token rule). PILLS options are body text too.
         const inputType = (propString(node.props, "TYPE") ?? "").trim().toUpperCase();
@@ -2476,6 +2522,8 @@ export function assembleHtml(
   html += `<title>${escapeHtml(title)}</title>`;
   if (description) html += `<meta name="description" content="${escapeAttr(description)}">`;
   if (author) html += `<meta name="author" content="${escapeAttr(author)}">`;
+  const favicon = propString(headProps, "FAVICON");
+  if (favicon) html += `<link rel="icon" href="${escapeAttr(safeUrl(favicon))}">`;
   // Canonical + social tags (spec 3.9).
   html += canonicalTags(ast, title, description);
   html += articleTags(ast);
@@ -2507,6 +2555,9 @@ export function assembleHtml(
   const fontCss = fontFaceCss(fontDefs);
   const fullCss = fontCss ? fontCss + css : css;
   if (fullCss) html += `<style>${fullCss}</style>`;
+  // Site-wide custom CSS last, so it overrides Kelik's generated
+  // CSS and the default container/flex/col utilities.
+  html += globalCssStyleTag(ast);
   // Spec 3.11: BACKTOTOP anchors to #top on the body.
   html += interactionInventory(ast).hasBackToTop ? `</head><body id="top">` : "</head><body>";
 

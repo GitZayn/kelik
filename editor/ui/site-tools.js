@@ -179,7 +179,13 @@
   /* ---------------- Design ---------------- */
   function renderDesign(main) {
     var gs = draft.globalStyles;
-    var fonts = ["Arial", "Georgia", "Verdana", "Trebuchet MS", "Inter", "Poppins", "Montserrat", "Open Sans", "Lora", "Playfair Display"];
+    var googleFonts = ["Inter", "Poppins", "Montserrat", "Open Sans", "Roboto", "Lato", "Work Sans", "DM Sans", "Lora", "Playfair Display", "Merriweather", "Oswald", "Bebas Neue", "Caveat"];
+    gs.customFonts = gs.customFonts || [];
+    var customFamilies = [];
+    gs.customFonts.forEach(function (f) { if (customFamilies.indexOf(f.family) < 0) customFamilies.push(f.family); });
+    var fontOptions = ["Arial", "Georgia", "Verdana", "Trebuchet MS"].map(function (f) { return { value: f, label: f }; })
+      .concat(googleFonts.map(function (f) { return { value: f, label: f + " (Google Fonts)" }; }))
+      .concat(customFamilies.map(function (f) { return { value: f, label: f + " (your font)" }; }));
     function colourField(label, get, set) { return field(label, colourInput(get(), set)); }
     main.appendChild(card("Customizer — global styles", [
       h("p", { class: "sub", text: "Site-wide colours, fonts, heading sizes, buttons, spacing and identity. Saving rewrites the STYLE block (layout when the site has one, otherwise every page) behind the safety check." }),
@@ -190,8 +196,8 @@
       colourField("Surface", function () { return gs.colours.surface; }, function (v) { gs.colours.surface = v; }),
       colourField("Muted", function () { return gs.colours.muted; }, function (v) { gs.colours.muted = v; }),
       colourField("Text on brand", function () { return gs.colours.onBrand; }, function (v) { gs.colours.onBrand = v; }),
-      field("Heading font", select(fonts.map(function (f) { return { value: f, label: f }; }), gs.fonts.heading, function (v) { gs.fonts.heading = v; })),
-      field("Body font", select(fonts.map(function (f) { return { value: f, label: f }; }), gs.fonts.body, function (v) { gs.fonts.body = v; })),
+      field("Heading font", select(fontOptions, gs.fonts.heading, function (v) { gs.fonts.heading = v; })),
+      field("Body font", select(fontOptions, gs.fonts.body, function (v) { gs.fonts.body = v; })),
       field("Base text size", input(gs.baseSize, function (v) { gs.baseSize = v; })),
       field("H1 size", input(gs.headingSizes.h1, function (v) { gs.headingSizes.h1 = v; })),
       field("H2 size", input(gs.headingSizes.h2, function (v) { gs.headingSizes.h2 = v; })),
@@ -210,6 +216,97 @@
       field("Logo (path or URL)", input(gs.identity.logo, function (v) { gs.identity.logo = v; })),
       field("Logo alt text", input(gs.identity.logoAlt, function (v) { gs.identity.logoAlt = v; })),
       btn("Apply design", function () { save(null, "Design applied as a draft."); }, true),
+    ]));
+    // Custom fonts: upload a font file, it ships in fonts/ with
+    // the site and joins the heading/body lists above.
+    var fontFile = h("input", { type: "file", accept: ".woff2,.woff,.ttf,.otf", "aria-label": "Custom font file" });
+    var fontFamily = textInput("", { placeholder: "Family name (optional — read from file name)" });
+    var fontWeight = select([{ value: "", label: "Weight from file name" }].concat(
+      ["100", "200", "300", "400", "500", "600", "700", "800", "900"].map(function (w) { return { value: w, label: w }; })),
+      "", function () {});
+    var fontChildren = [
+      h("p", { class: "sub", text: "Upload your own font (.woff2, .woff, .ttf or .otf). It ships with your site in fonts/ — nothing loads from elsewhere — and you can pick it as heading/body font above or use its family name in classes and global CSS. Google Fonts in the lists above load from Google instead." }),
+    ];
+    if (gs.customFonts.length === 0) {
+      fontChildren.push(h("p", { class: "sub", text: "No custom fonts yet." }));
+    } else {
+      gs.customFonts.forEach(function (f, i) {
+        fontChildren.push(h("div", { class: "field" }, [
+          h("strong", { text: f.family + " " + f.weight + " " + f.style + " · " + f.path + " " }),
+          btn("Remove", function () {
+            gs.customFonts.splice(i, 1);
+            save(null, "Font removed as a draft — publish to make it live.").then(function () {
+              H.siteApi("/fonts/delete", { method: "POST", body: { path: f.path } });
+            });
+          }),
+        ]));
+      });
+    }
+    fontChildren.push(field("Font file", fontFile));
+    fontChildren.push(field("Family name", fontFamily));
+    fontChildren.push(field("Weight", fontWeight));
+    fontChildren.push(btn("Upload custom font", function () {
+      var file = fontFile.files && fontFile.files[0];
+      if (!file) { showMsg("bad", "Pick a font file first (.woff2, .woff, .ttf or .otf)."); return; }
+      showMsg("ok", "Uploading font…");
+      file.arrayBuffer().then(function (buffer) {
+        return H.siteApi("/fonts/upload", {
+          method: "POST",
+          raw: buffer,
+          headers: {
+            "x-kelik-filename": encodeURIComponent(file.name),
+            "x-kelik-font-family": fontFamily.value.trim(),
+            "x-kelik-font-weight": fontWeight.value,
+          },
+        });
+      }).then(function (data) {
+        if (!data || data.ok !== true || !data.font) {
+          showMsg("bad", (data && (data.error || data.message)) || "That font file was refused. Nothing was added.");
+          return;
+        }
+        var entry = { family: data.font.family, path: data.font.path, weight: data.font.weight, style: data.font.style };
+        var at = gs.customFonts.findIndex(function (f) {
+          return f.family.toLowerCase() === entry.family.toLowerCase() && f.weight === entry.weight && f.style === entry.style;
+        });
+        if (at >= 0) gs.customFonts[at] = entry; else gs.customFonts.push(entry);
+        save(null, entry.family + " " + entry.weight + " added — pick it as heading/body font above.");
+      }).catch(function () { showMsg("bad", "Could not reach the server. Nothing was added."); });
+    }, true));
+    main.appendChild(card("Your own fonts", fontChildren));
+    // Global custom CSS: one place for the whole website.
+    var cssBox = h("textarea", { class: "input", rows: "14", spellcheck: "false", style: "width:100%;box-sizing:border-box",
+      placeholder: ".flex-row { display: flex; flex-direction: row; }\n.flex-col { display: flex; flex-direction: column; }",
+      "aria-label": "Global custom CSS for the whole website" });
+    cssBox.value = gs.customCss || "";
+    cssBox.addEventListener("change", function () { gs.customCss = cssBox.value; });
+    var defaultCss = h("textarea", { class: "input", rows: "10", readonly: "readonly", spellcheck: "false", style: "width:100%;box-sizing:border-box",
+      "aria-label": "Default global CSS shipped with every site" });
+    defaultCss.value = [
+      "/* Default global CSS — shipped with every site (only the classes a page uses).",
+      "   Breakpoints: mobile up to 760px, tablet 761-1024px, desktop over 1024px.",
+      "   Your CSS above is emitted after this and overrides any of it. */",
+      ".container { width: 100%; max-width: 1140px; margin-left: auto; margin-right: auto; padding-left: 24px; padding-right: 24px; }",
+      "@media (min-width: 761px) and (max-width: 1024px) { .container { max-width: 720px; } }",
+      "@media (max-width: 760px) { .container { max-width: 100%; padding-left: 16px; padding-right: 16px; } }",
+      ".container-fluid { width: 100%; margin-left: auto; margin-right: auto; padding-left: 24px; padding-right: 24px; }",
+      "@media (max-width: 760px) { .container-fluid { padding-left: 16px; padding-right: 16px; } }",
+      ".flex-row { display: flex; flex-direction: row; flex-wrap: wrap; }",
+      ".flex-col { display: flex; flex-direction: column; }",
+      ".row { display: flex; flex-wrap: wrap; }",
+      "/* Columns: .col-1 ... .col-12 = N/12 of the row (desktop),",
+      "   .col-md-N at tablet widths, .col-sm-N at mobile widths.",
+      "   Example: col-8 col-md-6 col-sm-12 */",
+    ].join("\n");
+    main.appendChild(card("Global custom CSS (whole website)", [
+      h("p", { class: "sub", text: "Your own CSS for every page — utility classes like .flex-row / .flex-col, element rules and media queries. Saving stamps it into the layout (or every page), so compiled pages and the Builder canvas preview show the same thing. It is emitted after Kelik's CSS, so it overrides the defaults below — for example .container { max-width: 900px; }. @import, external url()s and javascript: URLs are refused." }),
+      field("Custom CSS", cssBox, "Risk warning: custom CSS can hurt contrast or layout on every page. The safety check still runs before publishing, and the proof record marks this CSS unverified."),
+      btn("Save global CSS", function () {
+        if (!window.confirm("Risk warning: save this CSS for the whole website? It applies to every page and can hurt contrast or layout. The safety check runs before publishing.")) return;
+        gs.customCss = cssBox.value;
+        save(null, "Global CSS saved as a draft — it applies to every page and the Builder preview.");
+      }, true),
+      h("h3", { text: "Default global CSS (always shipped)" }),
+      field("Default CSS", defaultCss, "Container widths: mobile full width, tablet max 720px, desktop max 1140px. Only classes a page uses are emitted."),
     ]));
   }
 

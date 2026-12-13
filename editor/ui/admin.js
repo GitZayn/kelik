@@ -161,6 +161,46 @@
     ]);
     localRow.style.display = "none";
     var cards = h("div", { class: "grid-2" });
+    var connHolder = h("div", {});
+    var connInputs = {};
+    function connField(key, label, help, opts) {
+      connInputs[key] = textInput("", opts || {});
+      return field(label, connInputs[key], help);
+    }
+    function drawConnection() {
+      clear(connHolder); connInputs = {};
+      if (!chosen) return;
+      if (chosen === "mysql" || chosen === "postgres") {
+        connHolder.appendChild(h("h3", { text: "Database connection" }));
+        connHolder.appendChild(h("p", { class: "sub", text: "Create an empty database in your hosting panel first — Kelik auto-creates every table at install." }));
+        connHolder.appendChild(connField("database", "Database name", "For example mysite_db."));
+        connHolder.appendChild(connField("username", "Database username", "The database user — not your hosting login."));
+        connHolder.appendChild(connField("password", "Database password (optional)", "Leave blank if your database has no password (local MySQL/Postgres).", { type: "password" }));
+        connHolder.appendChild(connField("host", "Database host", "Usually localhost."));
+        connInputs.host.value = "localhost";
+        connHolder.appendChild(connField("port", "Port", chosen === "mysql" ? "MySQL default 3306." : "Postgres default 5432.", { type: "number" }));
+        connInputs.port.value = chosen === "mysql" ? "3306" : "5432";
+        connHolder.appendChild(connField("tablePrefix", "Table prefix", "Letters, numbers and underscores."));
+        connInputs.tablePrefix.value = "kelik_";
+      } else if (chosen === "supabase") {
+        connHolder.appendChild(connField("url", "Supabase project URL", "https://your-project.supabase.co"));
+        connHolder.appendChild(connField("anonKey", "Anon (public) key", "Project Settings → API."));
+        connHolder.appendChild(connField("serviceKey", "Service key (optional)", "Stored only on this server, never in website files.", { type: "password" }));
+      } else if (chosen === "github") {
+        connHolder.appendChild(connField("repo", "Repository", "owner/repo — a public repository for live data."));
+        connHolder.appendChild(connField("token", "GitHub token (optional)", "Stored only on this computer.", { type: "password" }));
+      } else {
+        connHolder.appendChild(alertBox("info", "Local database: nothing to enter — Kelik installs it on this computer during setup."));
+      }
+    }
+    function collectConnection() {
+      var out = {};
+      Object.keys(connInputs).forEach(function (k) {
+        var v = connInputs[k].value.trim();
+        if (v !== "") out[k] = k === "port" ? Number(v) : v;
+      });
+      return out;
+    }
     function drawCards() {
       clear(cards);
       backends.forEach(function (b) {
@@ -169,13 +209,13 @@
           onclick: function () {
             chosen = b.kind;
             localRow.style.display = chosen === "local" || chosen === "github" ? "" : "none";
-            drawCards();
+            drawCards(); drawConnection();
           },
         }, [h("h3", { text: b.label }), h("p", { class: "sub", text: b.bestFor })]));
       });
     }
     drawCards();
-    var btn = h("button", { class: "btn", type: "button", text: "Continue to owner login" });
+    var btn = h("button", { class: "btn", type: "button", text: "Continue to site details" });
     btn.addEventListener("click", function () {
       clear(err);
       if (!chosen) { err.appendChild(alertBox("bad", "Choose this website's database first. Database setup comes before the owner login.")); return; }
@@ -185,23 +225,26 @@
         return;
       }
       state.setupDatabaseChoice = chosen;
-      renderSetupLogin(chosen, !!localOnly.checked);
+      renderSetupLogin(chosen, !!localOnly.checked, collectConnection());
     });
-    authShell("Welcome to Kelik Studio", "Step 1 of 2 — set up this website's database first. One Studio, one website: its own database, its own logins, its own one-time setup.", [
+    authShell("Welcome to Kelik Studio", "Install Kelik Studio — Step 1 of 3: database. This one-time install sets up the database, your website and the owner login. Studio will not ask again.", [
       err,
       alertBox("bad", "Risk warning — choose carefully: the database you select is permanent for this website. It cannot be changed or disconnected later in Studio — you can export and import your data at any time, but changing database (for example SQL to Supabase, or Local to a hosted database) means starting over with a new website setup from scratch."),
       cards,
+      connHolder,
       h("label", { class: "check-row" }, [
         permanent,
         h("span", { text: " I understand this database choice is permanent for this website (export/import only — changing it means starting over)." }),
       ]),
       localRow,
       btn,
-      h("p", { class: "help-line", text: "Step 2 is the owner login. You can connect/install the database you chose here on the Database screen whenever you are ready — editing the website works without it — and create the website's owner login stored in that database." }),
+      h("p", { class: "help-line", text: "Step 2 is your website name and admin login. The database is installed during this setup, once." }),
     ]);
   }
 
-  function renderSetupLogin(backend, localOnlyConfirmed) {
+  function renderSetupLogin(backend, localOnlyConfirmed, connection) {
+    var siteName = textInput("", { autocomplete: "organization" });
+    var adminEmail = textInput("", { type: "email", autocomplete: "email" });
     var username = textInput("", { autocomplete: "username" });
     var password = textInput("", { type: "password", autocomplete: "new-password" });
     var err = h("div", {});
@@ -213,9 +256,11 @@
       api("/api/auth/setup", {
         method: "POST",
         body: {
+          siteName: siteName.value,
+          adminEmail: adminEmail.value,
           username: username.value,
           password: password.value,
-          database: { backend: backend, permanentConfirmed: true, localOnlyConfirmed: localOnlyConfirmed },
+          database: { backend: backend, permanentConfirmed: true, localOnlyConfirmed: localOnlyConfirmed, connection: connection || {} },
         },
       }).then(function (data) {
         btn.disabled = false;
@@ -225,12 +270,14 @@
     });
     authShell(
       "Create the owner login",
-      "Step 2 of 2 — database chosen: " + backend + (isLocalOnly ? " (local-only logins on this computer)" : " (owner login stored in that database)") + ". This login protects this website's Studio.",
+      "Step 2 of 3 — your website and admin login. Database: " + backend + (isLocalOnly ? " (local-only logins on this computer)" : " (owner login stored in that database)") + ". Entered once, at install.",
       [
         err,
         isLocalOnly
           ? alertBox("info", "Local-only mode: this login is stored on this computer only. It does not travel with the website and other computers cannot use it.")
-          : alertBox("info", "After MFA, Studio opens your website for editing. Connect/install your chosen database any time from the Database screen (one time, permanent), then create this website's owner login stored in that database."),
+          : alertBox("info", "After the last step (MFA), Kelik installs the database, creates your website and stores this owner login in that database — then Studio opens. Nothing is asked again."),
+        field("Website name", siteName, "Shown in Studio and on your website."),
+        field("Admin email", adminEmail, "Your email for this website's admin account."),
         field("Username", username, "At least 3 characters."),
         field("Password", password, "At least 10 characters. A short sentence you can remember works well. Passwords found in data breaches are refused."),
         btn,
@@ -257,7 +304,7 @@
         enterApp(true);
       });
     });
-    authShell("Set up two-factor authentication", "Scan or type this key into an authenticator app (Google Authenticator, Microsoft Authenticator, Authy…), then enter the 6-digit code it shows.", [
+    authShell("Step 3 of 3 — two-factor authentication", "Scan or type this key into an authenticator app (Google Authenticator, Microsoft Authenticator, Authy…), then enter the 6-digit code it shows.", [
       err,
       h("div", { class: "secret-box", text: grouped }),
       h("p", { class: "help-line" }, [
@@ -406,19 +453,6 @@
      screen work with no database at all. Until one is set up
      (one time, permanent, owner login stored in it) Studio
      shows a setup banner pointing at the Database screen. */
-  function databaseSetupRequired() {
-    if (!state.siteId) return false;
-    var site = state.sites.find(function (s) { return s.id === state.siteId; });
-    return !!site && !site.database;
-  }
-  function databaseSetupBanner() {
-    if (!databaseSetupRequired() || ["database", "sites", "create"].indexOf(state.view) !== -1) return null;
-    return h("div", { class: "card" }, [
-      h("h3", { text: "Database setup (optional)" }),
-      h("p", { class: "sub", text: "This website has no database yet — editing, Builder and Themes all work without one. Set a database up whenever you are ready (one time, permanent): it stores this website's owner login and live data." }),
-      h("button", { class: "btn btn-small", type: "button", text: "Open Database setup", onclick: function () { state.view = "database"; renderShell(); } }),
-    ]);
-  }
   function noticeBanner() {
     if (!state.notice) return null;
     var notice = state.notice;
@@ -449,9 +483,8 @@
         state.checklist = c.checklist || [];
         var onboardingDone = false;
         try { onboardingDone = localStorage.getItem("kelik-onboarding-done") === "1"; } catch (e) { /* private mode */ }
-        // No database gate: a website with no database opens
-        // straight in the editor, with the optional setup
-        // banner on top.
+        // Database was installed once at setup — Studio never
+        // asks about it again after opening.
         if (state.config.mode === "studio" && state.sites.length === 0 && (freshSetup || !onboardingDone)) {
           startOnboarding();
           return;
@@ -551,7 +584,7 @@
   }
   function renderView(main) {
     clear(main);
-    var banners = [noticeBanner(), databaseSetupBanner()].filter(Boolean);
+    var banners = [noticeBanner()].filter(Boolean);
     if (banners.length) main.appendChild(h("div", { class: "banner-stack" }, banners));
     if (window.KelikParity) window.KelikParity.mountPalette(parityCtx());
     if (state.view === "dashboard") return window.KelikParity.renderDashboard(main, parityCtx());
@@ -728,7 +761,7 @@
       ),
       optionCard(
         "Start blank",
-        "A minimal website with one home page. No questions, no database needed — add pages and blocks yourself in Edit and Builder.",
+        "A minimal website with one home page. No questions — add pages and blocks yourself in Edit and Builder.",
         "Create blank website",
         function () { createBlank("edit"); }
       ),
@@ -744,7 +777,7 @@
 
   function renderCreate(main) {
     main.appendChild(h("h1", { text: "Create a website" }));
-    main.appendChild(h("p", { class: "sub", text: "Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards, and no database is needed to edit." }));
+    main.appendChild(h("p", { class: "sub", text: "Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards." }));
     var optionsHolder = h("div", {});
     main.appendChild(optionsHolder);
     var wizardHolder = h("div", {});
@@ -887,11 +920,21 @@
         tone.addEventListener("change", function () { brief.tone = tone.value; });
         body.appendChild(field("Tone of voice", tone, "Kelik checks contrast for you — if a colour is hard to read, it adjusts it and tells you."));
       } else if (step === 5) {
-        body.appendChild(h("h2", { text: "Ready to build" }));
-        body.appendChild(h("p", { class: "sub", text: (brief.name.trim() || "My Website") + " · " + brief.services.filter(function (s) { return s.name; }).length + " service(s) · " + brief.photos.length + " photo(s)" }));
-        body.appendChild(h("p", { class: "sub", text: "Kelik will build the pages, check them, and list anything still missing (like prices) as to-dos you can fix in the editor." }));
+        body.appendChild(h("h2", { text: "Review" }));
+        body.appendChild(h("p", { class: "sub", text: "Check your answers, then build your website. Everything can be changed afterwards in Edit and Builder." }));
+        var summary = [
+          ["Business type", brief.type || "—"],
+          ["Name", brief.name || "My Website"],
+          ["Tagline", brief.tagline || "—"],
+          ["Services", brief.services.filter(function (x) { return x.name.trim(); }).length + " added"],
+          ["Phone", brief.contact.phone || "—"],
+          ["Email", brief.contact.email || "—"],
+          ["Town / city", brief.location.city || "—"],
+        ];
+        summary.forEach(function (row) {
+          body.appendChild(h("p", { class: "sub" }, [h("strong", { text: row[0] + ": " }), row[1]]));
+        });
       }
-
       var nav = h("div", { class: "spread" }, [
         step > 0 ? h("button", { class: "btn btn-ghost", type: "button", text: "Back", onclick: function () { step -= 1; draw(); } }) : h("span", {}),
         step < steps.length - 1
@@ -926,7 +969,7 @@
     var step = 0;
     try { step = Number(localStorage.getItem("kelik-onboarding-step") || 0) || 0; } catch (e) { /* ignore */ }
     var app = document.getElementById("app");
-    var total = 6;
+    var total = 5;
     function saveStep() { try { localStorage.setItem("kelik-onboarding-step", String(step)); } catch (e) { /* ignore */ } }
     function finish() {
       try { localStorage.setItem("kelik-onboarding-done", "1"); localStorage.removeItem("kelik-onboarding-step"); } catch (e) { /* ignore */ }
@@ -935,7 +978,7 @@
     function draw() {
       clear(app);
       var wrap = h("div", { class: "wizard" });
-      var dots = h("div", { class: "steps-progress" }, [0, 1, 2, 3, 4, 5].map(function (i) {
+      var dots = h("div", { class: "steps-progress" }, [0, 1, 2, 3, 4].map(function (i) {
         return h("span", { class: "dot" + (i === step ? " on" : i < step ? " done" : "") });
       }).concat([h("span", { class: "sub", text: "Getting started — step " + (step + 1) + " of " + total })]));
       var card = h("div", { class: "card" }, [dots]);
@@ -949,8 +992,7 @@
           h("li", {}, [h("span", { class: "tick tick-done", text: "2" }), h("span", { text: "Kelik builds and checks the site, then opens it for editing" })]),
           h("li", {}, [h("span", { class: "tick tick-done", text: "3" }), h("span", { text: "Click anything to edit it, then publish" })]),
         ]));
-        body.appendChild(h("p", { class: "help-line", text: "No database is needed to create or edit a website. Database setup is optional and can be done any time from the Database screen (one time, permanent; its owner login is stored in that database)." }));
-      } else if (step === 1) {
+              } else if (step === 1) {
         body.appendChild(h("h1", { text: "Create your first website" }));
         body.appendChild(h("p", { class: "sub", text: "Nothing is required — pick whichever way suits you. Your website opens as soon as it is created." }));
         var holder = h("div", {});
@@ -980,17 +1022,13 @@
       } else if (step === 4) {
         body.appendChild(h("h1", { text: "You are set up" }));
         body.appendChild(h("p", { class: "sub", text: "Your site is ready. Its own admin panel lives at /admin/ on the published site — hand that link and its login to the site owner. Going live on the internet takes one extra step (connecting the GitHub backend) — the Publish page explains it." }));
-        body.appendChild(h("button", { class: "btn", type: "button", text: "Set up a database (optional)", onclick: function () { state.view = "database"; finish(); } }));
-      } else if (step === 5) {
-        body.appendChild(h("h1", { text: "Database setup (optional)" }));
-        body.appendChild(h("p", { class: "sub", text: "Editing works without a database. If you set one up, it is one time and the choice is permanent — it cannot be changed or disconnected later in Studio; export/import only, and changing database means starting over. Local is local-only on this computer. After the database, create the owner login stored in it." }));
-        body.appendChild(h("button", { class: "btn", type: "button", text: "Open Database setup", onclick: function () { state.view = "database"; finish(); } }));
+        body.appendChild(h("button", { class: "btn", type: "button", text: "Open Kelik Studio", onclick: finish }));
       }
       var nav = h("div", { class: "spread" }, [
         step > 0 ? h("button", { class: "btn btn-ghost", type: "button", text: "Back", onclick: function () { step -= 1; saveStep(); draw(); } }) : h("button", { class: "btn btn-ghost", type: "button", text: "Skip guide", onclick: finish }),
         step === 0 ? h("button", { class: "btn", type: "button", text: "Start", onclick: function () { step = 1; saveStep(); draw(); } })
-          : step === 5 ? h("button", { class: "btn", type: "button", text: "Open Kelik Studio", onclick: finish })
-          : step === 2 || step === 3 || step === 4 ? h("button", { class: "btn btn-ghost", type: "button", text: "Continue guide", onclick: function () { step += 1; saveStep(); draw(); } })
+          : step === 4 ? h("button", { class: "btn", type: "button", text: "Open Kelik Studio", onclick: finish })
+          : step === 2 || step === 3 ? h("button", { class: "btn btn-ghost", type: "button", text: "Continue guide", onclick: function () { step += 1; saveStep(); draw(); } })
           : h("span", {}),
       ]);
       if (step !== 1) card.appendChild(nav);

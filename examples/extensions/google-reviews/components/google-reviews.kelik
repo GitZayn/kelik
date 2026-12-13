@@ -1,0 +1,122 @@
+// GoogleReviews — a Google-reviews carousel block: EXCELLENT
+// header with the Google "G", star row and a configurable
+// "Based on N reviews" line, then one card per row of the
+// "google-reviews" table (initials avatar circle, reviewer,
+// stars, review text, source line) in a carousel with
+// arrows + dots. The schema and read permission are declared
+// in kelik-extension.json; edit the rows in Studio and every
+// page using this block updates. Only put real reviews you
+// actually received in the table — never invent Google data.
+COMPONENT "GoogleReviews"
+    PROP "heading" TEXT "Customer Reviews"
+    PROP "subheading" TEXT "See what our customers say about us!"
+    PROP "ratingLabel" TEXT "EXCELLENT"
+    PROP "ratingStars" TEXT "★★★★★"
+    PROP "basedOn" TEXT ""
+    PROP "googlePath" TEXT "maps"
+    PROP "accent" TEXT "#14213D"
+    PROP "visible" TEXT "3"
+    SECTION
+        PADDING "64px 24px"
+        ALIGN "center"
+        H2 "{{heading}}"
+        P "{{subheading}}"
+        DIV
+            DISPLAY "flex"
+            JUSTIFY "center"
+            ALIGNITEMS "center"
+            GAP "12px"
+            LINK
+                TEXT "Google reviews"
+                ICON "google"
+                ICONSIZE "34px"
+                ICONONLY TRUE
+                URL "https://www.google.com/{{googlePath}}"
+            END
+            DIV
+                ALIGN "left"
+                P
+                    TEXT "{{ratingLabel}}"
+                    WEIGHT "800"
+                    SIZE "22px"
+                    COLOR "{{accent}}"
+                END
+                P
+                    TEXT "{{ratingStars}}"
+                    COLOR "#B45309"
+                    SIZE "20px"
+                    LETTERSPACING "2px"
+                END
+            END
+        END
+        P "Based on {{basedOn}} reviews"
+        CAROUSEL
+            VISIBLE "{{visible}}"
+            ALIGN "left"
+            BIND "google-reviews"
+                TEMPLATE
+                    DIV
+                        BACKGROUND "#FFFFFF"
+                        BORDER "1px solid #E2E8F0"
+                        RADIUS "16px"
+                        SHADOW "soft"
+                        PADDING "24px"
+                        ALIGN "left"
+                        DIV
+                            DISPLAY "flex"
+                            JUSTIFY "start"
+                            ALIGNITEMS "center"
+                            GAP "12px"
+                            DIV
+                                BACKGROUND "{{accent}}"
+                                COLOR "#FFFFFF"
+                                WIDTH "46px"
+                                HEIGHT "46px"
+                                RADIUS "999px"
+                                ALIGN "center"
+                                MARGIN "0"
+                                PADDING "11px 0"
+                                FLEXSHRINK "0"
+                                TEXT
+                                    TEXT "{initials}"
+                                    WEIGHT "800"
+                                    SIZE "16px"
+                                END
+                            END
+                            DIV
+                                P
+                                    TEXT "{reviewer}"
+                                    WEIGHT "700"
+                                    SIZE "16px"
+                                END
+                                P
+                                    TEXT "{stars}"
+                                    COLOR "#B45309"
+                                    SIZE "15px"
+                                    LETTERSPACING "2px"
+                                END
+                            END
+                            DIV
+                                MARGIN "0 0 0 auto"
+                                LINK
+                                    TEXT "Google review"
+                                    ICON "google"
+                                    ICONSIZE "22px"
+                                    ICONONLY TRUE
+                                    URL "https://www.google.com/{{googlePath}}"
+                                END
+                            END
+                        END
+                        P "{body}"
+                        P
+                            TEXT "{source}"
+                            COLOR "#475569"
+                            SIZE "13px"
+                        END
+                    END
+                END TEMPLATE
+                EMPTY "Reviews coming soon."
+            END BIND
+        END
+    END
+END COMPONENT

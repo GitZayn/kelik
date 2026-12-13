@@ -17,9 +17,15 @@
  *   END
  *
  * col-N is N/12 of the row on desktop, col-md-N at tablet widths
- * (761–1024px), col-sm-N at mobile widths (≤760px). A site may still
- * define its own CLASS with the same name in STYLES; its declarations
- * layer over the utility defaults.
+ * (761–1024px), col-sm-N at mobile widths (≤760px). The container
+ * system ships the same way: `.container` (mobile full width,
+ * tablet max 720px, desktop max 1140px, centred), `.container-fluid`,
+ * `.flex-row` and `.flex-col` — the default global CSS, emitted
+ * only for classes a page actually uses. A site may still define
+ * its own CLASS with the same name in STYLES; its declarations
+ * layer over the utility defaults, and the owner's site-wide
+ * custom CSS (Customizer / Global Styles) ships after both and
+ * overrides them.
  */
 import type { ClassDefNode } from "./ast.js";
 export declare const UTILITY_CLASS_NAMES: string[];

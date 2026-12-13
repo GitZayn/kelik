@@ -1,0 +1,152 @@
+{
+  "author": "Zee Developers",
+  "category": "Trust",
+  "components": [
+    {
+      "description": "Google-reviews carousel: EXCELLENT header with the Google G, stars, based-on count, and one avatar card per review row.",
+      "file": "components/google-reviews.kelik",
+      "name": "GoogleReviews"
+    }
+  ],
+  "data": [
+    {
+      "table": "google-reviews",
+      "fields": [
+        {
+          "name": "reviewer",
+          "type": "TEXT",
+          "required": true
+        },
+        {
+          "name": "initials",
+          "type": "TEXT"
+        },
+        {
+          "name": "stars",
+          "type": "TEXT"
+        },
+        {
+          "name": "body",
+          "type": "TEXT",
+          "required": true
+        },
+        {
+          "name": "source",
+          "type": "TEXT"
+        }
+      ],
+      "seed": [
+        {
+          "reviewer": "Your first reviewer",
+          "initials": "?",
+          "stars": "★★★★★",
+          "body": "Replace this placeholder with a real review a customer actually gave you — then add the rest as new rows.",
+          "source": "Review source, e.g. Google"
+        }
+      ]
+    }
+  ],
+  "description": "A Google-reviews carousel: EXCELLENT header with the Google G, stars and based-on count, then review cards with initials avatars sliding with arrows and dots. Real reviews only, in an editable table.",
+  "homepage": "https://zee-developers.co.uk",
+  "license": "MIT",
+  "manifestVersion": 1,
+  "minKelik": "3.20",
+  "name": "google-reviews",
+  "permissions": {
+    "budgets": {
+      "maxDeltaBytes": 30000,
+      "maxExternalRequests": 0
+    },
+    "data": {
+      "read": [
+        "google-reviews"
+      ],
+      "write": []
+    },
+    "effects": {
+      "particles": 0
+    },
+    "externalLinks": [
+      "www.google.com"
+    ],
+    "externalMedia": [],
+    "forms": {
+      "destinations": []
+    },
+    "liveData": false
+  },
+  "settings": [
+    {
+      "component": "GoogleReviews",
+      "default": "Customer Reviews",
+      "label": "Section heading",
+      "name": "heading",
+      "prop": "heading",
+      "type": "TEXT"
+    },
+    {
+      "component": "GoogleReviews",
+      "default": "See what our customers say about us!",
+      "label": "Line under the heading",
+      "name": "subheading",
+      "prop": "subheading",
+      "type": "TEXT"
+    },
+    {
+      "component": "GoogleReviews",
+      "default": "EXCELLENT",
+      "label": "Rating label",
+      "name": "rating-label",
+      "prop": "ratingLabel",
+      "type": "TEXT"
+    },
+    {
+      "component": "GoogleReviews",
+      "default": "★★★★★",
+      "label": "Header stars",
+      "name": "rating-stars",
+      "prop": "ratingStars",
+      "type": "TEXT"
+    },
+    {
+      "component": "GoogleReviews",
+      "help": "Your real review count, e.g. 814. Shown as: Based on 814 reviews.",
+      "label": "Based-on review count",
+      "name": "based-on",
+      "prop": "basedOn",
+      "type": "NUMBER"
+    },
+    {
+      "component": "GoogleReviews",
+      "default": "maps",
+      "help": "The part after google.com/ in your Google profile link, e.g. maps/place/Your+Business. The G logos link there.",
+      "label": "Google reviews page path",
+      "name": "google-path",
+      "prop": "googlePath",
+      "type": "TEXT"
+    },
+    {
+      "component": "GoogleReviews",
+      "default": "#14213D",
+      "label": "Avatar / label colour",
+      "name": "accent",
+      "prop": "accent",
+      "type": "COLOR"
+    },
+    {
+      "component": "GoogleReviews",
+      "choices": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "default": "3",
+      "label": "Cards visible (wide screens)",
+      "name": "visible",
+      "prop": "visible",
+      "type": "CHOICE"
+    }
+  ],
+  "version": "1.0.2"
+}

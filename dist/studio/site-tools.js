@@ -10,7 +10,7 @@
  * module does its own part — and the caller runs the build gate
  * before anything is saved or published.
  */
-import { GLOBAL_STYLES_DEFAULTS, applyGlobalStylesToSource, globalStylesContrastWarnings, parseGlobalStyles, validateGlobalStyles, } from "./global-styles.js";
+import { GLOBAL_STYLES_DEFAULTS, applyGlobalCssToSource, applyGlobalStylesToSource, globalStylesContrastWarnings, parseGlobalStyles, validateGlobalStyles, } from "./global-styles.js";
 import { addRedirect, normaliseSitePath, parseRedirects, } from "./permalinks.js";
 import { parsePatternLibrary } from "./patterns.js";
 import { SITE_MENUS_EMPTY, applyMenusToSource, parseSiteMenus, validateSiteMenus, } from "./site-menus.js";
@@ -69,6 +69,7 @@ export function siteToolsSummary(state) {
         menuLocationsAssigned: Object.values(state.menus.locations).filter(Boolean).length,
         widgets: Object.values(state.widgets).reduce((sum, list) => sum + list.length, 0),
         redirects: state.redirects.length,
+        globalCssChars: (state.globalStyles.customCss ?? "").trim().length,
         contrastWarnings: globalStylesContrastWarnings(state.globalStyles),
     };
 }
@@ -93,7 +94,18 @@ export function applySiteToolsToPages(pages, state, options = {}) {
     // into the layout/pages restyled the site (white background,
     // Georgia headings, English language) on a menu-only save —
     // untouched defaults are not an instruction to restyle.
-    const applyStyles = options.globalStyles !== false && !isUntouchedDefaults(state.globalStyles, GLOBAL_STYLES_DEFAULTS);
+    // A CSS-only save must not restyle the site: the design
+    // fields count as "touched" only when they differ from the
+    // defaults ignoring customCss, while the CSS itself stamps
+    // (or clears) on every apply so one place stays the truth.
+    const { customCss: _css, ...designFields } = state.globalStyles;
+    const { customCss: _defaultCss, ...defaultDesignFields } = GLOBAL_STYLES_DEFAULTS;
+    const applyStyles = options.globalStyles !== false &&
+        (!isUntouchedDefaults(designFields, defaultDesignFields) ||
+            // Removing the last custom font returns design to defaults;
+            // still reconcile so stale FONT declarations are cleared.
+            pages.some((p) => /SOURCE\s+"fonts\//.test(p.source)));
+    const applyCss = options.globalCss ?? options.globalStyles !== false;
     const applySettings = options.settings !== false && !isUntouchedDefaults(state.settings, SITE_SETTINGS_DEFAULTS);
     let out = pages.map((p) => ({ ...p }));
     if (options.synced !== false) {
@@ -110,6 +122,9 @@ export function applySiteToolsToPages(pages, state, options = {}) {
             for (const note of result.notes)
                 if (!notes.includes(note))
                     notes.push(note);
+        }
+        else if (applyCss) {
+            source = applyGlobalCssToSource(source, state.globalStyles.customCss ?? "");
         }
         if (options.menus !== false) {
             const result = applyMenusToSource(source, state.menus, knownPagePaths);

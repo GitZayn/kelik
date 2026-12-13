@@ -161,6 +161,7 @@ export function styleDecls(
       if (v === "fit") push("width", "fit-content");
       else if (v === "full") push("width", "100%");
       else if (/^[0-9.]+ch$/.test(v)) push("max-width", value);
+      else if (/^[0-9.]+$/.test(v)) push("width", `${value}px`);
       else push("width", value);
       continue;
     }
@@ -309,7 +310,12 @@ export function styleDecls(
       continue;
     }
     const cssProp = STYLE_PROPS[name];
-    if (cssProp) push(cssProp, value);
+    if (cssProp) {
+      // Unitless lengths are invalid CSS and silently dropped by
+      // browsers (WIDTH "180" rendered at natural size).
+      const lengthProps = ["height", "min-height", "max-height", "min-width", "max-width", "font-size", "padding", "margin", "gap", "border-radius"];
+      push(cssProp, lengthProps.includes(cssProp) && /^[0-9.]+$/.test(value) ? `${value}px` : value);
+    }
   }
   if (opts.classRule && (bgParts.BACKGROUNDIMAGE || bgParts.OVERLAY)) {
     const layers: string[] = [];
@@ -641,10 +647,17 @@ export function generatedClasses(ast: ProgramNode): Map<BodyNode, GenClass> {
     }
     if (node.kind === "Container" && node.tag === "LIST" && listMarker === "check") {
       const g = ensure();
+      // MARKERCOLOR recolours the tick circle (e.g. pink ticks on
+      // one price card, blue on the next); default stays green.
+      const markerColour = (propVal(props, "MARKERCOLOR") ?? "").trim();
+      const colour = /^#[0-9a-fA-F]{6}$/.test(markerColour) ? markerColour : null;
+      const border = colour ? `${colour}80` : "rgba(31,170,85,.5)";
+      const wash = colour ? `${colour}33` : "rgba(31,170,85,.2)";
+      const stroke = colour ? colour.replace("#", "%23") : "%238ff0b3";
       g.extra.push(
         `.${g.name}{list-style:none;padding:0;margin:0;display:grid;gap:12px}` +
           `.${g.name} li{display:flex;gap:12px;align-items:flex-start}` +
-          `.${g.name} li::before{content:"";flex:none;width:24px;height:24px;margin-top:1px;border-radius:50%;border:1px solid rgba(31,170,85,.5);background:rgba(31,170,85,.2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238ff0b3' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E") center/14px no-repeat}`,
+          `.${g.name} li::before{content:"";flex:none;width:24px;height:24px;margin-top:1px;border-radius:50%;border:1px solid ${border};background:${wash} url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${stroke}' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E") center/14px no-repeat}`,
       );
     }
     if (node.kind === "Form" && (propVal(props, "COLUMNS") ?? "").trim() === "2") {
@@ -754,6 +767,10 @@ export function generateCss(ast: ProgramNode): string {
   let fullbleedSection = false;
   let overlayCarousel = false;
   let headerSocial = false;
+  let hasMap = false;
+  let hasSocialIcon = false;
+  let headerHasCols = false;
+  let footerPlainLink = false;
   walkBody(bodyChildren, (node) => {
     if (node.kind === "Container") {
       used.add(node.tag);
@@ -764,6 +781,7 @@ export function generateCss(ast: ProgramNode): string {
       if (node.tag === "HEADER" && node.children.some((c) => c.kind === "Container" && c.tag === "NAV")) headerHasNav = true;
       if (node.tag === "HEADER") {
         walkBody(node.children, (inner) => {
+          if (inner.kind === "Container" && inner.tag === "COLUMNS") headerHasCols = true;
           if (
             (inner.kind === "Link" || inner.kind === "Button") &&
             inner.props.some((p) => ["ICON", "ICONONLY"].includes(p.name.toUpperCase()))
@@ -784,6 +802,12 @@ export function generateCss(ast: ProgramNode): string {
         headerSticky = true;
       }
       if (has("BACKGROUNDIMAGE")) bgImage = true;
+      if (has("MAPADDRESS")) hasMap = true;
+      if (node.tag === "FOOTER") {
+        walkBody(node.children, (inner) => {
+          if (inner.kind === "Link" && !inner.props.some((p) => p.name.toUpperCase() === "BACKGROUND")) footerPlainLink = true;
+        });
+      }
       if (node.tag === "SECTION" && has("BACKGROUND")) bandSection = true;
       if (
         node.tag === "SECTION" &&
@@ -814,6 +838,9 @@ export function generateCss(ast: ProgramNode): string {
         if (v === "outline") outlineButton = true;
         if (v === "pill") pillButton = true;
       }
+    }
+    if (node.kind === "Link" || node.kind === "Button") {
+      if (node.props.some((p) => ["ICON", "ICONONLY"].includes(p.name.toUpperCase()))) hasSocialIcon = true;
     }
     if (node.kind === "Link") {
       if (node.props.some((p) => p.name.toUpperCase() === "BACKGROUND")) pillLink = true;
@@ -960,7 +987,7 @@ export function generateCss(ast: ProgramNode): string {
     const mnavB = rule(".k-mnav-b");
     addDecl(mnavB, "display", "none");
     rawRules.push(
-      `@media(max-width:760px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 8px}header h1,header h2{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1,header .wrap>h2{order:2}header a.pill{order:2;padding:8px 12px;min-height:44px;font-size:13px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav,header:has(.k-tgl:checked) nav.k-mnav{display:flex}}`,
+      `@media(max-width:760px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 8px}header h1,header h2{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1,header .wrap>h2{order:2}header a.pill{order:2;padding:8px 12px;min-height:44px;font-size:13px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav,header:has(.k-tgl:checked) nav.k-mnav{display:flex}${headerHasCols ? "header .cols{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px}header .cols>div:has(>.k-mnav-b){flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;min-width:0}header .cols .k-mnav-b{order:0}header .cols nav.k-mnav{flex-basis:100%;order:2}header nav.k-mnav a{border-radius:10px;text-align:center}header .cols nav.k-mnav a{border-top:0}header:has(.k-tgl:checked) .cols>div:has(>.k-mnav-b){flex-basis:100%}header .cols>div:has(.k-soc){display:none}header img{max-height:52px;width:auto}" : ""}}`,
     );
     if (headerExact) {
       // Spec 3.4 exact header: burger + panel at <=900px, matching
@@ -1017,6 +1044,11 @@ export function generateCss(ast: ProgramNode): string {
       `@media(max-width:${cbBp}px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : `;font-size:${cbFont}`}}body{padding-bottom:96px}}`,
     );
   }
+  // Social icons + map embed styling must exist on every page that
+  // uses them — previously emitted only inside the CAROUSEL block,
+  // so a contact page without a carousel got an unstyled map box.
+  if (hasSocialIcon) rawRules.push(".k-soc{display:inline-flex;vertical-align:middle}.k-soc svg{width:100%;height:100%}a.pill.k-icononly{padding:10px;gap:0;min-width:44px}");
+  if (hasMap) rawRules.push(".k-map{margin:24px 0;border-radius:16px;overflow:hidden}.k-map iframe{width:100%;height:360px;border:0;display:block}");
   if (used.has("CAROUSEL")) {
     const carTrack = rule(".car-track");
     addDecl(carTrack, "display", "flex");
@@ -1042,6 +1074,9 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(carSlideChild, "width", "100%");
     addDecl(carSlideChild, "box-sizing", "border-box");
     addDecl(carSlideChild, "overflow", "hidden");
+    addDecl(carSlideChild, "display", "flex");
+    addDecl(carSlideChild, "flex-direction", "column");
+    rawRules.push(".car .car-slide>*>a.pill{margin-top:auto;align-self:flex-start}");
     const carImg = rule(".car figure img");
     addDecl(carImg, "border-radius", "14px");
     const carCap = rule(".car figcaption");
@@ -1073,7 +1108,6 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(carTag, "border-radius", "999px");
     addDecl(carTag, "line-height", "1.6");
     addDecl(carTag, "white-space", "nowrap");
-    rawRules.push(".k-soc{display:inline-flex;vertical-align:middle}.k-soc svg{width:100%;height:100%}.k-map{margin-top:24px;border-radius:16px;overflow:hidden}.k-map iframe{width:100%;height:360px;border:0;display:block}");
     const carCtl = rule(".car-ctl");
     addDecl(carCtl, "display", "flex");
     addDecl(carCtl, "align-items", "center");
@@ -1404,9 +1438,9 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(fb, "margin-right", "calc(50% - 50vw)");
     addDecl(fb, "border-radius", "0");
     const fbOpen = rule("section.k-fullbleed>.wrap.k-fullbleed-open");
-    addDecl(fbOpen, "max-width", "none");
-    addDecl(fbOpen, "padding-left", "0");
-    addDecl(fbOpen, "padding-right", "0");
+    addDecl(fbOpen, "max-width", "none !important");
+    addDecl(fbOpen, "padding-left", "0 !important");
+    addDecl(fbOpen, "padding-right", "0 !important");
   }
   if (used.has("IMAGE")) {
     const img = rule("img");
@@ -1419,9 +1453,10 @@ export function generateCss(ast: ProgramNode): string {
     // 8-point rhythm (spec 3.9 spacing audit): 16px above each
     // label, 8px between label and field.
     addDecl(label, "margin", "16px 0 8px");
+    addDecl(label, "font-weight", "600");
     const input = rule("form input");
     addDecl(input, "width", "100%");
-    addDecl(input, "max-width", "420px");
+    addDecl(input, "box-sizing", "border-box");
     addDecl(input, "padding", "12px");
     addDecl(input, "border", "1px solid #ccc");
     addDecl(input, "border-radius", "6px");
@@ -1429,11 +1464,17 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(input, "min-height", "48px");
     addDecl(input, "font-size", "16px");
     const select = rule("form select");
+    addDecl(select, "width", "100%");
+    addDecl(select, "box-sizing", "border-box");
+    addDecl(select, "padding", "12px");
+    addDecl(select, "border", "1px solid #ccc");
+    addDecl(select, "border-radius", "6px");
+    addDecl(select, "background", "#fff");
     addDecl(select, "min-height", "48px");
     addDecl(select, "font-size", "16px");
     const textarea = rule("form textarea");
     addDecl(textarea, "width", "100%");
-    addDecl(textarea, "max-width", "420px");
+    addDecl(textarea, "box-sizing", "border-box");
     addDecl(textarea, "padding", "12px");
     addDecl(textarea, "border", "1px solid #ccc");
     addDecl(textarea, "border-radius", "6px");
@@ -1498,6 +1539,10 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(footerA, "display", "inline-flex");
     addDecl(footerA, "align-items", "center");
     addDecl(footerA, "min-height", "48px");
+    addDecl(footerA, "text-decoration", "none");
+    // Plain footer links stack as a tidy list, not 48px pills
+    // separated by flow margins.
+    if (footerPlainLink) rawRules.push("footer a.k-link{display:block;min-height:0;margin:0;padding:7px 0}");
   }
 
   // Proof badge (HEAD BADGE TRUE): one small footer rule, emitted
@@ -1612,16 +1657,25 @@ export function generateCss(ast: ProgramNode): string {
       // same one-line treatment — emitted only when the header
       // actually carries social/icon links.
       if (headerSocial) {
-        const headerSocialDiv = rule("header .wrap>div:has(.k-soc)");
+        const headerSocialDiv = rule("header .wrap>div:has(>nav a .k-soc)");
         addDecl(headerSocialDiv, "display", "flex");
         addDecl(headerSocialDiv, "flex-wrap", "nowrap");
         addDecl(headerSocialDiv, "align-items", "center");
         addDecl(headerSocialDiv, "min-width", "0");
         addDecl(headerSocialDiv, "overflow-x", "auto");
         addDecl(headerSocialDiv, "scrollbar-width", "none");
-        const headerSocialA = rule("header .wrap>div:has(.k-soc) a");
+        const headerSocialA = rule("header .wrap>div:has(>nav a .k-soc) a");
         addDecl(headerSocialA, "flex", "none");
         addDecl(headerSocialA, "white-space", "nowrap");
+      }
+      if (headerSocial) {
+        // Social icon nav must never clip its first icon: a
+        // right-aligned overflow-x:auto nav hides the leftmost
+        // icon (Facebook vanished on MAK). Icons are small and
+        // fixed-count, so let them show in full.
+        const headerSocialNav = rule("header nav:has(a .k-soc)");
+        addDecl(headerSocialNav, "overflow-x", "visible");
+        addDecl(headerSocialNav, "justify-content", "flex-end");
       }
       const headerA = rule("header a");
       addDecl(headerA, "color", "inherit");

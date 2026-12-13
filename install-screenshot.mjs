@@ -1,0 +1,16 @@
+import { mkdirSync, rmSync } from "node:fs";
+import * as pw from "playwright-core";
+import { startStudioServer } from "./dist/editor/server.js";
+const root="/tmp/kelik-install-shot"; rmSync(root,{recursive:true,force:true}); mkdirSync(root,{recursive:true});
+const server=await startStudioServer(root,{port:0}); const base=server.url.replace(/\/$/,"");
+const browser=await pw.chromium.launch();
+const page=await browser.newPage({viewport:{width:1280,height:1000}});
+const errors=[]; page.on("pageerror",e=>errors.push(String(e)));
+await page.goto(base+"/"); await page.waitForTimeout(800);
+await page.getByRole("button",{name:/MySQL/}).first().click(); await page.waitForTimeout(300);
+await page.screenshot({path:"/home/hatch/workspace/your_files/kelik-install-step1-database.png"});
+await page.locator('input[type="checkbox"]').first().check();
+await page.getByRole("button",{name:/Continue to site details/}).click(); await page.waitForTimeout(400);
+await page.screenshot({path:"/home/hatch/workspace/your_files/kelik-install-step2-site.png"});
+console.log("errors",errors);
+await browser.close(); await server.close();

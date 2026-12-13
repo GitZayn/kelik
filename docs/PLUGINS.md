@@ -255,8 +255,12 @@ touches, and Kelik proves the declaration true before install.
   `kelik grammar` for the full table)
 - Worked examples in this repository:
   `examples/extensions/whatsapp-chat` (a chat button with a
-  declared link host) and `examples/extensions/opening-hours`
-  (a data-backed block with starter rows)
+  declared link host), `examples/extensions/opening-hours`
+  (a data-backed block with starter rows) and
+  `examples/extensions/google-reviews` (a data-backed reviews
+  carousel: EXCELLENT header with the Google "G" inline SVG,
+  configurable based-on count, initials-avatar cards — one
+  carousel slide per table row)
 - Programmatic use: `testExtension`, `scaffoldExtension`,
   `loadPackage`, `installPlugin` and friends are exported from
   the `kelik` package root.

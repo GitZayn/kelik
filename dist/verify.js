@@ -24,6 +24,7 @@
 import { COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { BADGE_URL, a11yChecks, badgeTextFor, expandA11yChecks, buildHashOf, byteLen, contrastPairsCanvas, contrastPairsHtml, decodeEntities, extractAlt, extractFormLabels, extractHeadings, extractProof, extractResourceUrls, extractTokens, externalRequestCount, gzipLen, hashTokens, headingsOk, stableStringify, tapTargetsCanvas, tapTargetsHtml, } from "./proof.js";
 import { extractSubresourceUrls } from "./budget.js";
+import { globalCssHash } from "./global-css.js";
 import { sceneContrastFlags, sceneResourceUrls, sceneVisibleTokens, } from "./codegen/canvas.js";
 import { tableSchemaHash } from "./data/schema.js";
 import { extractLiveConfig, isLiveUrlAllowed, snapshotHashOf, validateLiveRows, } from "./live/model.js";
@@ -1642,6 +1643,25 @@ export function verifyDocument(doc) {
             const canonicals = [...doc.matchAll(/<link rel="canonical"/g)].length;
             if (canonicals > 1)
                 problems.push(`document has ${canonicals} canonical links; exactly one is allowed`);
+        }
+        if (proof.integrations.globalCss !== undefined) {
+            const claimed = proof.integrations.globalCss;
+            const block = /<style data-kelik-global-css>([\s\S]*?)<\/style>/.exec(doc);
+            if (!block) {
+                problems.push("global custom CSS block is missing");
+            }
+            else {
+                const css = block[1].trim();
+                if (globalCssHash(css) !== claimed.hash) {
+                    problems.push("global custom CSS does not match the proof hash (altered after build)");
+                }
+                if (new TextEncoder().encode(css).length !== claimed.bytes) {
+                    problems.push("global custom CSS size does not match the proof");
+                }
+            }
+        }
+        else if (doc.includes("<style data-kelik-global-css>")) {
+            problems.push("global custom CSS is present but not claimed in the proof");
         }
         claims.push({
             name: "integrations",

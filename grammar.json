@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.22",
+  "compilerVersion": "3.20.23",
   "language": "Kelik",
   "commands": [
     {
@@ -56,6 +56,12 @@
           "type": "string",
           "required": false,
           "description": "Page author."
+        },
+        {
+          "name": "FAVICON",
+          "type": "string",
+          "required": false,
+          "description": "Site icon (browser tab) image path or URL, e.g. \"assets/logo.png\". Emits <link rel=\"icon\">; without it browsers request /favicon.ico and 404. Layout HEAD applies site-wide."
         },
         {
           "name": "BUDGET",
@@ -132,6 +138,12 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.20.4. Repeatable plain-text footer line (copyright, address), escaped — never raw HTML. Up to 300 chars. Invalid entries are KL3176. Layout HEAD = site-wide."
+        },
+        {
+          "name": "GLOBALCSS",
+          "type": "string",
+          "required": false,
+          "description": "Site-wide custom CSS, one CSS line per GLOBALCSS prop (repeatable). Written by Studio (Appearance → Customizer / Global Styles → Global custom CSS) into the layout HEAD when the site has a layout, otherwise every page HEAD; a page set replaces the layout set. Emitted verbatim after Kelik's generated CSS on every compiled page, so it overrides the default container/flex/col utilities. @import, external url()s, javascript:/vbscript:/data:text/html URLs, expression()/behavior/-moz-binding, markup and secret-key shapes are refused (KL3183); the proof record claims it unverified (bytes + hash)."
         },
         {
           "name": "PUBLISHED",
@@ -379,7 +391,7 @@
           "name": "ICON",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On LINK or BUTTON: URL of a small icon image drawn inside the pill/button before the text (e.g. a phone glyph). Pair with ICONSIZE."
+          "description": "Spec 3.4. On LINK or BUTTON: a named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google — the four-colour Google G) or the URL of a small icon image, drawn before the text. Pair with ICONSIZE."
         },
         {
           "name": "ICONSIZE",
@@ -510,7 +522,13 @@
             "check",
             "traffic"
           ],
-          "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
+          "description": "Spec 3.4. On LIST: \"check\" draws check circles instead of bullets (MARKERCOLOR recolours them, e.g. pink on one price card and blue on the next); \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
+        },
+        {
+          "name": "MARKERCOLOR",
+          "type": "string",
+          "required": false,
+          "description": "On LIST MARKER \"check\": tick circle colour as #RRGGBB, e.g. \"#E91E63\" pink or \"#1565C0\" blue. Default green."
         },
         {
           "name": "STROKE",
@@ -1374,7 +1392,7 @@
           "name": "ICON",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On LINK or BUTTON: URL of a small icon image drawn inside the pill/button before the text (e.g. a phone glyph). Pair with ICONSIZE."
+          "description": "Spec 3.4. On LINK or BUTTON: a named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google — the four-colour Google G) or the URL of a small icon image, drawn before the text. Pair with ICONSIZE."
         },
         {
           "name": "ICONSIZE",
@@ -1505,7 +1523,13 @@
             "check",
             "traffic"
           ],
-          "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
+          "description": "Spec 3.4. On LIST: \"check\" draws check circles instead of bullets (MARKERCOLOR recolours them, e.g. pink on one price card and blue on the next); \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
+        },
+        {
+          "name": "MARKERCOLOR",
+          "type": "string",
+          "required": false,
+          "description": "On LIST MARKER \"check\": tick circle colour as #RRGGBB, e.g. \"#E91E63\" pink or \"#1565C0\" blue. Default green."
         },
         {
           "name": "STROKE",
@@ -3067,7 +3091,7 @@
         "SLIDE"
       ],
       "example": "CAROUSEL\n    SLIDE\n        SOURCE \"/photos/one.jpg\"\n        ALT \"First pass\"\n        CAPTION \"Jobin — Passed in Leighton Buzzard\"\n    END\n    SLIDE\n        SOURCE \"/photos/two.jpg\"\n        ALT \"Second pass\"\n    END\nEND",
-      "description": "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). Non-SLIDE children warn KL3025."
+      "description": "Image carousel (spec 3.0): SLIDE children with prev/next arrows, dots and 5-second auto-advance (paused on hover/focus; arrow keys work when a control is focused). HEIGHT (rule or instance) sets the uniform slide-image height with cover cropping; VISIBLE \"3\" shows three slides at once on wide screens (one on narrow). DIV/SECTION children are content slides and a BIND child turns each data row into a slide (reviews carousel); other children warn KL3025."
     },
     {
       "name": "CALLBAR",
@@ -3816,7 +3840,7 @@
           "name": "ICON",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. URL of a small icon drawn inside the pill before the text (e.g. a phone glyph)."
+          "description": "Spec 3.4. Named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google) or icon image URL, drawn inside the pill before the text."
         },
         {
           "name": "ICONSIZE",
@@ -4168,7 +4192,7 @@
           "name": "ICON",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. URL of a small icon drawn inside the button before the text."
+          "description": "Spec 3.4. Named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google) or icon image URL, drawn inside the button before the text."
         },
         {
           "name": "ICONSIZE",
@@ -4492,6 +4516,12 @@
           "type": "string",
           "required": false,
           "description": "Placeholder text shown in the empty field."
+        },
+        {
+          "name": "LABEL",
+          "type": "string",
+          "required": false,
+          "description": "Visible field label shown above the field. Defaults to NAME humanised (availability_time -> Availability time); NAME itself is the submission key."
         },
         {
           "name": "REQUIRED",
@@ -8669,7 +8699,7 @@
       "name": "ICON",
       "type": "string",
       "required": false,
-      "description": "Spec 3.4. On LINK or BUTTON: URL of a small icon image drawn inside the pill/button before the text (e.g. a phone glyph). Pair with ICONSIZE."
+      "description": "Spec 3.4. On LINK or BUTTON: a named inline-SVG icon (facebook, instagram, tiktok, whatsapp, phone, mail, map-pin, star, google — the four-colour Google G) or the URL of a small icon image, drawn before the text. Pair with ICONSIZE."
     },
     {
       "name": "ICONSIZE",
@@ -8800,7 +8830,13 @@
         "check",
         "traffic"
       ],
-      "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
+      "description": "Spec 3.4. On LIST: \"check\" draws check circles instead of bullets (MARKERCOLOR recolours them, e.g. pink on one price card and blue on the next); \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
+    },
+    {
+      "name": "MARKERCOLOR",
+      "type": "string",
+      "required": false,
+      "description": "On LIST MARKER \"check\": tick circle colour as #RRGGBB, e.g. \"#E91E63\" pink or \"#1565C0\" blue. Default green."
     },
     {
       "name": "STROKE",
@@ -9441,6 +9477,12 @@
       "description": "Page author."
     },
     {
+      "name": "FAVICON",
+      "type": "string",
+      "required": false,
+      "description": "Site icon (browser tab) image path or URL, e.g. \"assets/logo.png\". Emits <link rel=\"icon\">; without it browsers request /favicon.ico and 404. Layout HEAD applies site-wide."
+    },
+    {
       "name": "BUDGET",
       "type": "string",
       "required": false,
@@ -9515,6 +9557,12 @@
       "type": "string",
       "required": false,
       "description": "Spec 3.20.4. Repeatable plain-text footer line (copyright, address), escaped — never raw HTML. Up to 300 chars. Invalid entries are KL3176. Layout HEAD = site-wide."
+    },
+    {
+      "name": "GLOBALCSS",
+      "type": "string",
+      "required": false,
+      "description": "Site-wide custom CSS, one CSS line per GLOBALCSS prop (repeatable). Written by Studio (Appearance → Customizer / Global Styles → Global custom CSS) into the layout HEAD when the site has a layout, otherwise every page HEAD; a page set replaces the layout set. Emitted verbatim after Kelik's generated CSS on every compiled page, so it overrides the default container/flex/col utilities. @import, external url()s, javascript:/vbscript:/data:text/html URLs, expression()/behavior/-moz-binding, markup and secret-key shapes are refused (KL3183); the proof record claims it unverified (bytes + hash)."
     },
     {
       "name": "PUBLISHED",
@@ -10623,6 +10671,10 @@
     {
       "code": "KL3182",
       "meaning": "Invalid carousel controls: CONTROLS on a non-CAROUSEL element (error). Write CONTROLS \"overlay\" or CONTROLS \"below\" on the CAROUSEL."
+    },
+    {
+      "code": "KL3183",
+      "meaning": "Invalid global custom CSS: HEAD GLOBALCSS lines contain @import, an external url(), a javascript:/vbscript:/data:text/html URL, expression()/behavior/-moz-binding, HTML markup, a secret-key shape, unbalanced braces/brackets/quotes/comments, or more than 20000 characters (error). The message says in plain language what to remove; edit it in Studio under Appearance → Customizer / Global Styles."
     },
     {
       "code": "KL4001",
