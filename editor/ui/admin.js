@@ -29,6 +29,12 @@
     // owner login. Preselected on the Database screen, where
     // the one-time permanent installation actually runs.
     setupDatabaseChoice: null,
+    // One-line success/error banner shown at the top of the
+    // next screen (e.g. "Website created — it is open below").
+    notice: null,
+    // Create screen: null = three entry cards only,
+    // "wizard" = cards + the answer-questions wizard.
+    createMode: null,
   };
 
   /* ---------- DOM helpers ---------- */
@@ -191,7 +197,7 @@
       ]),
       localRow,
       btn,
-      h("p", { class: "help-line", text: "Step 2 is the owner login. You will connect/install the database you chose here on the Database screen — before editing the website — and create the website's owner login stored in that database." }),
+      h("p", { class: "help-line", text: "Step 2 is the owner login. You can connect/install the database you chose here on the Database screen whenever you are ready — editing the website works without it — and create the website's owner login stored in that database." }),
     ]);
   }
 
@@ -224,7 +230,7 @@
         err,
         isLocalOnly
           ? alertBox("info", "Local-only mode: this login is stored on this computer only. It does not travel with the website and other computers cannot use it.")
-          : alertBox("info", "After MFA, Studio opens the Database screen first: connect/install your chosen database (one time, permanent), then create this website's owner login stored in that database."),
+          : alertBox("info", "After MFA, Studio opens your website for editing. Connect/install your chosen database any time from the Database screen (one time, permanent), then create this website's owner login stored in that database."),
         field("Username", username, "At least 3 characters."),
         field("Password", password, "At least 10 characters. A short sentence you can remember works well. Passwords found in data breaches are refused."),
         btn,
@@ -383,37 +389,69 @@
     return svg;
   }
 
-  /* One-time per website: until its database is set up, Studio
-     opens on Database setup (then the owner login stored in
-     that database) instead of the editor. My Sites / Create
-     Website stay reachable so another website can be picked. */
+  /* The current website is remembered across reloads, so a
+     reload reopens the website you were working on instead of
+     silently falling back to the first site in the list. */
+  var SITE_ID_KEY = "kelik-current-site-id";
+  function selectSite(id) {
+    state.siteId = id;
+    try { if (id) localStorage.setItem(SITE_ID_KEY, id); } catch (e) { /* private mode */ }
+  }
+  function storedSiteId() {
+    try { return localStorage.getItem(SITE_ID_KEY); } catch (e) { return null; }
+  }
+
+  /* Database setup is OPTIONAL and never blocks the editor
+     (Zain, 2026-12-13): Edit, Builder, Themes and every other
+     screen work with no database at all. Until one is set up
+     (one time, permanent, owner login stored in it) Studio
+     shows a setup banner pointing at the Database screen. */
   function databaseSetupRequired() {
     if (!state.siteId) return false;
     var site = state.sites.find(function (s) { return s.id === state.siteId; });
     return !!site && !site.database;
+  }
+  function databaseSetupBanner() {
+    if (!databaseSetupRequired() || ["database", "sites", "create"].indexOf(state.view) !== -1) return null;
+    return h("div", { class: "card" }, [
+      h("h3", { text: "Database setup (optional)" }),
+      h("p", { class: "sub", text: "This website has no database yet — editing, Builder and Themes all work without one. Set a database up whenever you are ready (one time, permanent): it stores this website's owner login and live data." }),
+      h("button", { class: "btn btn-small", type: "button", text: "Open Database setup", onclick: function () { state.view = "database"; renderShell(); } }),
+    ]);
+  }
+  function noticeBanner() {
+    if (!state.notice) return null;
+    var notice = state.notice;
+    return h("div", { class: "alert alert-" + (notice.kind || "ok") }, [
+      h("span", { text: notice.text }),
+      h("button", {
+        class: "btn btn-small btn-ghost", type: "button", text: "Dismiss",
+        onclick: function () { state.notice = null; renderShell(); },
+      }),
+    ]);
   }
 
   function enterApp(freshSetup) {
     return api("/api/sites").then(function (data) {
       state.sites = data.sites || [];
       if (state.config.mode === "site") {
-        state.siteId = state.config.siteId;
+        selectSite(state.config.siteId);
         state.view = "edit";
       } else if (state.sites.length > 0) {
-        state.siteId = state.sites[0].id;
-        state.view = "sites";
+        var remembered = storedSiteId();
+        var restored = state.sites.find(function (site) { return site.id === remembered; });
+        selectSite(restored ? restored.id : state.sites[0].id);
+        // Reopen the website you were last working on; a first
+        // visit (nothing remembered) lands on My Sites.
+        state.view = restored ? "edit" : "sites";
       }
       return api("/api/checklist").then(function (c) {
         state.checklist = c.checklist || [];
         var onboardingDone = false;
         try { onboardingDone = localStorage.getItem("kelik-onboarding-done") === "1"; } catch (e) { /* private mode */ }
-        if (databaseSetupRequired()) {
-          // Database first: install the chosen database, then
-          // create the owner login stored in it.
-          state.view = "database";
-          renderShell();
-          return;
-        }
+        // No database gate: a website with no database opens
+        // straight in the editor, with the optional setup
+        // banner on top.
         if (state.config.mode === "studio" && state.sites.length === 0 && (freshSetup || !onboardingDone)) {
           startOnboarding();
           return;
@@ -513,10 +551,8 @@
   }
   function renderView(main) {
     clear(main);
-    if (databaseSetupRequired() && ["sites", "create", "database"].indexOf(state.view) === -1) {
-      state.view = "database";
-      return renderDatabase(main);
-    }
+    var banners = [noticeBanner(), databaseSetupBanner()].filter(Boolean);
+    if (banners.length) main.appendChild(h("div", { class: "banner-stack" }, banners));
     if (window.KelikParity) window.KelikParity.mountPalette(parityCtx());
     if (state.view === "dashboard") return window.KelikParity.renderDashboard(main, parityCtx());
     if (state.view === "content-types") return window.KelikParity.renderContentTypes(main, parityCtx());
@@ -585,11 +621,14 @@
     var card = checklistCard();
     if (card) main.appendChild(card);
     if (state.sites.length === 0) {
-      main.appendChild(h("div", { class: "card" }, [
-        h("h2", { text: "No websites yet" }),
-        h("p", { class: "sub", text: "Create your first website — Kelik asks a few questions and builds it for you." }),
-        h("button", { class: "btn", type: "button", text: "Create my first website", onclick: function () { state.view = "create"; renderShell(); } }),
-      ]));
+      main.appendChild(h("h2", { text: "No websites yet" }));
+      main.appendChild(h("p", { class: "sub", text: "Create your first website — nothing is required. Answer a few questions, start blank, or build your own theme." }));
+      var emptyHolder = h("div", {});
+      main.appendChild(emptyHolder);
+      renderCreateOptions(emptyHolder, {
+        onWizard: function () { state.createMode = "wizard"; state.view = "create"; renderShell(); },
+        onCreated: openCreatedSite,
+      });
       return;
     }
     main.appendChild(h("div", { class: "grid" }, state.sites.map(function (site) {
@@ -600,8 +639,8 @@
         ]),
         h("p", { class: "sub", text: site.pages.length + " page(s)" + (site.lastPublish ? " · last published " + new Date(site.lastPublish).toLocaleString() : " · never published") }),
         h("div", { class: "row" }, [
-          h("button", { class: "btn btn-small", type: "button", text: "Edit", onclick: function () { state.siteId = site.id; state.view = "edit"; renderShell(); } }),
-          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Publish", onclick: function () { state.siteId = site.id; state.view = "publish"; renderShell(); } }),
+          h("button", { class: "btn btn-small", type: "button", text: "Edit", onclick: function () { selectSite(site.id); state.view = "edit"; renderShell(); } }),
+          h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Publish", onclick: function () { selectSite(site.id); state.view = "publish"; renderShell(); } }),
         ]),
       ]);
     })));
@@ -624,20 +663,101 @@
     };
   }
 
+  /* A created website opens immediately — Edit, or Themes for
+     "Build my theme" — never diverted to Database setup. The
+     selection is remembered, so a reload reopens this website. */
+  function openCreatedSite(result, targetView) {
+    selectSite(result.id);
+    state.pagePath = null;
+    state.selected = null;
+    return refreshSites().then(function () {
+      var site = state.sites.find(function (s) { return s.id === result.id; });
+      var name = result.name || (site && site.name) || "My Website";
+      state.notice = {
+        kind: "ok",
+        text: "Website created — \u201c" + name + "\u201d is open " +
+          (targetView === "themes" ? "in Themes, ready for your own theme." : "below, ready to edit.") +
+          " Database setup is optional; do it any time from the Database screen.",
+      };
+      state.view = targetView === "themes" ? "themes" : "edit";
+      renderShell();
+    });
+  }
+
+  /* The three ways in — nothing required, ever. Used on the
+     Create screen, the empty My Sites screen and onboarding.
+     opts.onWizard() shows the questions; opts.onCreated(result,
+     targetView) receives blank/theme creations. */
+  function renderCreateOptions(holder, opts) {
+    clear(holder);
+    var err = h("div", {});
+    var buttons = [];
+    function createBlank(targetView) {
+      buttons.forEach(function (b) { b.disabled = true; });
+      clear(err);
+      err.appendChild(alertBox("info", "Creating your website\u2026"));
+      api("/api/sites/create", { method: "POST", body: { blank: true } }).then(function (data) {
+        if (!data.ok) {
+          buttons.forEach(function (b) { b.disabled = false; });
+          clear(err);
+          err.appendChild(alertBox("bad", data.error || "The website could not be created."));
+          return;
+        }
+        opts.onCreated(data, targetView);
+      }).catch(function () {
+        buttons.forEach(function (b) { b.disabled = false; });
+        clear(err);
+        err.appendChild(alertBox("bad", "The website could not be created — Kelik Studio could not reach its server."));
+      });
+    }
+    function optionCard(title, text, actionLabel, onclick) {
+      var btn = h("button", { class: "card pick-card", type: "button", onclick: onclick }, [
+        h("h3", { text: title }),
+        h("p", { class: "sub", text: text }),
+        h("span", { class: "btn btn-small", text: actionLabel }),
+      ]);
+      buttons.push(btn);
+      return btn;
+    }
+    holder.appendChild(h("div", { class: "grid" }, [
+      optionCard(
+        "Answer questions",
+        "Tell Kelik about the business and it builds the website for you. Every answer is optional — skip anything and change it later.",
+        "Start the questions",
+        function () { opts.onWizard(); }
+      ),
+      optionCard(
+        "Start blank",
+        "A minimal website with one home page. No questions, no database needed — add pages and blocks yourself in Edit and Builder.",
+        "Create blank website",
+        function () { createBlank("edit"); }
+      ),
+      optionCard(
+        "Build my theme",
+        "Start blank and go straight to Themes, where you can make your own theme — colours, layout, header and footer — your way.",
+        "Create and open Themes",
+        function () { createBlank("themes"); }
+      ),
+    ]));
+    holder.appendChild(err);
+  }
+
   function renderCreate(main) {
     main.appendChild(h("h1", { text: "Create a website" }));
-    main.appendChild(h("p", { class: "sub", text: "Answer a few questions about the business. Kelik builds the website — you can change everything afterwards." }));
-    var holder = h("div", {});
-    main.appendChild(holder);
-    renderBriefWizard(holder, function (result) {
-      state.siteId = result.id;
-      refreshSites().then(function () {
-        // Database first for the new website, then its owner
-        // login stored in that database.
-        state.view = databaseSetupRequired() ? "database" : "edit";
-        renderShell();
-      });
+    main.appendChild(h("p", { class: "sub", text: "Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards, and no database is needed to edit." }));
+    var optionsHolder = h("div", {});
+    main.appendChild(optionsHolder);
+    var wizardHolder = h("div", {});
+    main.appendChild(wizardHolder);
+    function showWizard() {
+      state.createMode = "wizard";
+      renderBriefWizard(wizardHolder, function (result) { openCreatedSite(result, "edit"); });
+    }
+    renderCreateOptions(optionsHolder, {
+      onWizard: showWizard,
+      onCreated: openCreatedSite,
     });
+    if (state.createMode === "wizard") showWizard();
   }
 
   function refreshSites() {
@@ -683,9 +803,10 @@
         var desc = h("textarea", { class: "input", placeholder: "Two or three sentences about the business, in the words a customer would use." });
         desc.value = brief.description;
         desc.addEventListener("input", function () { brief.description = desc.value; });
-        body.appendChild(field("Business name", name));
-        body.appendChild(field("Tagline", tagline));
-        body.appendChild(field("About the business", desc));
+        body.appendChild(h("p", { class: "sub", text: "Everything here is optional — leave the name blank and Kelik calls it \u201cMy Website\u201d until you rename it." }));
+        body.appendChild(field("Business name (optional)", name));
+        body.appendChild(field("Tagline (optional)", tagline));
+        body.appendChild(field("About the business (optional)", desc));
       } else if (step === 2) {
         body.appendChild(h("h2", { text: "Services & prices" }));
         body.appendChild(h("p", { class: "sub", text: "Add the real services and prices. Kelik never invents prices — anything you leave blank becomes a to-do on the site." }));
@@ -767,7 +888,7 @@
         body.appendChild(field("Tone of voice", tone, "Kelik checks contrast for you — if a colour is hard to read, it adjusts it and tells you."));
       } else if (step === 5) {
         body.appendChild(h("h2", { text: "Ready to build" }));
-        body.appendChild(h("p", { class: "sub", text: (brief.name || "Your business") + " · " + brief.services.filter(function (s) { return s.name; }).length + " service(s) · " + brief.photos.length + " photo(s)" }));
+        body.appendChild(h("p", { class: "sub", text: (brief.name.trim() || "My Website") + " · " + brief.services.filter(function (s) { return s.name; }).length + " service(s) · " + brief.photos.length + " photo(s)" }));
         body.appendChild(h("p", { class: "sub", text: "Kelik will build the pages, check them, and list anything still missing (like prices) as to-dos you can fix in the editor." }));
       }
 
@@ -775,12 +896,14 @@
         step > 0 ? h("button", { class: "btn btn-ghost", type: "button", text: "Back", onclick: function () { step -= 1; draw(); } }) : h("span", {}),
         step < steps.length - 1
           ? h("button", { class: "btn", type: "button", text: "Next", onclick: function () {
-              if (step === 1 && !brief.name.trim()) { err.appendChild(alertBox("bad", "Please give the business a name.")); return; }
+              // Nothing is required — every step can be skipped
+              // through with Next, blank answers and all.
               step += 1; draw();
             } })
           : h("button", { class: "btn", type: "button", text: "Build my website", onclick: function () {
               err.appendChild(alertBox("info", "Building your website…"));
               var clean = JSON.parse(JSON.stringify(brief));
+              if (!String(clean.name || "").trim()) delete clean.name; // defaults to "My Website"
               clean.services = clean.services.filter(function (s) { return s.name.trim(); });
               ["tagline", "description", "hoursText"].forEach(function (k) { if (!String(clean[k] || "").trim()) delete clean[k]; });
               ["phone", "email", "whatsapp"].forEach(function (k) { if (!String(clean.contact[k] || "").trim()) delete clean.contact[k]; });
@@ -792,7 +915,7 @@
             } }),
       ]);
       card.appendChild(nav);
-      card.appendChild(h("p", { class: "help-line", text: "Stuck? Every answer can be changed later in Edit and Admin — nothing here is final." }));
+      card.appendChild(h("p", { class: "help-line", text: "Nothing is required — press Next to skip a step. Every answer can be changed later in Edit and Admin." }));
       holder.appendChild(card);
     }
     draw();
@@ -822,18 +945,29 @@
         body.appendChild(h("h1", { text: "Welcome to Kelik Studio" }));
         body.appendChild(h("p", { class: "sub", text: "Kelik builds fast, secure websites from a few answers — then proves every page is correct before it goes live. This short guide sets up your first website." }));
         body.appendChild(h("ul", { class: "checklist" }, [
-          h("li", {}, [h("span", { class: "tick tick-done", text: "1" }), h("span", { text: "Answer questions about the business" })]),
-          h("li", {}, [h("span", { class: "tick tick-done", text: "2" }), h("span", { text: "Kelik builds and checks the site" })]),
+          h("li", {}, [h("span", { class: "tick tick-done", text: "1" }), h("span", { text: "Answer questions, start blank, or build your own theme — nothing is required" })]),
+          h("li", {}, [h("span", { class: "tick tick-done", text: "2" }), h("span", { text: "Kelik builds and checks the site, then opens it for editing" })]),
           h("li", {}, [h("span", { class: "tick tick-done", text: "3" }), h("span", { text: "Click anything to edit it, then publish" })]),
         ]));
-        body.appendChild(h("p", { class: "help-line", text: "Database setup comes first for each website (one time, permanent), then its owner login is stored in that database. Local-only is clearly labelled if you choose it." }));
+        body.appendChild(h("p", { class: "help-line", text: "No database is needed to create or edit a website. Database setup is optional and can be done any time from the Database screen (one time, permanent; its owner login is stored in that database)." }));
       } else if (step === 1) {
         body.appendChild(h("h1", { text: "Create your first website" }));
+        body.appendChild(h("p", { class: "sub", text: "Nothing is required — pick whichever way suits you. Your website opens as soon as it is created." }));
         var holder = h("div", {});
         body.appendChild(holder);
-        renderBriefWizard(holder, function (result) {
-          state.siteId = result.id;
-          refreshSites().then(function () { step = 2; saveStep(); draw(); });
+        var wizardHolder = h("div", {});
+        body.appendChild(wizardHolder);
+        function onboardingCreated(result, targetView) {
+          // Created = open: leave the guide and land in Edit
+          // (or Themes for "Build my theme").
+          try { localStorage.setItem("kelik-onboarding-done", "1"); localStorage.removeItem("kelik-onboarding-step"); } catch (e) { /* ignore */ }
+          openCreatedSite(result, targetView);
+        }
+        renderCreateOptions(holder, {
+          onWizard: function () {
+            renderBriefWizard(wizardHolder, function (result) { onboardingCreated(result, "edit"); });
+          },
+          onCreated: onboardingCreated,
         });
       } else if (step === 2) {
         body.appendChild(h("h1", { text: "Your website is built" }));
@@ -846,10 +980,10 @@
       } else if (step === 4) {
         body.appendChild(h("h1", { text: "You are set up" }));
         body.appendChild(h("p", { class: "sub", text: "Your site is ready. Its own admin panel lives at /admin/ on the published site — hand that link and its login to the site owner. Going live on the internet takes one extra step (connecting the GitHub backend) — the Publish page explains it." }));
-        body.appendChild(h("button", { class: "btn", type: "button", text: "Choose your database", onclick: function () { state.view = "database"; finish(); } }));
+        body.appendChild(h("button", { class: "btn", type: "button", text: "Set up a database (optional)", onclick: function () { state.view = "database"; finish(); } }));
       } else if (step === 5) {
-        body.appendChild(h("h1", { text: "Choose your database" }));
-        body.appendChild(h("p", { class: "sub", text: "Set up this website's database now — one time, and the choice is permanent. It cannot be changed or disconnected later in Studio; export/import only, and changing database means starting over. Local is local-only on this computer. After the database, create the owner login stored in it." }));
+        body.appendChild(h("h1", { text: "Database setup (optional)" }));
+        body.appendChild(h("p", { class: "sub", text: "Editing works without a database. If you set one up, it is one time and the choice is permanent — it cannot be changed or disconnected later in Studio; export/import only, and changing database means starting over. Local is local-only on this computer. After the database, create the owner login stored in it." }));
         body.appendChild(h("button", { class: "btn", type: "button", text: "Open Database setup", onclick: function () { state.view = "database"; finish(); } }));
       }
       var nav = h("div", { class: "spread" }, [
@@ -1747,7 +1881,7 @@
 
   function renderDatabase(main) {
     main.appendChild(h("h1", { text: "Database" }));
-    main.appendChild(h("p", { class: "sub", text: "One Studio, one website: this Studio belongs to this website only — its own database, its own logins, its own one-time setup. My Sites is only a launcher for separate Studios; accounts and data never mix. Database setup comes first, then the owner login is stored in that database." }));
+    main.appendChild(h("p", { class: "sub", text: "One Studio, one website: this Studio belongs to this website only — its own database, its own logins, its own one-time setup. My Sites is only a launcher for separate Studios; accounts and data never mix. Database setup is optional — Edit, Builder and Themes work without one. When you do set it up, the owner login is stored in that database." }));
     if (!state.siteId) { needSite(main); return; }
     var holder = h("div", {}, [alertBox("info", "Loading database settings…")]);
     main.appendChild(holder);
@@ -1843,9 +1977,25 @@
       msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || (r.ok ? "Done." : "That did not work.")));
       if (r.ok && successExtra) successExtra(r);
       if (r.ok) {
+        var notice = { message: r.message || "Done.", tables: r.tables || null, progress: r.progress || null, nextStep: r.nextStep || null };
+        if (!data.current) {
+          // A fresh installation just succeeded: open the
+          // website in Edit with the success message on top.
+          // (Owner-login creation stays available on the
+          // Database screen.)
+          refreshSites().then(function () {
+            state.notice = {
+              kind: "ok",
+              text: "Database installed — your website is open below. " + notice.message +
+                " Create this website's owner login any time on the Database screen.",
+            };
+            state.view = "edit";
+            renderShell();
+          });
+          return;
+        }
         // Refresh the view (current backend, health) but keep the
         // success message on screen.
-        var notice = { message: r.message || "Done.", tables: r.tables || null, progress: r.progress || null, nextStep: r.nextStep || null };
         refreshSites().then(function () {
           return siteApi("/database");
         }).then(function (fresh) { if (fresh.ok) drawDatabase(holder, fresh, null, notice); });
