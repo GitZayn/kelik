@@ -437,7 +437,7 @@ export function createBuilder(host, els) {
     if (blockId === "custom-code" && !confirm("Add a Custom code block?\n\nCustom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.\n\nContinue?")) return;
     host.applyEdit(() => addBlock(host.getSource(), blockId, atIndex).source, {
       select: atIndex,
-      message: `${def ? def.name : "Block"} added — edit it in the Block panel`,
+      message: `${def ? paletteName(def) : "Block"} added — edit it in the Block panel`,
     });
     if (host.isPhone()) host.setView("edit");
   }
@@ -448,44 +448,71 @@ export function createBuilder(host, els) {
     try {
       host.applyEdit(
         () => addBlockIntoContainer(host.getSource(), blockId, { section: index, path }),
-        { select: index, message: `${def ? def.name : "Block"} added inside — edit it in the Block panel` },
+        { select: index, message: `${def ? paletteName(def) : "Block"} added inside — edit it in the Block panel` },
       );
     } catch (err) { host.toast(err.message); return; }
     if (host.isPhone()) host.setView("edit");
   }
 
+  /* Editor Studio palette wording, word for word: category
+   * labels, the Most used group, and the plain name/description
+   * overrides (editor/ui/admin.js PLAIN_NAME / PLAIN_DESC). The
+   * block definitions themselves are the shared BLOCK_PALETTE. */
   const PALETTE_LABELS = {
-    Content: "Text & buttons", Media: "Photos & video", Layout: "Layout",
-    Commerce: "Shop & prices", Engagement: "Forms & extras",
+    Layout: "Layout — sections & containers", Content: "Words & content",
+    Media: "Photos & media", Commerce: "Selling", Engagement: "Contact & extras",
   };
+  const MOST_USED = ["section", "container", "heading", "text", "image", "button", "columns"];
+  const PLAIN_NAME = {
+    "query-posts": "Latest posts (auto)", "custom-code": "Custom code (advanced)",
+    "template-part": "Shared part (advanced)", "extension-component": "Extension part (advanced)",
+  };
+  const PLAIN_DESC = {
+    "custom-code": "For developers: your own code, sandboxed.",
+    "query-posts": "Shows your newest posts automatically.",
+    container: "An empty container — drag blocks inside it.",
+    section: "An empty section — drag blocks inside it.",
+    form: "Enquiry form visitors can send you.",
+    spacer: "Empty breathing room between blocks.",
+  };
+  const paletteName = (b) => PLAIN_NAME[b.id] || b.name;
+  const paletteDesc = (b) => PLAIN_DESC[b.id] || b.description;
   function renderPalette() {
-    const categories = ["Layout", "Content", "Media", "Commerce", "Engagement"].filter((c) => BLOCK_PALETTE.some((b) => b.category === c));
+    const tile = (b) =>
+      `<button class="snippet-btn block-btn" type="button" draggable="true" data-block="${esc(b.id)}" data-search="${esc(`${paletteName(b)} ${paletteDesc(b)} ${b.category}`.toLowerCase())}" title="Drag onto the page where you want it, or tap to add a ${esc(paletteName(b))} block"><span aria-hidden="true">+</span><strong>${esc(paletteName(b))}</strong><span>${esc(paletteDesc(b))}</span></button>`;
+    const groups = [["Most used", BLOCK_PALETTE.filter((b) => MOST_USED.includes(b.id))]]
+      .concat(["Layout", "Content", "Media", "Commerce", "Engagement"].map((category) => [
+        PALETTE_LABELS[category],
+        BLOCK_PALETTE.filter((b) => b.category === category && !MOST_USED.includes(b.id)),
+      ]));
     els.palette.innerHTML =
       `<p class="palette-hint">Drag a block onto the page where you want it — drop it on a Section or Container to put it inside (on touch, press and hold, then drag) — or click it to add it after the selected block.</p>` +
       `<label class="palette-search"><span class="visually-hidden">Search blocks</span>` +
-      `<input type="search" data-palette-search placeholder="Search blocks \u2014 try photo, price, form" value="${esc(paletteQuery)}" autocomplete="off"></label>` +
-      categories
+      `<input type="search" data-palette-search placeholder="Search blocks — e.g. photo, price, form" value="${esc(paletteQuery)}" autocomplete="off"></label>` +
+      groups
         .map(
-          (category) => `
-        <h3 class="palette-category" data-palette-category="${esc(category)}">${esc(PALETTE_LABELS[category] ?? category)}</h3>
-        ${BLOCK_PALETTE.filter((b) => b.category === category)
-          .map(
-            (b) =>
-              `<button class="snippet-btn block-btn" type="button" draggable="true" data-block="${esc(b.id)}" data-search="${esc(`${b.name} ${b.description} ${PALETTE_LABELS[category] ?? category}`.toLowerCase())}" title="Click to add it to the page, or drag it where you want it"><strong>${esc(b.name)}</strong><span>${esc(b.description)}</span></button>`,
-          )
-          .join("")}`,
+          ([label, items]) => `
+        <h3 class="palette-category" data-palette-category="${esc(label)}">${esc(label)}</h3>
+        ${items.map(tile).join("")}`,
         )
         .join("") +
-      `<p class="prop-empty palette-none" hidden>No blocks match that search. Clear it to see every block.</p>`;
+      `<p class="prop-empty palette-none" hidden></p>`;
     const search = els.palette.querySelector("[data-palette-search]");
     const applySearch = () => {
       const q = paletteQuery.trim().toLowerCase();
       let anyVisible = false;
+      const shownIds = new Set();
       els.palette.querySelectorAll("[data-block]").forEach((btn) => {
-        const show = !q || btn.dataset.search.includes(q);
+        // Most used tiles are not repeated in their category
+        // group (editor shows each block once); the guard keeps
+        // that true if the groups ever overlap again.
+        const show = (!q || btn.dataset.search.includes(q)) && !shownIds.has(btn.dataset.block);
+        if (show) shownIds.add(btn.dataset.block);
         btn.hidden = !show;
         if (show) anyVisible = true;
       });
+      const none = els.palette.querySelector(".palette-none");
+      if (none) none.textContent = `No block matches "${paletteQuery}". Try "photo", "price" or "form".`;
       els.palette.querySelectorAll("[data-palette-category]").forEach((head) => {
         let el = head.nextElementSibling;
         let visible = false;
@@ -517,7 +544,7 @@ export function createBuilder(host, els) {
       attachTouchDrag(
         btn,
         () => ({ kind: "palette", blockId: btn.dataset.block }),
-        () => BLOCK_PALETTE.find((b) => b.id === btn.dataset.block)?.name ?? "Block",
+        () => { const b = BLOCK_PALETTE.find((x) => x.id === btn.dataset.block); return b ? paletteName(b) : "Block"; },
         { hold: true },
       );
     });
@@ -1159,7 +1186,7 @@ export function createBuilder(host, els) {
       <h3>Font library</h3>
       <p class="prop-note">Applying a font here sets it on <strong>this page</strong>. The site-wide body and heading fonts are set in <strong>Appearance → Customizer / Global Styles</strong> and apply to every page — upload your own font file there and it appears here too.</p>
       <div class="prop-row"><label for="font-search">Search fonts</label>
-      <input class="prop-input" id="font-search" data-font-search type="search" value="${esc(fontQuery)}" placeholder="e.g. serif, Inter, mono"></div>
+      <input class="prop-input" id="font-search" data-font-search type="search" value="${esc(fontQuery)}" placeholder="Search fonts — e.g. serif, inter, mono"></div>
       ${fonts.map((f) => `
         <div class="shop-row"><span style="font-family:${esc(f.stack)}"><strong>${esc(f.family)}</strong></span>
         <span class="prop-note">${esc(f.category)} · ${esc(f.source.kind)} · ${f.weights.join("/")}${f.note ? ` — ${esc(f.note)}` : ""}</span>
@@ -1490,7 +1517,7 @@ export function createBuilder(host, els) {
       <p class="prop-note">This is the photo you clicked${photoSources.length > 1 && path === "self" ? ` — this block has ${photoSources.length} photos, click the exact one in the preview to replace that one` : ""}. ${typeof host.uploadPhoto === "function" ? "Choose a photo from your computer (kept as a project asset in this browser copy), paste a photo link, or pick a photo already in this project." : "Paste a photo link, or pick a photo already in this project."}</p>
       <div class="text-field">
         <label for="replace-photo-url">Photo link (URL or project path)</label>
-        <input id="replace-photo-url" data-replace-photo-url type="text" value="${esc(photo.text)}" placeholder="https://example.com/photo.jpg or images/photo.jpg" autocomplete="off">
+        <input id="replace-photo-url" data-replace-photo-url type="text" value="${esc(photo.text)}" placeholder="https://…/photo.jpg" autocomplete="off">
       </div>
       <div class="section-actions">
         <button class="btn btn-small btn-primary" type="button" data-replace-photo-apply>Use this photo</button>

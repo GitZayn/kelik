@@ -18,13 +18,13 @@
       </div>
     </div>
     <!-- Sidebar = localhost editor Studio NAV exactly: same
-         order, groups, labels and icons. Hosted-only screens
-         (Forms, SEO, Data tables, Site health, Diagnostics,
-         QA, Deploy plan, Source) follow Account & badge in
-         System until the editor gains them. Edit/Builder are
-         the one hosted canvas; Comments/Users, Admin/Account
-         & badge and Publish/Deploy plan share one screen each,
-         titled by the entry clicked. -->
+         count (39), order, groups, labels and icons, including
+         Forms, SEO, Data tables, Site health, Diagnostics, QA,
+         Deploy plan and Source after Account & badge in System.
+         Every entry opens its own screen: Edit is the classic
+         editor, Builder the canvas, Comments/Users, Admin/
+         Account & badge and Publish/Deploy plan are separate
+         screens with their own headings, as on localhost. -->
     <div class="side-group">
       <button class="tab-btn" type="button" role="tab" data-tab="dashboard">Dashboard</button>
       <button class="tab-btn" type="button" role="tab" data-tab="sites">My Sites</button>
@@ -32,13 +32,13 @@
     </div>
     <div class="side-group">
       <p class="side-group-label">Content</p>
-      <button class="side-btn" type="button" data-nav="edit">Edit</button>
-      <button class="side-btn" type="button" data-nav="builder">Builder</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="edit" style='--icon:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%23a7aaad%22%20stroke-width=%221.8%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M12%2020h9M16.5%203.5a2.1%202.1%200%200%201%203%203L7%2019l-4%201%201-4z%22/%3E%3C/svg%3E")'>Edit</button>
+      <button class="tab-btn side-btn" type="button" role="tab" data-nav="builder">Builder</button>
       <button class="tab-btn" type="button" role="tab" data-tab="posts">Posts</button>
       <button class="tab-btn" type="button" role="tab" data-tab="content-types">Content types</button>
       <button class="tab-btn" type="button" role="tab" data-tab="pages">Pages</button>
       <button class="tab-btn" type="button" role="tab" data-tab="media-edit">Media</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="manage">Comments</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="comments" style='--icon:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%23a7aaad%22%20stroke-width=%221.8%22%3E%3Cpath%20d=%22M4%205h16v10h-5l-2%203h-2l-2-3H4z%22/%3E%3C/svg%3E")'>Comments</button>
       <button class="tab-btn" type="button" role="tab" data-tab="inbox">Form Inbox</button>
     </div>
     <div class="side-group">
@@ -60,13 +60,13 @@
     </div>
     <div class="side-group">
       <p class="side-group-label">System</p>
-      <button class="tab-btn" type="button" role="tab" data-tab="deploy">Publish</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="publish" style='--icon:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%23a7aaad%22%20stroke-width=%221.8%22%3E%3Cpath%20d=%22M12%2016V4M6%2010l6-6%206%206%22/%3E%3Cpath%20d=%22M4%2020h16%22/%3E%3C/svg%3E")'>Publish</button>
       <button class="tab-btn" type="button" role="tab" data-tab="extensions">Extensions</button>
       <button class="tab-btn" type="button" role="tab" data-tab="database">Database</button>
       <button class="tab-btn" type="button" role="tab" data-tab="api">Live API</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="manage">Users</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="users" style='--icon:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%23a7aaad%22%20stroke-width=%221.8%22%3E%3Ccircle%20cx=%229%22%20cy=%228%22%20r=%223.2%22/%3E%3Cpath%20d=%22M3.5%2020c.6-3.2%202.8-5%205.5-5s4.9%201.8%205.5%205%22/%3E%3Cpath%20d=%22M16%205.4a3.2%203.2%200%200%201%200%205.9M17.8%2015.3c1.5.8%202.4%202.4%202.7%204.7%22/%3E%3C/svg%3E")'>Users</button>
       <button class="tab-btn" type="button" role="tab" data-tab="transfer">Export / Import</button>
-      <button class="tab-btn" type="button" role="tab" data-tab="settings">Admin</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="admin" style='--icon:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%23a7aaad%22%20stroke-width=%221.8%22%3E%3Cpath%20d=%22M12%203l7%202.8V12c0%204.2-2.9%207.2-7%209-4.1-1.8-7-4.8-7-9V5.8z%22/%3E%3Cpath%20d=%22M9%2011.8l2.1%202.1L15.4%209.6%22/%3E%3C/svg%3E")'>Admin</button>
       <button class="tab-btn" type="button" role="tab" data-tab="sitesettings">Site settings</button>
       <button class="tab-btn" type="button" role="tab" data-tab="settings">Account &amp; badge</button>
       <button class="tab-btn" type="button" role="tab" data-tab="forms">Forms</button>
@@ -95,8 +95,6 @@
         <div class="top-more-menu" role="menu">
           <button id="briefBtn" class="btn btn-quiet" type="button">Brief → Generate</button>
           <button id="repairBtn" class="btn btn-quiet" type="button">Repair</button>
-          <button id="qaBtn" class="btn btn-quiet" type="button">QA</button>
-          <button id="deployBtn" class="btn btn-quiet" type="button">Deploy plan</button>
           <button id="downloadKelik" class="btn btn-quiet" type="button">Download .kelik</button>
           <button id="downloadHtml" class="btn btn-quiet" type="button">Download HTML</button>
           <button id="exportBtn" class="btn btn-quiet" type="button" title="Export the whole site (.zip) — content and settings, never logins or credentials">Export</button>
@@ -191,20 +189,12 @@
         <p class="screen-sub">Every website you manage with Kelik. Pick one to edit, or create a new one.</p>
         <div class="create-grid">
           <div class="studio-card">
-            <h3 id="mySiteName">My Website</h3>
-            <p class="screen-sub" id="mySiteMeta">This website lives in this browser until its own database Studio is connected.</p>
+            <div class="shop-row"><h3 id="mySiteName">My Website</h3>
+            <span id="mySiteBadge" class="topbar-draft" hidden>Draft changes</span></div>
+            <p class="screen-sub" id="mySiteMeta">Never published</p>
             <div class="shop-actions">
-              <button class="btn btn-primary" type="button" data-open-tab="dashboard">Open</button>
-              <button class="btn" type="button" data-open-nav="builder">Builder</button>
-              <button class="btn" type="button" data-open-tab="deploy">Publish</button>
-            </div>
-          </div>
-          <div class="studio-card">
-            <h3>Create a new website</h3>
-            <p class="screen-sub">Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards. Creating replaces the website in this browser — export first if you want to keep it.</p>
-            <div class="shop-actions">
-              <button class="btn btn-primary" type="button" data-open-tab="create">Create Website</button>
-              <button class="btn" type="button" data-open-tab="transfer">Import a website</button>
+              <button class="btn btn-primary" type="button" data-open-tab="edit">Edit</button>
+              <button class="btn" type="button" data-open-tab="publish">Publish</button>
             </div>
           </div>
         </div>
@@ -231,17 +221,8 @@
         <p class="prop-empty">Creating a website replaces the one in this browser — export first (Export / Import) if you want to keep it.</p>
       </div>
       <div id="tab-extensions" class="tab-panel tab-panel-plain" hidden>
-        <p class="screen-sub">Extensions add features to this website. In this hosted copy they install into the website in this browser; on your own hosting the same screen installs into your website's Studio.</p>
-        <div class="studio-card">
-          <h3>Installed in this browser</h3>
-          <p class="prop-empty" id="extensionsEmpty">No extensions installed yet. The built-in screens — Shop, Booking, Forms, SEO and Live API — already cover the common extras; install an extension only when you need more.</p>
-          <div class="shop-actions">
-            <button class="btn" type="button" data-open-tab="shop">Open Shop</button>
-            <button class="btn" type="button" data-open-tab="booking">Open Booking</button>
-            <button class="btn" type="button" data-open-tab="forms">Open Forms</button>
-            <button class="btn" type="button" data-open-tab="api">Open Live API</button>
-          </div>
-        </div>
+        <p class="screen-sub">Add ready-made sections — headers, pricing, reviews, forms and more. Every install runs the full safety check: an extension that would break your site cannot be installed, and you are told why in plain words.</p>
+        <div id="extensionsCatalogue"></div>
       </div>
       <div id="tab-content-types" class="tab-panel" hidden></div>
       <div id="tab-media-edit" class="tab-panel" hidden></div>
@@ -249,6 +230,7 @@
       <div id="tab-site-editor" class="tab-panel" hidden></div>
       <div id="tab-diagnostics" class="tab-panel"></div>
       <div id="tab-qa" class="tab-panel" hidden></div>
+      <div id="tab-publish" class="tab-panel" hidden></div>
       <div id="tab-deploy" class="tab-panel" hidden></div>
       <div id="tab-data" class="tab-panel" hidden></div>
       <div id="tab-pages" class="tab-panel" hidden></div>
@@ -258,19 +240,33 @@
       <div id="tab-shop" class="tab-panel" hidden></div>
       <div id="tab-database" class="tab-panel" hidden></div>
       <div id="tab-inbox" class="tab-panel" hidden></div>
-      <div id="tab-manage" class="tab-panel" hidden></div>
+      <div id="tab-edit" class="tab-panel" hidden></div>
+      <div id="tab-comments" class="tab-panel" hidden></div>
+      <div id="tab-users" class="tab-panel" hidden></div>
       <div id="tab-headfooter" class="tab-panel" hidden></div>
       <div id="tab-seo" class="tab-panel" hidden></div>
       <div id="tab-booking" class="tab-panel" hidden></div>
       <div id="tab-forms" class="tab-panel" hidden></div>
       <div id="tab-api" class="tab-panel" hidden></div>
       <div id="tab-health" class="tab-panel" hidden></div>
+      <div id="tab-admin" class="tab-panel" hidden></div>
       <div id="tab-settings" class="tab-panel" hidden></div>
       <div id="tab-transfer" class="tab-panel" hidden>
-        <p><strong>Export / Import</strong> — move this whole website as one file: content and settings, never logins or credentials. Import accepts a whole-site export (.zip or .json) or an older pages-only project (.json), with a plan and risk check before anything changes.</p>
-        <div class="shop-actions">
-          <button class="btn btn-primary" type="button" id="transferExport">Export whole site (.zip)</button>
-          <button class="btn" type="button" id="transferImport">Import…</button>
+        <p class="screen-sub">Export this whole website — content and settings — as a zip or JSON file, or import one back. Logins, passwords and database credentials are never included, and importing never changes this website's selected database.</p>
+        <div class="studio-card">
+          <h3>Export this website</h3>
+          <div class="shop-actions">
+            <button class="btn btn-primary" type="button" id="transferExport">Download .zip</button>
+            <button class="btn" type="button" id="transferExportJson">Download .json</button>
+          </div>
+        </div>
+        <div class="studio-card">
+          <h3>Import a website</h3>
+          <p class="screen-sub">Step 1: choose a Kelik export file. Step 2: check the plan. Step 3: confirm the risk warning to import into the draft — nothing publishes until you publish. An older pages-only project (.json) also opens here.</p>
+          <div class="shop-actions">
+            <button class="btn" type="button" id="transferImport">Check import plan</button>
+          </div>
+          <p id="transferStatus" role="status"></p>
         </div>
       </div>
       <div id="tab-source" class="tab-panel" hidden>
@@ -343,11 +339,7 @@
   </button>
   <button class="view-btn" type="button" data-view="edit" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.5-1L20 7.5a2.1 2.1 0 0 0-3-3L5.5 16 4 20z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-    <span>Edit</span>
-  </button>
-  <button class="view-btn" type="button" data-view="source" aria-pressed="false">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>Source</span>
+    <span>Settings</span>
   </button>
 </nav>
 

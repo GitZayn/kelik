@@ -39,6 +39,12 @@ function store(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* in-memory only */ }
 }
 const todayIso = () => new Date().toISOString().slice(0, 10);
+/** Clean URL path for a page file path: index.html -> /, contact.html -> /contact/. */
+const cleanPath = (path) => {
+  const clean = String(path || "").replace(/^\.?\//, "").replace(/\/index\.html?$/i, "/").replace(/\.html?$/i, "/");
+  if (clean === "" || clean === "index.html" || clean === "index/") return "/";
+  return clean.startsWith("/") ? clean : `/${clean}`;
+};
 
 export function createParityScreens(ctx) {
   const { esc, toast, refresh, download } = ctx;
@@ -70,12 +76,12 @@ export function createParityScreens(ctx) {
             `<p class="shop-row">${badge(c.level)} <span><strong>${esc(c.page)}</strong> — ${esc(c.message)}<br><em>Fix:</em> ${esc(c.fix)}</span></p>`,
           ).join("")) +
       report.pages.map((info, i) =>
-        `<div class="shop-card"><h4>${esc(info.page)} <span class="prop-empty">(${esc(info.path)})</span></h4>` +
+        `<div class="shop-card"><h4>${esc(info.page)} <span class="prop-empty">(${esc(cleanPath(info.path))})</span></h4>` +
         (info.schema ? `<p>Structured data: ${esc(info.schema.type)} — ${esc(info.schema.name)}</p>` : "") +
         `<form class="shop-form seo-page-form" data-page="${i}">` +
         `<label>Title (${info.title.length} chars) <input name="title" value="${esc(info.title)}"></label>` +
         `<label>Meta description (${info.description.length} chars) <textarea name="description" rows="2">${esc(info.description)}</textarea></label>` +
-        `<label>Canonical URL <input name="canonical" type="url" value="${esc(info.canonical)}" placeholder="https://example.co.uk/${esc(info.path)}"></label>` +
+        `<label>Canonical URL <input name="canonical" type="url" value="${esc(info.canonical)}" placeholder="https://example.co.uk${esc(cleanPath(info.path))}"></label>` +
         `<label>Social-share image (https) <input name="ogImage" type="url" value="${esc(info.ogImage)}"></label>` +
         `<label>Search indexing <select name="robots">` +
         `<option value=""${info.robots === "" ? " selected" : ""}>Index this page (default)</option>` +
@@ -383,7 +389,7 @@ export function createParityScreens(ctx) {
       def.fields.map((f) =>
         `<label>${esc(f.name)} <input name="field:${esc(f.name)}"></label>`).join("") +
       `<div class="shop-actions"><button class="btn" type="submit">Run test submission</button></div></form>` +
-      `<p class="prop-empty">Accepted test submissions appear in Inbox &amp; versions. Spam verdicts are dropped with the reason shown.</p></div>`;
+      `<p class="prop-empty">Accepted test submissions appear in Form Inbox. Spam verdicts are dropped with the reason shown.</p></div>`;
 
     const saveDef = (next) => { store("kelik-form-def", next); renderForms(); };
     panel.querySelector("#formMetaForm").addEventListener("submit", (event) => {
@@ -433,7 +439,7 @@ export function createParityScreens(ctx) {
         store("kelik-enquiries-formbuilder", [...existing, enquiry]);
         renderForms.status = result.spam.verdict === "review"
           ? `Accepted but flagged for review (${result.spam.reasons.join(" ")}) — see the Inbox.`
-          : "Accepted — see it in Inbox & history.";
+          : "Accepted — see it in Form Inbox.";
       }
       renderForms();
     });
@@ -491,7 +497,16 @@ export function createParityScreens(ctx) {
       `<div class="shop-actions"><button class="btn" type="button" id="apiDownloadDocs">Download API documentation</button></div>` +
       `<pre class="snippet">${esc(contentApiDocs(base))}</pre>`;
 
-    if (window.KelikLiveApi) window.KelikLiveApi.render(panel.querySelector("#liveApiMount"));
+    if (window.KelikLiveApi) {
+      // Automatic address from the website's own settings — the
+      // owner never types an API URL here.
+      let configuredApiUrl = "";
+      try {
+        const cfg = JSON.parse(state().files?.["kelik.json"] ?? "{}");
+        if (typeof cfg?.sql?.apiUrl === "string") configuredApiUrl = cfg.sql.apiUrl;
+      } catch { /* no config yet */ }
+      window.KelikLiveApi.render(panel.querySelector("#liveApiMount"), { apiUrl: configuredApiUrl });
+    }
     panel.querySelector("#apiKeyForm").addEventListener("submit", (event) => {
       event.preventDefault();
       try {

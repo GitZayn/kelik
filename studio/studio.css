@@ -1033,5 +1033,5 @@ body[data-screen="admin"] #tab-pages{background:transparent;border:0;box-shadow:
 .page-menu-label input{width:100%}
 .page-menu-card .check-line{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}
 .page-menu-card .check-line input{width:17px;height:17px;accent-color:var(--primary)}
-.kelik-live-api>h2:first-child{font-size:26px;font-weight:650;letter-spacing:-.02em;margin:0 0 6px}
+.kelik-live-api>h1:first-child{font-size:26px;font-weight:650;letter-spacing:-.02em;margin:0 0 6px}
 .panel-block h2{font-size:16px;font-weight:650;text-transform:none;letter-spacing:0;color:var(--ink)}

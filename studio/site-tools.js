@@ -19,8 +19,6 @@ import {
   STARTER_PATTERNS,
   deletePattern,
   duplicatePattern,
-  exportPatterns,
-  importPatterns,
   insertPattern,
   listPatterns,
   renamePattern,
@@ -86,6 +84,12 @@ const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/** Clean URL path for a page file path: index.html -> /, contact.html -> /contact/. */
+function cleanPath(path) {
+  const clean = String(path || "").replace(/^\.?\//, "").replace(/\/index\.html?$/i, "/").replace(/\.html?$/i, "/");
+  if (clean === "" || clean === "index.html" || clean === "index/") return "/";
+  return clean.startsWith("/") ? clean : `/${clean}`;
+}
 function state() {
   const s = bridge().getState();
   if (!s.siteTools) s.siteTools = parseSiteTools(undefined);
@@ -104,6 +108,18 @@ function state() {
       }
     }
   }
+  // Site settings / Customizer identity show the current site,
+  // never blanks, while the project already has a name: seed
+  // empty fields from state (project name, identity, account
+  // email when the shell carries one). Seeding only fills
+  // blanks — an owner's typed value is never overwritten.
+  const settings = s.siteTools.settings;
+  const identity = s.siteTools.globalStyles.identity;
+  if (!settings.title.trim()) settings.title = identity.title.trim() || s.projectName || "";
+  if (!identity.title.trim()) identity.title = settings.title;
+  if (!settings.tagline.trim()) settings.tagline = identity.tagline || "";
+  if (!identity.tagline.trim()) identity.tagline = settings.tagline;
+  if (!settings.adminEmail.trim()) settings.adminEmail = s.adminEmail || s.email || "";
   return s;
 }
 function tools() { return state().siteTools; }
@@ -163,24 +179,23 @@ function renderLibrary() {
   const usage = new Map(t.synced.map((b) => [b.id, syncedUsage(pages(), b)]));
   panel.innerHTML =
     `<h3>Sections library</h3>` +
-    `<p>Reusable sections for <strong>${esc(current.name)}</strong>. Starter packs insert a copy you can edit freely. ` +
-    `Save the selected section (Blocks panel) into your library, or make it a <strong>synced block</strong> — edit it once and every page using it updates.</p>` +
+    `<p>Starter packs (hero, pricing, FAQ, call to action…) and your saved sections. Inserting copies the section; synced blocks stay connected.</p>` +
     `<div class="shop-row">` +
     `<label>Category <select id="libCategory"><option value="all">All</option>` +
     PATTERN_CATEGORIES.map((c) => `<option value="${c.id}"${libraryFilter === c.id ? " selected" : ""}>${c.label}</option>`).join("") +
     `</select></label>` +
     `<label>Search <input id="libQuery" type="search" value="${esc(libraryQuery)}" placeholder="hero, pricing, offer…"></label>` +
-    `<button class="btn" type="button" id="libSaveSection">Save selected section</button>` +
-    `<button class="btn" type="button" id="libConvertSynced">Make selected section synced</button>` +
-    `<button class="btn" type="button" id="libExport">Export library</button>` +
-    `<label class="btn">Import library <input id="libImport" type="file" accept=".json,application/json" hidden></label>` +
+    `<label>Name <input id="libSectionName" placeholder="Name"></label>` +
+    `<button class="btn" type="button" id="libSaveSection">Save as reusable section</button>` +
+    `<button class="btn btn-primary" type="button" id="libConvertSynced">Make it a synced block</button>` +
     `</div>` +
     `<div class="theme-grid">` +
     items.map((p) =>
       `<div class="theme-card"><strong>${esc(p.name)}</strong>` +
-      `<p>${esc(p.description || PATTERN_CATEGORIES.find((c) => c.id === p.category)?.label || "")}</p>` +
-      `<p class="hint">${"starter" in p && p.starter ? "Starter pack" : "Your library"} · ${esc(p.category)}</p>` +
-      `<button class="btn btn-primary" type="button" data-lib-insert="${esc(p.id)}">Insert on ${esc(current.name)}</button>` +
+      `<p>${"starter" in p && p.starter
+        ? esc(p.description || "")
+        : `${esc(p.description || "Your saved section")} · ${esc(p.category)}`}</p>` +
+      `<button class="btn btn-primary" type="button" data-lib-insert="${esc(p.id)}">Insert</button>` +
       ("starter" in p && p.starter ? "" :
         ` <button class="btn" type="button" data-lib-rename="${esc(p.id)}">Rename</button>` +
         ` <button class="btn" type="button" data-lib-duplicate="${esc(p.id)}">Duplicate</button>` +
@@ -190,24 +205,24 @@ function renderLibrary() {
     `</div>` +
     `<h3>Synced blocks</h3>` +
     (t.synced.length === 0
-      ? `<p class="prop-empty">None yet — select a section and choose “Make selected section synced”, or save one from the editor Studio.</p>`
+      ? `<p class="prop-empty">None yet — convert a section above.</p>`
       : t.synced.map((b) => {
           const u = usage.get(b.id);
-          return `<div class="shop-row"><strong>${esc(b.name)}</strong>` +
-            `<span>${u.placements} placement(s) on ${u.pages.length} page(s)</span>` +
-            `<button class="btn btn-primary" type="button" data-synced-insert="${esc(b.id)}">Place on ${esc(current.name)}</button>` +
+          return `<div class="shop-row"><strong>${esc(b.name)} (synced)</strong>` +
+            `<span>${u.placements} placement(s) on ${u.pages.length} page(s). Edit once — every placement updates.</span>` +
+            `<button class="btn" type="button" data-synced-insert="${esc(b.id)}">Place on page</button>` +
             `<button class="btn" type="button" data-synced-detach="${esc(b.id)}">Detach on this page</button>` +
             `<button class="btn" type="button" data-synced-delete="${esc(b.id)}">Delete…</button></div>` +
-            `<label>Edit “${esc(b.name)}” (updates everywhere) ` +
+            `<label>Block content (Kelik source) ` +
             `<textarea data-synced-source="${esc(b.id)}" rows="6" spellcheck="false">${esc(b.source)}</textarea></label>` +
-            `<button class="btn" type="button" data-synced-save="${esc(b.id)}">Save &amp; update everywhere</button>`;
+            `<button class="btn btn-primary" type="button" data-synced-save="${esc(b.id)}">Save &amp; update everywhere</button>`;
         }).join(""));
 
   $("#libCategory").addEventListener("change", (e) => { libraryFilter = e.target.value; renderLibrary(); });
   $("#libQuery").addEventListener("input", (e) => { libraryQuery = e.target.value; renderLibrary(); $("#libQuery")?.focus(); });
   $("#libSaveSection").addEventListener("click", () => {
-    const name = window.prompt("Name for this saved section:");
-    if (!name) return;
+    const name = $("#libSectionName").value.trim();
+    if (!name) { fail(new Error("Give the saved section a name first.")); return; }
     try {
       const s = state();
       s.siteTools = { ...t, patterns: saveSectionAsPattern(t.patterns, current.source, s.selected ?? 0, { name }) };
@@ -216,24 +231,14 @@ function renderLibrary() {
     } catch (err) { fail(err); }
   });
   $("#libConvertSynced").addEventListener("click", () => {
-    const name = window.prompt("Name for this synced block:");
-    if (!name) return;
+    const name = $("#libSectionName").value.trim();
+    if (!name) { fail(new Error("Give the synced block a name first.")); return; }
     try {
       const s = state();
       const converted = convertSectionToSynced(t.synced, current.source, s.selected ?? 0, name);
       s.siteTools = { ...t, synced: converted.library };
       current.source = converted.pageSource;
       persist(`“${name}” is now a synced block — edit it here and every placement updates.`);
-      renderLibrary();
-    } catch (err) { fail(err); }
-  });
-  $("#libExport").addEventListener("click", () => download("kelik-sections.json", exportPatterns(t.patterns)));
-  $("#libImport").addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      state().siteTools = { ...t, patterns: importPatterns(t.patterns, await file.text()) };
-      persist("Library imported.");
       renderLibrary();
     } catch (err) { fail(err); }
   });
@@ -331,31 +336,31 @@ function renderDesign() {
     `<p>Site-wide colours, fonts, heading sizes, buttons, spacing and identity. Applying rewrites the STYLE block on every page — ordinary Kelik source, checked by the same proofs.</p>` +
     (warnings.length ? `<p class="alert-bad" role="alert">${warnings.map(esc).join("<br>")}</p>` : "") +
     `<h4>Colours</h4><div class="shop-row">` +
-    colourField("Brand", "brand", gs.colours.brand) +
-    colourField("Accent", "accent", gs.colours.accent) +
+    colourField("Brand colour", "brand", gs.colours.brand) +
+    colourField("Accent colour", "accent", gs.colours.accent) +
     colourField("Background", "background", gs.colours.background) +
-    colourField("Text", "ink", gs.colours.ink) +
+    colourField("Text colour", "ink", gs.colours.ink) +
     colourField("Surface", "surface", gs.colours.surface) +
     colourField("Muted", "muted", gs.colours.muted) +
     colourField("Text on brand", "onBrand", gs.colours.onBrand) +
     `</div><h4>Fonts &amp; type</h4><div class="shop-row">` +
     `<label>Heading font <select data-gs="fonts.heading">${fontOptions(gs.fonts.heading)}</select></label>` +
     `<label>Body font <select data-gs="fonts.body">${fontOptions(gs.fonts.body)}</select></label>` +
-    `<label>Base size <input data-gs="baseSize" value="${esc(gs.baseSize)}" size="7"></label>` +
-    `<label>H1 <input data-gs="headingSizes.h1" value="${esc(gs.headingSizes.h1)}" size="7"></label>` +
-    `<label>H2 <input data-gs="headingSizes.h2" value="${esc(gs.headingSizes.h2)}" size="7"></label>` +
-    `<label>H3 <input data-gs="headingSizes.h3" value="${esc(gs.headingSizes.h3)}" size="7"></label>` +
+    `<label>Base text size <input data-gs="baseSize" value="${esc(gs.baseSize)}" size="7"></label>` +
+    `<label>H1 size <input data-gs="headingSizes.h1" value="${esc(gs.headingSizes.h1)}" size="7"></label>` +
+    `<label>H2 size <input data-gs="headingSizes.h2" value="${esc(gs.headingSizes.h2)}" size="7"></label>` +
+    `<label>H3 size <input data-gs="headingSizes.h3" value="${esc(gs.headingSizes.h3)}" size="7"></label>` +
     `<label>Heading weight <select data-gs="headingWeight">${[400, 500, 600, 700, 800, 900].map((w) => `<option${String(w) === gs.headingWeight ? " selected" : ""}>${w}</option>`).join("")}</select></label>` +
     `</div><h4>Your own fonts</h4>` +
-    `<p>Upload a custom font file (.woff2, .woff, .ttf or .otf) and it joins the heading/body font lists above — or use its family name in classes and global CSS. The file ships with your site in <code>fonts/</code>; nothing is loaded from elsewhere. Google Fonts above load from Google instead.</p>` +
+    `<p>Upload your own font (.woff2, .woff, .ttf or .otf). It ships with your site in <code>fonts/</code> — nothing loads from elsewhere — and you can pick it as heading/body font above or use its family name in classes and global CSS. Google Fonts in the lists above load from Google instead.</p>` +
     ((gs.customFonts || []).length === 0
       ? `<p class="prop-empty">No custom fonts yet.</p>`
       : (gs.customFonts || []).map((f, i) =>
           `<div class="shop-row"><strong style="font-family:'${esc(f.family)}'">${esc(f.family)}</strong><span>${f.weight} ${esc(f.style)} · ${esc(f.path)}</span>` +
           `<button class="btn btn-small" type="button" data-font-remove="${i}">Remove</button></div>`).join("")) +
     `<div class="shop-row"><label>Font file <input id="gsFontFile" type="file" accept=".woff2,.woff,.ttf,.otf"></label>` +
-    `<label>Family name (optional) <input id="gsFontFamily" placeholder="read from file name"></label>` +
-    `<label>Weight <select id="gsFontWeight"><option value="">From file name</option>${[100,200,300,400,500,600,700,800,900].map((w) => `<option>${w}</option>`).join("")}</select></label>` +
+    `<label>Family name <input id="gsFontFamily" placeholder="Family name (optional — read from file name)"></label>` +
+    `<label>Weight <select id="gsFontWeight"><option value="">Weight from file name</option>${[100,200,300,400,500,600,700,800,900].map((w) => `<option>${w}</option>`).join("")}</select></label>` +
     `<button class="btn" type="button" id="gsFontUpload">Upload custom font</button></div>` +
     `<h4>Buttons &amp; spacing</h4><div class="shop-row">` +
     colourField("Button background", "button.background", gs.button.background) +
@@ -367,16 +372,16 @@ function renderDesign() {
     `</div><h4>Identity</h4><div class="shop-row">` +
     `<label>Site title <input data-gs="identity.title" value="${esc(gs.identity.title)}"></label>` +
     `<label>Tagline <input data-gs="identity.tagline" value="${esc(gs.identity.tagline)}"></label>` +
-    `<label>Logo (path or URL) <input data-gs="identity.logo" value="${esc(gs.identity.logo)}" placeholder="assets/logo.png"></label>` +
+    `<label>Logo (path or URL) <input data-gs="identity.logo" value="${esc(gs.identity.logo)}" ></label>` +
     `<label>Logo alt text <input data-gs="identity.logoAlt" value="${esc(gs.identity.logoAlt)}"></label>` +
-    `</div><button class="btn btn-primary" type="button" id="gsApply">Apply design to every page</button>` +
+    `</div><button class="btn btn-primary" type="button" id="gsApply">Apply design</button>` +
     `<h4>Global custom CSS (whole website)</h4>` +
     `<p>Your own CSS for every page — utility classes like <code>.flex-row</code> / <code>.flex-col</code>, element rules and media queries. ` +
     `Saving stamps it into every page, so compiled pages and the Builder canvas preview show the same thing. ` +
     `It is emitted after Kelik's CSS, so it overrides the defaults below — for example <code>.container { max-width: 900px; }</code>. ` +
     `@import, external url()s and javascript: URLs are refused.</p>` +
     `<label>Custom CSS <textarea id="gsCustomCss" rows="14" spellcheck="false" style="width:100%;box-sizing:border-box" ` +
-    `placeholder=".flex-row { display: flex; flex-direction: row; }">${esc(gs.customCss || "")}</textarea></label>` +
+    `placeholder=".flex-row { display: flex; flex-direction: row; }&#10;.flex-col { display: flex; flex-direction: column; }">${esc(gs.customCss || "")}</textarea></label>` +
     `<p class="hint">Risk warning: custom CSS can hurt contrast or layout on every page. The safety check still runs before publishing, and the proof record marks this CSS unverified.</p>` +
     `<button class="btn btn-primary" type="button" id="gsCssSave">Save global CSS</button>` +
     `<h4>Default global CSS (always shipped)</h4>` +
@@ -479,13 +484,13 @@ function renderMenus() {
     `<option value="">— none —</option>` +
     t.menus.menus.map((m) => `<option value="${esc(m.id)}"${m.id === selected ? " selected" : ""}>${esc(m.name)}</option>`).join("");
   panel.innerHTML =
-    `<h3>Menus</h3><p>Named menus with nested items and custom links, assigned to locations. Applying writes the menu into every page at its location.</p>` +
+    `<h3>Menus</h3><p>Named menus with nested items and custom links, assigned to locations. Saving writes each assigned menu into every page.</p>` +
     `<div class="shop-row"><label>Menu <select id="menuSelect">` +
     (t.menus.menus.length === 0 ? `<option value="">No menus yet</option>` : "") +
     t.menus.menus.map((m) => `<option value="${esc(m.id)}"${m.id === selectedMenuId ? " selected" : ""}>${esc(m.name)}</option>`).join("") +
     `</select></label>` +
     `<button class="btn" type="button" id="menuCreate">New menu</button>` +
-    (menu ? `<button class="btn" type="button" id="menuRename">Rename</button><button class="btn" type="button" id="menuDelete">Delete menu</button>` : "") +
+    (menu ? `<button class="btn" type="button" id="menuRename">Rename</button><button class="btn" type="button" id="menuDelete">Delete this menu</button>` : "") +
     `</div>` +
     (menu
       ? `<div>` + flattenMenu(menu).map(({ item, depth }) =>
@@ -496,8 +501,8 @@ function renderMenus() {
           `<button class="btn btn-small" type="button" data-menu-move="outdent:${esc(item.id)}">Outdent</button>` +
           `<button class="btn btn-small" type="button" data-menu-remove="${esc(item.id)}">Remove</button></div>`,
         ).join("") + `</div>` +
-        `<div class="shop-row"><label>Label <input id="menuItemLabel"></label>` +
-        `<label>Address <input id="menuItemUrl" placeholder="about.html or https://…"></label>` +
+        `<div class="shop-row"><label>New item label <input id="menuItemLabel"></label>` +
+        `<label>Address <input id="menuItemUrl" placeholder="about/ or https://…"></label>` +
         `<label>Under <select id="menuItemParent"><option value="">Top level</option>` +
         flattenMenu(menu).map(({ item, depth }) => `<option value="${esc(item.id)}">${"— ".repeat(depth - 1)}${esc(item.label)}</option>`).join("") +
         `</select></label><button class="btn" type="button" id="menuItemAdd">Add item</button></div>`
@@ -507,7 +512,7 @@ function renderMenus() {
       `<label>${loc.label} <select data-menu-location="${loc.id}">${locationOptions(t.menus.locations[loc.id] ?? "")}</select></label>`,
     ).join("") +
     `</div><p class="hint">${MENU_LOCATIONS.map((l) => `${l.label}: ${l.hint}`).join(" ")}</p>` +
-    `<button class="btn btn-primary" type="button" id="menusApply">Apply menus to every page</button>`;
+    `<button class="btn btn-primary" type="button" id="menusApply">Apply menus</button>`;
 
   $("#menuSelect").addEventListener("change", (e) => { selectedMenuId = e.target.value; renderMenus(); });
   $("#menuCreate").addEventListener("click", () => {
@@ -553,10 +558,10 @@ function renderMenus() {
         let key = menuPageKey(pathOnly);
         if (key === "" || key === "index" || key === "home") key = "index";
         if (!isFile && !pages().some((p) => menuPageKey(p.path) === key)) {
-          note = ` Note: “${url}” is not a page on this site yet — create that page first, or Apply will refuse while this menu is assigned to a location.`;
+          note = ` Note: “${url}” is not a page on this site yet — create that page first (Pages), or Apply will refuse while this menu is assigned to a location.`;
         }
       }
-      bridge().toast(`“${label}” added to “${menu.name}” — click Apply menus to write it into every page.${note}`);
+      bridge().toast(`“${label}” added to “${menu.name}” — click Apply menus below to save it into every page.${note}`);
     } catch (err) { fail(err); }
   });
   $$("[data-menu-move]", panel).forEach((btn) => btn.addEventListener("click", () => {
@@ -593,18 +598,18 @@ function renderWidgets() {
   const field = (widget, key, label, value) =>
     `<label>${label} <input data-widget-field="${esc(widget.id)}:${key}" value="${esc(value)}"></label>`;
   panel.innerHTML =
-    `<h3>Widget areas</h3><p>Small blocks around the page — text, links, contact details, an image, or a menu. Applying writes each area into every page; an empty area is removed.</p>` +
+    `<h3>Widget areas</h3><p>Small blocks around the page. Saving writes each area into every page; an empty area is removed.</p>` +
     `<div class="shop-row"><label>Area <select id="widgetArea">` +
     WIDGET_AREAS.map((a) => `<option value="${a.id}"${a.id === selectedArea ? " selected" : ""}>${a.label} (${t.widgets[a.id].length})</option>`).join("") +
     `</select></label><span class="hint">${esc(WIDGET_AREAS.find((a) => a.id === selectedArea)?.hint ?? "")}</span>` +
-    `<label>Add <select id="widgetType">${WIDGET_TYPES.map((w) => `<option value="${w.id}">${w.label}</option>`).join("")}</select></label>` +
-    `<button class="btn" type="button" id="widgetAdd">Add widget</button></div>` +
+    `<label>Add widget <select id="widgetType">${WIDGET_TYPES.map((w) => `<option value="${w.id}">${w.label}</option>`).join("")}</select></label>` +
+    `<button class="btn" type="button" id="widgetAdd">Add</button></div>` +
     (widgets.length === 0 ? `<p class="prop-empty">No widgets in this area.</p>` : "") +
     widgets.map((w) =>
       `<div class="theme-card"><strong>${esc(WIDGET_TYPES.find((x) => x.id === w.type)?.label ?? w.type)}</strong>` +
       `<div class="shop-row">${field(w, "title", "Title", w.title)}` +
       (w.type === "text" ? `<label>Text <textarea data-widget-field="${esc(w.id)}:body" rows="3">${esc(w.body)}</textarea></label>` : "") +
-      (w.type === "links" ? `<label>Links (one per line: Label | address) <textarea data-widget-links="${esc(w.id)}" rows="3">${esc(w.links.map((l) => `${l.label} | ${l.url}`).join("\n"))}</textarea></label>` : "") +
+      (w.type === "links" ? `<label>Links (Label | address, one per line) <textarea data-widget-links="${esc(w.id)}" rows="3">${esc(w.links.map((l) => `${l.label} | ${l.url}`).join("\n"))}</textarea></label>` : "") +
       (w.type === "contact"
         ? field(w, "phone", "Phone", w.phone) + field(w, "email", "Email", w.email) + field(w, "address", "Address", w.address)
         : "") +
@@ -620,7 +625,7 @@ function renderWidgets() {
       `<button class="btn btn-small" type="button" data-widget-move="down:${esc(w.id)}">↓</button>` +
       `<button class="btn btn-small" type="button" data-widget-remove="${esc(w.id)}">Remove</button></div></div>`,
     ).join("") +
-    `<button class="btn btn-primary" type="button" id="widgetsApply">Apply widgets to every page</button>`;
+    `<button class="btn btn-primary" type="button" id="widgetsApply">Apply widgets</button>`;
 
   $("#widgetArea").addEventListener("change", (e) => { selectedArea = e.target.value; renderWidgets(); });
   $("#widgetAdd").addEventListener("click", () => {
@@ -663,7 +668,7 @@ function renderSiteSettings() {
   if (!panel) return;
   const s = tools().settings;
   panel.innerHTML =
-    `<h3>Site settings</h3><p>General settings for the whole website. Language and search visibility are written into every page; the homepage choice swaps index.html and redirects the old address.</p>` +
+    `<p>General settings for the whole website. Language and search visibility are written into every page; the homepage choice swaps the homepage and redirects the old address.</p>` +
     `<div class="shop-row">` +
     `<label>Site title <input data-setting="title" value="${esc(s.title)}"></label>` +
     `<label>Tagline <input data-setting="tagline" value="${esc(s.tagline)}"></label>` +
@@ -673,10 +678,10 @@ function renderSiteSettings() {
     `<label>Timezone <select data-setting="timezone">${COMMON_TIMEZONES.map((tz) => `<option${tz === s.timezone ? " selected" : ""}>${tz}</option>`).join("")}</select></label>` +
     `<label>Date format <select data-setting="dateFormat">${DATE_FORMATS.map((f) => `<option value="${esc(f.id)}"${f.id === s.dateFormat ? " selected" : ""}>${esc(f.label)}</option>`).join("")}</select></label>` +
     `<label>Homepage <select data-setting="homepageFile"><option value="">Current homepage</option>` +
-    state().pages.map((p) => `<option value="${esc(p.file)}"${p.file === s.homepageFile ? " selected" : ""}>${esc(p.name)} (${esc(p.path)})</option>`).join("") +
+    state().pages.map((p) => `<option value="${esc(p.file)}"${p.file === s.homepageFile ? " selected" : ""}>${esc(p.name)} (${esc(cleanPath(p.path))})</option>`).join("") +
     `</select></label>` +
     `<label>Permalink structure <select data-setting="permalinkStructure">` +
-    PERMALINK_STRUCTURES.map((p) => `<option value="${p.id}"${p.id === s.permalinkStructure ? " selected" : ""}>${p.label} — ${esc(p.example)}</option>`).join("") +
+    PERMALINK_STRUCTURES.map((p) => `<option value="${p.id}"${p.id === s.permalinkStructure ? " selected" : ""}>${p.label} — ${esc(p.example.replace(/\.html/g, "/"))}</option>`).join("") +
     `</select></label>` +
     `</div><label><input type="checkbox" id="settingHide"${s.hideFromSearch ? " checked" : ""}> Hide this site from search engines</label>` +
     `<p class="hint">Risk warning: hiding asks search engines to remove every page from results. Visitors with the address can still open it.</p>` +
@@ -709,12 +714,12 @@ function renderLinks() {
   const t = tools();
   panel.innerHTML =
     `<h3>Links — permalinks &amp; redirects</h3>` +
-    `<p>Renaming a page address rewrites internal links and records a permanent redirect, so shared links keep working. Redirects publish as static pages plus <code>_redirects</code> and <code>redirects.json</code>.</p>` +
+    `<p>Renaming a page address rewrites internal links and records a permanent redirect. Redirects publish as static pages plus <code>_redirects</code> and <code>redirects.json</code>.</p>` +
     `<h4>Page addresses</h4>` +
     state().pages.map((p) =>
-      `<div class="shop-row"><strong>${esc(p.name)}</strong><span>${esc(p.path)}</span>` +
+      `<div class="shop-row"><strong>${esc(p.name)}</strong><span>${esc(cleanPath(p.path))}</span>` +
       (p.path === "index.html"
-        ? `<span class="hint">Home page — always index.html</span>`
+        ? `<span class="hint">Home page — always /</span>`
         : `<label>New address <input data-rename-slug="${esc(p.file)}" placeholder="new-name"></label>` +
           `<button class="btn" type="button" data-rename-page="${esc(p.file)}">Rename + redirect</button>`) +
       `</div>`,
@@ -726,8 +731,8 @@ function renderLinks() {
       (r.note ? `<span class="hint">${esc(r.note)}</span>` : "") +
       `<button class="btn btn-small" type="button" data-redirect-delete="${esc(r.id)}">Delete</button></div>`,
     ).join("") +
-    `<div class="shop-row"><label>Old address <input id="redirectFrom" placeholder="old-page.html"></label>` +
-    `<label>New address <input id="redirectTo" placeholder="new-page.html"></label>` +
+    `<div class="shop-row"><label>Old address <input id="redirectFrom" placeholder="old-page/"></label>` +
+    `<label>New address <input id="redirectTo" placeholder="new-page/"></label>` +
     `<label>Type <select id="redirectStatus">${REDIRECT_STATUSES.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join("")}</select></label>` +
     `<button class="btn" type="button" id="redirectAdd">Add redirect</button>` +
     `<button class="btn" type="button" id="redirectDownload">Download _redirects</button></div>`;
