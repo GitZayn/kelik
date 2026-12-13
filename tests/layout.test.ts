@@ -432,7 +432,7 @@ describe("layout HTML target", () => {
     expect(html).toContain('<span aria-hidden="true">‹</span>');
     expect(html).toContain('data-i="3"');
     expect(css).toContain("scroll-snap-type:x mandatory");
-    expect(css).toContain("@media(max-width:759px){.car figure{flex-basis:100%}}");
+    expect(css).toContain("@media(max-width:760px){.car figure,.car .car-slide{flex-basis:100%}}");
     expect(html).toContain("setInterval");
     expect(html).toContain("ArrowRight");
     expect(html).toContain("5000");

@@ -1054,7 +1054,7 @@ export function generateCss(ast) {
         addDecl(carDot, "flex", "none");
         const carDotActive = rule(".car-dot.active");
         addDecl(carDotActive, "background", btnBg);
-        rawRules.push(`@media(max-width:759px){.car figure,.car .car-slide{flex-basis:100%}}`);
+        rawRules.push(`@media(max-width:760px){.car figure,.car .car-slide{flex-basis:100%}}`);
     }
     if (pillLink) {
         const pill = rule("a.pill");
