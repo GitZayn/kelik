@@ -31,6 +31,12 @@ export interface ChromeItem {
 export interface ChromeColumn {
     id: string;
     items: ChromeItem[];
+    /** Advanced: owner's own CSS class(es) for the column, space separated. */
+    className?: string;
+    /** Advanced: owner's own element id for the column. */
+    htmlId?: string;
+    /** Advanced: declarations for the column's class. */
+    customCss?: string;
 }
 export interface HeaderDesign {
     columns: ChromeColumn[];
@@ -71,7 +77,10 @@ export declare function designFromTheme(theme: {
     footerColor?: string;
     sticky?: boolean;
 }, siteName?: string): HeaderFooterDesign;
-export declare function chromeItemClasses(item: ChromeItem): string[];
+export declare function chromeItemClasses(item: {
+    className?: string;
+}): string[];
+export declare const chromeColumnClasses: typeof chromeItemClasses;
 /** STYLES definitions for every owner class used in the design. */
 export declare function chromeStylesLines(design: HeaderFooterDesign, indent?: string): string[];
 export declare function headerLines(design: HeaderFooterDesign, indent?: string): string[];
@@ -84,5 +93,14 @@ export declare function footerLines(design: HeaderFooterDesign, indent?: string)
  */
 export declare function applyHeaderFooterDesign(layoutSource: string, design: HeaderFooterDesign): string;
 /** A fresh shared layout carrying the owner's design. */
-export declare function layoutFromDesign(design: HeaderFooterDesign, siteName?: string): string;
+export declare function layoutFromDesign(design: HeaderFooterDesign, siteName?: string, layoutName?: string): string;
 export declare function validateHeaderFooterDesign(design: HeaderFooterDesign): string[];
+/** Header/footer library: each named design is a named layout
+ * (layouts/<name>.kelik); "main" is the default every page uses
+ * unless assigned another design with LAYOUT "<name>". */
+export declare function headerFooterSlug(name: string): string;
+export declare function layoutNameFromSource(source: string): string | null;
+/** The design a page uses: its LAYOUT name, or null for the default. */
+export declare function pageLayoutAssignment(source: string): string | null;
+/** Assign a page to a named design (null = back to the default). */
+export declare function assignLayoutToPage(source: string, layoutName: string | null): string;

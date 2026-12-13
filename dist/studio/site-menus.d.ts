@@ -41,6 +41,22 @@ export declare const SITE_MENUS_EMPTY: SiteMenusState;
 export declare const MENU_MAX_DEPTH = 3;
 export declare function menuItemId(): string;
 export declare function validateMenuUrl(url: string): string | null;
+/**
+ * Canonical key for matching a menu address to a site page —
+ * twin of canonicalPageKey in semantic.ts (kept local so this
+ * module stays browser-safe): "Home2", "home2.html",
+ * "src/home2.kelik" and "home2/index.html" are the same page.
+ */
+export declare function menuPageKey(path: string): string;
+/**
+ * The address a menu item should actually link to. A page item
+ * typed as "Home2" / "src/builder-page.kelik" / "/builder-page"
+ * is rewritten to the page's real published path when the site's
+ * pages are known, so the saved menu never carries a spelling
+ * that only the link checker forgives. Custom/external addresses
+ * are left exactly as typed.
+ */
+export declare function normalizeMenuUrl(url: string, kind?: "page" | "custom", knownPagePaths?: readonly string[]): string;
 export declare function validateSiteMenus(state: SiteMenusState): string[];
 export declare function createMenu(state: SiteMenusState, name: string): SiteMenusState;
 export declare function renameMenu(state: SiteMenusState, menuId: string, name: string): SiteMenusState;
@@ -71,18 +87,18 @@ export declare function flattenMenu(menu: SiteMenu): {
     depth: number;
 }[];
 /** The NAV block a location assignment writes into a page. */
-export declare function renderMenuBlock(menu: SiteMenu, location: MenuLocation, indent?: string, marker?: string): string;
+export declare function renderMenuBlock(menu: SiteMenu, location: MenuLocation, indent?: string, marker?: string, knownPagePaths?: readonly string[]): string;
 /**
  * Apply one location assignment to a page source. `menu` null
  * removes the stamped block. Returns notes for anything skipped
  * (for example a header menu on a page with no header).
  */
-export declare function applyMenuToSource(source: string, location: MenuLocation, menu: SiteMenu | null): {
+export declare function applyMenuToSource(source: string, location: MenuLocation, menu: SiteMenu | null, knownPagePaths?: readonly string[]): {
     source: string;
     notes: string[];
 };
 /** Apply every location assignment to one page source. */
-export declare function applyMenusToSource(source: string, state: SiteMenusState): {
+export declare function applyMenusToSource(source: string, state: SiteMenusState, knownPagePaths?: readonly string[]): {
     source: string;
     notes: string[];
 };

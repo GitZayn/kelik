@@ -10,7 +10,7 @@
  * section. Widgets render as plain Kelik — no runtime code.
  */
 import { findBlocks, findMarkedBlock, quoteKelik, removeBlock, replaceBlock, } from "./source-blocks.js";
-import { renderMenuBlock, validateMenuUrl } from "./site-menus.js";
+import { normalizeMenuUrl, renderMenuBlock, validateMenuUrl } from "./site-menus.js";
 export const WIDGET_AREAS = [
     { id: "header-top", label: "Header top", hint: "A strip at the top of the header — opening hours, a phone number, a notice." },
     { id: "sidebar", label: "Sidebar", hint: "A column before the main content." },
@@ -137,7 +137,7 @@ export function moveWidget(state, area, widgetId, direction) {
     return next;
 }
 /* ---------------- Rendering / applying ---------------- */
-function renderWidget(widget, menus, indent) {
+function renderWidget(widget, menus, indent, knownPagePaths = []) {
     const lines = [`${indent}DIV`];
     const inner = `${indent}    `;
     if (widget.title.trim() !== "")
@@ -152,7 +152,7 @@ function renderWidget(widget, menus, indent) {
             break;
         case "links":
             for (const link of widget.links) {
-                lines.push(`${inner}LINK`, `${inner}    TEXT ${quoteKelik(link.label.trim())}`, `${inner}    URL ${quoteKelik(link.url.trim())}`, `${inner}END`);
+                lines.push(`${inner}LINK`, `${inner}    TEXT ${quoteKelik(link.label.trim())}`, `${inner}    URL ${quoteKelik(normalizeMenuUrl(link.url, "page", knownPagePaths))}`, `${inner}END`);
             }
             break;
         case "contact":
@@ -176,7 +176,7 @@ function renderWidget(widget, menus, indent) {
             if (menu) {
                 // Sidebar location marker is only a stamp here; the block
                 // is nested inside the widget area section.
-                lines.push(...renderMenuBlock(menu, "sidebar", inner, `kelik-widget-menu-${widget.id}`).split("\n"));
+                lines.push(...renderMenuBlock(menu, "sidebar", inner, `kelik-widget-menu-${widget.id}`, knownPagePaths).split("\n"));
             }
             break;
         }
@@ -185,13 +185,13 @@ function renderWidget(widget, menus, indent) {
     return lines;
 }
 /** The stamped SECTION one widget area writes into a page. */
-export function renderWidgetArea(area, widgets, menus, indent = "    ") {
+export function renderWidgetArea(area, widgets, menus, indent = "    ", knownPagePaths = []) {
     const lines = [
         `${indent}SECTION`,
         `${indent}    ID ${quoteKelik(`kelik-widgets-${area}`)}`,
     ];
     for (const widget of widgets)
-        lines.push(...renderWidget(widget, menus, `${indent}    `));
+        lines.push(...renderWidget(widget, menus, `${indent}    `, knownPagePaths));
     lines.push(`${indent}END`);
     return lines.join("\n");
 }
@@ -201,18 +201,18 @@ export function renderWidgetArea(area, widgets, menus, indent = "    ") {
  * sidebar before MAIN, below-content before FOOTER (or END
  * BODY), footer columns inside FOOTER (created when missing).
  */
-export function applyWidgetAreaToSource(source, area, widgets, menus) {
+export function applyWidgetAreaToSource(source, area, widgets, menus, knownPagePaths = []) {
     const notes = [];
     const marked = findMarkedBlock(source, `kelik-widgets-${area}`);
     if (widgets.length === 0) {
         return { source: marked ? removeBlock(source, marked) : source, notes };
     }
     if (marked) {
-        return { source: replaceBlock(source, marked, renderWidgetArea(area, widgets, menus, marked.indent)), notes };
+        return { source: replaceBlock(source, marked, renderWidgetArea(area, widgets, menus, marked.indent, knownPagePaths)), notes };
     }
     const lines = source.split("\n");
     const insertAt = (at, indent) => {
-        lines.splice(at, 0, renderWidgetArea(area, widgets, menus, indent));
+        lines.splice(at, 0, renderWidgetArea(area, widgets, menus, indent, knownPagePaths));
         return lines.join("\n");
     };
     if (area === "header-top") {
@@ -251,18 +251,18 @@ export function applyWidgetAreaToSource(source, area, widgets, menus) {
         notes.push("No footer or body end on this page, so the footer widgets were not placed here.");
         return { source, notes };
     }
-    lines.splice(bodyEnd, 0, "    FOOTER", renderWidgetArea(area, widgets, menus, "        "), "    END");
+    lines.splice(bodyEnd, 0, "    FOOTER", renderWidgetArea(area, widgets, menus, "        ", knownPagePaths), "    END");
     return { source: lines.join("\n"), notes };
 }
 /** Apply every widget area to one page source. */
-export function applyWidgetsToSource(source, state, menus) {
+export function applyWidgetsToSource(source, state, menus, knownPagePaths = []) {
     const problems = validateWidgets(state, menus);
     if (problems.length > 0)
         throw new Error(problems[0]);
     let out = source;
     const notes = [];
     for (const area of WIDGET_AREAS) {
-        const result = applyWidgetAreaToSource(out, area.id, state[area.id], menus);
+        const result = applyWidgetAreaToSource(out, area.id, state[area.id], menus, knownPagePaths);
         out = result.source;
         notes.push(...result.notes);
     }

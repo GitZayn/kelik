@@ -40,3 +40,24 @@ export declare function applyHeadFooter(store: EditorStore, scope: HeadFooterSco
 export declare function applyHeaderFooterDesignToStore(store: EditorStore, design: HeaderFooterDesign): Promise<{
     file: string;
 }>;
+export interface HeaderFooterLibrary {
+    designs: {
+        name: string;
+        file: string;
+        isDefault: boolean;
+    }[];
+    pages: {
+        file: string;
+        label: string;
+        layout: string | null;
+    }[];
+}
+/** Every named header/footer design (layout) + per-page assignment. */
+export declare function getHeaderFooterLibrary(store: EditorStore): HeaderFooterLibrary;
+/** Save a design under a library name (default "main"). */
+export declare function applyNamedHeaderFooterDesignToStore(store: EditorStore, design: HeaderFooterDesign, name: string): Promise<{
+    file: string;
+    name: string;
+}>;
+/** Assign one page to a named design (null/main = default). */
+export declare function assignHeaderFooterToPage(store: EditorStore, file: string, layoutName: string | null): Promise<HeaderFooterLibrary>;

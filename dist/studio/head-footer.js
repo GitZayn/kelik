@@ -9,7 +9,7 @@ import { buildSite } from "../editor/publish.js";
 import { dedupePlainReasons } from "../editor/plain.js";
 import { getMenus } from "./menus.js";
 import { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, validateHeadFooterData, } from "./head-footer-pure.js";
-import { applyHeaderFooterDesign, layoutFromDesign, validateHeaderFooterDesign, } from "./header-footer-builder.js";
+import { applyHeaderFooterDesign, assignLayoutToPage, headerFooterSlug, layoutFromDesign, layoutNameFromSource, pageLayoutAssignment, validateHeaderFooterDesign, } from "./header-footer-builder.js";
 export { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, headFooterLines, validateHeadFooterData, } from "./head-footer-pure.js";
 function layoutFile(store) {
     const layouts = Object.values(store.project().layouts);
@@ -97,5 +97,72 @@ export async function applyHeaderFooterDesignToStore(store, design) {
         throw new EditorError("KE-HEADFOOTER", `That design was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your header and footer are unchanged.`);
     }
     return { file };
+}
+/** Every named header/footer design (layout) + per-page assignment. */
+export function getHeaderFooterLibrary(store) {
+    const files = (store.files().list?.("layouts") ?? []).filter((f) => f.endsWith(".kelik"));
+    const names = new Map();
+    for (const [name, file] of Object.entries(store.project().layouts))
+        names.set(name, file);
+    for (const file of files) {
+        const source = store.files().read(file);
+        const name = (source && layoutNameFromSource(source)) ||
+            file.replace(/^layouts\//, "").replace(/\.kelik$/, "");
+        if (!names.has(name))
+            names.set(name, file);
+    }
+    if (!names.has("main"))
+        names.set("main", "layouts/main.kelik");
+    return {
+        designs: [...names.entries()]
+            .map(([name, file]) => ({ name, file, isDefault: name === "main" }))
+            .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name)),
+        pages: getMenus(store).map((m) => {
+            const source = store.files().read(m.file);
+            return { file: m.file, label: m.label, layout: source ? pageLayoutAssignment(source) : null };
+        }),
+    };
+}
+/** Save a design under a library name (default "main"). */
+export async function applyNamedHeaderFooterDesignToStore(store, design, name) {
+    const slug = headerFooterSlug(name);
+    if (slug === "main") {
+        const saved = await applyHeaderFooterDesignToStore(store, design);
+        return { ...saved, name: slug };
+    }
+    const problems = validateHeaderFooterDesign(design);
+    if (problems.length > 0) {
+        throw new EditorError("KE-HEADFOOTER", `That design was refused: ${problems.join(" ")} Nothing was saved.`);
+    }
+    const file = `layouts/${slug}.kelik`;
+    const original = store.files().read(file);
+    const siteName = store.project().name || "Your site";
+    const next = original
+        ? applyHeaderFooterDesign(original, design)
+        : layoutFromDesign(design, siteName, slug);
+    await store.writeSource(file, next);
+    const result = buildSite(store.project(), store.files());
+    if (!result.ok) {
+        if (original !== null)
+            await store.writeSource(file, original);
+        const reasons = dedupePlainReasons(result.problems);
+        throw new EditorError("KE-HEADFOOTER", `That design was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Nothing was saved.`);
+    }
+    return { file, name: slug };
+}
+/** Assign one page to a named design (null/main = default). */
+export async function assignHeaderFooterToPage(store, file, layoutName) {
+    const source = store.files().read(file);
+    if (source === null)
+        throw new EditorError("KE-HEADFOOTER", `Could not read ${file}.`);
+    const next = assignLayoutToPage(source, layoutName);
+    await store.writeSource(file, next);
+    const result = buildSite(store.project(), store.files());
+    if (!result.ok) {
+        await store.writeSource(file, source);
+        const reasons = dedupePlainReasons(result.problems);
+        throw new EditorError("KE-HEADFOOTER", `That assignment was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} The page is unchanged.`);
+    }
+    return getHeaderFooterLibrary(store);
 }
 //# sourceMappingURL=head-footer.js.map

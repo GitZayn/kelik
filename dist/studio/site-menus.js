@@ -38,9 +38,61 @@ export function validateMenuUrl(url) {
         return "That address is not allowed in a menu.";
     if (/^(https?:\/\/|mailto:|tel:|#)/i.test(value))
         return null;
-    if (/^[a-z0-9][a-z0-9\-._~\/]*$/i.test(value) && !value.includes(".."))
+    // Page spellings owners actually type: "about.html", "About",
+    // "/about", "./about.html", "src/about.kelik", "about.html#team".
+    if (/^(?:\.{0,2}\/)?[a-z0-9][a-z0-9\-._~\/]*(?:[?#][^\s"']*)?$/i.test(value) && !value.includes(".."))
         return null;
     return "Use a page address like about.html, a full https:// address, mailto:, tel: or a #anchor.";
+}
+/**
+ * Canonical key for matching a menu address to a site page —
+ * twin of canonicalPageKey in semantic.ts (kept local so this
+ * module stays browser-safe): "Home2", "home2.html",
+ * "src/home2.kelik" and "home2/index.html" are the same page.
+ */
+export function menuPageKey(path) {
+    return path
+        .trim()
+        .replace(/\\/g, "/")
+        .replace(/^\.?\//, "")
+        .replace(/^src\//i, "")
+        .replace(/\.kelik$/i, ".html")
+        .toLowerCase()
+        .replace(/\/+$/, "")
+        .replace(/\/index\.html?$/, "")
+        .replace(/\.html?$/, "");
+}
+/**
+ * The address a menu item should actually link to. A page item
+ * typed as "Home2" / "src/builder-page.kelik" / "/builder-page"
+ * is rewritten to the page's real published path when the site's
+ * pages are known, so the saved menu never carries a spelling
+ * that only the link checker forgives. Custom/external addresses
+ * are left exactly as typed.
+ */
+export function normalizeMenuUrl(url, kind = "page", knownPagePaths = []) {
+    const value = url.trim();
+    if (kind !== "page" || /^(https?:\/\/|mailto:|tel:|#)/i.test(value))
+        return value;
+    const suffixAt = value.search(/[?#]/);
+    const pathOnly = suffixAt === -1 ? value : value.slice(0, suffixAt);
+    const suffix = suffixAt === -1 ? "" : value.slice(suffixAt);
+    const key = menuPageKey(pathOnly);
+    const known = knownPagePaths.find((p) => menuPageKey(p) === key);
+    if (known)
+        return `${known.replace(/^\.?\//, "")}${suffix}`;
+    if (key === "" || key === "index" || key === "home") {
+        const home = knownPagePaths.find((p) => menuPageKey(p) === "index");
+        return `${home ?? "index.html"}${suffix}`;
+    }
+    // A non-page file (price-list.pdf) is not a page spelling.
+    if (/\.[a-z0-9]+$/i.test(pathOnly) && !/\.(html?|kelik)$/i.test(pathOnly))
+        return value;
+    // No page list to resolve against: canonical Kelik spelling
+    // (lowercase slug + .html), keeping a root-relative slash.
+    const rootRelative = pathOnly.startsWith("/");
+    const stem = key;
+    return `${rootRelative ? "/" : ""}${stem}.html${suffix}`;
 }
 export function validateSiteMenus(state) {
     const problems = [];
@@ -260,40 +312,62 @@ export function flattenMenu(menu) {
     return out;
 }
 /* ---------------- Rendering / applying ---------------- */
-function renderItems(items, indent) {
+function renderItems(items, indent, knownPagePaths) {
     const lines = [];
     for (const item of items) {
         const link = [
             `${indent}LINK`,
             `${indent}    TEXT ${quoteKelik(item.label)}`,
-            `${indent}    URL ${quoteKelik(item.url)}`,
+            `${indent}    URL ${quoteKelik(normalizeMenuUrl(item.url, item.kind, knownPagePaths))}`,
             `${indent}END`,
         ];
         if (item.children.length === 0) {
             lines.push(...link);
         }
         else {
-            lines.push(`${indent}DIV`, ...link.map((l) => `    ${l}`), ...renderItems(item.children, `${indent}    `), `${indent}END`);
+            lines.push(`${indent}DIV`, ...link.map((l) => `    ${l}`), ...renderItems(item.children, `${indent}    `, knownPagePaths), `${indent}END`);
         }
     }
     return lines;
 }
 /** The NAV block a location assignment writes into a page. */
-export function renderMenuBlock(menu, location, indent = "", marker) {
+export function renderMenuBlock(menu, location, indent = "", marker, knownPagePaths = []) {
     const lines = [
         `${indent}NAV`,
         `${indent}    ID ${quoteKelik(marker ?? `kelik-menu-${location}`)}`,
-        ...renderItems(menu.items, `${indent}    `),
+        ...renderItems(menu.items, `${indent}    `, knownPagePaths),
         `${indent}END`,
     ];
     return lines.join("\n");
+}
+/** The marked SECTION a sidebar assignment writes (re-applied as-is). */
+function renderSidebarBlock(menu, indent, knownPagePaths) {
+    return [
+        `${indent}SECTION`,
+        `${indent}    ID ${quoteKelik("kelik-menu-sidebar")}`,
+        indentFragment(renderMenuBlock(menu, "sidebar", "", undefined, knownPagePaths), `${indent}    `),
+        `${indent}END`,
+    ].join("\n");
+}
+/**
+ * The NAV a menu assignment may replace: only the automatic
+ * page-list nav (a NAV holding PAGES) inside the landmark.
+ * A hand-written nav — topbar call links, social icons, footer
+ * columns — is the owner's design; adopting the first NAV found
+ * deleted it on menu save (MAK layout corruption), so anything
+ * else is kept and the menu is added alongside it.
+ */
+function adoptableNav(source, landmark) {
+    const lines = source.split("\n");
+    const navs = findBlocks(source, "NAV").filter((n) => n.start > landmark.start && n.end < landmark.end);
+    return (navs.find((n) => lines.slice(n.start, n.end + 1).some((l) => /^\s*PAGES\s*$/.test(l))) ?? null);
 }
 /**
  * Apply one location assignment to a page source. `menu` null
  * removes the stamped block. Returns notes for anything skipped
  * (for example a header menu on a page with no header).
  */
-export function applyMenuToSource(source, location, menu) {
+export function applyMenuToSource(source, location, menu, knownPagePaths = []) {
     const notes = [];
     const marker = `kelik-menu-${location}`;
     const marked = findMarkedBlock(source, marker);
@@ -301,7 +375,10 @@ export function applyMenuToSource(source, location, menu) {
         return { source: marked ? removeBlock(source, marked) : source, notes };
     }
     if (marked) {
-        return { source: replaceBlock(source, marked, renderMenuBlock(menu, location, marked.indent)), notes };
+        const replacement = location === "sidebar" && marked.keyword === "SECTION"
+            ? renderSidebarBlock(menu, marked.indent, knownPagePaths)
+            : renderMenuBlock(menu, location, marked.indent, undefined, knownPagePaths);
+        return { source: replaceBlock(source, marked, replacement), notes };
     }
     if (location === "header" || location === "mobile") {
         const header = findBlocks(source, "HEADER")[0];
@@ -309,29 +386,33 @@ export function applyMenuToSource(source, location, menu) {
             notes.push(`No header on this page, so the ${location} menu was not placed here.`);
             return { source, notes };
         }
-        // Adopt the header's existing NAV for the header location so
-        // applying a menu replaces it instead of duplicating it.
+        // Replace only the automatic PAGES nav; a hand-written
+        // header nav (topbar, socials, custom links) stays untouched.
         if (location === "header") {
-            const navs = findBlocks(source, "NAV").filter((n) => n.start > header.start && n.end < header.end);
-            const existing = navs[0];
+            const existing = adoptableNav(source, header);
             if (existing) {
-                return { source: replaceBlock(source, existing, renderMenuBlock(menu, location, existing.indent)), notes };
+                return {
+                    source: replaceBlock(source, existing, renderMenuBlock(menu, location, existing.indent, undefined, knownPagePaths)),
+                    notes,
+                };
             }
         }
         const lines = source.split("\n");
-        lines.splice(header.end, 0, renderMenuBlock(menu, location, `${header.indent}    `));
+        lines.splice(header.end, 0, renderMenuBlock(menu, location, `${header.indent}    `, undefined, knownPagePaths));
         return { source: lines.join("\n"), notes };
     }
     if (location === "footer") {
         const footer = findBlocks(source, "FOOTER")[0];
         if (footer) {
-            const navs = findBlocks(source, "NAV").filter((n) => n.start > footer.start && n.end < footer.end);
-            const existing = navs[0];
+            const existing = adoptableNav(source, footer);
             if (existing) {
-                return { source: replaceBlock(source, existing, renderMenuBlock(menu, location, existing.indent)), notes };
+                return {
+                    source: replaceBlock(source, existing, renderMenuBlock(menu, location, existing.indent, undefined, knownPagePaths)),
+                    notes,
+                };
             }
             const lines = source.split("\n");
-            lines.splice(footer.end, 0, renderMenuBlock(menu, location, `${footer.indent}    `));
+            lines.splice(footer.end, 0, renderMenuBlock(menu, location, `${footer.indent}    `, undefined, knownPagePaths));
             return { source: lines.join("\n"), notes };
         }
         const lines = source.split("\n");
@@ -340,30 +421,27 @@ export function applyMenuToSource(source, location, menu) {
             notes.push("No footer or body end on this page, so the footer menu was not placed here.");
             return { source, notes };
         }
-        lines.splice(bodyEnd, 0, "    FOOTER", renderMenuBlock(menu, location, "        "), "    END");
+        lines.splice(bodyEnd, 0, "    FOOTER", renderMenuBlock(menu, location, "        ", undefined, knownPagePaths), "    END");
         return { source: lines.join("\n"), notes };
     }
-    // Sidebar: a marked SECTION before MAIN (SIDEBAR only holds
-    // headings/links; a section holds nested menus too).
+    // Sidebar: a marked SECTION before the page content — MAIN on
+    // a page, SLOT in a shared layout (never before the header,
+    // which is where a bare BODY+1 insert landed in layouts).
     const lines = source.split("\n");
-    const mainAt = lines.findIndex((l) => /^\s*MAIN\s*$/.test(l));
     const bodyAt = lines.findIndex((l) => /^\s*BODY\s*$/.test(l));
-    const at = mainAt !== -1 ? mainAt : bodyAt + 1;
     if (bodyAt === -1) {
         notes.push("No body on this page, so the sidebar menu was not placed here.");
         return { source, notes };
     }
-    const block = [
-        "    SECTION",
-        `        ID ${quoteKelik(marker)}`,
-        indentFragment(renderMenuBlock(menu, location), "        "),
-        "    END",
-    ].join("\n");
-    lines.splice(at, 0, block);
+    const mainAt = lines.findIndex((l) => /^\s*MAIN\s*$/.test(l));
+    const slotAt = lines.findIndex((l) => /^\s*SLOT\s*$/.test(l));
+    const header = findBlocks(source, "HEADER")[0];
+    const at = mainAt !== -1 ? mainAt : slotAt !== -1 ? slotAt : header ? header.end + 1 : bodyAt + 1;
+    lines.splice(at, 0, renderSidebarBlock(menu, "    ", knownPagePaths));
     return { source: lines.join("\n"), notes };
 }
 /** Apply every location assignment to one page source. */
-export function applyMenusToSource(source, state) {
+export function applyMenusToSource(source, state, knownPagePaths = []) {
     const problems = validateSiteMenus(state);
     if (problems.length > 0)
         throw new Error(problems[0]);
@@ -372,7 +450,7 @@ export function applyMenusToSource(source, state) {
     for (const location of MENU_LOCATIONS) {
         const menuId = state.locations[location.id];
         const menu = menuId === null ? null : state.menus.find((m) => m.id === menuId) ?? null;
-        const result = applyMenuToSource(out, location.id, menu);
+        const result = applyMenuToSource(out, location.id, menu, knownPagePaths);
         out = result.source;
         notes.push(...result.notes);
     }

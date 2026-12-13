@@ -52,19 +52,19 @@ export declare function updateWidget(state: WidgetAreasState, area: WidgetAreaId
 export declare function removeWidget(state: WidgetAreasState, area: WidgetAreaId, widgetId: string): WidgetAreasState;
 export declare function moveWidget(state: WidgetAreasState, area: WidgetAreaId, widgetId: string, direction: "up" | "down"): WidgetAreasState;
 /** The stamped SECTION one widget area writes into a page. */
-export declare function renderWidgetArea(area: WidgetAreaId, widgets: Widget[], menus?: SiteMenusState, indent?: string): string;
+export declare function renderWidgetArea(area: WidgetAreaId, widgets: Widget[], menus?: SiteMenusState, indent?: string, knownPagePaths?: readonly string[]): string;
 /**
  * Apply one widget area to a page source. Empty area removes
  * its stamped section. Placement: header-top inside HEADER,
  * sidebar before MAIN, below-content before FOOTER (or END
  * BODY), footer columns inside FOOTER (created when missing).
  */
-export declare function applyWidgetAreaToSource(source: string, area: WidgetAreaId, widgets: Widget[], menus?: SiteMenusState): {
+export declare function applyWidgetAreaToSource(source: string, area: WidgetAreaId, widgets: Widget[], menus?: SiteMenusState, knownPagePaths?: readonly string[]): {
     source: string;
     notes: string[];
 };
 /** Apply every widget area to one page source. */
-export declare function applyWidgetsToSource(source: string, state: WidgetAreasState, menus?: SiteMenusState): {
+export declare function applyWidgetsToSource(source: string, state: WidgetAreasState, menus?: SiteMenusState, knownPagePaths?: readonly string[]): {
     source: string;
     notes: string[];
 };

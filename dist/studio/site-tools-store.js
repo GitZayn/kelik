@@ -10,6 +10,7 @@
  */
 import { EditorError } from "../editor/edits.js";
 import { buildSite } from "../editor/publish.js";
+import { dedupePlainReasons } from "../editor/plain.js";
 import { STARTER_PATTERNS, insertPattern, saveSectionAsPattern } from "./patterns.js";
 import { renamePagePermalink } from "./permalinks.js";
 import { applyHomepageChoice, applySiteToolsToPages, parseSiteTools, siteToolsFromConfig, siteToolsIntoConfig, siteToolsSummary, validateSiteTools, } from "./site-tools.js";
@@ -139,10 +140,12 @@ export async function applySiteTools(store, rawState, action = { kind: "apply" }
             const layoutPage = { file: layout, path: "", label: "Layout", source: layoutSource };
             const appliedLayout = applySiteToolsToPages([layoutPage], nextState, {
                 globalStyles: true, menus: true, widgets: true, settings: false, synced: false,
+                knownPagePaths: pages.map((p) => p.path),
             });
             notes.push(...appliedLayout.notes);
             const appliedPages = applySiteToolsToPages(pages, nextState, {
                 globalStyles: false, menus: false, widgets: false, settings: true, synced: true,
+                knownPagePaths: pages.map((p) => p.path),
             });
             pages = appliedPages.pages;
             notes.push(...appliedPages.notes.filter((n) => !notes.includes(n)));
@@ -182,7 +185,7 @@ export async function applySiteTools(store, rawState, action = { kind: "apply" }
     if (!result.ok) {
         for (const [file, source] of originals)
             await store.writeSource(file, source).catch(() => undefined);
-        const reasons = result.problems.filter((p) => p.severity === "error").map((p) => p.plain).slice(0, 3);
+        const reasons = dedupePlainReasons(result.problems);
         throw new EditorError("KE-SITETOOLS", `That change was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Nothing was saved.`);
     }
     return { ...getSiteTools(store), notes };

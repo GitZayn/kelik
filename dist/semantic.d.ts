@@ -44,6 +44,16 @@ export interface KnownPages {
 /** Normalise a public page path: no leading ./ or /, forward slashes. */
 export declare function normalizePagePath(path: string): string;
 /**
+ * Canonical key for comparing a link target with a known page:
+ * the same page spelled "Home2", "home2.html", "Home2.html",
+ * "src/home2.kelik", "home2/" or "home2/index.html" is one page.
+ * Studio menu items are typed by hand (label-style "Home2",
+ * source-style "src/builder-page.kelik"), so link checking must
+ * accept every spelling of a real page — the same lesson as the
+ * index.kelik home-link fix — while a different stem still fails.
+ */
+export declare function canonicalPageKey(path: string): string;
+/**
  * Resolve a link target to a local page path, or null when the
  * target is not a checkable local page (external URL, mailto/tel,
  * same-page anchor, asset path). `.html`/`.htm` targets are

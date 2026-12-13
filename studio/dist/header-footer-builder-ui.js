@@ -60,7 +60,8 @@
     var siteName = options.siteName || "Your site";
     var design = options.design || defaultDesign(siteName);
     var part = "header";
-    var selected = null; // {col, item}
+    var designName = options.currentDesign || "main";
+    var selected = null; // {col, item}; item === -1 selects the column itself
 
     function partData() { return design[part]; }
 
@@ -73,8 +74,17 @@
       var d = partData();
       var bg = part === "header" && d.transparent ? "transparent" : d.background;
       var cols = d.columns.map(function (col) {
-        return '<div style="flex:1;min-width:0">' + col.items.map(function (item, ii) {
-          var ci = d.columns.indexOf(col);
+        var ci0 = d.columns.indexOf(col);
+        var colSel = selected && selected.col === ci0 && selected.item === -1;
+        var colCss = String(col.customCss || "").replace(/[<>"']/g, "");
+        return '<div data-hfb-preview-col="' + ci0 + '" role="button" tabindex="0" ' +
+          'title="Click to select this column and edit its class, id and custom CSS" ' +
+          (col.className ? 'class="' + esc(col.className) + '" ' : "") +
+          (col.htmlId ? 'id="' + esc(col.htmlId) + '" ' : "") +
+          'style="flex:1;min-width:0;cursor:pointer;' + colCss + ";" +
+          (colSel ? "outline:3px solid #F59E0B;outline-offset:2px;" : "") + '">' +
+          col.items.map(function (item, ii) {
+          var ci = ci0;
           var isSel = selected && selected.col === ci && selected.item === ii;
           var open = '<span data-hfb-preview-item="' + ci + ":" + ii + '" role="button" tabindex="0" ' +
             'title="Click to select and edit this item" style="cursor:pointer;' +
@@ -113,8 +123,14 @@
             (isSel ? "#2271b1" : "#dcdcde") + ';border-radius:6px;padding:8px;margin:6px 0;background:#fff;cursor:grab">' +
             esc(itemLabel(item)) + "</div>";
         }).join("");
-        return '<div class="hfb-column" data-hfb-col="' + ci + '" style="flex:1;min-width:160px;border:1px dashed #c3c4c7;border-radius:8px;padding:10px">' +
-          "<strong>Column " + (ci + 1) + "</strong>" + items +
+        var colSel = selected && selected.col === ci && selected.item === -1;
+        return '<div class="hfb-column' + (colSel ? " hfb-column-selected" : "") + '" data-hfb-col="' + ci +
+          '" aria-pressed="' + (colSel ? "true" : "false") +
+          '" style="flex:1;min-width:160px;border:' + (colSel ? "2px solid #2271b1" : "1px dashed #c3c4c7") +
+          ';border-radius:8px;padding:10px;cursor:pointer">' +
+          '<strong data-hfb-colhead="' + ci + '" role="button" tabindex="0" ' +
+          'title="Click to select this column and edit its class, id and custom CSS">Column ' + (ci + 1) +
+          (col.className ? " ." + esc(col.className) : "") + "</strong>" + items +
           '<p class="hint">Drag items here, or click a palette item to add it.</p>' +
           (d.columns.length > 1
             ? '<button type="button" class="btn btn-small" data-hfb-delcol="' + ci + '">Remove column</button>' : "") +
@@ -122,7 +138,17 @@
       }).join("");
 
       var editor = "";
-      if (selected) {
+      if (selected && selected.item === -1 && d.columns[selected.col]) {
+        var col = d.columns[selected.col];
+        editor = '<div class="hfb-editor hfb-column-editor" style="border:1px solid #2271b1;border-radius:8px;padding:12px;margin-top:12px">' +
+          "<strong>Edit " + part + " column " + (selected.col + 1) + "</strong>" +
+          '<details class="hfb-advanced" open style="margin-top:10px"><summary><strong>Advanced</strong></summary>' +
+          '<label>CSS class <input type="text" data-hfb-colfield="className" value="' + esc(col.className || "") + '" placeholder="header-col-1"></label> ' +
+          '<label>ID <input type="text" data-hfb-colfield="htmlId" value="' + esc(col.htmlId || "") + '" placeholder="header-main-col"></label><br>' +
+          '<label>Custom CSS for that class <textarea data-hfb-colfield="customCss" rows="3" cols="50" ' +
+          'placeholder="background: #123456; padding: 8px">' + esc(col.customCss || "") + "</textarea></label>" +
+          '<p class="hint">Give the column a class first — your CSS applies to that column on every page.</p></details></div>';
+      } else if (selected) {
         var item = d.columns[selected.col] && d.columns[selected.col].items[selected.item];
         if (item) {
           editor = '<div class="hfb-editor" style="border:1px solid #dcdcde;border-radius:8px;padding:12px;margin-top:12px">' +
@@ -162,10 +188,31 @@
           '<label>Bottom line <input type="text" data-hfb-set="bottomText" value="' + esc(d.bottomText) + '" size="50"></label>';
       }
 
+      var library = options.library || [{ name: "main", isDefault: true }];
+      var libraryBar =
+        '<div class="hfb-library" style="border:1px solid #dcdcde;border-radius:8px;padding:12px;margin:12px 0">' +
+        "<strong>Header/footer library</strong> " +
+        '<label>Design <select data-hfb-design>' +
+        library.map(function (d) {
+          return '<option value="' + esc(d.name) + '"' + (d.name === designName ? " selected" : "") + ">" +
+            esc(d.name) + (d.isDefault || d.name === "main" ? " (default)" : "") + "</option>";
+        }).join("") + "</select></label> " +
+        '<button type="button" class="btn btn-small" data-hfb-newdesign>New design</button>' +
+        '<p class="hint">Make as many header/footer designs as you like. The default design is used on every page unless a page is assigned another design below.</p>' +
+        ((options.pages && options.pages.length)
+          ? "<strong>Use on each page</strong>" + options.pages.map(function (pg) {
+              return '<div><label>' + esc(pg.label || pg.file) + ' <select data-hfb-assign="' + esc(pg.file) + '">' +
+                '<option value=""' + (!pg.layout ? " selected" : "") + ">Default design</option>" +
+                library.filter(function (d) { return d.name !== "main"; }).map(function (d) {
+                  return '<option value="' + esc(d.name) + '"' + (pg.layout === d.name ? " selected" : "") + ">" + esc(d.name) + "</option>";
+                }).join("") + "</select></label></div>";
+            }).join("")
+          : "") +
+        "</div>";
       container.innerHTML =
-        "<h3>Header &amp; Footer Builder</h3>" +
+        "<h3>Header &amp; Footer Builder</h3>" + libraryBar +
         "<p>Design your own header and footer — whatever design you want. Drag items into columns, " +
-        "click an item — in the columns or in the preview — to select and edit it, including its class, id and custom CSS under Advanced. Your design appears on every page automatically. " +
+        "click an item or a column — in the columns or in the preview — to select and edit it, including its class, id and custom CSS under Advanced. Your design appears on every page automatically. " +
         "Your theme's header/footer is only the starting point.</p>" +
         '<div role="tablist">' +
         '<button type="button" class="btn' + (part === "header" ? " btn-primary" : "") + '" data-hfb-part="header">Header Builder</button> ' +
@@ -184,6 +231,32 @@
     }
 
     function wire() {
+      var designSel = container.querySelector("[data-hfb-design]");
+      if (designSel) designSel.onchange = function () {
+        designName = designSel.value;
+        if (options.onSelectDesign) options.onSelectDesign(designName);
+        render();
+      };
+      var newDesign = container.querySelector("[data-hfb-newdesign]");
+      if (newDesign) newDesign.onclick = function () {
+        var name = prompt("Name for the new header/footer design (for example: landing):", "");
+        if (!name) return;
+        designName = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "main";
+        if (options.onNewDesign) options.onNewDesign(designName);
+        render();
+      };
+      container.querySelectorAll("[data-hfb-assign]").forEach(function (sel) {
+        sel.onchange = function () {
+          var file = sel.getAttribute("data-hfb-assign");
+          var layout = sel.value || null;
+          (options.pages || []).forEach(function (pg) { if (pg.file === file) pg.layout = layout; });
+          if (options.onAssign) {
+            Promise.resolve(options.onAssign(file, layout)).catch(function (err) {
+              alert("Not assigned: " + (err && err.message ? err.message : err));
+            });
+          }
+        };
+      });
       container.querySelectorAll("[data-hfb-part]").forEach(function (btn) {
         btn.onclick = function () { part = btn.getAttribute("data-hfb-part"); selected = null; render(); };
       });
@@ -222,15 +295,45 @@
           e.dataTransfer.setData("text/hfb-move", el.getAttribute("data-hfb-item"));
         };
       });
-      container.querySelectorAll("[data-hfb-preview-item]").forEach(function (el) {
-        var parts = el.getAttribute("data-hfb-preview-item").split(":");
-        el.onclick = function () { selectItem(Number(parts[0]), Number(parts[1])); };
+      function selectColumn(ci) {
+        if (selected && selected.col === ci && selected.item === -1) return;
+        selected = { col: ci, item: -1 };
+        render();
+        var ed = container.querySelector(".hfb-column-editor");
+        if (ed) ed.scrollIntoView({ block: "nearest" });
+      }
+      function wirePreview() {
+        container.querySelectorAll("[data-hfb-preview-col]").forEach(function (el) {
+          var ci = Number(el.getAttribute("data-hfb-preview-col"));
+          el.onclick = function () { selectColumn(ci); };
+          el.onkeydown = function (e) {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectColumn(ci); }
+          };
+        });
+        container.querySelectorAll("[data-hfb-preview-item]").forEach(function (el) {
+          var parts = el.getAttribute("data-hfb-preview-item").split(":");
+          el.onclick = function (e) { e.stopPropagation(); selectItem(Number(parts[0]), Number(parts[1])); };
+          el.onkeydown = function (e) {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectItem(Number(parts[0]), Number(parts[1])); }
+          };
+        });
+      }
+      wirePreview();
+      container.querySelectorAll("[data-hfb-colhead]").forEach(function (el) {
+        var ci = Number(el.getAttribute("data-hfb-colhead"));
+        el.onpointerup = function (e) { e.stopPropagation(); selectColumn(ci); };
+        el.onclick = function (e) { e.stopPropagation(); selectColumn(ci); };
         el.onkeydown = function (e) {
-          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectItem(Number(parts[0]), Number(parts[1])); }
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectColumn(ci); }
         };
       });
       container.querySelectorAll("[data-hfb-col]").forEach(function (el) {
         var ci = Number(el.getAttribute("data-hfb-col"));
+        el.onclick = function (e) {
+          // Clicking the column box itself (not an item/button in
+          // it) selects the column for class/id/custom CSS.
+          if (e.target === el || e.target.classList.contains("hint")) selectColumn(ci);
+        };
         el.ondragover = function (e) { e.preventDefault(); };
         el.ondrop = function (e) {
           e.preventDefault();
@@ -253,7 +356,8 @@
       });
       var addCol = container.querySelector("[data-hfb-addcol]");
       if (addCol) addCol.onclick = function () {
-        partData().columns.push({ id: uid("col"), items: [] });
+        partData().columns.push({ id: uid("col"), items: [], className: "", htmlId: "", customCss: "" });
+        selected = { col: partData().columns.length - 1, item: -1 };
         render();
       };
       container.querySelectorAll("[data-hfb-delcol]").forEach(function (btn) {
@@ -273,9 +377,22 @@
             var holder = document.createElement("div");
             holder.innerHTML = previewHtml();
             preview.replaceWith(holder.firstChild);
+            wirePreview();
           }
         };
-        input.onchange = render;
+      });
+      container.querySelectorAll("[data-hfb-colfield]").forEach(function (input) {
+        input.oninput = function () {
+          var col = partData().columns[selected.col];
+          col[input.getAttribute("data-hfb-colfield")] = input.value;
+          var preview = container.querySelector(".hfb-preview");
+          if (preview) {
+            var holder = document.createElement("div");
+            holder.innerHTML = previewHtml();
+            preview.replaceWith(holder.firstChild);
+            wirePreview();
+          }
+        };
       });
       var del = container.querySelector("[data-hfb-delitem]");
       if (del) del.onclick = function () {
@@ -298,14 +415,17 @@
       save.onclick = function () {
         var status = container.querySelector("[data-hfb-status]");
         status.textContent = "Saving…";
-        Promise.resolve(options.onSave(JSON.parse(JSON.stringify(design))))
+        Promise.resolve(options.onSave(JSON.parse(JSON.stringify(design)), designName))
           .then(function () { status.textContent = "Saved — your header and footer design now applies to every page. Publish to make it live."; })
           .catch(function (err) { status.textContent = "Not saved: " + (err && err.message ? err.message : err); });
       };
     }
 
     render();
-    return { getDesign: function () { return design; } };
+    return {
+      getDesign: function () { return design; },
+      getDesignName: function () { return designName; },
+    };
   }
 
   window.KelikHeaderFooterBuilder = { mount: mount, defaultDesign: defaultDesign };

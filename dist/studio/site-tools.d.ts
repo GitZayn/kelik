@@ -57,6 +57,10 @@ export interface ApplySiteToolsOptions {
     widgets?: boolean;
     settings?: boolean;
     synced?: boolean;
+    /** Published paths of every page, for resolving menu links
+     *  typed as "Home2" / "src/builder-page.kelik" to the real
+     *  address. Defaults to the paths of `pages` being applied. */
+    knownPagePaths?: readonly string[];
 }
 /**
  * Apply the site-wide screens to every page source. Synced

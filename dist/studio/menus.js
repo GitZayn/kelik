@@ -14,6 +14,7 @@
  */
 import { EditorError } from "../editor/edits.js";
 import { buildSite } from "../editor/publish.js";
+import { dedupePlainReasons } from "../editor/plain.js";
 export function getMenus(store) {
     const project = store.project();
     const pages = project.pages.length > 0
@@ -72,10 +73,7 @@ export async function applyMenus(store, items) {
     const result = buildSite(store.project(), store.files());
     if (!result.ok) {
         await store.writeSource("kelik.json", raw);
-        const reasons = result.problems
-            .filter((p) => p.severity === "error")
-            .map((p) => p.plain)
-            .slice(0, 3);
+        const reasons = dedupePlainReasons(result.problems);
         throw new EditorError("KE-MENU", `That menu change was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your menu is unchanged.`);
     }
     return getMenus(store);
@@ -109,10 +107,7 @@ async function gatedConfigChange(store, raw, config, refusal) {
     const result = buildSite(store.project(), store.files());
     if (!result.ok) {
         await store.writeSource("kelik.json", raw);
-        const reasons = result.problems
-            .filter((p) => p.severity === "error")
-            .map((p) => p.plain)
-            .slice(0, 3);
+        const reasons = dedupePlainReasons(result.problems);
         throw new EditorError("KE-MENU", `${refusal}: ${reasons.join(" ") || "the site did not pass its proof check."} Nothing was changed.`);
     }
 }

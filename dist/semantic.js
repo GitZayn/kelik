@@ -11,6 +11,7 @@
  * The parser emits KL3005 and keeps the first block; see parser.ts.
  */
 import { error, warning } from "./diagnostics.js";
+import { isUtilityClass } from "./utility-classes.js";
 import { ACTIONS, BUSINESS_PROPS as BUSINESS_PROP_SPECS, CURSORS, PLACEMENTS, QUERY_BUILTIN_FIELDS, QUERY_BUILTIN_SOURCES, QUERY_ORDERS, QUERY_SORTS, isValidTransition, ALIGN_SELF_VALUES, FLIP_VALUES, isValidClipPath, isValidCustomAttrName, isValidCustomAttrValue, isValidMask, BUSINESS_TYPES, BUTTON_VARIANTS, COMMANDS, FIELD_TYPES, FORM_PROPS as FORM_PROP_SPECS, HEAD_PROPS as HEAD_PROP_SPECS, IMAGE_POSITIONS, INPUT_TYPES, LOGIN_MODES, REPO_VISIBILITIES, SHADOW_PRESETS, STYLE_PROPS as STYLE_PROP_SPECS, SUBMIT_MODES, TARGETS, TEXT_TRANSFORMS, commandByName, propNamesOf, requiredPropNamesOf, } from "./grammar.js";
 import { closestMatch } from "./fixes.js";
 import { isAllowedUrl, isSafeCssValue } from "./safety.js";
@@ -516,7 +517,32 @@ function fieldLineText(field) {
 const isValidUrl = isAllowedUrl;
 /** Normalise a public page path: no leading ./ or /, forward slashes. */
 export function normalizePagePath(path) {
-    return path.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/^\//, "");
+    return path
+        .replace(/\\/g, "/")
+        .replace(/^\.?\//, "")
+        .replace(/^\//, "")
+        .replace(/^src\//, "")
+        .replace(/\.kelik$/i, ".html");
+}
+/** Home aliases: every site has a home page, however it is spelled. */
+const HOME_LINK_ALIASES = new Set([
+    "index.html", "index.htm", "index", "home.html", "home.htm", "home", "", ".",
+]);
+/**
+ * Canonical key for comparing a link target with a known page:
+ * the same page spelled "Home2", "home2.html", "Home2.html",
+ * "src/home2.kelik", "home2/" or "home2/index.html" is one page.
+ * Studio menu items are typed by hand (label-style "Home2",
+ * source-style "src/builder-page.kelik"), so link checking must
+ * accept every spelling of a real page — the same lesson as the
+ * index.kelik home-link fix — while a different stem still fails.
+ */
+export function canonicalPageKey(path) {
+    return normalizePagePath(path.trim())
+        .toLowerCase()
+        .replace(/\/+$/, "")
+        .replace(/\/index\.html?$/, "")
+        .replace(/\.html?$/, "");
 }
 /**
  * Resolve a link target to a local page path, or null when the
@@ -542,8 +568,9 @@ export function localPageTarget(rawUrl, currentPage, authoritative) {
         return null;
     const lastSegment = pathOnly.split("/").pop() ?? "";
     const isHtml = /\.html?$/i.test(lastSegment);
+    const isKelik = /\.kelik$/i.test(lastSegment);
     const extensionless = !lastSegment.includes(".");
-    if (!isHtml && !(authoritative && extensionless))
+    if (!isHtml && !isKelik && !(authoritative && extensionless))
         return null;
     // Resolve against the current page's directory.
     const segments = [];
@@ -559,7 +586,7 @@ export function localPageTarget(rawUrl, currentPage, authoritative) {
         else
             segments.push(segment);
     }
-    let resolved = segments.join("/");
+    let resolved = segments.join("/").replace(/\.kelik$/i, ".html");
     if (authoritative && extensionless && !/\.html?$/i.test(resolved)) {
         // Extensionless page links resolve to "<path>.html" in project mode;
         // the caller also accepts the bare form via its page set.
@@ -800,8 +827,8 @@ class Analyzer {
             fallback = "16px";
         }
         else if (name === "WIDTH") {
-            ok = lower === "auto" || lower === "fit" || isSize(value) || isClampLength(value);
-            expected = `a width such as "600px", "100%", "62ch", "fit" or "auto"`;
+            ok = lower === "auto" || lower === "fit" || lower === "full" || isSize(value) || isClampLength(value);
+            expected = `a width such as "full", "600px", "100%", "62ch", "fit" or "auto"`;
             fallback = "600px";
         }
         else if (name === "HEIGHT") {
@@ -1364,7 +1391,17 @@ class Analyzer {
         if (target === null)
             return;
         const pages = new Set(known.paths.map((p) => normalizePagePath(p)));
+        // Home link spellings (index.kelik / index.html / home) are
+        // always valid: the entry page is the home page whatever its
+        // file or output path is called. Header logo links use these.
+        if (HOME_LINK_ALIASES.has(target.toLowerCase()))
+            return;
         if (pages.has(target) || pages.has(`${target}.html`))
+            return;
+        // Same page, different spelling (case, extensionless,
+        // src/….kelik source name, directory index): still that page.
+        const targetKey = canonicalPageKey(target);
+        if (targetKey !== "" && [...pages].some((p) => canonicalPageKey(p) === targetKey))
             return;
         const closestPage = closestMatch(target, [...pages], 4) ?? closestMatch(`${target}.html`, [...pages], 4);
         // Write the fix relative to the current page's directory.
@@ -1457,7 +1494,7 @@ class Analyzer {
                     checkClassProps(node.props, `CLASS "${def.name}" ${variant.toUpperCase()}`);
             }
             if (def.extends !== undefined) {
-                if (!byName.has(def.extends)) {
+                if (!byName.has(def.extends) && !isUtilityClass(def.extends)) {
                     const closest = closestMatch(def.extends, [...byName.keys()]);
                     this.reportError("KL3044", `CLASS "${def.name}" EXTENDS unknown class "${def.extends}"${closest ? `: did you mean "${closest}"?` : ""}`, def.nameSpan, closest
                         ? {
@@ -1500,7 +1537,10 @@ class Analyzer {
         const fixed = [];
         let changed = false;
         for (const name of names) {
-            if (known.has(name)) {
+            if (isUtilityClass(name)) {
+                fixed.push(name);
+            }
+            else if (known.has(name)) {
                 this.usedClasses.add(name);
                 // EXTENDS bases are applied through the child class.
                 let base = known.get(name)?.extends;
@@ -2170,6 +2210,15 @@ class Analyzer {
                         if (peek && node.tag !== "CAROUSEL") {
                             this.reportError("KL3119", `PEEK belongs on a CAROUSEL, not ${node.tag}`, getProp(props, "PEEK")?.span ?? node.span);
                         }
+                    }
+                    if (getProp(props, "FULLBLEED") !== undefined) {
+                        const fullbleed = boolProp(props, "FULLBLEED", "KL3181", "SECTION FULLBLEED");
+                        if (fullbleed && node.tag !== "SECTION") {
+                            this.reportError("KL3181", `FULLBLEED belongs on a SECTION, not ${node.tag}`, getProp(props, "FULLBLEED")?.span ?? node.span);
+                        }
+                    }
+                    if (getProp(props, "CONTROLS") !== undefined && node.tag !== "CAROUSEL") {
+                        this.reportError("KL3182", `CONTROLS belongs on a CAROUSEL, not ${node.tag}`, getProp(props, "CONTROLS")?.span ?? node.span);
                     }
                     if (getProp(props, "MEGA") !== undefined) {
                         const mega = boolProp(props, "MEGA", "KL3114", "NAV MEGA");
@@ -3326,7 +3375,9 @@ class Analyzer {
         enumCheck("BREAKAFTER", ["page", "column", "avoid", "auto"]);
         enumCheck("ALIGNITEMS", ["start", "center", "end", "stretch", "baseline", "flex-start", "flex-end"]);
         enumCheck("ANCHOR", ["bottom", "top"]);
-        enumCheck("MARKER", ["bullet", "check"]);
+        enumCheck("MARKER", ["bullet", "check", "traffic"]);
+        enumCheck("FULLBLEED", ["true", "false"]);
+        enumCheck("CONTROLS", ["below", "overlay"]);
         enumCheck("WRAP", ["true", "false", "wrap", "nowrap", "wrap-reverse"]);
         enumCheck("FULL", ["true", "false"]);
         enumCheck("FONTSTYLE", ["italic", "normal"]);
@@ -3350,6 +3401,18 @@ class Analyzer {
             }
             else {
                 this.reportWarning("KL3025", `STICKY in ${context}: only HEADER can stick to the top of the viewport; the property is ignored here`, sticky.span);
+            }
+        }
+        // FULLBLEED/CONTROLS in a STYLE rule for the wrong element
+        // (instance placement is checked in checkFitLab).
+        if (context.startsWith("STYLE ") && owner !== null) {
+            const fb = getProp(props, "FULLBLEED");
+            if (fb !== undefined && owner !== "SECTION") {
+                this.reportError("KL3181", `FULLBLEED in ${context}: full-bleed belongs on a SECTION, not ${owner}`, fb.span);
+            }
+            const ctl = getProp(props, "CONTROLS");
+            if (ctl !== undefined && owner !== "CAROUSEL") {
+                this.reportError("KL3182", `CONTROLS in ${context}: carousel controls belong on a CAROUSEL, not ${owner}`, ctl.span);
             }
         }
         const visible = getProp(props, "VISIBLE");
