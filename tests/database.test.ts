@@ -143,11 +143,26 @@ describe("database choice: validation", () => {
   it("connection form validation gives plain problems", () => {
     expect(validateSqlConnection(CONN, "mysql")).toEqual([]);
     expect(validateSqlConnection({ ...CONN, database: "" }, "mysql")).toContain("Enter the database name.");
-    expect(validateSqlConnection({ ...CONN, password: "" }, "mysql")).toContain("Enter the database password.");
+    expect(validateSqlConnection({ ...CONN, password: "" }, "mysql")).toEqual([]);
+    expect(validateSqlConnection({ ...CONN, password: "" }, "postgres")).toEqual([]);
+    expect(validateSqlConnection({ database: "d", username: "root" }, "mysql")).toEqual([]);
     expect(validateSqlConnection({ ...CONN, port: 99999 }, "mysql").join(" ")).toMatch(/port/);
     expect(validateSqlConnection({ ...CONN, tablePrefix: "a-b" }, "mysql").join(" ")).toMatch(/prefix/);
     expect(normaliseSqlConnection({ database: "d", username: "u", password: "p" }, "postgres").port).toBe(5432);
     expect(normaliseSqlConnection({ database: "d", username: "u", password: "p" }, "mysql").host).toBe("localhost");
+  });
+
+  it("empty password connects and installs (local MySQL/Postgres, no password)", async () => {
+    for (const dialect of ["mysql", "postgres"] as const) {
+      const fake = new FakeSqlExecutor();
+      const seen: string[] = [];
+      const factory: SqlExecutorFactory = async (_d, conn) => { seen.push(conn.password); return fake; };
+      const conn = normaliseSqlConnection({ database: "mysite_db", username: "root", password: "" }, dialect);
+      expect(conn.password).toBe("");
+      expect((await testSqlConnection(dialect, conn, factory)).ok).toBe(true);
+      expect((await runSqlInstall([PRICES], dialect, conn, factory)).ok).toBe(true);
+      expect(seen).toEqual(["", ""]);
+    }
   });
 
   it("plain errors never echo the password", () => {
