@@ -257,12 +257,16 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
         : `footer links ${footerFg} on ${footerBg} = ${footerRatio === null ? "unknown" : `${footerRatio.toFixed(2)}:1`}`,
       page.path,
     );
-    const creditCount = (stripTags(html).match(/built with kelik/gi) ?? []).length;
+    // Credit discipline: the only "Built with Kelik" allowed is
+    // the verified badge itself (owner toggle, off by default).
+    // A hand-written credit line in footer text always fails.
+    const withoutBadge = html.replace(/<footer class="kelik-badge">[\s\S]*?<\/footer>/i, "");
+    const creditCount = (stripTags(withoutBadge).match(/built with kelik/gi) ?? []).length;
     add(
       "credit-single",
       "Single Kelik credit (proof badge only)",
-      creditCount <= 1 ? "pass" : "fail",
-      creditCount <= 1 ? `${creditCount} credit line(s)` : `${creditCount} credit lines — footer text duplicates the proof badge`,
+      creditCount === 0 ? "pass" : "fail",
+      creditCount === 0 ? "no credit line outside the verified badge" : `${creditCount} credit line(s) outside the verified badge — remove the hand-written credit`,
       page.path,
     );
     const badgeFigure = /Built with Kelik · ([^·]+) · verified/.exec(html)?.[1]?.trim();
@@ -270,11 +274,12 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     add(
       "badge-bytes",
       "Badge size figure matches proof bytes",
-      badgeFigure !== undefined && expectedFigure !== undefined && badgeFigure === expectedFigure
+      badgeFigure === undefined ||
+      (expectedFigure !== undefined && badgeFigure === expectedFigure)
         ? "pass"
         : "fail",
       badgeFigure === undefined
-        ? "no proof badge found"
+        ? "verified badge is off (owner setting) — nothing to check"
         : `badge says ${badgeFigure}, proof bytes say ${expectedFigure ?? "unknown"}`,
       page.path,
     );
@@ -283,7 +288,7 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
     add(
       "badge-seam",
       "Badge extends the footer band (no colour seam)",
-      footerBg === undefined || (badgeBg !== undefined && normColor(badgeBg) === normColor(footerBg))
+      footerBg === undefined || badgeFigure === undefined || (badgeBg !== undefined && normColor(badgeBg) === normColor(footerBg))
         ? "pass"
         : "fail",
       footerBg === undefined
