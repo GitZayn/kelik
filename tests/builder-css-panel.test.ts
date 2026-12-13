@@ -91,6 +91,81 @@ describe("Builder CSS panel (3.20.9)", () => {
     expect(() => applyElementCss(SRC, 0, "float: left;")).toThrow(/not supported/);
   });
 
+  it("element custom CSS visibly wins over instance props (no inline override)", () => {
+    const styled = `PAGE "T"
+HEAD
+    TITLE "T"
+END HEAD
+BODY
+    SECTION
+        BACKGROUND "#0B3D66"
+        COLOR "#FFFFFF"
+        PADDING "64px 24px"
+        H1 "Hello"
+        P "World"
+    END SECTION
+END BODY
+END PAGE
+`;
+    const next = applyElementCss(styled, 0, "color: #FF0000; background: #111111;", "desktop");
+    expect(errors(next)).toEqual([]);
+    const { html } = compile(next);
+    // The custom declarations are the compiled winner…
+    expect(html).toContain(".studio-0{color:#FF0000;background:#111111}");
+    // …with no inline style left to shadow them, while the
+    // non-conflicting instance prop stays inline and untouched.
+    expect(html).toContain('style="padding:64px 24px"');
+    expect(html).not.toContain("color:#FFFFFF");
+    expect(html).not.toContain("background:#0B3D66");
+    expect(getSectionStyleProps(next, 0).base.COLOR).toBe("#FF0000");
+    expect(getSectionStyleProps(next, 0).base.PADDING).toBe("64px 24px");
+  });
+
+  it("mobile element CSS wins on mobile, desktop instance value preserved", () => {
+    const styled = SRC.replace('    SECTION\n', '    SECTION\n        COLOR "#0B3D66"\n        PADDING "64px 24px"\n');
+    const next = applyElementCss(styled, 0, "color: #FF0000;", "mobile");
+    expect(errors(next)).toEqual([]);
+    const { html } = compile(next);
+    // Desktop colour moved into the class base (still applies)…
+    expect(html).toContain(".studio-0{color:#0B3D66}");
+    // …the mobile variant is emitted after it under the media query…
+    expect(html).toMatch(/@media\(max-width:760px\)\{[^}]*\.studio-0\{color:#FF0000\}/);
+    // …and no inline colour remains to shadow either rule.
+    expect(html).not.toContain('style="color:');
+    expect(html).toContain("padding:64px 24px");
+    const sp = getSectionStyleProps(next, 0);
+    expect(sp.base.COLOR).toBe("#0B3D66");
+    expect(sp.mobile.COLOR).toBe("#FF0000");
+  });
+
+  it("shorthand/longhand conflicts: custom side wins, other sides kept", () => {
+    const styled = SRC.replace('    SECTION\n', '    SECTION\n        PADDING "64px 24px"\n');
+    const next = applyElementCss(styled, 0, "padding-top: 12px;", "desktop");
+    expect(errors(next)).toEqual([]);
+    const { html } = compile(next);
+    // Longhand emitted after the moved shorthand, so it wins for
+    // the top side while 64px/24px still cover the other sides.
+    expect(html).toContain(".studio-0{padding:64px 24px;padding-top:12px}");
+    expect(html).not.toContain('style="padding:');
+
+    const sided = SRC.replace('    SECTION\n', '    SECTION\n        PADDINGTOP "99px"\n');
+    const shorthand = applyElementCss(sided, 0, "padding: 12px;", "desktop");
+    expect(errors(shorthand)).toEqual([]);
+    const out = compile(shorthand).html;
+    expect(out).toContain(".studio-0{padding-top:99px;padding:12px}");
+    expect(out).not.toContain("padding-top:99px\"");
+  });
+
+  it("nested element custom CSS wins over its own instance props only", () => {
+    let next = applyCssPanelProps(SRC, 0, { COLOR: "#0B3D66", SIZE: "44px" }, "desktop", "0");
+    next = applyElementCss(next, 0, "color: #FF0000;", "desktop", "0");
+    expect(errors(next)).toEqual([]);
+    const { html } = compile(next);
+    expect(html).toContain("color:#FF0000");
+    expect(html).not.toContain("color:#0B3D66");
+    expect(html).toContain("font-size:44px");
+  });
+
   it("page custom CSS accepts the wider property set", () => {
     const next = applyCustomCss(SRC, ".my-box { margin-top: 24px; font-family: Arial; max-width: 900px; box-shadow: soft; opacity: 0.9; }");
     expect(next).toContain("MARGINTOP");

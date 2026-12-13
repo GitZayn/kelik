@@ -62,7 +62,10 @@ describe("brief validation", () => {
     });
     expect(result.ok).toBe(false);
     const codes = result.diagnostics.map((d) => d.code);
-    expect(codes).toContain("KB1003"); // missing name + service name
+    // Nothing is required: a missing name defaults to
+    // "My Website" and a nameless service is dropped, so no
+    // KB1003 — only the typed-wrong values below error.
+    expect(codes).not.toContain("KB1003");
     expect(codes).toContain("KB1004"); // unknown type
     expect(codes).toContain("KB1006"); // bad email
     expect(codes).toContain("KB1012"); // bad colour

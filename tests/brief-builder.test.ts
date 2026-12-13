@@ -133,9 +133,14 @@ describe("form mapping", () => {
   });
 
   it("validates end-to-end with plain diagnostics", () => {
+    // Nothing is required: a blank name defaults, only the
+    // typed-wrong email fails, with a plain diagnostic.
     const bad = validateForm({ ...gymForm, name: "", email: "not-an-email" }, []);
     expect(bad.ok).toBe(false);
-    expect(bad.diagnostics.some((d) => d.plain.includes("business name"))).toBe(true);
+    expect(bad.diagnostics.some((d) => d.plain.includes("business name"))).toBe(false);
+    expect(bad.diagnostics.some((d) => d.plain.toLowerCase().includes("email"))).toBe(true);
+    const blankName = validateForm({ ...gymForm, name: "" }, []);
+    expect(blankName.ok).toBe(true);
     const good = validateForm(gymForm, []);
     expect(good.ok).toBe(true);
   });
