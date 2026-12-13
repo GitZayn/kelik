@@ -48,7 +48,7 @@ import { ROLE_LABELS, STUDIO_ROLES, acceptInvite, changeRole, finishPasswordRese
 import { base64ToBytes, buildSiteBundle, bytesToBase64, isTextBundlePath, planSiteImport, siteBundleFromZip, siteBundleToZip, validateSiteBundle, } from "../studio/site-transfer.js";
 import { applyExtensionSettings, insertExtension, installExtension, listExtensions, uninstallExtension, } from "../studio/extensions.js";
 import { addPage, applyMenus, deletePage, getMenus } from "../studio/menus.js";
-import { applyHeadFooter, getHeadFooter } from "../studio/head-footer.js";
+import { applyHeadFooter, applyHeaderFooterDesignToStore, getHeadFooter } from "../studio/head-footer.js";
 import { applySiteTools, getSiteTools } from "../studio/site-tools-store.js";
 import { parseSiteTools } from "../studio/site-tools.js";
 import { applyBadge, getBadge } from "../studio/badge.js";
@@ -1504,6 +1504,66 @@ export class EditorApi {
             const headFooter = await applyHeadFooter(store, { scope, file }, data);
             await this.audit(session.username, "head-footer", `Head & footer updated (${scope}${file ? ` ${file}` : ""})`);
             return { status: 200, json: { ok: true, draft: true, headFooter } };
+        }
+        if (action === "header-footer-design" && rest[1] === "apply" && req.method === "POST") {
+            const body = this.bodyObject(req, ["design"]);
+            const raw = body.design;
+            if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+                throw new EditorError("KE-REQUEST", "The header/footer design was not understood.");
+            }
+            const kinds = ["logo", "menu", "search", "cart", "social", "button", "text", "image"];
+            const parseColumns = (value) => {
+                if (!Array.isArray(value) || value.length > 4) {
+                    throw new EditorError("KE-REQUEST", "The header/footer design was not understood.");
+                }
+                return value.map((col, ci) => {
+                    const c = col;
+                    const items = Array.isArray(c?.items) ? c.items : [];
+                    if (items.length > 12)
+                        throw new EditorError("KE-REQUEST", "Too many items in one column.");
+                    return {
+                        id: `col-${ci}`,
+                        items: items.map((it, ii) => {
+                            const r = it;
+                            const kind = kinds.includes(r?.kind) ? r.kind : "text";
+                            return {
+                                id: `item-${ci}-${ii}`,
+                                kind,
+                                text: this.str(r?.text ?? "", "text", 300),
+                                url: this.str(r?.url ?? "", "url", 600),
+                                src: this.str(r?.src ?? "", "src", 600),
+                                alt: this.str(r?.alt ?? "", "alt", 300),
+                            };
+                        }),
+                    };
+                });
+            };
+            const header = (raw.header ?? {});
+            const footer = (raw.footer ?? {});
+            const design = {
+                version: 1,
+                header: {
+                    columns: parseColumns(header.columns ?? []),
+                    sticky: header.sticky === true,
+                    transparent: header.transparent === true,
+                    background: this.str(header.background ?? "", "background", 60),
+                    color: this.str(header.color ?? "", "color", 60),
+                    padding: this.str(header.padding ?? "", "padding", 60),
+                    hamburgerBreakpoint: typeof header.hamburgerBreakpoint === "number" ? header.hamburgerBreakpoint : 760,
+                    hamburgerSide: header.hamburgerSide === "left" ? "left" : "right",
+                    hamburgerLabel: this.str(header.hamburgerLabel ?? "Menu", "hamburgerLabel", 60),
+                },
+                footer: {
+                    columns: parseColumns(footer.columns ?? []),
+                    background: this.str(footer.background ?? "", "background", 60),
+                    color: this.str(footer.color ?? "", "color", 60),
+                    padding: this.str(footer.padding ?? "", "padding", 60),
+                    bottomText: this.str(footer.bottomText ?? "", "bottomText", 300),
+                },
+            };
+            const saved = await applyHeaderFooterDesignToStore(store, design);
+            await this.audit(session.username, "header-footer-design", `Custom header/footer design saved (${saved.file})`);
+            return { status: 200, json: { ok: true, draft: true, file: saved.file } };
         }
         if (action === "badge" && rest[1] === undefined && req.method === "GET") {
             return { status: 200, json: { ok: true, badge: getBadge(store) } };

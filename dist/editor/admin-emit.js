@@ -38,7 +38,7 @@ export function adminFiles(project) {
         return {};
     const ui = editorUiDir();
     const files = {};
-    for (const name of ["index.html", "admin.css", "admin.js", "site-tools.js", "parity-remaining.js"]) {
+    for (const name of ["index.html", "admin.css", "admin.js", "site-tools.js", "parity-remaining.js", "header-footer-builder-ui.js"]) {
         const file = path.join(ui, name);
         if (existsSync(file))
             files[`admin/${name}`] = readFileSync(file, "utf8");
