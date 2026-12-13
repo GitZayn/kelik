@@ -54,7 +54,7 @@ export function loginStorageFor(backend: DatabaseBackendKind | null): {
       kind: "needs-database",
       label: "Set up this website's database first",
       warning:
-        "Studio logins are stored in this website's own database, so database setup comes first — one time for this website. Choose and connect a database below, then create the owner login.",
+        "Studio logins are stored in this website's own database, so database setup comes first — one time for this website, and the choice is permanent. Choose and connect a database below, then create the owner login.",
     };
   }
   if (backend === "mysql" || backend === "postgres" || backend === "supabase") {
@@ -69,14 +69,14 @@ export function loginStorageFor(backend: DatabaseBackendKind | null): {
       kind: "local-only",
       label: "Local-only logins (this computer)",
       warning:
-        "Your data repository is public, so password hashes must never be stored there. Studio logins for this website stay on this computer only — or switch to MySQL, Postgres or Supabase to keep logins in your database.",
+        "Your data repository is public, so password hashes must never be stored there. Studio logins for this website are local-only (this computer). This database choice is permanent — it cannot be changed or disconnected later in Studio; using a different database means starting over with a new website setup from scratch.",
     };
   }
   return {
     kind: "local-only",
     label: "Local-only logins (this computer)",
     warning:
-      "Local-only mode: Studio logins for this website are stored on this computer only. They do not travel with the website and other computers cannot use them. Connect MySQL, Postgres or Supabase to store logins in your database.",
+      "Local-only mode: Studio logins for this website are stored on this computer only. They do not travel with the website and other computers cannot use them. Local is permanent for this website — it cannot be changed or disconnected later in Studio; using a different database means starting over with a new website setup from scratch. You can export and import your data at any time.",
   };
 }
 
@@ -133,27 +133,6 @@ export function databaseImportRiskLines(current: string): string[] {
     "Imported rows can replace current rows with the same ID. Export your database first so you can go back.",
     "Studio logins are not imported or changed by a data import.",
     "Check the site after importing, then publish again.",
-  ];
-}
-
-/** English risk lines (legacy switch copy retained for docs/tests). */
-export function databaseSwitchRiskLines(current: string, chosen: string): string[] {
-  return [
-    `Your selected database (${current}) is permanent until you change it — switching to ${chosen} breaks its connection.`,
-    "Studio logins for this website live in the selected database. They do not move by themselves: after switching you must reconnect, move or recreate the logins, and sign in again.",
-    "Live data (prices, reviews, posts, orders) stops updating until the new database is connected and you publish again.",
-    "Data that only exists in the old database can be lost if it is not copied or exported.",
-    "Export your database first — the choice is yours.",
-  ];
-}
-
-export function databaseDisconnectRiskLines(): string[] {
-  return [
-    "Disconnecting breaks this website's database connection.",
-    "Studio logins stored in that database will stop working until a database is reconnected and the logins are moved or recreated.",
-    "Live data (prices, reviews, posts, orders) will stop updating.",
-    "Data that only exists in the database can be lost if it is not exported first.",
-    "You will have to reconnect a database and publish again to restore everything.",
   ];
 }
 

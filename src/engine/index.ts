@@ -42,6 +42,7 @@ export {
 export {
   buildProject,
   expandOptionsFromFiles,
+  loadComponentsFromFiles,
   projectConfig,
   readProjectFiles,
   writeProjectFiles,

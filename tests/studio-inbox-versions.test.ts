@@ -209,7 +209,7 @@ describe("editor rollback verify gate", () => {
     });
     const req = (method: string, pathName: string, body?: unknown, headers: Record<string, string> = {}): ApiRequest =>
       ({ method, path: pathName, headers, body, secure: false, host: "localhost:4317" });
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = (confirm.headers?.["set-cookie"] as string).split(";")[0] as string;

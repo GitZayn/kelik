@@ -519,4 +519,116 @@ describe("kelik assets + compile --assets (spec 3.7)", () => {
     expect(html).toContain("srcset=");
     expect(html).toContain("images/hero-960.webp 960w");
   });
+
+  async function sharpOrNull(): Promise<typeof import("sharp").default | null> {
+    try {
+      return (await import("sharp")).default;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writePngWebp(sharp: NonNullable<Awaited<ReturnType<typeof sharpOrNull>>>): Promise<void> {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(dir, "images"), { recursive: true });
+    await sharp({ create: { width: 1600, height: 900, channels: 3, background: { r: 40, g: 90, b: 160 } } })
+      .png()
+      .toFile(join(dir, "images", "hero.png"));
+    await sharp({ create: { width: 1200, height: 800, channels: 3, background: { r: 160, g: 90, b: 40 } } })
+      .webp()
+      .toFile(join(dir, "images", "photo.webp"));
+  }
+
+  it("processes png+webp files passed directly (not 0 images)", async () => {
+    const sharp = await sharpOrNull();
+    if (sharp === null) return;
+    await writePngWebp(sharp);
+
+    const code = await main(["assets", "images/hero.png", "images/photo.webp", "--json"]);
+    expect(code).toBe(0);
+    const report = JSON.parse(stdoutText) as { processed: string[]; skipped: unknown[] };
+    expect(report.processed).toEqual(["images/hero.png", "images/photo.webp"]);
+    expect(report.skipped).toEqual([]);
+    const manifest = JSON.parse(readFileSync(join(dir, "kelik-assets.json"), "utf8")) as {
+      assets: Record<string, { variants: { src: string }[] }>;
+    };
+    expect(manifest.assets["images/hero.png"]?.variants.length).toBe(6);
+    expect(manifest.assets["images/photo.webp"]?.variants.length).toBe(4);
+    for (const entry of Object.values(manifest.assets)) {
+      for (const variant of entry.variants) expect(existsSync(join(dir, variant.src))).toBe(true);
+    }
+  });
+
+  it("processes an image directory with no Kelik project, without re-processing variants", async () => {
+    const sharp = await sharpOrNull();
+    if (sharp === null) return;
+    await writePngWebp(sharp);
+
+    expect(await main(["assets", dir, "--json"])).toBe(0);
+    let report = JSON.parse(stdoutText) as { processed: string[] };
+    expect(report.processed).toEqual(["images/hero.png", "images/photo.webp"]);
+
+    stdoutText = "";
+    expect(await main(["assets", dir, "--json"])).toBe(0);
+    report = JSON.parse(stdoutText) as { processed: string[] };
+    expect(report.processed).toEqual(["images/hero.png", "images/photo.webp"]);
+    expect(existsSync(join(dir, "images", "hero-480-480.webp"))).toBe(false);
+  });
+
+  it("finds images passed via USE props and installed component defaults", async () => {
+    const sharp = await sharpOrNull();
+    if (sharp === null) return;
+    await writePngWebp(sharp);
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(dir, "components"), { recursive: true });
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(
+      join(dir, "kelik.json"),
+      JSON.stringify({
+        name: "assets-use",
+        pages: [{ file: "src/index.kelik", path: "index.html", label: "Home" }],
+        components: {
+          hero: { component: "Hero", file: "components/hero.kelik", registry: "builtin", version: "1.0.0" },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "components", "hero.kelik"),
+      [
+        'COMPONENT "Hero"',
+        '    PROP "photo" TEXT "images/photo.webp"',
+        "    SECTION",
+        "        IMAGE",
+        '            SOURCE "{{photo}}"',
+        '            ALT "Hero"',
+        "        END",
+        "    END",
+        "END COMPONENT",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(dir, "src", "index.kelik"),
+      [
+        'PAGE "Home"',
+        "BODY",
+        '    USE "Hero"',
+        '        photo "images/hero.png"',
+        "    END USE",
+        "END BODY",
+        "END PAGE",
+        "",
+      ].join("\n"),
+    );
+
+    expect(await main(["assets", dir, "--json"])).toBe(0);
+    const report = JSON.parse(stdoutText) as { processed: string[]; skipped: { src: string }[] };
+    expect(report.processed).toEqual(["images/hero.png", "images/photo.webp"]);
+    expect(report.skipped.map((s) => s.src)).not.toContain("{{photo}}");
+  });
+
+  it("errors on a missing direct image target instead of reporting 0 processed", async () => {
+    expect(await main(["assets", "images/nope.png"])).toBe(1);
+    expect(stderrText).toContain("cannot read");
+  });
 });

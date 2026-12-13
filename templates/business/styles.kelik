@@ -11,6 +11,9 @@ STYLES
     CLASS "section-alt" EXTENDS "section"
         BACKGROUND TOKEN "mist"
     END
+    CLASS "pricing-band"
+        BACKGROUND TOKEN "mist"
+    END
     CLASS "card"
         BACKGROUND "#FFFFFF"
         BORDER "1px solid #E3EAF2"

@@ -3,6 +3,7 @@ PAGE "Contact"
 HEAD
     TITLE "Contact | {{project-name}}"
     DESCRIPTION "Send an enquiry — replace this with your own contact description."
+    BADGE TRUE
 END HEAD
 LAYOUT "main"
 BODY

@@ -147,7 +147,7 @@ describe("editor Studio shop routes", () => {
       listSites: () => [{ id: "savaira-like", name: "Savaira" }],
       authStore: store,
     });
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = (confirm.headers?.["set-cookie"] as string).split(";")[0] as string;
@@ -248,7 +248,7 @@ describe("editor Studio pages + Builder", () => {
       listSites: () => [{ id: "savaira-like", name: "Savaira" }],
       authStore: store,
     });
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = (confirm.headers?.["set-cookie"] as string).split(";")[0] as string;
@@ -307,7 +307,7 @@ describe("database risk alerts", () => {
       listSites: () => [{ id: "savaira-like", name: "Savaira" }],
       authStore: store,
     });
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = (confirm.headers?.["set-cookie"] as string).split(";")[0] as string;
@@ -400,7 +400,7 @@ describe("layout themes + import", () => {
       listSites: () => [{ id: "savaira-like", name: "Savaira" }],
       authStore: store,
     });
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = (confirm.headers?.["set-cookie"] as string).split(";")[0] as string;

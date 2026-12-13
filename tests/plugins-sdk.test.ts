@@ -454,7 +454,7 @@ describe("Studio API (spec 3.15)", () => {
     });
     const req = (method: string, pathName: string, body?: unknown, extra?: Record<string, unknown>) =>
       ({ method, path: pathName, headers: {}, body, secure: false, host: "localhost:4317", ...extra }) as never;
-    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     expect(setup.status).toBe(200);
     const secret = (setup.json as { totpSecret: string }).totpSecret;
     const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));

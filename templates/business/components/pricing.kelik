@@ -21,6 +21,7 @@ COMPONENT "Pricing"
     PROP "ctaText" TEXT "Ask for a quote"
     PROP "ctaUrl" TEXT "contact.html"
     SECTION
+        PADDING "56px 0"
         EFFECT REVEAL STAGGER "90"
         H2 "{{heading}}"
         COLUMNS

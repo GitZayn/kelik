@@ -11,11 +11,18 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import type { ComponentNode } from "../ast.js";
 import { compile, type CompileResult } from "../compiler.js";
-import type { ExpandOptions, ProjectPage, ResolvedFile } from "../expand.js";
-import { parseStylesFile } from "../parser.js";
+import { error, hasErrors, spanAt, type Diagnostic } from "../diagnostics.js";
+import { tagComponentFile, type ExpandOptions, type ProjectPage, type ResolvedFile } from "../expand.js";
+import { parseComponentFile, parseStylesFile } from "../parser.js";
 import { parseBudget, parseRequestBudget } from "../proof.js";
-import { parseProjectJson, projectDataRepos, type ProjectPageEntry } from "../project.js";
+import {
+  parseProjectJson,
+  projectDataRepos,
+  type ProjectComponent,
+  type ProjectPageEntry,
+} from "../project.js";
 import type { LiveProjectConfig } from "../live/model.js";
 
 export type ProjectFiles = Record<string, string>;
@@ -52,6 +59,8 @@ export interface ProjectConfig {
   outDir: string;
   target: "html" | "canvas" | null;
   layouts: Record<string, string>;
+  /** Installed registry components (kelik.json "components", spec 3.10). */
+  components: Record<string, ProjectComponent>;
   tokens: Record<string, string>;
   styles: string | null;
   pages: ProjectPageEntry[];
@@ -111,6 +120,7 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
     outDir: "dist",
     target: null,
     layouts: {},
+    components: {},
     tokens: {},
     styles: null,
     pages: [],
@@ -168,6 +178,7 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
     config.budget = Math.floor(record.budget);
   }
   const parsedProject = parseProjectJson(raw).project;
+  config.components = parsedProject.components;
   config.live = parsedProject.live;
   config.dataRepos = projectDataRepos(parsedProject);
   if (typeof record.requestBudget === "string") config.requestBudget = parseRequestBudget(record.requestBudget);
@@ -184,6 +195,53 @@ export function projectConfig(files: ProjectFiles): ProjectConfig {
 function resolveFrom(files: ProjectFiles, relative: string): ResolvedFile | null {
   const source = files[relative];
   return source === undefined ? null : { source, file: relative };
+}
+
+/**
+ * Load installed registry components (kelik.json "components")
+ * from the file map — the in-memory twin of the registry's
+ * disk loader (loadInstalledComponents). Without this, QA /
+ * repair / deploy compiled template pages with no COMPONENT
+ * map and every USE of a shipped component (Hero, Pricing, …)
+ * failed KL3070 "unknown component", even though `kelik build`
+ * (which loads them from disk) succeeded. Parsed fresh on each
+ * call so pages never share mutable component nodes.
+ */
+export function loadComponentsFromFiles(
+  files: ProjectFiles,
+  config: ProjectConfig,
+): { components: ComponentNode[]; diagnostics: Diagnostic[] } {
+  const components: ComponentNode[] = [];
+  const diagnostics: Diagnostic[] = [];
+  for (const [name, record] of Object.entries(config.components)) {
+    const relative = path.posix.normalize(record.file.split("\\").join("/"));
+    const source = files[relative];
+    if (source === undefined) {
+      diagnostics.push(
+        error(
+          "KL3070",
+          `Installed component "${name}" is missing: ${record.file} was recorded in kelik.json but the file does not exist — reinstall it with kelik add ${name}`,
+          spanAt(1, 1),
+        ),
+      );
+      continue;
+    }
+    const parsed = parseComponentFile(source);
+    for (const d of parsed.diagnostics) {
+      if (d.span.file === undefined) d.span.file = record.file;
+      diagnostics.push(d);
+    }
+    if (parsed.components.length === 0 && !hasErrors(parsed.diagnostics)) {
+      diagnostics.push(
+        error("KL3070", `Installed component "${name}" (${record.file}) contains no COMPONENT block`, spanAt(1, 1)),
+      );
+    }
+    for (const component of parsed.components) {
+      tagComponentFile(component, record.file);
+      components.push(component);
+    }
+  }
+  return { components, diagnostics };
 }
 
 /** Build ExpandOptions backed by a file map (mirrors the CLI's disk resolvers). */
@@ -220,6 +278,15 @@ export function expandOptionsFromFiles(
     pages,
     pagePath,
     web3formsKey: config.web3formsKey,
+    // Spec 3.10: installed registry components join every page's
+    // COMPONENT map, exactly as the CLI's disk resolvers do.
+    ...(() => {
+      const installed = loadComponentsFromFiles(files, config);
+      return {
+        externalComponents: installed.components,
+        externalComponentDiagnostics: installed.diagnostics,
+      };
+    })(),
   };
 }
 

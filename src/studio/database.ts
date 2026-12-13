@@ -17,9 +17,10 @@
  * - Table creation is additive only: CREATE TABLE IF NOT EXISTS
  *   and ADD COLUMN for what is missing. Nothing is ever dropped
  *   or retyped by an install or migration.
- * - Switching backends copies rows through the typed schema
- *   (validate → write → count + hash verify) and leaves the old
- *   backend untouched until the owner confirms.
+ * - The selected database is permanent for the website (Zain
+ *   rule): Studio never switches or disconnects it. Only export
+ *   and import into the same database are allowed; changing
+ *   database means starting over with a new website setup.
  *
  * The SQL driver boundary is SqlExecutor: production opens
  * mysql2 / pg (optional dependencies, loaded lazily); tests and
@@ -47,7 +48,7 @@ export const DATABASE_BACKENDS: { kind: DatabaseBackendKind; label: string; best
   { kind: "supabase", label: "Supabase", bestFor: "Free tier with logins and realtime — a hosted Postgres with an API." },
   { kind: "mysql", label: "MySQL", bestFor: "Your existing hosting — the database your host already gives you." },
   { kind: "postgres", label: "Postgres", bestFor: "Advanced — your own Postgres server or a hosted one." },
-  { kind: "local", label: "Local", bestFor: "Runs on this computer — a full database with no hosting account needed." },
+  { kind: "local", label: "Local (local-only)", bestFor: "Local-only on this computer — permanent for this website, no hosting account needed. It cannot be changed later; a different database means starting over." },
 ];
 
 /** Database-setup connection fields (spec 3.14): the familiar five fields plus port/SSL. */

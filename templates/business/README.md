@@ -9,7 +9,13 @@ working enquiry form, and a thanks page.
 ```
 kelik build .
 kelik verify dist/index.html
+kelik qa . --no-browser
 ```
+
+Each page carries `BADGE TRUE`, so the footer shows the small
+"Built with Kelik · … · verified" proof badge and QA's footer
+checks pass. Remove that line from a page's HEAD if you do not
+want the badge (QA will then flag the missing badge).
 
 The compiled site lands in `dist/`. Deploy that folder to any
 static host.

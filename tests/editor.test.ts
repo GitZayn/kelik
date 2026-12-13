@@ -150,7 +150,7 @@ function req(method: string, pathName: string, body?: unknown, extra?: Partial<A
 }
 
 async function setupAndLogin(api: EditorApi): Promise<{ cookie: string; csrf: string; secret: string }> {
-  const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+  const setup = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
   expect(setup.status).toBe(200);
   const secret = (setup.json as { totpSecret: string }).totpSecret;
   const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
@@ -376,7 +376,7 @@ describe("studio server (HTTP)", () => {
         return res.json() as Promise<Record<string, unknown>>;
       };
 
-      const setup = await call("/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" });
+      const setup = await call("/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } });
       const secret = setup.totpSecret as string;
       const confirm = await call("/api/auth/setup/confirm", { code: totpCode(secret) });
       csrf = confirm.csrf as string;

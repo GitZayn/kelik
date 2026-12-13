@@ -8,6 +8,7 @@ COMPONENT "ContactForm"
     PROP "subject" TEXT "Website enquiry"
     PROP "buttonText" TEXT "Send enquiry"
     SECTION
+        PADDING "56px 0"
         H2 "{{heading}}"
         FORM
             ACTION "web3forms"

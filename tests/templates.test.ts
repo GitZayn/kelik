@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { main } from "../src/cli.js";
+import { buildProject, readProjectFiles } from "../src/engine/project-io.js";
 import { verifyDocument } from "../src/verify.js";
 import { listTemplates, scaffoldTemplate, TemplateError } from "../src/templates.js";
 
@@ -83,6 +84,35 @@ describe("kelik new templates", () => {
     expect(home).toContain("Your price");
     expect(home).toContain("Replace with your first review");
     expect(home).not.toMatch(/[£$€]\s?\d/);
+  });
+
+  it("business template passes kelik qa (installed components resolve, no KL3070)", async () => {
+    const target = join(dir, "qa-business");
+    scaffoldTemplate("business", target);
+
+    // The engine's in-memory build (QA/repair/deploy) must load
+    // the shipped Hero/Pricing/Reviews/ContactForm components
+    // exactly like `kelik build` does from disk.
+    const build = buildProject(readProjectFiles(target));
+    expect(build.ok).toBe(true);
+    const codes = build.pages.flatMap((p) => p.result.diagnostics.map((d) => d.code));
+    expect(codes).not.toContain("KL3070");
+
+    const qaCode = await main(["qa", target, "--no-browser"]);
+    expect(qaCode).toBe(0);
+  });
+
+  it("a missing installed component file is a KL3070 error in the engine build", () => {
+    const target = join(dir, "missing-component");
+    scaffoldTemplate("business", target);
+    const files = readProjectFiles(target);
+    delete files["components/hero.kelik"];
+    const build = buildProject(files);
+    expect(build.ok).toBe(false);
+    const messages = build.pages.flatMap((p) =>
+      p.result.diagnostics.filter((d) => d.code === "KL3070").map((d) => d.message),
+    );
+    expect(messages.some((m) => m.includes('"hero" is missing'))).toBe(true);
   });
 
   it("kelik new via the CLI scaffolds and reports next steps", async () => {

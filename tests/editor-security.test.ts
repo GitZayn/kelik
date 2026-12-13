@@ -100,7 +100,7 @@ function req(method: string, pathName: string, body?: unknown, extra?: Partial<A
 }
 
 async function setup(api: EditorApi): Promise<{ cookie: string; csrf: string; secret: string }> {
-  const s = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+  const s = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
   const secret = (s.json as { totpSecret: string }).totpSecret;
   const c = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
   return {
@@ -153,7 +153,7 @@ describe("P0-1 credential stuffing defences", () => {
 
   it("breached passwords are refused at setup", async () => {
     const { api } = makeApi(makeProject());
-    const r = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "password123" }));
+    const r = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "password123", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     expect(r.status).toBe(400);
     expect((r.json as { error: string }).error).toMatch(/breaches/);
   });
@@ -456,7 +456,7 @@ describe("P0-8 CSRF and step-up publish", () => {
 describe("session + request hardening", () => {
   it("session cookie is HttpOnly + SameSite + Secure on https", async () => {
     const { api } = makeApi(makeProject());
-    const s = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42" }));
+    const s = await api.handle(req("POST", "/api/auth/setup", { username: "owner", password: "velvet compass harvest 42", database: { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true } }));
     const secret = (s.json as { totpSecret: string }).totpSecret;
     const c = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
     const cookie = c.headers?.["set-cookie"] as string;
