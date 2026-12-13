@@ -14,7 +14,7 @@
  *     or build-supplied snapshot rows (compile option
  *     `liveSnapshots`, keyed by source name) projected onto the
  *     table's public FIELDs by collectBindings;
- *  2. build-supplied snapshot rows for "posts"/"products" with no
+ *  2. build-supplied snapshot rows for a built-in source with no
  *     DATA declaration, projected onto the built-in fields;
  *  3. for "products" with a SHOP block and no DATA "products"
  *     table, the SHOP products themselves.
@@ -24,7 +24,7 @@
  * last in both directions.
  */
 import { getProp, walkBody } from "../ast.js";
-import { QUERY_POST_FIELDS, QUERY_PRODUCT_FIELDS } from "../grammar.js";
+import { QUERY_BUILTIN_FIELDS } from "../grammar.js";
 import { collectBindings, snapshotHashOf, } from "../live/model.js";
 import { extractDataSchema } from "../data/schema.js";
 /** True when a Bind node came from a QUERY block (or carries the marker). */
@@ -34,13 +34,11 @@ export function isQueryNode(node) {
         (prop.value === true || String(prop.value).trim().toLowerCase() === "true");
 }
 function builtinFields(source) {
-    const names = source === "posts" ? QUERY_POST_FIELDS
-        : source === "products" ? QUERY_PRODUCT_FIELDS
-            : [];
+    const names = QUERY_BUILTIN_FIELDS[source] ?? [];
     return names.map((name) => ({
         name,
         type: name === "price" || name === "saleprice" ? "MONEY" : "TEXT",
-        required: name === "title" || name === "name" || name === "slug" || name === "sku",
+        required: ["title", "name", "slug", "sku", "id", "label"].includes(name),
     }));
 }
 /** Input-key aliases accepted in build-supplied rows / SHOP props. */
@@ -54,6 +52,17 @@ const KEY_ALIASES = {
     externalurl: ["externalUrl", "external_url"],
     externalbutton: ["externalButton", "external_button"],
     url: ["externalurl", "externalUrl"],
+    body: ["content"],
+    content: ["body"],
+    author_url: ["authorUrl"],
+    author_avatar: ["authorAvatar", "avatar"],
+    prev_title: ["prevTitle", "previous_title"],
+    prev_url: ["prevUrl", "previous_url"],
+    next_title: ["nextTitle"],
+    next_url: ["nextUrl"],
+    post_slug: ["postSlug"],
+    post_title: ["postTitle"],
+    label: ["title", "name"],
 };
 function projectRow(values, fields) {
     const row = {};
@@ -229,11 +238,23 @@ export function queryBindings(page, schemas = extractDataSchema(page), config, s
             refreshSec: 0,
             emptyText: hasEmpty
                 ? binding.emptyText
-                : source === "posts"
+                : source === "posts" || source === "post"
                     ? "No posts yet — check back soon."
                     : source === "products"
                         ? "No products yet — check back soon."
-                        : binding.emptyText,
+                        : source === "comments"
+                            ? "No comments yet."
+                            : source === "pages"
+                                ? "No pages yet."
+                                : source === "categories"
+                                    ? "No categories yet."
+                                    : source === "tags"
+                                        ? "No tags yet."
+                                        : source === "archives"
+                                            ? "No archives yet."
+                                            : source === "feed"
+                                                ? "No feed entries yet."
+                                                : binding.emptyText,
         };
     });
 }

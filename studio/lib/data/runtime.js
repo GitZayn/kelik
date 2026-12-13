@@ -227,7 +227,9 @@ function splitRepo(repo) {
    AES-GCM with AAD binding repo/table/record/field, padded
    plaintext. Mirrors src/data/crypto.ts exactly. */
 function deriveKey(password, repo) {
-  return crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]).then(function (material) {
+  var passwordBytes = typeof password === "string" ? new TextEncoder().encode(password) : password;
+  return crypto.subtle.importKey("raw", passwordBytes, "PBKDF2", false, ["deriveKey"]).then(function (material) {
+    passwordBytes.fill(0);
     return crypto.subtle.deriveKey(
       { name: "PBKDF2", salt: new TextEncoder().encode("kelik-data:" + repo), iterations: 210000, hash: "SHA-256" },
       material,
@@ -238,14 +240,18 @@ function deriveKey(password, repo) {
   });
 }
 function deriveKeys(password, repo) {
-  return crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]).then(function (material) {
+  var passwordBytes = new TextEncoder().encode(password);
+  return crypto.subtle.importKey("raw", passwordBytes, "PBKDF2", false, ["deriveBits"]).then(function (material) {
     return crypto.subtle.deriveBits(
       { name: "PBKDF2", salt: new TextEncoder().encode("kelik-data:" + repo), iterations: 600000, hash: "SHA-256" },
       material,
       256
     );
   }).then(function (masterBits) {
-    return crypto.subtle.importKey("raw", masterBits, "HKDF", false, ["deriveKey"]);
+    return crypto.subtle.importKey("raw", masterBits, "HKDF", false, ["deriveKey"]).then(function (hkdfMaterial) {
+      new Uint8Array(masterBits).fill(0);
+      return hkdfMaterial;
+    });
   }).then(function (hkdfMaterial) {
     function derive(info) {
       return crypto.subtle.deriveKey(
@@ -258,13 +264,21 @@ function deriveKeys(password, repo) {
     }
     return Promise.all([derive("kelik-field-v2"), derive("kelik-token-v2")]).then(function (pair) {
       var legacy = null;
+      var disposed = false;
       return {
         repo: repo,
         fieldKey: pair[0],
         tokenKey: pair[1],
         legacyKey: function () {
-          if (!legacy) legacy = deriveKey(password, repo);
+          if (!legacy) {
+            if (disposed) return Promise.reject(new Error("data keys disposed (locked)"));
+            legacy = deriveKey(passwordBytes, repo);
+          }
           return legacy;
+        },
+        dispose: function () {
+          disposed = true;
+          passwordBytes.fill(0);
         }
       };
     });
@@ -382,7 +396,7 @@ function sealAesKey(shared, repo, v2) {
 }
 function sealValue(sealKeyB64, table, recordId, fieldName, text) {
   return importSealPublic(sealKeyB64).then(function (ownerPublic) {
-    return crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]).then(function (ephemeral) {
+    return crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]).then(function (ephemeral) {
       return crypto.subtle.deriveBits({ name: "X25519", public: ownerPublic }, ephemeral.privateKey, 256).then(function (shared) {
         return sealAesKey(shared, table.repo, true).then(function (key) {
           var iv = crypto.getRandomValues(new Uint8Array(12));
@@ -725,6 +739,11 @@ function createSubmissionPr(table, record) {
       var path = "data/" + table.name + ".json";
       return getFile(table.repo, path, branch).then(function (current) {
         var baseRecords = current ? parseTableFile(current.text, table).records : [];
+        var collision = null;
+        baseRecords.forEach(function (r) { if (r.id === record.id) collision = r; });
+        if (collision && (collision.deleted || recordContentHash(collision) !== recordContentHash(record) || (collision.rev || 0) !== (record.rev || 0))) {
+          throw new Error("Refusing to submit: record id " + record.id + " already exists in " + table.name + " with different content. Submissions must use a fresh id.");
+        }
         var merged = { kelikData: 1, table: table.name, records: mergeRecords(baseRecords, [record]) };
         return putFile(table.repo, path, JSON.stringify(merged, null, 2) + "\\n", "Add " + table.name + " record " + record.id, current && current.sha, branch);
       });
@@ -811,6 +830,7 @@ function replayQueue(table) {
   S.data[table.name].queued = queued.length;
   if (queued.length === 0 || !S.signedIn) return Promise.resolve();
   return writeTable(table, queued, "Sync queued " + table.name + " changes").then(function (merged) {
+    noteConflicts(table, merged);
     writeQueue(table, []);
     S.data[table.name].records = merged.records;
     writeCache(table, merged.records);
@@ -995,6 +1015,7 @@ function sealTable(table) {
       return { changed: false, sealedPending: countSealedPending(table, state.records), failed: failed };
     }
     return writeTable(table, converted, "Unseal private fields in " + table.name).then(function (merged) {
+      noteConflicts(table, merged);
       state.records = merged.records;
       writeCache(table, state.records);
       return { changed: true, sealedPending: countSealedPending(table, state.records), failed: false };
@@ -1070,7 +1091,11 @@ function fetchSchema(repo) {
       if (parsed && isEncrypted(parsed.verifier)) verifier = parsed.verifier;
     } catch (e) {}
     return { text: file.text, sha: file.sha, verifier: verifier };
-  }).catch(function () { return { text: null, sha: null, verifier: null }; });
+  });
+  // No catch-all: a failed schema fetch must not read as "no
+  // verifier", or a wrong password would verify as "unknown",
+  // overwrite the saved token blob and encrypt new PRIVATE data
+  // under the wrong key. getFile already maps 404 to null.
 }
 /* Prove the password opens this repo's private data: the stored
    verifier when present, else a decrypt-probe of an existing
@@ -1091,7 +1116,18 @@ function verifyPassword(repo, keys, verifier) {
       });
     });
   });
-  if (!probe) return Promise.resolve("unknown");
+  if (!probe) {
+    // "Unknown" is only safe when the tables really loaded and
+    // hold no ciphertext (fresh database). A load error with no
+    // cache also yields zero records — that must fail closed.
+    var loadFailed = Object.keys(TABLES).some(function (name) {
+      return TABLES[name].repo === repo && S.data[name].error;
+    });
+    if (loadFailed) {
+      return Promise.reject(new Error("Could not load the private data in " + repo + " to verify the password. Nothing was changed — check the connection and sign in again."));
+    }
+    return Promise.resolve("unknown");
+  }
   return decryptValueAny(keys, probe.table, probe.record.id, probe.field, probe.value).then(function () {
     return true;
   }).catch(function () { return false; });
@@ -1113,7 +1149,7 @@ function unlock(password, token, sealKey) {
     if (repos.indexOf(TABLES[name].repo) === -1) repos.push(TABLES[name].repo);
   });
   if (typeof password !== "string" || password === "") return Promise.reject(new Error("Enter your password."));
-  var staged = { keys: {}, token: token || null, repos: {}, passwordOk: {}, weakPassword: false };
+  var staged = { keys: {}, token: token || null, repos: {}, passwordOk: {}, weakPassword: false, sealPriv: {} };
   var chain = Promise.resolve();
   repos.forEach(function (repo) {
     chain = chain.then(function () {
@@ -1170,19 +1206,9 @@ function unlock(password, token, sealKey) {
     });
     return Promise.all(verifications);
   }).then(function () {
-    // Everything verified: commit the staged sign-in.
-    S.keys = staged.keys;
-    S.repos = staged.repos;
-    S.passwordOk = staged.passwordOk;
-    repos.forEach(function (repo) {
-      clearLockout(repo);
-      var info = staged.repos[repo];
-      S.readOnly[repo] = !!(info && info.permissions && info.permissions.push === false);
-    });
-    S.signedIn = true;
-    var stores = repos.map(function (repo) { return storeTokenBlob(staged.keys[repo], staged.token); });
-    return Promise.all(stores);
-  }).then(function () {
+    // Verify the seal key BEFORE committing anything: a wrong
+    // seal key must leave no session and no overwritten token
+    // blob behind (sign-in is transactional).
     var provided = typeof sealKey === "string" ? sealKey.trim() : "";
     if (provided === "") return null;
     if (!isValidSealKey(provided)) {
@@ -1205,9 +1231,23 @@ function unlock(password, token, sealKey) {
         });
       });
       return Promise.all(checks).then(function (verified) {
-        verified.forEach(function (repo) { S.sealPriv[repo] = provided; });
+        verified.forEach(function (repo) { staged.sealPriv[repo] = provided; });
       });
     });
+  }).then(function () {
+    // Everything verified: commit the staged sign-in.
+    S.keys = staged.keys;
+    S.repos = staged.repos;
+    S.passwordOk = staged.passwordOk;
+    S.sealPriv = staged.sealPriv;
+    repos.forEach(function (repo) {
+      clearLockout(repo);
+      var info = staged.repos[repo];
+      S.readOnly[repo] = !!(info && info.permissions && info.permissions.push === false);
+    });
+    S.signedIn = true;
+    var stores = repos.map(function (repo) { return storeTokenBlob(staged.keys[repo], staged.token); });
+    return Promise.all(stores);
   }).then(function () {
     var replays = Object.keys(TABLES).map(function (name) { return replayQueue(TABLES[name]); });
     return Promise.all(replays);
@@ -1244,6 +1284,7 @@ function unlock(password, token, sealKey) {
     if (!err.network && !err.rateLimited) {
       repos.forEach(function (repo) { recordUnlockFailure(repo); });
     }
+    Object.keys(staged.keys).forEach(function (repo) { if (staged.keys[repo].dispose) staged.keys[repo].dispose(); });
     S.token = null;
     S.keys = {};
     S.passwordOk = {};
@@ -1262,6 +1303,7 @@ function armAutoLock() {
   }, AUTO_LOCK_MS);
 }
 function lock() {
+  Object.keys(S.keys).forEach(function (repo) { if (S.keys[repo].dispose) S.keys[repo].dispose(); });
   S.token = null;
   S.keys = {};
   S.sealPriv = {};
@@ -1306,6 +1348,7 @@ function changePassword(oldPassword, newPassword) {
                   recChain = recChain.then(function () {
                     if (record.deleted) { converted.push(record); return; }
                     var fields = Object.assign({}, record.fields);
+                    var changed = false;
                     var fieldChain = Promise.resolve();
                     table.fields.forEach(function (f) {
                       if (!f.private) return;
@@ -1315,16 +1358,22 @@ function changePassword(oldPassword, newPassword) {
                         if (isEncrypted(v)) {
                           return decryptValueAny(oldKeys, table, record.id, f.name, v).then(function (plain) {
                             return encryptValueV2(newKeys, table, record.id, f.name, plain);
-                          }).then(function (enc) { fields[f.name] = enc; });
+                          }).then(function (enc) { fields[f.name] = enc; changed = true; });
                         }
                         if (typeof v === "string") {
-                          return encryptValueV2(newKeys, table, record.id, f.name, v).then(function (enc) { fields[f.name] = enc; });
+                          return encryptValueV2(newKeys, table, record.id, f.name, v).then(function (enc) { fields[f.name] = enc; changed = true; });
                         }
                         throw new Error("PRIVATE field \\"" + f.name + "\\" of record " + record.id + " is damaged; password change aborted, nothing was written.");
                       });
                     });
                     return fieldChain.then(function () {
-                      converted.push({ id: record.id, created: record.created, updated: nowIso(), rev: (record.rev || 0) + 1, fields: fields });
+                      // Only records actually re-encrypted get a
+                      // rev bump; bumping sealed/unchanged records
+                      // manufactures merge conflicts with other
+                      // devices for no content change.
+                      converted.push(changed
+                        ? { id: record.id, created: record.created, updated: nowIso(), rev: (record.rev || 0) + 1, fields: fields }
+                        : record);
                     });
                   });
                 });
@@ -1337,16 +1386,28 @@ function changePassword(oldPassword, newPassword) {
               });
             });
             return tableChain.then(function () {
+              if (S.keys[repo] && S.keys[repo].dispose) S.keys[repo].dispose();
+              if (oldKeys.dispose) oldKeys.dispose();
               S.keys[repo] = newKeys;
               return storeTokenBlob(newKeys, S.token).then(function () {
-                return fetchSchema(repo).then(function (fresh) {
-                  if (fresh.text === null) return null;
-                  return makeVerifier(newKeys).then(function (verifier) {
-                    var parsed = JSON.parse(fresh.text);
-                    parsed.verifier = verifier;
-                    return putFile(repo, "schema.json", JSON.stringify(parsed, null, 2) + "\\n", "Rotate Kelik Data password verifier", fresh.sha);
+                // Tables already carry the new password; the
+                // verifier must land too or the next sign-in
+                // rejects the new password. Retry once on a
+                // SHA conflict with a fresh schema read.
+                function writeVerifier(attempt) {
+                  return fetchSchema(repo).then(function (fresh) {
+                    if (fresh.text === null) return null;
+                    return makeVerifier(newKeys).then(function (verifier) {
+                      var parsed = JSON.parse(fresh.text);
+                      parsed.verifier = verifier;
+                      return putFile(repo, "schema.json", JSON.stringify(parsed, null, 2) + "\\n", "Rotate Kelik Data password verifier", fresh.sha);
+                    });
+                  }).catch(function (err) {
+                    if (attempt < 1 && (err.status === 409 || err.status === 422)) return writeVerifier(attempt + 1);
+                    throw new Error("Records were re-encrypted with the new password, but the password verifier could not be updated (" + err.message + "). Sign in with the new password and run kelik db rotate-password again to finish.");
                   });
-                });
+                }
+                return writeVerifier(0);
               });
             });
           });
@@ -1625,7 +1686,9 @@ function renderTablePanel(panel) {
         // Spec 3.10 typed rendering: IMAGE cells show the image,
         // URL cells link. Only http(s) and relative paths are
         // honoured, whatever a hand-edited record contains.
-        var safe = /^(https?:\\/\\/|\\/|\\.\\/|\\.\\.\\/)/i.test(text) || /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(text);
+        // A leading "/" must not be "//" or "/\" — protocol-relative
+        // forms resolve cross-origin; backslashes/controls rejected.
+        var safe = !/[\\s\\\\\\u0000-\\u001f\\u007f]/.test(text) && (/^https?:\\/\\/[^/@\\s]+(\\/|$)/i.test(text) || /^\\/(?![\\/\\\\])/.test(text) || /^\\.\\.?\\//.test(text) || /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(text));
         if (f.type === "IMAGE" && text !== "" && safe && /\\.(png|jpe?g|gif|webp|svg|avif)([?#]|$)/i.test(text)) {
           cell.textContent = "";
           var img = el("img", "kd-img");

@@ -90,7 +90,12 @@ function deriveKey(password, base, userId) {
     .then(function (material) {
       return crypto.subtle.deriveBits({ name: "PBKDF2", salt: enc.encode(saltText), iterations: 600000, hash: "SHA-256" }, material, 256);
     })
-    .then(function (bits) { return crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]); })
+    .then(function (bits) {
+      return crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]).then(function (hkdfKey) {
+        new Uint8Array(bits).fill(0);
+        return hkdfKey;
+      });
+    })
     .then(function (hkdfKey) {
       return crypto.subtle.deriveKey(
         { name: "HKDF", hash: "SHA-256", salt: enc.encode(saltText), info: enc.encode(userId ? "kelik-field-v2-peruser" : "kelik-field-v2") },
@@ -134,9 +139,44 @@ function decryptValue(table, stored, aad, perUser) {
 
 /* Sealed queue submissions (same construction as the Supabase
    backend): ENCRYPTED fields seal to the owner's X25519 public
-   key; the owner imports the private half once. */
+   key; the owner imports the private half per page session. It
+   is kept in memory only — never localStorage, where any script
+   on the origin could read it and it would survive sign-out.
+   (Older versions stored it; that copy is purged on load.) */
 var sealPrivate = null;
-try { sealPrivate = localStorage.getItem("kelik-sql-sealkey"); } catch (e) {}
+try { localStorage.removeItem("kelik-sql-sealkey"); } catch (e) {}
+var x25519Ok = null;
+function x25519AvailableSql() {
+  if (!x25519Ok) {
+    x25519Ok = crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]).then(function () { return true; }).catch(function () { return false; });
+  }
+  return x25519Ok;
+}
+var SEAL_UNAVAILABLE_SQL = "This browser cannot seal private fields (WebCrypto X25519 is unavailable), so this submission was not sent — private details are never sent unsealed. Sign in and submit directly, or use a newer browser.";
+function importSealKeySql(b64text) {
+  var candidate = String(b64text || "").trim();
+  var raw;
+  try { raw = unb64(candidate); } catch (e) { return Promise.reject(new Error("seal key must be base64")); }
+  if (raw.length !== 32) return Promise.reject(new Error("seal key must be base64 encoding 32 bytes"));
+  return x25519AvailableSql().then(function (ok) {
+    if (!ok) throw new Error("This browser cannot unseal submissions (WebCrypto X25519 is unavailable). Use a newer browser.");
+    var basePoint = new Uint8Array(32);
+    basePoint[0] = 9;
+    return importSealPrivate(candidate).then(function (privateKey) {
+      return importSealPublic(b64(basePoint)).then(function (baseKey) {
+        return crypto.subtle.deriveBits({ name: "X25519", public: baseKey }, privateKey, 256);
+      });
+    }).then(function (bits) {
+      var derivedPublic = b64(new Uint8Array(bits));
+      var published = Object.keys(TABLES).map(function (n) { return TABLES[n].sealKey; }).filter(Boolean);
+      if (published.length > 0 && published.indexOf(derivedPublic) === -1) {
+        throw new Error("That seal key does not match the SEALKEY published for this site. Nothing was imported.");
+      }
+      sealPrivate = candidate;
+      return refreshAll().then(function () { return state(); });
+    });
+  });
+}
 function importSealPublic(b64text) {
   return crypto.subtle.importKey("raw", unb64(b64text.trim()), { name: "X25519" }, false, []);
 }
@@ -150,6 +190,7 @@ function importSealPrivate(b64text) {
 }
 function sealAesKey(shared, table) {
   return crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]).then(function (material) {
+    new Uint8Array(shared).fill(0);
     return crypto.subtle.deriveKey(
       { name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode("kelik-seal:" + baseOf(table)), info: new TextEncoder().encode("kelik-sealed-field-v2") },
       material,
@@ -160,8 +201,11 @@ function sealAesKey(shared, table) {
   });
 }
 function sealValue(table, aad, plain) {
-  return importSealPublic(table.sealKey).then(function (ownerPublic) {
-    return crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]).then(function (ephemeral) {
+  return x25519AvailableSql().then(function (ok) {
+    if (!ok) throw new Error(SEAL_UNAVAILABLE_SQL);
+    return importSealPublic(table.sealKey);
+  }).then(function (ownerPublic) {
+    return crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]).then(function (ephemeral) {
       return crypto.subtle.deriveBits({ name: "X25519", public: ownerPublic }, ephemeral.privateKey, 256).then(function (shared) {
         return sealAesKey(shared, table).then(function (key) {
           var iv = crypto.getRandomValues(new Uint8Array(12));
@@ -252,6 +296,7 @@ function signOut() {
   TOKENS = {};
   KEYS = {};
   KEYS_USER = {};
+  sealPrivate = null;
   saveSession();
   return refreshAll().then(function () { return state(); });
 }
@@ -839,11 +884,7 @@ window.KelikSql = {
   setStatus: setStatus,
   stats: fetchStats,
   refresh: refreshAll,
-  importSealKey: function (privateKey) {
-    sealPrivate = String(privateKey || "").trim();
-    try { localStorage.setItem("kelik-sql-sealkey", sealPrivate); } catch (e) {}
-    return refreshAll().then(function () { return state(); });
-  },
+  importSealKey: importSealKeySql,
 };
 })();`;
 //# sourceMappingURL=runtime.js.map
