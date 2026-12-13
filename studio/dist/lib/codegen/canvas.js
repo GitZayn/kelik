@@ -42,7 +42,7 @@
  */
 import { DATA_STRINGS, dataFormButton, dataSchemaByName, dataViewEditable, dataViewLabels, dataViewNote, dataViewTitle, effectiveSubmitMode, extractActions, extractApis, extractDataSchema, extractFunctions, extractPayments, extractSchedules, extractTriggers, joinHeaderLabel, labelFor, callLabel, payLabel, proofDataClaim, rowCallLabel, } from "../data/schema.js";
 import { DATA_CSS, buildDataRuntime, dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
-import { collectBindings, proofLiveClaim, substituteTemplate, } from "../live/model.js";
+import { proofLiveClaim, substituteTemplate, } from "../live/model.js";
 import { buildSupabaseRuntime } from "../data/supabase/runtime.js";
 import { buildSqlRuntime } from "../data/sql/runtime.js";
 import { HONEYPOT_FIELD, formConfig, proofFormsClaim } from "../forms.js";
@@ -50,6 +50,7 @@ import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisi
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtrasTags } from "../head-extras.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
+import { queryBindings } from "./query.js";
 import { customFallbackLabel, customHeightPx, customTitle, proofCustomClaim } from "../custom.js";
 import { REVEAL_KINDS, autoWidgetId, clickActionAttr, counterDecimals, counterFinalText, countdownFallbackDate, fieldSlug, interactionInventory, isValidId, parseClickAction, parseCountdownTarget, parseShowIf, proofInteractionsClaim, } from "../interactions/model.js";
 import { fontFaceCss, fontPreloads, googleFontsUrl } from "../assets/fonts.js";
@@ -251,7 +252,7 @@ function makeSceneBuildCtx(ast, assets, live) {
         assets,
         tabs: 0,
         acc: 0,
-        live: new Map((ast.page ? collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map((b) => [b.node, b])),
+        live: new Map((ast.page ? queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map((b) => [b.node, b])),
     };
 }
 const EMPTY_SCENE_CTX = {
@@ -4546,7 +4547,7 @@ export function generateCanvasFull(ast, registry, budgetBytes, edit, assets, req
                 effects: proofEffectsClaim(effectsInventory(ast)),
                 assets: assets ? proofAssetsClaim(ast, assets) : undefined,
                 live: ast.page
-                    ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
+                    ? proofLiveClaim(queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
                     : undefined,
                 custom: proofCustomClaim(ast),
             };

@@ -71,6 +71,27 @@ import {
   spacingSides,
   spacingProps,
   SPACING_UNITS,
+  listLayers,
+  renameLayer,
+  setLayerLocked,
+  assertUnlocked,
+  extractStyleProps,
+  applyStyleProps,
+  listClasses,
+  renameClass,
+  classDeleteWarning,
+  deleteClass,
+  editClassProps,
+  createHistory,
+  pushHistory,
+  jumpToHistory,
+  applyInlineTextEdit,
+  moveBlockIntoContainer,
+  listTemplates,
+  templateEditWarning,
+  applyTemplateEdit,
+  searchFonts,
+  applyFontToSource,
 } from "./lib/index.js";
 
 const CONTAINER_KINDS = new Set([
@@ -132,6 +153,25 @@ export function createBuilder(host, els) {
   // selected block ("self" = the block itself).
   let selectedPath = "self";
   let lastSelectedIndex = -1;
+  // Parity-remaining: named history panel, style clipboard, and
+  // the open "more tools" panel (classes / fonts / templates).
+  let panelHistory = createHistory("");
+  let styleClipboard = null;
+  let toolsOpen = "";
+  let fontQuery = "";
+  let templateEditFile = "";
+  const layerMap = () => {
+    const map = new Map();
+    try {
+      for (const layer of listLayers(host.getSource())) {
+        map.set(`${layer.section}|${layer.path}`, layer);
+      }
+    } catch { /* unparseable source: no layer meta */ }
+    return map;
+  };
+  const lockSvg = (locked) => locked
+    ? '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>';
   const eyeSvg = (open) => open
     ? '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>'
     : '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18"/><path d="M10.6 6.2A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3.2 3.6M6.6 6.9A16.6 16.6 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9"/></svg>';
@@ -257,6 +297,7 @@ export function createBuilder(host, els) {
   function undo() {
     const source = history.undo();
     if (source === null) return;
+    if (panelHistory.index > 0) panelHistory = { ...panelHistory, index: panelHistory.index - 1 };
     host.setSourceDirect(source);
     host.toast("Undone");
   }
@@ -264,8 +305,22 @@ export function createBuilder(host, els) {
   function redo() {
     const source = history.redo();
     if (source === null) return;
+    if (panelHistory.index < panelHistory.entries.length - 1) {
+      panelHistory = { ...panelHistory, index: panelHistory.index + 1 };
+    }
     host.setSourceDirect(source);
     host.toast("Redone");
+  }
+
+  /** Jump to a named step in the history panel. */
+  function jumpHistory(index) {
+    try {
+      panelHistory = jumpToHistory(panelHistory, index);
+    } catch (err) { host.toast(err.message); return; }
+    const entry = panelHistory.entries[panelHistory.index];
+    history.reset(entry.source);
+    host.setSourceDirect(entry.source);
+    host.toast(`History: ${entry.label}`);
   }
 
   /* ---------------- shell sync ---------------------------------- */
@@ -277,13 +332,21 @@ export function createBuilder(host, els) {
    */
   function sync() {
     loadVersions();
-    if (history.current !== host.getSource()) history.reset(host.getSource());
+    if (history.current !== host.getSource()) {
+      history.reset(host.getSource());
+      panelHistory = createHistory(host.getSource(), { label: "Open page" });
+    }
     renderBar();
   }
 
-  /** Record an edit Studio just applied, for undo/redo. */
+  /** Record an edit Studio just applied, for undo/redo + the
+   * named history panel (label from the edit kind). */
   function record(next, coalesceKey) {
     history.push(next, coalesceKey ? { coalesceKey } : {});
+    const label = coalesceKey
+      ? coalesceKey.split(":")[0].replace(/^./, (c) => c.toUpperCase()) + " edit"
+      : "Edit";
+    panelHistory = pushHistory(panelHistory, label, next, { coalesceWithinMs: 1500 });
   }
 
   /* ---------------- builder bar --------------------------------- */
@@ -380,6 +443,12 @@ export function createBuilder(host, els) {
 
   function blockAction(action, index) {
     const source = host.getSource();
+    // Locked layers refuse edit/delete/move in plain English.
+    try {
+      if (action === "del") assertUnlocked(source, index, "delete");
+      else if (action === "up" || action === "down") assertUnlocked(source, index, "move");
+      else if (action === "dup" || action === "paste") assertUnlocked(source, index, "edit");
+    } catch (err) { host.toast(err.message); return; }
     const count = listBlocks(source).length;
     if (action === "up" && index > 0) {
       host.applyEdit(() => moveBlock(source, index, index - 1), { select: index - 1 });
@@ -407,25 +476,77 @@ export function createBuilder(host, els) {
   }
 
   let clipboard = "";
+  function layerButtons(index, path, layer) {
+    const locked = layer?.locked === true;
+    const name = layer?.name ?? "";
+    return `<button class="nav-eye" type="button" data-layer-rename="${esc(path)}"
+        title="Rename this layer${name ? ` (now \u201c${esc(name)}\u201d)` : ""}" aria-label="Rename layer">Rename</button>
+      <button class="nav-eye${locked ? " nav-hidden" : ""}" type="button" data-layer-lock="${esc(path)}"
+        aria-pressed="${locked}" title="${locked ? "Unlock — locked blocks cannot be edited, deleted or moved" : "Lock — a locked block cannot be edited, deleted or moved until unlocked"}">${lockSvg(locked)}</button>`;
+  }
   function navigatorRows(index) {
     const node = listNavigator(host.getSource())[index];
     if (!node || node.children.length === 0) return "";
     const device = eyeDevice();
+    const layers = layerMap();
     const rows = [];
     const walk = (n) => {
       const visible = n.visibility[device];
       const isSel = index === host.getSelected() && selectedPath === n.path;
-      rows.push(`<div class="nav-row${isSel ? " nav-selected" : ""}" style="padding-left:${n.depth * 14}px">
-        <button class="nav-pick" type="button" data-nav-path="${esc(n.path)}" aria-pressed="${isSel}" title="Select this ${esc(n.kind)} element to style it">
-          <span class="kind-chip">${esc(n.kind)}</span> <span class="nav-label">${esc(n.label)}</span>
+      const layer = layers.get(`${index}|${n.path}`);
+      const display = layer?.name ? `${layer.name} (${n.kind})` : n.label;
+      rows.push(`<div class="nav-row${isSel ? " nav-selected" : ""}" draggable="true"
+        data-nav-drag="${esc(n.path)}" data-nav-kind="${esc(n.kind)}"
+        style="padding-left:${n.depth * 14}px"
+        title="Drag onto a container block to move this element inside it">
+        <button class="nav-pick" type="button" data-nav-path="${esc(n.path)}" aria-pressed="${isSel}" title="Select this ${esc(n.kind)} element to style it. Double-click text in the preview to edit it inline.">
+          <span class="kind-chip">${esc(n.kind)}</span> <span class="nav-label">${esc(display)}${layer?.locked ? " (locked)" : ""}</span>
         </button>
+        ${layerButtons(index, n.path, layer)}
         <button class="nav-eye${visible ? "" : " nav-hidden"}" type="button" data-nav-eye="${esc(n.path)}"
           aria-pressed="${!visible}" title="${visible ? "Hide" : "Show"} this element on ${device}">${eyeSvg(visible)}</button>
       </div>`);
       n.children.forEach(walk);
     };
     node.children.forEach(walk);
-    return `<div class="navigator" aria-label="Layers inside this block — click an element to style it, eye shows or hides it on ${device}">${rows.join("")}</div>`;
+    return `<div class="navigator" aria-label="Layers inside this block — click an element to style it, rename or lock it, drag it onto a container to move it inside, eye shows or hides it on ${device}">${rows.join("")}</div>`;
+  }
+
+  /** Drop the dragged block/element inside a container. */
+  function dropIntoContainer(section, path) {
+    const current = drag;
+    drag = null;
+    dropTarget = null;
+    clearDropMarks();
+    if (!current || (current.kind !== "element" && current.kind !== "block")) return;
+    const from = current.kind === "element"
+      ? { section: current.section, path: current.path }
+      : current.index;
+    // Append inside the container: a large index is clamped by
+    // the model to the child count via its range check, so ask
+    // for the current child count first.
+    let childCount = 0;
+    try {
+      const nav = listNavigator(host.getSource())[section];
+      const find = (n) => {
+        if (!n) return null;
+        if (n.path === path) return n;
+        for (const c of n.children) { const hit = find(c); if (hit) return hit; }
+        return null;
+      };
+      childCount = find(nav)?.children.length ?? 0;
+    } catch { childCount = 0; }
+    // Same-parent append: the model removes first, so the last
+    // valid slot is one less than the current child count.
+    if (typeof from === "object" && from.section === section && childCount > 0) {
+      const parent = from.path.includes(".")
+        ? from.path.slice(0, from.path.lastIndexOf(".")) : "self";
+      if (parent === path) childCount -= 1;
+    }
+    host.applyEdit(
+      () => moveBlockIntoContainer(host.getSource(), from, { section, path }, childCount),
+      { select: section, message: "Block moved inside the container" },
+    );
   }
 
   function renderBlocks() {
@@ -437,17 +558,22 @@ export function createBuilder(host, els) {
       wireListDrop(0);
       return;
     }
+    const layers = layerMap();
     els.sectionList.innerHTML = blocks
-      .map(
-        (b) => `
-      <article class="section-card${b.index === host.getSelected() ? " selected" : ""}" draggable="true" data-index="${b.index}" tabindex="0" role="button" aria-pressed="${b.index === host.getSelected()}" aria-label="Block ${b.index + 1}: ${esc(b.label)}. Enter selects, Alt plus arrow keys move, Delete removes.">
+      .map((b) => {
+        const layer = layers.get(`${b.index}|self`);
+        return `
+      <article class="section-card${b.index === host.getSelected() ? " selected" : ""}" draggable="true" data-index="${b.index}" data-kind="${esc(b.kind)}" tabindex="0" role="button" aria-pressed="${b.index === host.getSelected()}" aria-label="Block ${b.index + 1}: ${esc(layer?.name || b.label)}${layer?.locked ? " (locked)" : ""}. Enter selects, Alt plus arrow keys move, Delete removes. Drop a dragged element here to move it inside this block.">
         <div class="section-card-head">
-          <span class="drag-handle" title="Drag to reorder">${ICONS.grip}</span>
+          <span class="drag-handle" title="Drag to reorder, or onto another container to move inside it">${ICONS.grip}</span>
           <span class="kind-chip">${esc(b.kind)}</span>
-          <span class="section-label">${esc(b.label)}</span>
-        </div>
-        <div class="section-meta">${b.texts.length} editable text${b.texts.length === 1 ? "" : "s"}${b.hasImage ? " · image" : ""}</div>
-        ${navigatorRows(b.index)}
+          <span class="section-label">${esc(layer?.name || b.label)}${layer?.locked ? " (locked)" : ""}</span>
+          ${layerButtons(b.index, "self", layer)}
+        </div>`;
+      })
+      .map((html, i) => html + `
+        <div class="section-meta">${blocks[i].texts.length} editable text${blocks[i].texts.length === 1 ? "" : "s"}${blocks[i].hasImage ? " · image" : ""}</div>
+        ${navigatorRows(blocks[i].index)}
         <div class="section-actions">
           <button class="icon-btn" type="button" data-act="up" title="Move up">${ICONS.up} Up</button>
           <button class="icon-btn" type="button" data-act="down" title="Move down">${ICONS.down} Down</button>
@@ -456,14 +582,13 @@ export function createBuilder(host, els) {
           <button class="icon-btn" type="button" data-act="paste" title="Paste copied block after this one">Paste</button>
           <button class="icon-btn danger" type="button" data-act="del" title="Remove">${ICONS.trash} Remove</button>
         </div>
-      </article>`,
-      )
+      </article>`)
       .join("");
 
     els.sectionList.querySelectorAll(".section-card").forEach((card) => {
       const index = Number(card.dataset.index);
       card.addEventListener("click", (event) => {
-        if (event.target.closest("[data-act]") || event.target.closest(".navigator")) return;
+        if (event.target.closest("[data-act]") || event.target.closest(".navigator") || event.target.closest("[data-layer-rename],[data-layer-lock]")) return;
         selectElement(index, "self");
       });
       card.querySelectorAll("[data-nav-path]").forEach((btn) => {
@@ -483,6 +608,54 @@ export function createBuilder(host, els) {
             () => setElementVisibility(host.getSource(), index, path, device, !visible),
             { message: `${visible ? "Hidden" : "Shown"} on ${device}` },
           );
+        });
+      });
+      card.querySelectorAll("[data-layer-rename]").forEach((btn) => {
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const path = btn.dataset.layerRename;
+          const current = layerMap().get(`${index}|${path}`)?.name ?? "";
+          const name = prompt("Layer name (leave empty to clear it):", current);
+          if (name === null) return;
+          host.applyEdit(
+            () => renameLayer(host.getSource(), { section: index, path }, name.trim() === "" ? null : name),
+            { message: name.trim() === "" ? "Layer name cleared" : `Layer renamed to \u201c${name.trim()}\u201d` },
+          );
+        });
+      });
+      card.querySelectorAll("[data-layer-lock]").forEach((btn) => {
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const path = btn.dataset.layerLock;
+          const locked = layerMap().get(`${index}|${path}`)?.locked === true;
+          host.applyEdit(
+            () => setLayerLocked(host.getSource(), { section: index, path }, !locked),
+            { message: locked ? "Layer unlocked — it can be edited again" : "Layer locked — it cannot be edited, deleted or moved until unlocked" },
+          );
+        });
+      });
+      // Drag an element row onto a container card/row to move it inside.
+      card.querySelectorAll("[data-nav-drag]").forEach((row) => {
+        row.addEventListener("dragstart", (event) => {
+          event.stopPropagation();
+          drag = { kind: "element", section: index, path: row.dataset.navDrag };
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", `kelik-element:${index}:${row.dataset.navDrag}`);
+        });
+        row.addEventListener("dragend", () => { drag = null; clearDropMarks(); });
+        row.addEventListener("dragover", (event) => {
+          if (drag?.kind !== "element" && drag?.kind !== "block") return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = "move";
+          row.classList.add("drop-after");
+        });
+        row.addEventListener("dragleave", () => row.classList.remove("drop-after"));
+        row.addEventListener("drop", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          row.classList.remove("drop-after");
+          dropIntoContainer(index, row.dataset.navDrag);
         });
       });
       card.addEventListener("keydown", (event) => {
@@ -522,6 +695,13 @@ export function createBuilder(host, els) {
       });
       card.addEventListener("dragover", (event) => {
         if (drag === null) return;
+        if (drag.kind === "element") {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          card.classList.add("drop-after");
+          dropTarget = -1; // move inside this container
+          return;
+        }
         if (drag.kind === "block" && drag.index === index) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = drag.kind === "palette" ? "copy" : "move";
@@ -541,6 +721,9 @@ export function createBuilder(host, els) {
         clearDropMarks();
         if (current.kind === "palette") {
           insertAt(current.blockId, at);
+        } else if (current.kind === "element") {
+          drag = current;
+          dropIntoContainer(index, "self");
         } else {
           let to = at;
           if (current.index < to) to -= 1;
@@ -588,6 +771,176 @@ export function createBuilder(host, els) {
     const walk = (n) => { if (n.path === path) found = n; n.children.forEach(walk); };
     walk(root);
     return found;
+  }
+
+
+  /* ---- parity-remaining tools: layer/style, history, classes,
+   * fonts, templates (shared pure models from lib) ---- */
+  function renderBuilderTools(index, path) {
+    const source = host.getSource();
+    const layer = layerMap().get(`${index}|${path}`);
+    let classes = [];
+    try { classes = listClasses(source).filter((c) => !c.name.startsWith("studio-")); } catch { classes = []; }
+    const fonts = searchFonts(fontQuery).slice(0, 12);
+    let templates = [];
+    try { templates = listTemplates(host.getProjectFiles ? host.getProjectFiles() : {}); } catch { templates = []; }
+    const editingTemplate = templates.find((t) => t.file === templateEditFile);
+    return `
+    <div class="prop-group">
+      <h3>Layer &amp; style</h3>
+      <p class="prop-note">${layer?.name ? `Layer name: <strong>${esc(layer.name)}</strong>. ` : "This layer has no name yet — rename it in the navigator. "}${layer?.locked ? "It is <strong>locked</strong>: it cannot be edited, deleted or moved until you unlock it in the navigator." : "Lock it in the navigator to protect it from edits, deletion and moves."}</p>
+      <div class="section-actions">
+        <button class="icon-btn" type="button" data-copy-style>Copy style</button>
+        <button class="icon-btn" type="button" data-paste-style${styleClipboard ? "" : " disabled"}>Paste style</button>
+      </div>
+      <p class="prop-note">Copy style takes only the look (colours, spacing, type) — never the words, links or photos. Paste style replaces this element's look with the copied one.</p>
+      <p class="prop-note" data-tools-error role="alert"></p>
+    </div>
+    <div class="prop-group">
+      <h3>History</h3>
+      ${panelHistory.entries.length === 0
+        ? '<p class="prop-empty">No edits yet this session.</p>'
+        : `<ol class="history-list">${panelHistory.entries.map((entry, i) => `
+          <li><button class="icon-btn${i === panelHistory.index ? " nav-selected" : ""}" type="button" data-history-jump="${i}" aria-current="${i === panelHistory.index}">${esc(entry.label)} <span class="prop-note">${esc(entry.at.slice(11, 19))}</span></button></li>`).join("")}</ol>
+          <p class="prop-note">Click a step to jump back or forward to it. Editing after a jump starts a new branch.</p>`}
+    </div>
+    <div class="prop-group">
+      <h3>Classes manager</h3>
+      ${classes.length === 0
+        ? '<p class="prop-empty">No reusable classes on this page yet. Add one in Class &amp; ID above.</p>'
+        : classes.map((c) => `
+        <div class="shop-card">
+          <strong>.${esc(c.name)}</strong> <span class="prop-note">used ${c.usageCount} time(s)${c.pages.length ? ` on ${esc(c.pages.join(", "))}` : ""}${c.extends ? ` · extends .${esc(c.extends)}` : ""}</span>
+          <div class="prop-note">${esc(Object.entries(c.props).map(([k, v]) => `${k} ${v}`).join(" · ") || "No base props")}</div>
+          <div class="section-actions">
+            <button class="icon-btn" type="button" data-class-rename="${esc(c.name)}">Rename</button>
+            <button class="icon-btn" type="button" data-class-edit="${esc(c.name)}">Edit props</button>
+            <button class="icon-btn danger" type="button" data-class-delete="${esc(c.name)}">Delete</button>
+          </div>
+        </div>`).join("")}
+    </div>
+    <div class="prop-group">
+      <h3>Font library</h3>
+      <div class="prop-row"><label for="font-search">Search fonts</label>
+      <input class="prop-input" id="font-search" data-font-search type="search" value="${esc(fontQuery)}" placeholder="e.g. serif, Inter, mono"></div>
+      ${fonts.map((f) => `
+        <div class="shop-row"><span style="font-family:${esc(f.stack)}"><strong>${esc(f.family)}</strong></span>
+        <span class="prop-note">${esc(f.category)} · ${esc(f.source.kind)} · ${f.weights.join("/")}${f.note ? ` — ${esc(f.note)}` : ""}</span>
+        <span class="section-actions">
+          <button class="icon-btn" type="button" data-font-apply="${esc(f.family)}|${esc(f.source.kind)}|body">Use for body</button>
+          <button class="icon-btn" type="button" data-font-apply="${esc(f.family)}|${esc(f.source.kind)}|heading">Headings</button>
+        </span></div>`).join("") || '<p class="prop-empty">No fonts match that search.</p>'}
+    </div>
+    <div class="prop-group">
+      <h3>Templates</h3>
+      ${templates.length === 0
+        ? '<p class="prop-empty">No layout/header/footer templates in this project yet. Templates appear here when the project has layout or partial files.</p>'
+        : templates.map((t) => `
+        <div class="shop-row"><span><strong>${esc(t.name)}</strong> <span class="prop-note">${esc(t.kind)} · ${esc(t.file)} · used by ${t.usedBy.length} page(s)</span></span>
+        <button class="icon-btn" type="button" data-template-edit="${esc(t.file)}">Edit</button></div>`).join("")}
+      ${editingTemplate ? `
+        <p class="prop-note">${esc(templateEditWarning(editingTemplate))}</p>
+        <textarea class="prop-input" data-template-source rows="10" spellcheck="false">${esc(editingTemplate.source)}</textarea>
+        <div class="section-actions">
+          <button class="btn btn-small" type="button" data-template-save="${esc(editingTemplate.file)}">Save template</button>
+          <button class="icon-btn" type="button" data-template-cancel>Cancel</button>
+        </div>` : ""}
+    </div>`;
+  }
+
+  function wireBuilderTools(index, path) {
+    const err = (msg) => {
+      const el = els.propPanel.querySelector("[data-tools-error]");
+      if (el) el.textContent = msg;
+      host.toast(msg);
+    };
+    els.propPanel.querySelector("[data-copy-style]")?.addEventListener("click", () => {
+      try {
+        styleClipboard = extractStyleProps(host.getSource(), { section: index, path });
+        host.toast(`Style copied (${Object.keys(styleClipboard).length} prop(s)) — select another element and Paste style.`);
+        renderProps();
+      } catch (e) { err(e.message); }
+    });
+    els.propPanel.querySelector("[data-paste-style]")?.addEventListener("click", () => {
+      if (!styleClipboard) { err("Copy a style first."); return; }
+      host.applyEdit(
+        () => applyStyleProps(host.getSource(), styleClipboard, { section: index, path }),
+        { message: "Style pasted — words and links unchanged" },
+      );
+    });
+    els.propPanel.querySelectorAll("[data-history-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => jumpHistory(Number(btn.dataset.historyJump)));
+    });
+    els.propPanel.querySelectorAll("[data-class-rename]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const oldName = btn.dataset.classRename;
+        const next = prompt(`Rename class .${oldName} everywhere it is used:`, oldName);
+        if (!next || next.trim() === oldName) return;
+        host.applyEdit(() => renameClass(host.getSource(), oldName, next.trim()),
+          { message: `Class renamed to .${next.trim()}` });
+      });
+    });
+    els.propPanel.querySelectorAll("[data-class-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.classEdit;
+        const info = listClasses(host.getSource()).find((c) => c.name === name);
+        const current = Object.entries(info?.props ?? {}).map(([k, v]) => `${k}=${v}`).join(", ");
+        const input = prompt(`Edit .${name} props as PROP=value pairs (comma separated). Clear a value to remove it:`, current);
+        if (input === null) return;
+        const props = {};
+        for (const pair of input.split(",")) {
+          const at = pair.indexOf("=");
+          if (at > 0) props[pair.slice(0, at).trim().toUpperCase()] = pair.slice(at + 1).trim();
+        }
+        try {
+          host.applyEdit(() => editClassProps(host.getSource(), name, props),
+            { message: `Class .${name} updated` });
+        } catch (e) { err(e.message); }
+      });
+    });
+    els.propPanel.querySelectorAll("[data-class-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.classDelete;
+        const info = listClasses(host.getSource()).find((c) => c.name === name);
+        const warning = info ? classDeleteWarning(info) : `Delete class .${name}?`;
+        if (!confirm(`Risk warning: ${warning}\n\nContinue?`)) return;
+        host.applyEdit(() => deleteClass(host.getSource(), name),
+          { message: `Class .${name} deleted` });
+      });
+    });
+    const fontSearch = els.propPanel.querySelector("[data-font-search]");
+    fontSearch?.addEventListener("change", () => { fontQuery = fontSearch.value; renderProps(); });
+    els.propPanel.querySelectorAll("[data-font-apply]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [family, kind, target] = btn.dataset.fontApply.split("|");
+        const font = searchFonts("").find((f) => f.family === family && f.source.kind === kind);
+        if (!font) { err("That font is no longer in the library."); return; }
+        host.applyEdit(() => applyFontToSource(host.getSource(), font.family, font, { target }).source,
+          { message: `${family} applied to ${target === "heading" ? "headings" : "body text"} on this page` });
+      });
+    });
+    els.propPanel.querySelectorAll("[data-template-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => { templateEditFile = btn.dataset.templateEdit; renderProps(); });
+    });
+    els.propPanel.querySelector("[data-template-cancel]")?.addEventListener("click", () => {
+      templateEditFile = "";
+      renderProps();
+    });
+    els.propPanel.querySelector("[data-template-save]")?.addEventListener("click", (event) => {
+      const file = event.target.dataset.templateSave;
+      const source = els.propPanel.querySelector("[data-template-source]")?.value ?? "";
+      const files = host.getProjectFiles ? host.getProjectFiles() : {};
+      const template = listTemplates(files).find((t) => t.file === file);
+      if (!template) { err("That template was not found in this project."); return; }
+      if (!confirm(`Risk warning: ${templateEditWarning(template)}\n\nSave this template?`)) return;
+      try {
+        const result = applyTemplateEdit(files, file, source);
+        if (host.applyProjectFiles) host.applyProjectFiles(result.files);
+        templateEditFile = "";
+        host.toast(`Template "${template.name}" saved`);
+        renderProps();
+      } catch (e) { err(e.message); }
+    });
   }
 
   function renderProps() {
@@ -791,11 +1144,13 @@ export function createBuilder(host, els) {
       <textarea class="prop-input" data-custom-css rows="5" spellcheck="false" placeholder=".my-box { color: #123456; padding: 24px; }">${esc(readCustomCss(host.getSource()))}</textarea>
       <p class="prop-note">Scoped to your classes and stored in the page source. !important and external imports are refused; verify still checks contrast and speed.</p>
       <button class="btn btn-small" type="button" data-apply-css>Apply custom CSS</button>
-    </div>`;
+    </div>
+    ${renderBuilderTools(index, path)}`;
 
     els.propPanel.querySelectorAll("[data-block-act]").forEach((btn) => {
       btn.addEventListener("click", () => blockAction(btn.dataset.blockAct, index));
     });
+    wireBuilderTools(index, path);
 
     const classError = els.propPanel.querySelector("[data-class-error]");
     const classField = els.propPanel.querySelector("[data-class-field]");
@@ -1043,12 +1398,49 @@ export function createBuilder(host, els) {
         el.addEventListener(
           "click",
           (event) => {
+            if (event.target.isContentEditable) return;
             event.preventDefault();
             const hit = event.target.closest("[data-kelik-path]");
             selectElement(i, hit && el.contains(hit) ? hit.dataset.kelikPath : "self");
           },
           true,
         );
+        // Inline text editing: double-click a heading/paragraph/
+        // button in the preview, type, Enter or click away saves
+        // through applyInlineTextEdit (locked blocks refuse).
+        el.addEventListener("dblclick", (event) => {
+          const hit = event.target.closest("[data-kelik-path]");
+          if (!hit || !el.contains(hit)) return;
+          event.preventDefault();
+          const path = hit.dataset.kelikPath;
+          selectElement(i, path);
+          const original = hit.textContent;
+          hit.contentEditable = "true";
+          hit.focus();
+          const doc = hit.ownerDocument;
+          const range = doc.createRange();
+          range.selectNodeContents(hit);
+          const sel = doc.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          let done = false;
+          const commit = (save) => {
+            if (done) return;
+            done = true;
+            hit.contentEditable = "false";
+            const text = hit.textContent.trim();
+            if (!save || text === original.trim()) { hit.textContent = original; return; }
+            host.applyEdit(
+              () => applyInlineTextEdit(host.getSource(), { section: i, path }, text),
+              { message: "Text edited inline" },
+            );
+          };
+          hit.addEventListener("blur", () => commit(true), { once: true });
+          hit.addEventListener("keydown", (keyEvent) => {
+            if (keyEvent.key === "Enter") { keyEvent.preventDefault(); hit.blur(); }
+            if (keyEvent.key === "Escape") { hit.textContent = original; commit(false); hit.blur(); }
+          });
+        }, true);
       });
     };
     if (!frame.dataset.builderWired) {

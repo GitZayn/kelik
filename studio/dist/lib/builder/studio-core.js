@@ -188,6 +188,79 @@ function kindOf(node) {
             return node.kind.toUpperCase();
     }
 }
+/* ------------------------------------------------------------------ */
+/* Layer metadata preservation across print-based edits                */
+/* ------------------------------------------------------------------ */
+/**
+ * Navigator layer names/locks live in `// kelik:layer …` comment
+ * lines (see studio/builder-remaining.ts) and the printer strips
+ * comments, so a print-based edit would silently drop them.
+ * `preserveLayerMeta(before, after)` re-applies each comment to
+ * the block at the same section index + node path + kind in the
+ * printed source. That is exact for non-structural edits (text,
+ * props, CSS, classes, ids) — the ones wrapped below. Structural
+ * edits (move/delete/duplicate/insert) shift positions, so they
+ * deliberately do not re-apply positionally: a name could land
+ * on the wrong block. Those paths keep meta only when the edit
+ * itself is textual (drag-between-containers moves the comment
+ * with the block).
+ */
+const LAYER_COMMENT_RE = /^[ \t]*\/\/[ \t]*kelik:layer\b.*$/;
+function layerCommentsByAddress(source) {
+    const out = new Map();
+    let ast;
+    try {
+        ast = parseOrThrow(source);
+    }
+    catch {
+        return out;
+    }
+    if (ast.page?.body === null || ast.page?.body === undefined)
+        return out;
+    const lines = source.split("\n");
+    const walk = (node, section, path) => {
+        const before = lines[node.span.line - 2];
+        if (before !== undefined && LAYER_COMMENT_RE.test(before)) {
+            out.set(`${section}|${path}|${kindOf(node)}`, before.trim());
+        }
+        childList(node).forEach((child, i) => walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+    };
+    sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+    return out;
+}
+/** Re-apply layer comments from `before` onto printed `after`. */
+export function preserveLayerMeta(before, after) {
+    const wanted = layerCommentsByAddress(before);
+    if (wanted.size === 0)
+        return after;
+    let ast;
+    try {
+        ast = parseOrThrow(after);
+    }
+    catch {
+        return after;
+    }
+    if (ast.page?.body === null || ast.page?.body === undefined)
+        return after;
+    const lines = after.split("\n");
+    const inserts = [];
+    const walk = (node, section, path) => {
+        const comment = wanted.get(`${section}|${path}|${kindOf(node)}`);
+        if (comment !== undefined) {
+            const at = node.span.line - 1;
+            const indent = /^[ \t]*/.exec(lines[at] ?? "")?.[0] ?? "";
+            if (!LAYER_COMMENT_RE.test(lines[at - 1] ?? "")) {
+                inserts.push({ line: at, text: `${indent}${comment}` });
+            }
+        }
+        childList(node).forEach((child, i) => walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+    };
+    sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+    for (const insert of inserts.sort((a, b) => b.line - a.line)) {
+        lines.splice(insert.line, 0, insert.text);
+    }
+    return lines.join("\n");
+}
 /** String props Studio exposes as editable texts on prop-block nodes. */
 const EDITABLE_PROPS = new Set([
     "ALT",
@@ -425,7 +498,7 @@ export function setSectionText(source, sectionIndex, textPath, newText) {
             throw new Error(`Text path "${textPath}": this node has no ${name} prop to edit`);
         }
         upsertProp(withProps.props, name, newText, node.span ?? FALLBACK_SPAN);
-        return print(ast);
+        return preserveLayerMeta(source, print(ast));
     }
     if (field !== "text") {
         throw new Error(`Text path "${textPath}": unknown field "${field}"`);
@@ -472,7 +545,7 @@ export function setSectionText(source, sectionIndex, textPath, newText) {
         default:
             throw new Error(`Text path "${textPath}": this node has no editable text`);
     }
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
 }
 function propsRecord(props) {
     const out = {};
@@ -612,7 +685,7 @@ export function setElementProp(source, sectionIndex, nodePath, propName, value, 
     }
     if (breakpoint === undefined) {
         upsertProp(props, name, value, section.span ?? FALLBACK_SPAN);
-        return print(ast);
+        return preserveLayerMeta(source, print(ast));
     }
     const def = ensureStudioClass(page, section, sectionIndex, nodePath);
     const variant = def.variants[breakpoint] ?? {
@@ -623,14 +696,14 @@ export function setElementProp(source, sectionIndex, nodePath, propName, value, 
     upsertProp(variant.props, name, value, section.span ?? FALLBACK_SPAN);
     if (variant.props.length === 0)
         delete def.variants[breakpoint];
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
 }
 /* ------------------------------------------------------------------ */
 /* Round-trip, DATA tables, projects                                   */
 /* ------------------------------------------------------------------ */
 /** Parse and re-print a page source in canonical form. */
 export function roundTrip(source) {
-    return print(parseOrThrow(source));
+    return preserveLayerMeta(source, print(parseOrThrow(source)));
 }
 /** List the DATA tables declared on a page, with their fields. */
 export function listDataTables(source) {
@@ -1068,7 +1141,7 @@ export function setElementClasses(source, sectionIndex, nodePath, input) {
     for (const name of names)
         ensureClassDef(page, name, section.span ?? FALLBACK_SPAN);
     upsertProp(props, "CLASS", [...names, ...kept].join(" "), section.span ?? FALLBACK_SPAN);
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
 }
 /**
  * Set the element id on a block. Ids are unique per page: a duplicate
@@ -1095,7 +1168,7 @@ export function setElementId(source, sectionIndex, nodePath, id) {
         throw new Error(`Id "${value}" is already used on this page — ids must be unique so anchor links land in one place. Pick another id.`);
     }
     upsertProp(props, "ID", value, section.span ?? FALLBACK_SPAN);
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
 }
 const CSS_PROP_MAP = {
     color: "COLOR", background: "BACKGROUND", "background-color": "BACKGROUND",
@@ -1114,6 +1187,8 @@ const CSS_PROP_MAP = {
     "flex-direction": "DIRECTION", "justify-content": "JUSTIFY",
     "align-items": "ALIGNITEMS", "flex-wrap": "WRAP",
     "background-size": "BGSIZE", "background-position": "BGPOSITION",
+    transition: "TRANSITION", cursor: "CURSOR", position: "PLACEMENT",
+    top: "OFFSETOP", left: "OFFSETLEFT", right: "OFFSETRIGHT", bottom: "OFFSETBOTTOM",
 };
 /**
  * Scoped custom CSS: simple `.class { prop: value; }` rules are stored
@@ -1151,7 +1226,7 @@ export function applyCustomCss(source, css) {
             upsertProp(def.props, mapped, value, FALLBACK_SPAN);
         }
     }
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
 }
 /** Current scoped custom CSS, read back from STYLES class definitions. */
 export function readCustomCss(source) {
@@ -1264,6 +1339,35 @@ export const CSS_PANEL_GROUPS = [
             { prop: "OPACITY", label: "Opacity (0–1)", kind: "text", placeholder: "1" },
             { prop: "ZINDEX", label: "Z-index", kind: "text", placeholder: "1" },
             { prop: "REVEAL", label: "Reveal animation", kind: "select", options: ["", "fade", "slide", "zoom"] },
+        ],
+    },
+    {
+        id: "motion",
+        label: "Motion",
+        fields: [
+            { prop: "TRANSITION", label: "Transition", kind: "text", placeholder: "all 300ms ease" },
+            { prop: "SCALE", label: "Scale (1 = normal size)", kind: "text", placeholder: "1.05" },
+            { prop: "ROTATE", label: "Rotate", kind: "text", placeholder: "-2deg" },
+            { prop: "TRANSLATEX", label: "Move sideways (X)", kind: "text", placeholder: "12px" },
+            { prop: "TRANSLATEY", label: "Move up/down (Y)", kind: "text", placeholder: "-8px" },
+            { prop: "CURSOR", label: "Mouse cursor", kind: "select",
+                options: ["", "pointer", "default", "text", "grab", "not-allowed"],
+                optionLabels: { pointer: "Pointer (clickable)", default: "Default arrow", text: "Text", grab: "Grab (draggable)", "not-allowed": "Not allowed" } },
+            { prop: "REVEALDURATION", label: "Reveal duration (ms)", kind: "text", placeholder: "900" },
+            { prop: "REVEALDELAY", label: "Reveal delay (ms)", kind: "text", placeholder: "150" },
+        ],
+    },
+    {
+        id: "position",
+        label: "Position",
+        fields: [
+            { prop: "PLACEMENT", label: "Placement", kind: "select",
+                options: ["", "static", "relative", "absolute", "fixed", "sticky"],
+                optionLabels: { static: "Static (normal flow)", relative: "Relative (offset from its place)", absolute: "Absolute (placed by offsets)", fixed: "Fixed (stays on screen)", sticky: "Sticky (sticks when scrolling)" } },
+            { prop: "OFFSETOP", label: "Offset from top", kind: "text", placeholder: "16px" },
+            { prop: "OFFSETLEFT", label: "Offset from left", kind: "text", placeholder: "16px" },
+            { prop: "OFFSETRIGHT", label: "Offset from right", kind: "text", placeholder: "16px" },
+            { prop: "OFFSETBOTTOM", label: "Offset from bottom", kind: "text", placeholder: "16px" },
         ],
     },
 ];
@@ -1389,7 +1493,7 @@ export function applyElementCss(source, sectionIndex, css, device = "desktop", n
         if (variant.props.length === 0)
             delete def.variants[device];
     }
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
 }
 /** This element's custom CSS for one device, as declarations text. */
 export function readElementCss(source, sectionIndex, device = "desktop", nodePath = "self") {

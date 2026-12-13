@@ -96,6 +96,7 @@ import {
 } from "./lib/studio/versions.js";
 import { createBuilder } from "./builder.js";
 import { createParityScreens } from "./parity-screens.js";
+import { createRemainingScreens } from "./parity-remaining.js";
 
 /* ------------------------------------------------------------------ */
 /* Built-in demo project                                               */
@@ -519,6 +520,16 @@ const builder = createBuilder(
     toast: (message) => toast(message),
     isPhone: () => phoneQuery.matches,
     setView: (name) => setView(name),
+    getProjectFiles: () => buildFiles(),
+    applyProjectFiles: (files) => {
+      for (const page of state.pages) {
+        if (typeof files[page.file] === "string") page.source = files[page.file];
+      }
+      for (const [file, content] of Object.entries(files)) {
+        if (!state.pages.some((page) => page.file === file)) state.files[file] = content;
+      }
+      refresh();
+    },
     getPropTarget: () => state.propTarget,
     setPropTarget: (target) => {
       state.propTarget = target;
@@ -2094,6 +2105,62 @@ const parityScreens = createParityScreens({
   compileErrors: () => lastDiagnostics.filter((d) => d.severity === "error").length,
 });
 
+const remainingScreens = createRemainingScreens({
+  getState: () => state,
+  esc,
+  toast,
+  refresh: () => refresh(),
+  download,
+  openTab: (tab) => openStudioTab(tab),
+  getRole: () => (state.role === "public" ? "owner" : state.role),
+  themePresets: THEME_PRESETS,
+  applyThemePreset: (preset) => {
+    for (const page of state.pages) page.source = applyThemeToSource(page.source, preset);
+    try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
+    refresh();
+  },
+  getProjectFiles: () => buildFiles(),
+  dashboardCounts: () => {
+    const posts = hostedPostsLoad().posts;
+    const comments = manageCommentsStore();
+    const commentTotal = commentCounts(comments);
+    const bookings = (() => { try { return JSON.parse(localStorage.getItem("kelik-bookings") || "[]"); } catch { return []; } })();
+    return {
+      pages: state.pages.length,
+      posts: posts.filter((p) => p.status === "published").length,
+      draftPosts: posts.filter((p) => p.status === "draft").length,
+      media: Object.keys(state.files || {}).filter((f) => /^(assets|images)\//.test(f)).length,
+      comments: commentTotal.approved ?? commentTotal.total ?? 0,
+      pendingComments: commentTotal.pending ?? 0,
+      bookings: bookings.length,
+      users: 1,
+    };
+  },
+  dashboardActivity: () => {
+    const posts = hostedPostsLoad().posts;
+    return posts.slice(0, 8).map((post) => ({
+      id: `post-${post.slug}`,
+      kind: post.status === "published" ? "post-published" : "post-draft",
+      title: post.title,
+      actor: post.author || "",
+      at: post.updatedAt || new Date().toISOString(),
+      href: "#/posts",
+    }));
+  },
+  publishQuickDraft: (draft) => {
+    const store = hostedPostsLoad();
+    const slug = slugify(draft.title || "quick-draft");
+    store.posts = [{
+      slug, title: draft.title || "Untitled", body: draft.body, excerpt: "",
+      cover: "", coverAlt: "", categories: [], tags: [], author: "owner",
+      status: "published", publishAt: null, seoTitle: "", seoDescription: "",
+      updatedAt: new Date().toISOString(), featured: false,
+    }, ...store.posts.filter((p) => p.slug !== slug)];
+    hostedPostsSave(store);
+  },
+});
+remainingScreens.mountCommandPalette();
+
 /* ------------------------------------------------------------------ */
 /* Manage: users/roles, comments, posts depth, media, transfer        */
 /* Same shared models as editor Studio (src/studio/* via lib). This    */
@@ -2294,17 +2361,407 @@ function renderManage() {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Appearance hub + Posts admin depth                                  */
+/* Appearance groups the existing screens (Themes, Customizer /        */
+/* Global Styles, Menus, Widgets, Head & Footer) — no dead links,      */
+/* every card opens the real screen. Posts mirrors the shared pure     */
+/* model in src/studio/posts-admin.ts (search/filter/bulk/quick-edit/  */
+/* permalink/validation); hosted posts live in this browser until the  */
+/* website's own database Studio is connected — labelled, not faked.   */
+/* ------------------------------------------------------------------ */
+
+function openStudioTab(name) {
+  const btn = document.querySelector(`.tab-btn[data-tab="${name}"]`);
+  if (btn) { btn.click(); return true; }
+  switchTab(name);
+  return false;
+}
+
+function renderAppearance() {
+  const panel = $("#tab-appearance");
+  if (!panel) return;
+  const cards = [
+    ["themes", "Themes", "Six layout themes — layout, type scale, header and rhythm, not only colours. Import/export your own theme."],
+    ["design", "Customizer / Global Styles", "Brand colours, fonts, heading sizes, buttons, spacing and site identity, applied to every page."],
+    ["sitemenus", "Menus", "Named menus with nested items and custom links, assigned to header, footer, sidebar and mobile locations."],
+    ["widgets", "Widgets", "Small blocks around the page — text, links, contact details, an image or a menu — per widget area."],
+    ["headfooter", "Head & Footer", "Custom head links/meta and footer content, per page or site-wide, with a risk check before saving."],
+    ["theme-library", "Theme library", "Install themes, create a child theme, preview and activate with a risk check."],
+    ["site-editor", "Site editor", "Templates for home, single, archive and 404, plus header/footer parts and assignments."],
+  ];
+  panel.innerHTML =
+    `<p><strong>Appearance</strong> — everything that decides how your site looks, in one place. Each card opens the real screen; changes preview instantly and publish is verify-gated.</p>` +
+    `<div class="theme-grid">` +
+    cards.map(([tab, label, note]) =>
+      `<article class="theme-card"><strong style="display:block;font-size:18px">${esc(label)}</strong>` +
+      `<p>${esc(note)}</p>` +
+      `<button class="btn btn-small btn-primary" type="button" data-appearance-open="${tab}">Open ${esc(label)}</button></article>`).join("") +
+    `</div>`;
+  panel.querySelectorAll("[data-appearance-open]").forEach((btn) =>
+    btn.addEventListener("click", () => openStudioTab(btn.dataset.appearanceOpen)));
+}
+
+/* ----- Posts: local state (this browser) ----- */
+
+const HOSTED_POSTS_KEY = "kelik-hosted-posts-v1";
+let hostedPostsUi = { query: "", status: "all", category: "", editing: null, quick: null, selected: new Set() };
+
+function hostedPostsSeed() {
+  const existing = managePosts();
+  if (existing.length > 0) {
+    return { posts: existing.map((p) => ({ categories: [], tags: [], ...p })), revisions: [], sample: false };
+  }
+  const now = new Date().toISOString();
+  return {
+    sample: true,
+    revisions: [],
+    posts: [
+      { slug: "welcome-to-our-blog", title: "Welcome to our blog", body: "News, tips and stories from the team.", excerpt: "News, tips and stories from the team.", cover: "", coverAlt: "", categories: ["News"], tags: ["welcome"], author: "Site owner", status: "published", publishAt: null, seoTitle: "", seoDescription: "", updatedAt: now, featured: true },
+      { slug: "seasonal-tips", title: "Seasonal tips (scheduled)", body: "This post appears on its publish date.", excerpt: "", cover: "", coverAlt: "", categories: ["Guides"], tags: ["tips"], author: "Site owner", status: "published", publishAt: new Date(Date.now() + 7 * 864e5).toISOString(), seoTitle: "", seoDescription: "", updatedAt: now, featured: false },
+      { slug: "draft-idea", title: "Draft idea", body: "Still being written.", excerpt: "", cover: "", coverAlt: "", categories: ["News"], tags: [], author: "Site owner", status: "draft", publishAt: null, seoTitle: "", seoDescription: "", updatedAt: now, featured: false },
+    ],
+  };
+}
+
+function hostedPostsLoad() {
+  try {
+    const raw = localStorage.getItem(HOSTED_POSTS_KEY);
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (data && Array.isArray(data.posts)) return { revisions: [], sample: false, ...data };
+    }
+  } catch { /* local only */ }
+  return hostedPostsSeed();
+}
+
+function hostedPostsSave(store) {
+  try { localStorage.setItem(HOSTED_POSTS_KEY, JSON.stringify(store)); } catch { /* in-memory */ }
+}
+
+function postDisplayStatus(post, now = new Date()) {
+  if (post.status === "trash") return "trash";
+  if (post.status !== "published") return "draft";
+  if (!post.publishAt) return "live";
+  const at = Date.parse(post.publishAt);
+  return !Number.isNaN(at) && at <= now.getTime() ? "live" : "scheduled";
+}
+
+const POST_STATUS_LABELS = { live: "Live", scheduled: "Scheduled", draft: "Draft", trash: "Trash" };
+
+function hostedPostPermalink(post) {
+  return `blog/${(post.slug || "post").trim() || "post"}.html`;
+}
+
+function hostedPostsShown(posts) {
+  const ui = hostedPostsUi;
+  const terms = ui.query.toLowerCase().split(/\s+/).filter(Boolean);
+  return posts.filter((post) => {
+    const display = postDisplayStatus(post);
+    if (ui.status === "all" ? display === "trash" : display !== ui.status) return false;
+    if (ui.category && !(post.categories || []).some((c) => c.toLowerCase() === ui.category.toLowerCase())) return false;
+    if (terms.length) {
+      const hay = [post.title, post.slug, post.author, post.excerpt, post.body,
+        (post.categories || []).join(" "), (post.tags || []).join(" ")].join("\n").toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+function splitTerms(value) {
+  const seen = new Set(); const out = [];
+  for (const raw of String(value || "").split(",")) {
+    const term = raw.trim().replace(/\s+/g, " ");
+    if (!term || seen.has(term.toLowerCase())) continue;
+    seen.add(term.toLowerCase()); out.push(term);
+  }
+  return out;
+}
+
+function validateHostedPost(input, posts, originalSlug) {
+  const problems = [];
+  if (!input.title.trim()) problems.push("Give the post a title first.");
+  if (input.title.trim().length > 200) problems.push("The title is over 200 characters — shorten it.");
+  if (input.slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug)) {
+    problems.push(`The web address "${input.slug}" can only use lowercase letters, numbers and hyphens.`);
+  }
+  const clash = posts.find((p) => p.slug === input.slug && p.slug !== originalSlug);
+  if (input.slug && clash) problems.push(`Another post ("${clash.title}") already uses the web address "${input.slug}".`);
+  if ((input.excerpt || "").trim().length > 500) problems.push("The summary is over 500 characters — shorten it.");
+  if (input.categories.length > 10) problems.push("Use at most 10 categories per post.");
+  if (input.tags.length > 10) problems.push("Use at most 10 tags per post.");
+  if (input.publishAt && Number.isNaN(Date.parse(input.publishAt))) problems.push("The publish date is not a valid date.");
+  if (input.status === "published" && input.cover && !input.coverAlt.trim()) {
+    problems.push("Describe the featured image (alt text) before publishing — screen readers and search engines need it.");
+  }
+  return problems;
+}
+
+function renderPosts() {
+  const panel = $("#tab-posts");
+  if (!panel) return;
+  const store = hostedPostsLoad();
+  const posts = store.posts;
+  const ui = hostedPostsUi;
+  const counts = { all: 0, live: 0, scheduled: 0, draft: 0, trash: 0 };
+  for (const p of posts) { const d = postDisplayStatus(p); counts[d] += 1; if (d !== "trash") counts.all += 1; }
+  const categories = listCategories(posts.filter((p) => p.status !== "trash"));
+  const shown = hostedPostsShown(posts);
+  const editing = ui.editing === "__new__"
+    ? { slug: "", title: "", body: "", excerpt: "", cover: "", coverAlt: "", categories: [], tags: [], author: "", status: "draft", publishAt: null, seoTitle: "", seoDescription: "", featured: false }
+    : posts.find((p) => p.slug === ui.editing) || null;
+  const mediaPaths = Object.keys(state.files || {}).filter((path) => /^(assets|images)\//.test(path));
+  const dateLabel = (p) => {
+    const iso = p.publishAt || p.updatedAt;
+    const d = iso ? new Date(iso) : null;
+    return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+  };
+
+  const statusLinks = [["all", "All"], ["live", "Live"], ["scheduled", "Scheduled"], ["draft", "Drafts"], ["trash", "Trash"]]
+    .map(([id, label]) =>
+      `<button class="btn btn-small${ui.status === id ? " btn-primary" : ""}" type="button" data-post-status="${id}">${label} (${counts[id]})</button>`).join(" ");
+
+  const rows = shown.map((post) => {
+    const display = postDisplayStatus(post);
+    const quick = ui.quick === post.slug;
+    return `<tr>` +
+      `<td><input type="checkbox" data-post-check="${esc(post.slug)}"${ui.selected.has(post.slug) ? " checked" : ""} aria-label="Select ${esc(post.title)}"></td>` +
+      `<td><strong>${esc(post.title)}</strong>${post.featured ? " · Featured" : ""}<br><span class="prop-empty">${esc(hostedPostPermalink(post))}</span><br>` +
+      `<button class="btn btn-small" type="button" data-post-edit="${esc(post.slug)}">Edit</button> ` +
+      `<button class="btn btn-small" type="button" data-post-quick="${esc(post.slug)}">Quick Edit</button> ` +
+      (display === "trash"
+        ? `<button class="btn btn-small" type="button" data-post-restore="${esc(post.slug)}">Restore</button> `
+        : `<button class="btn btn-small" type="button" data-post-trash="${esc(post.slug)}">Trash</button> `) +
+      `<button class="btn btn-small btn-danger-ghost" type="button" data-post-delete="${esc(post.slug)}">Delete</button></td>` +
+      `<td>${esc(post.author || "—")}</td>` +
+      `<td>${esc((post.categories || []).join(", ") || "—")}</td>` +
+      `<td>${esc((post.tags || []).join(", ") || "—")}</td>` +
+      `<td>${POST_STATUS_LABELS[display]}</td>` +
+      `<td>${esc(dateLabel(post))}</td></tr>` +
+      (quick
+        ? `<tr><td colspan="7"><form data-quick-form="${esc(post.slug)}" class="shop-form">` +
+          `<label>Title <input name="title" value="${esc(post.title)}" required></label>` +
+          `<label>Slug <input name="slug" value="${esc(post.slug)}" required></label>` +
+          `<label>Status <select name="status">` +
+          [["draft", "Draft"], ["published", "Published"], ["trash", "Trash"]].map(([v, l]) =>
+            `<option value="${v}"${post.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+          `<label>Categories <input name="categories" value="${esc((post.categories || []).join(", "))}"></label>` +
+          `<label>Tags <input name="tags" value="${esc((post.tags || []).join(", "))}"></label>` +
+          `<span class="shop-actions"><button class="btn btn-primary btn-small" type="submit">Save quick edit</button>` +
+          `<button class="btn btn-small" type="button" data-quick-cancel>Cancel</button></span>` +
+          `<span class="prop-empty" data-quick-error></span></form></td></tr>`
+        : "");
+  }).join("");
+
+  const revisions = editing && ui.editing !== "__new__"
+    ? (store.revisions || []).filter((r) => r.slug === editing.slug).slice().reverse()
+    : [];
+
+  panel.innerHTML =
+    `<p><strong>Posts</strong> — write news and articles. Drafts stay private, scheduled posts appear on their date, trashed posts can be restored, and every live post gets its own page plus a spot in your RSS feed.</p>` +
+    `<p class="prop-empty">${store.sample ? "Sample posts shown so you can try the screen. " : ""}This hosted copy keeps posts in this browser until this website's own database Studio is connected — there, the same screen saves to your database.</p>` +
+    `<div class="shop-row"><span>${statusLinks}</span>` +
+    `<button class="btn btn-primary" type="button" id="postNew">Write a post</button></div>` +
+    `<div class="shop-row"><label>Search posts <input id="postSearch" type="search" value="${esc(ui.query)}" placeholder="Title, author, category, tag…"></label>` +
+    `<label>Category <select id="postCategory"><option value="">All categories</option>` +
+    categories.map((c) => `<option value="${esc(c.name)}"${ui.category === c.name ? " selected" : ""}>${esc(c.name)} (${c.count})</option>`).join("") +
+    `</select></label>` +
+    `<label>Bulk action <select id="postBulkAction"><option value="">Choose…</option>` +
+    `<option value="publish">Publish now</option><option value="draft">Move to Draft</option>` +
+    `<option value="trash">Move to Trash</option><option value="restore">Restore from Trash</option>` +
+    `<option value="delete">Delete for good</option></select></label>` +
+    `<button class="btn" type="button" id="postBulkApply">Apply to ticked</button></div>` +
+    (shown.length === 0
+      ? `<p class="prop-empty">${posts.length ? "No posts match." : "No posts yet — write your first one."}</p>`
+      : `<div style="overflow-x:auto"><table style="width:100%;min-width:640px;border-collapse:collapse;text-align:left">` +
+        `<thead><tr><th><input type="checkbox" id="postCheckAll" aria-label="Select all shown posts"></th>` +
+        `<th>Title</th><th>Author</th><th>Categories</th><th>Tags</th><th>Status</th><th>Date</th></tr></thead>` +
+        `<tbody>${rows}</tbody></table></div>`) +
+    (editing
+      ? `<h3>${ui.editing === "__new__" ? "Write a post" : "Edit post"}</h3>` +
+        `<form id="postEditorForm" class="shop-form">` +
+        `<label>Title <input name="title" value="${esc(editing.title)}" required></label>` +
+        `<label>Slug (web address) <input name="slug" value="${esc(editing.slug)}" placeholder="auto from the title"></label>` +
+        `<p class="prop-empty">Permalink preview: <code id="postPermalink">${esc(hostedPostPermalink(editing))}</code></p>` +
+        `<label>Post text <textarea name="body" rows="8">${esc(editing.body || "")}</textarea></label>` +
+        `<label>Excerpt (summary) <textarea name="excerpt" rows="2">${esc(editing.excerpt || "")}</textarea></label>` +
+        `<label>Featured image <select name="cover"><option value="">No featured image (placeholder)</option>` +
+        mediaPaths.map((path) => `<option value="${esc(path)}"${editing.cover === path ? " selected" : ""}>${esc(path)}</option>`).join("") +
+        (editing.cover && !mediaPaths.includes(editing.cover) ? `<option value="${esc(editing.cover)}" selected>${esc(editing.cover)}</option>` : "") +
+        `</select></label>` +
+        `<label>Featured image description (alt text) <input name="coverAlt" value="${esc(editing.coverAlt || "")}"></label>` +
+        `<label>Categories (comma separated) <input name="categories" value="${esc((editing.categories || []).join(", "))}"></label>` +
+        `<label>Tags (comma separated) <input name="tags" value="${esc((editing.tags || []).join(", "))}"></label>` +
+        `<label>Author <input name="author" value="${esc(editing.author || "")}"></label>` +
+        `<label>Status <select name="status">` +
+        [["draft", "Draft (private)"], ["published", "Published"], ["trash", "Trash"]].map(([v, l]) =>
+          `<option value="${v}"${editing.status === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+        `<label>Schedule (publish on) <input name="publishAt" type="datetime-local" value="${editing.publishAt ? esc(editing.publishAt.slice(0, 16)) : ""}"></label>` +
+        `<label>Search title (optional) <input name="seoTitle" value="${esc(editing.seoTitle || "")}"></label>` +
+        `<label>Search description (optional) <textarea name="seoDescription" rows="2">${esc(editing.seoDescription || "")}</textarea></label>` +
+        `<label><input type="checkbox" name="featured"${editing.featured ? " checked" : ""}> Featured post (shown first)</label>` +
+        `<p class="prop-empty" id="postEditorError" role="alert"></p>` +
+        `<span class="shop-actions"><button class="btn btn-primary" type="submit">Save post</button>` +
+        `<button class="btn" type="button" id="postEditorCancel">Cancel</button></span></form>` +
+        (ui.editing !== "__new__"
+          ? `<h3>Revisions</h3>` + (revisions.length === 0
+              ? `<p class="prop-empty">No revisions yet — one is recorded every time you save this post.</p>`
+              : `<ul>${revisions.map((r) =>
+                  `<li>${esc(new Date(r.savedAt).toLocaleString())} · ${esc(r.savedBy || "you")} · “${esc(r.post.title)}” ` +
+                  `<button class="btn btn-small" type="button" data-revision-restore="${esc(r.id)}">Restore</button></li>`).join("")}</ul>`)
+          : "")
+      : "");
+
+  const rerender = () => renderPosts();
+  panel.querySelectorAll("[data-post-status]").forEach((btn) =>
+    btn.addEventListener("click", () => { ui.status = btn.dataset.postStatus; ui.selected.clear(); rerender(); }));
+  $("#postSearch").addEventListener("input", (e) => {
+    ui.query = e.target.value;
+    const pos = e.target.selectionStart;
+    rerender();
+    const input = $("#postSearch"); input.focus(); input.setSelectionRange(pos, pos);
+  });
+  $("#postCategory").addEventListener("change", (e) => { ui.category = e.target.value; rerender(); });
+  $("#postNew").addEventListener("click", () => { ui.editing = "__new__"; ui.quick = null; rerender(); });
+  panel.querySelectorAll("[data-post-check]").forEach((box) =>
+    box.addEventListener("change", () => { box.checked ? ui.selected.add(box.dataset.postCheck) : ui.selected.delete(box.dataset.postCheck); }));
+  $("#postCheckAll")?.addEventListener("change", (e) => {
+    ui.selected = e.target.checked ? new Set(shown.map((p) => p.slug)) : new Set();
+    rerender();
+  });
+
+  const bulk = (action, slugs) => {
+    if (slugs.length === 0) { toast("Tick at least one post first."); return; }
+    const noun = slugs.length === 1 ? "post" : "posts";
+    const risk = {
+      publish: [`${slugs.length} ${noun} will go live straight away (any future schedule is cleared).`, "Visitors and search engines can see them once you publish the site."],
+      draft: [`${slugs.length} ${noun} will become private drafts.`, "Once you publish the site, visitors following old links will get a not-found page."],
+      trash: [`${slugs.length} ${noun} will move to Trash and stop showing on the site.`, "You can restore them from Trash until you delete them for good."],
+      restore: [`${slugs.length} ${noun} will move back to Drafts. They stay private until you publish them.`],
+      delete: [`${slugs.length} ${noun} will be deleted for good. This cannot be undone.`, "Visitors following old links will get a not-found page."],
+    }[action];
+    if (!riskConfirm(`Risk warning: ${action} ${slugs.length} ${noun}?`, risk)) return;
+    const now = new Date().toISOString();
+    if (action === "delete") {
+      store.posts = posts.filter((p) => !slugs.includes(p.slug));
+    } else {
+      store.posts = posts.map((p) => {
+        if (!slugs.includes(p.slug)) return p;
+        if (action === "publish") return { ...p, status: "published", publishAt: null, updatedAt: now };
+        if (action === "trash") return { ...p, status: "trash", updatedAt: now };
+        return { ...p, status: "draft", updatedAt: now }; // draft + restore
+      });
+    }
+    store.sample = false;
+    ui.selected.clear(); ui.editing = null; ui.quick = null;
+    hostedPostsSave(store); rerender();
+    toast(`Done — ${slugs.length} ${noun} updated.`);
+  };
+  $("#postBulkApply").addEventListener("click", () => {
+    const action = $("#postBulkAction").value;
+    if (!action) { toast("Choose a bulk action first."); return; }
+    bulk(action, [...ui.selected]);
+  });
+  panel.querySelectorAll("[data-post-trash]").forEach((btn) =>
+    btn.addEventListener("click", () => bulk("trash", [btn.dataset.postTrash])));
+  panel.querySelectorAll("[data-post-restore]").forEach((btn) =>
+    btn.addEventListener("click", () => bulk("restore", [btn.dataset.postRestore])));
+  panel.querySelectorAll("[data-post-delete]").forEach((btn) =>
+    btn.addEventListener("click", () => bulk("delete", [btn.dataset.postDelete])));
+  panel.querySelectorAll("[data-post-edit]").forEach((btn) =>
+    btn.addEventListener("click", () => { ui.editing = btn.dataset.postEdit; ui.quick = null; rerender(); }));
+  panel.querySelectorAll("[data-post-quick]").forEach((btn) =>
+    btn.addEventListener("click", () => { ui.quick = ui.quick === btn.dataset.postQuick ? null : btn.dataset.postQuick; rerender(); }));
+  panel.querySelector("[data-quick-cancel]")?.addEventListener("click", () => { ui.quick = null; rerender(); });
+  panel.querySelectorAll("[data-quick-form]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const slug = form.dataset.quickForm;
+      const data = new FormData(form);
+      const input = {
+        title: String(data.get("title") || ""), slug: String(data.get("slug") || "").trim().toLowerCase(),
+        status: String(data.get("status") || "draft"),
+        categories: splitTerms(data.get("categories")), tags: splitTerms(data.get("tags")),
+        excerpt: "", cover: "", coverAlt: "", publishAt: null,
+      };
+      const problems = validateHostedPost(input, posts, slug);
+      if (problems.length) { form.querySelector("[data-quick-error]").textContent = problems.join(" "); return; }
+      store.posts = posts.map((p) => p.slug === slug
+        ? { ...p, title: input.title.trim(), slug: input.slug, status: input.status, categories: input.categories, tags: input.tags, updatedAt: new Date().toISOString() }
+        : p);
+      store.sample = false; ui.quick = null;
+      hostedPostsSave(store); rerender(); toast("Quick edit saved.");
+    }));
+
+  const editorForm = $("#postEditorForm");
+  if (editorForm) {
+    editorForm.slug.addEventListener("input", () => {
+      $("#postPermalink").textContent = hostedPostPermalink({ slug: editorForm.slug.value.trim() });
+    });
+    $("#postEditorCancel").addEventListener("click", () => { ui.editing = null; rerender(); });
+    editorForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = new FormData(editorForm);
+      const originalSlug = ui.editing === "__new__" ? "" : ui.editing;
+      const title = String(data.get("title") || "");
+      let slug = String(data.get("slug") || "").trim().toLowerCase();
+      if (!slug) slug = title.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "post";
+      const publishRaw = String(data.get("publishAt") || "");
+      const input = {
+        title, slug, body: String(data.get("body") || ""), excerpt: String(data.get("excerpt") || ""),
+        cover: String(data.get("cover") || ""), coverAlt: String(data.get("coverAlt") || ""),
+        categories: splitTerms(data.get("categories")), tags: splitTerms(data.get("tags")),
+        author: String(data.get("author") || ""), status: String(data.get("status") || "draft"),
+        publishAt: publishRaw ? new Date(publishRaw).toISOString() : null,
+        seoTitle: String(data.get("seoTitle") || ""), seoDescription: String(data.get("seoDescription") || ""),
+        featured: data.get("featured") === "on",
+      };
+      const problems = validateHostedPost(input, posts, originalSlug);
+      if (problems.length) { $("#postEditorError").textContent = problems.join(" "); return; }
+      const saved = { ...input, title: title.trim(), updatedAt: new Date().toISOString() };
+      store.posts = originalSlug
+        ? posts.map((p) => (p.slug === originalSlug ? saved : p))
+        : [...posts, saved];
+      store.revisions = [...(store.revisions || []),
+        { id: `r-${Date.now().toString(36)}`, slug: saved.slug, savedAt: saved.updatedAt, savedBy: "you (this browser)", post: saved }]
+        .filter((r, i, all) => all.filter((x) => x.slug === r.slug).slice(-25).includes(r));
+      store.sample = false; ui.editing = saved.slug;
+      hostedPostsSave(store); rerender(); toast("Post saved — revision recorded.");
+    });
+    panel.querySelectorAll("[data-revision-restore]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const revision = (store.revisions || []).find((r) => r.id === btn.dataset.revisionRestore);
+        if (!revision) return;
+        if (!riskConfirm("Restore this revision?", [
+          `“${revision.post.title}” as saved ${new Date(revision.savedAt).toLocaleString()} will replace the current post.`,
+          "The restore itself is recorded as a new revision, so nothing is lost.",
+        ])) return;
+        const restored = { ...revision.post, slug: ui.editing, updatedAt: new Date().toISOString() };
+        store.posts = posts.map((p) => (p.slug === ui.editing ? restored : p));
+        store.revisions = [...(store.revisions || []),
+          { id: `r-${Date.now().toString(36)}`, slug: restored.slug, savedAt: restored.updatedAt, savedBy: "you (this browser)", post: restored }];
+        hostedPostsSave(store); rerender(); toast("Revision restored.");
+      }));
+  }
+}
+
+
 function switchTab(name) {
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.tab === name ? "true" : "false");
   });
-  ["diagnostics", "qa", "deploy", "data", "pages", "themes", "shop", "database", "inbox", "manage", "headfooter", "seo", "booking", "forms", "api", "health", "settings", "source"].forEach((tab) => {
-    $(`#tab-${tab}`).hidden = tab !== name;
+  ["dashboard", "content-types", "media-edit", "theme-library", "site-editor", "diagnostics", "qa", "deploy", "data", "pages", "posts", "appearance", "themes", "shop", "database", "inbox", "manage", "headfooter", "seo", "booking", "forms", "api", "health", "settings", "source"].forEach((tab) => {
+    const panel = $(`#tab-${tab}`);
+    if (!panel) return;
+    panel.hidden = tab !== name;
   });
   if (name === "qa") renderQa();
   if (name === "deploy") renderDeploy();
   if (name === "data") renderData();
   if (name === "pages") renderPages();
+  if (name === "posts") renderPosts();
+  if (name === "appearance") renderAppearance();
   if (name === "themes") renderThemes();
   if (name === "database") renderDatabase();
   if (name === "shop") renderShop();
@@ -2312,7 +2769,12 @@ function switchTab(name) {
   if (name === "manage") renderManage();
   if (name === "headfooter") renderHeadFooter();
   if (name === "seo") parityScreens.renderSeo();
-  if (name === "booking") parityScreens.renderBooking();
+  if (name === "dashboard") remainingScreens.renderDashboard();
+  if (name === "content-types") remainingScreens.renderContentTypes();
+  if (name === "media-edit") remainingScreens.renderMediaEdit();
+  if (name === "theme-library") remainingScreens.renderThemeLibrary();
+  if (name === "site-editor") remainingScreens.renderSiteEditor();
+  if (name === "booking") { parityScreens.renderBooking(); remainingScreens.renderBookingReminders(); }
   if (name === "forms") parityScreens.renderForms();
   if (name === "api") parityScreens.renderApi();
   if (name === "health") parityScreens.renderHealth();
