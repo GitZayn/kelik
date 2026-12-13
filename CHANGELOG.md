@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.20.18] — Create-website WhatsApp fix (2026-12-13)
+
+- Creating a website no longer fails with `"contact.whatsapp" must be a non-empty string` when a number was given (or WhatsApp left blank). Root cause: the create wizard had no WhatsApp field yet sent `whatsapp: ""`, and brief validation treated a blank optional field as an error. Blank optional fields are now simply absent; the wizard (editor Studio) and brief form (hosted Studio) both gained an optional WhatsApp field. Phone/WhatsApp numbers are normalised — spaces, dashes, brackets, leading `+` or `00`, and plain numbers (447482795329) all accepted — and a bad number now gets a plain-English message with an example instead of a schema error.
+
 ## [3.20.17] — Header Builder + Footer Builder (2026-12-13)
 
 - Design your own custom header and footer in both Studios: drag logo, menu, search, cart, social links, buttons, text and images into up to 4 columns, click to edit, sticky/transparent header, colours and spacing, mobile hamburger breakpoint/side/label, footer bottom line. Saved into the shared layout behind the build gate, so it appears on every page automatically. A theme's header/footer is only the starting point — the owner's design wins.

@@ -31,9 +31,6 @@ function isHexColour(value) {
 function isEmail(value) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
-function phoneDigits(value) {
-    return value.replace(/[^0-9]/g, "");
-}
 /**
  * Validate an unknown JSON value as an engine brief. Returns the
  * normalised brief (trimmed strings, defaults untouched) when there
@@ -57,16 +54,39 @@ export function validateBrief(input, knownTypes) {
         }
     }
     const str = (value, path, required = false) => {
-        if (value === undefined) {
+        // Optional fields left blank in a form ("" / whitespace / null) are
+        // simply absent — never an error. The create-website wizard sends
+        // every field, filled or not.
+        if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
             if (required)
-                err("KB1003", `Missing required field "${path}"`, path);
+                err("KB1003", `Please fill in "${path}" — it cannot be left blank.`, path);
             return undefined;
         }
-        if (typeof value !== "string" || value.trim() === "") {
-            err("KB1003", `"${path}" must be a non-empty string`, path);
+        if (typeof value !== "string") {
+            err("KB1003", `"${path}" should be text — please check it and try again.`, path);
             return undefined;
         }
         return value.trim();
+    };
+    // Phone / WhatsApp: accept text or a plain number (447482795329),
+    // normalise spaces, dashes, brackets, dots, a leading + or 00.
+    const phoneStr = (value, path, label) => {
+        if (value === undefined || value === null || (typeof value === "string" && value.trim() === ""))
+            return undefined;
+        const raw = typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : typeof value === "string" ? value.trim() : null;
+        if (raw === null || /[^0-9+\s().-]/.test(raw)) {
+            err("KB1006", `${label} number does not look right — please check it, for example +44 7123 456789.`, path);
+            return undefined;
+        }
+        let cleaned = raw.replace(/[\s().-]/g, "");
+        if (cleaned.startsWith("00"))
+            cleaned = `+${cleaned.slice(2)}`;
+        const digits = cleaned.replace(/[^0-9]/g, "");
+        if (digits.length < 7 || digits.length > 15 || (cleaned.includes("+") && !cleaned.startsWith("+"))) {
+            err("KB1006", `${label} number does not look complete — please check it, for example +44 7123 456789.`, path);
+            return undefined;
+        }
+        return cleaned;
     };
     const name = str(input.name, "name", true);
     const type = str(input.type, "type", true);
@@ -106,18 +126,12 @@ export function validateBrief(input, knownTypes) {
         }
         else {
             brief.contact = {
-                phone: str(input.contact.phone, "contact.phone"),
-                whatsapp: str(input.contact.whatsapp, "contact.whatsapp"),
+                phone: phoneStr(input.contact.phone, "contact.phone", "Phone"),
+                whatsapp: phoneStr(input.contact.whatsapp, "contact.whatsapp", "WhatsApp"),
                 email: str(input.contact.email, "contact.email"),
             };
-            for (const field of ["phone", "whatsapp"]) {
-                const value = brief.contact[field];
-                if (value !== undefined && phoneDigits(value).length < 7) {
-                    err("KB1006", `"contact.${field}" does not look like a phone number`, `contact.${field}`);
-                }
-            }
             if (brief.contact.email !== undefined && !isEmail(brief.contact.email)) {
-                err("KB1006", `"contact.email" is not a valid email address`, "contact.email");
+                err("KB1006", `Email address does not look right — please check it, for example hello@example.co.uk.`, "contact.email");
             }
         }
     }

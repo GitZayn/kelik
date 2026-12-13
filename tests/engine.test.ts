@@ -70,6 +70,43 @@ describe("brief validation", () => {
     for (const d of result.diagnostics) expect(d.path).toBeTypeOf("string");
   });
 
+  it("create-website wizard brief: blank optional contact fields are absent, not errors", () => {
+    // Regression 2026-12-13: wizard sent whatsapp:"" (no field existed)
+    // and creation failed even though a phone number was given.
+    const result = validateBrief({
+      name: "Quote Co", type: "trades", tagline: "", description: "  ", hoursText: "",
+      contact: { phone: "07729 820644", email: "", whatsapp: "" },
+      location: { city: "", areas: [] },
+      services: [{ name: "Boiler repair", price: "", description: "" }],
+    });
+    expect(result.ok).toBe(true);
+    expect(result.brief?.contact?.phone).toBe("07729820644");
+    expect(result.brief?.contact?.whatsapp).toBeUndefined();
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  it("normalises WhatsApp numbers: spaces, +, 00, dashes, brackets, plain number", () => {
+    for (const [input, expected] of [
+      ["+44 7482 795329", "+447482795329"],
+      ["0044 7482 795329", "+447482795329"],
+      ["(07729) 820-644", "07729820644"],
+      [447482795329, "447482795329"],
+      ["  +92 315 3289571 ", "+923153289571"],
+    ] as const) {
+      const result = validateBrief({ name: "X", type: "trades", contact: { whatsapp: input } });
+      expect(result.ok).toBe(true);
+      expect(result.brief?.contact?.whatsapp).toBe(expected);
+    }
+  });
+
+  it("bad WhatsApp number gets a friendly error, not a schema message", () => {
+    const result = validateBrief({ name: "X", type: "trades", contact: { whatsapp: "call me" } });
+    expect(result.ok).toBe(false);
+    const msg = result.diagnostics.find((d) => d.path === "contact.whatsapp")?.message ?? "";
+    expect(msg).toContain("WhatsApp number");
+    expect(msg).not.toContain("non-empty string");
+  });
+
   it("warns (not errors) when prices are missing — prices are never invented", () => {
     const result = validateBrief({
       name: "Quote Co",

@@ -11,13 +11,13 @@ readable blocks — `PAGE`, `HEAD`, `BODY`, `H1`, `BUTTON` — and the Kelik
 compiler turns them into single self-contained files that run in any
 browser.
 
-Compiler 3.20.17 implements spec 3.20. Kelik is two distinct
+Compiler 3.20.18 implements spec 3.20. Kelik is two distinct
 layers: the **Kelik language** (agent-safe programming language,
 compiler/engine, grammar, guarantees, MCP and CLI) and **Kelik
 CMS/Studio** (the visual admin app built on the language, with
 Kelik Builder and Shop management inside it). Release status:
-npm `latest` is **3.20.16**; **3.20.17 is in this repo, pending
-publish**. New in 3.20.17: Header Builder + Footer Builder — design your own custom header/footer, drag logo/menu/search/cart/social/button/text/image into columns, sticky/transparent, colours/spacing, mobile hamburger settings, applies to every page; theme header/footer is only the starting point. 3.20.16 was: display conditions and popup triggers/rules, align-self/order/mask and gradient/font pickers, full-page Builder canvas with zoom, themes that restructure the homepage with their own generated images. 3.20.15 was: a Builder anyone can use — drag blocks onto the page, section handles, replace photos by clicking, start by describing your business or importing a website address; and six complete themes, each with its own layout, header, footer, sections, images and type.
+npm `latest` is **3.20.17**; **3.20.18 is in this repo, pending
+publish**. New in 3.20.18: create-website WhatsApp fix — blank optional fields no longer block creation, WhatsApp field added to both Studios, numbers normalised (+/00/spaces/plain number), friendly errors. 3.20.17 was: Header Builder + Footer Builder — design your own custom header/footer, drag logo/menu/search/cart/social/button/text/image into columns, sticky/transparent, colours/spacing, mobile hamburger settings, applies to every page; theme header/footer is only the starting point. 3.20.16 was: display conditions and popup triggers/rules, align-self/order/mask and gradient/font pickers, full-page Builder canvas with zoom, themes that restructure the homepage with their own generated images. 3.20.15 was: a Builder anyone can use — drag blocks onto the page, section handles, replace photos by clicking, start by describing your business or importing a website address; and six complete themes, each with its own layout, header, footer, sections, images and type.
 website — the shared layout (defined once in Studio Appearance →
 Site editor / Head & Footer) now applies automatically to every
 page, post, archive, single, 404, search and shop page; editing
@@ -172,7 +172,7 @@ Why that matters, in order:
 
 Kelik was created by Zain (Zee Developers). The language is specified in
 [`docs/SPEC.md`](docs/SPEC.md) (spec 3.20); the compiler in this
-repo is version 3.20.17 (npm `latest`: 3.20.16, see above).
+repo is version 3.20.18 (npm `latest`: 3.20.17, see above).
 
 Nothing here is claimed on trust: features ship behind the test suite,
 deterministic proof records and QA gates described below, and
@@ -189,7 +189,7 @@ kelik compile your-page.kelik
 kelik editor        # Kelik Studio on localhost
 ```
 
-From this repo (3.20.17, pending publish):
+From this repo (3.20.18, pending publish):
 
 ```sh
 npm install

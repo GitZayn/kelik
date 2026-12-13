@@ -716,6 +716,8 @@
         phone.addEventListener("input", function () { brief.contact.phone = phone.value; });
         var email = textInput(brief.contact.email, { placeholder: "hello@example.co.uk" });
         email.addEventListener("input", function () { brief.contact.email = email.value; });
+        var whatsapp = textInput(brief.contact.whatsapp, { placeholder: "+44 7123 456789 (optional)" });
+        whatsapp.addEventListener("input", function () { brief.contact.whatsapp = whatsapp.value; });
         var city = textInput(brief.location.city, { placeholder: "Town or city" });
         city.addEventListener("input", function () { brief.location.city = city.value; });
         var areas = textInput(brief.location.areas.join(", "), { placeholder: "Areas covered, separated by commas" });
@@ -723,6 +725,7 @@
         var hours = textInput(brief.hoursText, { placeholder: "e.g. Monday to Saturday, 8am to 8pm" });
         hours.addEventListener("input", function () { brief.hoursText = hours.value; });
         body.appendChild(field("Phone", phone));
+        body.appendChild(field("WhatsApp (optional)", whatsapp, "Leave blank if you do not use WhatsApp for the business."));
         body.appendChild(field("Email", email));
         body.appendChild(field("Town / city", city));
         body.appendChild(field("Areas covered", areas));
@@ -779,6 +782,9 @@
               err.appendChild(alertBox("info", "Building your website…"));
               var clean = JSON.parse(JSON.stringify(brief));
               clean.services = clean.services.filter(function (s) { return s.name.trim(); });
+              ["tagline", "description", "hoursText"].forEach(function (k) { if (!String(clean[k] || "").trim()) delete clean[k]; });
+              ["phone", "email", "whatsapp"].forEach(function (k) { if (!String(clean.contact[k] || "").trim()) delete clean.contact[k]; });
+              if (!String(clean.location.city || "").trim()) delete clean.location.city;
               api("/api/sites/create", { method: "POST", body: { brief: clean } }).then(function (data) {
                 if (!data.ok) { clear(err); err.appendChild(alertBox("bad", data.error)); return; }
                 onCreated(data);

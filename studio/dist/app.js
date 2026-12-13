@@ -4708,6 +4708,7 @@ function init() {
       },
       contact: {
         phone: String(data.get("phone") ?? "").trim() || undefined,
+        whatsapp: String(data.get("whatsapp") ?? "").trim() || undefined,
         email: String(data.get("email") ?? "").trim() || undefined,
       },
       services,
