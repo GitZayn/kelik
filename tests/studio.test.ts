@@ -250,10 +250,12 @@ describe("setSectionProp", () => {
     expect(compileErrors(restyled)).toEqual([]);
   });
 
-  it("refuses style props on a non-container section", () => {
+  it("styles a leaf section directly (batch 2 nested element styling)", () => {
     const withLeaf = insertSnippet(BASE, 0, 'H2 "Loose heading"\n');
     expect(listSections(withLeaf)[0]?.kind).toBe("H2");
-    expect(() => setSectionProp(withLeaf, 0, "COLOR", "#111111")).toThrow(/container/);
+    const styled = setSectionProp(withLeaf, 0, "COLOR", "#111111");
+    expect(getSectionStyleProps(styled, 0).base.COLOR).toBe("#111111");
+    expect(compileErrors(styled)).toEqual([]);
   });
 });
 
