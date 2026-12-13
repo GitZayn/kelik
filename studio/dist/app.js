@@ -62,6 +62,7 @@ import {
   validateHeaderFooterDesign,
   applyBadgeToSource,
   applyThemeStructureToSource,
+  themeGlobalStyles,
   badgeFromSource,
   STUDIO_ROLES,
   ROLE_LABELS,
@@ -3224,10 +3225,23 @@ function themeStyleForSource(source, preset) {
     "    END",
     "  END STYLE",
   ].join("\n");
-  if (/^  STYLE$[\s\S]*?^  END STYLE$/m.test(source)) {
-    return source.replace(/^  STYLE$[\s\S]*?^  END STYLE$/m, style);
+  // Replace the existing STYLE block whatever indent the page
+  // uses (canonical 2-space, editor-installed 0, hand-written 4):
+  // matching only "  STYLE" left the old block in place and added
+  // a second one, so both themes' styles overlapped.
+  const existing = /^([ \t]*)STYLE[ \t]*$[\s\S]*?^[ \t]*END STYLE[ \t]*$/m.exec(source);
+  if (existing) {
+    const indent = existing[1];
+    const reindented = style.split("\n")
+      .map((line) => indent + line.replace(/^  /, "")).join("\n");
+    return source.replace(existing[0], reindented);
   }
-  return source.replace(/^  BODY$/m, style + "\n  BODY");
+  const body = /^([ \t]*)BODY[ \t]*$/m.exec(source);
+  if (!body) return source;
+  const indent = body[1];
+  const reindented = style.split("\n")
+    .map((line) => indent + line.replace(/^  /, "")).join("\n");
+  return source.replace(body[0], reindented + "\n" + body[0]);
 }
 
 /* Classic page editor state + hosted page meta (status, visibility,
@@ -3425,24 +3439,98 @@ function renderPages() {
     return;
   }
 
+  /* Localhost Pages screen: sub, Add New Page, then one card
+   * per page with menu label / show-in-menus / order — Save
+   * menu writes the header menu (Menus screen shows the same
+   * menu; Apply there writes it into every page). */
+  const menuOrder = state.pages.map((page, i) => i).sort((a, b) =>
+    (metaAll[state.pages[a].file]?.menuOrder ?? a) - (metaAll[state.pages[b].file]?.menuOrder ?? b));
   panel.innerHTML =
-    `<div class="classic-head"><h2>Pages</h2>` +
-    `<button class="btn btn-primary btn-small" type="button" id="pageNew">Add New Page</button></div>` +
-    `<p>Every page of this site. Edit opens the classic editor; Visual mode edits on the Builder canvas. New pages join the menu automatically when published.</p>` +
-    state.pages.map((page, i) =>
-      `<p class="shop-row"><span><strong>${esc(page.name)}</strong> — ${esc(page.path)}${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}${metaAll[page.file]?.status === "draft" ? " · Draft" : ""}</span>` +
+    `<p class="screen-sub">Add a page, edit pages in the classic editor or visually in the Builder, and choose which appear in your website menus and in what order. The safety check makes sure no link breaks.</p>` +
+    `<div class="shop-actions"><button class="btn btn-primary" type="button" id="pageNew">Add New Page</button>` +
+    `<span class="prop-empty">or pick Edit on a page below</span></div>` +
+    menuOrder.map((i, pos) => {
+      const page = state.pages[i];
+      const meta = metaAll[page.file] || {};
+      return `<div class="studio-card page-menu-card">` +
+      `<div class="shop-row"><strong>${esc(page.path)}</strong>${i === 0 ? " · home page" : ""}${i === state.current ? " · open now" : ""}${meta.status === "draft" ? " · Draft" : ""}` +
       `<span class="shop-row-actions">` +
-      `<button class="btn btn-small" type="button" data-edit-page="${i}">Edit</button>` +
+      `<button class="btn btn-small" type="button" data-menu-page-move="up:${i}" ${pos === 0 ? "disabled" : ""} aria-label="Move ${esc(page.name)} up in the menu">↑</button>` +
+      `<button class="btn btn-small" type="button" data-menu-page-move="down:${i}" ${pos === menuOrder.length - 1 ? "disabled" : ""} aria-label="Move ${esc(page.name)} down in the menu">↓</button>` +
+      `<button class="btn btn-small btn-primary" type="button" data-edit-page="${i}">Edit</button>` +
       `<button class="btn btn-small" type="button" data-open-page="${i}">Open in Builder</button>` +
       `<button class="btn btn-small" type="button" data-duplicate-page="${i}">Duplicate</button>` +
-      `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-page="${i}" ${i === 0 || state.pages.length === 1 ? "disabled" : ""}>Delete</button>` +
-      `</span></p>`).join("") +
+      `<button class="btn btn-small btn-danger-ghost" type="button" data-delete-page="${i}" ${i === 0 || state.pages.length === 1 ? "disabled" : ""}>Delete page</button>` +
+      `</span></div>` +
+      `<label class="page-menu-label">Menu label <input type="text" data-menu-label="${i}" value="${esc(meta.menuLabel || page.name)}"></label>` +
+      `<label class="check-line"><input type="checkbox" data-menu-show="${i}"${meta.menuShow === false ? "" : " checked"}> Show in menus</label>` +
+      `</div>`;
+    }).join("") +
+    `<div class="shop-actions"><button class="btn btn-primary" type="button" id="pageMenuSave">Save menu</button></div>` +
     `<h3>Add a page</h3><form id="addPageForm" class="shop-form">` +
     `<label>Page title <input name="title" type="text" required placeholder="Contact"></label>` +
     `<label>Start from <select name="from"><option value="blank">Blank page</option>` +
     state.pages.map((page, i) => `<option value="${i}">Copy of ${esc(page.name)}</option>`).join("") +
     `</select></label><div class="shop-actions"><button class="btn btn-primary" type="submit">Add page</button></div></form>`;
   $("#pageNew").addEventListener("click", () => { pagesUi.editing = "__new__"; renderPages(); panel.closest(".bottom")?.scrollTo(0, 0); $("#pageTitle")?.focus(); });
+  const readMenuForm = () => {
+    const all = pageMetaLoad();
+    panel.querySelectorAll("[data-menu-label]").forEach((input) => {
+      const page = state.pages[Number(input.dataset.menuLabel)];
+      all[page.file] = { ...(all[page.file] || {}), menuLabel: input.value.trim() || page.name };
+    });
+    panel.querySelectorAll("[data-menu-show]").forEach((box) => {
+      const page = state.pages[Number(box.dataset.menuShow)];
+      all[page.file] = { ...(all[page.file] || {}), menuShow: box.checked };
+    });
+    return all;
+  };
+  panel.querySelectorAll("[data-menu-page-move]").forEach((btn) => btn.addEventListener("click", () => {
+    const [direction, indexText] = btn.dataset.menuPageMove.split(":");
+    const all = readMenuForm();
+    const order = state.pages.map((page, i) => i).sort((a, b) =>
+      (all[state.pages[a].file]?.menuOrder ?? a) - (all[state.pages[b].file]?.menuOrder ?? b));
+    const at = order.indexOf(Number(indexText));
+    const swap = direction === "up" ? at - 1 : at + 1;
+    if (swap < 0 || swap >= order.length) return;
+    [order[at], order[swap]] = [order[swap], order[at]];
+    order.forEach((pageIndex, pos) => {
+      const page = state.pages[pageIndex];
+      all[page.file] = { ...(all[page.file] || {}), menuOrder: pos };
+    });
+    pageMetaSave(all);
+    renderPages();
+  }));
+  $("#pageMenuSave")?.addEventListener("click", () => {
+    const all = readMenuForm();
+    pageMetaSave(all);
+    /* Sync the header menu the Menus screen manages, so both
+     * screens show one menu. Apply (Menus screen) writes it
+     * into every page. */
+    const shown = state.pages.map((page, i) => i)
+      .sort((a, b) => (all[state.pages[a].file]?.menuOrder ?? a) - (all[state.pages[b].file]?.menuOrder ?? b))
+      .filter((i) => all[state.pages[i].file]?.menuShow !== false);
+    const tools = state.siteTools || {};
+    const menusState = tools.menus || { menus: [], locations: { header: null, footer: null, sidebar: null, mobile: null } };
+    let menu = menusState.menus.find((m) => m.id === menusState.locations.header)
+      || menusState.menus.find((m) => m.name === "Main menu");
+    if (!menu) {
+      menu = { id: "main-menu", name: "Main menu", items: [] };
+      menusState.menus = [...menusState.menus, menu];
+    }
+    menu.items = shown.map((i) => ({
+      id: `page-${state.pages[i].file.replace(/[^a-z0-9]+/gi, "-")}`,
+      label: all[state.pages[i].file]?.menuLabel || state.pages[i].name,
+      url: state.pages[i].path,
+      kind: "page",
+      children: [],
+    }));
+    menusState.locations = { ...menusState.locations, header: menu.id };
+    state.siteTools = { ...tools, menus: menusState };
+    save();
+    toast("Menu saved — open Menus and Apply to write it into every page");
+    renderPages();
+  });
   panel.querySelectorAll("[data-edit-page]").forEach((btn) => btn.addEventListener("click", () => {
     pagesUi.editing = Number(btn.dataset.editPage); renderPages(); panel.closest(".bottom")?.scrollTo(0, 0);
   }));
@@ -3526,12 +3614,29 @@ function themeMockHtml(preset, large = false) {
     `<span>© Your business</span><span aria-hidden="true">Home · Contact · Privacy</span></div></div>`;
 }
 
+/** Keep Customizer / Global Styles in step with the applied
+ * theme (shared themeGlobalStyles): the previous theme's
+ * colours/fonts must not stamp back over the new theme on the
+ * next customizer save. Identity, custom CSS and uploaded
+ * fonts are preserved. */
+function syncGlobalStylesToTheme(preset) {
+  state.siteTools = {
+    ...(state.siteTools || {}),
+    globalStyles: themeGlobalStyles(
+      preset,
+      { ...preset.palette, onBrand: themeOnBrand(preset) },
+      state.siteTools?.globalStyles,
+    ),
+  };
+}
+
 async function applyThemePresetConfirmed(preset) {
   if (!riskConfirm(`Apply the "${preset.name}" theme?`, [themeRiskWarning(preset)])) return false;
   await installThemeArtwork(preset);
   state.pages.forEach((page, index) => {
     page.source = applyThemeToSource(page.source, preset, themeOptionsForPage(page, index));
   });
+  syncGlobalStylesToTheme(preset);
   try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
   themePreviewId = null;
   refresh(); renderThemes();
@@ -3681,7 +3786,7 @@ function renderDatabase() {
   connectBox.innerHTML =
     `<h3>Connect your website's Studio server</h3>
      <p>Run <code>kelik editor</code> on your own hosting (it holds your database connection), then paste its address here. This hosted Studio then talks to your server — your data and logins stay in your database, never with Kelik.</p>
-     <p class="shop-row"><input id="dbEndpoint" type="url" placeholder="https://studio.your-website.example" value="${esc(endpoint)}" style="flex:1;min-width:0">
+     <p class="shop-row"><input id="dbEndpoint" type="url" aria-label="Your website's Studio server address" placeholder="https://studio.your-website.example" value="${esc(endpoint)}" style="flex:1;min-width:0">
      <span class="shop-row-actions"><button class="btn btn-small" type="button" id="dbConnect">Test connection</button></span></p>
      <p id="dbConnectNote" class="prop-empty">${endpoint ? "Saved address. Test the connection to confirm your server answers." : "Not connected — this copy works in your browser until your server is connected."}</p>`;
   panel.appendChild(connectBox);
@@ -3735,6 +3840,7 @@ const remainingScreens = createRemainingScreens({
     state.pages.forEach((page, index) => {
       page.source = applyThemeToSource(page.source, preset, themeOptionsForPage(page, index));
     });
+    syncGlobalStylesToTheme(preset);
     try { localStorage.setItem("kelik-hosted-theme", preset.id); } catch { /* local only */ }
     refresh();
   },

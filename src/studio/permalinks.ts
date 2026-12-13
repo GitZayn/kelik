@@ -13,6 +13,8 @@
  * the honest Kelik way: no server rules required.
  */
 
+import { cleanPagePath } from "../urls.js";
+
 export type RedirectStatus = 301 | 302 | 307 | 308;
 
 export interface Redirect {
@@ -253,6 +255,10 @@ function escapeHtml(value: string): string {
 /** Relative href from one site path to another (for redirect pages). */
 function relativeHref(fromPath: string, to: string): string {
   if (isExternal(to)) return to;
+  if (to === "") {
+    const depth = fromPath.split("/").filter(Boolean).length - 1;
+    return depth > 0 ? "../".repeat(depth) : "./";
+  }
   const fromDir = fromPath.split("/").slice(0, -1).filter(Boolean);
   const toParts = to.split("/").filter(Boolean);
   let common = 0;
@@ -263,7 +269,10 @@ function relativeHref(fromPath: string, to: string): string {
 
 /** One static redirect page (canonical + instant refresh + link). */
 export function redirectPageHtml(redirect: Redirect): string {
-  const cleanTo = isExternal(redirect.to) ? redirect.to : normaliseSitePath(redirect.to).replace(/\.html?$/i, "/");
+  // cleanPagePath maps index.html -> "" (home) and
+  // about/index.html -> "about/"; a plain .html strip would
+  // send home redirects to the non-existent /index/.
+  const cleanTo = isExternal(redirect.to) ? redirect.to : cleanPagePath(normaliseSitePath(redirect.to));
   const href = escapeHtml(relativeHref(normaliseSitePath(redirect.from), cleanTo));
   return [
     "<!DOCTYPE html>",
@@ -295,7 +304,7 @@ export function redirectOutputFiles(redirects: Redirect[]): Record<string, strin
   if (redirects.length > 0) {
     files["_redirects"] =
       redirects
-        .map((r) => `/${normaliseSitePath(r.from)}  ${isExternal(r.to) ? r.to : `/${normaliseSitePath(r.to).replace(/\.html?$/i, "/")}`}  ${r.status}`)
+        .map((r) => `/${normaliseSitePath(r.from)}  ${isExternal(r.to) ? r.to : `/${cleanPagePath(normaliseSitePath(r.to))}`}  ${r.status}`)
         .join("\n") + "\n";
     files["redirects.json"] = `${JSON.stringify({ redirects }, null, 2)}\n`;
   }

@@ -21,6 +21,7 @@ import type { KelikProject, ProjectPageEntry } from "../project.js";
 import { overlayProvider, type FileProvider } from "../editor/model.js";
 import { bodyToKelikLines, dateLabel, excerptFromBody, relFrom } from "./blog.js";
 import { globalCssFromConfigJson, globalCssLines } from "../global-css.js";
+import { cleanAbsoluteUrl } from "../urls.js";
 import {
   archivePermalink,
   entryPermalink,
@@ -145,7 +146,7 @@ function pageSource(
 
 function canonical(options: EntryPagesOptions, path: string): string | null {
   if (!options.siteUrl) return null;
-  return `${options.siteUrl.replace(/\/+$/, "")}/${path.replace(/index\.html$/, "")}`;
+  return cleanAbsoluteUrl(options.siteUrl, path);
 }
 
 function entryExcerpt(entry: ContentEntry): string {

@@ -95,6 +95,7 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "STEPS",
   "MOSAIC",
   "SHOP",
+  "LIVECONTENT",
   "PRODUCT",
   "ATTRIBUTE",
   "VARIATION",

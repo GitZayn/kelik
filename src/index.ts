@@ -321,6 +321,7 @@ export {
 export {
   BLOCK_PALETTE,
   BuilderHistory,
+  TOP_LEVEL_ONLY_BLOCKS,
   SPACING_SCALE,
   addBlock,
   addBlockIntoContainer,
@@ -558,6 +559,7 @@ export {
   installThemeStyles,
   themeChromeColoursOf,
   themeClassSpecs,
+  themeGlobalStyles,
   themeMediaBackgroundOf,
   themeStructureOf,
   themeStylesBlockText,

@@ -519,6 +519,23 @@ const STRIP_PROPS = new Set([
  * dropping classes a previous theme apply managed) and strip the
  * direct inline props that would override the theme class.
  */
+/** Indent of a block's direct children, whatever step the source
+ * uses (canonical Kelik is 2 spaces, hand-written pages often 4).
+ * Assuming head+4 left the previous theme's CLASS line and inline
+ * BACKGROUND/COLOR/PADDING props in place on 2-space pages, so the
+ * old design overlapped the new theme instead of being replaced. */
+function childIndentOf(lines: string[], headIndent: string): string {
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    if (line.trim() === "" || line.trim().startsWith("//")) continue;
+    const kw = lineKeyword(line);
+    const indent = kw?.indent ?? line.match(/^[ \t]*/)?.[0] ?? "";
+    if (indent.length > headIndent.length) return indent;
+    break;
+  }
+  return `${headIndent}  `;
+}
+
 function themeBlockLines(
   lines: string[],
   themeClass: string | null,
@@ -526,27 +543,93 @@ function themeBlockLines(
 ): string[] {
   const head = lineKeyword(lines[0] as string);
   if (!head) return lines;
-  const childIndent = `${head.indent}    `;
+  const childIndent = childIndentOf(lines, head.indent);
   const out: string[] = [lines[0] as string];
-  let classWritten = false;
+  let classAt = -1;
+  const ownerClasses: string[] = [];
   for (let i = 1; i < lines.length; i += 1) {
     const line = lines[i] as string;
     const kw = lineKeyword(line);
     const isDirect = kw !== null && kw.indent === childIndent;
     if (isDirect && kw.keyword === "CLASS") {
-      if (classWritten) continue;
-      classWritten = true;
-      const existing = quotedStrings(line).join(" ").split(/\s+/).filter(Boolean)
-        .filter((name) => !THEME_MANAGED_CLASSES.has(name));
-      const names = [...(themeClass ? [themeClass] : []), ...existing];
-      if (names.length > 0) out.push(`${childIndent}CLASS "${names.join(" ")}"`);
+      // Merge every direct CLASS line (a previous apply could leave
+      // two): managed names go, the owner's own classes survive once.
+      for (const name of quotedStrings(line).join(" ").split(/\s+/).filter(Boolean)) {
+        if (!THEME_MANAGED_CLASSES.has(name) && !ownerClasses.includes(name)) {
+          ownerClasses.push(name);
+        }
+      }
+      if (classAt === -1) {
+        classAt = out.length;
+        out.push(""); // placeholder, filled below once all lines are read
+      }
       continue;
     }
     if (options.strip !== false && isDirect && STRIP_PROPS.has(kw.keyword)) continue;
     out.push(line);
   }
-  if (themeClass && !classWritten) {
-    out.splice(1, 0, `${childIndent}CLASS "${themeClass}"`);
+  const names = [...(themeClass ? [themeClass] : []), ...ownerClasses]
+    .filter((name, index, all) => all.indexOf(name) === index);
+  if (classAt !== -1) {
+    if (names.length > 0) out[classAt] = `${childIndent}CLASS "${names.join(" ")}"`;
+    else out.splice(classAt, 1);
+  } else if (names.length > 0) {
+    out.splice(1, 0, `${childIndent}CLASS "${names.join(" ")}"`);
+  }
+  return out;
+}
+
+/**
+ * Remove everything a previous theme apply installed inside a
+ * block before the new theme is applied, so themes replace
+ * cleanly instead of overlapping: managed classes come off every
+ * descendant (cards, price/date leaves, hero photo, nav items —
+ * the new apply re-adds the ones its own layout uses), and the
+ * empty theme-media DIV a previous hero inserted is dropped
+ * whole (the new hero inserts its own, exactly once). The
+ * owner's own classes and every word of content stay.
+ */
+function cleanPreviousTheme(lines: string[]): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const kw = lineKeyword(lines[i] as string);
+    if (kw?.keyword === "DIV") {
+      const end = blockEnd(lines, i);
+      const block = lines.slice(i, end + 1);
+      const onlyMediaClass = block.slice(1, -1).every((line) =>
+        line.trim() === "" || line.trim().startsWith("//") ||
+        (/^[ \t]*CLASS\s+"/.test(line) &&
+          quotedStrings(line).join(" ").split(/\s+/).filter(Boolean)
+            .every((name) => name === "theme-media")));
+      if (onlyMediaClass && block.some((line) => /CLASS "[^"]*\btheme-media\b/.test(line))) {
+        i = end + 1;
+        continue;
+      }
+      // A previous theme turned COLUMNS into a shop/blog grid DIV;
+      // revert it to COLUMNS (its grid class is stripped below) so
+      // the new theme re-decides the wrapper — grid for its own
+      // shop/blog sections, plain columns otherwise — instead of
+      // leaving an unclassed DIV whose cards no theme reaches.
+      if (directClassNames(block).some((name) => name === "shop-grid" || name === "blog-grid")) {
+        out.push((lines[i] as string).replace(/\bDIV\b/, "COLUMNS"));
+        out.push(...cleanPreviousTheme(block.slice(1, -1)));
+        out.push((lines[end] as string).replace(/\bEND DIV\b/, "END COLUMNS"));
+        i = end + 1;
+        continue;
+      }
+    }
+    const line = lines[i] as string;
+    if (/^[ \t]*CLASS\s+"/.test(line)) {
+      const indent = line.match(/^[ \t]*/)?.[0] ?? "";
+      const kept = quotedStrings(line).join(" ").split(/\s+/).filter(Boolean)
+        .filter((name) => !THEME_MANAGED_CLASSES.has(name));
+      if (kept.length > 0) out.push(`${indent}CLASS "${kept.join(" ")}"`);
+      i += 1;
+      continue;
+    }
+    out.push(line);
+    i += 1;
   }
   return out;
 }
@@ -572,28 +655,176 @@ function classedLeafLine(line: string, themeClass: string): string[] | null {
   ];
 }
 
+/** Leaf classes a theme apply manages on price/date leaves. */
+const THEME_LEAF_CLASSES: ReadonlySet<string> = new Set(["product-price", "post-meta"]);
+
+/**
+ * Normalise one price/date leaf for the theme being applied.
+ *
+ * A previous apply already turned `P "12 May 2026"` into a P block
+ * carrying CLASS "post-meta" (and older builds then re-wrapped the
+ * inner TEXT line on every further apply, stacking nested TEXT
+ * blocks until the page no longer compiled). Leaves are therefore
+ * handled as whole blocks, never line by line: a simple P/TEXT
+ * block whose only content is one text string plus class lines —
+ * however deeply a previous apply nested it — is rebuilt exactly
+ * once, with the new theme's leaf class, the owner's own classes,
+ * or no class at all when the new theme does not theme this leaf
+ * (shop price under a blog/generic theme and vice versa). Content
+ * text is preserved verbatim. Returns null when unchanged.
+ */
+function normalizeThemeLeaf(
+  lines: string[],
+  leafClass: string | null,
+  leafRe: RegExp | null,
+): string[] | null {
+  const head = lineKeyword(lines[0] as string);
+  if (!head || (head.keyword !== "P" && head.keyword !== "TEXT")) return null;
+  if (lines.length === 1) {
+    if (!leafClass || !leafRe) return null;
+    const text = quotedStrings(lines[0] as string).join(" ");
+    return leafRe.test(text) ? classedLeafLine(lines[0] as string, leafClass) : null;
+  }
+  const texts: string[] = [];
+  const classes: string[] = [];
+  let simple = true;
+  for (let i = 1; i < lines.length - 1; i += 1) {
+    const line = lines[i] as string;
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("//")) continue;
+    if (/^TEXT\s+"/.test(trimmed)) { texts.push(quotedStrings(line).join(" ")); continue; }
+    if (/^CLASS\s+"/.test(trimmed)) {
+      classes.push(...quotedStrings(line).join(" ").split(/\s+/).filter(Boolean));
+      continue;
+    }
+    if (trimmed === "TEXT" || /^END(\s+(P|TEXT))?$/.test(trimmed)) continue;
+    simple = false;
+  }
+  const hasManagedLeaf = classes.some((name) => THEME_LEAF_CLASSES.has(name));
+  if (!simple || texts.length !== 1) {
+    // A richer leaf block (owner props/children): only swap the
+    // managed leaf class in place, never restructure it.
+    if (!hasManagedLeaf) return null;
+    const text = texts.join(" ");
+    const wanted = leafClass && leafRe && leafRe.test(text) ? leafClass : null;
+    let changed = false;
+    const out: string[] = [];
+    for (const line of lines) {
+      if (!/^[ \t]*CLASS\s+"/.test(line)) { out.push(line); continue; }
+      const names = quotedStrings(line).join(" ").split(/\s+/).filter(Boolean);
+      const kept = names.filter((name) => !THEME_LEAF_CLASSES.has(name));
+      const next = wanted && !kept.includes(wanted) ? [wanted, ...kept] : kept;
+      if (next.join(" ") !== names.join(" ")) changed = true;
+      if (next.length > 0) {
+        const indent = line.match(/^[ \t]*/)?.[0] ?? "";
+        out.push(`${indent}CLASS "${next.join(" ")}"`);
+      }
+    }
+    return changed ? out : null;
+  }
+  const text = texts[0] as string;
+  const matches = leafClass !== null && leafRe !== null && leafRe.test(text);
+  // Nested TEXT layers are damage from an earlier overlapped apply
+  // (its class lines may already have been stripped above): heal
+  // the leaf back to one block even when this theme does not
+  // theme it, or the page stays uncompilable.
+  const nested = lines.some((line) => line.trim() === "TEXT");
+  // A price/date leaf a previous theme wrapped, whose class the
+  // clean above already stripped and this theme does not re-theme:
+  // collapse it back to the owner's one-line leaf instead of
+  // leaving an empty classless block behind.
+  const orphanedLeaf = classes.length === 0 && !matches &&
+    (PRICE_RE.test(text) || DATE_RE.test(text));
+  if (!hasManagedLeaf && !matches && !nested && !orphanedLeaf) return null;
+  const owner = classes.filter((name) => !THEME_MANAGED_CLASSES.has(name));
+  const names = [...(matches && leafClass ? [leafClass] : []), ...owner];
+  const quoted = `"${escapeKelikString(text)}"`;
+  if (names.length === 0) return [`${head.indent}P ${quoted}`];
+  return [
+    `${head.indent}${head.keyword}`,
+    `${head.indent}    TEXT ${quoted}`,
+    `${head.indent}    CLASS "${names.join(" ")}"`,
+    `${head.indent}END ${head.keyword}`,
+  ];
+}
+
+/**
+ * Normalise every price/date leaf inside a section (cards included)
+ * for the section's role under the new theme, healing leaves a
+ * previous theme wrapped. Only SECTION/DIV/COLUMNS containers are
+ * descended into — accordion items, forms and shop blocks keep
+ * their own content untouched.
+ */
+function themeSectionLeaves(
+  lines: string[],
+  kind: "shop" | "blog" | "review" | "card",
+): string[] {
+  const leafClass = kind === "shop" ? "product-price" : kind === "blog" ? "post-meta" : null;
+  const leafRe = kind === "shop" ? PRICE_RE : kind === "blog" ? DATE_RE : null;
+  const walk = (block: string[]): string[] => {
+    const children = childBlocks(block, 0);
+    if (children.length === 0) return block;
+    const out: string[] = [];
+    let cursor = 0;
+    for (const child of children) {
+      out.push(...block.slice(cursor, child.start));
+      const childLines = block.slice(child.start, child.end + 1);
+      if (child.keyword === "P" || child.keyword === "TEXT") {
+        out.push(...(normalizeThemeLeaf(childLines, leafClass, leafRe) ?? childLines));
+      } else if (
+        (child.keyword === "DIV" || child.keyword === "COLUMNS" || child.keyword === "SECTION") &&
+        child.end > child.start
+      ) {
+        out.push(...walk(childLines));
+      } else {
+        out.push(...childLines);
+      }
+      cursor = child.end + 1;
+    }
+    out.push(...block.slice(cursor));
+    return out;
+  };
+  return walk(lines);
+}
+
+/** Direct CLASS names on a block (its own class line, not children's). */
+function directClassNames(blockLines: string[]): string[] {
+  const names: string[] = [];
+  for (const child of childBlocks(blockLines, 0)) {
+    if (child.keyword !== "CLASS") continue;
+    names.push(...quotedStrings(blockLines[child.start] as string)
+      .join(" ").split(/\s+/).filter(Boolean));
+  }
+  return names;
+}
+
 /**
  * Theme the card columns inside a section: COLUMNS of DIV cards
  * becomes a shop/blog grid (DIV + theme grid class, so the theme
  * column count wins over COLUMNS' inline repeat) or keeps COLUMNS
- * with themed cards for generic sections.
+ * with themed cards for generic sections. Applying a generic/
+ * review theme over a previous shop/blog theme reverts the grid
+ * wrapper to COLUMNS and drops the old grid class, so the previous
+ * theme's column layout never overlaps the new theme.
  */
 function themeSectionCards(lines: string[], kind: "shop" | "blog" | "review" | "card"): string[] {
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
     const kw = lineKeyword(lines[i] as string);
-    const isColumns = kw?.keyword === "COLUMNS";
-    const isGridDiv = kw?.keyword === "DIV" &&
-      lines.slice(i, Math.min(i + 3, lines.length)).some((l) => /CLASS "(?:[^"]*\s)?(?:shop-grid|blog-grid)(?:\s[^"]*)?"/.test(l));
-    if (!isColumns && !isGridDiv) { out.push(lines[i] as string); i += 1; continue; }
+    if (kw?.keyword !== "COLUMNS" && kw?.keyword !== "DIV") {
+      out.push(lines[i] as string); i += 1; continue;
+    }
     const end = blockEnd(lines, i);
     const blockLines = lines.slice(i, end + 1);
+    const isGridDiv = kw.keyword === "DIV" &&
+      directClassNames(blockLines).some((name) => name === "shop-grid" || name === "blog-grid");
+    if (kw.keyword !== "COLUMNS" && !isGridDiv) {
+      out.push(lines[i] as string); i += 1; continue;
+    }
     const gridClass = kind === "shop" ? "shop-grid" : kind === "blog" ? "blog-grid" : null;
     const cardClass = kind === "shop" ? "product-card" : kind === "blog" ? "post-card"
       : kind === "review" ? "review-card" : "card";
-    // Rename the wrapper when it becomes a theme grid.
-    const head = lineKeyword(blockLines[0] as string) as { indent: string; keyword: string };
     let wrapped = blockLines;
     if (gridClass) {
       wrapped = blockLines.map((line, index) => {
@@ -602,8 +833,20 @@ function themeSectionCards(lines: string[], kind: "shop" | "blog" | "review" | "
         return line;
       });
       wrapped = themeBlockLines(wrapped, gridClass, { strip: false });
+    } else if (isGridDiv) {
+      // Previous theme's grid wrapper under a theme with no grid
+      // for this section: back to plain COLUMNS, managed class gone.
+      wrapped = blockLines.map((line, index) => {
+        if (index === 0) return line.replace(/\bDIV\b/, "COLUMNS");
+        if (index === blockLines.length - 1) return line.replace(/\bEND DIV\b/, "END COLUMNS");
+        return line;
+      });
+      wrapped = themeBlockLines(wrapped, null, { strip: false });
+    } else if (directClassNames(blockLines).some((name) => THEME_MANAGED_CLASSES.has(name))) {
+      wrapped = themeBlockLines(blockLines, null, { strip: false });
     }
-    // Theme each direct DIV card + its price/date leaf.
+    // Theme each direct DIV card (price/date leaves are normalised
+    // once for the whole section by themeSectionLeaves).
     const children = childBlocks(wrapped, 0).filter((c) => c.keyword === "DIV");
     const rebuilt: string[] = [];
     let cursor = 0;
@@ -612,16 +855,6 @@ function themeSectionCards(lines: string[], kind: "shop" | "blog" | "review" | "
       let cardLines = wrapped.slice(child.start, child.end + 1);
       if (/\b(?:H2|H3|P|TEXT|IMAGE)\b/.test(cardLines.join("\n"))) {
         cardLines = themeBlockLines(cardLines, cardClass);
-        if (kind === "shop" || kind === "blog") {
-          const leafClass = kind === "shop" ? "product-price" : "post-meta";
-          const leafRe = kind === "shop" ? PRICE_RE : DATE_RE;
-          cardLines = cardLines.flatMap((line) => {
-            if (/CLASS "/.test(line)) return [line];
-            const text = quotedStrings(line).join(" ");
-            if (!leafRe.test(text)) return [line];
-            return classedLeafLine(line, leafClass) ?? [line];
-          });
-        }
       }
       rebuilt.push(...cardLines);
       cursor = child.end + 1;
@@ -633,13 +866,78 @@ function themeSectionCards(lines: string[], kind: "shop" | "blog" | "review" | "
   return out;
 }
 
+/** Ranges [start, end] of every top-level STYLE/STYLES block. */
+function styleBlockRanges(lines: string[], keyword: "STYLE" | "STYLES"): [number, number][] {
+  const ranges: [number, number][] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const kw = lineKeyword(lines[i] as string);
+    if (kw?.keyword === keyword && /^[ \t]*(STYLE|STYLES)[ \t]*$/.test(lines[i] as string)) {
+      const end = blockEnd(lines, i);
+      ranges.push([i, end]);
+      i = end + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return ranges;
+}
+
+/**
+ * Heal duplicate STYLE/STYLES blocks left by an earlier overlapped
+ * apply (the compiler keeps the first and errors on the rest):
+ * the first STYLE wins and is rewritten by the caller, duplicate
+ * STYLES blocks are folded into the first keeping the owner's own
+ * classes, and theme-managed definitions in duplicates are dropped
+ * (the new theme reinstalls its own).
+ */
+function dedupeStyleBlocks(lines: string[]): string[] {
+  let out = lines;
+  const styleRanges = styleBlockRanges(out, "STYLE");
+  if (styleRanges.length > 1) {
+    const drop = new Set<number>();
+    for (const [start, end] of styleRanges.slice(1)) {
+      for (let i = start; i <= end; i += 1) drop.add(i);
+    }
+    out = out.filter((_, index) => !drop.has(index));
+  }
+  const stylesRanges = styleBlockRanges(out, "STYLES");
+  if (stylesRanges.length > 1) {
+    const [firstStart, firstEnd] = stylesRanges[0] as [number, number];
+    const seen = new Set<string>();
+    for (const child of childBlocks(out, firstStart)) {
+      if (child.keyword === "CLASS") {
+        seen.add(quotedStrings(out[child.start] as string)[0] ?? "");
+      }
+    }
+    const rescued: string[] = [];
+    const drop = new Set<number>();
+    for (const [start, end] of stylesRanges.slice(1)) {
+      for (const child of childBlocks(out, start)) {
+        if (child.keyword !== "CLASS") continue;
+        const name = quotedStrings(out[child.start] as string)[0] ?? "";
+        if (THEME_MANAGED_CLASSES.has(name) || seen.has(name)) continue;
+        seen.add(name);
+        rescued.push(...out.slice(child.start, child.end + 1));
+      }
+      for (let i = start; i <= end; i += 1) drop.add(i);
+    }
+    out = [
+      ...out.slice(0, firstEnd),
+      ...rescued,
+      ...out.slice(firstEnd).filter((_, index) => !drop.has(firstEnd + index)),
+    ];
+  }
+  return out;
+}
+
 /* Section role classification -------------------------------------- */
 
 const ROLE_KEYWORDS: [RegExp, RegExp][] = [
   [/^hero$/, /\bh1\b/],
   [/lead-story|featured/, /./],
   [/pull-quote|quote/, /["“]|quote|testimonial|review|customers say|what .* say/],
-  [/article-index|blog|news|posts|journal/, /blog|news|article|post|journal|stories/],
+  [/article-index|(^|-)blog(-|$)|(^|-)news(-|$)|posts|journal/, /blog|news|article|post|journal|stories/],
   [/offer-band/, /offer|discount|% off|sale|deal|save \d/],
   [/newsletter|cta|call-to-action/, /contact|book|order|call|get started|get in touch|subscribe|newsletter|enquire|quote today|start today|need .* today/],
   [/product|shop|store/, /product|shop the|our range|buy|£|\$|€|prices?\b|bouquets?|collection/],
@@ -659,11 +957,18 @@ const ROLE_KEYWORDS: [RegExp, RegExp][] = [
 function sectionScore(slug: string, text: string, keywords: string): number {
   let score = 0;
   for (const [slugRe, textRe] of ROLE_KEYWORDS) {
-    if (slugRe.test(slug) && (textRe.test(text) || textRe.test(keywords))) score += 4;
+    // Content text only: testing the raw source made the pull-quote
+    // row's quote-mark pattern match every section's opening quote,
+    // so whichever section a previous theme left first stole the
+    // slot from the real reviews.
+    if (slugRe.test(slug) && textRe.test(text)) score += 4;
   }
   // Slug words appearing in the section's own headings/text.
+  const words = new Set(text.split(/[^a-z0-9]+/).filter(Boolean));
   for (const word of slug.split("-")) {
-    if (word.length >= 4 && text.includes(word)) score += 1;
+    // Whole words only: "work" inside "working hour" must not
+    // claim the work-grid slot for a call-to-action band.
+    if (word.length >= 4 && words.has(word)) score += 1;
   }
   if (slug.includes("faq") && keywords.includes("accordion")) score += 4;
   // Strong other-role signals keep a section out of generic slots:
@@ -700,7 +1005,9 @@ function detectPageKind(source: string, options: ApplyThemeStructureOptions): Th
 
 function roleCardKind(slug: string, pageKind: ThemePageKind): "shop" | "blog" | "review" | "card" {
   if (/product|shop|store/.test(slug) || pageKind === "shop") return "shop";
-  if (/article|blog|news|posts|journal/.test(slug) || pageKind === "blog") return "blog";
+  // "newsletter-cta" is a call to action, not a news/blog slot:
+  // match whole slug words, never substrings.
+  if (/article|(^|-)blog(-|$)|(^|-)news(-|$)|posts|journal/.test(slug) || pageKind === "blog") return "blog";
   if (/review|testimonial|pull-quote/.test(slug)) return "review";
   return "card";
 }
@@ -743,6 +1050,9 @@ export function applyThemeStructureToSource(
       lower: quotedStrings(text).join(" ").toLowerCase(),
       keywords: text.toLowerCase(),
       hasH1: /^[ \t]*H1\b/m.test(text),
+      hasH3: /^[ \t]*H3\b/m.test(text),
+      hasAccordion: /^[ \t]*ACCORDION\b/m.test(text),
+      heading: (/^[ \t]*H[12]\s+"([^"]*)"/m.exec(text)?.[1] ?? "").toLowerCase(),
       hasLink: /^[ \t]*(?:LINK|BUTTON)\b/m.test(text),
       slug: "",
     };
@@ -759,8 +1069,17 @@ export function applyThemeStructureToSource(
         let score = sectionScore(slug, info.lower, info.keywords);
         if (slug === "hero") score = info.hasH1 ? 100 : info.index === 0 ? 50 : 0;
         if (/cta|newsletter/.test(slug)) {
-          if (info.hasLink) score += 2;
+          if (info.hasLink) score += 4;
           if (info.index === infos.length - 1) score += 2;
+          if (/need|ready|today|contact|book|order|get started|get in touch/.test(info.heading)) score += 4;
+          if (info.hasAccordion) score -= 8;
+        }
+        if (/lead-story|featured/.test(slug)) {
+          // A call-to-action band is not the lead story, wherever a
+          // previous theme's reorder left it; card-rich sections are.
+          if (info.hasH3) score += 2;
+          if (info.hasLink && /need|ready|today|contact|book|order/.test(info.heading)) score -= 6;
+          if (info.hasAccordion) score -= 6;
         }
         if (score > bestScore) { bestScore = score; best = info; }
       }
@@ -772,7 +1091,7 @@ export function applyThemeStructureToSource(
     }
     const unmatched = infos.filter((info) => !used.has(info.index));
     const lastMatched = matched[matched.length - 1];
-    if (lastMatched && /cta|newsletter|offer/.test(lastMatched.slug) && unmatched.length > 0) {
+    if (lastMatched && /cta|newsletter|offer|^contact$/.test(lastMatched.slug) && unmatched.length > 0) {
       ordered = [...matched.slice(0, -1), ...unmatched, lastMatched];
     } else {
       ordered = [...matched, ...unmatched];
@@ -797,7 +1116,7 @@ export function applyThemeStructureToSource(
   let alternate = 0;
   const transformed = new Map<number, string[]>();
   for (const info of ordered) {
-    let sectionLines = lines.slice(info.block.start, info.block.end + 1);
+    let sectionLines = cleanPreviousTheme(lines.slice(info.block.start, info.block.end + 1));
     const isHero = info.slug === "hero";
     const isCta = /cta|newsletter|offer|^contact$/.test(info.slug);
     const themeClass = isHero ? "hero" : isCta ? "cta-band"
@@ -805,6 +1124,7 @@ export function applyThemeStructureToSource(
     if (!isHero && !isCta) alternate += 1;
     sectionLines = themeBlockLines(sectionLines, themeClass);
     sectionLines = themeSectionCards(sectionLines, roleCardKind(info.slug, pageKind));
+    sectionLines = themeSectionLeaves(sectionLines, roleCardKind(info.slug, pageKind));
     if (isHero) {
       const joined = sectionLines.join("\n");
       if (/^[ \t]*IMAGE\b/m.test(joined) && !/CLASS "(?:[^"]*\s)?hero-photo(?:\s[^"]*)?"/.test(joined)) {
@@ -823,11 +1143,11 @@ export function applyThemeStructureToSource(
         // Generated media asset (gradient/pattern from the palette):
         // the theme's image treatment, no invented photo.
         const head = lineKeyword(sectionLines[0] as string) as { indent: string };
-        const childIndent = `${head.indent}    `;
+        const childIndent = childIndentOf(sectionLines, head.indent);
         sectionLines = [
           ...sectionLines.slice(0, -1),
           `${childIndent}DIV`,
-          `${childIndent}    CLASS "theme-media"`,
+          `${childIndent}  CLASS "theme-media"`,
           `${childIndent}END DIV`,
           sectionLines[sectionLines.length - 1] as string,
         ];
@@ -850,13 +1170,13 @@ export function applyThemeStructureToSource(
       rebuilt.push(...(transformed.get(info.index) as string[]));
     } else if (sibling.keyword === "HEADER" || sibling.keyword === "FOOTER") {
       rebuilt.push(...themeBlockLines(
-        lines.slice(sibling.start, sibling.end + 1),
+        cleanPreviousTheme(lines.slice(sibling.start, sibling.end + 1)),
         sibling.keyword === "HEADER" ? "site-header" : "site-footer",
       ));
     } else if (sibling.keyword === "SHOP") {
-      rebuilt.push(...addClassToBlock(lines.slice(sibling.start, sibling.end + 1), "shop-theme"));
+      rebuilt.push(...addClassToBlock(cleanPreviousTheme(lines.slice(sibling.start, sibling.end + 1)), "shop-theme"));
     } else if (sibling.keyword === "BIND") {
-      rebuilt.push(...addClassToBlock(lines.slice(sibling.start, sibling.end + 1), "blog-grid"));
+      rebuilt.push(...addClassToBlock(cleanPreviousTheme(lines.slice(sibling.start, sibling.end + 1)), "blog-grid"));
     } else {
       rebuilt.push(...lines.slice(sibling.start, sibling.end + 1));
     }
@@ -875,7 +1195,9 @@ export function applyThemeStructureToSource(
     nextLines = themeChromeBlocks(nextLines, bodyStart);
   }
 
-  let next = nextLines.join("\n");
+  // Heal duplicate STYLE/STYLES blocks an earlier overlapped
+  // apply may have left, whichever Studio applies next.
+  let next = dedupeStyleBlocks(nextLines).join("\n");
   if (options.installStyles) {
     next = installThemeStyles(next, preset, palette);
   }
@@ -889,7 +1211,14 @@ function themeChromeBlocks(lines: string[], bodyStart: number): string[] {
   let cursor = 0;
   for (const child of children) {
     out.push(...lines.slice(cursor, child.start));
-    const blockLines = lines.slice(child.start, child.end + 1);
+    // Only chrome blocks are cleaned here: MAIN already carries
+    // the new theme's section/card classes from the transform
+    // above, and cleaning it would strip the theme just applied.
+    const rawLines = lines.slice(child.start, child.end + 1);
+    const blockLines = child.keyword === "HEADER" || child.keyword === "FOOTER" ||
+        child.keyword === "SHOP" || child.keyword === "BIND"
+      ? cleanPreviousTheme(rawLines)
+      : rawLines;
     if (child.keyword === "HEADER" || child.keyword === "FOOTER") {
       out.push(...themeBlockLines(blockLines, child.keyword === "HEADER" ? "site-header" : "site-footer"));
     } else if (child.keyword === "SHOP") {
@@ -903,6 +1232,44 @@ function themeChromeBlocks(lines: string[], bodyStart: number): string[] {
   }
   out.push(...lines.slice(cursor));
   return out;
+}
+
+
+/**
+ * The Customizer / Global Styles values a theme apply installs,
+ * so the customizer and the applied theme can never disagree:
+ * without this, the previous theme's colours/fonts stayed in
+ * global styles and the next customizer save stamped them back
+ * over the new theme (the overlap Zain reported). The owner's
+ * identity, custom CSS and uploaded fonts are preserved.
+ */
+export function themeGlobalStyles<T = Record<string, unknown>>(
+  preset: ThemeApplyPreset,
+  palette: ThemeApplyPalette,
+  previous?: unknown,
+): T {
+  const prev = (previous ?? {}) as Record<string, unknown>;
+  return {
+    ...prev,
+    colours: {
+      brand: palette.brand, accent: palette.accent, background: palette.paper,
+      ink: palette.ink, surface: palette.surface, muted: palette.muted,
+      onBrand: palette.onBrand,
+    },
+    fonts: { heading: preset.fonts.heading, body: preset.fonts.body },
+    customFonts: Array.isArray(prev.customFonts) ? prev.customFonts : [],
+    baseSize: preset.layout.baseSize,
+    headingSizes: { h1: preset.layout.h1Size, h2: preset.layout.h2Size, h3: preset.layout.h3Size },
+    headingWeight: preset.layout.headingWeight,
+    button: {
+      background: palette.brand, colour: palette.onBrand,
+      radius: preset.buttonRadius,
+      padding: (prev.button as { padding?: string } | undefined)?.padding ?? "14px 28px",
+    },
+    spacing: { containerWidth: preset.layout.containerWidth, sectionPadding: preset.sectionPadding },
+    identity: prev.identity ?? { title: "", tagline: "", logo: "", logoAlt: "" },
+    customCss: typeof prev.customCss === "string" ? prev.customCss : "",
+  } as unknown as T;
 }
 
 /**
@@ -919,16 +1286,44 @@ export function installThemeStyles(
 ): string {
   const specs = themeClassSpecs(preset, palette);
   const specByName = new Map(specs.map((spec) => [spec.name, spec]));
+  const lines = source.split("\n");
+  const stylesRanges = styleBlockRanges(lines, "STYLES");
+  const inStyles = (index: number) =>
+    stylesRanges.some(([start, end]) => index >= start && index <= end);
+  // Referenced = classes the page body actually uses. Scanning the
+  // STYLES definitions too kept every class a previous theme had
+  // installed "referenced" forever, so stale definitions (and the
+  // layout they enabled) never left the page.
   const referenced = new Set<string>();
-  for (const match of source.matchAll(/CLASS "([^"]*)"/g)) {
-    for (const name of (match[1] as string).split(/\s+/).filter(Boolean)) referenced.add(name);
-  }
+  lines.forEach((line, index) => {
+    if (inStyles(index)) return;
+    for (const match of line.matchAll(/CLASS "([^"]*)"/g)) {
+      for (const name of (match[1] as string).split(/\s+/).filter(Boolean)) referenced.add(name);
+    }
+  });
   if (/^[ \t]*SHOP\s+"/m.test(source)) {
     for (const name of ["k-shop-grid", "k-shop-card", "k-shop-price", "k-shop-photo", "k-shop-badge"]) {
       referenced.add(name);
     }
   }
   if (/^[ \t]*BIND\s+"/m.test(source)) referenced.add("k-bind-rows");
+  // Keep the owner's own (non-theme-managed) class blocks verbatim,
+  // from every STYLES block (duplicates fold into one), and keep
+  // any theme class an owner class extends.
+  const kept: string[] = [];
+  const keptNames = new Set<string>();
+  for (const [rangeStart] of stylesRanges) {
+    for (const child of childBlocks(lines, rangeStart)) {
+      if (child.keyword !== "CLASS") continue;
+      const headLine = lines[child.start] as string;
+      const name = quotedStrings(headLine)[0] ?? "";
+      if (THEME_MANAGED_CLASSES.has(name) || keptNames.has(name)) continue;
+      keptNames.add(name);
+      kept.push(...lines.slice(child.start, child.end + 1));
+      const extendsMatch = /EXTENDS\s+"([^"]*)"/.exec(headLine);
+      if (extendsMatch) referenced.add(extendsMatch[1] as string);
+    }
+  }
   // EXTENDS closure.
   const wanted = new Set<string>();
   const queue = [...referenced].filter((name) => specByName.has(name));
@@ -941,31 +1336,33 @@ export function installThemeStyles(
   }
   const themeSpecs = specs.filter((spec) => wanted.has(spec.name));
 
-  const lines = source.split("\n");
-  const stylesStart = lines.findIndex((line) => /^[ \t]*STYLES[ \t]*$/.test(line));
   const bodyStart = lines.findIndex((line) => /^[ \t]*BODY[ \t]*$/.test(line));
   const indent = bodyStart !== -1
     ? (lineKeyword(lines[bodyStart] as string)?.indent ?? "")
     : "";
-  if (stylesStart === -1) {
+  if (stylesRanges.length === 0) {
     if (bodyStart === -1 || themeSpecs.length === 0) return source;
     const block = themeStylesBlockText(themeSpecs, indent).split("\n");
     return [...lines.slice(0, bodyStart), ...block, ...lines.slice(bodyStart)].join("\n");
   }
-  const stylesEnd = blockEnd(lines, stylesStart);
-  // Keep the owner's own (non-theme-managed) class blocks verbatim.
-  const kept: string[] = [];
-  for (const child of childBlocks(lines, stylesStart)) {
-    if (child.keyword !== "CLASS") continue;
-    const name = quotedStrings(lines[child.start] as string)[0] ?? "";
-    if (!THEME_MANAGED_CLASSES.has(name)) {
-      kept.push(...lines.slice(child.start, child.end + 1));
-    }
-  }
+  const [stylesStart] = stylesRanges[0] as [number, number];
   const stylesIndent = lineKeyword(lines[stylesStart] as string)?.indent ?? indent;
   const themeBlock = themeStylesBlockText(themeSpecs, stylesIndent).split("\n");
   const merged = kept.length > 0
     ? [...themeBlock.slice(0, -1), ...kept, themeBlock[themeBlock.length - 1] as string]
     : themeBlock;
-  return [...lines.slice(0, stylesStart), ...merged, ...lines.slice(stylesEnd + 1)].join("\n");
+  // One merged STYLES block where the first stood; duplicates go.
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const range = stylesRanges.find(([start]) => start === i);
+    if (range) {
+      if (i === stylesStart) out.push(...merged);
+      i = range[1] + 1;
+      continue;
+    }
+    out.push(lines[i] as string);
+    i += 1;
+  }
+  return out.join("\n");
 }

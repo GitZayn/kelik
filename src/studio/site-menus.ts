@@ -72,6 +72,9 @@ export function validateMenuUrl(url: string): string | null {
   if (value === "") return "Give the menu item an address.";
   if (/^(javascript|vbscript|data):/i.test(value)) return "That address is not allowed in a menu.";
   if (/^(https?:\/\/|mailto:|tel:|#)/i.test(value)) return null;
+  // "/" is the home page — the most natural address an owner
+  // types for a Home item; normalizeMenuUrl renders index.html.
+  if (/^\/(?:[?#][^\s"']*)?$/.test(value)) return null;
   // Page spellings owners actually type: "about.html", "About",
   // "/about", "./about.html", "src/about.kelik", "about.html#team".
   if (/^(?:\.{0,2}\/)?[a-z0-9][a-z0-9\-._~\/]*(?:[?#][^\s"']*)?$/i.test(value) && !value.includes("..")) return null;
@@ -117,18 +120,23 @@ export function normalizeMenuUrl(
   const suffix = suffixAt === -1 ? "" : value.slice(suffixAt);
   const key = menuPageKey(pathOnly);
   const known = knownPagePaths.find((p) => menuPageKey(p) === key);
-  if (known) return `${known.replace(/^\.?\//, "")}${suffix}`;
+  if (known) {
+    const clean = known.replace(/^\.?\//, "");
+    // Home keeps its internal spelling (publish rewrites it to
+    // ./ or ../); every other page is stored clean, never .html.
+    return `${key === "index" ? clean : clean.replace(/\/index\.html?$/i, "/").replace(/\.html?$/i, "/")}${suffix}`;
+  }
   if (key === "" || key === "index" || key === "home") {
     const home = knownPagePaths.find((p) => menuPageKey(p) === "index");
     return `${home ?? "index.html"}${suffix}`;
   }
   // A non-page file (price-list.pdf) is not a page spelling.
   if (/\.[a-z0-9]+$/i.test(pathOnly) && !/\.(html?|kelik)$/i.test(pathOnly)) return value;
-  // No page list to resolve against: canonical Kelik spelling
-  // (lowercase slug + .html), keeping a root-relative slash.
+  // No page list to resolve against: clean spelling
+  // (lowercase slug + /), keeping a root-relative slash.
   const rootRelative = pathOnly.startsWith("/");
   const stem = key;
-  return `${rootRelative ? "/" : ""}${stem}.html${suffix}`;
+  return `${rootRelative ? "/" : ""}${stem}/${suffix}`;
 }
 
 export function validateSiteMenus(state: SiteMenusState): string[] {
@@ -564,13 +572,21 @@ export function parseSiteMenus(value: unknown): SiteMenusState {
   if (value === null || typeof value !== "object") return out;
   const record = value as Record<string, unknown>;
   const parseItems = (rows: unknown, depth: number): SiteMenuItem[] => {
-    if (!Array.isArray(rows) || depth > MENU_MAX_DEPTH) return [];
+    // Depth here only bounds recursion on hostile JSON; nesting
+    // past MENU_MAX_DEPTH is kept so validateSiteMenus can name
+    // it instead of the item silently vanishing on save.
+    if (!Array.isArray(rows) || depth > 10) return [];
     const items: SiteMenuItem[] = [];
     for (const row of rows.slice(0, 100)) {
       if (row === null || typeof row !== "object") continue;
       const r = row as Record<string, unknown>;
       if (typeof r.label !== "string" || typeof r.url !== "string") continue;
-      if (validateMenuUrl(r.url) !== null) continue;
+      // Keep items with an empty/invalid label or address:
+      // dropping them here made "Add item" look broken — Apply
+      // reported success while the item disappeared. Keeping
+      // them lets validateSiteMenus refuse the save with the
+      // plain-language reason, and the Menus screen shows the
+      // item so the owner can remove or fix it.
       items.push({
         id: typeof r.id === "string" ? r.id.slice(0, 80) : menuItemId(),
         label: r.label.slice(0, 80),

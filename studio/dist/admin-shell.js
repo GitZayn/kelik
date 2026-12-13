@@ -20,7 +20,8 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
  * has no sidebar entry — its cards are the Appearance group). */
 const HUB = {};
 const TITLES = {
-  dashboard: "Dashboard", pages: "Pages", posts: "Posts",
+  dashboard: "Dashboard", sites: "My Sites", create: "Create a website",
+  extensions: "Extensions", pages: "Pages", posts: "Posts",
   "content-types": "Content types", "media-edit": "Media",
   appearance: "Appearance", themes: "Theme presets",
   "theme-library": "Installed themes", design: "Customizer / Global Styles",
@@ -74,6 +75,10 @@ try { savedBuilderMode = localStorage.getItem(BUILDER_MODE_KEY) || "inside"; } c
 setBuilderMode(savedBuilderMode);
 function showBuilder() {
   setScreen("builder");
+  /* Edit and Builder are one canvas; the tab title must follow
+   * the entry used, not stay on the previous admin screen. */
+  const label = preferredBtn?.dataset.nav === "edit" ? "Edit" : "Builder";
+  document.title = `${label} — Kelik Studio`;
   $$(".side-nav .tab-btn").forEach((btn) => {
     btn.classList.remove("is-active");
     btn.setAttribute("aria-selected", "false");
@@ -92,7 +97,12 @@ function showAdmin(tab) {
   document.querySelector(".bottom")?.classList.remove("collapsed");
   const hub = HUB[tab] || tab;
   const matches = $$(".side-nav .tab-btn").filter((btn) => btn.dataset.tab === hub);
-  const activeBtn = matches.includes(preferredBtn) ? preferredBtn : matches[0];
+  /* Default to the entry matching the screen's own title (the
+   * top-bar Deploy plan button must not highlight/title the
+   * screen as Publish just because Publish is listed first). */
+  const activeBtn = matches.includes(preferredBtn)
+    ? preferredBtn
+    : matches.find((btn) => btn.textContent.trim() === TITLES[tab]) || matches[0];
   $$(".side-nav .tab-btn").forEach((btn) => {
     const active = btn === activeBtn;
     btn.classList.toggle("is-active", active);
@@ -149,11 +159,19 @@ $$('[data-nav="edit"], [data-nav="builder"]').forEach((btn) => {
   btn.addEventListener("click", showBuilder);
 });
 
-/* Create Website opens the same brief modal as the top bar
- * (answer questions, start blank, or build a theme). */
-$('[data-nav="create"]')?.addEventListener("click", () => {
-  $("#briefBtn")?.click();
-});
+/* Create Website is a full screen (tab-create) like the
+ * localhost Studio; its cards run the brief modal modes. */
+
+/* Top-bar shortcuts open shared screens too: Deploy plan must
+ * title/highlight as Deploy plan (not Publish), even when the
+ * shared panel is already visible and no panel change fires. */
+for (const [id, tab, label] of [["#deployBtn", "deploy", "Deploy plan"], ["#qaBtn", "qa", "QA"]]) {
+  document.querySelector(id)?.addEventListener("click", () => {
+    preferredBtn = $$(".side-nav .tab-btn").find(
+      (btn) => btn.dataset.tab === tab && btn.textContent.trim() === label) || null;
+    showAdmin(tab);
+  });
+}
 
 /* Export / Import screen buttons run the top bar's whole-site
  * export/import — one implementation, two entries. */
@@ -187,3 +205,122 @@ if (wanted && document.getElementById(`tab-${wanted}`)) {
 } else {
   syncFromPanels();
 }
+
+/* ------------------------------------------------------------------ */
+/* Localhost-parity chrome wiring                                      */
+/* ------------------------------------------------------------------ */
+
+/* Top bar, localhost shape: View site opens the page preview
+ * (Edit canvas); Publish opens the Publish screen. */
+$("#viewSiteBtn")?.addEventListener("click", () => {
+  preferredBtn = $('[data-nav="edit"]');
+  showBuilder();
+});
+$("#topPublishBtn")?.addEventListener("click", () => {
+  preferredBtn = $$(".side-nav .tab-btn").find(
+    (btn) => btn.dataset.tab === "deploy" && btn.textContent.trim() === "Publish") || null;
+  if (window.__kelikBridge?.openTab("deploy")) showAdmin("deploy");
+});
+
+/* Cards inside screens (My Sites / Create / Extensions) open
+ * real screens through the same doors as the sidebar. */
+$$("[data-open-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    preferredBtn = $$(".side-nav .tab-btn").find(
+      (b) => b.dataset.tab === btn.dataset.openTab) || null;
+    if (window.__kelikBridge?.openTab(btn.dataset.openTab)) {
+      showAdmin(btn.dataset.openTab);
+    }
+  });
+});
+$$("[data-open-nav]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    preferredBtn = $(`[data-nav="${btn.dataset.openNav}"]`);
+    showBuilder();
+  });
+});
+
+/* Create Website cards run the brief modal's three modes —
+ * one implementation (app.js), localhost card layout. */
+$$("[data-create-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("#briefBtn")?.click();
+    const label = { questions: "Answer questions", blank: "Start blank", theme: "Build my theme" }[btn.dataset.createMode];
+    const modeBtn = $$("#briefCreateOptions button").find(
+      (b) => b.textContent.trim() === label);
+    if (modeBtn && btn.dataset.createMode !== "questions") modeBtn.click();
+  });
+});
+
+/* My Sites card names the website in this browser. */
+function syncMySiteCard() {
+  const name = $("#projectName")?.value?.trim();
+  const nameEl = $("#mySiteName");
+  if (nameEl && name) nameEl.textContent = name;
+  const meta = $("#mySiteMeta");
+  const pages = window.__kelikBridge?.getState?.()?.pages?.length;
+  if (meta && pages) {
+    meta.textContent = `${pages} page(s) · this website lives in this browser until its own database Studio is connected.`;
+  }
+}
+function syncProjectNameWidth() {
+  const input = $("#projectName");
+  if (input) input.style.width = `${Math.max(4, Math.min(38, (input.value || "").length + 1))}ch`;
+}
+$("#projectName")?.addEventListener("input", () => { syncMySiteCard(); syncProjectNameWidth(); });
+syncMySiteCard();
+syncProjectNameWidth();
+setTimeout(syncProjectNameWidth, 600);
+
+/* Draft badge mirrors the Builder save state, like localhost. */
+function syncDraftBadge() {
+  const badge = $("#draftBadge");
+  if (!badge) return;
+  const bar = $("#builderBar")?.textContent || "";
+  badge.hidden = !/Not saved yet|not published/.test(bar);
+}
+const builderBarEl = $("#builderBar");
+if (builderBarEl) {
+  new MutationObserver(syncDraftBadge).observe(builderBarEl, {
+    childList: true, subtree: true, characterData: true,
+  });
+}
+syncDraftBadge();
+
+/* Screens that render their own heading (Live API) must not
+ * repeat it as the shell title — localhost shows it once. */
+function syncDuplicateTitle() {
+  const title = $("#screenTitle");
+  if (!title) return;
+  const visible = $$(".tab-panel").find((panel) => !panel.hidden);
+  const own = visible?.querySelector("h1, h2, h3");
+  const hide = Boolean(
+    own && own.textContent.trim() === title.textContent.trim());
+  if (title.hidden !== hide) title.hidden = hide;
+}
+new MutationObserver(syncDuplicateTitle).observe(document.querySelector(".bottom"), {
+  attributes: true, attributeFilter: ["hidden"], subtree: true,
+});
+syncDuplicateTitle();
+
+/* Blank-dashboard guard: if app.js failed to load (stale or
+ * partial deploy), the Dashboard panel is empty and every
+ * sidebar button is dead. Say so plainly with a reload,
+ * instead of a blank screen. */
+setTimeout(() => {
+  if (window.__kelikBridge) return;
+  const panel = $("#tab-dashboard");
+  if (!panel || panel.textContent.trim() !== "") return;
+  panel.hidden = false;
+  document.body.dataset.screen = "admin";
+  const title = $("#screenTitle");
+  if (title) { title.hidden = false; title.textContent = "Dashboard"; }
+  panel.innerHTML =
+    '<div class="studio-card"><h3>Studio did not finish loading</h3>' +
+    "<p>Part of Kelik Studio failed to load, so this screen is empty. " +
+    "Your website in this browser is untouched. Reload the page; " +
+    "if it stays blank, the hosted copy is out of date and needs " +
+    "redeploying from a fresh build.</p>" +
+    '<button class="btn btn-primary" type="button" id="studioReload">Reload Studio</button></div>';
+  $("#studioReload")?.addEventListener("click", () => location.reload());
+}, 2500);

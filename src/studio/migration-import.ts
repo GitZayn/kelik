@@ -235,7 +235,7 @@ export function parseWxr(xml: string, options: { existingSlugs?: string[]; now?:
     if (link) {
       try {
         const from = new URL(link).pathname;
-        const to = postType === "page" ? `/${slug}.html` : `/blog/${slug}.html`;
+        const to = postType === "page" ? `/${slug}/` : `/blog/${slug}/`;
         if (from !== to && from !== "/") result.redirects.push({ from, to });
       } catch {
         /* unparseable old link — no redirect suggestion */
@@ -309,7 +309,7 @@ export function parseHtmlPages(
       result.pages.push({ slug, title, body, status: "draft" });
     }
     const from = `/${file.filename.replace(/^\.\//, "")}`;
-    const to = options.asPosts ? `/blog/${slug}.html` : `/${slug}.html`;
+    const to = options.asPosts ? `/blog/${slug}/` : `/${slug}/`;
     if (from !== to) result.redirects.push({ from, to });
   }
   if (result.posts.length + result.pages.length > 0)
