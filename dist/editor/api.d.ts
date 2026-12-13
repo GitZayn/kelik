@@ -109,6 +109,8 @@ export declare class EditorApi {
     private writeShopSource;
     private shopSettingsBody;
     private shopRoutes;
+    /** Builder blocks enriched with per-device CSS panel values. */
+    private builderBlocks;
     private builderPage;
     private builderRoutes;
     /** All DATA schemas across the site's pages (+ blog posts). */
