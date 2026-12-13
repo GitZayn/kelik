@@ -20,7 +20,7 @@
 export const SPEC_VERSION = "3.20";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.10";
+export const COMPILER_VERSION = "3.20.11";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -266,7 +266,108 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "PADDINGLEFT", type: "string", required: false, description: "Left padding, e.g. \"24px\" (CSS padding-left). Overrides the left side of PADDING." },
   { name: "DIRECTION", type: "string", required: false, values: ["row", "column", "row-reverse", "column-reverse"], description: "Flex direction of a flex container (CSS flex-direction): \"row\" | \"column\" | \"row-reverse\" | \"column-reverse\". Pair with DISPLAY \"flex\" (WRAP \"true\" also turns flex on)." },
   { name: "ALIGNITEMS", type: "string", required: false, values: ["start", "center", "end", "stretch", "baseline"], description: "Cross-axis alignment of flex/grid children (CSS align-items): \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\"." },
+  { name: "TRANSITION", type: "string", required: false, description: "CSS transition, e.g. \"all 300ms ease\" or \"opacity 200ms ease-in-out, transform 300ms cubic-bezier(0.2,0,0,1)\". Each comma part needs a duration (ms or s) and may name a property, an easing (ease, linear, ease-in, ease-out, ease-in-out, step-start, step-end, cubic-bezier(...), steps(...)) and a delay. url()/javascript: values are refused (KL3010/KL3019). Disabled under prefers-reduced-motion in the emitted page CSS." },
+  { name: "SCALE", type: "string", required: false, description: "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)." },
+  { name: "ROTATE", type: "string", required: false, description: "Rotation in degrees, e.g. \"-2deg\" (-360 to 360). Compiles into the CSS transform (KL3010 otherwise)." },
+  { name: "TRANSLATEX", type: "string", required: false, description: "Horizontal shift in px or %, e.g. \"12px\" or \"-50%\" (bare \"0\" allowed). Compiles into the CSS transform (KL3026 otherwise)." },
+  { name: "TRANSLATEY", type: "string", required: false, description: "Vertical shift in px or %, e.g. \"-8px\" or \"10%\" (bare \"0\" allowed). Compiles into the CSS transform (KL3026 otherwise)." },
+  { name: "CURSOR", type: "string", required: false, values: ["pointer", "default", "text", "grab", "not-allowed"], description: "Mouse cursor over the element (CSS cursor): \"pointer\" | \"default\" | \"text\" | \"grab\" | \"not-allowed\" (KL3010 otherwise)." },
+  { name: "PLACEMENT", type: "string", required: false, values: ["static", "relative", "absolute", "fixed", "sticky"], description: "Box placement (CSS position): \"static\" | \"relative\" | \"absolute\" | \"fixed\" | \"sticky\". Pair with OFFSETOP/OFFSETLEFT/OFFSETRIGHT/OFFSETBOTTOM. POSITION keeps its separate meaning (IMAGE object-position) (KL3010 otherwise)." },
+  { name: "OFFSETOP", type: "string", required: false, description: "Top offset for a placed box, e.g. \"16px\", \"10%\" or \"auto\" (CSS top; KL3026 otherwise)." },
+  { name: "OFFSETLEFT", type: "string", required: false, description: "Left offset for a placed box, e.g. \"16px\", \"10%\" or \"auto\" (CSS left; KL3026 otherwise)." },
+  { name: "OFFSETRIGHT", type: "string", required: false, description: "Right offset for a placed box, e.g. \"16px\", \"10%\" or \"auto\" (CSS right; KL3026 otherwise)." },
+  { name: "OFFSETBOTTOM", type: "string", required: false, description: "Bottom offset for a placed box, e.g. \"16px\", \"10%\" or \"auto\" (CSS bottom; KL3026 otherwise)." },
+  { name: "REVEALDURATION", type: "string", required: false, description: "Scroll-reveal duration in milliseconds, e.g. \"900\" or \"900ms\" (0 to 10000). Applies to this element's REVEAL animation timing; content stays visible without JavaScript and under prefers-reduced-motion (KL3048 otherwise)." },
+  { name: "REVEALDELAY", type: "string", required: false, description: "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)." },
 ];
+
+/** Transform/placement/reveal-timing style props, also accepted directly on IMAGE/SLIDE/LINK/BUTTON/INPUT/VIDEO blocks. */
+export const EFFECT_STYLE_PROPS: PropSpec[] = STYLE_PROPS.filter((p) =>
+  ["TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR", "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM", "REVEALDURATION", "REVEALDELAY"].includes(p.name),
+);
+
+/** Values allowed for CURSOR. */
+export const CURSORS: string[] = ["pointer", "default", "text", "grab", "not-allowed"];
+
+/** Values allowed for PLACEMENT (CSS position; POSITION is IMAGE object-position). */
+export const PLACEMENTS: string[] = ["static", "relative", "absolute", "fixed", "sticky"];
+
+/** QUERY loop sort keys and orders. */
+export const QUERY_SORTS: string[] = ["date", "title", "price"];
+export const QUERY_ORDERS: string[] = ["asc", "desc"];
+
+/** Placeholder fields of QUERY "posts" when no DATA "posts" table is declared. */
+export const QUERY_POST_FIELDS: string[] = [
+  "slug", "title", "excerpt", "cover", "cover_alt", "image", "date", "date_label",
+  "url", "categories", "tags", "author", "featured",
+];
+
+/** Placeholder fields of QUERY "products" when no DATA "products" table is declared. */
+export const QUERY_PRODUCT_FIELDS: string[] = [
+  "sku", "name", "title", "price", "saleprice", "photo", "image", "alt", "stock",
+  "description", "categories", "tags", "featured", "type", "externalurl", "externalbutton", "url",
+];
+
+/** Split a CSS value on top-level commas (cubic-bezier(...) keeps its own). */
+function splitTopLevel(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of value) {
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else current += ch;
+  }
+  parts.push(current);
+  return parts;
+}
+
+const TRANSITION_EASINGS = new Set([
+  "ease", "linear", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end",
+]);
+
+/**
+ * TRANSITION value check shared shape with semantic validation:
+ * comma parts of [property] duration [easing] [delay], durations
+ * in ms/s, easings named or cubic-bezier()/steps(). Anything else
+ * (url(), javascript:, unknown tokens) is dropped here and
+ * reported by semantic analysis (KL3010/KL3019).
+ */
+export function isValidTransition(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (v === "" || v.length > 300) return false;
+  if (/url\s*\(|javascript:|vbscript:|expression\s*\(/.test(v)) return false;
+  const parts = splitTopLevel(v).map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 0 || parts.length > 8) return false;
+  for (const part of parts) {
+    const tokens = part.match(/cubic-bezier\([^)]*\)|steps\([^)]*\)|\S+/g) ?? [];
+    let times = 0;
+    let properties = 0;
+    let easings = 0;
+    for (const token of tokens) {
+      if (/^(?:\d+(?:\.\d+)?|\.\d+)(?:ms|s)$/.test(token)) {
+        times += 1;
+        if (times === 1 && parseFloat(token) <= 0) return false;
+      } else if (TRANSITION_EASINGS.has(token)) {
+        easings += 1;
+      } else if (/^cubic-bezier\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/.test(token)) {
+        const nums = token.slice("cubic-bezier(".length, -1).split(",").map((n) => Number(n.trim()));
+        if (nums.some((n) => !Number.isFinite(n)) || (nums[0] as number) < 0 || (nums[0] as number) > 1 ||
+            (nums[2] as number) < 0 || (nums[2] as number) > 1) return false;
+        easings += 1;
+      } else if (/^steps\(\s*\d+\s*(?:,\s*(?:start|end|jump-start|jump-end|jump-none|jump-both)\s*)?\)$/.test(token)) {
+        easings += 1;
+      } else if (/^[a-z][a-z-]*$/.test(token)) {
+        properties += 1;
+      } else return false;
+    }
+    if (times === 0 || times > 2 || properties > 1 || easings > 1) return false;
+  }
+  return true;
+}
 
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
 export const BODY_COMMANDS: string[] = [
@@ -279,7 +380,7 @@ export const BODY_COMMANDS: string[] = [
   "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS",
   "PLAYGROUND", "PRESET",
   "EFFECT",
-  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "SHOP", "CUSTOM",
+  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
 ];
 
 /** Values allowed for BUTTON VARIANT. */
@@ -456,6 +557,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Box shadow under the image, e.g. \"0 18px 50px rgba(0,0,0,0.45)\" or a preset (\"card\"/\"soft\")." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
       { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+      ...EFFECT_STYLE_PROPS,
     ],
     example: 'IMAGE\n    SOURCE "/images/hero.jpg"\n    ALT "Hero image"\n    RADIUS "12px"\nEND',
     description: "Image block. SOURCE is required (KL3002). Caption pattern: follow the IMAGE with a TEXT line.",
@@ -476,6 +578,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
       { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
       { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+      ...EFFECT_STYLE_PROPS,
     ],
     example: 'SLIDE\n    SOURCE "/photos/pass.jpg"\n    ALT "A learner who just passed"\n    CAPTION "Jobin — Passed in Leighton Buzzard"\nEND',
     description: "One carousel slide (spec 3.0). Only meaningful inside CAROUSEL (KL3025 elsewhere, where it renders as an image with its caption).",
@@ -512,6 +615,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
       { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
       { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+      ...EFFECT_STYLE_PROPS,
     ],
     example: 'LINK\n    TEXT "About"\n    URL "/about"\nEND',
     description: "Hyperlink block. URL is required (KL3002). ACTIVE TRUE highlights the link (sidebar current chapter). BACKGROUND turns it into a pill CTA link (spec 3.0).",
@@ -549,6 +653,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Button border, e.g. \"2px solid rgba(255,255,255,0.14)\" (counts into the box height like CSS)." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
       { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+      ...EFFECT_STYLE_PROPS,
     ],
     example: 'BUTTON\n    TEXT "Get Started"\n    ACTION "OPEN_CONTACT"\nEND',
     description: "Button block, or inline: BUTTON \"Label\" on one line. VARIANT \"dark\" renders the dark secondary style; \"outline\" and \"pill\" are the spec-3.0 variants.",
@@ -577,6 +682,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
       { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
       { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
+      ...EFFECT_STYLE_PROPS,
     ],
     example: 'INPUT\n    TYPE "EMAIL"\n    NAME "Email"\n    REQUIRED TRUE\nEND',
     description: "Form field. TYPE and NAME are required (KL3002). Only submits inside FORM (KL3011 elsewhere).",
@@ -594,6 +700,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "ONVIEW", type: "boolean", required: false, description: "Spec 3.11. \"true\" (or bare ONVIEW) autoplays the video muted and looping while it is in view, pausing off-screen. Never autoplays under prefers-reduced-motion; controls stay available. KL3110 for other values." },
       { name: "BYTES", type: "string", required: false, description: "Spec 3.11. Declared byte size of the video file. ONVIEW videos over the 6 MB budget warn KL3111." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+      ...EFFECT_STYLE_PROPS,
     ],
     example: 'VIDEO\n    SOURCE "/videos/tour.mp4"\n    POSTER "/videos/tour.jpg"\n    TITLE "Studio tour"\n    LIGHTBOX "true"\nEND',
     description: "Video block (spec 3.11 options): SOURCE is required (KL3002). Plain VIDEO renders native controls; ONVIEW autoplays muted in view (never under reduced motion); LIGHTBOX opens a dimmed overlay player from a poster button (a plain link to the file without JavaScript). For a hero background video use VIDEOBG on the SECTION instead.",
@@ -751,10 +858,29 @@ export const COMMANDS: CommandSpec[] = [
       { name: "LIVE", type: "boolean", required: false, description: "Spec 3.12. TRUE (or the LIVE header keyword) makes this binding live even when the table is not marked LIVE." },
       { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
       { name: "ID", type: "string", required: false, description: "Widget id." },
+      { name: "QUERY", type: "string", required: false, description: "Internal normalisation marker: QUERY blocks parse to a binding carrying QUERY \"true\" plus LIMIT/SORT/ORDER. Writing it by hand on BIND gives the same compile-time loop; prefer the QUERY block." },
+      { name: "LIMIT", type: "string", required: false, description: "QUERY only: maximum rows rendered, \"1\" to \"100\" (KL3177)." },
+      { name: "SORT", type: "string", required: false, values: [...QUERY_SORTS], description: "QUERY only: sort by \"date\", \"title\" or \"price\" (KL3177)." },
+      { name: "ORDER", type: "string", required: false, values: [...QUERY_ORDERS], description: "QUERY only: \"asc\" or \"desc\" (KL3177)." },
     ],
     children: ["TEMPLATE"],
     example: 'BIND "prices"\n    TEMPLATE\n        H3 "{name}"\n        P "From £{price} per month"\n    END TEMPLATE\nEND BIND',
     description: "Live-Data content binding (spec 3.12): renders one TEMPLATE row per record of a typed DATA collection, with {field} placeholders substituted from the row ({{ is a literal brace). The build bakes a snapshot of the rows into the page (RECORD seeds, refreshed at build time when kelik.json \"live\" is configured), so SEO, no-JS and first paint always show real content. When the table is LIVE (DATA \"prices\" LIVE) or the BIND is LIVE, a small runtime fetches the collection JSON, validates it against the typed schema, and swaps the rows in place — an admin edit goes live with no rebuild; a failed or invalid fetch keeps the last good snapshot. Placeholders may appear in leaf text and in URL/SOURCE/SRC/ALT/CAPTION/TEXT/LABEL/TITLE props; template nodes are Leaf, Container, Image, Link, Button, Use and Effect only. Unknown tables are KL3121, unknown placeholder fields KL3122, unresolvable read URLs KL3123, private/password/owner/encrypted fields KL3124, non-public backends KL3125, template problems KL3126, bad LIVE/REFRESH values KL3127, schema-less live tables KL3128, BIND inside FORM KL3129. The proof record carries each binding's snapshot hash; `kelik verify` recomputes it.",
+  },
+  {
+    name: "QUERY",
+    kind: "container",
+    props: [
+      { name: "LIMIT", type: "string", required: false, description: "Maximum rows rendered, \"1\" to \"100\" (unset renders every snapshot row). May sit on the QUERY header line or as a prop line. KL3177 outside that range." },
+      { name: "SORT", type: "string", required: false, values: [...QUERY_SORTS], description: "Sort snapshot rows by \"date\" (date/created/date_label field), \"title\" (title or name field) or \"price\" (price or amount field, numeric). The source must carry that field (KL3177). Unset keeps source order." },
+      { name: "ORDER", type: "string", required: false, values: [...QUERY_ORDERS], description: "Sort direction: \"asc\" or \"desc\". Default: \"desc\" for SORT \"date\" (newest first), \"asc\" otherwise. ORDER without SORT reverses source order when \"desc\"." },
+      { name: "EMPTY", type: "string", required: false, description: "Note shown when the query has no rows (defaults name the source, e.g. \"No posts yet — check back soon.\")." },
+      { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
+      { name: "ID", type: "string", required: false, description: "Widget id." },
+    ],
+    children: ["TEMPLATE"],
+    example: 'QUERY "posts" LIMIT "3" SORT "date" ORDER "desc"\n    TEMPLATE\n        H3 "{title}"\n        P "{excerpt}"\n    END TEMPLATE\nEND QUERY',
+    description: "Compile-time content loop: renders one TEMPLATE row per snapshot record, sorted and limited at build time (deterministic; no runtime fetch — LIVE/REFRESH are KL3177, use BIND for live refresh). Source is \"posts\", \"products\" or any DATA table name. Rows come from the table's LOCAL RECORD seeds, from build-supplied snapshot rows (compile option liveSnapshots keyed by source name), or — for \"products\" with a SHOP block and no DATA \"products\" table — from the SHOP products. With no rows the EMPTY note renders. \"posts\"/\"products\" need no DATA declaration: placeholders validate against the built-in post/product fields; a declared DATA table's own FIELD schema wins when present. Unknown sources are KL3121, unknown placeholders KL3122, private fields KL3124, template problems KL3126, bad LIMIT/SORT/ORDER KL3177, QUERY inside FORM KL3129.",
   },
   {
     name: "COUNTER",
@@ -1388,6 +1514,7 @@ export const ERROR_CODES: { code: string; meaning: string }[] = [
   { code: "KL3174", meaning: "Forbidden CUSTOM code (error): the CODE contains a secret-key pattern (sk_live/sk_test/rk_/whsec_, private key, cloud/GitHub/Slack/Google token shapes) or a javascript:/vbscript:/data:text/html URL. Sandboxed code still ships in the page, so secrets stay in the owner's backend/hosting environment." },
   { code: "KL3175", meaning: "Malformed CUSTOM block (error): missing/invalid block name, missing or duplicate CODE, unknown or duplicate HEIGHT/TITLE prop, malformed HEIGHT, or an invalid/duplicate INPUT name." },
   { code: "KL3176", meaning: "Invalid head/footer extra (spec 3.20.4): LINK with a non-allowlisted rel (stylesheet/import/script-bearing rels refused), non-https or credentialed href, bad MIME type, duplicate link or duplicate canonical; META with a malformed/reserved key (charset, viewport, refresh), duplicate key, or markup/overlong content; FOOTERLINK with a bad label or unsafe href; FOOTERTEXT with markup or overlong text; more than 50 of any kind (error)." },
+  { code: "KL3177", meaning: "Invalid QUERY loop: LIMIT outside 1-100, SORT outside date/title/price, ORDER outside asc/desc, a SORT field the source does not carry, a malformed QUERY marker, or LIVE/REFRESH on a QUERY (compile-time loop; use BIND for live refresh) (error, with a fix)." },
   { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
   { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
   { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },
@@ -1462,6 +1589,12 @@ export interface GrammarJson {
   shadowPresets: string[];
   textTransforms: string[];
   imagePositions: string[];
+  cursors: string[];
+  placements: string[];
+  querySorts: string[];
+  queryOrders: string[];
+  queryPostFields: string[];
+  queryProductFields: string[];
   businessTypes: string[];
   formProps: PropSpec[];
   businessProps: PropSpec[];
@@ -1534,6 +1667,12 @@ export function buildGrammarJson(registry?: PluginRegistryLike): GrammarJson {
     shadowPresets: [...SHADOW_PRESETS],
     textTransforms: [...TEXT_TRANSFORMS],
     imagePositions: [...IMAGE_POSITIONS],
+    cursors: [...CURSORS],
+    placements: [...PLACEMENTS],
+    querySorts: [...QUERY_SORTS],
+    queryOrders: [...QUERY_ORDERS],
+    queryPostFields: [...QUERY_POST_FIELDS],
+    queryProductFields: [...QUERY_PRODUCT_FIELDS],
     businessTypes: [...BUSINESS_TYPES],
     formProps: FORM_PROPS.map((p) => ({ ...p })),
     businessProps: BUSINESS_PROPS.map((p) => ({ ...p })),

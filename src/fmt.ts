@@ -212,6 +212,7 @@ const ALWAYS_BLOCK = new Set([
   "CAROUSEL", "CALLBAR", "TABS", "ACCORDION", "PLAYGROUND", "MODAL",
   "TAB", "PRESET", "OPENHOURS", "CLASS",
   "STEP", "STEPS", "MOSAIC", "CONSENT", "SHOP", "PRODUCT", "DISCOUNT",
+  "BIND", "QUERY", "TEMPLATE",
   "ATTRIBUTE", "VARIATION", "SHIPPING", "TAX", "CHECKOUTFIELD", "FXRATE",
 ]);
 
@@ -486,6 +487,13 @@ function extractStructure(root: unknown): AstStructure {
       let endLabel: string | null;
       if (kind === "Container" || kind === "Leaf") {
         endLabel = typeof value.tag === "string" ? value.tag : null;
+      } else if (kind === "Bind") {
+        // QUERY normalises onto the Bind node with a QUERY marker.
+        const props = Array.isArray(value.props) ? value.props : [];
+        endLabel = props.some(
+          (prop) => isRecord(prop) && prop.name === "QUERY" &&
+            (prop.value === true || String(prop.value).toLowerCase() === "true"),
+        ) ? "QUERY" : "BIND";
       } else if (kind === "StyleRule") {
         endLabel = typeof value.selector === "string" ? value.selector : null;
       } else {

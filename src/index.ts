@@ -249,6 +249,7 @@ export {
   spacingSides,
   applyCustomCss,
   applyElementCss,
+  preserveLayerMeta,
   listPageIds,
   listSiteClasses,
   readCustomCss,
@@ -853,3 +854,108 @@ export {
   type SiteToolsPage,
   type SiteToolsState,
 } from "./studio/site-tools.js";
+
+// Kelik Studio parity — remaining batch (3.20.10): builder layers /
+// style paste / classes / history / inline edit / drag-between-
+// containers / templates, dashboard home, content types, media
+// editing plans, theme library, site editor, font library, posts
+// admin depth and booking reminders. Pure, browser-safe models
+// shared by both Studios; storage stays per-website.
+export {
+  formatLayerComment, parseLayerMeta, isLayerLocked, listLayers,
+  applyLayerMeta, renameLayer, setLayerLocked, removeLayerMeta,
+  lockedLayerMessage, assertUnlocked,
+  STYLE_PASTE_PROPS, extractStyleProps, applyStyleProps, pasteStyleOnly,
+  listClasses, renameClass, classDeleteWarning, deleteClass, editClassProps,
+  HISTORY_DEFAULT_CAP, createHistory, currentHistoryEntry,
+  canUndoHistory, canRedoHistory, pushHistory, undoHistory,
+  redoHistory, jumpToHistory, applyInlineTextEdit,
+  moveBlock as moveBlockIntoContainer,
+  listTemplates, templateEditWarning, applyTemplateEdit,
+  type BlockRef, type BlockAddress, type LayerMeta, type LayerInfo,
+  type StyleProps, type ClassSourceInput, type ClassInfo,
+  type ClassVariantName, type HistoryEntry, type HistoryState,
+  type TemplateKind, type TemplateInfo,
+  type ProjectFiles as BuilderProjectFiles, type TemplateValidator,
+} from "./studio/builder-remaining.js";
+export {
+  atAGlance, attentionTotal, ACTIVITY_LABELS, relativeTime,
+  activityFeed, createQuickDraft, listQuickDrafts, updateQuickDraft,
+  deleteQuickDraft, quickDraftToPost, publishQuickDraft,
+  DASHBOARD_WIDGETS, defaultScreenOptions, parseScreenOptions,
+  toggleWidget, visibleWidgets, helpTabs, toolbarItems,
+  COMMAND_ITEMS, fuzzyScore, searchCommands, moveCommandSelection,
+  type DashboardCounts, type AtAGlanceItem, type ActivityKind,
+  type ActivityEvent, type ActivityItem, type QuickDraft,
+  type DashboardWidget, type ScreenOptions, type HelpTab,
+  type ToolbarItem, type CommandItem, type CommandResult,
+} from "./studio/dashboard.js";
+export {
+  CONTENT_SLUG_PATTERN, RESERVED_CONTENT_SLUGS,
+  emptyContentStore, validateFieldDef, validateTaxonomyDef,
+  validateContentTypeDef, validateFieldValue, validateEntryValues,
+  getContentType, getTaxonomy, registerTaxonomy, registerContentType,
+  addTerm, termAndDescendants, termTree, createEntry, getEntry,
+  updateEntry, deleteEntry, listEntries, archivePermalink,
+  entryPermalink, termPermalink, parseContentStore,
+  serialiseContentStore,
+  type FieldType, type CustomFieldDef,
+  type TaxonomyTerm as ContentTaxonomyTerm, type TaxonomyDef,
+  type ContentSupport, type ContentTypeDef,
+  type RegisterContentTypeInput, type EntryStatus, type ContentEntry,
+  type ContentStore as ContentTypeStore, type ContentProblem,
+  type TermNode, type EntryInput, type EntryQuery,
+} from "./studio/content-types.js";
+export {
+  MEDIA_EDIT_RUNTIME_NOTE, IMAGE_SIZE_BOXES, validateMediaEdit,
+  fitWithin, sizedPath, regenerateSizesList, planMediaEdit,
+  cropForAspect, applyEditToMetadata,
+  type EditableImage, type MediaEditOp, type Dimensions,
+  type MediaEditStep, type ImageSizeName, type RegeneratedSize,
+  type MediaEditPlan,
+} from "./studio/media-edit.js";
+export {
+  emptyThemeLibrary, listThemes, resolveTheme, THEME_UPLOAD_LIMITS,
+  validateThemeUpload, installTheme, validateThemeOverrides,
+  createChildTheme, updateChildTheme, deleteTheme, diffThemes,
+  previewTheme, discardThemePreview, themeActivationWarning,
+  activateTheme, parseThemeLibrary,
+  type ThemeOverrides, type ChildTheme, type ThemeLibraryState,
+  type ThemeSource, type LibraryTheme, type ThemeUploadFile,
+  type ThemeUpload, type ThemeDiffEntry, type ThemePreview,
+} from "./studio/theme-library.js";
+export {
+  SITE_TEMPLATE_KINDS, defaultSiteTemplate, defaultTemplatePart,
+  emptySiteEditorState, siteEditorFromProject, listSiteTemplates,
+  listTemplateParts, getSiteTemplate, getTemplatePart,
+  partEditWarning, editTemplatePart, editSiteTemplate,
+  createSiteTemplate, assignmentKey, assignTemplate,
+  clearTemplateAssignment, resolveTemplate, revertSiteTemplate,
+  revertTemplatePart, discoveredTemplateWarning, parseSiteEditorState,
+  type SiteTemplateKind, type TemplatePartKind, type SiteTemplate,
+  type SiteTemplatePart, type TemplateTarget, type SiteEditorState,
+  type TemplateResolution,
+} from "./studio/site-editor.js";
+export {
+  FONT_LIBRARY, searchFonts, findFont, validateFontLibraryEntry,
+  selfHostedFontEntry, applyFontToSource,
+  type FontCategory, type FontSourceKind, type FontSource,
+  type FontLibraryEntry, type FontSearchFilters, type ApplyFontOptions,
+} from "./studio/font-library.js";
+export {
+  SLUG_PATTERN, postDisplayStatus, DISPLAY_STATUS_LABELS,
+  searchPosts, filterPosts, postStatusCounts, bulkPostAction,
+  bulkActionRiskLines, quickEditPost, postPermalink,
+  validatePostEditor,
+  type AdminPostStatus, type AdminPost, type PostDisplayStatus,
+  type BulkPostAction, type PostFilter, type BulkResult,
+  type QuickEditPatch, type PermalinkStructureId,
+  type PostEditorInput, type PostEditorProblem,
+} from "./studio/posts-admin.js";
+export {
+  BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey,
+  validateReminderConfig, parseReminderConfig, dueReminders,
+  markReminderSent, markRemindersSent, reminderMessage,
+  type ReminderChannel, type ReminderRule, type ReminderConfig,
+  type DueReminder,
+} from "./studio/booking.js";
