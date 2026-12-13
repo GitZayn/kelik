@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.21";
+export const COMPILER_VERSION = "3.20.22";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -116,7 +116,7 @@ export const STYLE_PROPS = [
     { name: "RADIUS", type: "string", required: false, description: "Border radius, e.g. \"8px\", or per-corner \"24px 24px 0px 0px\" (top-left top-right bottom-right bottom-left; spec 3.4)." },
     { name: "PADDING", type: "string", required: false, description: "Inner spacing, e.g. \"12px\"." },
     { name: "MARGIN", type: "string", required: false, description: "Outer spacing, e.g. \"8px\"." },
-    { name: "WIDTH", type: "string", required: false, description: "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content." },
+    { name: "WIDTH", type: "string", required: false, description: "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content, and \"full\" is the full container width; a custom px/% width centres the container/section." },
     { name: "HEIGHT", type: "string", required: false, description: "Height, e.g. \"auto\"." },
     { name: "ALIGN", type: "string", required: false, description: "Text alignment: \"left\", \"center\" or \"right\"." },
     { name: "WEIGHT", type: "string", required: false, description: "Font weight, e.g. \"bold\" or \"700\"." },
@@ -168,7 +168,7 @@ export const STYLE_PROPS = [
     { name: "TAG", type: "string", required: false, description: "Spec 3.4. On SLIDE: structured caption tag pill text (right of the meta row)." },
     { name: "OPTIONS", type: "string", required: false, description: "Spec 3.4. On INPUT TYPE \"SELECT\": choices separated by \"|\", e.g. \"Luton|Dunstable|Other\"." },
     { name: "LABELSIZE", type: "string", required: false, description: "Spec 3.4. On INPUT: field label font size, e.g. \"14.72px\"." },
-    { name: "MARKER", type: "string", required: false, description: "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets." },
+    { name: "MARKER", type: "string", required: false, values: ["bullet", "check", "traffic"], description: "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets." },
     { name: "STROKE", type: "string", required: false, description: "Spec 3.4. On TEXT or a heading style: outline-only text, e.g. \"2px #0b4fc0\" (CSS -webkit-text-stroke with transparent fill)." },
     { name: "GLOW", type: "string", required: false, description: "Spec 3.4. On a card DIV: a radial glow clipped to the card's top-right corner, e.g. \"rgba(43,127,255,0.35)\"." },
     { name: "BORDERLEFT", type: "string", required: false, description: "Spec 3.4. Left border only, e.g. \"1px solid rgba(255,255,255,0.07)\" (CSS border-left)." },
@@ -179,7 +179,7 @@ export const STYLE_PROPS = [
     { name: "ACTIVEBACKGROUND", type: "string", required: false, description: "Spec 3.4. On the LINK rule: background of the active navigation link, e.g. \"rgba(43,127,255,0.18)\"." },
     { name: "COLUMNS", type: "string", required: false, description: "Spec 3.4. On FORM: field grid column count, \"1\" or \"2\" (default \"1\"). Pair with INPUT FULL \"true\" for full-width fields." },
     { name: "FULL", type: "string", required: false, description: "Spec 3.4. On INPUT inside a 2-column FORM: \"true\" spans both columns." },
-    { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Unknown class is KL3043." },
+    { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043." },
     { name: "LIFT", type: "string", required: false, description: "Spec 3.4. Vertical lift in px, e.g. \"2px\": the element (and its contents) rises by this much — normally inside a class HOVER/ACTIVE variant (CSS transform: translateY). Both targets animate it." },
     { name: "MARGINLEFT", type: "string", required: false, description: "Spec 3.4. Left margin in px (CSS margin-left)." },
     { name: "MARGINRIGHT", type: "string", required: false, description: "Spec 3.4. Right margin in px (CSS margin-right)." },
@@ -218,6 +218,8 @@ export const STYLE_PROPS = [
     { name: "MEGA", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On NAV: \"true\" (or bare MEGA) turns the nav into a full-screen mega-menu overlay: a Menu button opens columns of links plus an optional FEATURED card DIV. Accessible (Esc closes, focus is trapped and returned); without JavaScript the links render as a normal nav. MEGA off NAV, or a mega nav with no links, is KL3114." },
     { name: "FEATURED", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV inside a MEGA nav: \"true\" marks the featured card column of the mega menu." },
     { name: "SPLIT", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115." },
+    { name: "FULLBLEED", type: "string", required: false, values: ["true", "false"], description: "On SECTION: \"true\" (or bare SECTION FULLBLEED) makes the section span the full viewport width, breaking out of the centred content column (e.g. the 1180px container) even when nested inside it. Inner content stays in the content column unless PADDING is \"0\", which lets it run edge-to-edge too. FULLBLEED off SECTION is KL3181." },
+    { name: "CONTROLS", type: "string", required: false, values: ["below", "overlay"], description: "On CAROUSEL: \"overlay\" puts the prev/next arrows and dots on top of the slides (arrows at the sides, dots along the bottom edge) instead of in a row below them. \"below\" (default) keeps the controls under the slides. CONTROLS off CAROUSEL is KL3182." },
     { name: "HOVERREVEAL", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV card: \"true\" reveals its CARDOVERLAY child on hover/focus (touch devices show the overlay content statically). A hover card without a CARDOVERLAY child is KL3118." },
     { name: "CARDOVERLAY", type: "string", required: false, values: ["true", "false"], description: "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch." },
     { name: "OPACITY", type: "string", required: false, description: "Element opacity 0 to 1, e.g. \"0.85\" (CSS opacity)." },
@@ -716,7 +718,7 @@ export const COMMANDS = [
             { name: "ASPECTSMALL", type: "string", required: false, description: "Spec 3.4. ASPECT applied at viewport widths up to 760px." },
             { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Border drawn around the image, e.g. \"1px solid rgba(255,255,255,0.18)\"." },
             { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Box shadow under the image, e.g. \"0 18px 50px rgba(0,0,0,0.45)\" or a preset (\"card\"/\"soft\")." },
-            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043." },
             { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
             ...EFFECT_STYLE_PROPS,
         ],
@@ -734,7 +736,7 @@ export const COMMANDS = [
             { name: "RESULT", type: "string", required: false, description: "Spec 3.4. Structured caption result line under NAME." },
             { name: "DATE", type: "string", required: false, description: "Spec 3.4. Structured caption date text (left of the meta row)." },
             { name: "TAG", type: "string", required: false, description: "Spec 3.4. Structured caption tag pill text (right of the meta row)." },
-            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043." },
             { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the link and makes it unclickable." },
             { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
             { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
@@ -772,7 +774,7 @@ export const COMMANDS = [
             { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Pill box shadow, e.g. \"0 10px 28px rgba(226,35,26,0.35)\" or a preset." },
             { name: "LINEHEIGHT", type: "string", required: false, description: "Spec 3.4. Line-height multiplier used for this link's height and row pitch, e.g. \"1.6\"." },
             { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.4. Space after this link's line (row gap in link lists), e.g. \"8px\"." },
-            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043." },
             { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the button and makes it unclickable." },
             { name: "FOCUSCOLOR", type: "string", required: false, description: "Spec 3.4. Focus ring colour." },
             { name: "FOCUSRING", type: "string", required: false, description: "Spec 3.7. \"always\" = ring on pointer focus too; default keyboard-only." },
@@ -814,7 +816,7 @@ export const COMMANDS = [
             { name: "SHADOW", type: "string", required: false, description: "Spec 3.4. Button box shadow, e.g. \"0 10px 28px rgba(226,35,26,0.35)\" or a preset." },
             { name: "RADIUS", type: "string", required: false, description: "Spec 3.4. Button corner radius override, e.g. \"999px\"." },
             { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Button border, e.g. \"2px solid rgba(255,255,255,0.14)\" (counts into the box height like CSS)." },
-            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043." },
             { name: "HIDE", type: "string", required: false, description: "Spec 3.4. Hide at a breakpoint: \"small\" | \"mid\"." },
             ...EFFECT_STYLE_PROPS,
         ],
@@ -838,7 +840,7 @@ export const COMMANDS = [
             { name: "BORDER", type: "string", required: false, description: "Spec 3.4. Field border, e.g. \"1px solid rgba(255,255,255,0.22)\"." },
             { name: "SIZE", type: "string", required: false, description: "Spec 3.4. Field text size, e.g. \"16px\"." },
             { name: "LABELSIZE", type: "string", required: false, description: "Spec 3.4. Field label size, e.g. \"14.72px\" (labels are weight 800)." },
-            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043." },
+            { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043." },
             { name: "DISABLED", type: "string", required: false, description: "Spec 3.4. \"true\" dims the field and makes it uneditable." },
             { name: "SEND", type: "string", required: false, description: "Spec 3.10. Comma-separated DESTINATION names this field is sent to, e.g. SEND \"crm,email\". Required on every INPUT once the FORM declares DESTINATIONs: a field with no SEND is KL3089 and a SEND naming an undeclared destination is KL3090. The field's value is POSTed only to its SEND destinations." },
             { name: "SHOWIF", type: "string", required: false, description: "Spec 3.7. Show this field only while another field matches: SHOWIF \"Experience EQUALS Yes\" (EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). While hidden the field is disabled and never submits. The watched field must exist in the same FORM (KL3047)." },
@@ -1958,6 +1960,8 @@ export const ERROR_CODES = [
     { code: "KL3178", meaning: "Invalid Builder block construct (error, or warning for a missing TEMPLATEPART/EXTENSION): a NOTE outside FOOTNOTES, an empty FOOTNOTES, a malformed CALENDAR MONTH, a LIMIT outside 1-100, an invalid POSTTITLE LEVEL or LOGINOUT MODE, READMORE/AVATAR missing what they need to render, an unknown or duplicate prop on one of these blocks, or a TEMPLATEPART/EXTENSION whose part/component is not installed yet (warning, visible placeholder rendered)." },
     { code: "KL3179", meaning: "Invalid display condition: a SHOWWHEN/HIDEWHEN value is malformed (unknown clause key, empty value, device outside mobile/tablet/desktop, or a bad date/range), or a category/tag clause cannot be decided because the compile was given no category context (error for malformed values; warning for the undecidable clause, which then never matches at runtime). Clauses: page/path/category/tag/author/user/device/referrer/campaign/after/before/date, comma = all must hold for SHOWWHEN, | = alternatives." },
     { code: "KL3180", meaning: "Invalid popup rule: a MODAL TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE value is malformed, a TRIGGER element:<id> names no element on the page, CLOSEAFTERSUBMIT is not true/false, or a popup-rule prop sits on something that is not a MODAL (error). Triggers: load:<delay>, scroll:<percent>, element:<id>, idle:<delay>, exit." },
+    { code: "KL3181", meaning: "Invalid full-bleed section: FULLBLEED on a non-SECTION element, or a malformed FULLBLEED value (error). Write FULLBLEED \"true\" (or bare SECTION FULLBLEED) on the SECTION." },
+    { code: "KL3182", meaning: "Invalid carousel controls: CONTROLS on a non-CAROUSEL element (error). Write CONTROLS \"overlay\" or CONTROLS \"below\" on the CAROUSEL." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

@@ -121,8 +121,9 @@ function applyAll(message = "Saved — applied to every page. Publish/deploy to 
     }
     const applied = applySiteToolsToPages(nextPages, nextTools);
     writePages(applied.pages);
-    persist(message);
-    if (applied.notes.length > 0) bridge().toast(applied.notes[0]);
+    // One toast: a placement note must not replace the success
+    // message (it read as a failure when the menu had applied).
+    persist(applied.notes.length > 0 ? `${message} ${applied.notes[0]}` : message);
     renderAll();
   } catch (err) {
     fail(err);

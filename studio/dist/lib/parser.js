@@ -108,6 +108,7 @@ const CONTAINER_PROP_NAMES = new Set([
     // cards and card click actions.
     "VIDEOBG", "VIDEOPOSTER", "VIDEOBYTES", "VIDEOBGALT",
     "PEEK", "MEGA", "FEATURED", "SPLIT", "HOVERREVEAL", "CARDOVERLAY",
+    "FULLBLEED", "CONTROLS",
     "ONCLICK",
     // Builder CSS panel props.
     "OPACITY", "MAXWIDTH", "MINWIDTH", "ZINDEX",
@@ -2906,6 +2907,7 @@ class Parser {
             CARDOVERLAY: ["CARDOVERLAY", true],
             FEATURED: ["FEATURED", true],
             SPLIT: ["SPLIT", true],
+            FULLBLEED: ["FULLBLEED", true],
             STICKY: ["STICKY", "split"],
         };
         for (;;) {

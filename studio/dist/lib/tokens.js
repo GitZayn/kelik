@@ -75,6 +75,8 @@ export const KEYWORDS = new Set([
     "CONSENT",
     "BACKTOTOP",
     "PEEK",
+    "FULLBLEED",
+    "CONTROLS",
     "MEGA",
     "SPLIT",
     "WORDS",
