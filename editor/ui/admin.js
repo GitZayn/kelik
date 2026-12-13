@@ -1458,6 +1458,35 @@
         },
       }),
     ]));
+    var badgeHolder = h("div", {}, [alertBox("info", "Loading badge setting…")]);
+    main.appendChild(h("div", { class: "card" }, [
+      h("h3", { text: "Verified badge" }),
+      h("p", { class: "sub", text: "Show the small \u201cBuilt with Kelik \u00b7 verified\u201d badge in this website\u2019s footer. It is off for new websites; turning it on or off applies to every page of this website only." }),
+      badgeHolder,
+    ]));
+    if (state.siteId) {
+      siteApi("/badge").then(function (r) {
+        clear(badgeHolder);
+        if (!r.ok) { badgeHolder.appendChild(alertBox("bad", r.error)); return; }
+        var toggle = h("input", { type: "checkbox" });
+        toggle.checked = !!r.badge.on;
+        var msg = h("div", {});
+        toggle.addEventListener("change", function () {
+          toggle.disabled = true;
+          siteApi("/badge/apply", { method: "POST", body: { on: toggle.checked } }).then(function (res) {
+            toggle.disabled = false;
+            clear(msg);
+            if (!res.ok) { toggle.checked = !toggle.checked; msg.appendChild(alertBox("bad", res.error)); return; }
+            msg.appendChild(alertBox("ok", res.badge.on ? "Verified badge is now shown on every page. Publish to make it live." : "Verified badge is now hidden on every page. Publish to make it live."));
+          });
+        });
+        badgeHolder.appendChild(h("label", { class: "check-line" }, [toggle, h("span", { text: "Show verified badge" })]));
+        badgeHolder.appendChild(msg);
+      });
+    } else {
+      clear(badgeHolder);
+      badgeHolder.appendChild(alertBox("info", "Open a website first — the badge setting belongs to one website."));
+    }
     main.appendChild(h("div", { class: "card" }, [
       h("h3", { text: "How Kelik keeps your site safe" }),
       h("ul", { class: "checklist" }, [
