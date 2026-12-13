@@ -462,9 +462,18 @@ END PAGE
     // fullbleed sections, overlay carousel controls, traffic list
     // markers, header-nav nowrap shrink, row/col percentage widths
     // and the unified 760px breakpoint.
+    // Recaptured for 3.20.23: since the MAK parity capture the
+    // canvas runtime gained the container/col utility-class system
+    // (withUtilityClasses), custom-font handling, global custom CSS
+    // emission, reviews/carousel work and per-element
+    // italic/nowrap/ellipsis state — unconditional runtime bytes on
+    // every canvas page. Fixture content and mirror unchanged;
+    // kelik verify passes on the recaptured output, and no utility
+    // CSS, @font-face or favicon bytes are emitted for this fixture
+    // (only classes/fonts the page uses are emitted).
     const result = compile(CANVAS_FIXTURE);
     expect(normalisedHash(result.html as string)).toBe(
-      "1cdb749e84b2c1974139bb3d83337cbee7eb95d4e0ae1ee2c8d1e366fe4f8c9f",
+      "2127ea635b1b584415bdbdab5415729aa075675bfed105e96f3c48115b2e8351",
     );
   });
 });

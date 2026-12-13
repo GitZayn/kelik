@@ -1557,9 +1557,14 @@ export function generateCss(ast) {
         addDecl(footerA, "min-height", "48px");
         addDecl(footerA, "text-decoration", "none");
         // Plain footer links stack as a tidy list, not 48px pills
-        // separated by flow margins.
+        // separated by flow margins — but they are still tap
+        // targets, so the list rows keep the 44px minimum height
+        // (and width, for short footer-nav labels) with the text
+        // centred in the row. Dropping the minimum here rendered
+        // 41px rows (17px × 1.6 line-height + 14px padding) that
+        // failed the engine QA tap-target check on every page.
         if (footerPlainLink)
-            rawRules.push("footer a.k-link{display:block;min-height:0;margin:0;padding:7px 0}");
+            rawRules.push("footer a.k-link{display:flex;align-items:center;min-height:44px;min-width:44px;margin:0;padding:7px 0}");
     }
     // Proof badge (HEAD BADGE TRUE): one small footer rule, emitted
     // only when the badge is rendered — zero cost otherwise.

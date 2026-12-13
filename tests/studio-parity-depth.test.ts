@@ -374,9 +374,12 @@ describe("API wiring (editor Studio)", () => {
     expect(searched.media).toHaveLength(1);
     expect(searched.media[0].alt).toBe("Our work van");
 
-    // Database first (local-only choice recorded), then users.
-    const installed = json(await api.handle(authed("POST", "/api/site/demo/database/install", { backend: "local" })));
-    expect(installed.ok, JSON.stringify(installed)).toBe(true);
+    // Database was chosen once at install setup and installed at
+    // setup-confirm; Studio never asks again, so a later install
+    // is locked. Then users.
+    expect(json(confirm).databaseInstalled).toBe(true);
+    const reinstall = json(await api.handle(authed("POST", "/api/site/demo/database/install", { backend: "local" })));
+    expect(reinstall, JSON.stringify(reinstall)).toMatchObject({ ok: false, code: "KE-DB-LOCKED" });
     // Users: invite (local-only confirmed) → public accept → verify.
     const invited = json(await api.handle(authed("POST", "/api/site/demo/users/invite", {
       username: "editor1", email: "e@example.co.uk", role: "editor", localOnlyConfirmed: true,

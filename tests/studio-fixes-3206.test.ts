@@ -57,7 +57,10 @@ function req(method: string, pathName: string, body?: unknown, extra?: Partial<A
 
 const LOCAL_CHOICE = { backend: "local", permanentConfirmed: true, localOnlyConfirmed: true };
 
-async function setupApi(sqlExecutorFactory?: (dialect: "mysql" | "postgres", conn: never) => Promise<SqlExecutor>) {
+async function setupApi(
+  sqlExecutorFactory?: (dialect: "mysql" | "postgres", conn: never) => Promise<SqlExecutor>,
+  database: Record<string, unknown> = LOCAL_CHOICE,
+) {
   const dir = makeProject();
   const store = new LocalStore(dir);
   const api = new EditorApi({
@@ -67,10 +70,13 @@ async function setupApi(sqlExecutorFactory?: (dialect: "mysql" | "postgres", con
     authStore: store,
     ...(sqlExecutorFactory ? { sqlExecutorFactory: sqlExecutorFactory as never } : {}),
   });
+  // Install-time setup: the database choice (+ SQL connection,
+  // when chosen) is given once here and installed at
+  // setup-confirm — Studio never asks again after opening.
   const setup = await api.handle(req("POST", "/api/auth/setup", {
     username: "owner",
     password: "velvet compass harvest 42",
-    database: LOCAL_CHOICE,
+    database,
   }));
   const secret = (setup.json as { totpSecret: string }).totpSecret;
   const confirm = await api.handle(req("POST", "/api/auth/setup/confirm", { code: totpCode(secret) }));
@@ -132,44 +138,53 @@ describe("fix 3: database first, then owner login", () => {
     expect((confirm.json as { storage: { kind: string } }).storage.kind).toBe("local-only");
   });
 
-  it("owner login cannot be created before the database, even with a local-only tick", async () => {
-    const { authed } = await setupApi();
-    const refused = await authed("POST", "/api/site/main/database/logins/create", {
-      username: "siteowner", password: "velvet compass harvest 42", role: "owner", localOnlyConfirmed: true,
-    });
-    expect((refused.json as { ok: boolean }).ok).toBe(false);
-    expect((refused.json as { code: string }).code).toBe("KE-DB-FIRST");
+  it("install setup installs the database and owner login together; never asked again", async () => {
+    const { authed, confirm } = await setupApi();
+    // The chosen database was installed at setup-confirm, once.
+    expect((confirm.json as { databaseInstalled: boolean }).databaseInstalled).toBe(true);
+    expect((confirm.json as { database: string }).database).toBe("local");
 
     const sites = await authed("GET", "/api/sites");
-    expect((sites.json as { sites: { database: unknown }[] }).sites[0]?.database).toBeNull();
+    expect((sites.json as { sites: { database: unknown }[] }).sites[0]?.database).toBe("local");
 
+    // No second install prompt after opening: re-installing is locked.
     const install = await authed("POST", "/api/site/main/database/install", { backend: "local" });
-    expect((install.json as { ok: boolean }).ok).toBe(true);
-    expect((install.json as { message: string }).message).toMatch(/Local-only/);
-    expect((install.json as { message: string }).message).toMatch(/permanent/);
+    expect((install.json as { ok: boolean }).ok).toBe(false);
+    expect((install.json as { code: string }).code).toBe("KE-DB-LOCKED");
+    expect((install.json as { message: string }).message).toMatch(/locked/);
+    expect((install.json as { message: string }).message).toMatch(/start over|starting over/);
 
-    const sitesAfter = await authed("GET", "/api/sites");
-    expect((sitesAfter.json as { sites: { database: unknown }[] }).sites[0]?.database).toBe("local");
+    // The owner login already exists (created with the database
+    // at install), so a second owner is refused.
+    const secondOwner = await authed("POST", "/api/site/main/database/logins/create", {
+      username: "siteowner", password: "velvet compass harvest 42", role: "owner", localOnlyConfirmed: true,
+    });
+    expect((secondOwner.json as { ok: boolean }).ok).toBe(false);
+    expect((secondOwner.json as { message: string }).message).toMatch(/already has an owner/);
 
     // Local-only logins still need the explicit acknowledgement.
     const noAck = await authed("POST", "/api/site/main/database/logins/create", {
-      username: "siteowner", password: "velvet compass harvest 42", role: "owner",
+      username: "siteeditor", password: "velvet compass harvest 42", role: "editor",
     });
     expect((noAck.json as { code: string }).code).toBe("KE-DB-FIRST");
     const created = await authed("POST", "/api/site/main/database/logins/create", {
-      username: "siteowner", password: "velvet compass harvest 42", role: "owner", localOnlyConfirmed: true,
+      username: "siteeditor", password: "velvet compass harvest 42", role: "editor", localOnlyConfirmed: true,
     });
     expect((created.json as { ok: boolean }).ok).toBe(true);
     expect((created.json as { storage: { kind: string } }).storage.kind).toBe("local-only");
   });
 
-  it("editor UI asks database (step 1) before the owner login (step 2)", () => {
+  it("editor UI install wizard: database (step 1), site + login (step 2), MFA (step 3)", () => {
     const admin = readFileSync(new URL("../editor/ui/admin.js", import.meta.url), "utf8");
-    expect(admin).toContain("Step 1 of 2 — set up this website's database first");
-    expect(admin).toContain("Step 2 of 2 — database chosen:");
-    expect(admin.indexOf("Step 1 of 2")).toBeLessThan(admin.indexOf("Step 2 of 2"));
+    expect(admin).toContain("Install Kelik Studio — Step 1 of 3: database");
+    expect(admin).toContain("Studio will not ask again");
+    expect(admin).toContain("Step 2 of 3 — your website and admin login. Database: ");
+    expect(admin).toContain("Entered once, at install.");
+    expect(admin).toContain("Step 3 of 3 — two-factor authentication");
+    expect(admin.indexOf("Step 1 of 3")).toBeLessThan(admin.indexOf("Step 2 of 3"));
+    expect(admin.indexOf("Step 2 of 3")).toBeLessThan(admin.indexOf("Step 3 of 3"));
     expect(admin).not.toContain("First, create your admin login");
-    expect(admin).toContain("databaseSetupRequired()");
+    expect(admin).not.toContain("databaseSetupRequired()");
     expect(admin).toContain("Local (local-only)");
   });
 });
@@ -187,10 +202,11 @@ describe("fix 4: Local copy and the database lock", () => {
   });
 
   it("re-installing the same kind is locked too; export/import still work", async () => {
-    const { authed } = await setupApi();
-    const install = await authed("POST", "/api/site/main/database/install", { backend: "local" });
-    expect((install.json as { ok: boolean }).ok).toBe(true);
+    const { authed, confirm } = await setupApi();
+    // Installed once at setup-confirm; every later install is locked.
+    expect((confirm.json as { databaseInstalled: boolean }).databaseInstalled).toBe(true);
     const again = await authed("POST", "/api/site/main/database/install", { backend: "local" });
+    expect((again.json as { ok: boolean }).ok).toBe(false);
     expect((again.json as { code: string }).code).toBe("KE-DB-LOCKED");
     expect((again.json as { message: string }).message).toMatch(/start over|starting over/);
     const other = await authed("POST", "/api/site/main/database/install", {
@@ -199,6 +215,11 @@ describe("fix 4: Local copy and the database lock", () => {
     expect((other.json as { code: string }).code).toBe("KE-DB-LOCKED");
     const exported = await authed("POST", "/api/site/main/database/export", {});
     expect((exported.json as { ok: boolean }).ok).toBe(true);
+    const imported = await authed("POST", "/api/site/main/database/import", {
+      export: (exported.json as { export: unknown }).export, riskConfirmed: true,
+    });
+    expect((imported.json as { ok: boolean }).ok).toBe(true);
+    expect((imported.json as { message: string }).message).toMatch(/stays locked/);
   });
 });
 
@@ -215,7 +236,7 @@ describe("fix 5: Form Inbox in editor Studio", () => {
 
   it("local inbox: list, status, risk-gated delete, then empty", async () => {
     const { dir, authed } = await setupApi();
-    await authed("POST", "/api/site/main/database/install", { backend: "local" });
+    // Local database already installed at setup-confirm.
     const file = path.join(dir, ".kelik-history", "live-store.json");
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({
@@ -253,14 +274,16 @@ describe("fix 5: Form Inbox in editor Studio", () => {
     expect((after.json as { enquiries: { id: string }[] }).enquiries.map((e) => e.id)).toEqual(["sub-2"]);
   });
 
-  it("no database yet: honest empty inbox pointing at database setup", async () => {
-    const { authed } = await setupApi();
+  it("database installed at setup: honest empty local inbox, no setup prompt again", async () => {
+    const { authed, confirm } = await setupApi();
+    expect((confirm.json as { databaseInstalled: boolean }).databaseInstalled).toBe(true);
     const list = await authed("GET", "/api/site/main/inbox");
-    const json = list.json as { ok: boolean; source: string; note: string; enquiries: unknown[] };
+    const json = list.json as { ok: boolean; backend: string; source: string; note: string; enquiries: unknown[] };
     expect(json.ok).toBe(true);
-    expect(json.source).toBe("none");
+    expect(json.backend).toBe("local");
+    expect(json.source).toBe("local");
     expect(json.enquiries).toEqual([]);
-    expect(json.note).toMatch(/database first|No database/i);
+    expect(json.note).toMatch(/Local-only/);
   });
 
   it("MySQL inbox reads kelik_form_inbox and deletes with a bound parameter", async () => {
@@ -284,12 +307,25 @@ describe("fix 5: Form Inbox in editor Studio", () => {
       },
       async close() {},
     };
-    const { authed } = await setupApi(async () => executor);
-    const install = await authed("POST", "/api/site/main/database/install", {
+    // MySQL is chosen (with its connection) once in the install
+    // setup and installed at setup-confirm via the fake executor.
+    const { authed, confirm } = await setupApi(async () => executor, {
+      backend: "mysql", permanentConfirmed: true,
+      connection: {
+        database: "mysite_db", username: "mysite_user",
+        password: "canary-password-314", host: "localhost", tablePrefix: "kelik_",
+      },
+    });
+    expect((confirm.json as { ok: boolean }).ok).toBe(true);
+    expect((confirm.json as { database: string }).database).toBe("mysql");
+    expect((confirm.json as { databaseInstalled: boolean }).databaseInstalled).toBe(true);
+    // Never asked again: a later install attempt is locked.
+    const reinstall = await authed("POST", "/api/site/main/database/install", {
       backend: "mysql", database: "mysite_db", username: "mysite_user",
       password: "canary-password-314", host: "localhost", tablePrefix: "kelik_",
     });
-    expect((install.json as { ok: boolean }).ok).toBe(true);
+    expect((reinstall.json as { ok: boolean }).ok).toBe(false);
+    expect((reinstall.json as { code: string }).code).toBe("KE-DB-LOCKED");
 
     const list = await authed("GET", "/api/site/main/inbox");
     const json = list.json as { source: string; enquiries: { id: string; name: string }[] };

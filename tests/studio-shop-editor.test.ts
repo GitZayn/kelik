@@ -315,8 +315,12 @@ describe("database risk alerts", () => {
     const authed = (method: string, p: string, body?: unknown) =>
       req(method, p, body, { headers: { cookie, "x-kelik-csrf": csrf, origin: "http://localhost:4317" } });
 
+    // Database installed once at setup-confirm; never asked again,
+    // so a later install attempt is locked (export still works).
+    expect((confirm.json as { databaseInstalled: boolean }).databaseInstalled).toBe(true);
     const install = await api.handle(authed("POST", "/api/site/savaira-like/database/install", { backend: "local" }));
-    expect((install.json as { ok: boolean }).ok).toBe(true);
+    expect((install.json as { ok: boolean }).ok).toBe(false);
+    expect((install.json as { code?: string }).code).toBe("KE-DB-LOCKED");
 
     const exported = await api.handle(authed("POST", "/api/site/savaira-like/database/export", {}));
     expect((exported.json as { ok: boolean }).ok).toBe(true);

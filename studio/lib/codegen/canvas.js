@@ -4218,7 +4218,13 @@ export function sceneVisibleTokens(scene) {
                 tokens.push(node.alt);
                 return;
             case "in":
-                tokens.push(node.name);
+                // Visible label, matching the mirror <label>/legend and the
+                // HTML target's astVisibleTokens: LABEL prop, else the
+                // humanised NAME (node.lab). The raw NAME is the submission
+                // key and never shows — pushing it made visible != mirror
+                // for any field whose label differs from its key (e.g.
+                // NAME "area" -> label "Area"), failing mirror-equivalent.
+                tokens.push(node.lab ?? node.name);
                 // A select's placeholder + options are mirror text (the
                 // closed control shows the placeholder; the options are
                 // its accessible choices), so they are visible tokens too.
