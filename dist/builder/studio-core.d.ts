@@ -77,6 +77,8 @@ export interface SectionStyleProps {
     mobile: Record<string, string>;
     /** TABLET variant props merged from the section's applied classes. */
     tablet: Record<string, string>;
+    /** HOVER variant props merged from the section's applied classes. */
+    hover: Record<string, string>;
 }
 /** A DATA table declared on a page (spec 3.3 / 3.7). */
 export interface DataTableInfo {
@@ -144,7 +146,7 @@ export declare function getSectionStyleProps(source: string, sectionIndex: numbe
  * it is written into the section's generated STYLES class variant
  * (see the module header). An empty value removes the prop.
  */
-export declare function setSectionProp(source: string, sectionIndex: number, propName: string, value: string, breakpoint?: "mobile" | "tablet"): string;
+export declare function setSectionProp(source: string, sectionIndex: number, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover"): string;
 /** Parse and re-print a page source in canonical form. */
 export declare function roundTrip(source: string): string;
 /** List the DATA tables declared on a page, with their fields. */
@@ -190,3 +192,74 @@ export declare function setSectionId(source: string, sectionIndex: number, id: s
 export declare function applyCustomCss(source: string, css: string): string;
 /** Current scoped custom CSS, read back from STYLES class definitions. */
 export declare function readCustomCss(source: string): string;
+/** One visual control in the Builder CSS panel. */
+export interface CssPanelField {
+    /** Kelik style prop written to source, e.g. "PADDING". */
+    prop: string;
+    label: string;
+    kind: "color" | "text" | "select";
+    placeholder?: string;
+    options?: readonly string[];
+}
+/** A labelled group of CSS panel controls. Shared by both Studios. */
+export interface CssPanelGroup {
+    id: string;
+    label: string;
+    fields: readonly CssPanelField[];
+}
+/**
+ * The Builder CSS panel: every visual control both Studios render for
+ * the selected element. Only props the compiler actually emits are
+ * listed — a control that does nothing is worse than a missing one.
+ * Values are per device: desktop writes instance props, tablet /
+ * mobile / hover write the generated studio-* class variants.
+ */
+export declare const CSS_PANEL_GROUPS: readonly CssPanelGroup[];
+/** Every prop the CSS panel may write. Anything else is refused. */
+export declare const CSS_PANEL_PROPS: ReadonlySet<string>;
+/** Device/state a CSS panel edit targets. */
+export type CssPanelDevice = "desktop" | "tablet" | "mobile" | "hover";
+/**
+ * Apply visual CSS panel values to one element for one device.
+ * Desktop writes instance props; tablet/mobile/hover write the
+ * generated studio-* class variant, so one element can carry a
+ * different padding, size or colour on each device. An empty value
+ * removes that prop for that device only.
+ */
+export declare function applyCssPanelProps(source: string, sectionIndex: number, props: Record<string, string>, device?: CssPanelDevice): string;
+/**
+ * Per-element custom CSS (declarations only, no selector). Stored in
+ * the element's generated studio-* class — base for desktop, the
+ * TABLET/MOBILE/HOVER variant for the other targets — so it travels
+ * with the element and verify still checks the page. Applying
+ * upserts each declaration for that device (visual panel values for
+ * the same device live in the same variant and are kept); clear a
+ * single value from its visual control.
+ */
+export declare function applyElementCss(source: string, sectionIndex: number, css: string, device?: CssPanelDevice): string;
+/** This element's custom CSS for one device, as declarations text. */
+export declare function readElementCss(source: string, sectionIndex: number, device?: CssPanelDevice): string;
+/** One row in the Builder navigator (layers) tree. */
+export interface NavigatorNode {
+    /** Section index for top-level rows; -1 for child rows. */
+    index: number;
+    kind: string;
+    label: string;
+    depth: number;
+    children: NavigatorNode[];
+}
+/**
+ * Navigator (layers) tree: every top-level block with its nested
+ * elements underneath, so the owner can see the page structure and
+ * jump to a block. Child rows are structure only until nested
+ * element selection ships (docs/BUILDER-GAP.md P1).
+ */
+export declare function listNavigator(source: string): NavigatorNode[];
+/**
+ * Copy one block as a Kelik body fragment (clipboard text). Paste it
+ * on this page or another page with pasteSection; the fragment is
+ * plain Kelik source, so it also pastes into a text editor.
+ */
+export declare function copySection(source: string, index: number): string;
+/** Paste a copied block fragment at section position `atIndex`. */
+export declare function pasteSection(source: string, fragment: string, atIndex: number): string;

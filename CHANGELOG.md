@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.20.9] — Builder CSS panel (2026-12-13)
+
+- Builder now has a real CSS panel per element in both Studios:
+  Desktop / Tablet / Mobile / Hover device tabs, grouped visual
+  controls (spacing, typography, colours & background, size &
+  layout, border & shadow, effects & stacking), colour pickers and
+  a live contrast verdict. Values are per device; clearing removes
+  a value for that device only.
+- Custom CSS per element (declarations only, per device) beside the
+  existing per-page scoped custom CSS, which now accepts the wider
+  property set.
+- New compiler style props so the controls emit real CSS:
+  `OPACITY`, `MAXWIDTH`, `ZINDEX`.
+- Navigator (layers) tree inside every block and Copy/Paste block
+  (paste after any block, across pages; fragment is plain Kelik source).
+- Honest gap audit + prioritized roadmap: `docs/BUILDER-GAP.md`.
+
 ## [3.20.8] — Database password optional (2026-12-13)
 
 - MySQL/Postgres database setup no longer blocks an empty
