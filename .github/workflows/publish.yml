@@ -13,6 +13,7 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - run: npm ci || npm install
+      - run: npx -y playwright@1.65.2 install --with-deps chromium
       - run: npm test
       - run: npm run build
       - run: npm publish --access public
