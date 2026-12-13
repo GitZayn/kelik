@@ -1,7 +1,7 @@
 /**
  * Kelik Studio — Media Library (spec 3.13, Studio Power Pack).
  *
- * The WordPress-media analogue: every image the site uses lives
+ * The media library: every image the site uses lives
  * in one library (assets/ + images/), with alt text, responsive
  * variants and usage tracking.
  *
@@ -42,6 +42,9 @@ function loadSidecar(store) {
             const v = value;
             out[path] = {
                 alt: typeof v.alt === "string" ? v.alt : "",
+                folder: typeof v.folder === "string" ? v.folder : "",
+                title: typeof v.title === "string" ? v.title : "",
+                caption: typeof v.caption === "string" ? v.caption : "",
                 width: typeof v.width === "number" ? v.width : 0,
                 height: typeof v.height === "number" ? v.height : 0,
                 bytes: typeof v.bytes === "number" ? v.bytes : 0,
@@ -161,6 +164,9 @@ export function listMedia(store) {
                 return fromManifest.sort((a, b) => a.width - b.width);
             })(),
             usedIn: findMediaUsage(store, path),
+            folder: meta?.folder ?? "",
+            title: meta?.title ?? "",
+            caption: meta?.caption ?? "",
             missingAlt: alt.trim() === "",
         });
     }
@@ -211,6 +217,7 @@ async function registerInLibrary(store, relPath, processed, alt, now) {
     await saveManifest(store, manifest);
     const sidecar = loadSidecar(store);
     sidecar[relPath] = {
+        ...sidecar[relPath],
         alt: alt.trim(),
         width: processed.width,
         height: processed.height,
@@ -229,6 +236,9 @@ async function registerInLibrary(store, relPath, processed, alt, now) {
         addedAt: now.toISOString(),
         variants: entry.variants.map((v) => ({ src: v.src, width: v.width, format: v.format })),
         usedIn: [],
+        folder: sidecar[relPath]?.folder ?? "",
+        title: sidecar[relPath]?.title ?? "",
+        caption: sidecar[relPath]?.caption ?? "",
         missingAlt: alt.trim() === "",
     };
 }
@@ -296,6 +306,7 @@ export async function setMediaAlt(store, relPath, alt) {
     const sidecar = loadSidecar(store);
     const existing = sidecar[relPath];
     sidecar[relPath] = {
+        ...existing,
         alt: alt.trim(),
         width: existing?.width ?? 0,
         height: existing?.height ?? 0,
@@ -332,5 +343,110 @@ export async function deleteMedia(store, relPath, force) {
     delete sidecar[relPath];
     await saveSidecar(store, sidecar);
     return { deleted };
+}
+/* ------------------------------------------------------------------ */
+/* Folders, bulk alt text and search (parity depth)                    */
+/* Folders are library metadata in the sidecar: organising photos     */
+/* never moves files, so page references can never break.              */
+/* ------------------------------------------------------------------ */
+export function normaliseMediaFolder(folder) {
+    const clean = folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\s+/g, " ");
+    if (clean.length > 80 || clean.includes("..")) {
+        throw new EditorError("KE-MEDIA", "Folder names are up to 80 characters and cannot contain \"..\".");
+    }
+    return clean;
+}
+export function listMediaFolders(store) {
+    const counts = new Map();
+    for (const entry of Object.values(loadSidecar(store))) {
+        const folder = entry.folder ?? "";
+        if (folder !== "")
+            counts.set(folder, (counts.get(folder) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+}
+/** Move photos into a folder ("" = unfiled). Returns rows changed. */
+export async function setMediaFolder(store, relPaths, folder) {
+    const clean = normaliseMediaFolder(folder);
+    const sidecar = loadSidecar(store);
+    let changed = 0;
+    for (const relPath of [...new Set(relPaths)].slice(0, 500)) {
+        if (!/^(assets|images)\//.test(relPath) || relPath.includes(".."))
+            continue;
+        const existing = sidecar[relPath];
+        sidecar[relPath] = {
+            alt: existing?.alt ?? "",
+            width: existing?.width ?? 0,
+            height: existing?.height ?? 0,
+            bytes: existing?.bytes ?? 0,
+            kind: existing?.kind ?? kindFromPath(relPath),
+            addedAt: existing?.addedAt ?? new Date().toISOString(),
+            title: existing?.title ?? "",
+            caption: existing?.caption ?? "",
+            folder: clean,
+        };
+        changed += 1;
+    }
+    if (changed > 0)
+        await saveSidecar(store, sidecar);
+    return changed;
+}
+export async function renameMediaFolder(store, from, to) {
+    const cleanFrom = normaliseMediaFolder(from);
+    const cleanTo = normaliseMediaFolder(to);
+    if (cleanFrom === "")
+        throw new EditorError("KE-MEDIA", "Pick a folder to rename.");
+    const sidecar = loadSidecar(store);
+    let changed = 0;
+    for (const entry of Object.values(sidecar)) {
+        if ((entry.folder ?? "") === cleanFrom) {
+            entry.folder = cleanTo;
+            changed += 1;
+        }
+    }
+    if (changed === 0)
+        throw new EditorError("KE-MEDIA", `No photos are in the folder "${cleanFrom}".`);
+    await saveSidecar(store, sidecar);
+    return changed;
+}
+/**
+ * Bulk alt text: one description applied to many photos, or a
+ * per-photo map. Empty alt is refused in bulk so a stray click
+ * cannot wipe descriptions.
+ */
+export async function bulkSetMediaAlt(store, updates) {
+    if (updates.length === 0 || updates.length > 500) {
+        throw new EditorError("KE-MEDIA", "Pick between 1 and 500 photos for bulk alt text.");
+    }
+    for (const update of updates) {
+        if (update.alt.trim() === "") {
+            throw new EditorError("KE-MEDIA", "Bulk alt text cannot be empty — descriptions would be wiped.");
+        }
+        if (update.alt.length > 500) {
+            throw new EditorError("KE-MEDIA", "Alt text is over 500 characters — keep it short and descriptive.");
+        }
+    }
+    const sidecar = loadSidecar(store);
+    let changed = 0;
+    for (const update of updates) {
+        if (!/^(assets|images)\//.test(update.path) || update.path.includes(".."))
+            continue;
+        const existing = sidecar[update.path];
+        sidecar[update.path] = {
+            ...existing,
+            alt: update.alt.trim(),
+            width: existing?.width ?? 0,
+            height: existing?.height ?? 0,
+            bytes: existing?.bytes ?? 0,
+            kind: existing?.kind ?? kindFromPath(update.path),
+            addedAt: existing?.addedAt ?? new Date().toISOString(),
+        };
+        changed += 1;
+    }
+    if (changed > 0)
+        await saveSidecar(store, sidecar);
+    return changed;
 }
 //# sourceMappingURL=media.js.map

@@ -28,6 +28,7 @@
 import { randomBytes } from "node:crypto";
 import { hashPassword, passwordProblem, verifyPassword } from "../editor/auth.js";
 import { newTotpSecret } from "../editor/totp.js";
+import { normaliseRole } from "./users.js";
 /** Where this website's Studio logins will live, and the honest label. */
 export function loginStorageFor(backend) {
     if (backend === null) {
@@ -133,6 +134,7 @@ export function createStudioLogin(input) {
         createdAt: nowIso,
         passwordChangedAt: nowIso,
         role,
+        status: "active",
     };
     let recoveryCode = null;
     if (role === "owner") {
@@ -146,7 +148,7 @@ export function createStudioLogin(input) {
 /** Wrong password (or unknown user) is refused, generically. */
 export function verifyStudioLogin(accounts, username, password) {
     const account = accounts.find((a) => a.username.toLowerCase() === username.trim().toLowerCase());
-    if (!account)
+    if (!account || (account.status !== undefined && account.status !== "active"))
         return null;
     return verifyPassword(password, account) ? account : null;
 }
@@ -179,7 +181,14 @@ export function recoverStudioLogin(accounts, username, recoveryCode, newPassword
 }
 /** Public view: never hashes, salts or secrets. */
 export function publicStudioLogin(account) {
-    return { username: account.username, role: account.role, createdAt: account.createdAt };
+    return {
+        username: account.username,
+        role: account.role,
+        status: account.status ?? "active",
+        email: account.email ?? "",
+        displayName: account.displayName ?? "",
+        createdAt: account.createdAt,
+    };
 }
 /* ------------------------------------------------------------------ */
 /* SQL storage (owner's MySQL/Postgres/Supabase database)              */
@@ -192,12 +201,28 @@ export function sqlCreateStudioLogins(dialect, prefix) {
     if (dialect === "mysql") {
         return `CREATE TABLE IF NOT EXISTS \`${table}\` (\n  \`username\` VARCHAR(120) NOT NULL,\n  \`role\` VARCHAR(20) NOT NULL DEFAULT 'editor',\n  \`password_hash\` TEXT NOT NULL,\n  \`password_salt\` TEXT NOT NULL,\n  \`totp_secret\` TEXT NOT NULL,\n  \`last_totp_step\` BIGINT NOT NULL DEFAULT -1,\n  \`recovery_hash\` TEXT NULL,\n  \`recovery_salt\` TEXT NULL,\n  \`recovery_used_at\` VARCHAR(40) NULL,\n  \`created_at\` VARCHAR(40) NOT NULL,\n  \`password_changed_at\` VARCHAR(40) NOT NULL,\n  PRIMARY KEY (\`username\`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
     }
-    return `create table if not exists ${table} (\n  username text primary key,\n  role text not null default 'editor',\n  password_hash text not null,\n  password_salt text not null,\n  totp_secret text not null,\n  last_totp_step bigint not null default -1,\n  recovery_hash text,\n  recovery_salt text,\n  recovery_used_at text,\n  created_at text not null,\n  password_changed_at text not null\n);`;
+    return `create table if not exists ${table} (\n  username text primary key,\n  role text not null default 'editor',
+  status text not null default 'active',
+  email text,
+  display_name text,
+  invite_token_hash text,
+  invite_expires_at text,
+  reset_token_hash text,
+  reset_expires_at text,
+  invited_by text,\n  password_hash text not null,\n  password_salt text not null,\n  totp_secret text not null,\n  last_totp_step bigint not null default -1,\n  recovery_hash text,\n  recovery_salt text,\n  recovery_used_at text,\n  created_at text not null,\n  password_changed_at text not null\n);`;
 }
 function rowToAccount(row) {
     return {
         username: String(row.username),
-        role: row.role === "owner" ? "owner" : "editor",
+        role: normaliseRole(row.role),
+        status: row.status === "invited" || row.status === "disabled" ? row.status : "active",
+        email: row.email ? String(row.email) : undefined,
+        displayName: row.display_name ? String(row.display_name) : undefined,
+        inviteTokenHash: row.invite_token_hash ? String(row.invite_token_hash) : undefined,
+        inviteExpiresAt: row.invite_expires_at ? String(row.invite_expires_at) : undefined,
+        resetTokenHash: row.reset_token_hash ? String(row.reset_token_hash) : undefined,
+        resetExpiresAt: row.reset_expires_at ? String(row.reset_expires_at) : undefined,
+        invitedBy: row.invited_by ? String(row.invited_by) : undefined,
         hash: String(row.password_hash),
         salt: String(row.password_salt),
         totpSecret: String(row.totp_secret),
@@ -209,8 +234,37 @@ function rowToAccount(row) {
         passwordChangedAt: String(row.password_changed_at),
     };
 }
-export async function sqlReadStudioLogins(executor, dialect, prefix) {
+const LOGIN_EXTRA_COLUMNS = [
+    ["status", "VARCHAR(20) NOT NULL DEFAULT 'active'", "text not null default 'active'"],
+    ["email", "VARCHAR(200) NULL", "text"],
+    ["display_name", "VARCHAR(120) NULL", "text"],
+    ["invite_token_hash", "TEXT NULL", "text"],
+    ["invite_expires_at", "VARCHAR(40) NULL", "text"],
+    ["reset_token_hash", "TEXT NULL", "text"],
+    ["reset_expires_at", "VARCHAR(40) NULL", "text"],
+    ["invited_by", "VARCHAR(120) NULL", "text"],
+];
+/**
+ * Additive migration for logins tables created before roles /
+ * invites: ADD COLUMN one by one, ignoring "already exists".
+ * Never drops or rewrites existing rows.
+ */
+export async function sqlEnsureStudioLoginColumns(executor, dialect, prefix) {
     await executor.query(sqlCreateStudioLogins(dialect, prefix), []);
+    const table = studioLoginsTableName(prefix);
+    for (const [name, mysqlType, pgType] of LOGIN_EXTRA_COLUMNS) {
+        try {
+            await executor.query(dialect === "mysql"
+                ? `ALTER TABLE \`${table}\` ADD COLUMN \`${name}\` ${mysqlType}`
+                : `alter table ${table} add column if not exists ${name} ${pgType}`, []);
+        }
+        catch {
+            /* column already exists (MySQL has no ADD COLUMN IF NOT EXISTS) */
+        }
+    }
+}
+export async function sqlReadStudioLogins(executor, dialect, prefix) {
+    await sqlEnsureStudioLoginColumns(executor, dialect, prefix);
     const table = studioLoginsTableName(prefix);
     const sql = dialect === "mysql"
         ? `SELECT * FROM \`${table}\` ORDER BY \`created_at\``
@@ -219,7 +273,7 @@ export async function sqlReadStudioLogins(executor, dialect, prefix) {
     return rows.map(rowToAccount);
 }
 export async function sqlWriteStudioLogin(executor, dialect, prefix, account) {
-    await executor.query(sqlCreateStudioLogins(dialect, prefix), []);
+    await sqlEnsureStudioLoginColumns(executor, dialect, prefix);
     const table = studioLoginsTableName(prefix);
     const values = [
         account.username,
@@ -233,12 +287,20 @@ export async function sqlWriteStudioLogin(executor, dialect, prefix, account) {
         account.recoveryUsedAt ?? null,
         account.createdAt,
         account.passwordChangedAt,
+        account.status ?? "active",
+        account.email ?? null,
+        account.displayName ?? null,
+        account.inviteTokenHash ?? null,
+        account.inviteExpiresAt ?? null,
+        account.resetTokenHash ?? null,
+        account.resetExpiresAt ?? null,
+        account.invitedBy ?? null,
     ];
     if (dialect === "mysql") {
-        await executor.query(`INSERT INTO \`${table}\` (username, role, password_hash, password_salt, totp_secret, last_totp_step, recovery_hash, recovery_salt, recovery_used_at, created_at, password_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE role=VALUES(role), password_hash=VALUES(password_hash), password_salt=VALUES(password_salt), totp_secret=VALUES(totp_secret), last_totp_step=VALUES(last_totp_step), recovery_hash=VALUES(recovery_hash), recovery_salt=VALUES(recovery_salt), recovery_used_at=VALUES(recovery_used_at), password_changed_at=VALUES(password_changed_at)`, values);
+        await executor.query(`INSERT INTO \`${table}\` (username, role, password_hash, password_salt, totp_secret, last_totp_step, recovery_hash, recovery_salt, recovery_used_at, created_at, password_changed_at, status, email, display_name, invite_token_hash, invite_expires_at, reset_token_hash, reset_expires_at, invited_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE role=VALUES(role), password_hash=VALUES(password_hash), password_salt=VALUES(password_salt), totp_secret=VALUES(totp_secret), last_totp_step=VALUES(last_totp_step), recovery_hash=VALUES(recovery_hash), recovery_salt=VALUES(recovery_salt), recovery_used_at=VALUES(recovery_used_at), password_changed_at=VALUES(password_changed_at), status=VALUES(status), email=VALUES(email), display_name=VALUES(display_name), invite_token_hash=VALUES(invite_token_hash), invite_expires_at=VALUES(invite_expires_at), reset_token_hash=VALUES(reset_token_hash), reset_expires_at=VALUES(reset_expires_at), invited_by=VALUES(invited_by)`, values);
     }
     else {
-        await executor.query(`insert into ${table} (username, role, password_hash, password_salt, totp_secret, last_totp_step, recovery_hash, recovery_salt, recovery_used_at, created_at, password_changed_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (username) do update set role=excluded.role, password_hash=excluded.password_hash, password_salt=excluded.password_salt, totp_secret=excluded.totp_secret, last_totp_step=excluded.last_totp_step, recovery_hash=excluded.recovery_hash, recovery_salt=excluded.recovery_salt, recovery_used_at=excluded.recovery_used_at, password_changed_at=excluded.password_changed_at`, values);
+        await executor.query(`insert into ${table} (username, role, password_hash, password_salt, totp_secret, last_totp_step, recovery_hash, recovery_salt, recovery_used_at, created_at, password_changed_at, status, email, display_name, invite_token_hash, invite_expires_at, reset_token_hash, reset_expires_at, invited_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) on conflict (username) do update set role=excluded.role, password_hash=excluded.password_hash, password_salt=excluded.password_salt, totp_secret=excluded.totp_secret, last_totp_step=excluded.last_totp_step, recovery_hash=excluded.recovery_hash, recovery_salt=excluded.recovery_salt, recovery_used_at=excluded.recovery_used_at, password_changed_at=excluded.password_changed_at, status=excluded.status, email=excluded.email, display_name=excluded.display_name, invite_token_hash=excluded.invite_token_hash, invite_expires_at=excluded.invite_expires_at, reset_token_hash=excluded.reset_token_hash, reset_expires_at=excluded.reset_expires_at, invited_by=excluded.invited_by`, values);
     }
 }
 //# sourceMappingURL=studio-logins.js.map

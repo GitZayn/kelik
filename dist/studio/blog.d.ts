@@ -1,7 +1,7 @@
 /**
  * Kelik Studio — Blog CMS (spec 3.13, Studio Power Pack).
  *
- * The WordPress-posts analogue, Kelik-style: posts are a typed
+ * Posts, Kelik-style: posts are a typed
  * collection (`blog/posts.json`, validated against the post
  * schema below — the same discipline as DATA FIELDs), and the
  * build generates real Kelik pages from them: a blog index
@@ -46,6 +46,8 @@ export interface Post {
     seoTitle: string;
     seoDescription: string;
     updatedAt: string;
+    /** Featured posts sort first on the blog index and in feeds. */
+    featured?: boolean;
 }
 export interface BlogProblem {
     code: "KL3132" | "KL3133";

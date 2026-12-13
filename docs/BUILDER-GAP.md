@@ -46,36 +46,54 @@ CSS panel per element in **both** Studios, one shared model
 - New compiler props so controls actually emit CSS: `OPACITY`,
   `MAXWIDTH`, `ZINDEX` (grammar, parser, codegen, tests).
 
+## Shipped in batch 2 (3.20.10, combined parity release)
+
+- **Nested element editing:** headings, buttons, images and
+  containers inside a section are selectable in the navigator and by
+  clicking them on the canvas; the CSS panel, class/id, element CSS
+  and visibility all apply to the selected element per device
+  (desktop instance props, tablet/mobile/hover via its own generated
+  studio-* class). Tab/accordion items carry no style props and say
+  so instead of pretending.
+- **Navigator eye:** every row shows per-device visibility; the eye
+  toggles the device tab you are on. Visibility toggles also sit in
+  the panel (desktop/tablet/mobile).
+- **Per-side spacing:** padding/margin top-right-bottom-left as four
+  linked fields with a unit picker (px/%/em/rem/vw, margin auto).
+  New props PADDINGTOP/RIGHT/BOTTOM/LEFT.
+- **Background image panel:** URL + media picker (editor: media
+  library; hosted: images already on the page), size, position,
+  overlay wash, alt text — per device, including a different image
+  on mobile (class-variant background-image layer stack).
+- **Flex/grid controls:** direction, justify, align-items, wrap,
+  gap, visual column-ratio presets + ratios field, columns vertical
+  align. New props DIRECTION, ALIGNITEMS; JUSTIFY/WRAP widened.
+- Leaf block form (`H1`/`P`/… with `TEXT`) now accepts any style
+  prop line, so nested text elements style like containers.
+- Tests: `tests/builder-batch2.test.ts` checks emitted CSS per
+  device for every control above.
+
 ## Still missing — the honest gap, prioritized
 
 ### P1 — next (owner-visible basics)
 
-1. **Nested element editing.** Builder selects top-level blocks only;
-   headings, buttons, images inside a section cannot be selected and
-   styled individually. Mature builders edit every element. This is
-   the single biggest gap.
-2. **Navigator / layers tree** with nested structure, rename, hide,
-   lock, jump-to-element.
-3. **Copy / paste** blocks (within page, across pages, style-only
-   paste). Duplicate exists; clipboard does not.
-4. **Per-side spacing controls** (padding/margin top-right-bottom-left
-   as four linked fields) and unit pickers (px/%/em/rem/vw).
-5. **Background image controls in panel** (image picker, size,
-   position, overlay) — language supports it, panel does not.
-6. **Flex/grid controls:** direction, justify, align-items, wrap,
-   column ratios as visual controls (language: RATIOS/VALIGN/JUSTIFY/
-   WRAP/GAP exist, panel exposes only gap/display).
-7. **Visibility per device** as a toggle (language: HIDE, DISPLAY
-   none works via panel; needs a plain-language switch + navigator
-   eye).
+2. **Navigator rename / lock** (structure, hide/eye and
+   jump-to-element shipped in batch 2; rename and lock remain).
+3. **Style-only paste** (block copy/paste shipped in 3.20.9).
 
 ### P2 — design system depth
 
-8. **Global styles screen:** site colours, fonts, heading sizes,
-   button style, spacing scale — edit once, apply everywhere
-   (language: tokens + STYLES exist; no Studio screen).
-9. **Reusable sections/templates library:** save a section, insert it
-   on any page; starter section packs (hero, pricing, FAQ, CTA).
+8. ~~**Global styles screen**~~ — shipped 3.20.10 (site tools:
+   colours, fonts, headings, buttons, contrast warnings, live
+   preview in both Studios). Honest limit: no spacing-scale or
+   per-block-type style editor yet; it writes tokens/STYLES, it is
+   not a free-form theme editor.
+9. ~~**Reusable sections/templates library**~~ — shipped 3.20.10
+   (patterns library: save section, insert anywhere, starter
+   packs, import/export; synced blocks edit-everywhere with
+   detach). Honest limit: patterns are Kelik source fragments —
+   no pattern marketplace, no template/template-part editing of
+   header/footer/sidebar as Builder templates yet.
 10. **Style presets / classes manager:** see, rename, edit, delete
     classes; see where a class is used.
 11. **Hover/active/focus** beyond one hover tab: transitions,
@@ -106,6 +124,27 @@ CSS panel per element in **both** Studios, one shared model
   no flex-direction/justify-content props beyond COLUMNS specials.
   Panel controls for these need spec + compiler work first — a
   control that emits nothing is worse than a missing control.
+
+## Also shipped in 3.20.10 (outside Builder, same release)
+
+Site tools (patterns, synced blocks, global styles, menus,
+widgets, site settings, permalinks/redirects), users/roles/
+capabilities, comments moderation, posts/media depth, whole-site
+export/import, SEO screen, booking, form builder depth, content
+REST API with scoped keys, and site health — both Studios.
+Honest limits: booking takes no card data and sends no reminders
+by itself (owner endpoint / honestly unconnected); the content
+API is the Studio-model API, not a public hosted endpoint until
+the website's backend serves it; site health reports "unknown"
+for anything it cannot verify (SSL expiry, www redirect, MFA
+coverage) instead of faking passes; import writes site files
+only — the selected database never moves; comments/users live in
+the website's own database or the labelled local-only mode, there
+is no central account system. Still not done: navigator rename/
+lock, style-only paste, classes manager, transitions/transforms,
+animation timing, position controls, history panel, inline canvas
+text editing, drag between containers, query-loop block, template
+editing, font library, multisite (deliberately never).
 
 ## Rules while closing the gap
 

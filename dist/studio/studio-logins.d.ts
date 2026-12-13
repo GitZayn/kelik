@@ -27,9 +27,18 @@
  */
 import { type AuthRecord } from "../editor/auth.js";
 import type { DatabaseBackendKind, SqlExecutor } from "./database.js";
-export type StudioLoginRole = "owner" | "editor";
+import { type AccountStatus, type StudioRole } from "./users.js";
+export type StudioLoginRole = StudioRole;
 export interface StudioLoginAccount extends AuthRecord {
     role: StudioLoginRole;
+    status?: AccountStatus;
+    email?: string;
+    displayName?: string;
+    inviteTokenHash?: string;
+    inviteExpiresAt?: string;
+    resetTokenHash?: string;
+    resetExpiresAt?: string;
+    invitedBy?: string;
     /** scrypt hash of the one-time recovery code (owner only). */
     recoveryHash?: string;
     recoverySalt?: string;
@@ -88,9 +97,18 @@ export declare function recoverStudioLogin(accounts: StudioLoginAccount[], usern
 export declare function publicStudioLogin(account: StudioLoginAccount): {
     username: string;
     role: StudioLoginRole;
+    status: AccountStatus;
+    email: string;
+    displayName: string;
     createdAt: string;
 };
 export declare function studioLoginsTableName(prefix: string): string;
 export declare function sqlCreateStudioLogins(dialect: "mysql" | "postgres", prefix: string): string;
+/**
+ * Additive migration for logins tables created before roles /
+ * invites: ADD COLUMN one by one, ignoring "already exists".
+ * Never drops or rewrites existing rows.
+ */
+export declare function sqlEnsureStudioLoginColumns(executor: SqlExecutor, dialect: "mysql" | "postgres", prefix: string): Promise<void>;
 export declare function sqlReadStudioLogins(executor: SqlExecutor, dialect: "mysql" | "postgres", prefix: string): Promise<StudioLoginAccount[]>;
 export declare function sqlWriteStudioLogin(executor: SqlExecutor, dialect: "mysql" | "postgres", prefix: string, account: StudioLoginAccount): Promise<void>;

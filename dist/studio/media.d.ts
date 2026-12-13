@@ -1,7 +1,7 @@
 /**
  * Kelik Studio — Media Library (spec 3.13, Studio Power Pack).
  *
- * The WordPress-media analogue: every image the site uses lives
+ * The media library: every image the site uses lives
  * in one library (assets/ + images/), with alt text, responsive
  * variants and usage tracking.
  *
@@ -38,6 +38,10 @@ export interface MediaEntry {
     }[];
     /** Where the image is used (page files, layout, blog covers). */
     usedIn: string[];
+    /** Library folder (metadata only — the file path never moves). */
+    folder: string;
+    title: string;
+    caption: string;
     /** True when alt text is missing (KL3133). */
     missingAlt: boolean;
 }
@@ -70,3 +74,20 @@ export declare function setMediaAlt(store: EditorStore, relPath: string, alt: st
 export declare function deleteMedia(store: EditorStore, relPath: string, force: boolean): Promise<{
     deleted: string[];
 }>;
+export declare function normaliseMediaFolder(folder: string): string;
+export declare function listMediaFolders(store: EditorStore): {
+    name: string;
+    count: number;
+}[];
+/** Move photos into a folder ("" = unfiled). Returns rows changed. */
+export declare function setMediaFolder(store: EditorStore, relPaths: string[], folder: string): Promise<number>;
+export declare function renameMediaFolder(store: EditorStore, from: string, to: string): Promise<number>;
+/**
+ * Bulk alt text: one description applied to many photos, or a
+ * per-photo map. Empty alt is refused in bulk so a stray click
+ * cannot wipe descriptions.
+ */
+export declare function bulkSetMediaAlt(store: EditorStore, updates: {
+    path: string;
+    alt: string;
+}[]): Promise<number>;
