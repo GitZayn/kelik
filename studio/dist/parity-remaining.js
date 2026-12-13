@@ -82,9 +82,9 @@ export function createRemainingScreens(ctx) {
     const tabFor = (href) => ({
       "#/dashboard": "dashboard", "#/pages": "pages", "#/posts": "posts",
       "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "media-edit",
-      "#/media/upload": "media-edit", "#/comments": "manage",
+      "#/media/upload": "media-edit", "#/comments": "comments",
       "#/shop": "shop", "#/shop/products": "shop", "#/shop/orders": "shop",
-      "#/inbox": "inbox", "#/booking": "booking", "#/users": "manage",
+      "#/inbox": "inbox", "#/booking": "booking", "#/users": "users",
       "#/search": "dashboard", "#/profile": "settings",
     })[String(href || "").split("?")[0]];
 
@@ -211,11 +211,11 @@ export function createRemainingScreens(ctx) {
   };
   const TAB_FOR_HREF = {
     "#/dashboard": "dashboard", "#/pages": "pages", "#/posts": "posts",
-    "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "manage",
-    "#/media/upload": "media-edit", "#/comments": "manage", "#/menus": "sitemenus",
+    "#/posts/new": "posts", "#/pages/new": "pages", "#/media": "media-edit",
+    "#/media/upload": "media-edit", "#/comments": "comments", "#/menus": "sitemenus",
     "#/widgets": "widgets", "#/themes": "themes", "#/patterns": "library",
-    "#/users": "manage", "#/shop": "shop", "#/booking": "booking",
-    "#/inbox": "inbox", "#/site-health": "health", "#/publish": "deploy",
+    "#/users": "users", "#/shop": "shop", "#/booking": "booking",
+    "#/inbox": "inbox", "#/site-health": "health", "#/publish": "publish",
     "#/content-types": "content-types", "#/media-edit": "media-edit",
     "#/theme-library": "theme-library", "#/site-editor": "site-editor",
     "#/appearance": "appearance", "#/customizer": "design",
