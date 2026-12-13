@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.19] — Builder heading / section / container fix (2026-12-13)
+
+- Heading is just a heading: the palette Heading no longer forces a supporting line under it (add a Text block only if you want one). Every navigator element now has its own Delete in both Studios — deleting the supporting line (or any one element) never deletes the heading or the rest of the block. Undo brings it back; locked elements still refuse.
+- Section and Container are now the first elements in the Builder palette (Layout first), as empty structural containers you fill yourself — not pre-filled content bands. Drag any palette block onto a Section/Container (canvas, block list, navigator row, touch) and it nests inside, unwrapped; dropping beside still inserts beside.
+- Header/Footer Builder items now click-select reliably (columns and preview; draggable items were swallowing clicks) and each item has Advanced: own CSS class, id, and custom CSS for that class, compiled into the shared layout STYLES so it applies on every page.
+- Includes 3.20.18's create-website WhatsApp fix (blank optional fields, WhatsApp field in both Studios, number normalisation, friendly errors), which had not published separately.
+
 ## [3.20.18] — Create-website WhatsApp fix (2026-12-13)
 
 - Creating a website no longer fails with `"contact.whatsapp" must be a non-empty string` when a number was given (or WhatsApp left blank). Root cause: the create wizard had no WhatsApp field yet sent `whatsapp: ""`, and brief validation treated a blank optional field as an error. Blank optional fields are now simply absent; the wizard (editor Studio) and brief form (hosted Studio) both gained an optional WhatsApp field. Phone/WhatsApp numbers are normalised — spaces, dashes, brackets, leading `+` or `00`, and plain numbers (447482795329) all accepted — and a bad number now gets a plain-English message with an example instead of a schema error.

@@ -53,10 +53,10 @@ import { applySiteTools, getSiteTools } from "../studio/site-tools-store.js";
 import { parseSiteTools } from "../studio/site-tools.js";
 import { applyBadge, getBadge } from "../studio/badge.js";
 import { SHOP_SETTINGS_DEFAULTS, deleteDiscountFromSource, deleteProductFromSource, deleteShopBlockFromSource, enableShopInSource, shopBlocksFromSource, shopItemsFromSource, shopSettingsFromSource, skuFromName, updateShopSettingsInSource, upsertDiscountInSource, upsertProductInSource, upsertShopBlockInSource, } from "../studio/shop.js";
-import { BLOCK_PALETTE, addBlock, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
+import { BLOCK_PALETTE, addBlock, addBlockIntoContainer, applyBlockProps, duplicateBlock, listBlocks, moveBlock, removeBlock, } from "../builder/kelik-builder.js";
 import { CSS_PANEL_GROUPS, DISPLAY_PANEL_FIELDS, FONT_PANEL_OPTIONS, applyCssPanelProps, applyDisplayProps, applyCustomCss, applyElementCss, copySection, getElementAttrs, getElementStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setElementAttrs, setElementClasses, setElementId, setElementVisibility, setSectionText } from "../builder/studio-core.js";
 import { applyPluginSettings, inspectPluginFromRegistry, inspectPluginZip, installPluginFromRegistry, installPluginZip, insertPluginComponent, listPlugins, pluginGallery, uninstallPlugin, } from "../studio/plugins.js";
-import { applyStyleProps, assertUnlocked, classDeleteWarning, deleteClass, editClassProps, extractStyleProps, listClasses, listLayers, listTemplates, moveBlock as moveBlockIntoContainer, applyInlineTextEdit, applyTemplateEdit, renameClass, renameLayer, setLayerLocked, templateEditWarning, } from "../studio/builder-remaining.js";
+import { applyStyleProps, assertUnlocked, classDeleteWarning, deleteClass, editClassProps, extractStyleProps, listClasses, listLayers, listTemplates, moveBlock as moveBlockIntoContainer, applyInlineTextEdit, removeElement, applyTemplateEdit, renameClass, renameLayer, setLayerLocked, templateEditWarning, } from "../studio/builder-remaining.js";
 import { DASHBOARD_WIDGETS, activityFeed, atAGlance, attentionTotal, createQuickDraft, deleteQuickDraft, helpTabs, parseScreenOptions, searchCommands, toggleWidget, toolbarItems, updateQuickDraft, visibleWidgets, } from "../studio/dashboard.js";
 import { addTerm, archivePermalink, createEntry, deleteEntry, entryPermalink, getContentType, listEntries, parseContentStore, registerContentType, registerTaxonomy, serialiseContentStore, termPermalink, updateEntry, } from "../studio/content-types.js";
 import { planMediaEdit, validateMediaEdit } from "../studio/media-edit.js";
@@ -3033,7 +3033,7 @@ export class EditorApi {
             // Renaming/unlocking, copying and restoring stay allowed.
             if (index >= 0 && !["layer-rename", "layer-lock", "copy", "copy-style", "restore", "add", "import-url", "describe-page"].includes(op)) {
                 try {
-                    assertUnlocked(page.source, { section: index, path: nodePath }, op === "remove" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit");
+                    assertUnlocked(page.source, { section: index, path: nodePath }, op === "remove" || op === "remove-element" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit");
                 }
                 catch (err) {
                     throw new EditorError("KE-BUILDER", err instanceof Error ? err.message : "That block is locked.");
@@ -3059,6 +3059,17 @@ export class EditorApi {
                 }
                 else if (op === "remove") {
                     next = removeBlock(page.source, index);
+                }
+                else if (op === "remove-element") {
+                    // Delete ONE element inside a block (e.g. the supporting
+                    // line under a heading); siblings and block stay.
+                    next = removeElement(page.source, { section: index, path: nodePath });
+                }
+                else if (op === "add-into") {
+                    // Palette block dropped ON a section/container nests inside.
+                    const toSection = typeof body.toSection === "number" ? body.toSection : index;
+                    const toPath = typeof body.toPath === "string" ? body.toPath : "self";
+                    next = addBlockIntoContainer(page.source, this.str(body.blockId, "blockId", 64), { section: toSection, path: toPath });
                 }
                 else if (op === "props") {
                     if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {

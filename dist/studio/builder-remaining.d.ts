@@ -207,6 +207,22 @@ export declare function applyInlineTextEdit(source: string, address: BlockAddres
  * ACCORDION.
  */
 export declare function moveBlock(source: string, from: BlockAddress, toContainer: BlockAddress | null, toIndex: number): string;
+/**
+ * Delete ONE element inside a block (e.g. the supporting line under
+ * a heading) without touching its siblings or the block around it.
+ * `path: "self"` deletes the whole section, same as removeBlock.
+ * Locked elements (or a locked ancestor section) refuse.
+ */
+export declare function removeElement(source: string, address: BlockAddress): string;
+/**
+ * Insert a Kelik body fragment (a palette block) INSIDE a container
+ * element — a Section, Container (DIV), column, … — at child
+ * position `toIndex` (default: appended last). This is how palette
+ * blocks nest: drag Heading onto a Section and the heading lands
+ * inside it, not after it. Refuses non-containers, landmarks, and
+ * list/tab/accordion parents that only accept their own item kind.
+ */
+export declare function insertFragmentIntoContainer(source: string, fragmentSource: string, toContainer: BlockAddress, toIndex?: number): string;
 export type TemplateKind = "layout" | "header" | "footer" | "sidebar" | "partial";
 /** One editable template found in a project files map. */
 export interface TemplateInfo {

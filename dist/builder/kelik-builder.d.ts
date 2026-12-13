@@ -18,6 +18,7 @@
  * studio-core and the proof contrast maths — no DOM, no Node — so it
  * runs identically in tests and in the browser Studio.
  */
+import { type BlockAddress } from "../studio/builder-remaining.js";
 import { type SectionInfo } from "./studio-core.js";
 /** One insertable Kelik Builder block (a Kelik body fragment). */
 export interface BuilderBlockDef {
@@ -62,6 +63,14 @@ export declare function addBlock(source: string, blockId: string, atIndex?: numb
     source: string;
     index: number;
 };
+/**
+ * Add a palette block INSIDE a container (Section / Container /
+ * column) instead of after it — drag Heading onto a Section and
+ * the heading nests inside. The palette block's own SECTION
+ * wrapper is unwrapped when nesting, so a heading inside a
+ * section is a heading, not a section inside a section.
+ */
+export declare function addBlockIntoContainer(source: string, blockId: string, toContainer: BlockAddress, toIndex?: number): string;
 /** Move the block at `from` so it ends up at index `to`. */
 export declare function moveBlock(source: string, from: number, to: number): string;
 /**
