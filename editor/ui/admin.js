@@ -25,6 +25,10 @@
     checklist: [],
     packs: [],
     onboarding: null,
+    // Database chosen in step 1 of first setup, before the
+    // owner login. Preselected on the Database screen, where
+    // the one-time permanent installation actually runs.
+    setupDatabaseChoice: null,
   };
 
   /* ---------- DOM helpers ---------- */
@@ -128,27 +132,106 @@
     ]));
   }
 
+  /* First setup order (Zain rule): Step 1 database setup for
+     the website — one time, permanent, with the risk warning —
+     then Step 2 the owner login, stored in that database
+     (local-only, clearly labelled, if Local/GitHub is chosen).
+     The login form is not shown before the database is chosen. */
   function renderSetup() {
+    var backends = [
+      { kind: "mysql", label: "MySQL", bestFor: "Your existing hosting — the database your host already gives you. Owner login stored in this database." },
+      { kind: "postgres", label: "Postgres", bestFor: "Advanced — your own Postgres server or a hosted one. Owner login stored in this database." },
+      { kind: "supabase", label: "Supabase", bestFor: "Free tier with logins and realtime — a hosted Postgres with an API. Owner login stored in this database." },
+      { kind: "github", label: "GitHub (local-only logins)", bestFor: "Free and simple — data lives as files in a public GitHub repository, so Studio logins stay local-only on this computer." },
+      { kind: "local", label: "Local (local-only)", bestFor: "Local-only on this computer — permanent for this website, no hosting account needed. Logins and data do not travel with the website." },
+    ];
+    var chosen = null;
+    var err = h("div", {});
+    var permanent = h("input", { type: "checkbox" });
+    var localOnly = h("input", { type: "checkbox" });
+    var localRow = h("label", { class: "check-row" }, [
+      localOnly,
+      h("span", { text: " I understand this is local-only: logins stay on this computer, do not travel with the website, and cannot be moved to another database later — changing database means starting over." }),
+    ]);
+    localRow.style.display = "none";
+    var cards = h("div", { class: "grid-2" });
+    function drawCards() {
+      clear(cards);
+      backends.forEach(function (b) {
+        cards.appendChild(h("button", {
+          class: "card pick-card" + (chosen === b.kind ? " pick-on" : ""), type: "button",
+          onclick: function () {
+            chosen = b.kind;
+            localRow.style.display = chosen === "local" || chosen === "github" ? "" : "none";
+            drawCards();
+          },
+        }, [h("h3", { text: b.label }), h("p", { class: "sub", text: b.bestFor })]));
+      });
+    }
+    drawCards();
+    var btn = h("button", { class: "btn", type: "button", text: "Continue to owner login" });
+    btn.addEventListener("click", function () {
+      clear(err);
+      if (!chosen) { err.appendChild(alertBox("bad", "Choose this website's database first. Database setup comes before the owner login.")); return; }
+      if (!permanent.checked) { err.appendChild(alertBox("bad", "Risk warning: the database you select is permanent for this website. Confirm you understand before continuing.")); return; }
+      if ((chosen === "local" || chosen === "github") && !localOnly.checked) {
+        err.appendChild(alertBox("bad", "Local-only mode: confirm you understand the logins stay on this computer only and cannot be moved later."));
+        return;
+      }
+      state.setupDatabaseChoice = chosen;
+      renderSetupLogin(chosen, !!localOnly.checked);
+    });
+    authShell("Welcome to Kelik Studio", "Step 1 of 2 — set up this website's database first. One Studio, one website: its own database, its own logins, its own one-time setup.", [
+      err,
+      alertBox("bad", "Risk warning — choose carefully: the database you select is permanent for this website. It cannot be changed or disconnected later in Studio — you can export and import your data at any time, but changing database (for example SQL to Supabase, or Local to a hosted database) means starting over with a new website setup from scratch."),
+      cards,
+      h("label", { class: "check-row" }, [
+        permanent,
+        h("span", { text: " I understand this database choice is permanent for this website (export/import only — changing it means starting over)." }),
+      ]),
+      localRow,
+      btn,
+      h("p", { class: "help-line", text: "Step 2 is the owner login. You will connect/install the database you chose here on the Database screen — before editing the website — and create the website's owner login stored in that database." }),
+    ]);
+  }
+
+  function renderSetupLogin(backend, localOnlyConfirmed) {
     var username = textInput("", { autocomplete: "username" });
     var password = textInput("", { type: "password", autocomplete: "new-password" });
     var err = h("div", {});
-    var btn = h("button", { class: "btn", type: "button", text: "Continue" });
+    var isLocalOnly = backend === "local" || backend === "github";
+    var btn = h("button", { class: "btn", type: "button", text: "Create owner login" });
     btn.addEventListener("click", function () {
       clear(err);
       btn.disabled = true;
-      api("/api/auth/setup", { method: "POST", body: { username: username.value, password: password.value } }).then(function (data) {
+      api("/api/auth/setup", {
+        method: "POST",
+        body: {
+          username: username.value,
+          password: password.value,
+          database: { backend: backend, permanentConfirmed: true, localOnlyConfirmed: localOnlyConfirmed },
+        },
+      }).then(function (data) {
         btn.disabled = false;
         if (!data.ok) { err.appendChild(alertBox("bad", data.error)); return; }
         renderSetupMfa(data);
       });
     });
-    authShell("Welcome to Kelik Studio", "First, create your admin login. This protects every website you manage here.", [
-      err,
-      field("Username", username, "At least 3 characters."),
-      field("Password", password, "At least 10 characters. A short sentence you can remember works well. Passwords found in data breaches are refused."),
-      btn,
-      h("p", { class: "help-line", text: "Next step: two-factor authentication (MFA) — a code from an authenticator app, so a stolen password alone is never enough." }),
-    ]);
+    authShell(
+      "Create the owner login",
+      "Step 2 of 2 — database chosen: " + backend + (isLocalOnly ? " (local-only logins on this computer)" : " (owner login stored in that database)") + ". This login protects this website's Studio.",
+      [
+        err,
+        isLocalOnly
+          ? alertBox("info", "Local-only mode: this login is stored on this computer only. It does not travel with the website and other computers cannot use it.")
+          : alertBox("info", "After MFA, Studio opens the Database screen first: connect/install your chosen database (one time, permanent), then create this website's owner login stored in that database."),
+        field("Username", username, "At least 3 characters."),
+        field("Password", password, "At least 10 characters. A short sentence you can remember works well. Passwords found in data breaches are refused."),
+        btn,
+        h("button", { class: "btn btn-ghost", type: "button", text: "Back to database choice", onclick: function () { renderSetup(); } }),
+        h("p", { class: "help-line", text: "Next step: two-factor authentication (MFA) — a code from an authenticator app, so a stolen password alone is never enough." }),
+      ]
+    );
   }
 
   function renderSetupMfa(setup) {
@@ -164,6 +247,7 @@
         if (!data.ok) { err.appendChild(alertBox("bad", data.error)); return; }
         state.csrf = data.csrf;
         state.username = data.username;
+        if (data.database) state.setupDatabaseChoice = data.database;
         enterApp(true);
       });
     });
@@ -224,10 +308,21 @@
     { id: "menus", label: "Pages", icon: "≣" },
     { id: "headfooter", label: "Head & Footer", icon: "⌗" },
     { id: "database", label: "Database", icon: "▤" },
+    { id: "inbox", label: "Form Inbox", icon: "✉" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
     { id: "settings", label: "Settings", icon: "☰" },
   ];
+
+  /* One-time per website: until its database is set up, Studio
+     opens on Database setup (then the owner login stored in
+     that database) instead of the editor. My Sites / Create
+     Website stay reachable so another website can be picked. */
+  function databaseSetupRequired() {
+    if (!state.siteId) return false;
+    var site = state.sites.find(function (s) { return s.id === state.siteId; });
+    return !!site && !site.database;
+  }
 
   function enterApp(freshSetup) {
     return api("/api/sites").then(function (data) {
@@ -243,7 +338,14 @@
         state.checklist = c.checklist || [];
         var onboardingDone = false;
         try { onboardingDone = localStorage.getItem("kelik-onboarding-done") === "1"; } catch (e) { /* private mode */ }
-        if (state.config.mode === "studio" && (freshSetup || (state.sites.length === 0 && !onboardingDone))) {
+        if (databaseSetupRequired()) {
+          // Database first: install the chosen database, then
+          // create the owner login stored in it.
+          state.view = "database";
+          renderShell();
+          return;
+        }
+        if (state.config.mode === "studio" && state.sites.length === 0 && (freshSetup || !onboardingDone)) {
           startOnboarding();
           return;
         }
@@ -295,6 +397,10 @@
 
   function renderView(main) {
     clear(main);
+    if (databaseSetupRequired() && ["sites", "create", "database"].indexOf(state.view) === -1) {
+      state.view = "database";
+      return renderDatabase(main);
+    }
     if (state.view === "sites") return renderSites(main);
     if (state.view === "create") return renderCreate(main);
     if (state.view === "edit") return renderEdit(main);
@@ -307,6 +413,7 @@
     if (state.view === "menus") return renderMenus(main);
     if (state.view === "headfooter") return renderHeadFooter(main);
     if (state.view === "database") return renderDatabase(main);
+    if (state.view === "inbox") return renderInbox(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
     if (state.view === "settings") return renderSettings(main);
@@ -388,7 +495,9 @@
     renderBriefWizard(holder, function (result) {
       state.siteId = result.id;
       refreshSites().then(function () {
-        state.view = "edit";
+        // Database first for the new website, then its owner
+        // login stored in that database.
+        state.view = databaseSetupRequired() ? "database" : "edit";
         renderShell();
       });
     });
@@ -574,7 +683,7 @@
           h("li", {}, [h("span", { class: "tick tick-done", text: "2" }), h("span", { text: "Kelik builds and checks the site" })]),
           h("li", {}, [h("span", { class: "tick tick-done", text: "3" }), h("span", { text: "Click anything to edit it, then publish" })]),
         ]));
-        body.appendChild(h("p", { class: "help-line", text: "Your admin login is already protected with MFA. Each website also gets its own admin panel for its owner." }));
+        body.appendChild(h("p", { class: "help-line", text: "Database setup comes first for each website (one time, permanent), then its owner login is stored in that database. Local-only is clearly labelled if you choose it." }));
       } else if (step === 1) {
         body.appendChild(h("h1", { text: "Create your first website" }));
         var holder = h("div", {});
@@ -597,7 +706,7 @@
         body.appendChild(h("button", { class: "btn", type: "button", text: "Choose your database", onclick: function () { state.view = "database"; finish(); } }));
       } else if (step === 5) {
         body.appendChild(h("h1", { text: "Choose your database" }));
-        body.appendChild(h("p", { class: "sub", text: "Your prices, reviews and posts can live in GitHub, Supabase, MySQL, Postgres — or just on this computer. The MySQL setup takes five familiar fields — database name, username, password, host, table prefix — and one button. You can skip this and decide later in the Database section." }));
+        body.appendChild(h("p", { class: "sub", text: "Set up this website's database now — one time, and the choice is permanent. It cannot be changed or disconnected later in Studio; export/import only, and changing database means starting over. Local is local-only on this computer. After the database, create the owner login stored in it." }));
         body.appendChild(h("button", { class: "btn", type: "button", text: "Open Database setup", onclick: function () { state.view = "database"; finish(); } }));
       }
       var nav = h("div", { class: "spread" }, [
@@ -1464,7 +1573,7 @@
 
   function drawDatabase(holder, data, chosenKind, notice) {
     clear(holder);
-    var chosen = data.current || chosenKind || "github";
+    var chosen = data.current || chosenKind || state.setupDatabaseChoice || "github";
     holder.appendChild(alertBox("info", data.lockedWarning || "Choose carefully: the database you select is permanent for this website. It cannot be changed or disconnected later in Studio — you can export and import your data at any time, but changing database means starting over with a new website setup from scratch."));
     var msg = h("div", {});
     if (notice) {
@@ -1512,15 +1621,21 @@
 
     var cards = h("div", { class: "grid-2" });
     data.backends.forEach(function (b) {
-      cards.appendChild(h("button", {
+      var lockedOut = !!data.current && data.current !== b.kind;
+      var card = h("button", {
         class: "card pick-card" + (chosen === b.kind ? " pick-on" : ""), type: "button",
-        onclick: function () { drawDatabase(holder, data, b.kind); },
+        onclick: function () { if (!lockedOut) drawDatabase(holder, data, b.kind); },
       }, [
-        h("h3", { text: b.label + (data.current === b.kind ? "  (current)" : "") }),
-        h("p", { class: "sub", text: b.bestFor }),
-      ]));
+        h("h3", { text: b.label + (data.current === b.kind ? "  (current — locked)" : lockedOut ? "  (locked)" : "") }),
+        h("p", { class: "sub", text: lockedOut ? "Locked: this website's database is permanent and cannot be changed in Studio. Export/import into the current database only — a different database means starting over." : b.bestFor }),
+      ]);
+      if (lockedOut) card.disabled = true;
+      cards.appendChild(card);
     });
     holder.appendChild(cards);
+    if (!data.current && state.setupDatabaseChoice) {
+      holder.appendChild(alertBox("info", "You chose " + state.setupDatabaseChoice + " in first setup. Connect/install it below — one time, permanent — then create the owner login stored in that database."));
+    }
 
     var formHolder = h("div", {});
     holder.appendChild(formHolder);
@@ -1544,11 +1659,20 @@
         // Refresh the view (current backend, health) but keep the
         // success message on screen.
         var notice = { message: r.message || "Done.", tables: r.tables || null, progress: r.progress || null, nextStep: r.nextStep || null };
-        siteApi("/database").then(function (fresh) { if (fresh.ok) drawDatabase(holder, fresh, null, notice); });
+        refreshSites().then(function () {
+          return siteApi("/database");
+        }).then(function (fresh) { if (fresh.ok) drawDatabase(holder, fresh, null, notice); });
       }
     }
 
-    if (chosen === "mysql" || chosen === "postgres") {
+    if (data.current) {
+      // Locked after the one-time setup: no re-install, no
+      // switch, no disconnect. Export/import (below) only.
+      formHolder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Database locked (" + data.current + (data.current === "local" || data.current === "github" ? ", local-only logins" : "") + ")" }),
+        h("p", { class: "sub", text: "This website's database is permanent. It cannot be changed or disconnected in Studio. You can export your data, or import a Kelik export into this same database. To use a different database, start over with a new website setup from scratch." }),
+      ]));
+    } else if (chosen === "mysql" || chosen === "postgres") {
       var isMysql = chosen === "mysql";
       var dbName = textInput((data.database && data.database.database) || "");
       var dbUser = textInput((data.database && data.database.username) || "");
@@ -1632,8 +1756,8 @@
       var repo = textInput((data.database && data.database.repo) || "");
       var token = textInput("", { type: "password", autocomplete: "new-password" });
       formHolder.appendChild(h("div", { class: "card" }, [
-        h("h3", { text: "GitHub database" }),
-        h("p", { class: "sub", text: "Your data lives as files in a public GitHub repository (only published content — prices and reviews). Free, with full history." }),
+        h("h3", { text: "GitHub database (local-only logins)" }),
+        h("p", { class: "sub", text: "Your data lives as files in a public GitHub repository (only published content — prices and reviews). Free, with full history. The repository is public, so Studio logins are local-only on this computer. This choice is permanent — changing database means starting over." }),
         field("Repository", repo, "As owner/repo, for example yourname/website-data. Create it on GitHub first, set to Public."),
         field("GitHub token (optional)", token, "Lets Studio write updates. Stored only on this computer. You can also set KELIK_GITHUB_TOKEN instead."),
         h("div", { class: "spread" }, [
@@ -1693,10 +1817,11 @@
       ]));
     } else {
       formHolder.appendChild(h("div", { class: "card" }, [
-        h("h3", { text: "Local database" }),
-        h("p", { class: "sub", text: "A full database running on this computer — no hosting account, no setup. Your content is saved here and published with the site; switch to a hosted database any time and Kelik copies everything across." }),
+        h("h3", { text: "Local database (local-only)" }),
+        alertBox("bad", "Risk warning — Local is permanent for this website. It cannot be changed or disconnected later in Studio, and there is no switching to a hosted database afterwards. You can export and import your data at any time, but using a different database means starting over with a new website setup from scratch."),
+        h("p", { class: "sub", text: "Local-only mode: a full database running on this computer — no hosting account, no setup. Your content and Studio logins stay on this computer only; they do not travel with the website and other computers cannot use them." }),
         h("button", {
-          class: "btn", type: "button", text: "Use local storage",
+          class: "btn", type: "button", text: "Use local-only storage (permanent)",
           onclick: function () {
             requireDatabaseRisk(function (risk) {
               withStepUp(function () {
@@ -1732,6 +1857,9 @@
           body.appendChild(h("ul", { class: "checklist" }, data.accounts.map(function (a) {
             return h("li", {}, [h("span", { class: "tick tick-done", text: "✓" }), h("span", { text: a.username + " — " + a.role })]);
           })));
+        } else if (data.storage.kind === "needs-database") {
+          body.appendChild(alertBox("bad", "Database first: set up this website's database above (one time, permanent), then create the owner login here — it will be stored in that database. There is no login before the database."));
+          return;
         } else {
           body.appendChild(h("p", { class: "sub", text: "No Studio login yet for this website. Create the owner login below — passwords are stored hashed only, never in plain text, and never in a Kelik central database." }));
         }
@@ -1741,8 +1869,8 @@
         var out = h("div", {});
         body.appendChild(field("Username", user, "For this website's Studio only."));
         body.appendChild(field("Password", pass, "At least 10 characters. Stored hashed only."));
-        if (data.storage.kind !== "database") {
-          body.appendChild(h("label", { class: "check-row" }, [localOnly, h("span", { text: " I understand these logins are local-only (this computer) until a database is connected." })]));
+        if (data.storage.kind === "local-only") {
+          body.appendChild(h("label", { class: "check-row" }, [localOnly, h("span", { text: " I understand these logins are local-only (this computer), permanent for this website, and cannot be moved to another database later — changing database means starting over." })]));
         }
         body.appendChild(h("button", {
           class: "btn", type: "button", text: "Create owner login",
@@ -1807,6 +1935,148 @@
         ]),
       ]));
     }
+  }
+
+  /* ---------- Form Inbox ---------- */
+  function renderInbox(main) {
+    main.appendChild(h("h1", { text: "Form Inbox" }));
+    main.appendChild(h("p", { class: "sub", text: "Form submissions for this website, read from its own selected database. Kelik stores nothing centrally." }));
+    if (!state.siteId) { needSite(main); return; }
+    var holder = h("div", {}, [alertBox("info", "Loading form submissions…")]);
+    main.appendChild(holder);
+
+    function withStepUpInbox(fn) {
+      fn().then(function (r) {
+        if (r && r.code === "KE-STEPUP") stepUpModal(function () { withStepUpInbox(fn); });
+      });
+    }
+
+    function draw(data, query, statusFilter) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error || "Form inbox could not be loaded.")); return; }
+      holder.appendChild(alertBox(data.source === "none" ? "bad" : "info", data.note || ""));
+
+      (data.forms || []).forEach(function (form) {
+        holder.appendChild(h("p", { class: "sub", text: form.page + " — " + form.note }));
+      });
+      var enquiries = data.enquiries || [];
+      var search = textInput(query || "", { type: "search", placeholder: "Search name, email, phone or message" });
+      var filter = h("select", { class: "input" }, ["", "new", "replied", "done"].map(function (s) {
+        var opt = h("option", { value: s, text: s === "" ? "All statuses" : s });
+        if ((statusFilter || "") === s) opt.selected = true;
+        return opt;
+      }));
+      var controls = h("div", { class: "spread" }, [
+        field("Search submissions", search),
+        field("Status", filter),
+        h("button", {
+          class: "btn btn-ghost", type: "button", text: "Search",
+          onclick: function () { draw(data, search.value, filter.value); },
+        }),
+      ]);
+      holder.appendChild(controls);
+      var q = (query || "").trim().toLowerCase();
+      var shown = enquiries.filter(function (e) {
+        if (statusFilter && e.status !== statusFilter) return false;
+        if (!q) return true;
+        return [e.name, e.email, e.phone, e.message, e.form].concat(Object.values(e.fields || {}))
+          .join(" ").toLowerCase().indexOf(q) !== -1;
+      });
+      holder.appendChild(h("p", { class: "sub", text: shown.length + " of " + enquiries.length + " submission(s)" }));
+      if (enquiries.length === 0) {
+        holder.appendChild(h("div", { class: "card" }, [
+          h("h3", { text: "No form submissions yet" }),
+          h("p", { class: "sub", text: data.backend
+            ? "When a visitor submits a form that writes to this website's database, it will appear here. Forms that deliver to your email (for example Web3Forms) cannot be read back into Studio — those live in your email inbox."
+            : "Set up this website's database first (one time, permanent), then submissions stored in it will appear here." }),
+          data.backend ? null : h("button", {
+            class: "btn", type: "button", text: "Set up the database",
+            onclick: function () { state.view = "database"; renderShell(); },
+          }),
+        ]));
+        return;
+      }
+      if (shown.length === 0) {
+        holder.appendChild(alertBox("info", "No submissions match that search or status."));
+        return;
+      }
+      shown.forEach(function (enquiry) {
+        var detail = h("div", {});
+        detail.style.display = "none";
+        var fields = enquiry.fields || {};
+        Object.keys(fields).forEach(function (key) {
+          detail.appendChild(h("p", {}, [h("strong", { text: key + ": " }), String(fields[key])]));
+        });
+        if (Object.keys(fields).length === 0) {
+          detail.appendChild(h("p", { class: "sub", text: enquiry.message || "No message." }));
+        }
+        var statusSelect = h("select", { class: "input", style: "max-width:180px" }, ["new", "replied", "done"].map(function (s) {
+          var opt = h("option", { value: s, text: s });
+          if (enquiry.status === s) opt.selected = true;
+          return opt;
+        }));
+        var msg = h("div", {});
+        holder.appendChild(h("div", { class: "card" }, [
+          h("div", { class: "spread" }, [
+            h("h3", { text: enquiry.name || enquiry.email || "Form submission" }),
+            h("span", { class: "badge " + (enquiry.status === "new" ? "badge-draft" : "badge-live"), text: enquiry.status }),
+          ]),
+          h("p", { class: "sub", text: [enquiry.email, enquiry.phone, enquiry.form, enquiry.createdAt ? new Date(enquiry.createdAt).toLocaleString() : ""].filter(Boolean).join(" · ") }),
+          h("p", { text: enquiry.message || "" }),
+          detail,
+          h("div", { class: "row" }, [
+            h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Details",
+              onclick: function () { detail.style.display = detail.style.display === "none" ? "" : "none"; },
+            }),
+            statusSelect,
+            h("button", {
+              class: "btn btn-small", type: "button", text: "Save status",
+              onclick: function () {
+                siteApi("/inbox/status", { method: "POST", body: { id: enquiry.id, status: statusSelect.value } }).then(function (r) {
+                  clear(msg);
+                  msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || r.error || "Status could not be saved."));
+                  if (r.ok) load();
+                });
+              },
+            }),
+            h("button", {
+              class: "btn btn-small btn-danger", type: "button", text: "Delete",
+              onclick: function () {
+                riskConfirm({
+                  title: "Delete this form submission?",
+                  risks: [
+                    "Risk warning: this submission will be permanently deleted from this website's database.",
+                    "It cannot be undone or recovered by Kelik.",
+                    "Export your database first if you may need this submission later.",
+                  ],
+                  confirmLabel: "Delete permanently",
+                  onConfirm: function () {
+                    withStepUpInbox(function () {
+                      return siteApi("/inbox/delete", { method: "POST", body: { id: enquiry.id, riskConfirmed: true } }).then(function (r) {
+                        clear(msg);
+                        msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.message || r.error || "Delete failed — nothing was deleted."));
+                        if (r.ok) load();
+                        return r;
+                      });
+                    });
+                  },
+                });
+              },
+            }),
+          ]),
+          msg,
+        ]));
+      });
+    }
+
+    function load() {
+      siteApi("/inbox").then(function (data) { draw(data, "", ""); }).catch(function () {
+        clear(holder);
+        holder.appendChild(alertBox("bad", "Form inbox could not be loaded. Nothing was changed."));
+      });
+    }
+    load();
   }
 
   /* ---------- Studio Power Pack (spec 3.13) ---------- */

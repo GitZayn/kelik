@@ -64,9 +64,6 @@ export declare const ONE_STUDIO_ONE_WEBSITE = "One Studio, one website: this Stu
 export declare const DATABASE_LOCKED_WARNING = "Choose carefully: the database you select is permanent for this website. It cannot be changed or disconnected later in Studio \u2014 you can export and import your data at any time, but changing database (for example SQL to Supabase) means starting over with a new website setup from scratch.";
 export declare function databaseLockedMessage(current: string): string;
 export declare function databaseImportRiskLines(current: string): string[];
-/** English risk lines (legacy switch copy retained for docs/tests). */
-export declare function databaseSwitchRiskLines(current: string, chosen: string): string[];
-export declare function databaseDisconnectRiskLines(): string[];
 /** Human recovery code, shown once: XXXX-XXXX-XXXX-XXXX. */
 export declare function newRecoveryCode(): string;
 export declare function createStudioLogin(input: {

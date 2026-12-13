@@ -12,6 +12,7 @@ COMPONENT "Reviews"
     PROP "review3" TEXT "Replace with your third review."
     PROP "review3By" TEXT "Customer name"
     SECTION
+        PADDING "56px 0"
         EFFECT REVEAL STAGGER "90"
         H2 "{{heading}}"
         COLUMNS

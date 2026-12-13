@@ -129,7 +129,7 @@ import {
 } from "./engine/index.js";
 import { buildGrammarJson, COMPILER_VERSION, SPEC_VERSION } from "./grammar.js";
 import { runBench, type BenchResult } from "./bench.js";
-import { parse, parseLayoutFile, parseStylesFile } from "./parser.js";
+import { parse, parseComponentFile, parseLayoutFile, parseStylesFile } from "./parser.js";
 import { verifyDocument } from "./verify.js";
 import { buildProofReport } from "./proof-report.js";
 import { explain, renderExplainText } from "./explain.js";
@@ -4154,12 +4154,22 @@ async function commandA11y(args: string[]): Promise<number> {
 /* assets (spec 3.6)                                                   */
 /* ------------------------------------------------------------------ */
 
+const IMAGE_PATH = /\.(?:jpe?g|png|webp|svg|gif)(?:[?#].*)?$/i;
+
 /** Collect local image sources referenced by a Kelik source file. */
 function collectImageSrcs(source: string): string[] {
   const { ast } = parse(source);
   const srcs = new Set<string>();
   const add = (value: unknown): void => {
-    if (typeof value === "string" && value.trim() !== "") srcs.add(value.trim());
+    // "{{photo}}" is a component template placeholder: the real
+    // path arrives via the USE prop value or the PROP default,
+    // both collected below — never process the placeholder.
+    if (typeof value === "string" && value.trim() !== "" && !value.includes("{{")) {
+      srcs.add(value.trim());
+    }
+  };
+  const addIfImage = (value: unknown): void => {
+    if (typeof value === "string" && IMAGE_PATH.test(value.trim())) add(value);
   };
   const scanBody = (children: BodyNode[] | undefined): void => {
     if (!children) return;
@@ -4170,6 +4180,12 @@ function collectImageSrcs(source: string): string[] {
       }
       if (node.kind === "Container") {
         add(getProp(node.props ?? [], "BACKGROUNDIMAGE")?.value);
+      }
+      if (node.kind === "Use") {
+        // USE "Hero" photo "images/hero.png" — component image
+        // props are rendered images too; without this a project
+        // whose photos all arrive via components processed 0.
+        for (const prop of node.values) addIfImage(prop.value);
       }
     });
   };
@@ -4190,8 +4206,52 @@ function collectImageSrcs(source: string): string[] {
     for (const rule of layout?.style?.rules ?? []) {
       add(getProp(rule.props, "BACKGROUNDIMAGE")?.value);
     }
+    // Installed component files (components/*.kelik): template
+    // images plus image-path PROP defaults (e.g. Hero's photo).
+    for (const component of parseComponentFile(source).components) {
+      scanBody(component.body);
+      for (const prop of component.props) addIfImage(prop.defaultValue);
+    }
   }
   return [...srcs].sort();
+}
+
+/**
+ * Image files under a directory (recursive), for
+ * `kelik assets <image-dir>` on a folder with no Kelik project.
+ * Generated variants (hero-480.webp beside hero.png) are left
+ * out so re-running never re-processes its own output.
+ */
+function scanImageFiles(dir: string): string[] {
+  const skip = new Set(["node_modules", ".git", "dist", "qa"]);
+  const out: string[] = [];
+  const walk = (current: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const absolute = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!skip.has(entry.name)) walk(absolute);
+      } else if (entry.isFile() && IMAGE_PATH.test(entry.name)) {
+        const variant = /^(.*)-\d+\.(?:webp|jpe?g)$/i.exec(entry.name);
+        if (
+          variant &&
+          ["png", "jpg", "jpeg", "webp"].some((ext) =>
+            existsSync(path.join(current, `${variant[1]}.${ext}`)),
+          )
+        ) {
+          continue;
+        }
+        out.push(absolute);
+      }
+    }
+  };
+  walk(dir);
+  return out.sort();
 }
 
 async function commandAssets(args: string[]): Promise<number> {
@@ -4239,8 +4299,14 @@ async function commandAssets(args: string[]): Promise<number> {
   }
 
   // Resolve the working directory + the .kelik files to scan.
+  // Targets may be a project directory, .kelik files, and/or
+  // image files themselves (`kelik assets images/hero.png
+  // images/photo.webp`) — image targets are processed directly
+  // instead of being parsed as Kelik source (which found 0).
   let baseDir = process.cwd();
+  let baseDirSet = false;
   const kelikFiles: string[] = [];
+  const directImages: string[] = [];
   if (targets.length === 0) {
     targets.push(".");
   }
@@ -4253,7 +4319,13 @@ async function commandAssets(args: string[]): Promise<number> {
     }
     if (isDir) {
       baseDir = path.resolve(target);
+      baseDirSet = true;
       const { project, diagnostics } = loadProject(target);
+      // Installed components reference images too (Hero's photo
+      // default); scan the ones that exist on disk.
+      const componentFiles = Object.values(project.components ?? {})
+        .map((record) => path.join(baseDir, record.file))
+        .filter((file) => existsSync(file));
       if (!hasErrors(diagnostics) && project.pages.length > 0) {
         for (const page of project.pages) kelikFiles.push(path.join(baseDir, page.file));
         // Layouts reference images too (e.g. the header logo);
@@ -4261,17 +4333,48 @@ async function commandAssets(args: string[]): Promise<number> {
         for (const layoutFile of Object.values(project.layouts ?? {})) {
           kelikFiles.push(path.join(baseDir, layoutFile));
         }
+        kelikFiles.push(...componentFiles);
+      } else if (!hasErrors(diagnostics) && existsSync(path.join(baseDir, project.entry))) {
+        kelikFiles.push(path.join(baseDir, project.entry), ...componentFiles);
+      } else if (!hasErrors(diagnostics) && !existsSync(path.join(baseDir, "kelik.json"))) {
+        // No project here: scan top-level .kelik files when the
+        // folder has them, otherwise treat it as an image folder
+        // and process the png/webp/jpg files it contains.
+        const topKelik = readdirSync(target)
+          .filter((name) => name.endsWith(".kelik"))
+          .map((name) => path.join(baseDir, name));
+        if (topKelik.length > 0) kelikFiles.push(...topKelik);
+        else directImages.push(...scanImageFiles(baseDir));
       } else if (!hasErrors(diagnostics)) {
+        // A kelik.json whose entry is missing is a broken
+        // project: surface the read error below, don't guess.
         kelikFiles.push(path.join(baseDir, project.entry));
       } else {
         for (const name of readdirSync(target)) {
           if (name.endsWith(".kelik")) kelikFiles.push(path.join(baseDir, name));
         }
       }
+    } else if (IMAGE_PATH.test(target)) {
+      const absolute = path.resolve(target);
+      if (!existsSync(absolute)) {
+        process.stderr.write(`Error: cannot read ${absolute}\n`);
+        return 1;
+      }
+      directImages.push(absolute);
     } else {
       kelikFiles.push(path.resolve(target));
       baseDir = path.dirname(path.resolve(target));
+      baseDirSet = true;
     }
+  }
+  if (!baseDirSet && directImages.length > 0) {
+    // Only image targets: keys/manifest are relative to the
+    // working directory when the images live under it, else to
+    // the first image's folder.
+    const cwd = process.cwd();
+    baseDir = directImages.every((file) => !path.relative(cwd, file).startsWith(".."))
+      ? cwd
+      : path.dirname(directImages[0] as string);
   }
 
   // Resolve each written src to a real file. Authors write srcs
@@ -4284,6 +4387,7 @@ async function commandAssets(args: string[]): Promise<number> {
   const projectOutDir = assetsProject.outDir ?? "dist";
   const byRoot = new Map<string, Set<string>>();
   const seenWritten = new Set<string>();
+  const seenFiles = new Set<string>();
   for (const file of kelikFiles) {
     let source: string;
     try {
@@ -4306,6 +4410,7 @@ async function commandAssets(args: string[]): Promise<number> {
         try {
           readFileSync(candidate);
           root = candidate.slice(0, candidate.length - src.length - 1) || path.parse(candidate).root;
+          seenFiles.add(candidate);
           break;
         } catch {
           // try the next candidate root
@@ -4314,6 +4419,22 @@ async function commandAssets(args: string[]): Promise<number> {
       if (!byRoot.has(root)) byRoot.set(root, new Set());
       (byRoot.get(root) as Set<string>).add(src);
     }
+  }
+
+  // Direct image targets / image-folder scans: key each image
+  // by its path relative to baseDir when it lives under it
+  // (matching how a page would reference it), else by basename
+  // under its own folder. Images already found via a page
+  // reference are not processed twice.
+  for (const absolute of directImages) {
+    if (seenFiles.has(absolute)) continue;
+    seenFiles.add(absolute);
+    const relative = path.relative(baseDir, absolute);
+    const underBase = relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+    const root = underBase ? baseDir : path.dirname(absolute);
+    const src = underBase ? relative.split(path.sep).join("/") : path.basename(absolute);
+    if (!byRoot.has(root)) byRoot.set(root, new Set());
+    (byRoot.get(root) as Set<string>).add(src);
   }
 
   const manifestFile = manifestPath ? path.resolve(manifestPath) : path.join(baseDir, "kelik-assets.json");

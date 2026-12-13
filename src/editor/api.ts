@@ -26,6 +26,8 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { buildSiteModel, type SiteModel } from "./model.js";
 import {
   applyBusinessEdit,
@@ -172,6 +174,14 @@ import {
   verifyStudioLogin,
   type StudioLoginAccount,
 } from "../studio/studio-logins.js";
+import { autoTablePlan } from "../studio/auto-tables.js";
+import {
+  formInbox,
+  normaliseEnquiry,
+  siteForms,
+  type EnquiryStatus,
+  type FormEnquiry,
+} from "../studio/inbox.js";
 
 export interface ApiRequest {
   method: string;
@@ -229,6 +239,8 @@ interface PendingSetup {
   salt: string;
   totpSecret: string;
   expiresAt: number;
+  /** Database chosen in step 1, before the owner login (Zain order). */
+  database: DatabaseBackendKind;
 }
 
 export class EditorApi {
@@ -417,6 +429,11 @@ export class EditorApi {
         json: {
           ok: true,
           setupRequired: record === null,
+          // First setup order (Zain rule): database first (one
+          // time per website, permanent), then the owner login.
+          setupSteps: studioSetupSteps({ backend: null, hasOwnerLogin: record !== null }),
+          databaseBackends: DATABASE_BACKENDS,
+          lockedWarning: DATABASE_LOCKED_WARNING,
           authenticated: found !== null,
           username: found?.session.username ?? null,
           csrf: found?.session.csrf ?? null,
@@ -428,7 +445,47 @@ export class EditorApi {
     if (action === "setup" && rest[1] !== "confirm" && req.method === "POST") {
       const existing = await this.ctx.authStore.getAuth();
       if (existing) throw new EditorError("KE-AUTH", "An admin account already exists. Please log in.");
-      const body = this.bodyObject(req, ["username", "password"]);
+      const body = this.bodyObject(req, ["username", "password", "database"]);
+      // Database first (Zain order): no owner login is created
+      // before a database is chosen for the website, with the
+      // permanent-choice warning acknowledged. Local/GitHub
+      // logins are local-only and must be acknowledged as such.
+      const choice = (body.database ?? null) as Record<string, unknown> | null;
+      const backend = choice && typeof choice.backend === "string" ? choice.backend : "";
+      if (!DATABASE_BACKENDS.some((b) => b.kind === backend)) {
+        return {
+          status: 200,
+          json: {
+            ok: false,
+            code: "KE-DB-FIRST",
+            error: "Set up this website's database first — one time, and the choice is permanent. Choose a database, then create the owner login.",
+            lockedWarning: DATABASE_LOCKED_WARNING,
+            steps: studioSetupSteps({ backend: null, hasOwnerLogin: false }),
+          },
+        };
+      }
+      if (choice?.permanentConfirmed !== true) {
+        return {
+          status: 200,
+          json: {
+            ok: false,
+            code: "KE-DB-FIRST",
+            error: `Risk warning: ${DATABASE_LOCKED_WARNING} Confirm you understand before creating the owner login.`,
+            lockedWarning: DATABASE_LOCKED_WARNING,
+          },
+        };
+      }
+      if ((backend === "local" || backend === "github") && choice?.localOnlyConfirmed !== true) {
+        return {
+          status: 200,
+          json: {
+            ok: false,
+            code: "KE-DB-FIRST",
+            error: loginStorageFor(backend as DatabaseBackendKind).warning,
+            storage: loginStorageFor(backend as DatabaseBackendKind),
+          },
+        };
+      }
       const username = this.str(body.username, "username", 60).trim();
       const password = this.str(body.password, "password", 200);
       if (username.length < 3) throw new EditorError("KE-AUTH", "Choose a username of at least 3 characters.");
@@ -444,11 +501,14 @@ export class EditorApi {
         salt,
         totpSecret,
         expiresAt: this.now() + 10 * 60 * 1000,
+        database: backend as DatabaseBackendKind,
       };
       return {
         status: 200,
         json: {
           ok: true,
+          database: backend,
+          storage: loginStorageFor(backend as DatabaseBackendKind),
           totpSecret,
           otpauth: otpauthUrl(totpSecret, username, "Kelik"),
           breachCheckedOnline: breach.onlineChecked,
@@ -478,11 +538,11 @@ export class EditorApi {
       };
       await this.ctx.authStore.setAuth(record);
       this.pendingSetup = null;
-      await this.audit(record.username, "account-created", "Admin account created with MFA", true);
+      await this.audit(record.username, "account-created", `Owner login created with MFA after database choice (${pending.database})`, true);
       const { cookie, csrf } = this.issueSession(record.username, req.secure);
       return {
         status: 200,
-        json: { ok: true, username: record.username, csrf },
+        json: { ok: true, username: record.username, csrf, database: pending.database, storage: loginStorageFor(pending.database) },
         headers: { "set-cookie": cookie },
       };
     }
@@ -601,6 +661,11 @@ export class EditorApi {
       sites.push({
         id: site.id,
         name: site.name,
+        // One-time database setup state for this website: null
+        // means Studio must run database setup before anything
+        // else for this site (then the owner login, stored in
+        // that database).
+        database: this.currentBackend(store),
         draft: await store.hasDraftChanges(),
         lastPublish: history[0]?.at ?? null,
         pages: store.project().pages.map((p) => ({ path: p.path, label: p.label })),
@@ -1498,6 +1563,10 @@ export class EditorApi {
       return { status: 200, json: { ok: true, draft: true, headFooter } };
     }
 
+    if (action === "inbox") {
+      return this.inboxRoutes(req, store, session, rest.slice(1));
+    }
+
     if (action === "database") {
       return this.databaseRoutes(req, store, session, rest.slice(1));
     }
@@ -2064,9 +2133,9 @@ export class EditorApi {
 
     if (sub === undefined && req.method === "GET") {
       const creds = await this.dbCredentials(store);
-      // Prefill: after switching away from MySQL/Postgres, the
-      // recorded identifiers live in the credential store —
-      // surface them so switching back does not mean retyping.
+      // Prefill: the recorded identifiers live in the credential
+      // store — surface them (never the password) so the locked
+      // database details can be checked without retyping.
       const database = project.database && creds?.sql
         ? {
             host: creds.sql.host, port: creds.sql.port, database: creds.sql.database,
@@ -2187,7 +2256,12 @@ export class EditorApi {
       const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl", "riskConfirmed"]);
       const backend = this.str(body.backend, "backend", 20) as DatabaseBackendKind;
       const currentDb = this.currentBackend(store);
-      if (currentDb !== null && currentDb !== backend) {
+      if (currentDb !== null) {
+        // Locked (Zain rule): the selected database is permanent
+        // for this website — no switch, no disconnect, and no
+        // re-install onto a different database of the same kind.
+        // Export/import into the same database only; changing
+        // database means starting over from scratch.
         return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(currentDb) } };
       }
       const nowIso = new Date(this.now()).toISOString();
@@ -2253,7 +2327,7 @@ export class EditorApi {
         }
         await this.recordDatabaseChoice(store, { backend, installedAt: nowIso }, { backend });
         await this.audit(session.username, "database-install", "local database chosen", true);
-        return { status: 200, json: { ok: true, message: "Local database is ready.", seeded } };
+        return { status: 200, json: { ok: true, message: "Local-only database is ready. It is permanent for this website and cannot be changed later in Studio — now create the owner login (stored local-only on this computer).", seeded } };
       }
 
       if (backend === "github") {
@@ -2387,7 +2461,13 @@ export class EditorApi {
       if (loginAction === "create" && req.method === "POST") {
         if (!this.stepUpFresh(session)) throw new EditorError("KE-STEPUP", "Please confirm your password and code to create a Studio login.");
         const body = this.bodyObject(req, ["username", "password", "role", "localOnlyConfirmed"]);
-        if (backend === null && body.localOnlyConfirmed !== true) {
+        if (backend === null) {
+          // Database first, always: there is no local-only bypass
+          // before a database is chosen. Choosing Local is the
+          // local-only route, and it is permanent like the rest.
+          return { status: 200, json: { ok: false, code: "KE-DB-FIRST", message: storage.warning, storage, steps: studioSetupSteps({ backend, hasOwnerLogin: false }) } };
+        }
+        if (storage.kind === "local-only" && body.localOnlyConfirmed !== true) {
           return { status: 200, json: { ok: false, code: "KE-DB-FIRST", message: storage.warning, storage, steps: studioSetupSteps({ backend, hasOwnerLogin: false }) } };
         }
         const accounts = await readAccounts();
@@ -2506,6 +2586,268 @@ export class EditorApi {
     if (sub === "migrate" && req.method === "POST") {
       return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(this.currentBackend(store) ?? "none") } };
     }
+    throw new EditorError("KE-NOTFOUND", "Not found.");
+  }
+
+  /* ---------------- form inbox ----------------
+   * Submissions live in this website's own selected database
+   * (the kelik_form_inbox auto table) or, for Local, in the
+   * local live store on this computer. Kelik stores nothing
+   * centrally. GitHub/Web3Forms forms cannot be read back —
+   * the screen says so honestly instead of inventing rows. */
+
+  private inboxRowToEnquiry(row: Record<string, unknown>, source: "local" | "backend"): FormEnquiry {
+    let data: Record<string, unknown> = {};
+    if (typeof row.data === "string" && row.data.trim() !== "") {
+      try {
+        const parsed = JSON.parse(row.data) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>;
+        }
+      } catch { /* keep the raw columns only */ }
+    } else if (row.data && typeof row.data === "object") {
+      data = row.data as Record<string, unknown>;
+    }
+    return normaliseEnquiry(
+      {
+        ...data,
+        id: row.id,
+        createdAt: row.createdAt ?? row.created_at ?? data.createdAt,
+        form: row.form ?? row.form_name ?? data.form,
+        status: row.status ?? data.status,
+        fields: (data.fields as Record<string, unknown> | undefined) ?? data,
+      },
+      source,
+    );
+  }
+
+  private localInboxFile(store: EditorStore): string {
+    const root = store.siteRoot ? store.siteRoot() : process.cwd();
+    return path.join(root, ".kelik-history", "live-store.json");
+  }
+
+  private readLocalInbox(store: EditorStore): { file: string; store: { tables: Record<string, { version: number; rows: Record<string, unknown>[] }> }; rows: Record<string, unknown>[] } {
+    const file = this.localInboxFile(store);
+    let parsed: { tables: Record<string, { version: number; rows: Record<string, unknown>[] }> } = { tables: {} };
+    if (existsSync(file)) {
+      try {
+        const raw = JSON.parse(readFileSync(file, "utf8")) as typeof parsed;
+        if (raw && typeof raw === "object" && raw.tables) parsed = raw;
+      } catch { /* unreadable local store reads as empty, never invented */ }
+    }
+    const rows = Array.isArray(parsed.tables.form_inbox?.rows) ? parsed.tables.form_inbox.rows : [];
+    return { file, store: parsed, rows };
+  }
+
+  private writeLocalInbox(
+    store: EditorStore,
+    parsed: { tables: Record<string, { version: number; rows: Record<string, unknown>[] }> },
+    rows: Record<string, unknown>[],
+  ): void {
+    const file = this.localInboxFile(store);
+    mkdirSync(path.dirname(file), { recursive: true });
+    const current = parsed.tables.form_inbox ?? { version: 0, rows: [] };
+    parsed.tables.form_inbox = { version: current.version + 1, rows };
+    writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+  }
+
+  private async inboxRoutes(
+    req: ApiRequest,
+    store: EditorStore,
+    session: Session,
+    rest: string[],
+  ): Promise<ApiResponse> {
+    const backend = this.currentBackend(store);
+    const project = store.project();
+    const forms = siteForms(
+      project.pages
+        .map((page) => ({ name: page.path, source: store.files().read(page.file) ?? "" }))
+        .filter((page) => page.source !== ""),
+    );
+    const sub = rest[0];
+
+    const sqlContext = async (): Promise<
+      | { kind: "mysql" | "postgres"; table: string; quoted: string; conn: SqlConnectionInput }
+      | null
+    > => {
+      if (backend !== "mysql" && backend !== "postgres") return null;
+      const creds = await this.dbCredentials(store);
+      if (!creds?.sql) return null;
+      const prefix = creds.sql.tablePrefix.replace(/[^A-Za-z0-9_]/g, "") || "kelik_";
+      const table = `${prefix}form_inbox`;
+      return {
+        kind: backend,
+        table,
+        quoted: backend === "mysql" ? `\`${table}\`` : `"${table}"`,
+        conn: creds.sql,
+      };
+    };
+
+    const supabaseContext = async (): Promise<{ url: string; key: string } | null> => {
+      if (backend !== "supabase") return null;
+      const creds = await this.dbCredentials(store);
+      const url = project.database?.url ?? project.live?.url ?? project.supabase?.url;
+      const key = creds?.supabaseServiceKey ?? process.env.KELIK_SUPABASE_SERVICE_KEY;
+      return url && key ? { url: url.replace(/\/+$/, ""), key } : null;
+    };
+
+    if (sub === undefined && req.method === "GET") {
+      let enquiries: FormEnquiry[] = [];
+      let source: "local" | "backend" | "none" = "none";
+      let note: string;
+      if (backend === null) {
+        note = "No database is set up for this website yet. Set up the database first (one time, permanent), then form submissions stored in it will appear here.";
+      } else if (backend === "local") {
+        source = "local";
+        enquiries = this.readLocalInbox(store).rows.map((row) => this.inboxRowToEnquiry(row, "local"));
+        note = "Local-only mode: submissions saved on this computer only. They do not travel with the website.";
+      } else if (backend === "github") {
+        note = "This website's database is a public GitHub repository, so form submissions (names, emails, messages) are never stored there. Submissions go to your form endpoint — check that inbox, or start over with a private database to read them in Studio.";
+      } else if (backend === "mysql" || backend === "postgres") {
+        const ctx = await sqlContext();
+        if (!ctx) {
+          note = "The saved database connection is missing, so the form inbox cannot be read. Nothing was changed.";
+        } else {
+          const executor = await this.sqlFactory()(ctx.kind, ctx.conn);
+          try {
+            // Additive only: older installs may predate the inbox
+            // auto table. Creating it never touches existing rows.
+            const create = autoTablePlan(ctx.kind, ctx.conn.tablePrefix).find((t) => t.name === ctx.table);
+            if (create) await executor.query(create.sql, []);
+            const rows = await executor.query(
+              `SELECT id, form_name, status, data, created_at, updated_at FROM ${ctx.quoted} ORDER BY created_at DESC LIMIT 500`,
+              [],
+            );
+            source = "backend";
+            enquiries = rows.map((row) => this.inboxRowToEnquiry(row, "backend"));
+            note = `Live backend — submissions read from this website's ${backend === "mysql" ? "MySQL" : "Postgres"} database. Kelik stores nothing centrally.`;
+          } finally {
+            await executor.close().catch(() => undefined);
+          }
+        }
+      } else {
+        const ctx = await supabaseContext();
+        if (!ctx) {
+          note = "The Supabase service key is not saved on this server, so the form inbox cannot be read yet. Nothing was changed.";
+        } else {
+          const fetchFn = this.ctx.fetchFn ?? fetch;
+          const res = await fetchFn(
+            `${ctx.url}/rest/v1/kelik_form_inbox?select=*&order=created_at.desc&limit=500`,
+            { headers: { apikey: ctx.key, Authorization: `Bearer ${ctx.key}` } },
+          );
+          if (!res.ok) {
+            note = "The kelik_form_inbox table is not ready in Supabase yet. Create the auto tables with the SQL Studio shows, keep Row Level Security on, then try again.";
+          } else {
+            const rows = (await res.json()) as Record<string, unknown>[];
+            source = "backend";
+            enquiries = rows.map((row) => this.inboxRowToEnquiry(row, "backend"));
+            note = "Live backend — submissions read from this website's Supabase database. Kelik stores nothing centrally.";
+          }
+        }
+      }
+      return {
+        status: 200,
+        json: { ok: true, backend, source, note, forms, enquiries: formInbox(enquiries) },
+      };
+    }
+
+    if (sub === "status" && req.method === "POST") {
+      const body = this.bodyObject(req, ["id", "status"]);
+      const id = this.str(body.id, "id", 200);
+      const status = this.str(body.status, "status", 20) as EnquiryStatus;
+      if (!["new", "replied", "done"].includes(status)) {
+        return { status: 200, json: { ok: false, message: "That is not an enquiry status (new, replied or done)." } };
+      }
+      const nowIso = new Date(this.now()).toISOString();
+      if (backend === "local") {
+        const local = this.readLocalInbox(store);
+        if (!local.rows.some((row) => String(row.id) === id)) {
+          return { status: 200, json: { ok: false, message: "That submission was not found. It may already have been deleted." } };
+        }
+        this.writeLocalInbox(store, local.store, local.rows.map((row) =>
+          String(row.id) === id ? { ...row, status, updated_at: nowIso } : row));
+      } else if (backend === "mysql" || backend === "postgres") {
+        const ctx = await sqlContext();
+        if (!ctx) return { status: 200, json: { ok: false, message: "The saved database connection is missing. Nothing was changed." } };
+        const executor = await this.sqlFactory()(ctx.kind, ctx.conn);
+        try {
+          const mark = ctx.kind === "mysql" ? "?" : "$1";
+          const mark2 = ctx.kind === "mysql" ? "?" : "$2";
+          const mark3 = ctx.kind === "mysql" ? "?" : "$3";
+          await executor.query(
+            `UPDATE ${ctx.quoted} SET status = ${mark}, updated_at = ${mark2} WHERE id = ${mark3}`,
+            [status, nowIso, id],
+          );
+        } finally {
+          await executor.close().catch(() => undefined);
+        }
+      } else if (backend === "supabase") {
+        const ctx = await supabaseContext();
+        if (!ctx) return { status: 200, json: { ok: false, message: "The Supabase service key is not saved on this server. Nothing was changed." } };
+        const fetchFn = this.ctx.fetchFn ?? fetch;
+        const res = await fetchFn(`${ctx.url}/rest/v1/kelik_form_inbox?id=eq.${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { apikey: ctx.key, Authorization: `Bearer ${ctx.key}`, "content-type": "application/json", Prefer: "return=minimal" },
+          body: JSON.stringify({ status, updated_at: nowIso }),
+        });
+        if (!res.ok) return { status: 200, json: { ok: false, message: "Supabase refused the status update. Nothing was changed." } };
+      } else {
+        return { status: 200, json: { ok: false, message: "This website has no readable form inbox database, so the status cannot be changed here." } };
+      }
+      await this.audit(session.username, "inbox-status", `Submission ${id} marked ${status}`);
+      return { status: 200, json: { ok: true, message: `Marked as ${status}.` } };
+    }
+
+    if (sub === "delete" && req.method === "POST") {
+      if (!this.stepUpFresh(session)) {
+        throw new EditorError("KE-STEPUP", "Please confirm your password and code to delete a submission.");
+      }
+      const body = this.bodyObject(req, ["id", "riskConfirmed"]);
+      const id = this.str(body.id, "id", 200);
+      if (body.riskConfirmed !== true) {
+        return {
+          status: 200,
+          json: {
+            ok: false,
+            code: "KE-RISK",
+            message: "Risk warning: deleting a form submission removes it permanently from this website's database. It cannot be undone or recovered by Kelik. Export your database first if you may need it. Confirm you understand the risk.",
+          },
+        };
+      }
+      if (backend === "local") {
+        const local = this.readLocalInbox(store);
+        if (!local.rows.some((row) => String(row.id) === id)) {
+          return { status: 200, json: { ok: false, message: "That submission was not found. It may already have been deleted." } };
+        }
+        this.writeLocalInbox(store, local.store, local.rows.filter((row) => String(row.id) !== id));
+      } else if (backend === "mysql" || backend === "postgres") {
+        const ctx = await sqlContext();
+        if (!ctx) return { status: 200, json: { ok: false, message: "The saved database connection is missing. Nothing was deleted." } };
+        const executor = await this.sqlFactory()(ctx.kind, ctx.conn);
+        try {
+          await executor.query(
+            `DELETE FROM ${ctx.quoted} WHERE id = ${ctx.kind === "mysql" ? "?" : "$1"}`,
+            [id],
+          );
+        } finally {
+          await executor.close().catch(() => undefined);
+        }
+      } else if (backend === "supabase") {
+        const ctx = await supabaseContext();
+        if (!ctx) return { status: 200, json: { ok: false, message: "The Supabase service key is not saved on this server. Nothing was deleted." } };
+        const fetchFn = this.ctx.fetchFn ?? fetch;
+        const res = await fetchFn(`${ctx.url}/rest/v1/kelik_form_inbox?id=eq.${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: { apikey: ctx.key, Authorization: `Bearer ${ctx.key}`, Prefer: "return=minimal" },
+        });
+        if (!res.ok) return { status: 200, json: { ok: false, message: "Supabase refused the delete. Nothing was deleted." } };
+      } else {
+        return { status: 200, json: { ok: false, message: "This website has no readable form inbox database, so nothing can be deleted here." } };
+      }
+      await this.audit(session.username, "inbox-delete", `Submission ${id} deleted`, true);
+      return { status: 200, json: { ok: true, message: "Submission deleted permanently." } };
+    }
+
     throw new EditorError("KE-NOTFOUND", "Not found.");
   }
 
