@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.20.11] — Studio depth release (2026-12-13)
+
+Appearance section grouping Themes/Customizer/Menus/Widgets/Global Styles/Head & Footer; Posts admin depth (list/search/filter/bulk/quick edit/full editor/revisions); Dashboard home (at a glance, activity, quick draft, screen options, help, toolbar, command palette); custom content types, taxonomies and custom fields; Builder navigator rename/lock, style-only paste, classes manager, history panel, inline canvas editing, drag between containers, template/site editor, motion + position CSS controls, QUERY loop block and 19 new palette blocks (41 total); font library; media edit (crop/rotate/scale/sizes); theme install/upload/child/preview; booking reminders queue. Both Studios. Honest remainder in docs/FEATURE-CHECKLIST.md.
+
 ## [3.20.10] — Studio parity release (2026-12-13)
 
 Four parity slices in one release, both Studios, Kelik backend
