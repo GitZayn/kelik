@@ -272,18 +272,15 @@ function instanceDecls(props: Prop[], tag: string): string[] {
     if (va === "center") decls.push("align-items:center");
     else if (va === "bottom") decls.push("align-items:end");
     else if (va === "top") decls.push("align-items:start");
-    if ((get("JUSTIFY") ?? "").trim().toLowerCase() === "space-between") {
-      decls.push("justify-content:space-between");
-    }
   } else {
     const va = (get("VALIGN") ?? "").trim().toLowerCase();
     if (va === "center") decls.push("align-self:center");
     else if (va === "bottom") decls.push("align-self:end");
     else if (va === "top") decls.push("align-self:start");
   }
-  if ((get("WRAP") ?? "").trim().toLowerCase() === "true") {
-    decls.push("display:flex", "flex-wrap:wrap");
-  }
+  // WRAP / JUSTIFY / ALIGNITEMS / DIRECTION / RATIOS compile through
+  // styleDecls (shared with class rules), so instance and per-device
+  // values emit identical CSS.
   const anchor = (get("ANCHOR") ?? "").trim().toLowerCase();
   if (anchor === "bottom" || anchor === "top") {
     const off = get("ANCHOROFFSET");

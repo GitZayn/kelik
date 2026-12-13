@@ -27,6 +27,7 @@ import { plainDiagnostics, type PlainDiagnostic } from "./plain.js";
 import { parseManifest } from "../assets/manifest.js";
 import { projectDataRepos } from "../project.js";
 import { prepareBlog, type PreparedBlog } from "../studio/blog.js";
+import { parseRedirects, redirectOutputFiles } from "../studio/permalinks.js";
 import type { LiveRow } from "../live/model.js";
 
 export interface PageBuild {
@@ -359,6 +360,26 @@ export function buildSite(project: KelikProject, files: FileProvider, now: Date 
   problems.push(...dedupedProblems);
 
   const ok = pages.every((p) => p.ok) && !problems.some((p) => p.severity === "error");
+  if (ok) {
+    // Redirects manager: publish static redirect pages (plus
+    // _redirects / redirects.json) from kelik.json siteTools.
+    // A redirect never shadows a live page output.
+    try {
+      const rawConfig = effectiveFiles.read("kelik.json");
+      const parsed = rawConfig ? (JSON.parse(rawConfig) as Record<string, unknown>) : null;
+      const siteTools = parsed?.siteTools as Record<string, unknown> | undefined;
+      const redirects = parseRedirects(siteTools?.redirects);
+      for (const [path, contents] of Object.entries(redirectOutputFiles(redirects))) {
+        if (!(path in outFiles)) {
+          outFiles[path] = contents;
+          totalBytes += Buffer.byteLength(contents, "utf8");
+        }
+      }
+    } catch {
+      // A malformed kelik.json already failed the page builds
+      // above; redirects simply do not publish.
+    }
+  }
   if (ok && ctx.prepared !== null) {
     for (const [path, contents] of Object.entries(ctx.prepared.extraFiles)) {
       outFiles[path] = contents;
