@@ -48,7 +48,6 @@ import {
 } from "../data/schema.js";
 import { dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
 import {
-  collectBindings,
   liveConfigScript,
   proofLiveClaim,
   substituteTemplate,
@@ -91,6 +90,7 @@ import {
 import { sizesAttr } from "../assets/plan.js";
 import type { PluginRegistry } from "../plugins.js";
 import { generatedClasses, styleDecls, type GenClass } from "./css.js";
+import { isQueryNode, queryBindings } from "./query.js";
 import {
   EFFECT_HOST_TAGS,
   PARTICLE_SPEEDS,
@@ -815,7 +815,8 @@ function renderBind(node: BindNode, ctx: RenderContext): string {
   }
   const classProp = propString(node.props, "CLASS");
   const idProp = propString(node.props, "ID");
-  const cls = classProp ? ` class="k-bind ${escapeAttr(classProp)}"` : ` class="k-bind"`;
+  const query = isQueryNode(node);
+  const cls = ` class="k-bind${query ? " k-query" : ""}${classProp ? ` ${escapeAttr(classProp)}` : ""}"`;
   const idAttr = idProp ? ` id="${escapeAttr(idProp)}"` : "";
   const liveAttrs = binding.live
     ? ` data-kelik-live="true" data-kelik-live-state="snapshot" data-kelik-live-rows="${binding.snapshot.length}"`
@@ -824,7 +825,8 @@ function renderBind(node: BindNode, ctx: RenderContext): string {
     binding.snapshot.length === 0
       ? `<p class="k-bind-empty" data-kelik-bind-empty>${escapeHtml(binding.emptyText)}</p>`
       : `<p class="k-bind-empty" data-kelik-bind-empty hidden></p>`;
-  return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
+  const queryAttr = query ? ` data-kelik-query="${escapeAttr(binding.table)}"` : "";
+  return `<div${cls}${idAttr} data-kelik-bind="${escapeAttr(binding.id)}" data-kelik-table="${escapeAttr(binding.table)}"${queryAttr}${liveAttrs}><div class="k-bind-rows" data-kelik-bind-rows>${rows}</div>${empty}</div>`;
 }
 
 function renderDataView(node: DataViewNode, ctx: RenderContext): string {
@@ -2023,7 +2025,7 @@ export function astVisibleTokens(
 ): string[] {
   const tokens: string[] = [];
   const liveByNode = new Map<BindNode, LiveBinding>(
-    (ast.page ? collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map(
+    (ast.page ? queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map(
       (b) => [b.node, b] as const,
     ),
   );
@@ -2379,7 +2381,7 @@ export function assembleHtml(
     rules,
     data: dataSchemaByName(page ? extractDataSchema(page) : []),
     liveBindings: new Map(
-      (page ? collectBindings(page, extractDataSchema(page), options.live, options.liveSnapshots) : []).map(
+      (page ? queryBindings(page, extractDataSchema(page), options.live, options.liveSnapshots) : []).map(
         (b) => [b.node, b] as const,
       ),
     ),
@@ -2548,7 +2550,7 @@ export function generateHtmlFull(
         effects: proofEffectsClaim(effectsInventory(ast)),
         assets: assets ? proofAssetsClaim(ast, assets) : undefined,
         live: ast.page
-          ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
+          ? proofLiveClaim(queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
           : undefined,
         custom: proofCustomClaim(ast),
         parts: {

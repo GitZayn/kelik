@@ -18,6 +18,7 @@ import { programHasBinds } from "../live/model.js";
 import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 import { SHOP_CSS } from "../shop.js";
+import { isValidTransition } from "../grammar.js";
 
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS: Record<string, string> = {
@@ -69,6 +70,12 @@ function isExplicitShadow(value: string): boolean {
   );
 }
 
+const SCALE_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s+(?:\d+(?:\.\d+)?|\.\d+))?$/;
+const ROTATE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/;
+const TRANSLATE_RE = /^(?:-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/;
+const OFFSET_RE = /^(?:auto|-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/;
+const REVEAL_MS_RE = /^(\d{1,5})(?:ms)?$/;
+
 /**
  * Translate Kelik style props to CSS declarations (spec 3.4). Shared
  * by STYLE rules, class rules and inline instance styles so the HTML
@@ -82,6 +89,17 @@ export function styleDecls(
 ): [string, string][] {
   const out: [string, string][] = [];
   const bgParts: Record<string, string> = {};
+  // SCALE/ROTATE/TRANSLATEX/TRANSLATEY/LIFT compose into one CSS
+  // transform declaration, spliced at the first transform prop's
+  // position so declaration order stays stable.
+  const transformParts: string[] = [];
+  let transformAt = -1;
+  const addTransform = (part: string): void => {
+    if (transformAt === -1) transformAt = out.length;
+    transformParts.push(part);
+  };
+  let translateX: string | null = null;
+  let translateY: string | null = null;
   const push = (prop: string, value: string): void => {
     out.push([prop, value]);
   };
@@ -155,7 +173,53 @@ export function styleDecls(
       continue;
     }
     if (name === "LIFT") {
-      if (/^[0-9.]+px$/.test(value)) push("transform", `translateY(-${value})`);
+      if (/^[0-9.]+px$/.test(value)) addTransform(`translateY(-${value})`);
+      continue;
+    }
+    if (name === "TRANSITION") {
+      if (isValidTransition(value)) push("transition", value.toLowerCase());
+      continue;
+    }
+    if (name === "SCALE") {
+      if (SCALE_RE.test(value) && value.split(/\s+/).every((n) => Number(n) > 0 && Number(n) <= 10)) {
+        addTransform(`scale(${value.replace(/\s+/, ",")})`);
+      }
+      continue;
+    }
+    if (name === "ROTATE") {
+      if (ROTATE_RE.test(value) && Math.abs(parseFloat(value)) <= 360) addTransform(`rotate(${value})`);
+      continue;
+    }
+    if (name === "TRANSLATEX" || name === "TRANSLATEY") {
+      if (TRANSLATE_RE.test(value)) {
+        if (transformAt === -1) transformAt = out.length;
+        if (name === "TRANSLATEX") translateX = value;
+        else translateY = value;
+      }
+      continue;
+    }
+    if (name === "CURSOR") {
+      const v = value.toLowerCase();
+      if (["pointer", "default", "text", "grab", "not-allowed"].includes(v)) push("cursor", v);
+      continue;
+    }
+    if (name === "PLACEMENT") {
+      const v = value.toLowerCase();
+      if (["static", "relative", "absolute", "fixed", "sticky"].includes(v)) push("position", v);
+      continue;
+    }
+    if (name === "OFFSETOP" || name === "OFFSETLEFT" || name === "OFFSETRIGHT" || name === "OFFSETBOTTOM") {
+      const v = value.toLowerCase();
+      if (OFFSET_RE.test(v)) {
+        push(name === "OFFSETOP" ? "top" : name === "OFFSETLEFT" ? "left" : name === "OFFSETRIGHT" ? "right" : "bottom", v);
+      }
+      continue;
+    }
+    if (name === "REVEALDURATION" || name === "REVEALDELAY") {
+      const m = REVEAL_MS_RE.exec(value.toLowerCase());
+      if (m && Number(m[1]) <= 10000) {
+        push(name === "REVEALDURATION" ? "--k-reveal-duration" : "--k-reveal-delay", `${Number(m[1])}ms`);
+      }
       continue;
     }
     if (name === "JUSTIFY" || name === "ALIGNITEMS") {
@@ -204,6 +268,12 @@ export function styleDecls(
     const img = bgParts.BACKGROUNDIMAGE?.trim();
     if (img && !/["'()\\\s]/.test(img) && !/^javascript:/i.test(img)) layers.push(`url("${img}")`);
     if (layers.length > 0) push("background-image", layers.join(","));
+  }
+  if (translateX !== null || translateY !== null) {
+    transformParts.unshift(`translate(${translateX ?? "0"},${translateY ?? "0"})`);
+  }
+  if (transformParts.length > 0) {
+    out.splice(transformAt === -1 ? out.length : transformAt, 0, ["transform", transformParts.join(" ")]);
   }
   return out;
 }
@@ -255,7 +325,8 @@ const FONT_STACK = "system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
 function isSafeValue(value: string): boolean {
   if (/[{};<>\n\r]/.test(value)) return false;
   const lower = value.toLowerCase();
-  if (lower.includes("url(") || lower.includes("expression(")) return false;
+  if (lower.includes("url(") || lower.includes("expression(") ||
+      lower.includes("javascript:") || lower.includes("vbscript:")) return false;
   return true;
 }
 
@@ -554,6 +625,25 @@ function selectorFor(keyword: string): string | null {
   const lower = keyword.toLowerCase();
   // Only plain tag-like selectors survive; anything else is dropped.
   return /^[a-z][a-z0-9]*$/.test(lower) ? lower : null;
+}
+
+/** True when any style context on the page carries one of `names`. */
+function pageUsesStyleProps(ast: ProgramNode, names: ReadonlySet<string>): boolean {
+  const page = ast.page;
+  if (!page) return false;
+  const has = (props: Prop[] | undefined): boolean =>
+    (props ?? []).some((prop) => names.has(prop.name.toUpperCase()));
+  if (has(page.style?.props)) return true;
+  if ((page.style?.rules ?? []).some((rule) => has(rule.props))) return true;
+  for (const def of page.styles?.classes ?? []) {
+    if (has(def.props)) return true;
+    if (Object.values(def.variants).some((variant) => variant && has(variant.props))) return true;
+  }
+  let found = false;
+  walkBody(page.body?.children ?? [], (node) => {
+    if (!found && "props" in node && has((node as { props?: Prop[] }).props)) found = true;
+  });
+  return found;
 }
 
 export function generateCss(ast: ProgramNode): string {
@@ -1403,9 +1493,10 @@ export function generateCss(ast: ProgramNode): string {
     const ratios = parseRatios(baseMap.get("RATIOS"));
     if (ratios) addDecl(base, "grid-template-columns", ratios.join(" "));
     const hasLift = ["hover", "active"].some((k) =>
-      (flat.variants[k] ?? []).some((p) => p.name.toUpperCase() === "LIFT"),
+      (flat.variants[k] ?? []).some((p) =>
+        ["LIFT", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY"].includes(p.name.toUpperCase())),
     );
-    if (hasLift) addDecl(base, "transition", "transform .15s ease");
+    if (hasLift && !base.has("transition")) addDecl(base, "transition", "transform .15s ease");
     if (base.size > 0) css += `.${def.name}{${declsToCss(base)}}`;
     for (const [kind, pseudo] of [["hover", ":hover"], ["active", ":active"], ["focus", ":focus-visible"]] as const) {
       const variantProps = flat.variants[kind];
@@ -1471,6 +1562,20 @@ export function generateCss(ast: ProgramNode): string {
   css += BASE_A11Y_CSS;
   const ixInv = interactionInventory(ast);
   if (ixInv.kinds.length > 0) css += INTERACTIONS_CSS;
+  // REVEALDURATION/REVEALDELAY ride --k-reveal-* custom properties
+  // (styleDecls); this rule, after INTERACTIONS_CSS at equal
+  // specificity, applies them to the reveal transition. Reduced
+  // motion keeps content visible with no transition at all.
+  if (pageUsesStyleProps(ast, new Set(["REVEALDURATION", "REVEALDELAY"]))) {
+    css +=
+      ".k-js [data-reveal]{transition-duration:var(--k-reveal-duration,.6s);transition-delay:var(--k-reveal-delay,0s)}" +
+      "@media(prefers-reduced-motion:reduce){.k-js [data-reveal]{transition:none}}";
+  }
+  // Author TRANSITIONs are motion too: under reduced motion they
+  // collapse to instant state changes.
+  if (pageUsesStyleProps(ast, new Set(["TRANSITION"]))) {
+    css += "@media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;transition-delay:0s!important}}";
+  }
   // FitLab pack (spec 3.11): component CSS only when used.
   if (
     ixInv.hasCounter || ixInv.hasWizard || ixInv.hasMega || ixInv.hasConsent ||

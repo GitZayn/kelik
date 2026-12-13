@@ -77,7 +77,6 @@ import {
 } from "../data/schema.js";
 import { DATA_CSS, buildDataRuntime, dataConfigFromAst, dataConfigScript } from "../data/runtime.js";
 import {
-  collectBindings,
   proofLiveClaim,
   substituteTemplate,
   type LiveBinding,
@@ -92,6 +91,7 @@ import { SHOP_CSS, SHOP_RUNTIME_JS, renderShopHtml, shopConfigFromNode, shopVisi
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
 import { footerExtrasHtml, headExtrasTags } from "../head-extras.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
+import { queryBindings } from "./query.js";
 import { customFallbackLabel, customHeightPx, customTitle, proofCustomClaim } from "../custom.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
 import {
@@ -929,7 +929,7 @@ function makeSceneBuildCtx(
     tabs: 0,
     acc: 0,
     live: new Map(
-      (ast.page ? collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map(
+      (ast.page ? queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots) : []).map(
         (b) => [b.node, b] as const,
       ),
     ),
@@ -5181,7 +5181,7 @@ export function generateCanvasFull(
         effects: proofEffectsClaim(effectsInventory(ast)),
         assets: assets ? proofAssetsClaim(ast, assets) : undefined,
         live: ast.page
-          ? proofLiveClaim(collectBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
+          ? proofLiveClaim(queryBindings(ast.page, extractDataSchema(ast.page), live?.config, live?.snapshots))
           : undefined,
         custom: proofCustomClaim(ast),
       };

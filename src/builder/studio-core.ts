@@ -301,6 +301,72 @@ function kindOf(node: BodyNode): string {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Layer metadata preservation across print-based edits                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Navigator layer names/locks live in `// kelik:layer …` comment
+ * lines (see studio/builder-remaining.ts) and the printer strips
+ * comments, so a print-based edit would silently drop them.
+ * `preserveLayerMeta(before, after)` re-applies each comment to
+ * the block at the same section index + node path + kind in the
+ * printed source. That is exact for non-structural edits (text,
+ * props, CSS, classes, ids) — the ones wrapped below. Structural
+ * edits (move/delete/duplicate/insert) shift positions, so they
+ * deliberately do not re-apply positionally: a name could land
+ * on the wrong block. Those paths keep meta only when the edit
+ * itself is textual (drag-between-containers moves the comment
+ * with the block).
+ */
+const LAYER_COMMENT_RE = /^[ \t]*\/\/[ \t]*kelik:layer\b.*$/;
+
+function layerCommentsByAddress(source: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let ast: ProgramNode;
+  try { ast = parseOrThrow(source); } catch { return out; }
+  if (ast.page?.body === null || ast.page?.body === undefined) return out;
+  const lines = source.split("\n");
+  const walk = (node: WalkNode, section: number, path: string): void => {
+    const before = lines[node.span.line - 2];
+    if (before !== undefined && LAYER_COMMENT_RE.test(before)) {
+      out.set(`${section}|${path}|${kindOf(node as BodyNode)}`, before.trim());
+    }
+    childList(node).forEach((child, i) =>
+      walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+  };
+  sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+  return out;
+}
+
+/** Re-apply layer comments from `before` onto printed `after`. */
+export function preserveLayerMeta(before: string, after: string): string {
+  const wanted = layerCommentsByAddress(before);
+  if (wanted.size === 0) return after;
+  let ast: ProgramNode;
+  try { ast = parseOrThrow(after); } catch { return after; }
+  if (ast.page?.body === null || ast.page?.body === undefined) return after;
+  const lines = after.split("\n");
+  const inserts: { line: number; text: string }[] = [];
+  const walk = (node: WalkNode, section: number, path: string): void => {
+    const comment = wanted.get(`${section}|${path}|${kindOf(node as BodyNode)}`);
+    if (comment !== undefined) {
+      const at = node.span.line - 1;
+      const indent = /^[ \t]*/.exec(lines[at] ?? "")?.[0] ?? "";
+      if (!LAYER_COMMENT_RE.test(lines[at - 1] ?? "")) {
+        inserts.push({ line: at, text: `${indent}${comment}` });
+      }
+    }
+    childList(node).forEach((child, i) =>
+      walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+  };
+  sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+  for (const insert of inserts.sort((a, b) => b.line - a.line)) {
+    lines.splice(insert.line, 0, insert.text);
+  }
+  return lines.join("\n");
+}
+
 /** String props Studio exposes as editable texts on prop-block nodes. */
 const EDITABLE_PROPS: ReadonlySet<string> = new Set([
   "ALT",
@@ -549,7 +615,7 @@ export function setSectionText(
       throw new Error(`Text path "${textPath}": this node has no ${name} prop to edit`);
     }
     upsertProp(withProps.props, name, newText, node.span ?? FALLBACK_SPAN);
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
   }
   if (field !== "text") {
     throw new Error(`Text path "${textPath}": unknown field "${field}"`);
@@ -596,7 +662,7 @@ export function setSectionText(
     default:
       throw new Error(`Text path "${textPath}": this node has no editable text`);
   }
-  return print(ast);
+  return preserveLayerMeta(source, print(ast));
 }
 
 function propsRecord(props: Prop[]): Record<string, string> {
@@ -766,7 +832,7 @@ export function setElementProp(
   }
   if (breakpoint === undefined) {
     upsertProp(props, name, value, section.span ?? FALLBACK_SPAN);
-    return print(ast);
+    return preserveLayerMeta(source, print(ast));
   }
   const def = ensureStudioClass(page, section, sectionIndex, nodePath);
   const variant = def.variants[breakpoint] ?? {
@@ -776,7 +842,7 @@ export function setElementProp(
   def.variants[breakpoint] = variant;
   upsertProp(variant.props, name, value, section.span ?? FALLBACK_SPAN);
   if (variant.props.length === 0) delete def.variants[breakpoint];
-  return print(ast);
+  return preserveLayerMeta(source, print(ast));
 }
 
 /* ------------------------------------------------------------------ */
@@ -785,7 +851,7 @@ export function setElementProp(
 
 /** Parse and re-print a page source in canonical form. */
 export function roundTrip(source: string): string {
-  return print(parseOrThrow(source));
+  return preserveLayerMeta(source, print(parseOrThrow(source)));
 }
 
 /** List the DATA tables declared on a page, with their fields. */
@@ -1238,7 +1304,7 @@ export function setElementClasses(
   const kept = appliedClassNames(section).filter((n) => n.startsWith("studio-"));
   for (const name of names) ensureClassDef(page, name, section.span ?? FALLBACK_SPAN);
   upsertProp(props, "CLASS", [...names, ...kept].join(" "), section.span ?? FALLBACK_SPAN);
-  return print(ast);
+  return preserveLayerMeta(source, print(ast));
 }
 
 /**
@@ -1272,7 +1338,7 @@ export function setElementId(
     throw new Error(`Id "${value}" is already used on this page — ids must be unique so anchor links land in one place. Pick another id.`);
   }
   upsertProp(props, "ID", value, section.span ?? FALLBACK_SPAN);
-  return print(ast);
+  return preserveLayerMeta(source, print(ast));
 }
 
 const CSS_PROP_MAP: Record<string, string> = {
@@ -1292,6 +1358,8 @@ const CSS_PROP_MAP: Record<string, string> = {
   "flex-direction": "DIRECTION", "justify-content": "JUSTIFY",
   "align-items": "ALIGNITEMS", "flex-wrap": "WRAP",
   "background-size": "BGSIZE", "background-position": "BGPOSITION",
+  transition: "TRANSITION", cursor: "CURSOR", position: "PLACEMENT",
+  top: "OFFSETOP", left: "OFFSETLEFT", right: "OFFSETRIGHT", bottom: "OFFSETBOTTOM",
 };
 
 /**
@@ -1323,7 +1391,7 @@ export function applyCustomCss(source: string, css: string): string {
       upsertProp(def.props, mapped, value, FALLBACK_SPAN);
     }
   }
-  return print(ast);
+  return preserveLayerMeta(source, print(ast));
 }
 
 /** Current scoped custom CSS, read back from STYLES class definitions. */
@@ -1470,6 +1538,35 @@ export const CSS_PANEL_GROUPS: readonly CssPanelGroup[] = [
       { prop: "REVEAL", label: "Reveal animation", kind: "select", options: ["", "fade", "slide", "zoom"] },
     ],
   },
+  {
+    id: "motion",
+    label: "Motion",
+    fields: [
+      { prop: "TRANSITION", label: "Transition", kind: "text", placeholder: "all 300ms ease" },
+      { prop: "SCALE", label: "Scale (1 = normal size)", kind: "text", placeholder: "1.05" },
+      { prop: "ROTATE", label: "Rotate", kind: "text", placeholder: "-2deg" },
+      { prop: "TRANSLATEX", label: "Move sideways (X)", kind: "text", placeholder: "12px" },
+      { prop: "TRANSLATEY", label: "Move up/down (Y)", kind: "text", placeholder: "-8px" },
+      { prop: "CURSOR", label: "Mouse cursor", kind: "select",
+        options: ["", "pointer", "default", "text", "grab", "not-allowed"],
+        optionLabels: { pointer: "Pointer (clickable)", default: "Default arrow", text: "Text", grab: "Grab (draggable)", "not-allowed": "Not allowed" } },
+      { prop: "REVEALDURATION", label: "Reveal duration (ms)", kind: "text", placeholder: "900" },
+      { prop: "REVEALDELAY", label: "Reveal delay (ms)", kind: "text", placeholder: "150" },
+    ],
+  },
+  {
+    id: "position",
+    label: "Position",
+    fields: [
+      { prop: "PLACEMENT", label: "Placement", kind: "select",
+        options: ["", "static", "relative", "absolute", "fixed", "sticky"],
+        optionLabels: { static: "Static (normal flow)", relative: "Relative (offset from its place)", absolute: "Absolute (placed by offsets)", fixed: "Fixed (stays on screen)", sticky: "Sticky (sticks when scrolling)" } },
+      { prop: "OFFSETOP", label: "Offset from top", kind: "text", placeholder: "16px" },
+      { prop: "OFFSETLEFT", label: "Offset from left", kind: "text", placeholder: "16px" },
+      { prop: "OFFSETRIGHT", label: "Offset from right", kind: "text", placeholder: "16px" },
+      { prop: "OFFSETBOTTOM", label: "Offset from bottom", kind: "text", placeholder: "16px" },
+    ],
+  },
 ];
 
 /** Every prop the CSS panel may write. Anything else is refused. */
@@ -1608,7 +1705,7 @@ export function applyElementCss(
     for (const [name, value] of decls) upsertProp(variant.props, name, value, span);
     if (variant.props.length === 0) delete def.variants[device];
   }
-  return print(ast);
+  return preserveLayerMeta(source, print(ast));
 }
 
 /** This element's custom CSS for one device, as declarations text. */
