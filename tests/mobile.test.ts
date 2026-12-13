@@ -174,8 +174,32 @@ describe("mobile navigation (spec 3.1)", () => {
     expect(html).toContain('class="k-tgl"');
     expect(html).toContain('aria-label="Menu"');
     expect(html).toContain('<nav class="k-mnav">');
-    expect(html).toContain("header .k-tgl:checked~nav.k-mnav{display:flex}");
+    expect(html).toContain("header:has(.k-tgl:checked) nav.k-mnav{display:flex}");
     expect(html).toContain("tel:+447729820644");
+  });
+
+  it("HTML: NAV nested in header COLUMNS (Header Builder) still gets hamburger", () => {
+    const nested = page([
+      "    HEADER",
+      "        COLUMNS",
+      "            DIV",
+      '                H1 "Brand"',
+      "            END",
+      "            DIV",
+      "                NAV",
+      "                    LINK",
+      '                        TEXT "Home"',
+      '                        URL "index.html"',
+      "                    END",
+      "                END",
+      "            END",
+      "        END",
+      "    END",
+      '    H2 "Hi"',
+    ].join("\n"));
+    const html = compile(nested, { target: "html" }).html!;
+    expect(html).toContain('class="k-mnav-b"');
+    expect(html).toContain('<nav class="k-mnav">');
   });
 
   it("canvas: burger item, menu hit and panel layout are generated", () => {

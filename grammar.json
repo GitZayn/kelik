@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.20",
+  "compilerVersion": "3.20.21",
   "language": "Kelik",
   "commands": [
     {
@@ -272,6 +272,12 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.0. Colour wash over a BACKGROUNDIMAGE: \"dark\" (rgba(0,0,0,0.45)), \"light\" (rgba(255,255,255,0.55)) or a CSS colour such as \"rgba(1,10,30,0.6)\" (KL3010 otherwise)."
+        },
+        {
+          "name": "MAPADDRESS",
+          "type": "string",
+          "required": false,
+          "description": "Address for an embedded map at the end of the section."
         },
         {
           "name": "BGALT",
@@ -1236,6 +1242,12 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.0. Colour wash over a BACKGROUNDIMAGE: \"dark\" (rgba(0,0,0,0.45)), \"light\" (rgba(255,255,255,0.55)) or a CSS colour such as \"rgba(1,10,30,0.6)\" (KL3010 otherwise)."
+        },
+        {
+          "name": "MAPADDRESS",
+          "type": "string",
+          "required": false,
+          "description": "Address for an embedded map at the end of the section."
         },
         {
           "name": "BGALT",
@@ -3763,6 +3775,12 @@
           "description": "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")."
         },
         {
+          "name": "ICONONLY",
+          "type": "boolean",
+          "required": false,
+          "description": "Named social ICON only; TEXT becomes the accessible label."
+        },
+        {
           "name": "ICONGAP",
           "type": "string",
           "required": false,
@@ -4107,6 +4125,12 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")."
+        },
+        {
+          "name": "ICONONLY",
+          "type": "boolean",
+          "required": false,
+          "description": "Named social ICON only; TEXT becomes the accessible label."
         },
         {
           "name": "ICONGAP",
@@ -8488,6 +8512,12 @@
       "type": "string",
       "required": false,
       "description": "Spec 3.0. Colour wash over a BACKGROUNDIMAGE: \"dark\" (rgba(0,0,0,0.45)), \"light\" (rgba(255,255,255,0.55)) or a CSS colour such as \"rgba(1,10,30,0.6)\" (KL3010 otherwise)."
+    },
+    {
+      "name": "MAPADDRESS",
+      "type": "string",
+      "required": false,
+      "description": "Address for an embedded map at the end of the section."
     },
     {
       "name": "BGALT",

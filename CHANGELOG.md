@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.20.21] — Studio design depth, carousel/icons/map, hamburger (2026-12-13)
+
+- Builder design controls depth: per-side borders, custom box-shadow (explicit CSS, not presets only — zero offsets like `0 10px 28px …` now emit), per-corner radius, min-width, underline/nowrap/ellipsis, hover lift — per element and section, per device/state, both Studios.
+- Content carousel: CAROUSEL takes DIV/SECTION content slides (hero sliders, price/review carousels), not only image slides. Social SVG icons on links (ICON + ICONONLY). MAPADDRESS embeds a map at the end of a section.
+- Mobile hamburger: header nav nested in columns/divs (Header Builder layout) now gets the hamburger toggle; the social nav does not.
+
 ## [3.20.20] — Header/footer save, optional create, custom CSS applies (2026-12-13)
 
 - Header/Footer Builder save fixed: the design was spliced into the layout STYLE block (first bare HEADER/FOOTER), corrupting generated/template layouts and refusing every save. Search is now scoped after BODY; regression tests on generated + template layouts.

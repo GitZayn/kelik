@@ -163,7 +163,7 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "BACKGROUND", "COLOR", "FONT", "SIZE", "RADIUS", "PADDING", "MARGIN",
   "WIDTH", "HEIGHT", "ALIGN", "WEIGHT", "BORDER", "DISPLAY", "GAP",
   "LINEHEIGHT", "STICKY", "SHADOW", "LETTERSPACING", "TRANSFORM",
-  "BACKGROUNDIMAGE", "OVERLAY", "BGALT", "MARGINTOP", "MARGINBOTTOM",
+  "BACKGROUNDIMAGE", "OVERLAY", "BGALT", "MAPADDRESS", "MARGINTOP", "MARGINBOTTOM",
   "VISIBLE",
   // Spec 3.4 pixel-parity props. None of these words starts a body
   // command except COLUMNS, whose container form is never followed
@@ -194,7 +194,7 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "PEEK", "MEGA", "FEATURED", "SPLIT", "HOVERREVEAL", "CARDOVERLAY",
   "ONCLICK",
   // Builder CSS panel props.
-  "OPACITY", "MAXWIDTH", "ZINDEX",
+  "OPACITY", "MAXWIDTH", "MINWIDTH", "ZINDEX",
   "PADDINGTOP", "PADDINGRIGHT", "PADDINGBOTTOM", "PADDINGLEFT",
   "DIRECTION", "ALIGNITEMS",
   // Transform / placement / reveal-timing props.

@@ -341,6 +341,9 @@ const INPUT_TYPES: Record<string, string> = {
 interface RenderContext {
   /** Counter for unique mobile-toggle checkbox ids (spec 3.1). */
   toggle?: number;
+  /** >0 while rendering inside HEADER (nested NAV gets hamburger). */
+  headerDepth?: number;
+  headerNavDone?: boolean;
   /** Input ids already used, so duplicates get a numeric suffix. */
   usedIds: Set<string>;
   registry?: PluginRegistry;
@@ -622,19 +625,23 @@ function renderPropBlock(node: PropBlockNode, inForm: boolean, ctx: RenderContex
         const active = propTruthy(props, "ACTIVE") ? ` aria-current="page"` : "";
         const icon = propString(props, "ICON");
         const iconSize = propString(props, "ICONSIZE");
-        const iconHtml =
-          icon && isSafeCssValue(icon)
+        const iconHtml = socialIconHtml(icon, iconSize) || (icon && isSafeCssValue(icon)
             ? `<img class="k-ic" src="${escapeAttr(safeUrl(icon.trim()))}" alt="" aria-hidden="true"${iconSize && isSafeCssValue(iconSize) ? ` style="width:${escapeAttr(iconSize.trim())};height:${escapeAttr(iconSize.trim())}"` : ""}>`
-            : "";
+            : "");
         const style = decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
-        return `<a${href}${classAttr(node, props, ctx, ["pill"])}${active}${ariaDis}${style}${ixAttrs(props, ctx)}>${iconHtml}${escapeHtml(text)}</a>`;
+        const label = propTruthy(props, "ICONONLY") ? "" : escapeHtml(text);
+        const aria = propTruthy(props, "ICONONLY") ? ` aria-label="${escapeAttr(text)}"` : "";
+        return `<a${href}${classAttr(node, props, ctx, ["pill"])}${active}${ariaDis}${aria}${style}${ixAttrs(props, ctx)}>${iconHtml}${label}</a>`;
       }
       const active = propTruthy(props, "ACTIVE") ? ` aria-current="page"` : "";
       const structural = propTruthy(props, "ACTIVE") ? ["k-link", "active"] : ["k-link"];
       const decls = instanceDecls(props, "LINK");
       if (disabled) decls.push("opacity:.5");
       const style = decls.length > 0 ? ` style="${escapeAttr(decls.join(";"))}"` : "";
-      return `<a${href}${classAttr(node, props, ctx, structural)}${active}${ariaDis}${style}${ixAttrs(props, ctx)}>${escapeHtml(text)}</a>`;
+      const pIcon = socialIconHtml(propString(props, "ICON"), propString(props, "ICONSIZE"));
+      const pLabel = propTruthy(props, "ICONONLY") ? "" : escapeHtml(text);
+      const pAria = propTruthy(props, "ICONONLY") ? ` aria-label="${escapeAttr(text)}"` : "";
+      return `<a${href}${classAttr(node, props, ctx, structural)}${active}${ariaDis}${pAria}${style}${ixAttrs(props, ctx)}>${pIcon}${pLabel}</a>`;
     }
     case "Button": {
       const action = (propString(props, "ACTION") ?? "").trim().toUpperCase();
@@ -1321,28 +1328,12 @@ function renderHeaderChildren(
     const html = renderNode(c, inForm, ctx, false);
     return wrapChild ? wrapChild(c, html) : html;
   };
-  const hasNav = node.children.some((c) => c.kind === "Container" && c.tag === "NAV");
-  if (!hasNav) return node.children.map(renderChild).join("");
-  ctx.toggle = (ctx.toggle ?? 0) + 1;
-  const id = `k-mnav-${ctx.toggle}`;
-  return node.children
-    .map((c) => {
-      if (c.kind === "Container" && c.tag === "NAV") {
-        if (propTruthy(c.props ?? [], "MEGA")) {
-          let megaHtml = renderMegaNav(c, inForm, ctx);
-          if (wrapChild) megaHtml = wrapChild(c, megaHtml);
-          return megaHtml;
-        }
-        const navStyle = instanceStyle(c.props ?? [], c.tag);
-        const navAria = propString(c.props ?? [], "ARIA");
-        const links = c.children.map((x) => renderNode(x, inForm, ctx, false)).join("");
-        let navHtml = `<nav class="k-mnav"${navAria ? ` aria-label="${escapeAttr(navAria)}"` : ""}${navStyle}>${links}</nav>`;
-        if (wrapChild) navHtml = wrapChild(c, navHtml);
-        return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label>${navHtml}`;
-      }
-      return renderChild(c);
-    })
-    .join("");
+  ctx.headerDepth = (ctx.headerDepth ?? 0) + 1;
+  try {
+    return node.children.map(renderChild).join("");
+  } finally {
+    ctx.headerDepth -= 1;
+  }
 }
 
 const KELIK_KEYWORDS: ReadonlySet<string> = new Set([
@@ -1371,6 +1362,26 @@ function highlightKelik(text: string): string {
   }
   out += escapeHtml(text.slice(last));
   return out;
+}
+
+
+const SOCIAL_SVG: Record<string,string> = {
+  facebook:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 21v-7h2.4l.4-3h-2.8V9.1c0-.9.3-1.5 1.6-1.5h1.3V4.9c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5V11H8.5v3H11v7h2.5z"/></svg>',
+  instagram:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1" fill="currentColor" stroke="none"/></svg>',
+  tiktok:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.6 3c.4 2 1.8 3.6 3.9 3.9v3c-1.5 0-2.9-.5-3.9-1.3v6.6c0 3.4-2.4 5.8-5.6 5.8A5.5 5.5 0 0 1 5.5 15c0-3.2 2.6-5.7 5.9-5.5v3.1c-1.5-.3-2.8.8-2.8 2.4 0 1.4 1.1 2.5 2.4 2.5 1.5 0 2.5-1.1 2.5-2.9V3h3.1z"/></svg>',
+  whatsapp:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.2 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.4-.7-2.9-1.2-4.7-4.1-4.9-4.3-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.9 2.1c.1.2.1.4 0 .6l-.4.6-.4.5c-.1.1-.3.3-.1.6.2.3.8 1.4 1.8 2.2 1.2 1.1 2.3 1.5 2.6 1.6.3.1.5.1.7-.1l1-1.2c.2-.3.4-.2.7-.1l2.1 1c.3.2.5.3.6.4 0 .1 0 .7-.2 1.2z"/></svg>',
+  phone:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.5 2.9.7a2 2 0 0 1 1.6 1.9z"/></svg>',
+  mail:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>',
+  'map-pin':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
+  star:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z"/></svg>',
+};
+function socialIconHtml(icon: string | undefined, size: string | undefined): string {
+  if (!icon) return "";
+  const key = icon.trim().toLowerCase();
+  const svg = SOCIAL_SVG[key];
+  if (!svg) return "";
+  const sz = size && isSafeCssValue(size) ? size.trim() : "22px";
+  return `<span class="k-soc" style="width:${escapeAttr(sz)};height:${escapeAttr(sz)}" aria-hidden="true">${svg}</span>`;
 }
 
 function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = false): string {
@@ -1463,18 +1474,22 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
         return `<div${classAttr(node, props, ctx, colsClass.split(" "))}${combined}${ix}>${inner}</div>`;
       }
       if (node.tag === "CAROUSEL") {
-        const slides = node.children.filter((c) => c.kind === "Slide") as PropBlockNode[];
+        const slides = node.children.filter((c) => c.kind === "Slide" || (c.kind === "Container" && (c.tag === "DIV" || c.tag === "SECTION"))) as BodyNode[];
         const heightRaw =
           propString(props, "HEIGHT") ?? ruleProp(ctx, "CAROUSEL", "HEIGHT") ?? "380px";
         const height = isSafeCssValue(heightRaw) ? heightRaw.trim() : "380px";
         const pvRaw = propString(props, "VISIBLE") ?? ruleProp(ctx, "CAROUSEL", "VISIBLE") ?? "1";
         const pv = Math.min(4, Math.max(1, parseInt(pvRaw, 10) || 1));
-        const structured = slides.some((s) => propString(s.props, "NAME") !== undefined);
+        const structured = slides.some((s) => s.kind === "Slide" && propString((s as PropBlockNode).props, "NAME") !== undefined);
         const figures = slides
           .map((slide, slideIndex) => {
-            const src = safeUrl(propString(slide.props, "SOURCE") ?? "");
-            const alt = propString(slide.props, "ALT") ?? "";
-            const caption = propString(slide.props, "CAPTION") ?? "";
+            if (slide.kind === "Container") {
+              return `<div class="car-slide">${renderNode(slide, inForm, ctx, false)}</div>`;
+            }
+            const slideProps = (slide as PropBlockNode).props;
+            const src = safeUrl(propString(slideProps, "SOURCE") ?? "");
+            const alt = propString(slideProps, "ALT") ?? "";
+            const caption = propString(slideProps, "CAPTION") ?? "";
             const di = caption.indexOf(" — ");
             let captionHtml = caption
               ? di >= 0
@@ -1482,10 +1497,10 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
                 : `<figcaption>${escapeHtml(caption)}</figcaption>`
               : "";
             if (structured) {
-              const nm = propString(slide.props, "NAME") ?? "";
-              const rs = propString(slide.props, "RESULT") ?? "";
-              const dt = propString(slide.props, "DATE") ?? "";
-              const tg = propString(slide.props, "TAG") ?? "";
+              const nm = propString(slideProps, "NAME") ?? "";
+              const rs = propString(slideProps, "RESULT") ?? "";
+              const dt = propString(slideProps, "DATE") ?? "";
+              const tg = propString(slideProps, "TAG") ?? "";
               captionHtml =
                 `<figcaption style="padding:16px 18px 18px">` +
                 (nm ? `<p class="car-name">${escapeHtml(nm)}</p>` : "") +
@@ -1535,6 +1550,16 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       if (node.tag === "NAV" && propTruthy(props, "MEGA")) {
         return renderMegaNav(node, inForm, ctx);
       }
+      if (node.tag === "NAV" && (ctx.headerDepth ?? 0) > 0 && !ctx.headerNavDone) {
+        ctx.headerNavDone = true;
+        // Header NAV at any depth (Header Builder puts it in
+        // COLUMNS/DIV) gets the mobile hamburger toggle.
+        ctx.toggle = (ctx.toggle ?? 0) + 1;
+        const id = `k-mnav-${ctx.toggle}`;
+        const navAria = propString(props, "ARIA");
+        const links = node.children.map((x) => renderNode(x, inForm, ctx, false)).join("");
+        return `<input type="checkbox" id="${id}" class="k-tgl"><label for="${id}" class="k-mnav-b" aria-label="Menu">${BURGER_SVG}</label><nav class="k-mnav"${navAria ? ` aria-label="${escapeAttr(navAria)}"` : ""}${style}${ix}>${links}</nav>`;
+      }
       const tag = CONTAINER_TAGS[node.tag];
       const bg = bgImageProps(ctx, node.tag, props);
       const hasBg =
@@ -1563,7 +1588,9 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
                 .map((c) => fxr.child(c, renderNode(c, inForm, ctx, false)))
                 .join("")}</div></div>`
             : renderHeaderChildren(node, inForm, ctx, fxr.child);
-        return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}${fxr.attrs}${bandSplit ? ` data-kelik-split="1"` : ""}>${fxr.layers}${bgLayer}<div class="wrap">${inner}</div></${tag}>`;
+        const mapQ = propString(props, "MAPADDRESS");
+        const mapHtml = mapQ ? `<div class="k-map"><iframe title="Map" loading="lazy" src="https://www.google.com/maps?q=${encodeURIComponent(mapQ)}&output=embed"></iframe></div>` : "";
+        return `<${tag}${classAttr(node, props, ctx, structural)}${style}${ix}${fxr.attrs}${bandSplit ? ` data-kelik-split="1"` : ""}>${fxr.layers}${bgLayer}<div class="wrap">${inner}${mapHtml}</div></${tag}>`;
       }
       // Spec 3.11 sticky-split: first element sticks, rest scroll.
       const splitOn =

@@ -20,7 +20,7 @@
 export const SPEC_VERSION = "3.20";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.20";
+export const COMPILER_VERSION = "3.20.21";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -169,6 +169,7 @@ export const STYLE_PROPS: PropSpec[] = [
   { name: "TRANSFORM", type: "string", required: false, description: "Spec 3.0. Text transform: \"uppercase\", \"lowercase\", \"capitalize\" or \"none\" (KL3010 otherwise). Visual only — the mirror keeps the authored text." },
   { name: "BACKGROUNDIMAGE", type: "string", required: false, description: "Spec 3.0. Hero background image URL for a SECTION/HEADER/FOOTER/DIV (cover-cropped behind the band's content). Pair with OVERLAY and BGALT; a missing BGALT warns KL3027. The URL follows the §6.3 policy (KL3003)." },
   { name: "OVERLAY", type: "string", required: false, description: "Spec 3.0. Colour wash over a BACKGROUNDIMAGE: \"dark\" (rgba(0,0,0,0.45)), \"light\" (rgba(255,255,255,0.55)) or a CSS colour such as \"rgba(1,10,30,0.6)\" (KL3010 otherwise)." },
+  { name: "MAPADDRESS", type: "string", required: false, description: "Address for an embedded map at the end of the section." },
   { name: "BGALT", type: "string", required: false, description: "Spec 3.0. Accessible description of a BACKGROUNDIMAGE, carried into the mirror and the HTML alt text exactly like an IMAGE ALT. Required in practice: BACKGROUNDIMAGE without BGALT warns KL3027." },
   { name: "MARGINTOP", type: "string", required: false, description: "Spec 3.0. Top margin, e.g. \"24px\"; negative values such as \"-70px\" overlap the previous element (KL3026 when malformed)." },
   { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.0. Bottom margin, e.g. \"24px\" (KL3026 when malformed)." },
@@ -791,6 +792,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Pill padding, e.g. \"14px 26px\": the pill height is the text line-height plus the vertical padding and borders (CSS box model)." },
       { name: "ICON", type: "string", required: false, description: "Spec 3.4. URL of a small icon drawn inside the pill before the text (e.g. a phone glyph)." },
       { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")." },
+      { name: "ICONONLY", type: "boolean", required: false, description: "Named social ICON only; TEXT becomes the accessible label." },
       { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between the icon and the label (default 12.4px)." },
       { name: "FONT", type: "string", required: false, description: "Spec 3.4. Font stack for this link, e.g. \"\\\"Arial Narrow\\\", Arial, sans-serif\"." },
       { name: "SIZESMALL", type: "string", required: false, description: "Spec 3.4. Font size at viewports up to 760px wide." },
@@ -826,6 +828,7 @@ export const COMMANDS: CommandSpec[] = [
       { name: "PADDING", type: "string", required: false, description: "Spec 3.4. Button padding, e.g. \"14px 26px\": the height is the text line-height plus the vertical padding and borders (CSS box model)." },
       { name: "ICON", type: "string", required: false, description: "Spec 3.4. URL of a small icon drawn inside the button before the text." },
       { name: "ICONSIZE", type: "string", required: false, description: "Spec 3.4. ICON box size, e.g. \"17px\" (default \"17px\")." },
+      { name: "ICONONLY", type: "boolean", required: false, description: "Named social ICON only; TEXT becomes the accessible label." },
       { name: "ICONGAP", type: "string", required: false, description: "Spec 3.4. Gap in px between the icon and the label (default 12.4px)." },
       { name: "FONT", type: "string", required: false, description: "Spec 3.4. Font stack for this button." },
       { name: "WEIGHT", type: "string", required: false, description: "Spec 3.4. Font weight for this button, e.g. \"800\"." },

@@ -1773,6 +1773,9 @@ export const CSS_PANEL_GROUPS: readonly CssPanelGroup[] = [
       { prop: "ALIGN", label: "Text alignment", kind: "select", options: ["", "left", "center", "right"] },
       { prop: "TRANSFORM", label: "Text transform", kind: "select", options: ["", "none", "uppercase", "lowercase", "capitalize"] },
       { prop: "FONTSTYLE", label: "Font style", kind: "select", options: ["", "normal", "italic"] },
+      { prop: "UNDERLINE", label: "Underline (links)", kind: "select", options: ["", "true", "false"], optionLabels: { true: "Underlined", false: "No underline" } },
+      { prop: "NOWRAP", label: "Keep on one line", kind: "select", options: ["", "true", "false"] },
+      { prop: "ELLIPSIS", label: "Cut off with … if too long", kind: "select", options: ["", "true", "false"] },
     ],
   },
   {
@@ -1804,6 +1807,7 @@ export const CSS_PANEL_GROUPS: readonly CssPanelGroup[] = [
     fields: [
       { prop: "WIDTH", label: "Width", kind: "text", placeholder: "100% / 600px / fit" },
       { prop: "MAXWIDTH", label: "Max width", kind: "text", placeholder: "1100px" },
+      { prop: "MINWIDTH", label: "Min width", kind: "text", placeholder: "200px" },
       { prop: "HEIGHT", label: "Height", kind: "text", placeholder: "auto / 340px" },
       { prop: "MINHEIGHT", label: "Min height", kind: "text", placeholder: "240px" },
       { prop: "DISPLAY", label: "Display", kind: "select", options: ["", "block", "flex", "grid", "inline-block", "none"],
@@ -1840,9 +1844,14 @@ export const CSS_PANEL_GROUPS: readonly CssPanelGroup[] = [
     id: "border",
     label: "Border & shadow",
     fields: [
-      { prop: "BORDER", label: "Border", kind: "text", placeholder: "1px solid #DDDDDD" },
-      { prop: "RADIUS", label: "Border radius", kind: "text", placeholder: "16px" },
-      { prop: "SHADOW", label: "Shadow", kind: "select", options: ["", "none", "soft", "card"] },
+      { prop: "BORDER", label: "Border (all sides)", kind: "text", placeholder: "1px solid #DDDDDD" },
+      { prop: "BORDERTOP", label: "Border top only", kind: "text", placeholder: "3px solid #D92323" },
+      { prop: "BORDERBOTTOM", label: "Border bottom only", kind: "text", placeholder: "1px solid #EEEEEE" },
+      { prop: "BORDERLEFT", label: "Border left only", kind: "text", placeholder: "4px solid #D92323" },
+      { prop: "BORDERRIGHT", label: "Border right only", kind: "text", placeholder: "1px solid #EEEEEE" },
+      { prop: "RADIUS", label: "Corner radius (or TL TR BR BL)", kind: "text", placeholder: "16px  /  24px 24px 0px 0px" },
+      { prop: "SHADOW", label: "Shadow (none / soft / card / custom)", kind: "text", placeholder: "card  /  0 10px 28px rgba(217,35,35,0.35)" },
+      { prop: "LIFT", label: "Lift on hover (px)", kind: "text", placeholder: "2px" },
     ],
   },
   {
