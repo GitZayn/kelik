@@ -152,8 +152,16 @@ export type PageKind = (typeof PAGE_KINDS)[number];
 export declare const TONES: readonly ["friendly", "professional", "premium", "playful"];
 /**
  * Validate an unknown JSON value as an engine brief. Returns the
- * normalised brief (trimmed strings, defaults untouched) when there
- * are no errors; warnings never block generation.
+ * normalised brief (trimmed strings) when there are no errors;
+ * warnings never block generation.
+ *
+ * Nothing is required (Zain, 2026-12-13: "create website required
+ * nahi"): a missing/blank name defaults to "My Website" and a
+ * missing/blank type to "generic-business", so `{}` is a valid
+ * brief. Incomplete nested entries (a service with no name, a
+ * review with no text) are dropped, not errors. Errors are only
+ * for values that were actually typed wrong: a name that is not
+ * text, an unknown type, a malformed email/colour/number, …
  */
 export declare function validateBrief(input: unknown, knownTypes: readonly string[]): BriefValidation;
 /** Deterministic JSON: object keys sorted, 2-space indent, trailing newline. */

@@ -61,6 +61,8 @@ export interface ApiContext {
         bytes: Buffer;
     }[]): Promise<{
         id: string;
+        name?: string;
+        blank?: boolean;
         todos: unknown;
     }>;
     /** "studio" (localhost owner, all local sites) or "site" (live per-site). */

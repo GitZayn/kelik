@@ -29,3 +29,7 @@ export declare function plainDiagnostics(diagnostics: Diagnostic[], file?: strin
  * offsets stay valid.
  */
 export declare function applyFixEdits(source: string, edits: TextEdit[]): string;
+/** Unique plain reasons for refusal messages — never repeat the
+ * same sentence (Zain saw it three times). Includes the file and
+ * technical detail once so the problem is specific. */
+export declare function dedupePlainReasons(problems: PlainDiagnostic[], limit?: number): string[];

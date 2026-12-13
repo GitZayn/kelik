@@ -516,9 +516,15 @@ export class EditorApi {
         const { session } = this.requireAuth(req, true);
         if (!this.ctx.createSite)
             throw new EditorError("KE-FORBIDDEN", "Creating sites is only available in Kelik Studio on your computer.");
-        const body = this.bodyObject(req, ["brief"]);
+        // { brief } for the wizard, { blank: true } for a minimal
+        // start-from-scratch site, {} for the full default site —
+        // creating a website requires nothing.
+        const body = this.bodyObject(req, ["brief", "blank"]);
         const staged = [...this.staged.entries()].map(([id, f]) => ({ id, filename: f.filename, bytes: f.bytes }));
-        const result = await this.ctx.createSite(body.brief, staged);
+        const briefInput = body.blank === true
+            ? { ...(body.brief !== null && typeof body.brief === "object" && !Array.isArray(body.brief) ? body.brief : {}), blank: true }
+            : body.brief;
+        const result = await this.ctx.createSite(briefInput, staged);
         this.staged.clear();
         await this.audit(session.username, "site-created", `Created site ${result.id}`, true);
         return { status: 200, json: { ok: true, ...result } };
@@ -1533,6 +1539,9 @@ export class EditorApi {
                                 url: this.str(r?.url ?? "", "url", 600),
                                 src: this.str(r?.src ?? "", "src", 600),
                                 alt: this.str(r?.alt ?? "", "alt", 300),
+                                className: this.str(r?.className ?? "", "className", 200),
+                                htmlId: this.str(r?.htmlId ?? "", "htmlId", 100),
+                                customCss: this.str(r?.customCss ?? "", "customCss", 2000),
                             };
                         }),
                     };
@@ -3033,7 +3042,9 @@ export class EditorApi {
             // Renaming/unlocking, copying and restoring stay allowed.
             if (index >= 0 && !["layer-rename", "layer-lock", "copy", "copy-style", "restore", "add", "import-url", "describe-page"].includes(op)) {
                 try {
-                    assertUnlocked(page.source, { section: index, path: nodePath }, op === "remove" || op === "remove-element" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit");
+                    // Text ops carry "<nodePath>#<field>"; the lock check
+                    // addresses the node itself.
+                    assertUnlocked(page.source, { section: index, path: nodePath.split("#")[0] || "self" }, op === "remove" || op === "remove-element" ? "delete" : op === "move" || op === "move-into" ? "move" : "edit");
                 }
                 catch (err) {
                     throw new EditorError("KE-BUILDER", err instanceof Error ? err.message : "That block is locked.");
