@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.15";
+export const COMPILER_VERSION = "3.20.16";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -197,6 +197,8 @@ export const STYLE_PROPS = [
     { name: "ID", type: "string", required: false, description: "Spec 3.7. Element identity for interactions: ONCLICK \"TOGGLE <id>\" shows/hides this element. Ids start with a letter and use letters, digits, - and _; duplicates are KL3047." },
     { name: "REVEAL", type: "string", required: false, values: ["fade", "slide", "zoom"], description: "Spec 3.7. Animate this element in when it scrolls into view: \"fade\", \"slide\" or \"zoom\". Content is fully visible without JavaScript and under prefers-reduced-motion. Other values are KL3048." },
     { name: "SHOWIF", type: "string", required: false, description: "Spec 3.7. Inside a FORM: show this element only while another field matches, e.g. SHOWIF \"Experience EQUALS Yes\" (operators EQUALS, NOTEQUALS, EMPTY, NOTEMPTY). Hidden fields are disabled so they never submit. Unknown fields are KL3047." },
+    { name: "SHOWWHEN", type: "string", required: false, description: "Display condition: show this element only when every clause holds, e.g. SHOWWHEN \"page:post, category:news|sport, device:mobile\". Clause keys: page (home/page/post/archive/search/404/shop/product or a path slug), path, category, tag, author, user (signed-in/signed-out or a role), device (mobile/tablet/desktop), referrer (host text or direct), campaign (utm_campaign), after/before/date (ISO dates). Page/category/author clauses the compiler can decide are resolved at compile time (a non-matching element is left out of both targets and the mirror); visitor clauses (user/device/referrer/campaign/date) are checked by the fixed runtime from a data attribute, and the element starts hidden until the condition is proven. Malformed conditions are KL3179." },
+    { name: "HIDEWHEN", type: "string", required: false, description: "Display exclusion: hide this element when any clause holds, e.g. HIDEWHEN \"page:404, user:signed-in\". Same clause vocabulary as SHOWWHEN; combine both for include-and-exclude targeting. Compile-decidable exclusions prune the element from both targets and the mirror; visitor-dependent exclusions start visible and hide only when the runtime proves them. Malformed conditions are KL3179." },
     { name: "OPEN", type: "string", required: false, description: "Spec 3.7. On a TOGGLE target: \"true\" starts it visible (default: TOGGLE targets start hidden). On ACCORDION: the 1-based initially open item." },
     { name: "HIDDEN", type: "string", required: false, description: "Spec 3.7. \"true\" starts this element hidden (revealed by ONCLICK \"SHOW <id>\"). The content stays in the mirror and the HTML source." },
     { name: "ARIA", type: "string", required: false, description: "Spec 3.7. Accessible label (aria-label) for this element, e.g. ARIA \"Main navigation\" on a NAV when the page has several (KL3053 warns without it)." },
@@ -228,7 +230,7 @@ export const STYLE_PROPS = [
     { name: "DIRECTION", type: "string", required: false, values: ["row", "column", "row-reverse", "column-reverse"], description: "Flex direction of a flex container (CSS flex-direction): \"row\" | \"column\" | \"row-reverse\" | \"column-reverse\". Pair with DISPLAY \"flex\" (WRAP \"true\" also turns flex on)." },
     { name: "ALIGNITEMS", type: "string", required: false, values: ["start", "center", "end", "stretch", "baseline"], description: "Cross-axis alignment of flex/grid children (CSS align-items): \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\"." },
     { name: "TRANSITION", type: "string", required: false, description: "CSS transition, e.g. \"all 300ms ease\" or \"opacity 200ms ease-in-out, transform 300ms cubic-bezier(0.2,0,0,1)\". Each comma part needs a duration (ms or s) and may name a property, an easing (ease, linear, ease-in, ease-out, ease-in-out, step-start, step-end, cubic-bezier(...), steps(...)) and a delay. url()/javascript: values are refused (KL3010/KL3019). Disabled under prefers-reduced-motion in the emitted page CSS." },
-    { name: "SCALE", type: "string", required: false, description: "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor above 0 and at most 10. Compiles into the CSS transform with ROTATE/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)." },
+    { name: "SCALE", type: "string", required: false, description: "Scale factor, e.g. \"1.05\" (or \"1.05 0.95\" for x/y); each factor non-zero with magnitude at most 10 — a negative factor flips that axis, so \"-1 1\" mirrors horizontally. Compiles into the CSS transform with ROTATE/SKEWX/SKEWY/FLIP/TRANSLATEX/TRANSLATEY/LIFT (KL3010 otherwise)." },
     { name: "ROTATE", type: "string", required: false, description: "Rotation in degrees, e.g. \"-2deg\" (-360 to 360). Compiles into the CSS transform (KL3010 otherwise)." },
     { name: "TRANSLATEX", type: "string", required: false, description: "Horizontal shift in px or %, e.g. \"12px\" or \"-50%\" (bare \"0\" allowed). Compiles into the CSS transform (KL3026 otherwise)." },
     { name: "TRANSLATEY", type: "string", required: false, description: "Vertical shift in px or %, e.g. \"-8px\" or \"10%\" (bare \"0\" allowed). Compiles into the CSS transform (KL3026 otherwise)." },
@@ -241,9 +243,20 @@ export const STYLE_PROPS = [
     { name: "REVEALDURATION", type: "string", required: false, description: "Scroll-reveal duration in milliseconds, e.g. \"900\" or \"900ms\" (0 to 10000). Applies to this element's REVEAL animation timing; content stays visible without JavaScript and under prefers-reduced-motion (KL3048 otherwise)." },
     { name: "REVEALDELAY", type: "string", required: false, description: "Scroll-reveal delay in milliseconds, e.g. \"150\" or \"150ms\" (0 to 10000). Applies to this element's REVEAL animation timing; disabled under prefers-reduced-motion (KL3048 otherwise)." },
     { name: "BREAKAFTER", type: "string", required: false, values: ["page", "column", "avoid", "auto"], description: "Print/fragmentation break after this element (CSS break-after): \"page\" starts a new printed page after it, \"column\" a new column, \"avoid\" keeps the next content with it, \"auto\" is the default. PAGEBREAK is the ready-made form (KL3010 otherwise)." },
+    { name: "ALIGNSELF", type: "string", required: false, values: ["auto", "start", "center", "end", "stretch", "baseline"], description: "This flex/grid item's own cross-axis alignment, overriding the container's ALIGNITEMS (CSS align-self): \"auto\" | \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\" (KL3010 otherwise)." },
+    { name: "ORDER", type: "string", required: false, description: "Visual order of this flex/grid item among its siblings (CSS order), an integer from -9999 to 9999, e.g. \"-1\" moves it first. The reading/DOM order is unchanged (KL3010 otherwise)." },
+    { name: "FLEXGROW", type: "string", required: false, description: "How much this flex item grows into free space relative to siblings (CSS flex-grow), a number from 0 to 100, e.g. \"1\" (KL3010 otherwise)." },
+    { name: "FLEXSHRINK", type: "string", required: false, description: "How much this flex item shrinks when space is tight relative to siblings (CSS flex-shrink), a number from 0 to 100, e.g. \"0\" keeps its size (KL3010 otherwise)." },
+    { name: "FLEXBASIS", type: "string", required: false, description: "This flex item's starting main size before growing/shrinking (CSS flex-basis): a length or percentage such as \"240px\" or \"33%\", or \"auto\" / \"content\" (KL3026 otherwise)." },
+    { name: "MASK", type: "string", required: false, description: "Fade/clip this element with a gradient mask (CSS mask-image), e.g. \"linear-gradient(180deg, #000 60%, transparent)\" or a radial-gradient; \"none\" removes it. Gradient stops only — url() masks are refused (KL3010 otherwise)." },
+    { name: "CLIPPATH", type: "string", required: false, description: "Clip this element to a shape (CSS clip-path): \"inset(0 0 20% 0 round 16px)\", \"circle(50% at 50% 50%)\", \"ellipse(60% 50% at 50% 50%)\" or \"polygon(0 0, 100% 0, 100% 85%, 0 100%)\" with length/percentage coordinates only; \"none\" removes it (KL3010 otherwise)." },
+    { name: "SKEWX", type: "string", required: false, description: "Horizontal skew in degrees, e.g. \"-6deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)." },
+    { name: "SKEWY", type: "string", required: false, description: "Vertical skew in degrees, e.g. \"4deg\" (-89 to 89). Compiles into the CSS transform with SCALE/ROTATE/FLIP (KL3010 otherwise)." },
+    { name: "FLIP", type: "string", required: false, values: ["none", "horizontal", "vertical", "both"], description: "Mirror this element (CSS transform scale with a negative factor): \"horizontal\" | \"vertical\" | \"both\" | \"none\". The same flip is available as a negative SCALE factor (KL3010 otherwise)." },
+    { name: "ATTR", type: "string", required: false, description: "Repeatable custom attribute on this element: ATTR \"data-track\" \"hero-cta\" or ATTR \"aria-describedby\" \"note-id\". Only allowlisted names are accepted — data-* hooks (except the reserved data-kelik-* runtime names) and known aria-* attributes (aria-label itself stays the ARIA prop). Values are plain text up to 200 characters, escaped on output. ATTR belongs on an element, not in STYLE or a STYLES class (KL3010 otherwise)." },
 ];
 /** Transform/placement/reveal-timing style props, also accepted directly on IMAGE/SLIDE/LINK/BUTTON/INPUT/VIDEO blocks. */
-export const EFFECT_STYLE_PROPS = STYLE_PROPS.filter((p) => ["TRANSITION", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY", "CURSOR", "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM", "REVEALDURATION", "REVEALDELAY"].includes(p.name));
+export const EFFECT_STYLE_PROPS = STYLE_PROPS.filter((p) => ["TRANSITION", "SCALE", "ROTATE", "SKEWX", "SKEWY", "FLIP", "TRANSLATEX", "TRANSLATEY", "CURSOR", "PLACEMENT", "OFFSETOP", "OFFSETLEFT", "OFFSETRIGHT", "OFFSETBOTTOM", "REVEALDURATION", "REVEALDELAY", "ALIGNSELF", "ORDER", "FLEXGROW", "FLEXSHRINK", "FLEXBASIS", "MASK", "CLIPPATH", "ATTR"].includes(p.name));
 /** Values allowed for CURSOR. */
 export const CURSORS = ["pointer", "default", "text", "grab", "not-allowed"];
 /** Values allowed for PLACEMENT (CSS position; POSITION is IMAGE object-position). */
@@ -360,6 +373,159 @@ export function isValidTransition(value) {
     }
     return true;
 }
+/** Values allowed for ALIGNSELF (CSS align-self). */
+export const ALIGN_SELF_VALUES = ["auto", "start", "center", "end", "stretch", "baseline"];
+/** Values allowed for FLIP (negative-scale mirror). */
+export const FLIP_VALUES = ["none", "horizontal", "vertical", "both"];
+const LENGTH_OR_PCT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|vw|vh|ch)?$/;
+/**
+ * MASK value check: "none" or one linear/radial gradient whose
+ * stops are plain colours with optional positions. url() and any
+ * other function are refused, so a mask can never fetch a resource.
+ */
+export function isValidMask(value) {
+    const v = value.trim().toLowerCase();
+    if (v === "none")
+        return true;
+    if (v.length > 300 || /url\s*\(|javascript:|expression\s*\(/.test(v))
+        return false;
+    const m = /^(linear|radial)-gradient\((.*)\)$/.exec(v);
+    if (m === null)
+        return false;
+    const parts = splitTopLevel(m[2]).map((part) => part.trim()).filter(Boolean);
+    if (parts.length < 2 || parts.length > 8)
+        return false;
+    let stops = 0;
+    for (const part of parts) {
+        if (/^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/.test(part))
+            continue;
+        if (/^to (?:left|right|top|bottom)(?: (?:left|right|top|bottom))?$/.test(part))
+            continue;
+        if (/^(?:circle|ellipse)(?:\s+at\s+-?[\d.]+%\s+-?[\d.]+%)?$/.test(part))
+            continue;
+        if (/^at\s+-?[\d.]+%\s+-?[\d.]+%$/.test(part))
+            continue;
+        // A colour stop: hex / rgb() / rgba() / hsl() / named, plus an
+        // optional position (length or percentage, possibly two).
+        const stop = /^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-z]+)((?:\s+-?(?:\d+(?:\.\d+)?|\.\d+)(?:%|px|em|rem)?){0,2})$/.exec(part);
+        if (stop === null)
+            return false;
+        stops += 1;
+    }
+    return stops >= 2;
+}
+/**
+ * CLIPPATH value check: "none" or inset/circle/ellipse/polygon
+ * with length/percentage coordinates only (inset may carry a
+ * `round` radius). No url(), no other functions.
+ */
+export function isValidClipPath(value) {
+    const v = value.trim().toLowerCase();
+    if (v === "none")
+        return true;
+    if (v.length > 400 || /url\s*\(|javascript:|expression\s*\(/.test(v))
+        return false;
+    const m = /^(inset|circle|ellipse|polygon)\((.*)\)$/.exec(v);
+    if (m === null)
+        return false;
+    const kind = m[1];
+    const inner = m[2].trim();
+    const coord = (token) => LENGTH_OR_PCT.test(token);
+    if (kind === "polygon") {
+        const points = splitTopLevel(inner).map((part) => part.trim()).filter(Boolean);
+        if (points.length < 3 || points.length > 32)
+            return false;
+        return points.every((point) => {
+            const xy = point.split(/\s+/);
+            return xy.length === 2 && xy.every(coord);
+        });
+    }
+    if (kind === "inset") {
+        const [box, radius] = inner.split(/\s+round\s+/);
+        const sides = (box ?? "").trim().split(/\s+/).filter(Boolean);
+        if (sides.length < 1 || sides.length > 4 || !sides.every(coord))
+            return false;
+        if (radius === undefined)
+            return true;
+        const radii = radius.trim().split(/\s+/).filter(Boolean);
+        return radii.length >= 1 && radii.length <= 4 && radii.every(coord);
+    }
+    // circle / ellipse: radii, then an optional "at x y" position.
+    const atParts = inner.split(/\s+at\s+/);
+    if (atParts.length > 2)
+        return false;
+    const radii = (atParts[0] ?? "").trim().split(/\s+/).filter(Boolean);
+    const want = kind === "circle" ? 1 : 2;
+    if (radii.length !== want || !radii.every((r) => coord(r) || r === "closest-side" || r === "farthest-side"))
+        return false;
+    if (atParts.length === 1)
+        return true;
+    const pos = (atParts[1] ?? "").trim().split(/\s+/).filter(Boolean);
+    return pos.length === 2 && pos.every((t) => coord(t) || ["left", "right", "top", "bottom", "center"].includes(t));
+}
+/** aria-* attributes ATTR may set (aria-label stays the ARIA prop). */
+export const CUSTOM_ARIA_ATTRS = [
+    "aria-describedby", "aria-details", "aria-controls", "aria-owns",
+    "aria-flowto", "aria-activedescendant", "aria-labelledby",
+    "aria-hidden", "aria-expanded", "aria-selected", "aria-checked",
+    "aria-pressed", "aria-current", "aria-disabled", "aria-readonly",
+    "aria-required", "aria-invalid", "aria-busy", "aria-live",
+    "aria-atomic", "aria-relevant", "aria-haspopup", "aria-modal",
+    "aria-multiline", "aria-multiselectable", "aria-orientation",
+    "aria-sort", "aria-valuemin", "aria-valuemax", "aria-valuenow",
+    "aria-valuetext", "aria-level", "aria-posinset", "aria-setsize",
+    "aria-rowindex", "aria-colindex", "aria-keyshortcuts",
+    "aria-roledescription", "aria-placeholder",
+];
+/** aria-* attributes whose value must be "true" or "false". */
+const BOOLEAN_ARIA_ATTRS = new Set([
+    "aria-hidden", "aria-expanded", "aria-selected", "aria-pressed",
+    "aria-disabled", "aria-readonly", "aria-required", "aria-busy",
+    "aria-atomic", "aria-modal", "aria-multiline", "aria-multiselectable",
+]);
+/** data-* names the generated runtime owns; ATTR may not reuse them. */
+const RESERVED_DATA_ATTRS = new Set([
+    "data-reveal", "data-showif", "data-required", "data-field",
+    "data-countdown", "data-hours", "data-value", "data-decimals",
+    "data-prefix", "data-suffix", "data-duration",
+]);
+/**
+ * ATTR name check: an allowlisted aria-* attribute, or a data-*
+ * hook (lowercase slug) outside the reserved runtime names
+ * (data-kelik-* is always reserved).
+ */
+export function isValidCustomAttrName(name) {
+    const n = name.trim().toLowerCase();
+    if (CUSTOM_ARIA_ATTRS.includes(n))
+        return true;
+    if (!/^data-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(n))
+        return false;
+    if (n.startsWith("data-kelik-") || n === "data-kelik")
+        return false;
+    return !RESERVED_DATA_ATTRS.has(n);
+}
+/**
+ * ATTR value check: plain text up to 200 characters (escaped on
+ * output); boolean aria attributes take "true"/"false" only and
+ * aria-current takes its enumerated tokens.
+ */
+export function isValidCustomAttrValue(name, value) {
+    const n = name.trim().toLowerCase();
+    if (value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))
+        return false;
+    if (BOOLEAN_ARIA_ATTRS.has(n))
+        return value === "true" || value === "false";
+    if (n === "aria-checked")
+        return ["true", "false", "mixed"].includes(value);
+    if (n === "aria-current") {
+        return ["true", "false", "page", "step", "location", "date", "time"].includes(value);
+    }
+    if (n === "aria-live")
+        return ["off", "polite", "assertive"].includes(value);
+    if (n === "aria-invalid")
+        return ["true", "false", "grammar", "spelling"].includes(value);
+    return true;
+}
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
 export const BODY_COMMANDS = [
     "H1", "H2", "H3", "P", "TEXT", "ITEM", "CODE", "CELL",
@@ -403,6 +569,9 @@ export const HEADING_PROPS = [
     { name: "MARGINBOTTOM", type: "string", required: false, description: "Spec 3.7. Bottom margin override for this heading." },
     { name: "FONT", type: "string", required: false, description: "Spec 3.7. Font family override for this heading." },
     { name: "CLASS", type: "string", required: false, description: "Spec 3.7. Apply style classes from STYLES to this heading (SIZE/WEIGHT/COLOR/ALIGN/FONT/margins from the class; the heading's own props win)." },
+    { name: "ALIGNSELF", type: "string", required: false, values: ["auto", "start", "center", "end", "stretch", "baseline"], description: "This heading's own cross-axis alignment inside a flex/grid parent (CSS align-self)." },
+    { name: "ORDER", type: "string", required: false, description: "Visual order of this heading among flex/grid siblings (CSS order), -9999 to 9999." },
+    { name: "ATTR", type: "string", required: false, description: "Repeatable custom attribute: ATTR \"data-track\" \"hero\" — allowlisted data-*/aria-* names only (see STYLE ATTR)." },
 ];
 function headingLeaf(name, example, description) {
     return { name, kind: "leaf", props: HEADING_PROPS, example, description };
@@ -794,11 +963,19 @@ export const COMMANDS = [
         props: [
             { name: "TITLE", type: "string", required: false, description: "Spec 3.7. Dialog heading and accessible name (default: the modal id)." },
             { name: "CLOSE", type: "string", required: false, description: "Spec 3.7. Close button text (default \"Close\")." },
+            { name: "TRIGGER", type: "string", required: false, description: "Popup trigger: open automatically without a click. Comma-separated, any one fires: \"load:5s\" (delay after page load), \"scroll:50%\" (scroll depth), \"element:pricing\" (the element with that ID scrolls into view; unknown ids are KL3180), \"idle:30s\" (inactivity), \"exit\" (exit intent — pointer leaves towards the browser chrome). Click opening via ONCLICK keeps working. Malformed triggers are KL3180." },
+            { name: "FREQUENCY", type: "string", required: false, description: "How often an automatic popup may open: \"once\" (once per browser), \"session\" (once per tab session), \"always\" (every trigger), \"cap:3\" or \"cap:3/7d\" (at most 3 opens, optionally in a rolling 7-day window). Counted only when the popup actually opens; stored in the visitor's browser storage. Malformed values are KL3180." },
+            { name: "DEVICE", type: "string", required: false, description: "Popup device rule: \"mobile\", \"tablet\", \"desktop\" or alternatives like \"mobile|tablet\" (widths: mobile up to 760px, tablet to 1024px). Automatic triggers only fire on matching devices; a click opener still works everywhere unless SHOWWHEN also gates it. KL3180 otherwise." },
+            { name: "REFERRER", type: "string", required: false, description: "Popup referrer rule: host text alternatives such as \"google.com|bing.com\", or \"direct\" for visitors with no referrer. Automatic triggers only fire for matching referrers. KL3180 otherwise." },
+            { name: "SCHEDULE", type: "string", required: false, description: "Popup schedule window: \"2026-12-01..2026-12-31\" or datetimes; either end may be omitted. A bare end date covers that whole day in the visitor's local time. Automatic triggers only fire inside the window. KL3180 otherwise." },
+            { name: "CLOSEAFTERSUBMIT", type: "boolean", required: false, description: "TRUE closes the popup shortly after a form inside it is confirmed submitted (the success message shows first). Only a confirmed 2xx submission counts — never a failed or unconnected form." },
+            { name: "SHOWWHEN", type: "string", required: false, description: "Popup display condition: where this popup may appear, e.g. SHOWWHEN \"page:post, category:news\" (see the SHOWWHEN element prop). Gates automatic triggers and click opening alike." },
+            { name: "HIDEWHEN", type: "string", required: false, description: "Popup display exclusion, e.g. HIDEWHEN \"page:404, user:signed-in\". Same vocabulary as SHOWWHEN." },
             { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
         ],
         children: [...BODY_COMMANDS],
         example: 'MODAL "book"\n    TITLE "Book a lesson"\n    P "Call 07729 820644 or send the form."\nEND',
-        description: "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror.",
+        description: "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it and no TRIGGER is set). TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE/CLOSEAFTERSUBMIT make it a popup with automatic opening rules, and SHOWWHEN/HIDEWHEN target where it may appear (KL3179/KL3180 when malformed). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror.",
     },
     {
         name: "COUNTDOWN",
@@ -1776,6 +1953,8 @@ export const ERROR_CODES = [
     { code: "KL3176", meaning: "Invalid head/footer extra (spec 3.20.4): LINK with a non-allowlisted rel (stylesheet/import/script-bearing rels refused), non-https or credentialed href, bad MIME type, duplicate link or duplicate canonical; META with a malformed/reserved key (charset, viewport, refresh), duplicate key, or markup/overlong content; FOOTERLINK with a bad label or unsafe href; FOOTERTEXT with markup or overlong text; more than 50 of any kind (error)." },
     { code: "KL3177", meaning: "Invalid QUERY loop: LIMIT outside 1-100, SORT outside date/title/price, ORDER outside asc/desc, a SORT field the source does not carry, a malformed QUERY marker, or LIVE/REFRESH on a QUERY (compile-time loop; use BIND for live refresh) (error, with a fix)." },
     { code: "KL3178", meaning: "Invalid Builder block construct (error, or warning for a missing TEMPLATEPART/EXTENSION): a NOTE outside FOOTNOTES, an empty FOOTNOTES, a malformed CALENDAR MONTH, a LIMIT outside 1-100, an invalid POSTTITLE LEVEL or LOGINOUT MODE, READMORE/AVATAR missing what they need to render, an unknown or duplicate prop on one of these blocks, or a TEMPLATEPART/EXTENSION whose part/component is not installed yet (warning, visible placeholder rendered)." },
+    { code: "KL3179", meaning: "Invalid display condition: a SHOWWHEN/HIDEWHEN value is malformed (unknown clause key, empty value, device outside mobile/tablet/desktop, or a bad date/range), or a category/tag clause cannot be decided because the compile was given no category context (error for malformed values; warning for the undecidable clause, which then never matches at runtime). Clauses: page/path/category/tag/author/user/device/referrer/campaign/after/before/date, comma = all must hold for SHOWWHEN, | = alternatives." },
+    { code: "KL3180", meaning: "Invalid popup rule: a MODAL TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE value is malformed, a TRIGGER element:<id> names no element on the page, CLOSEAFTERSUBMIT is not true/false, or a popup-rule prop sits on something that is not a MODAL (error). Triggers: load:<delay>, scroll:<percent>, element:<id>, idle:<delay>, exit." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

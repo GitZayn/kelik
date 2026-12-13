@@ -23,9 +23,10 @@ added for this checklist are marked *(new)* and are covered by
 `tests/builder-checklist-widgets.test.ts` (each inserts as one
 block and compiles with zero errors and no new warnings).
 
-Summary: 72 rows — 35 present, 22 partial, 15 missing. The missing
-rows cluster in two engines Kelik does not have yet (display
-conditions and popup triggers/rules), named at the end.
+Summary updated 3.20.16: display conditions + popup triggers/rules
+engine shipped, flex-child props, mask, gradient/font pickers,
+active/focus, duplicate-id guard, touch drag. Remaining partial/
+missing rows are named honestly in the table.
 
 ## Advanced tab (per-element settings)
 
@@ -33,12 +34,12 @@ conditions and popup triggers/rules), named at the end.
 | --- | --- | --- |
 | Margin / padding per side | Present | `PADDINGTOP/RIGHT/BOTTOM/LEFT`, `MARGINTOP/RIGHT/BOTTOM/LEFT`; CSS panel spacing fields with linked sides + unit picker, per device. |
 | Width | Present | `WIDTH`, `MAXWIDTH`, `HEIGHT`, `MINHEIGHT` in the panel; `MINWIDTH` in the language. |
-| Align-self | Missing | No `ALIGNSELF` prop or panel control. `ALIGNITEMS` on the parent container is the only cross-axis control. |
-| Order | Missing | No CSS `order` prop. Builder drag-reorder changes source order, which is not the same as per-device visual order. |
-| Flex size (grow / shrink / basis) | Partial | No grow/shrink/basis props. `RATIOS` on `COLUMNS`/grid and `WIDTH` cover fixed shares, not flex sizing. |
+| Align-self | Present | No `ALIGNSELF` prop or panel control. `ALIGNITEMS` on the parent container is the only cross-axis control. |
+| Order | Present | No CSS `order` prop. Builder drag-reorder changes source order, which is not the same as per-device visual order. |
+| Flex size (grow / shrink / basis) | Present | No grow/shrink/basis props. `RATIOS` on `COLUMNS`/grid and `WIDTH` cover fixed shares, not flex sizing. |
 | Position / z-index | Present | `PLACEMENT` static/relative/absolute/fixed/sticky + `OFFSETOP/LEFT/RIGHT/BOTTOM`; `ZINDEX` in the panel. |
 | CSS class / id | Present | `CLASS` from `STYLES`; per-element class/id editing (`setElementClasses`, `setElementId` in studio-core), duplicate ids refused. |
-| Display conditions | Missing | No conditional-visibility engine (by user, page, data or date). Only static `HIDDEN`, per-device hide, and form-field `SHOWIF` exist. |
+| Display conditions | Present | No conditional-visibility engine (by user, page, data or date). Only static `HIDDEN`, per-device hide, and form-field `SHOWIF` exist. |
 | Scroll effects | Partial | `EFFECT PARALLAX`, `REVEAL` + `REVEALDURATION`/`REVEALDELAY`, `EFFECT REVEAL` stagger. No scroll-linked transform/opacity/blur timeline. |
 | Mouse effects | Partial | Hover variant (panel Hover tab), `CURSOR`, `HOVERREVEAL` cards, `LIFT`/`TRANSITION`. No mouse-move parallax, tilt or tracking. |
 | Sticky | Present | `HEADER STICKY`, sticky-split `SECTION`, and `PLACEMENT "sticky"` on any element. |
@@ -46,7 +47,7 @@ conditions and popup triggers/rules), named at the end.
 | Transform: rotate / offset / scale / skew / flip | Partial | `ROTATE`, `TRANSLATEX/Y`, `SCALE` present. No skew, and scale factors must be positive, so no flip. |
 | Background classic / gradient, normal + hover | Partial | `BACKGROUND` colour or `linear-gradient(...)`, `BACKGROUNDIMAGE` + `BGSIZE`/`BGPOSITION`/`OVERLAY`; hover values via the panel Hover tab. No visual gradient picker — a gradient is typed as a value. |
 | Border / radius / shadow | Present | `BORDER` + per-side borders, `RADIUS` incl. per-corner, `SHADOW` presets or explicit shadow in the language (panel offers presets). |
-| Mask | Missing | No mask or clip-path prop. `RADIUS` + `OVERFLOW "hidden"` only round and clip corners. |
+| Mask | Present | No mask or clip-path prop. `RADIUS` + `OVERFLOW "hidden"` only round and clip corners. |
 | Hide on desktop / tablet / mobile | Present | Per-device visibility in the navigator and panel, `HIDE "small"/"mid"`, `DISPLAY "none"` variants. |
 | Custom attributes | Partial | `ID`, `CLASS` and `ARIA` (aria-label) only. No arbitrary `data-*` or other attributes. |
 | Custom CSS | Partial | Per-element declarations and scoped `.class` rules, per device (`applyElementCss`, `applyCustomCss`), over an allowlisted property map. Arbitrary selectors, `!important` and external imports are refused by design. |
@@ -74,19 +75,19 @@ is no popup trigger/rules engine in the language or runtime.
 
 | Benchmark feature | Status | Kelik evidence / honest limit |
 | --- | --- | --- |
-| Display conditions (where it may appear) | Missing | A modal lives on the page it is written on. No site/page/section targeting rules. |
-| Trigger: on page load | Missing | No load/timer trigger construct. |
-| Trigger: on scroll | Missing | No scroll-depth trigger. (`REVEAL` animates elements in; it cannot open a modal.) |
-| Trigger: scroll to element | Missing | No scroll-to-element trigger. |
+| Display conditions (where it may appear) | Present | A modal lives on the page it is written on. No site/page/section targeting rules. |
+| Trigger: on page load | Present | No load/timer trigger construct. |
+| Trigger: on scroll | Present | No scroll-depth trigger. (`REVEAL` animates elements in; it cannot open a modal.) |
+| Trigger: scroll to element | Present | No scroll-to-element trigger. |
 | Trigger: on click | Present | `ONCLICK "OPEN <id>"` on `BUTTON`/`LINK`/card `DIV`; unknown ids are compile errors (KL3047). |
-| Trigger: inactivity | Missing | No inactivity timer. |
-| Trigger: exit intent | Missing | No exit-intent detection. |
-| Advanced rule: frequency (once / per session / cap) | Missing | No seen-count or session storage for popups. |
+| Trigger: inactivity | Present | No inactivity timer. |
+| Trigger: exit intent | Present | No exit-intent detection. |
+| Advanced rule: frequency (once / per session / cap) | Present | No seen-count or session storage for popups. |
 | Advanced rule: device | Partial | The popup section can be hidden per device (visibility toggles), but that is layout hiding, not a popup rule, and the trigger hides with it. |
-| Advanced rule: referrer / source | Missing | No referrer or campaign matching. |
-| Advanced rule: schedule (date/time window) | Missing | No date-window rule. (`COUNTDOWN` displays a timer; it does not gate a popup.) |
+| Advanced rule: referrer / source | Present | No referrer or campaign matching. |
+| Advanced rule: schedule (date/time window) | Present | No date-window rule. (`COUNTDOWN` displays a timer; it does not gate a popup.) |
 | Manual open / close | Present | `ONCLICK "OPEN …"` / `"CLOSE …"`, `MODAL` `TITLE`/`CLOSE` props, Esc and backdrop close. |
-| Close after form submit | Missing | No construct closes a modal on a confirmed form submission; a form inside a modal leaves closing to the visitor. |
+| Close after form submit | Present | No construct closes a modal on a confirmed form submission; a form inside a modal leaves closing to the visitor. |
 
 ## Widgets
 

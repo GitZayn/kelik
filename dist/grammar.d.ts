@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export declare const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export declare const COMPILER_VERSION = "3.20.14";
+export declare const COMPILER_VERSION = "3.20.16";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export declare const TARGETS: string[];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -102,6 +102,36 @@ export declare const QUERY_BUILTIN_SOURCES: string[];
  * reported by semantic analysis (KL3010/KL3019).
  */
 export declare function isValidTransition(value: string): boolean;
+/** Values allowed for ALIGNSELF (CSS align-self). */
+export declare const ALIGN_SELF_VALUES: string[];
+/** Values allowed for FLIP (negative-scale mirror). */
+export declare const FLIP_VALUES: string[];
+/**
+ * MASK value check: "none" or one linear/radial gradient whose
+ * stops are plain colours with optional positions. url() and any
+ * other function are refused, so a mask can never fetch a resource.
+ */
+export declare function isValidMask(value: string): boolean;
+/**
+ * CLIPPATH value check: "none" or inset/circle/ellipse/polygon
+ * with length/percentage coordinates only (inset may carry a
+ * `round` radius). No url(), no other functions.
+ */
+export declare function isValidClipPath(value: string): boolean;
+/** aria-* attributes ATTR may set (aria-label stays the ARIA prop). */
+export declare const CUSTOM_ARIA_ATTRS: readonly string[];
+/**
+ * ATTR name check: an allowlisted aria-* attribute, or a data-*
+ * hook (lowercase slug) outside the reserved runtime names
+ * (data-kelik-* is always reserved).
+ */
+export declare function isValidCustomAttrName(name: string): boolean;
+/**
+ * ATTR value check: plain text up to 200 characters (escaped on
+ * output); boolean aria attributes take "true"/"false" only and
+ * aria-current takes its enumerated tokens.
+ */
+export declare function isValidCustomAttrValue(name: string, value: string): boolean;
 /** Commands that may appear as body content (inside BODY, containers and FORM). */
 export declare const BODY_COMMANDS: string[];
 /** Values allowed for BUTTON VARIANT. */

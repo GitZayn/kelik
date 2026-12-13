@@ -5294,3 +5294,57 @@ stale declarations are removed) and fetches nothing at compile
 time. Self-hosted entries name a font file the owner ships
 with the site; Google entries add one external request per
 page, stated in the apply notes.
+
+### 13.30 Display conditions and popup rules (spec 3.20)
+
+`SHOWWHEN "<clauses>"` / `HIDEWHEN "<clauses>"` on a container,
+`FORM`, `MODAL`, `BUTTON`/`LINK`/`IMAGE`/`VIDEO` or widget target
+content at visitors. Clauses are comma-separated (every SHOWWHEN
+clause must hold; any HIDEWHEN clause hides) and `|` means
+alternatives: `page:home|post|page|archive|search|404|shop|product`
+(or a page slug), `path:blog/*`, `category:news|sport`,
+`tag:…`, `author:…`, `user:signed-in|signed-out|<role>`,
+`device:mobile|tablet|desktop`, `referrer:google.com|direct`,
+`campaign:<utm_campaign>`, `after:`/`before:`/`date:` ISO dates
+(`date:` may be a `from..to` range). Invalid rules are KL3179;
+on `INPUT`/`SLIDE` wrap the field in a `DIV` instead.
+
+Resolution is honest about what is known when: page type/path,
+category, tag and author are decided at compile time when the
+build supplies that context (`displayContext`; author falls back
+to HEAD `AUTHOR`, page type/path to the known page path) — a
+decided-hide element is pruned from the page and its reader
+mirror together, a decided-show element ships with no runtime
+cost. Visitor-dependent clauses (user, device, referrer,
+campaign, date) ship as a visible `data-kelik-display` rule
+(canvas: scene `dsp`) evaluated by the shipped runtime; a
+SHOWWHEN element starts hidden and is revealed only when the
+rule proves true, so without JavaScript it stays hidden, while
+HIDEWHEN starts visible. Category/tag clauses with no compile
+context cannot be proven in the browser: the compiler warns
+KL3179 and they never match. The user signal is a documented
+hook, not server-verified auth: a site backend may set
+localStorage/cookie `kelik-user` to `signed-in` or role names,
+and Kelik Data session keys count as signed-in. Targeted
+content remains in the page source and mirror — display
+conditions are presentation targeting, not access control.
+
+A `MODAL` becomes a popup with rule props (invalid: KL3180;
+popup props off a `MODAL` are KL3180): `TRIGGER` lists automatic
+openers — `load`, `load:5s`, `scroll:50%`, `element:<id>`
+(scroll-to-element), `idle:30s`, `exit` (exit intent, desktop
+mouse-to-top) — any one fires. `FREQUENCY` is `once`, `session`,
+`always`, `cap:3` or `cap:3/7d` (counted in browser storage
+only when the popup actually opens automatically). `DEVICE`,
+`REFERRER` and `SCHEDULE "from..to"` (either end optional) gate
+the automatic triggers; `SHOWWHEN`/`HIDEWHEN` on the modal gate
+click opening too, and a display-gated modal is excluded from
+the no-JavaScript inline fallback. `CLOSEAFTERSUBMIT "true"`
+closes the popup shortly after a form inside it confirms
+success (failed or unconnected forms never close it). A modal
+with a `TRIGGER` needs no opener button (no KL3049). Both
+targets implement the same rules with the same storage keys;
+the proof record claims `display`/`popup` interaction kinds and
+verify re-derives them from the shipped markers. Builder's
+Advanced panel edits these props with the same validation, and
+the hosted editor exposes them through its display-panel op.
