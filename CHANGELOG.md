@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.20.7] — Verified badge toggle (2026-12-13)
+
+- The "Built with Kelik · verified" footer badge is now the owner's
+  choice: Studio Settings → "Show verified badge" in both Studios,
+  per website, applied to every page. New websites (generator +
+  business template) start with it OFF; existing websites keep
+  their current setting until toggled.
+- QA badge checks pass when the badge is off; a hand-written
+  "Built with Kelik" credit line outside the badge still fails.
+
 ## [3.20.6] — Feature-test fixes (2026-12-13)
 
 - QA/repair now load installed project components (business template QA passes; no KL3070 for Hero/Pricing/Reviews/ContactForm).
