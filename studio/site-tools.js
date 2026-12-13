@@ -1,0 +1,726 @@
+/**
+ * Kelik Studio (hosted) — Site tools screens: Library
+ * (sections/patterns + synced blocks), Design (global styles /
+ * customizer + identity), Menus, Widgets, Site settings, and
+ * Links (permalinks + redirects).
+ *
+ * Self-contained: injects its tabs/panels into the Studio shell
+ * and talks to app.js through window.__kelikBridge. All logic
+ * lives in the shared pure model (lib/studio/*), the same code
+ * editor Studio uses — state shape is identical in both.
+ */
+
+import {
+  PATTERN_CATEGORIES,
+  STARTER_PATTERNS,
+  deletePattern,
+  duplicatePattern,
+  exportPatterns,
+  importPatterns,
+  insertPattern,
+  listPatterns,
+  renamePattern,
+  saveSectionAsPattern,
+} from "./lib/studio/patterns.js";
+import {
+  convertSectionToSynced,
+  deleteSyncedBlock,
+  detachSyncedBlock,
+  editSyncedBlockEverywhere,
+  insertSyncedBlock,
+  syncedUsage,
+} from "./lib/studio/synced-blocks.js";
+import {
+  FONT_CHOICES,
+  globalStylesContrastWarnings,
+  validateGlobalStyles,
+} from "./lib/studio/global-styles.js";
+import {
+  MENU_LOCATIONS,
+  addMenuItem,
+  assignMenu,
+  createMenu,
+  deleteMenu,
+  flattenMenu,
+  moveMenuItem,
+  removeMenuItem,
+  renameMenu,
+} from "./lib/studio/site-menus.js";
+import {
+  WIDGET_AREAS,
+  WIDGET_TYPES,
+  addWidget,
+  moveWidget,
+  newWidget,
+  removeWidget,
+  updateWidget,
+} from "./lib/studio/widgets.js";
+import {
+  COMMON_TIMEZONES,
+  DATE_FORMATS,
+  PERMALINK_STRUCTURES,
+} from "./lib/studio/site-settings.js";
+import {
+  REDIRECT_STATUSES,
+  addRedirect,
+  deleteRedirect,
+  redirectOutputFiles,
+  renamePagePermalink,
+} from "./lib/studio/permalinks.js";
+import {
+  applyHomepageChoice,
+  applySiteToolsToPages,
+  parseSiteTools,
+  validateSiteTools,
+} from "./lib/studio/site-tools.js";
+
+const bridge = () => window.__kelikBridge;
+const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+function state() {
+  const s = bridge().getState();
+  if (!s.siteTools) s.siteTools = parseSiteTools(undefined);
+  else s.siteTools = parseSiteTools(s.siteTools);
+  return s;
+}
+function tools() { return state().siteTools; }
+function pages() {
+  return state().pages.map((p) => ({ file: p.file, path: p.path, label: p.name, source: p.source }));
+}
+function writePages(next) {
+  const s = state();
+  s.pages = s.pages.map((p, i) => ({ ...p, path: next[i].path, source: next[i].source }));
+}
+function persist(message) {
+  bridge().save();
+  bridge().refresh();
+  if (message) bridge().toast(message);
+}
+function fail(err) {
+  bridge().toast(err instanceof Error ? err.message : String(err));
+}
+
+/** Apply the whole site-tools state to every page. */
+function applyAll(message = "Saved — applied to every page. Publish/deploy to make it live.") {
+  try {
+    const problems = validateSiteTools(tools());
+    if (problems.length > 0) throw new Error(problems[0]);
+    let nextPages = pages();
+    let nextTools = tools();
+    if (nextTools.settings.homepageFile) {
+      const home = applyHomepageChoice(nextPages, nextTools.redirects, nextTools.settings.homepageFile);
+      nextPages = home.pages;
+      nextTools = { ...nextTools, redirects: home.redirects };
+      state().siteTools = nextTools;
+    }
+    const applied = applySiteToolsToPages(nextPages, nextTools);
+    writePages(applied.pages);
+    persist(message);
+    if (applied.notes.length > 0) bridge().toast(applied.notes[0]);
+    renderAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+/* ---------------------------------------------------------------- */
+/* Library: patterns + synced blocks                                 */
+/* ---------------------------------------------------------------- */
+
+let libraryFilter = "all";
+let libraryQuery = "";
+
+function renderLibrary() {
+  const panel = $("#tab-library");
+  if (!panel) return;
+  const t = tools();
+  const current = bridge().currentPage();
+  const items = listPatterns(t.patterns, { category: libraryFilter, query: libraryQuery });
+  const usage = new Map(t.synced.map((b) => [b.id, syncedUsage(pages(), b)]));
+  panel.innerHTML =
+    `<h3>Sections library</h3>` +
+    `<p>Reusable sections for <strong>${esc(current.name)}</strong>. Starter packs insert a copy you can edit freely. ` +
+    `Save the selected section (Blocks panel) into your library, or make it a <strong>synced block</strong> — edit it once and every page using it updates.</p>` +
+    `<div class="shop-row">` +
+    `<label>Category <select id="libCategory"><option value="all">All</option>` +
+    PATTERN_CATEGORIES.map((c) => `<option value="${c.id}"${libraryFilter === c.id ? " selected" : ""}>${c.label}</option>`).join("") +
+    `</select></label>` +
+    `<label>Search <input id="libQuery" type="search" value="${esc(libraryQuery)}" placeholder="hero, pricing, offer…"></label>` +
+    `<button class="btn" type="button" id="libSaveSection">Save selected section</button>` +
+    `<button class="btn" type="button" id="libConvertSynced">Make selected section synced</button>` +
+    `<button class="btn" type="button" id="libExport">Export library</button>` +
+    `<label class="btn">Import library <input id="libImport" type="file" accept=".json,application/json" hidden></label>` +
+    `</div>` +
+    `<div class="theme-grid">` +
+    items.map((p) =>
+      `<div class="theme-card"><strong>${esc(p.name)}</strong>` +
+      `<p>${esc(p.description || PATTERN_CATEGORIES.find((c) => c.id === p.category)?.label || "")}</p>` +
+      `<p class="hint">${"starter" in p && p.starter ? "Starter pack" : "Your library"} · ${esc(p.category)}</p>` +
+      `<button class="btn btn-primary" type="button" data-lib-insert="${esc(p.id)}">Insert on ${esc(current.name)}</button>` +
+      ("starter" in p && p.starter ? "" :
+        ` <button class="btn" type="button" data-lib-rename="${esc(p.id)}">Rename</button>` +
+        ` <button class="btn" type="button" data-lib-duplicate="${esc(p.id)}">Duplicate</button>` +
+        ` <button class="btn" type="button" data-lib-delete="${esc(p.id)}">Delete</button>`) +
+      `</div>`,
+    ).join("") +
+    `</div>` +
+    `<h3>Synced blocks</h3>` +
+    (t.synced.length === 0
+      ? `<p class="prop-empty">None yet — select a section and choose “Make selected section synced”, or save one from the editor Studio.</p>`
+      : t.synced.map((b) => {
+          const u = usage.get(b.id);
+          return `<div class="shop-row"><strong>${esc(b.name)}</strong>` +
+            `<span>${u.placements} placement(s) on ${u.pages.length} page(s)</span>` +
+            `<button class="btn btn-primary" type="button" data-synced-insert="${esc(b.id)}">Place on ${esc(current.name)}</button>` +
+            `<button class="btn" type="button" data-synced-detach="${esc(b.id)}">Detach on this page</button>` +
+            `<button class="btn" type="button" data-synced-delete="${esc(b.id)}">Delete…</button></div>` +
+            `<label>Edit “${esc(b.name)}” (updates everywhere) ` +
+            `<textarea data-synced-source="${esc(b.id)}" rows="6" spellcheck="false">${esc(b.source)}</textarea></label>` +
+            `<button class="btn" type="button" data-synced-save="${esc(b.id)}">Save &amp; update everywhere</button>`;
+        }).join(""));
+
+  $("#libCategory").addEventListener("change", (e) => { libraryFilter = e.target.value; renderLibrary(); });
+  $("#libQuery").addEventListener("input", (e) => { libraryQuery = e.target.value; renderLibrary(); $("#libQuery")?.focus(); });
+  $("#libSaveSection").addEventListener("click", () => {
+    const name = window.prompt("Name for this saved section:");
+    if (!name) return;
+    try {
+      const s = state();
+      s.siteTools = { ...t, patterns: saveSectionAsPattern(t.patterns, current.source, s.selected ?? 0, { name }) };
+      persist(`Saved “${name}” to your library.`);
+      renderLibrary();
+    } catch (err) { fail(err); }
+  });
+  $("#libConvertSynced").addEventListener("click", () => {
+    const name = window.prompt("Name for this synced block:");
+    if (!name) return;
+    try {
+      const s = state();
+      const converted = convertSectionToSynced(t.synced, current.source, s.selected ?? 0, name);
+      s.siteTools = { ...t, synced: converted.library };
+      current.source = converted.pageSource;
+      persist(`“${name}” is now a synced block — edit it here and every placement updates.`);
+      renderLibrary();
+    } catch (err) { fail(err); }
+  });
+  $("#libExport").addEventListener("click", () => download("kelik-sections.json", exportPatterns(t.patterns)));
+  $("#libImport").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state().siteTools = { ...t, patterns: importPatterns(t.patterns, await file.text()) };
+      persist("Library imported.");
+      renderLibrary();
+    } catch (err) { fail(err); }
+  });
+  $$("[data-lib-insert]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    try {
+      const s = state();
+      current.source = insertPattern(current.source, t.patterns, btn.dataset.libInsert, (s.selected ?? 0) + 1);
+      persist("Section inserted — click its text to edit it.");
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-lib-rename]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const name = window.prompt("New name:");
+    if (!name) return;
+    try {
+      state().siteTools = { ...t, patterns: renamePattern(t.patterns, btn.dataset.libRename, name) };
+      persist("Renamed."); renderLibrary();
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-lib-duplicate]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    try {
+      state().siteTools = { ...t, patterns: duplicatePattern(t.patterns, btn.dataset.libDuplicate) };
+      persist("Duplicated."); renderLibrary();
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-lib-delete]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    if (!window.confirm("Delete this saved section? Pages already using a copy keep theirs.")) return;
+    state().siteTools = { ...t, patterns: deletePattern(t.patterns, btn.dataset.libDelete) };
+    persist("Deleted."); renderLibrary();
+  }));
+  $$("[data-synced-insert]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    try {
+      const block = t.synced.find((b) => b.id === btn.dataset.syncedInsert);
+      current.source = insertSyncedBlock(current.source, block, (state().selected ?? 0) + 1);
+      persist(`Placed “${block.name}” — it stays in sync with the library copy.`);
+      renderLibrary();
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-synced-save]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    try {
+      const source = $(`[data-synced-source="${btn.dataset.syncedSave}"]`, panel).value;
+      const edited = editSyncedBlockEverywhere(pages(), t.synced, btn.dataset.syncedSave, source);
+      writePages(edited.pages);
+      state().siteTools = { ...t, synced: edited.library };
+      persist(`Updated everywhere (${edited.changed.length} page(s) changed).`);
+      renderLibrary();
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-synced-detach]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const block = t.synced.find((b) => b.id === btn.dataset.syncedDetach);
+    current.source = detachSyncedBlock(current.source, block);
+    persist("Detached — this page now has its own copy.");
+    renderLibrary();
+  }));
+  $$("[data-synced-delete]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const remove = window.confirm(
+      "Delete this synced block?\n\nOK = remove every placement from every page.\nCancel = keep the content as plain copies (detach everywhere).",
+    );
+    try {
+      const deleted = deleteSyncedBlock(pages(), t.synced, btn.dataset.syncedDelete, remove ? "remove" : "detach");
+      writePages(deleted.pages);
+      state().siteTools = { ...t, synced: deleted.library };
+      persist(remove ? "Synced block and its placements removed." : "Synced block deleted; placements kept as plain copies.");
+      renderLibrary();
+    } catch (err) { fail(err); }
+  }));
+}
+
+function download(filename, content) {
+  const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ---------------------------------------------------------------- */
+/* Design: global styles + identity                                  */
+/* ---------------------------------------------------------------- */
+
+function colourField(label, key, value) {
+  return `<label>${label} <input type="color" data-gs-colour="${key}" value="${esc(value)}"> ` +
+    `<input type="text" data-gs-colour-text="${key}" value="${esc(value)}" size="8"></label>`;
+}
+
+function renderDesign() {
+  const panel = $("#tab-design");
+  if (!panel) return;
+  const gs = tools().globalStyles;
+  const warnings = globalStylesContrastWarnings(gs);
+  const fontOptions = (selected) =>
+    FONT_CHOICES.map((f) => `<option value="${esc(f.name)}"${f.name === selected ? " selected" : ""}>${esc(f.name)}${f.kind === "google" ? " (Google Fonts)" : ""}</option>`).join("");
+  panel.innerHTML =
+    `<h3>Design — global styles</h3>` +
+    `<p>Site-wide colours, fonts, heading sizes, buttons, spacing and identity. Applying rewrites the STYLE block on every page — ordinary Kelik source, checked by the same proofs.</p>` +
+    (warnings.length ? `<p class="alert-bad" role="alert">${warnings.map(esc).join("<br>")}</p>` : "") +
+    `<h4>Colours</h4><div class="shop-row">` +
+    colourField("Brand", "brand", gs.colours.brand) +
+    colourField("Accent", "accent", gs.colours.accent) +
+    colourField("Background", "background", gs.colours.background) +
+    colourField("Text", "ink", gs.colours.ink) +
+    colourField("Surface", "surface", gs.colours.surface) +
+    colourField("Muted", "muted", gs.colours.muted) +
+    colourField("Text on brand", "onBrand", gs.colours.onBrand) +
+    `</div><h4>Fonts &amp; type</h4><div class="shop-row">` +
+    `<label>Heading font <select data-gs="fonts.heading">${fontOptions(gs.fonts.heading)}</select></label>` +
+    `<label>Body font <select data-gs="fonts.body">${fontOptions(gs.fonts.body)}</select></label>` +
+    `<label>Base size <input data-gs="baseSize" value="${esc(gs.baseSize)}" size="7"></label>` +
+    `<label>H1 <input data-gs="headingSizes.h1" value="${esc(gs.headingSizes.h1)}" size="7"></label>` +
+    `<label>H2 <input data-gs="headingSizes.h2" value="${esc(gs.headingSizes.h2)}" size="7"></label>` +
+    `<label>H3 <input data-gs="headingSizes.h3" value="${esc(gs.headingSizes.h3)}" size="7"></label>` +
+    `<label>Heading weight <select data-gs="headingWeight">${[400, 500, 600, 700, 800, 900].map((w) => `<option${String(w) === gs.headingWeight ? " selected" : ""}>${w}</option>`).join("")}</select></label>` +
+    `</div><h4>Buttons &amp; spacing</h4><div class="shop-row">` +
+    colourField("Button background", "button.background", gs.button.background) +
+    colourField("Button text", "button.colour", gs.button.colour) +
+    `<label>Button radius <input data-gs="button.radius" value="${esc(gs.button.radius)}" size="8"></label>` +
+    `<label>Button padding <input data-gs="button.padding" value="${esc(gs.button.padding)}" size="10"></label>` +
+    `<label>Content width <input data-gs="spacing.containerWidth" value="${esc(gs.spacing.containerWidth)}" size="8"></label>` +
+    `<label>Section padding <input data-gs="spacing.sectionPadding" value="${esc(gs.spacing.sectionPadding)}" size="10"></label>` +
+    `</div><h4>Identity</h4><div class="shop-row">` +
+    `<label>Site title <input data-gs="identity.title" value="${esc(gs.identity.title)}"></label>` +
+    `<label>Tagline <input data-gs="identity.tagline" value="${esc(gs.identity.tagline)}"></label>` +
+    `<label>Logo (path or URL) <input data-gs="identity.logo" value="${esc(gs.identity.logo)}" placeholder="assets/logo.png"></label>` +
+    `<label>Logo alt text <input data-gs="identity.logoAlt" value="${esc(gs.identity.logoAlt)}"></label>` +
+    `</div><button class="btn btn-primary" type="button" id="gsApply">Apply design to every page</button>`;
+
+  const setPath = (obj, path, value) => {
+    const parts = path.split(".");
+    let cursor = obj;
+    for (const part of parts.slice(0, -1)) cursor = cursor[part];
+    cursor[parts[parts.length - 1]] = value;
+  };
+  $$("[data-gs]", panel).forEach((input) => input.addEventListener("change", () => {
+    setPath(tools().globalStyles, input.dataset.gs, input.value);
+    bridge().save();
+  }));
+  $$("[data-gs-colour]", panel).forEach((input) => input.addEventListener("input", () => {
+    const key = input.dataset.gsColour;
+    if (key.startsWith("button.")) setPath(tools().globalStyles, key, input.value);
+    else tools().globalStyles.colours[key] = input.value;
+    const text = $(`[data-gs-colour-text="${key}"]`, panel);
+    if (text) text.value = input.value;
+    bridge().save();
+  }));
+  $$("[data-gs-colour-text]", panel).forEach((input) => input.addEventListener("change", () => {
+    const key = input.dataset.gsColourText;
+    if (key.startsWith("button.")) setPath(tools().globalStyles, key, input.value);
+    else tools().globalStyles.colours[key] = input.value;
+    bridge().save();
+    renderDesign();
+  }));
+  $("#gsApply").addEventListener("click", () => {
+    const problems = validateGlobalStyles(tools().globalStyles);
+    if (problems.length > 0) { fail(new Error(problems[0])); return; }
+    applyAll("Design applied to every page.");
+  });
+}
+
+/* ---------------------------------------------------------------- */
+/* Menus                                                             */
+/* ---------------------------------------------------------------- */
+
+let selectedMenuId = "";
+
+function renderMenus() {
+  const panel = $("#tab-sitemenus");
+  if (!panel) return;
+  const t = tools();
+  if (!t.menus.menus.some((m) => m.id === selectedMenuId)) selectedMenuId = t.menus.menus[0]?.id ?? "";
+  const menu = t.menus.menus.find((m) => m.id === selectedMenuId);
+  const locationOptions = (selected) =>
+    `<option value="">— none —</option>` +
+    t.menus.menus.map((m) => `<option value="${esc(m.id)}"${m.id === selected ? " selected" : ""}>${esc(m.name)}</option>`).join("");
+  panel.innerHTML =
+    `<h3>Menus</h3><p>Named menus with nested items and custom links, assigned to locations. Applying writes the menu into every page at its location.</p>` +
+    `<div class="shop-row"><label>Menu <select id="menuSelect">` +
+    (t.menus.menus.length === 0 ? `<option value="">No menus yet</option>` : "") +
+    t.menus.menus.map((m) => `<option value="${esc(m.id)}"${m.id === selectedMenuId ? " selected" : ""}>${esc(m.name)}</option>`).join("") +
+    `</select></label>` +
+    `<button class="btn" type="button" id="menuCreate">New menu</button>` +
+    (menu ? `<button class="btn" type="button" id="menuRename">Rename</button><button class="btn" type="button" id="menuDelete">Delete menu</button>` : "") +
+    `</div>` +
+    (menu
+      ? `<div>` + flattenMenu(menu).map(({ item, depth }) =>
+          `<div class="shop-row" style="margin-left:${(depth - 1) * 28}px"><strong>${esc(item.label)}</strong><span>${esc(item.url)}</span>` +
+          `<button class="btn btn-small" type="button" data-menu-move="up:${esc(item.id)}">↑</button>` +
+          `<button class="btn btn-small" type="button" data-menu-move="down:${esc(item.id)}">↓</button>` +
+          `<button class="btn btn-small" type="button" data-menu-move="indent:${esc(item.id)}">Indent</button>` +
+          `<button class="btn btn-small" type="button" data-menu-move="outdent:${esc(item.id)}">Outdent</button>` +
+          `<button class="btn btn-small" type="button" data-menu-remove="${esc(item.id)}">Remove</button></div>`,
+        ).join("") + `</div>` +
+        `<div class="shop-row"><label>Label <input id="menuItemLabel"></label>` +
+        `<label>Address <input id="menuItemUrl" placeholder="about.html or https://…"></label>` +
+        `<label>Under <select id="menuItemParent"><option value="">Top level</option>` +
+        flattenMenu(menu).map(({ item, depth }) => `<option value="${esc(item.id)}">${"— ".repeat(depth - 1)}${esc(item.label)}</option>`).join("") +
+        `</select></label><button class="btn" type="button" id="menuItemAdd">Add item</button></div>`
+      : `<p class="prop-empty">Create a menu to get started.</p>`) +
+    `<h4>Locations</h4><div class="shop-row">` +
+    MENU_LOCATIONS.map((loc) =>
+      `<label>${loc.label} <select data-menu-location="${loc.id}">${locationOptions(t.menus.locations[loc.id] ?? "")}</select></label>`,
+    ).join("") +
+    `</div><p class="hint">${MENU_LOCATIONS.map((l) => `${l.label}: ${l.hint}`).join(" ")}</p>` +
+    `<button class="btn btn-primary" type="button" id="menusApply">Apply menus to every page</button>`;
+
+  $("#menuSelect").addEventListener("change", (e) => { selectedMenuId = e.target.value; renderMenus(); });
+  $("#menuCreate").addEventListener("click", () => {
+    const name = window.prompt("Menu name:");
+    if (!name) return;
+    try {
+      state().siteTools = { ...t, menus: createMenu(t.menus, name) };
+      selectedMenuId = tools().menus.menus[tools().menus.menus.length - 1].id;
+      bridge().save(); renderMenus();
+    } catch (err) { fail(err); }
+  });
+  $("#menuRename")?.addEventListener("click", () => {
+    const name = window.prompt("New menu name:", menu.name);
+    if (!name) return;
+    try { state().siteTools = { ...t, menus: renameMenu(t.menus, menu.id, name) }; bridge().save(); renderMenus(); }
+    catch (err) { fail(err); }
+  });
+  $("#menuDelete")?.addEventListener("click", () => {
+    if (!window.confirm(`Delete menu “${menu.name}”? Locations using it are cleared on next apply.`)) return;
+    state().siteTools = { ...t, menus: deleteMenu(t.menus, menu.id) };
+    bridge().save(); renderMenus();
+  });
+  $("#menuItemAdd")?.addEventListener("click", () => {
+    try {
+      state().siteTools = {
+        ...t,
+        menus: addMenuItem(t.menus, menu.id, {
+          label: $("#menuItemLabel").value,
+          url: $("#menuItemUrl").value,
+          parentId: $("#menuItemParent").value || null,
+        }),
+      };
+      bridge().save(); renderMenus();
+    } catch (err) { fail(err); }
+  });
+  $$("[data-menu-move]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const [direction, itemId] = btn.dataset.menuMove.split(":");
+    try {
+      state().siteTools = { ...t, menus: moveMenuItem(t.menus, menu.id, itemId, direction) };
+      bridge().save(); renderMenus();
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-menu-remove]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    state().siteTools = { ...t, menus: removeMenuItem(t.menus, menu.id, btn.dataset.menuRemove) };
+    bridge().save(); renderMenus();
+  }));
+  $$("[data-menu-location]", panel).forEach((select) => select.addEventListener("change", () => {
+    try {
+      state().siteTools = { ...t, menus: assignMenu(t.menus, select.dataset.menuLocation, select.value || null) };
+      bridge().save();
+    } catch (err) { fail(err); }
+  }));
+  $("#menusApply").addEventListener("click", () => applyAll("Menus applied to every page."));
+}
+
+/* ---------------------------------------------------------------- */
+/* Widgets                                                           */
+/* ---------------------------------------------------------------- */
+
+let selectedArea = "sidebar";
+
+function renderWidgets() {
+  const panel = $("#tab-widgets");
+  if (!panel) return;
+  const t = tools();
+  const widgets = t.widgets[selectedArea];
+  const field = (widget, key, label, value) =>
+    `<label>${label} <input data-widget-field="${esc(widget.id)}:${key}" value="${esc(value)}"></label>`;
+  panel.innerHTML =
+    `<h3>Widget areas</h3><p>Small blocks around the page — text, links, contact details, an image, or a menu. Applying writes each area into every page; an empty area is removed.</p>` +
+    `<div class="shop-row"><label>Area <select id="widgetArea">` +
+    WIDGET_AREAS.map((a) => `<option value="${a.id}"${a.id === selectedArea ? " selected" : ""}>${a.label} (${t.widgets[a.id].length})</option>`).join("") +
+    `</select></label><span class="hint">${esc(WIDGET_AREAS.find((a) => a.id === selectedArea)?.hint ?? "")}</span>` +
+    `<label>Add <select id="widgetType">${WIDGET_TYPES.map((w) => `<option value="${w.id}">${w.label}</option>`).join("")}</select></label>` +
+    `<button class="btn" type="button" id="widgetAdd">Add widget</button></div>` +
+    (widgets.length === 0 ? `<p class="prop-empty">No widgets in this area.</p>` : "") +
+    widgets.map((w) =>
+      `<div class="theme-card"><strong>${esc(WIDGET_TYPES.find((x) => x.id === w.type)?.label ?? w.type)}</strong>` +
+      `<div class="shop-row">${field(w, "title", "Title", w.title)}` +
+      (w.type === "text" ? `<label>Text <textarea data-widget-field="${esc(w.id)}:body" rows="3">${esc(w.body)}</textarea></label>` : "") +
+      (w.type === "links" ? `<label>Links (one per line: Label | address) <textarea data-widget-links="${esc(w.id)}" rows="3">${esc(w.links.map((l) => `${l.label} | ${l.url}`).join("\n"))}</textarea></label>` : "") +
+      (w.type === "contact"
+        ? field(w, "phone", "Phone", w.phone) + field(w, "email", "Email", w.email) + field(w, "address", "Address", w.address)
+        : "") +
+      (w.type === "image"
+        ? field(w, "imageSrc", "Image path/URL", w.imageSrc) + field(w, "imageAlt", "Alt text", w.imageAlt) + field(w, "imageUrl", "Link (optional)", w.imageUrl)
+        : "") +
+      (w.type === "menu"
+        ? `<label>Menu <select data-widget-field="${esc(w.id)}:menuId"><option value="">Choose…</option>` +
+          t.menus.menus.map((m) => `<option value="${esc(m.id)}"${m.id === w.menuId ? " selected" : ""}>${esc(m.name)}</option>`).join("") +
+          `</select></label>`
+        : "") +
+      `<button class="btn btn-small" type="button" data-widget-move="up:${esc(w.id)}">↑</button>` +
+      `<button class="btn btn-small" type="button" data-widget-move="down:${esc(w.id)}">↓</button>` +
+      `<button class="btn btn-small" type="button" data-widget-remove="${esc(w.id)}">Remove</button></div></div>`,
+    ).join("") +
+    `<button class="btn btn-primary" type="button" id="widgetsApply">Apply widgets to every page</button>`;
+
+  $("#widgetArea").addEventListener("change", (e) => { selectedArea = e.target.value; renderWidgets(); });
+  $("#widgetAdd").addEventListener("click", () => {
+    state().siteTools = { ...t, widgets: addWidget(t.widgets, selectedArea, newWidget($("#widgetType").value)) };
+    bridge().save(); renderWidgets();
+  });
+  $$("[data-widget-field]", panel).forEach((input) => input.addEventListener("change", () => {
+    const [id, key] = input.dataset.widgetField.split(":");
+    try {
+      state().siteTools = { ...t, widgets: updateWidget(t.widgets, selectedArea, id, { [key]: input.value }) };
+      bridge().save();
+    } catch (err) { fail(err); }
+  }));
+  $$("[data-widget-links]", panel).forEach((input) => input.addEventListener("change", () => {
+    const links = input.value.split("\n").map((line) => {
+      const [label, url] = line.split("|").map((s) => (s ?? "").trim());
+      return { label: label ?? "", url: url ?? "" };
+    }).filter((l) => l.label || l.url);
+    state().siteTools = { ...t, widgets: updateWidget(t.widgets, selectedArea, input.dataset.widgetLinks, { links }) };
+    bridge().save();
+  }));
+  $$("[data-widget-move]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const [direction, id] = btn.dataset.widgetMove.split(":");
+    state().siteTools = { ...t, widgets: moveWidget(t.widgets, selectedArea, id, direction) };
+    bridge().save(); renderWidgets();
+  }));
+  $$("[data-widget-remove]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    state().siteTools = { ...t, widgets: removeWidget(t.widgets, selectedArea, btn.dataset.widgetRemove) };
+    bridge().save(); renderWidgets();
+  }));
+  $("#widgetsApply").addEventListener("click", () => applyAll("Widgets applied to every page."));
+}
+
+/* ---------------------------------------------------------------- */
+/* Site settings                                                     */
+/* ---------------------------------------------------------------- */
+
+function renderSiteSettings() {
+  const panel = $("#tab-sitesettings");
+  if (!panel) return;
+  const s = tools().settings;
+  panel.innerHTML =
+    `<h3>Site settings</h3><p>General settings for the whole website. Language and search visibility are written into every page; the homepage choice swaps index.html and redirects the old address.</p>` +
+    `<div class="shop-row">` +
+    `<label>Site title <input data-setting="title" value="${esc(s.title)}"></label>` +
+    `<label>Tagline <input data-setting="tagline" value="${esc(s.tagline)}"></label>` +
+    `<label>Language <input data-setting="language" value="${esc(s.language)}"></label>` +
+    `<label>Admin email <input data-setting="adminEmail" type="email" value="${esc(s.adminEmail)}"></label>` +
+    `</div><div class="shop-row">` +
+    `<label>Timezone <select data-setting="timezone">${COMMON_TIMEZONES.map((tz) => `<option${tz === s.timezone ? " selected" : ""}>${tz}</option>`).join("")}</select></label>` +
+    `<label>Date format <select data-setting="dateFormat">${DATE_FORMATS.map((f) => `<option value="${esc(f.id)}"${f.id === s.dateFormat ? " selected" : ""}>${esc(f.label)}</option>`).join("")}</select></label>` +
+    `<label>Homepage <select data-setting="homepageFile"><option value="">Current homepage</option>` +
+    state().pages.map((p) => `<option value="${esc(p.file)}"${p.file === s.homepageFile ? " selected" : ""}>${esc(p.name)} (${esc(p.path)})</option>`).join("") +
+    `</select></label>` +
+    `<label>Permalink structure <select data-setting="permalinkStructure">` +
+    PERMALINK_STRUCTURES.map((p) => `<option value="${p.id}"${p.id === s.permalinkStructure ? " selected" : ""}>${p.label} — ${esc(p.example)}</option>`).join("") +
+    `</select></label>` +
+    `</div><label><input type="checkbox" id="settingHide"${s.hideFromSearch ? " checked" : ""}> Hide this site from search engines</label>` +
+    `<p class="hint">Risk warning: hiding asks search engines to remove every page from results. Visitors with the address can still open it.</p>` +
+    `<button class="btn btn-primary" type="button" id="settingsApply">Apply settings</button>`;
+
+  $$("[data-setting]", panel).forEach((input) => input.addEventListener("change", () => {
+    tools().settings[input.dataset.setting] = input.value;
+    bridge().save();
+  }));
+  $("#settingHide").addEventListener("change", (e) => {
+    if (e.target.checked && !window.confirm(
+      "Risk warning: hiding this site from search engines asks them to remove every page from search results. New customers will not find it. Continue?",
+    )) {
+      e.target.checked = false;
+      return;
+    }
+    tools().settings.hideFromSearch = e.target.checked;
+    bridge().save();
+  });
+  $("#settingsApply").addEventListener("click", () => applyAll("Settings applied."));
+}
+
+/* ---------------------------------------------------------------- */
+/* Links: permalinks + redirects                                     */
+/* ---------------------------------------------------------------- */
+
+function renderLinks() {
+  const panel = $("#tab-links");
+  if (!panel) return;
+  const t = tools();
+  panel.innerHTML =
+    `<h3>Links — permalinks &amp; redirects</h3>` +
+    `<p>Renaming a page address rewrites internal links and records a permanent redirect, so shared links keep working. Redirects publish as static pages plus <code>_redirects</code> and <code>redirects.json</code>.</p>` +
+    `<h4>Page addresses</h4>` +
+    state().pages.map((p) =>
+      `<div class="shop-row"><strong>${esc(p.name)}</strong><span>${esc(p.path)}</span>` +
+      (p.path === "index.html"
+        ? `<span class="hint">Home page — always index.html</span>`
+        : `<label>New address <input data-rename-slug="${esc(p.file)}" placeholder="new-name"></label>` +
+          `<button class="btn" type="button" data-rename-page="${esc(p.file)}">Rename + redirect</button>`) +
+      `</div>`,
+    ).join("") +
+    `<h4>Redirects (${t.redirects.length})</h4>` +
+    (t.redirects.length === 0 ? `<p class="prop-empty">No redirects yet.</p>` : "") +
+    t.redirects.map((r) =>
+      `<div class="shop-row"><span><code>${esc(r.from)}</code> → <code>${esc(r.to)}</code> (${r.status})</span>` +
+      (r.note ? `<span class="hint">${esc(r.note)}</span>` : "") +
+      `<button class="btn btn-small" type="button" data-redirect-delete="${esc(r.id)}">Delete</button></div>`,
+    ).join("") +
+    `<div class="shop-row"><label>Old address <input id="redirectFrom" placeholder="old-page.html"></label>` +
+    `<label>New address <input id="redirectTo" placeholder="new-page.html"></label>` +
+    `<label>Type <select id="redirectStatus">${REDIRECT_STATUSES.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join("")}</select></label>` +
+    `<button class="btn" type="button" id="redirectAdd">Add redirect</button>` +
+    `<button class="btn" type="button" id="redirectDownload">Download _redirects</button></div>`;
+
+  $$("[data-rename-page]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    const slug = $(`[data-rename-slug="${btn.dataset.renamePage}"]`, panel).value;
+    try {
+      const renamed = renamePagePermalink(pages(), t.redirects, btn.dataset.renamePage, slug);
+      writePages(renamed.pages);
+      state().siteTools = { ...t, redirects: renamed.redirects };
+      persist(`${renamed.oldPath} renamed to ${renamed.newPath} — old address redirects.`);
+      renderLinks();
+    } catch (err) { fail(err); }
+  }));
+  $("#redirectAdd").addEventListener("click", () => {
+    try {
+      state().siteTools = {
+        ...t,
+        redirects: addRedirect(t.redirects, {
+          from: $("#redirectFrom").value,
+          to: $("#redirectTo").value,
+          status: Number($("#redirectStatus").value),
+        }, state().pages.map((p) => p.path)),
+      };
+      persist("Redirect added — it publishes with the site.");
+      renderLinks();
+    } catch (err) { fail(err); }
+  });
+  $$("[data-redirect-delete]", panel).forEach((btn) => btn.addEventListener("click", () => {
+    if (!window.confirm("Delete this redirect? Old shared links to that address will stop working.")) return;
+    state().siteTools = { ...t, redirects: deleteRedirect(t.redirects, btn.dataset.redirectDelete) };
+    persist("Redirect deleted.");
+    renderLinks();
+  }));
+  $("#redirectDownload").addEventListener("click", () => {
+    const files = redirectOutputFiles(t.redirects);
+    download("_redirects", files["_redirects"] ?? "");
+  });
+}
+
+/* ---------------------------------------------------------------- */
+/* Tab injection                                                     */
+/* ---------------------------------------------------------------- */
+
+const TABS = [
+  { id: "library", label: "Library", render: renderLibrary },
+  { id: "design", label: "Design", render: renderDesign },
+  { id: "sitemenus", label: "Menus", render: renderMenus },
+  { id: "widgets", label: "Widgets", render: renderWidgets },
+  { id: "sitesettings", label: "Site settings", render: renderSiteSettings },
+  { id: "links", label: "Links", render: renderLinks },
+];
+
+function renderAll() {
+  for (const tab of TABS) {
+    const panel = $(`#tab-${tab.id}`);
+    if (panel && !panel.hidden) tab.render();
+  }
+}
+
+function showTab(id) {
+  $$(".tab-panel").forEach((panel) => { panel.hidden = panel.id !== `tab-${id}`; });
+  $$(".tab-btn[data-tab]").forEach((btn) => {
+    btn.setAttribute("aria-selected", btn.dataset.tab === id ? "true" : "false");
+  });
+  TABS.find((t) => t.id === id)?.render();
+}
+
+function init() {
+  if (!bridge()) return;
+  const tabBar = $(".tabs");
+  const bottom = $(".bottom");
+  if (!tabBar || !bottom) return;
+  const toggle = $("#bottomToggle");
+  for (const tab of TABS) {
+    if ($(`#tab-${tab.id}`)) continue;
+    const btn = document.createElement("button");
+    btn.className = "tab-btn";
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.dataset.tab = tab.id;
+    btn.textContent = tab.label;
+    btn.addEventListener("click", () => showTab(tab.id));
+    tabBar.insertBefore(btn, toggle);
+    const panel = document.createElement("div");
+    panel.id = `tab-${tab.id}`;
+    panel.className = "tab-panel";
+    panel.hidden = true;
+    bottom.appendChild(panel);
+  }
+  // The shell's own tabs hide our panels when they take over.
+  $$(".tab-btn[data-tab]").forEach((btn) => {
+    if (TABS.some((t) => t.id === btn.dataset.tab)) return;
+    btn.addEventListener("click", () => {
+      for (const tab of TABS) {
+        const panel = $(`#tab-${tab.id}`);
+        if (panel) panel.hidden = true;
+      }
+    });
+  });
+  // Deep link for screenshots/support: ?tab=library etc.
+  const wanted = new URLSearchParams(location.search).get("tab");
+  if (wanted && TABS.some((t) => t.id === wanted)) showTab(wanted);
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+else init();
