@@ -61,6 +61,7 @@ export { addOrderNoteInStudio, addProductToSource, assertCanChangePayments, asse
 export { SMTP_ENV_VARS, checkPropagation, compareKelikVersions, domainDnsRecords, fetchLatestVersion, groupMediaVariants, isValidDomain, normaliseDomain, orderConfirmationMessage, sendMailViaBackend, smtpEnvBlock, teamInviteMessage, testEmailMessage, updateStatus, validateSmtpSettings, } from "./studio/ops.js";
 export { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, headFooterLines, validateHeadFooterData, } from "./studio/head-footer-pure.js";
 export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
+export { CHROME_ITEMS, applyHeaderFooterDesign, defaultHeaderFooterDesign, designFromTheme, footerLines, headerLines, layoutFromDesign, newChromeItem, validateHeaderFooterDesign, } from "./studio/header-footer-builder.js";
 export { THEME_MANAGED_CLASSES, applyThemeStructureToSource, installThemeStyles, themeChromeColoursOf, themeClassSpecs, themeMediaBackgroundOf, themeStructureOf, themeStylesBlockText, } from "./studio/theme-apply.js";
 // Kelik CMS/Studio layer: form inbox + version history (3.20),
 // built on the language — pure, browser-safe. Enquiries are
