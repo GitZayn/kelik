@@ -56,6 +56,8 @@ import {
   applyHeadFooterToSource,
   headFooterFromSource,
   validateHeadFooterData,
+  applyBadgeToSource,
+  badgeFromSource,
 } from "./lib/index.js";
 import {
   ENQUIRY_STATUSES,
@@ -1717,7 +1719,12 @@ function renderSettings() {
   const panel = $("#tab-settings");
   const smtp = loadSmtp();
   const status = updateStatus(COMPILER_VERSION, latestVersion);
+  const badgeOn = state.pages.some((page) => badgeFromSource(page.source));
   panel.innerHTML =
+    `<h3>Verified badge</h3>` +
+    `<p>Show the small “Built with Kelik · verified” badge in this website’s footer. It is off for new websites; turning it on or off applies to every page of this website only.</p>` +
+    `<label class="check-line"><input type="checkbox" id="badgeToggle"${badgeOn ? " checked" : ""}> Show verified badge</label>` +
+    `<p id="badgeStatus" role="status"></p>` +
     `<h3>Email (SMTP)</h3>` +
     `<p>Order confirmations and team invites send from your own mail route. The SMTP password is never typed into Studio and never stored in site files — set it only in your backend/hosting environment using the env block below.</p>` +
     `<form id="smtpForm" class="shop-form">` +
@@ -1748,6 +1755,16 @@ function renderSettings() {
     `<label>Or hosting A record (IP) <input name="arecord" type="text" placeholder="76.76.21.21"></label>` +
     `<div class="shop-actions"><button class="btn btn-primary" type="submit">Show DNS records</button></div></form>` +
     `<div id="domainRecords"></div>`;
+
+  $("#badgeToggle").addEventListener("change", (event) => {
+    const on = event.target.checked;
+    for (const page of state.pages) page.source = applyBadgeToSource(page.source, on);
+    refresh();
+    $("#badgeStatus").textContent = on
+      ? "Verified badge is now shown on every page. Publish/deploy to make it live."
+      : "Verified badge is now hidden on every page. Publish/deploy to make it live.";
+    toast(on ? "Verified badge shown" : "Verified badge hidden");
+  });
 
   const readSmtp = () => {
     const form = $("#smtpForm");
