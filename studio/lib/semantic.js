@@ -5698,13 +5698,14 @@ class Analyzer {
                         }
                     }
                     if (node.tag === "CAROUSEL") {
-                        const slides = node.children.filter((c) => c.kind === "Slide");
+                        const slides = node.children.filter((c) => c.kind === "Slide" || (c.kind === "Container" && (c.tag === "DIV" || c.tag === "SECTION")));
                         if (slides.length === 0) {
-                            this.reportWarning("KL3025", "CAROUSEL has no SLIDE children: add SLIDE blocks with SOURCE and ALT", node.span);
+                            this.reportWarning("KL3025", "CAROUSEL has no slides: add SLIDE blocks or DIV/SECTION content slides", node.span);
                         }
                         for (const child of node.children) {
-                            if (child.kind !== "Slide") {
-                                this.reportWarning("KL3025", "CAROUSEL child is not a SLIDE: a carousel holds SLIDE blocks only", child.span);
+                            const ok = child.kind === "Slide" || (child.kind === "Container" && (child.tag === "DIV" || child.tag === "SECTION"));
+                            if (!ok) {
+                                this.reportWarning("KL3025", "CAROUSEL child is not a slide: a carousel holds SLIDE, DIV or SECTION slides", child.span);
                             }
                         }
                     }
@@ -6088,7 +6089,10 @@ class Analyzer {
         this.checkUrlProp(getProp(node.props, "URL"), label);
         this.checkUrlProp(getProp(node.props, "SOURCE"), label);
         this.checkUrlProp(getProp(node.props, "SRC"), label);
-        this.checkUrlProp(getProp(node.props, "ICON"), label);
+        const iconProp = getProp(node.props, "ICON");
+        if (!(iconProp && typeof iconProp.value === "string" && ["facebook", "instagram", "tiktok", "whatsapp", "phone", "mail", "map-pin", "star"].includes(iconProp.value.trim().toLowerCase()))) {
+            this.checkUrlProp(iconProp, label);
+        }
         this.checkUrlProp(getProp(node.props, "POSTER"), label);
         // Spec 3.10: local LINK targets must exist among the known pages.
         if (kind === "Link") {

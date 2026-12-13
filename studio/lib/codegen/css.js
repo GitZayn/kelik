@@ -63,7 +63,7 @@ const STYLE_PROPS = {
 };
 /** Explicit box-shadow value ("0 10px 28px rgba(...)") safety check. */
 function isExplicitShadow(value) {
-    return /^-?[0-9.]+px\s+-?[0-9.]+px\s+[0-9.]+px(\s+-?[0-9.]+px)?\s+(rgba?\([0-9.,\s]+\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$/.test(value.trim());
+    return /^-?(?:0|[0-9.]+px)\s+-?(?:0|[0-9.]+px)\s+(?:0|[0-9.]+px)(\s+-?(?:0|[0-9.]+px))?\s+(rgba?\([0-9.,\s]+\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$/.test(value.trim());
 }
 const SCALE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+-?(?:\d+(?:\.\d+)?|\.\d+))?$/;
 const ROTATE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/;
@@ -914,11 +914,11 @@ export function generateCss(ast) {
     if (used.has("HEADER")) {
         const mnavB = rule(".k-mnav-b");
         addDecl(mnavB, "display", "none");
-        rawRules.push(`@media(max-width:759px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 8px}header h1,header h2{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1,header .wrap>h2{order:2}header a.pill{order:2;padding:8px 12px;min-height:44px;font-size:13px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav{display:flex}}`);
+        rawRules.push(`@media(max-width:759px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 8px}header h1,header h2{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1,header .wrap>h2{order:2}header a.pill{order:2;padding:8px 12px;min-height:44px;font-size:13px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav,header:has(.k-tgl:checked) nav.k-mnav{display:flex}}`);
         if (headerExact) {
             // Spec 3.4 exact header: burger + panel at <=900px, matching
             // the canvas renderer's mobile panel geometry.
-            rawRules.push(`@media(max-width:900px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(255,255,255,.07);cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;border-top:1px solid rgba(255,255,255,.14);padding:8px 0 14px;margin:0}header nav.k-mnav a{display:flex;align-items:center;min-height:48px;padding:10px 6px;margin:0;border-bottom:1px solid rgba(255,255,255,.06);border-radius:0}header nav.k-mnav a.pill{width:100%;margin-top:10px;justify-content:center}header .k-tgl:checked~nav.k-mnav{display:flex}}`);
+            rawRules.push(`@media(max-width:900px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(255,255,255,.07);cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;border-top:1px solid rgba(255,255,255,.14);padding:8px 0 14px;margin:0}header nav.k-mnav a{display:flex;align-items:center;min-height:48px;padding:10px 6px;margin:0;border-bottom:1px solid rgba(255,255,255,.06);border-radius:0}header nav.k-mnav a.pill{width:100%;margin-top:10px;justify-content:center}header .k-tgl:checked~nav.k-mnav,header:has(.k-tgl:checked) nav.k-mnav{display:flex}}`);
         }
         // Non-header nav strips scroll horizontally on mobile
         // instead of wrapping raggedly (spec 3.1). Footer navs are
@@ -979,6 +979,17 @@ export function generateCss(ast) {
         addDecl(carFigure, "scroll-snap-align", "start");
         addDecl(carFigure, "margin", "0");
         addDecl(carFigure, "min-width", "0");
+        const carSlide = rule(".car .car-slide");
+        addDecl(carSlide, "flex", "0 0 calc((100% - (var(--pv,1) - 1)*18px)/var(--pv,1))");
+        addDecl(carSlide, "scroll-snap-align", "start");
+        addDecl(carSlide, "min-width", "0");
+        addDecl(carSlide, "display", "flex");
+        const carSlideChild = rule(".car .car-slide>*");
+        addDecl(carSlideChild, "flex", "1");
+        addDecl(carSlideChild, "min-width", "0");
+        addDecl(carSlideChild, "width", "100%");
+        addDecl(carSlideChild, "box-sizing", "border-box");
+        addDecl(carSlideChild, "overflow", "hidden");
         const carImg = rule(".car figure img");
         addDecl(carImg, "border-radius", "14px");
         const carCap = rule(".car figcaption");
@@ -1011,6 +1022,7 @@ export function generateCss(ast) {
         addDecl(carTag, "border-radius", "999px");
         addDecl(carTag, "line-height", "1.6");
         addDecl(carTag, "white-space", "nowrap");
+        rawRules.push(".k-soc{display:inline-flex;vertical-align:middle}.k-soc svg{width:100%;height:100%}.k-map{margin-top:24px;border-radius:16px;overflow:hidden}.k-map iframe{width:100%;height:360px;border:0;display:block}");
         const carCtl = rule(".car-ctl");
         addDecl(carCtl, "display", "flex");
         addDecl(carCtl, "align-items", "center");
@@ -1038,9 +1050,11 @@ export function generateCss(ast) {
         addDecl(carDot, "padding", "0");
         addDecl(carDot, "background", "#999");
         addDecl(carDot, "cursor", "pointer");
+        addDecl(carDot, "min-height", "0");
+        addDecl(carDot, "flex", "none");
         const carDotActive = rule(".car-dot.active");
         addDecl(carDotActive, "background", btnBg);
-        rawRules.push(`@media(max-width:759px){.car figure{flex-basis:100%}}`);
+        rawRules.push(`@media(max-width:759px){.car figure,.car .car-slide{flex-basis:100%}}`);
     }
     if (pillLink) {
         const pill = rule("a.pill");
