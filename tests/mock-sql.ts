@@ -142,6 +142,12 @@ export function createMockSql(options?: {
     return true;
   }
 
+  function affected(count: number): Record<string, unknown>[] {
+    const out: Record<string, unknown>[] = [];
+    (out as unknown as { affectedRows: number }).affectedRows = count;
+    return out;
+  }
+
   async function query(sql: string, params: unknown[]): Promise<Record<string, unknown>[]> {
     calls.push({ sql, params: [...params] });
     const normalized = sql.replace(/\s+/g, " ").trim();
@@ -171,7 +177,7 @@ export function createMockSql(options?: {
       row.created_at = stamp();
       row.updated_at = row.created_at;
       table.set(String(row.id), row);
-      return [];
+      return affected(1);
     }
 
     if (/^UPDATE/i.test(normalized)) {
@@ -186,8 +192,10 @@ export function createMockSql(options?: {
         const value = raw === "CURRENT_TIMESTAMP" || raw === "now()" ? stamp() : arith ? cursor.next(arith[3] as string) : cursor.next(raw);
         return { column: m[1] as string, value, arithColumn: arith?.[1], arithOp: arith?.[2] };
       });
+      let changed = 0;
       for (const row of rows) {
         if (evalWhere(setMatch[2] as string, row, new ParamCursor(params.slice(cursorIndex(params, setMatch[1] as string))))) {
+          changed += 1;
           for (const a of assignments) {
             row[a.column] = a.arithColumn
               ? Number(row[a.arithColumn] ?? 0) + (a.arithOp === "-" ? -Number(a.value) : Number(a.value))
@@ -195,15 +203,19 @@ export function createMockSql(options?: {
           }
         }
       }
-      return [];
+      return affected(changed);
     }
 
     if (/^DELETE/i.test(normalized)) {
       const whereMatch = /WHERE (.+)$/i.exec(normalized);
+      let changed = 0;
       for (const row of rows) {
-        if (evalWhere(whereMatch?.[1] ?? "", row, new ParamCursor(params))) table.delete(String(row.id));
+        if (evalWhere(whereMatch?.[1] ?? "", row, new ParamCursor(params))) {
+          table.delete(String(row.id));
+          changed += 1;
+        }
       }
-      return [];
+      return affected(changed);
     }
 
     if (/^SELECT/i.test(normalized)) {

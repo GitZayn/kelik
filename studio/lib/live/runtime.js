@@ -154,7 +154,7 @@ function renderRows(binding,rows){
         var v=el.getAttribute(attr);
         if(v===null)return;
         var next=v.indexOf('{')>=0?subst(v,row):v;
-        if(urlOk(next))el.setAttribute(attr,attr==='href'?cleanHref(next):next);else el.removeAttribute(attr);
+        if(urlOk(next))el.setAttribute(attr,cleanHref(next));else el.removeAttribute(attr);
       });
       ['alt','title','aria-label'].forEach(function(attr){
         var v=el.getAttribute(attr);

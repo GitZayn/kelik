@@ -145,11 +145,11 @@ describe("menu page-link spellings (Home2 / builder-page.html)", () => {
 
   it("normalizeMenuUrl rewrites typed spellings to the real page path", () => {
     const known = PAGES.map((p) => p.path);
-    expect(normalizeMenuUrl("Home2", "page", known)).toBe("home2.html");
-    expect(normalizeMenuUrl("src/builder-page.kelik", "page", known)).toBe("builder-page.html");
-    expect(normalizeMenuUrl("/builder-page", "page", known)).toBe("builder-page.html");
+    expect(normalizeMenuUrl("Home2", "page", known)).toBe("home2/");
+    expect(normalizeMenuUrl("src/builder-page.kelik", "page", known)).toBe("builder-page/");
+    expect(normalizeMenuUrl("/builder-page", "page", known)).toBe("builder-page/");
     expect(normalizeMenuUrl("index.kelik", "page", known)).toBe("index.html");
-    expect(normalizeMenuUrl("Home2.html#team", "page", known)).toBe("home2.html#team");
+    expect(normalizeMenuUrl("Home2.html#team", "page", known)).toBe("home2/#team");
     expect(normalizeMenuUrl("https://example.com/Home2", "custom", known)).toBe("https://example.com/Home2");
     expect(normalizeMenuUrl("assets/price-list.pdf", "page", known)).toBe("assets/price-list.pdf");
   });
@@ -195,8 +195,8 @@ describe("menu apply does not corrupt the shared layout", () => {
     expect(layout).toContain('URL "https://facebook.com/"'); // socials kept
     expect(layout).toContain('URL "privacy.html"'); // footer nav kept
     expect(layout).toContain('ID "kelik-menu-header"');
-    expect(layout).toContain('URL "home2.html"');
-    expect(layout).toContain('URL "builder-page.html"');
+    expect(layout).toContain('URL "home2/"');
+    expect(layout).toContain('URL "builder-page/"');
     expect(layout).not.toContain("PAGES"); // automatic nav adopted
     expect(layout).not.toContain("STYLE"); // untouched defaults not written
     expect(layout.match(/kelik-menu-header/g)).toHaveLength(1);
@@ -218,7 +218,7 @@ describe("menu apply does not corrupt the shared layout", () => {
     const { source } = applyMenusToSource(LAYOUT, state, PAGES.map((p) => p.path));
     expect(source.indexOf("kelik-menu-sidebar")).toBeGreaterThan(source.indexOf("END HEADER"));
     expect(source.indexOf("kelik-menu-sidebar")).toBeLessThan(source.indexOf("SLOT"));
-    expect(source).toContain('URL "home2.html"');
+    expect(source).toContain('URL "home2/"');
     // Re-apply keeps the SECTION wrapper (no structure drift).
     const again = applyMenusToSource(source, state, PAGES.map((p) => p.path)).source;
     expect(again.match(/kelik-menu-sidebar/g)).toHaveLength(2); // SECTION id + NAV id
@@ -244,7 +244,7 @@ describe("refusal message is readable and not duplicated", () => {
     const { dir, store } = makeProject();
     await expect(
       applySiteTools(store, menuState([["Nope", "no-such-page.html"]])),
-    ).rejects.toThrow(/refused by the safety check: A link points to a page that does not exist[^]*no-such-page\.html/);
+    ).rejects.toThrow(/refused by the safety check: A link points to a page that does not exist[^]*no-such-page\//);
     expect(readFileSync(path.join(dir, "layouts/main.kelik"), "utf8")).toBe(LAYOUT);
   });
 });

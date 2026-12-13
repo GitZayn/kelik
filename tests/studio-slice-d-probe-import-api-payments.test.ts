@@ -164,7 +164,7 @@ describe("migration importer", () => {
     expect(imported.posts[1]?.status).toBe("draft");
     expect(imported.pages.map((p) => p.slug)).toEqual(["about"]);
     expect(imported.mediaRefs.length).toBeGreaterThanOrEqual(2);
-    expect(imported.redirects).toContainEqual({ from: "/2026/hello-world/", to: "/blog/hello-world.html" });
+    expect(imported.redirects).toContainEqual({ from: "/2026/hello-world/", to: "/blog/hello-world/" });
     expect(imported.skipped.map((s) => s.title)).toEqual(["Menu"]);
     const summary = migrationPlanSummary(imported);
     expect(summary.counts.posts).toBe(2);

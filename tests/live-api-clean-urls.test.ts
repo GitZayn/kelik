@@ -125,6 +125,7 @@ describe("Live API (database content/products/orders, no redeploy)", () => {
       content: "kelik_live_content",
       products: "kelik_live_products",
       orders: "kelik_live_orders",
+      forms: "kelik_live_forms",
     });
     expect(sqlApiConfig([], "shop_").liveTables.products).toBe("shop_live_products");
     const { handler, mock } = await handlerFor("postgres", "shop_");

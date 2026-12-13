@@ -322,7 +322,10 @@ export function parseProjectJson(raw, dir = ".") {
         if (sql !== null && typeof sql === "object" && !Array.isArray(sql)) {
             const sq = sql;
             const apiUrl = sq.apiUrl;
-            const secretKey = ["password", "secret", "token", "databaseUrl", "connectionString"].find((k) => k in sq);
+            // Only apiUrl may live here: any other key (password,
+            // apiSecret, database_url, …) is refused rather than
+            // silently kept in a committed/published-adjacent file.
+            const secretKey = Object.keys(sq).find((k) => k !== "apiUrl");
             if (secretKey) {
                 diagnostics.push(error("KL3140", `\"sql.${secretKey}\" in ${PROJECT_FILE} is a secret — remove it. Only the public sql.apiUrl belongs in kelik.json; database credentials live in the API environment.`, spanAt(1, 1)));
             }

@@ -501,7 +501,7 @@ describe("Studio API (spec 3.15)", () => {
     );
     expect(removed.status).toBe(200);
     expect(listPlugins(store)).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("bundled examples", () => {

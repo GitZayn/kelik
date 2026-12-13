@@ -35,10 +35,7 @@ const CANONICAL_NAV = [
 ];
 
 const KNOWN_GAPS: Record<string, string[]> = {
-  hosted: [
-    "My Sites", // no sites launcher hosted-side yet (one browser copy = one website)
-    "Extensions", // no extensions screen hosted-side yet
-  ],
+  hosted: [], // My Sites + Extensions screens landed hosted-side (unify pass)
   editor: [
     "Forms", // form builder model exists (src/studio/form-builder.ts), editor screen not wired
     "SEO", // seo model exists (src/studio/seo.ts), editor screen not wired
@@ -119,6 +116,47 @@ describe("studio UI parity lock (localhost ≡ hosted)", () => {
     // Full page hides the sidebar only when chosen, never always.
     expect(read("editor/ui/admin.css")).toContain(".shell.builder-full .sidebar");
     expect(read("studio/studio.css")).toContain('[data-builder-mode="full"] .side-nav');
+  });
+
+  it("hosted sidebar order is the editor NAV order exactly, extras last", () => {
+    const editor = editorNavLabels();
+    const hostedDeduped = [...new Set(hostedNavLabels())];
+    expect(hostedDeduped).toEqual([
+      ...editor,
+      "Forms", "SEO", "Data tables", "Site health",
+      "Diagnostics", "QA", "Deploy plan", "Source",
+    ]);
+  });
+
+  it("hosted chrome matches localhost: brand in sidebar, View site + Publish topbar", () => {
+    const sidebar = hostedIndex.match(/<nav class="side-nav"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(sidebar).toContain("your websites, one home");
+    expect(hostedIndex).toContain('id="viewSiteBtn"');
+    expect(hostedIndex).toContain('id="topPublishBtn"');
+    expect(hostedIndex).toContain('id="draftBadge"');
+    for (const panel of ["tab-sites", "tab-create", "tab-extensions"]) {
+      expect(hostedIndex, `hosted panel ${panel}`).toContain(`id="${panel}"`);
+    }
+    // Builder head + device labels match localhost.
+    expect(hostedIndex).toContain("builder-head");
+    expect(hostedIndex).toContain(">Computer<");
+    expect(hostedIndex).toContain(">Phone<");
+  });
+
+  it("blank-dashboard guard: shell explains a failed app load instead of blank", () => {
+    const shell = read("studio/admin-shell.js");
+    expect(shell).toContain("Studio did not finish loading");
+    expect(shell).toContain("__kelikBridge");
+  });
+
+  it("every hosted module import resolves (no partial-deploy blank Studio)", () => {
+    for (const name of ["app.js", "site-tools.js", "parity-screens.js", "parity-remaining.js", "builder.js", "admin-shell.js"]) {
+      const source = read(`studio/${name}`);
+      for (const match of source.matchAll(/from\s+"(\.[^"]+)"/g)) {
+        const target = join(root, "studio", match[1] as string);
+        expect(existsSync(target), `${name} imports missing ${match[1]}`).toBe(true);
+      }
+    }
   });
 
   it("hosted dist copies match studio sources (no stale hosted build)", () => {

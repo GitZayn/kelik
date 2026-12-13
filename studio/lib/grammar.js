@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.24";
+export const COMPILER_VERSION = "3.20.25";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -540,7 +540,7 @@ export const BODY_COMMANDS = [
     "IMAGE", "LINK", "BUTTON", "INPUT", "VIDEO", "FORM", "SLIDE",
     "DATATABLE", "DATAFORM", "DATASTATS", "USE",
     "INCLUDE", "SLOT", "PAGES",
-    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS",
+    "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "LIVECONTENT",
     "PLAYGROUND", "PRESET",
     "EFFECT",
     "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
@@ -1006,6 +1006,20 @@ export const COMMANDS = [
         ],
         example: 'OPENHOURS\n    HOURS "Mo-Fr 09:00-17:00; Sa 10:00-14:00; Su closed"\n    OPEN "Open now — call us"\n    CLOSED "Closed — opens {next}"\nEND',
         description: "Live open/closed badge (spec 3.7) computed from HOURS in the visitor's local time, refreshed every minute. Without JavaScript it shows the opening hours text.",
+    },
+    {
+        name: "LIVECONTENT",
+        kind: "propBlock",
+        props: [
+            { name: "TITLE", type: "string", required: true, description: "Snapshot heading shown before the live content loads, without JavaScript, and if the API is unreachable. Replaced by the database row's title on fetch." },
+            { name: "EXCERPT", type: "string", required: false, description: "Snapshot excerpt (hidden until filled when omitted)." },
+            { name: "BODY", type: "string", required: false, description: "Snapshot body text (hidden until filled when omitted)." },
+            { name: "PHOTO", type: "string", required: false, description: "Snapshot photo: an https address or site-relative image path. KL3184 otherwise." },
+            { name: "ALT", type: "string", required: false, description: "Photo alt text (default: the TITLE)." },
+            { name: "CLASS", type: "string", required: false, description: "Apply style classes from STYLES." },
+        ],
+        example: 'LIVECONTENT "welcome"\n    TITLE "Welcome"\n    BODY "Snapshot text shown until the live content loads."\nEND',
+        description: "Live content slot (3.20.24): LIVECONTENT \"slug\" renders a snapshot article that the Live API runtime fills from the owner's MySQL/Postgres database (edited in Studio → Live API → Content) with no rebuild or redeploy. Needs \"sql\": { \"apiUrl\": \"https://…\" } in kelik.json; without it the snapshot is static. Malformed slug, missing TITLE or a bad PHOTO is KL3184. Canvas draws the snapshot.",
     },
     {
         name: "EFFECT",
@@ -1967,6 +1981,7 @@ export const ERROR_CODES = [
     { code: "KL3181", meaning: "Invalid full-bleed section: FULLBLEED on a non-SECTION element, or a malformed FULLBLEED value (error). Write FULLBLEED \"true\" (or bare SECTION FULLBLEED) on the SECTION." },
     { code: "KL3182", meaning: "Invalid carousel controls: CONTROLS on a non-CAROUSEL element (error). Write CONTROLS \"overlay\" or CONTROLS \"below\" on the CAROUSEL." },
     { code: "KL3183", meaning: "Invalid global custom CSS: HEAD GLOBALCSS lines contain @import, an external url(), a javascript:/vbscript:/data:text/html URL, expression()/behavior/-moz-binding, HTML markup, a secret-key shape, unbalanced braces/brackets/quotes/comments, or more than 20000 characters (error). The message says in plain language what to remove; edit it in Studio under Appearance → Customizer / Global Styles." },
+    { code: "KL3184", meaning: "Invalid LIVECONTENT: the slug is missing or not lowercase letters/numbers/hyphens, the snapshot TITLE is missing, or PHOTO is not an https address or site-relative image path (error). The slug must match the content slug in Studio → Live API → Content." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },

@@ -7,8 +7,7 @@ import { describe, expect, it } from "vitest";
  * Every screen panel is reachable from the sidebar; the only
  * shared screens are the ones serving two editor entries
  * (Comments/Users, Admin/Account & badge, Publish/Deploy plan).
- * My Sites and Extensions have no hosted screen yet and must
- * not appear as dead buttons. */
+ * My Sites and Extensions now have hosted panels too. */
 
 const root = join(__dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -32,7 +31,7 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
       .map((m) => `${m[2].replace(/&amp;/g, "&")} -> ${m[1]}`);
     expect(entries).toEqual([
       "Dashboard -> dashboard",
-      // My Sites: no hosted screen yet — omitted, not a dead button.
+      "My Sites -> sites",
       "Create Website -> create",
       "Edit -> edit",
       "Builder -> builder",
@@ -42,8 +41,6 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
       "Media -> media-edit",
       "Comments -> manage",
       "Form Inbox -> inbox",
-      "Forms -> forms",
-      "SEO -> seo",
       "Theme presets -> themes",
       "Installed themes -> theme-library",
       "Site editor -> site-editor",
@@ -56,7 +53,7 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
       "Shop -> shop",
       "Booking -> booking",
       "Publish -> deploy",
-      // Extensions: no hosted screen yet — omitted, not a dead button.
+      "Extensions -> extensions",
       "Database -> database",
       "Live API -> api",
       "Users -> manage",
@@ -64,6 +61,8 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
       "Admin -> settings",
       "Site settings -> sitesettings",
       "Account & badge -> settings",
+      "Forms -> forms",
+      "SEO -> seo",
       "Data tables -> data",
       "Site health -> health",
       "Diagnostics -> diagnostics",
@@ -74,8 +73,8 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
     for (const group of ["Content", "Appearance", "Commerce", "System"]) {
       expect(nav).toContain(`<p class="side-group-label">${group}</p>`);
     }
-    expect(nav).not.toContain(">My Sites<");
-    expect(nav).not.toContain(">Extensions<");
+    expect(html).toContain('id="tab-sites"');
+    expect(html).toContain('id="tab-extensions"');
   });
 
   it("site-tools injects panels only, never tab buttons", () => {

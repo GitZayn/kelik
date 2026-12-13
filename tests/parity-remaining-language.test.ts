@@ -394,9 +394,10 @@ END DATA
 
   it("canvas target carries the same sorted snapshot", () => {
     const src = page(
-      `    QUERY "posts" LIMIT "1" SORT "date" ORDER "desc"
+      `    H1 "Posts"
+    QUERY "posts" LIMIT "1" SORT "date" ORDER "desc"
         TEMPLATE
-            H3 "{title}"
+            H2 "{title}"
         END TEMPLATE
     END QUERY`,
       POSTS_DATA,

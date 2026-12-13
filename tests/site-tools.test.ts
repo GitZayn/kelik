@@ -49,6 +49,9 @@ import {
   flattenMenu,
   menuFromPages,
   moveMenuItem,
+  normalizeMenuUrl,
+  parseSiteMenus,
+  validateMenuUrl,
   validateSiteMenus,
 } from "../src/studio/site-menus.js";
 import {
@@ -313,6 +316,55 @@ describe("menus screen model", () => {
       { label: "Thanks", path: "thanks.html", inMenu: false },
     ]);
     expect(fromPages.items).toHaveLength(1);
+  });
+
+  it("accepts '/' as the home address and never silently drops an added item", () => {
+    // Regression: "menu add nahi ho raha" — an item typed with
+    // address "/" (or an empty/spacey address) entered the
+    // editor draft unvalidated, then parseSiteMenus dropped it
+    // on Apply while the screen reported success.
+    expect(validateMenuUrl("/")).toBeNull();
+    expect(normalizeMenuUrl("/", "page", ["index.html", "about.html"])).toBe("index.html");
+    let state = createMenu(SITE_MENUS_EMPTY, "Main");
+    const main = state.menus[0]?.id as string;
+    state = addMenuItem(state, main, { label: "Home", url: "/" });
+    state = assignMenu(state, "header", main);
+    expect(validateSiteMenus(state)).toEqual([]);
+    expect(applyMenusToSource(HOME, state, ["index.html"]).source).toContain('URL "index.html"');
+
+    // Invalid items survive parsing so validation can name the
+    // problem instead of the item vanishing on save.
+    const parsed = parseSiteMenus({
+      menus: [{
+        id: "main", name: "Main",
+        items: [
+          { id: "a", label: "Services", url: "", kind: "page", children: [] },
+          { id: "b", label: "About Us", url: "about us.html", kind: "page", children: [] },
+          { id: "c", label: "", url: "contact.html", kind: "page", children: [] },
+        ],
+      }],
+      locations: { header: "main", footer: null, sidebar: null, mobile: null },
+    });
+    expect(parsed.menus[0]?.items).toHaveLength(3);
+    const problems = validateSiteMenus(parsed).join(" ");
+    expect(problems).toMatch(/Give the menu item an address/);
+    expect(problems).toMatch(/needs a label/);
+    expect(() => applyMenusToSource(HOME, parsed)).toThrow();
+  });
+
+  it("both Studios validate on Add and explain the Apply step", async () => {
+    const { readFileSync } = await import("node:fs");
+    const editor = readFileSync(new URL("../editor/ui/site-tools.js", import.meta.url), "utf8");
+    const hosted = readFileSync(new URL("../studio/site-tools.js", import.meta.url), "utf8");
+    // Editor Add item mirrors the shared model's validation.
+    expect(editor).toContain("Give the menu item a label (up to 80 characters). Nothing was added");
+    expect(editor).toContain("Give the menu a name (up to 80 characters). Nothing was added.");
+    expect(editor).toContain("click Apply menus below to save it into every page");
+    // Hosted Add already validated via addMenuItem; it now
+    // gives the same Apply + missing-page guidance.
+    expect(hosted).toContain("click Apply menus to write it into every page");
+    expect(editor).toContain("is not a page on this site yet");
+    expect(hosted).toContain("is not a page on this site yet");
   });
 });
 

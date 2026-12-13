@@ -64,6 +64,7 @@ export const KEYWORDS = new Set([
     "STEPS",
     "MOSAIC",
     "SHOP",
+    "LIVECONTENT",
     "PRODUCT",
     "ATTRIBUTE",
     "VARIATION",
