@@ -168,9 +168,6 @@ function instanceDecls(props, tag) {
             decls.push("align-items:end");
         else if (va === "top")
             decls.push("align-items:start");
-        if ((get("JUSTIFY") ?? "").trim().toLowerCase() === "space-between") {
-            decls.push("justify-content:space-between");
-        }
     }
     else {
         const va = (get("VALIGN") ?? "").trim().toLowerCase();
@@ -181,9 +178,9 @@ function instanceDecls(props, tag) {
         else if (va === "top")
             decls.push("align-self:start");
     }
-    if ((get("WRAP") ?? "").trim().toLowerCase() === "true") {
-        decls.push("display:flex", "flex-wrap:wrap");
-    }
+    // WRAP / JUSTIFY / ALIGNITEMS / DIRECTION / RATIOS compile through
+    // styleDecls (shared with class rules), so instance and per-device
+    // values emit identical CSS.
     const anchor = (get("ANCHOR") ?? "").trim().toLowerCase();
     if (anchor === "bottom" || anchor === "top") {
         const off = get("ANCHOROFFSET");

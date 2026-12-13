@@ -17,6 +17,7 @@ import type { BodyNode, ProgramNode, Prop } from "../ast.js";
 export declare function styleDecls(props: Prop[], opts?: {
     global?: boolean;
     selector?: string;
+    classRule?: boolean;
 }): [string, string][];
 /** Ordered map of CSS property -> value for one selector. */
 type Decls = Map<string, string>;
