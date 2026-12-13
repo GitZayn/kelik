@@ -159,6 +159,10 @@ export interface InteractionInventory {
     hasPeek: boolean;
     hasStickySplit: boolean;
     hasWordReveal: boolean;
+    /** Elements carrying a runtime SHOWWHEN/HIDEWHEN condition. */
+    hasDisplay: boolean;
+    /** MODALs carrying popup trigger/rules. */
+    hasPopup: boolean;
     /** Ids that start hidden (SHOW/TOGGLE targets without OPEN TRUE, or HIDDEN TRUE). */
     initiallyHidden: Set<string>;
     /** Sorted unique interaction kind names for the proof claim. */

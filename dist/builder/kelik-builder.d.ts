@@ -54,7 +54,9 @@ export declare function listBlocks(source: string): BuilderBlockInfo[];
 /**
  * Add a palette block at position `atIndex` (default: end of page;
  * clamped to the block range). Returns the new `.kelik` source and
- * the index the block landed at.
+ * the index the block landed at. Inserting a block whose modal id
+ * or form field names already exist on the page (a second Popup
+ * or Log in form) mints unique ids/names for the new copy.
  */
 export declare function addBlock(source: string, blockId: string, atIndex?: number): {
     source: string;
@@ -62,7 +64,11 @@ export declare function addBlock(source: string, blockId: string, atIndex?: numb
 };
 /** Move the block at `from` so it ends up at index `to`. */
 export declare function moveBlock(source: string, from: number, to: number): string;
-/** Duplicate the block at `index`; the copy lands right after it. */
+/**
+ * Duplicate the block at `index`; the copy lands right after it.
+ * Goes through insertSnippet so the duplicate-ID guard mints
+ * unique modal ids / form field names for the copy.
+ */
 export declare function duplicateBlock(source: string, index: number): string;
 /** Remove the block at `index`. */
 export declare function removeBlock(source: string, index: number): string;

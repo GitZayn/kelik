@@ -79,6 +79,10 @@ export interface SectionStyleProps {
     tablet: Record<string, string>;
     /** HOVER variant props merged from the section's applied classes. */
     hover: Record<string, string>;
+    /** ACTIVE variant props merged from the section's applied classes. */
+    active: Record<string, string>;
+    /** FOCUS variant props merged from the section's applied classes. */
+    focus: Record<string, string>;
 }
 /** A DATA table declared on a page (spec 3.3 / 3.7). */
 export interface DataTableInfo {
@@ -130,6 +134,17 @@ export declare function deleteSection(source: string, index: number): string;
 /** Duplicate the section at `index`, inserting the copy after it. */
 export declare function duplicateSection(source: string, index: number): string;
 /**
+ * Duplicate-ID guard for palette inserts / paste / duplicate:
+ * mint unique ids and field names in an incoming fragment when
+ * the page already uses them, so inserting a second Popup or
+ * Log in form (or pasting/duplicating one) compiles instead of
+ * failing KL3047 (duplicate MODAL/ID) or KL3013 (duplicate INPUT
+ * NAME). References inside the fragment (ONCLICK OPEN/CLOSE/…,
+ * URL "#id", SHOWIF field) follow the rename. First insert is
+ * untouched: names only change on an actual collision.
+ */
+export declare function uniquifyFragmentIds(fragment: string, existingSource: string): string;
+/**
  * Insert a Kelik body fragment (one or more body commands) at section
  * position `atIndex` (clamped to the section range; `sections.length`
  * appends). Throws when the fragment does not parse.
@@ -147,7 +162,7 @@ export declare function getSectionStyleProps(source: string, sectionIndex: numbe
 /**
  * Read one element's style props (the section itself at path "self",
  * or a nested heading/button/image/container at a node path like
- * "0.2"), split into base / tablet / mobile / hover.
+ * "0.2"), split into base / tablet / mobile / hover / active / focus.
  */
 export declare function getElementStyleProps(source: string, sectionIndex: number, nodePath: string): SectionStyleProps;
 /**
@@ -156,13 +171,13 @@ export declare function getElementStyleProps(source: string, sectionIndex: numbe
  * it is written into the section's generated STYLES class variant
  * (see the module header). An empty value removes the prop.
  */
-export declare function setSectionProp(source: string, sectionIndex: number, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover"): string;
+export declare function setSectionProp(source: string, sectionIndex: number, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover" | "active" | "focus"): string;
 /**
  * Set a style prop on one element (section or nested element at
  * `nodePath`). Desktop writes an instance prop on that element;
- * tablet/mobile/hover write its generated studio-* class variant.
+ * tablet/mobile/hover/active/focus write its generated studio-* class variant.
  */
-export declare function setElementProp(source: string, sectionIndex: number, nodePath: string, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover"): string;
+export declare function setElementProp(source: string, sectionIndex: number, nodePath: string, propName: string, value: string, breakpoint?: "mobile" | "tablet" | "hover" | "active" | "focus"): string;
 /** Parse and re-print a page source in canonical form. */
 export declare function roundTrip(source: string): string;
 /** List the DATA tables declared on a page, with their fields. */
@@ -203,6 +218,18 @@ export declare function setSectionId(source: string, sectionIndex: number, id: s
 /** Set the element id on one element (section or nested element). */
 export declare function setElementId(source: string, sectionIndex: number, nodePath: string, id: string): string;
 /**
+ * Custom attributes (ATTR lines) on one element, as a name->value
+ * record. Only allowlisted data- and aria- names ever appear.
+ */
+export declare function getElementAttrs(source: string, sectionIndex: number, nodePath?: string): Record<string, string>;
+/**
+ * Replace one element's custom attributes with `attrs` (empty
+ * values drop that attribute). Names/values are checked against
+ * the same allowlist the compiler enforces, so the Builder can
+ * never write an ATTR line semantic analysis would refuse.
+ */
+export declare function setElementAttrs(source: string, sectionIndex: number, nodePath: string, attrs: Record<string, string>): string;
+/**
  * Scoped custom CSS: simple `.class { prop: value; }` rules are stored
  * as STYLES class definitions in the page source, so verify still
  * checks contrast and speed. !important, @import, external url() and
@@ -220,9 +247,13 @@ export interface CssPanelField {
     /**
      * color: picker + text. spacing: four linked side fields + unit
      * (writes `sides` props). image: URL field + media picker.
-     * ratios: visual column-ratio presets + text.
+     * ratios: visual column-ratio presets + text. gradient: colour
+     * picker plus a visual two-stop gradient builder (type, angle,
+     * stops, live preview) writing a BACKGROUND gradient. font:
+     * visual font picker (FONT_PANEL_OPTIONS, previewed in-face)
+     * plus a free-text stack field.
      */
-    kind: "color" | "text" | "select" | "spacing" | "image" | "ratios";
+    kind: "color" | "text" | "select" | "spacing" | "image" | "ratios" | "gradient" | "font";
     placeholder?: string;
     options?: readonly string[];
     /** Plain-language labels for select option values. */
@@ -241,13 +272,47 @@ export interface CssPanelGroup {
  * the selected element. Only props the compiler actually emits are
  * listed — a control that does nothing is worse than a missing one.
  * Values are per device: desktop writes instance props, tablet /
- * mobile / hover write the generated studio-* class variants.
+ * mobile / hover / active / focus write the generated studio-* class variants.
  */
 export declare const CSS_PANEL_GROUPS: readonly CssPanelGroup[];
 /** Every prop the CSS panel may write. Anything else is refused. */
 export declare const CSS_PANEL_PROPS: ReadonlySet<string>;
 /** Units offered by the per-side spacing controls. */
 export declare const SPACING_UNITS: readonly string[];
+/** One choice in the visual font picker (a system stack: no download). */
+export interface FontPanelOption {
+    label: string;
+    value: string;
+}
+/**
+ * Fonts the Builder font picker offers for one element. System
+ * stacks only — they render everywhere with no FONT declaration
+ * and no external request. (Downloadable families live in the
+ * page/site font tools, which write the FONT declaration.)
+ */
+export declare const FONT_PANEL_OPTIONS: readonly FontPanelOption[];
+/** A two-stop gradient as the visual gradient picker edits it. */
+export interface GradientValue {
+    type: "linear" | "radial";
+    /** Linear angle in degrees (CSS convention, 180 = top to bottom). */
+    angle: number;
+    from: string;
+    to: string;
+}
+/**
+ * Parse a BACKGROUND value the gradient picker can edit: a
+ * two-stop linear/radial gradient with hex stops. Anything else
+ * (a plain colour, a richer gradient) returns null and the picker
+ * leaves the value to the text field.
+ */
+export declare function parseGradientValue(value: string): GradientValue | null;
+/**
+ * Compose the BACKGROUND value for a picker gradient. Stops must
+ * be #RRGGBB (the colour inputs' shape); the angle is clamped to
+ * -360..360. Throws on a malformed stop instead of writing CSS
+ * the compiler would refuse.
+ */
+export declare function gradientValue(gradient: GradientValue): string;
 export interface SpacingSides {
     top: string;
     right: string;
@@ -266,15 +331,36 @@ export declare function spacingSides(values: Record<string, string>, field: CssP
  */
 export declare function spacingProps(field: CssPanelField, sides: SpacingSides): Record<string, string>;
 /** Device/state a CSS panel edit targets. */
-export type CssPanelDevice = "desktop" | "tablet" | "mobile" | "hover";
+export type CssPanelDevice = "desktop" | "tablet" | "mobile" | "hover" | "active" | "focus";
 /**
  * Apply visual CSS panel values to one element for one device.
- * Desktop writes instance props; tablet/mobile/hover write the
+ * Desktop writes instance props; tablet/mobile/hover/active/focus write the
  * generated studio-* class variant, so one element can carry a
  * different padding, size or colour on each device. An empty value
  * removes that prop for that device only.
  */
 export declare function applyCssPanelProps(source: string, sectionIndex: number, props: Record<string, string>, device?: CssPanelDevice, nodePath?: string): string;
+/** One field in the display/popup panel (plain text rule value). */
+export interface DisplayPanelField {
+    prop: string;
+    label: string;
+    placeholder: string;
+    /** Popup fields only apply to a MODAL element. */
+    popupOnly?: boolean;
+}
+/**
+ * Panel fields for SHOWWHEN/HIDEWHEN (any element) and the MODAL
+ * popup rules. Values are the language rule strings; empty clears.
+ */
+export declare const DISPLAY_PANEL_FIELDS: DisplayPanelField[];
+/**
+ * Apply display-condition / popup-rule props to one element.
+ * Values are validated with the language parsers before writing,
+ * so the panel can never store a rule the compiler would reject;
+ * an empty value removes the prop. Popup props require the
+ * selected element to be a MODAL.
+ */
+export declare function applyDisplayProps(source: string, sectionIndex: number, props: Record<string, string>, nodePath?: string): string;
 /**
  * Per-element custom CSS (declarations only, no selector). Stored in
  * the element's generated studio-* class — base for desktop, the

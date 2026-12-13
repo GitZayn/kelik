@@ -203,7 +203,7 @@ export const FORM_RUNTIME_JS = "document.querySelectorAll('.kelik-form').forEach
     "var subj=f.getAttribute('data-subject');if(subj)data.subject=subj;" +
     "fetch(ep,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)})" +
     ".then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t)}catch(x){}return{ok:r.ok,j:j}})})" +
-    ".then(function(res){if(btn)btn.disabled=false;if(res.ok&&(!res.j||res.j.success!==false)){say(f.getAttribute('data-success')||'',true);f.reset()}else{say(f.getAttribute('data-error')||'',false)}})" +
+    ".then(function(res){if(btn)btn.disabled=false;if(res.ok&&(!res.j||res.j.success!==false)){say(f.getAttribute('data-success')||'',true);f.reset();try{f.dispatchEvent(new CustomEvent('kelik:form-success',{bubbles:true}))}catch(e){}}else{say(f.getAttribute('data-error')||'',false)}})" +
     ".catch(function(){if(btn)btn.disabled=false;say(f.getAttribute('data-error')||'',false)});" +
     "})});";
 /**
@@ -232,7 +232,7 @@ export const FORM_RUNTIME_ROUTED_JS = "document.querySelectorAll('.kelik-form').
     "var jobs;" +
     "if(dsts&&dsts.length){jobs=dsts.map(function(d){var data={};(d.f||[]).forEach(function(k){if(k in all)data[k]=all[k]});if(d.w){if(key)data.access_key=key;if(subj)data.subject=subj}return send(d.u,data)})}" +
     "else{var data={};for(var k in all)data[k]=all[k];if(key)data.access_key=key;if(subj)data.subject=subj;jobs=[send(ep,data)]}" +
-    "Promise.all(jobs).then(function(oks){if(btn)btn.disabled=false;if(oks.every(function(o){return o})){say(f.getAttribute('data-success')||'',true);f.reset()}else{say(f.getAttribute('data-error')||'',false)}})" +
+    "Promise.all(jobs).then(function(oks){if(btn)btn.disabled=false;if(oks.every(function(o){return o})){say(f.getAttribute('data-success')||'',true);f.reset();try{f.dispatchEvent(new CustomEvent('kelik:form-success',{bubbles:true}))}catch(e){}}else{say(f.getAttribute('data-error')||'',false)}})" +
     ".catch(function(){if(btn)btn.disabled=false;say(f.getAttribute('data-error')||'',false)});" +
     "})});";
 /** True when any form on the page uses routed destinations. */
