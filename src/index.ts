@@ -530,6 +530,23 @@ export {
 } from "./studio/head-footer-pure.js";
 export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
 export {
+  CHROME_ITEMS,
+  applyHeaderFooterDesign,
+  defaultHeaderFooterDesign,
+  designFromTheme,
+  footerLines,
+  headerLines,
+  layoutFromDesign,
+  newChromeItem,
+  validateHeaderFooterDesign,
+  type ChromeColumn,
+  type ChromeItem,
+  type ChromeItemKind,
+  type FooterDesign,
+  type HeaderDesign,
+  type HeaderFooterDesign,
+} from "./studio/header-footer-builder.js";
+export {
   THEME_MANAGED_CLASSES,
   applyThemeStructureToSource,
   installThemeStyles,
