@@ -28,6 +28,10 @@ import {
 
 export interface AuthRecord {
   username: string;
+  /** Admin email given once at install-time setup. */
+  email?: string;
+  /** Website name given once at install-time setup. */
+  siteName?: string;
   /** scrypt hash, base64. */
   hash: string;
   /** Salt, base64. */

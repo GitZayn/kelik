@@ -118,8 +118,8 @@ export class MockGitHubStore implements EditorStore {
 
   async writeAsset(relPath: string, bytes: Buffer): Promise<void> {
     const rel = safeRelPath(relPath);
-    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+      throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
     }
     this.uploads.set(rel, bytes);
     this.pendingDeletes.delete(rel);
@@ -127,8 +127,8 @@ export class MockGitHubStore implements EditorStore {
 
   async deleteAsset(relPath: string): Promise<void> {
     const rel = safeRelPath(relPath);
-    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+      throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
     }
     this.uploads.delete(rel);
     this.pendingDeletes.add(rel);
@@ -147,7 +147,7 @@ export class MockGitHubStore implements EditorStore {
     const all = new Set<string>([...this.listRepo(""), ...this.uploads.keys()]);
     return [...all].filter(
       (p) =>
-        (p.startsWith("assets/") || p.startsWith("images/")) &&
+        (p.startsWith("assets/") || p.startsWith("images/") || p.startsWith("fonts/")) &&
         !p.endsWith(".json") &&
         !this.pendingDeletes.has(p),
     );

@@ -520,6 +520,7 @@ function buildFiles() {
   config.outDir = config.outDir ?? "dist";
   config.target = config.target ?? "html";
   config.pages = state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name }));
+  if (state.siteTools) config.siteTools = state.siteTools;
   files["kelik.json"] = `${JSON.stringify(config, null, 2)}\n`;
   state.files["kelik.json"] = files["kelik.json"];
   return files;
@@ -565,7 +566,7 @@ function compileCurrent() {
 function previewHtmlWithAssets(html) {
   let out = String(html);
   for (const [path, content] of Object.entries(state.files || {})) {
-    if (typeof content === "string" && content.startsWith("data:image/")) {
+    if (typeof content === "string" && content.startsWith("data:image/") || content.startsWith("data:font/")) {
       out = out.split(`src="${path}"`).join(`src="${content}"`)
                .split(`src='${path}'`).join(`src='${content}'`)
                .split(`url("${path}")`).join(`url("${content}")`)
@@ -3892,7 +3893,7 @@ function renderManage() {
 function collectSiteBundle() {
   const files = [{
     path: "kelik.json",
-    content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })) }, null, 2),
+    content: JSON.stringify({ name: state.projectName, entry: state.pages[0]?.file || "index.kelik", pages: state.pages.map((p) => ({ file: p.file, path: p.path, label: p.name })), ...(state.siteTools ? { siteTools: state.siteTools } : {}) }, null, 2),
     encoding: "utf8",
   }];
   for (const page of state.pages) {
@@ -3900,9 +3901,9 @@ function collectSiteBundle() {
   }
   for (const [path, content] of Object.entries(state.files || {})) {
     if (typeof content === "string" && !files.some((f) => f.path === path)) {
-      const dataUrl = /^data:image\/[a-z+.-]+;base64,(.*)$/s.exec(content);
-      if (dataUrl && /^(assets|images)\//.test(path)) {
-        // Uploaded photo: export the real binary file, not the data URL.
+      const dataUrl = /^data:(?:image|font)\/[a-z+.-]+;base64,(.*)$/s.exec(content);
+      if (dataUrl && /^(assets|images|fonts)\//.test(path)) {
+        // Uploaded photo/font: export the real binary file, not the data URL.
         files.push({ path, content: dataUrl[1], encoding: "base64" });
       } else {
         files.push({ path, content, encoding: "utf8" });
@@ -3920,10 +3921,10 @@ function importSiteBundle(bundle) {
     ...plan.riskLines,
   ])) return false;
   state.files = state.files || {};
-  const MIME_BY_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml", avif: "image/avif" };
+  const MIME_BY_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml", avif: "image/avif", woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf" };
   for (const entry of bundle.files) {
     if (entry.encoding === "utf8") state.files[entry.path] = entry.content;
-    else if (entry.encoding === "base64" && /^(assets|images)\//.test(entry.path)) {
+    else if (entry.encoding === "base64" && /^(assets|images|fonts)\//.test(entry.path)) {
       const mime = MIME_BY_EXT[entry.path.split(".").pop().toLowerCase()];
       if (mime) state.files[entry.path] = `data:${mime};base64,${entry.content}`;
     }

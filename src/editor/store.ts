@@ -71,7 +71,7 @@ export interface EditorStore {
   /**
    * Write a binary asset at an exact project-relative path
    * (spec 3.13 media library: variants, crop replacements).
-   * The path must live under assets/ or images/.
+   * The path must live under assets/, images/ or fonts/ (custom fonts).
    */
   writeAsset(relPath: string, bytes: Buffer): Promise<void>;
   /**
@@ -86,7 +86,7 @@ export interface EditorStore {
    * file; GitHub-backed stores record it for the next publish.
    */
   deleteSource(relPath: string): Promise<void>;
-  /** Binary asset paths under assets/ and images/ (spec 3.13). */
+  /** Binary asset paths under assets/, images/ and fonts/ (spec 3.13). */
   listAssets(): string[];
   /** Read a binary asset for preview serving (project-relative). */
   readAsset(relPath: string): Buffer | null;
@@ -288,8 +288,8 @@ export class LocalStore implements EditorStore {
 
   async writeAsset(relPath: string, bytes: Buffer): Promise<void> {
     const rel = safeRelPath(relPath);
-    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+      throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
     }
     const absolute = this.resolve(rel);
     mkdirSync(path.dirname(absolute), { recursive: true });
@@ -298,8 +298,8 @@ export class LocalStore implements EditorStore {
 
   async deleteAsset(relPath: string): Promise<void> {
     const rel = safeRelPath(relPath);
-    if (!rel.startsWith("assets/") && !rel.startsWith("images/")) {
-      throw new EditorError("KE-PATH", "Media files live under assets/ or images/.");
+    if (!rel.startsWith("assets/") && !rel.startsWith("images/") && !rel.startsWith("fonts/")) {
+      throw new EditorError("KE-PATH", "Media and font files live under assets/, images/ or fonts/.");
     }
     const absolute = this.resolve(rel);
     if (!existsSync(absolute)) return;
@@ -329,7 +329,7 @@ export class LocalStore implements EditorStore {
 
   listAssets(): string[] {
     return this.listFiles("").filter(
-      (p) => (p.startsWith("assets/") || p.startsWith("images/")) && !p.endsWith(".json"),
+      (p) => (p.startsWith("assets/") || p.startsWith("images/") || p.startsWith("fonts/")) && !p.endsWith(".json"),
     );
   }
 
@@ -414,7 +414,7 @@ export class LocalStore implements EditorStore {
     // Copy the asset trees into the published site (uploads,
     // library originals and responsive variants — spec 3.13;
     // mirrors `kelik build`).
-    for (const folder of ["assets", "images"]) {
+    for (const folder of ["assets", "images", "fonts"]) {
       const from = path.join(this.root, folder);
       if (!existsSync(from)) continue;
       const copyTree = (srcDir: string, rel: string): void => {

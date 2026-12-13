@@ -49,7 +49,7 @@ const PREVIEW_HEADERS: Record<string, string> = {
   // the sandbox (no allow-same-origin) is what protects the
   // admin session (docs/EDITOR-SECURITY.md §2).
   "content-security-policy":
-    "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'",
+    "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; frame-ancestors 'self'",
   "x-content-type-options": "nosniff",
   "x-robots-tag": "noindex, nofollow",
   "cache-control": "no-store",
@@ -415,5 +415,9 @@ function contentTypeFor(file: string): string {
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".gif")) return "image/gif";
   if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".woff2")) return "font/woff2";
+  if (lower.endsWith(".woff")) return "font/woff";
+  if (lower.endsWith(".ttf")) return "font/ttf";
+  if (lower.endsWith(".otf")) return "font/otf";
   return "application/octet-stream";
 }

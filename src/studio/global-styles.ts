@@ -20,6 +20,9 @@ import { contrastRatio } from "../proof.js";
 import { escapeKelikString } from "../edit.js";
 import type { Prop, StyleNode } from "../ast.js";
 import { findBlocks, quoteKelik } from "./source-blocks.js";
+import { applyGlobalCssToSource, globalCssFromSource, validateGlobalCss } from "../global-css.js";
+
+export { applyGlobalCssToSource, globalCssFromSource };
 
 export interface SiteIdentity {
   title: string;
@@ -27,6 +30,15 @@ export interface SiteIdentity {
   /** Logo image path/URL, e.g. "assets/logo.png". Empty = text brand. */
   logo: string;
   logoAlt: string;
+}
+
+/** One uploaded custom font file shipped with the site. */
+export interface CustomFont {
+  family: string;
+  /** Site-relative path, e.g. "fonts/my-brand-700.woff2". */
+  path: string;
+  weight: number;
+  style: "normal" | "italic";
 }
 
 export interface GlobalStyles {
@@ -40,6 +52,13 @@ export interface GlobalStyles {
     onBrand: string;
   };
   fonts: { heading: string; body: string };
+  /**
+   * Uploaded custom fonts (Appearance → Customizer → Fonts).
+   * Each gets a FONT declaration on every page, so the family
+   * works as heading/body font and in classes/global CSS.
+   * The font files themselves ship in fonts/ with the site.
+   */
+  customFonts: CustomFont[];
   /** Base text size, e.g. "17px". */
   baseSize: string;
   headingSizes: { h1: string; h2: string; h3: string };
@@ -47,6 +66,14 @@ export interface GlobalStyles {
   button: { background: string; colour: string; radius: string; padding: string };
   spacing: { containerWidth: string; sectionPadding: string };
   identity: SiteIdentity;
+  /**
+   * The owner's site-wide custom CSS (one place for the whole
+   * website). Stamped as HEAD GLOBALCSS lines — layout HEAD
+   * when the site has a layout, otherwise every page — and
+   * emitted after Kelik's generated CSS, overriding the
+   * default container/flex/col utilities. "" = none.
+   */
+  customCss: string;
 }
 
 export const GLOBAL_STYLES_DEFAULTS: GlobalStyles = {
@@ -60,27 +87,39 @@ export const GLOBAL_STYLES_DEFAULTS: GlobalStyles = {
     onBrand: "#FFFFFF",
   },
   fonts: { heading: "Georgia", body: "Arial" },
+  customFonts: [],
   baseSize: "17px",
   headingSizes: { h1: "44px", h2: "32px", h3: "22px" },
   headingWeight: "700",
   button: { background: "#0B3D66", colour: "#FFFFFF", radius: "999px", padding: "14px 28px" },
   spacing: { containerWidth: "1100px", sectionPadding: "64px 24px" },
   identity: { title: "", tagline: "", logo: "", logoAlt: "" },
+  customCss: "",
 };
 
 /** Font choices offered in the customizer. `google` fonts get a
- * FONT declaration when applied; system fonts need none. */
-export const FONT_CHOICES: { name: string; kind: "system" | "google"; stack: string }[] = [
-  { name: "Arial", kind: "system", stack: "Arial, Helvetica, sans-serif" },
-  { name: "Georgia", kind: "system", stack: "Georgia, 'Times New Roman', serif" },
-  { name: "Verdana", kind: "system", stack: "Verdana, Geneva, sans-serif" },
-  { name: "Trebuchet MS", kind: "system", stack: "'Trebuchet MS', Verdana, sans-serif" },
-  { name: "Inter", kind: "google", stack: "Inter, Arial, sans-serif" },
-  { name: "Poppins", kind: "google", stack: "Poppins, Arial, sans-serif" },
-  { name: "Montserrat", kind: "google", stack: "Montserrat, Arial, sans-serif" },
-  { name: "Open Sans", kind: "google", stack: "'Open Sans', Arial, sans-serif" },
-  { name: "Lora", kind: "google", stack: "Lora, Georgia, serif" },
-  { name: "Playfair Display", kind: "google", stack: "'Playfair Display', Georgia, serif" },
+ * FONT declaration (with these weights) when applied; system
+ * fonts need none. Uploaded custom fonts join the same picker
+ * from GlobalStyles.customFonts. */
+export const FONT_CHOICES: { name: string; kind: "system" | "google"; stack: string; weights: number[] }[] = [
+  { name: "Arial", kind: "system", stack: "Arial, Helvetica, sans-serif", weights: [400, 700] },
+  { name: "Georgia", kind: "system", stack: "Georgia, 'Times New Roman', serif", weights: [400, 700] },
+  { name: "Verdana", kind: "system", stack: "Verdana, Geneva, sans-serif", weights: [400, 700] },
+  { name: "Trebuchet MS", kind: "system", stack: "'Trebuchet MS', Verdana, sans-serif", weights: [400, 700] },
+  { name: "Inter", kind: "google", stack: "Inter, Arial, sans-serif", weights: [400, 500, 600, 700, 800] },
+  { name: "Poppins", kind: "google", stack: "Poppins, Arial, sans-serif", weights: [400, 500, 600, 700] },
+  { name: "Montserrat", kind: "google", stack: "Montserrat, Arial, sans-serif", weights: [400, 500, 600, 700, 800] },
+  { name: "Open Sans", kind: "google", stack: "'Open Sans', Arial, sans-serif", weights: [400, 600, 700] },
+  { name: "Roboto", kind: "google", stack: "Roboto, Arial, sans-serif", weights: [400, 500, 700] },
+  { name: "Lato", kind: "google", stack: "Lato, Arial, sans-serif", weights: [400, 700, 900] },
+  { name: "Work Sans", kind: "google", stack: "'Work Sans', Arial, sans-serif", weights: [400, 500, 600, 700] },
+  { name: "DM Sans", kind: "google", stack: "'DM Sans', Arial, sans-serif", weights: [400, 500, 700] },
+  { name: "Lora", kind: "google", stack: "Lora, Georgia, serif", weights: [400, 500, 600, 700] },
+  { name: "Playfair Display", kind: "google", stack: "'Playfair Display', Georgia, serif", weights: [400, 500, 600, 700, 800] },
+  { name: "Merriweather", kind: "google", stack: "Merriweather, Georgia, serif", weights: [400, 700, 900] },
+  { name: "Oswald", kind: "google", stack: "Oswald, Arial, sans-serif", weights: [400, 500, 600, 700] },
+  { name: "Bebas Neue", kind: "google", stack: "'Bebas Neue', Arial, sans-serif", weights: [400] },
+  { name: "Caveat", kind: "google", stack: "Caveat, cursive", weights: [400, 600, 700] },
 ];
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -131,6 +170,28 @@ export function validateGlobalStyles(styles: GlobalStyles): string[] {
   if (styles.identity.logo !== "" && styles.identity.logoAlt.trim() === "") {
     problems.push("Give the logo alt text so screen readers can describe it.");
   }
+  const seenFonts = new Set<string>();
+  for (const font of styles.customFonts ?? []) {
+    if (!font || typeof font.family !== "string" || font.family.trim() === "" ||
+        font.family.length > 60 || !/^[A-Za-z0-9][A-Za-z0-9 .'-]*$/.test(font.family.trim())) {
+      problems.push("Custom font family must be a plain name like My Brand.");
+      continue;
+    }
+    if (typeof font.path !== "string" ||
+        !/^fonts\/[a-z0-9][a-z0-9-]*\.(woff2|woff|ttf|otf)$/.test(font.path)) {
+      problems.push(`Custom font "${font.family}" must ship at a path like fonts/my-brand-700.woff2.`);
+    }
+    if (!Number.isInteger(font.weight) || font.weight < 100 || font.weight > 900 || font.weight % 100 !== 0) {
+      problems.push(`Custom font "${font.family}" weight must be a hundred from 100 to 900.`);
+    }
+    if (font.style !== "normal" && font.style !== "italic") {
+      problems.push(`Custom font "${font.family}" style must be normal or italic.`);
+    }
+    const key = `${font.family.toLowerCase()}|${font.weight}|${font.style}`;
+    if (seenFonts.has(key)) problems.push(`Custom font "${font.family}" ${font.weight} ${font.style} is added twice.`);
+    seenFonts.add(key);
+  }
+  problems.push(...validateGlobalCss(styles.customCss ?? ""));
   return problems;
 }
 
@@ -186,6 +247,7 @@ export function globalStylesFromSource(source: string, fallback: GlobalStyles = 
   out.colours.ink = propValue(rule("H1"), "COLOR") ?? out.colours.ink;
   out.spacing.sectionPadding = propValue(rule("SECTION"), "PADDING") ?? out.spacing.sectionPadding;
   out.colours.surface = propValue(rule("SECTION"), "BACKGROUND") ?? out.colours.surface;
+  out.customCss = globalCssFromSource(source) || out.customCss;
   return out;
 }
 
@@ -345,22 +407,64 @@ export function applyGlobalStylesToSource(
     }
   }
 
-  // Google fonts need a FONT declaration to load.
-  for (const fontName of [styles.fonts.heading, styles.fonts.body]) {
+  // Font declarations: Google fonts load from Google, uploaded
+  // custom fonts load from fonts/ shipped with the site. Every
+  // custom font is declared (not only heading/body) so classes
+  // and global CSS can use the family anywhere. Existing
+  // declarations for these families are replaced, never doubled.
+  const declarations: { family: string; lines: string[]; note?: string }[] = [];
+  for (const fontName of new Set([styles.fonts.heading, styles.fonts.body])) {
     const choice = FONT_CHOICES.find((f) => f.name === fontName);
     if (!choice || choice.kind !== "google") continue;
-    if (new RegExp(`^FONT\\s+"${fontName}"\\s*$`, "m").test(out)) continue;
+    declarations.push({
+      family: fontName,
+      lines: [
+        `FONT ${quoteKelik(fontName)}`,
+        `    SOURCE ${quoteKelik(`google:${fontName}:${choice.weights.join(",")}`)}`,
+        "END FONT",
+      ],
+      note: `${fontName} loads from Google Fonts — that adds one external request per page.`,
+    });
+  }
+  for (const font of styles.customFonts ?? []) {
+    declarations.push({
+      family: font.family,
+      lines: [
+        `FONT ${quoteKelik(font.family)}`,
+        `    SOURCE ${quoteKelik(font.path)}`,
+        `    WEIGHT ${quoteKelik(String(font.weight))}`,
+        ...(font.style === "italic" ? [`    STYLE ${quoteKelik("italic")}`] : []),
+        "END FONT",
+      ],
+    });
+  }
+  {
+    const families = new Set(declarations.map((d) => d.family.toLowerCase()));
+    const kept: string[] = [];
     const lines = out.split("\n");
-    const bodyAt = lines.findIndex((l) => /^\s*BODY\s*$/.test(l));
-    if (bodyAt === -1) continue;
-    lines.splice(bodyAt, 0,
-      `FONT ${quoteKelik(fontName)}`,
-      `    SOURCE ${quoteKelik(`google:${fontName}:400,700`)}`,
-      "END",
-      "",
-    );
-    out = lines.join("\n");
-    notes.push(`${fontName} loads from Google Fonts — that adds one external request per page.`);
+    for (let i = 0; i < lines.length; i += 1) {
+      const header = /^FONT\s+"([^"]+)"\s*$/.exec(lines[i] as string);
+      // Replace declarations for declared families, and clear
+      // stale uploaded-font declarations (SOURCE fonts/…) whose
+      // font was removed from the customizer.
+      let staleUpload = false;
+      if (header && !families.has((header[1] as string).toLowerCase())) {
+        for (let j = i + 1; j < lines.length && !/^\s*END\b/.test(lines[j] as string); j += 1) {
+          if (/^\s*SOURCE\s+"fonts\//.test(lines[j] as string)) staleUpload = true;
+        }
+      }
+      if (header && (families.has((header[1] as string).toLowerCase()) || staleUpload)) {
+        while (i < lines.length && !/^\s*END\b/.test(lines[i] as string)) i += 1;
+        if (lines[i + 1] === "") i += 1;
+        continue;
+      }
+      kept.push(lines[i] as string);
+    }
+    const bodyAt = kept.findIndex((l) => /^\s*BODY\s*$/.test(l));
+    const at = bodyAt === -1 ? kept.length : bodyAt;
+    kept.splice(at, 0, ...declarations.flatMap((d) => [...d.lines, ""]));
+    out = kept.join("\n");
+    for (const d of declarations) if (d.note) notes.push(d.note);
   }
 
   // Identity: logo + brand title inside the HEADER, when present.
@@ -411,6 +515,11 @@ export function applyGlobalStylesToSource(
     }
   }
 
+  // Site-wide custom CSS stamps into HEAD (empty clears a
+  // previous stamp), so one save updates every compiled page
+  // and the Builder canvas preview together.
+  out = applyGlobalCssToSource(out, styles.customCss ?? "");
+
   return { source: out, notes };
 }
 
@@ -428,6 +537,23 @@ export function parseGlobalStyles(value: unknown): GlobalStyles {
     }
   };
   merge(out as unknown as Record<string, unknown>, value);
+  // customCss is a stylesheet, not a 300-char field: keep it
+  // whole (validateGlobalCss enforces the real cap on save).
+  const rawFonts = (value as Record<string, unknown>).customFonts;
+  out.customFonts = Array.isArray(rawFonts)
+    ? rawFonts.slice(0, 24).flatMap((f) => {
+        if (f === null || typeof f !== "object") return [];
+        const r = f as Record<string, unknown>;
+        return [{
+          family: typeof r.family === "string" ? r.family.slice(0, 60) : "",
+          path: typeof r.path === "string" ? r.path.slice(0, 160) : "",
+          weight: typeof r.weight === "number" ? r.weight : 400,
+          style: r.style === "italic" ? "italic" as const : "normal" as const,
+        }];
+      })
+    : [];
+  const rawCss = (value as Record<string, unknown>).customCss;
+  out.customCss = typeof rawCss === "string" ? rawCss : "";
   return out;
 }
 

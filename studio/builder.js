@@ -115,6 +115,7 @@ import {
   applyTemplateEdit,
   searchFonts,
   applyFontToSource,
+  selfHostedFontEntry,
 } from "./lib/index.js";
 
 const CONTAINER_KINDS = new Set([
@@ -1095,12 +1096,25 @@ export function createBuilder(host, els) {
    * Customizer / Global Styles; templates and header/footer
    * parts live in the Site editor — these panels only point
    * there, they are not second homes for them. ---- */
+  function customFontEntries() {
+    return Object.keys(host.getProjectFiles ? host.getProjectFiles() : {})
+      .filter((path) => /^fonts\/[a-z0-9-]+\.(woff2|woff|ttf|otf)$/.test(path))
+      .flatMap((path) => {
+        const m = /^fonts\/(.+?)-(\d{3})(-italic)?\./.exec(path);
+        if (!m) return [];
+        const family = m[1].split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+        try { return [selfHostedFontEntry(family, path, [Number(m[2])])]; } catch { return []; }
+      });
+  }
+
   function renderBuilderTools(index, path) {
     const source = host.getSource();
     const layer = layerMap().get(`${index}|${path}`);
     let classes = [];
     try { classes = listClasses(source).filter((c) => !c.name.startsWith("studio-")); } catch { classes = []; }
-    const fonts = searchFonts(fontQuery).slice(0, 12);
+    const customFonts = customFontEntries()
+      .filter((f) => !fontQuery || f.family.toLowerCase().includes(fontQuery.toLowerCase()));
+    const fonts = [...customFonts, ...searchFonts(fontQuery)].slice(0, 12);
     let templates = [];
     try { templates = listTemplates(host.getProjectFiles ? host.getProjectFiles() : {}); } catch { templates = []; }
     const editingTemplate = templates.find((t) => t.file === templateEditFile);
@@ -1143,7 +1157,7 @@ export function createBuilder(host, els) {
     </div>
     <div class="prop-group">
       <h3>Font library</h3>
-      <p class="prop-note">Applying a font here sets it on <strong>this page</strong>. The site-wide body and heading fonts are set in <strong>Appearance → Customizer / Global Styles</strong> and apply to every page.</p>
+      <p class="prop-note">Applying a font here sets it on <strong>this page</strong>. The site-wide body and heading fonts are set in <strong>Appearance → Customizer / Global Styles</strong> and apply to every page — upload your own font file there and it appears here too.</p>
       <div class="prop-row"><label for="font-search">Search fonts</label>
       <input class="prop-input" id="font-search" data-font-search type="search" value="${esc(fontQuery)}" placeholder="e.g. serif, Inter, mono"></div>
       ${fonts.map((f) => `
@@ -1259,7 +1273,7 @@ export function createBuilder(host, els) {
     els.propPanel.querySelectorAll("[data-font-apply]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const [family, kind, target] = btn.dataset.fontApply.split("|");
-        const font = searchFonts("").find((f) => f.family === family && f.source.kind === kind);
+        const font = [...customFontEntries(), ...searchFonts("")].find((f) => f.family === family && f.source.kind === kind);
         if (!font) { err("That font is no longer in the library."); return; }
         host.applyEdit(() => applyFontToSource(host.getSource(), font.family, font, { target }).source,
           { message: `${family} applied to ${target === "heading" ? "headings" : "body text"} on this page` });

@@ -245,7 +245,7 @@ import {
   revertTemplatePart, siteEditorFromProject, type SiteEditorState,
   type SiteTemplateKind, type TemplateTarget,
 } from "../studio/site-editor.js";
-import { applyFontToSource, searchFonts } from "../studio/font-library.js";
+import { applyFontToSource, inspectFontUpload, searchFonts, selfHostedFontEntry, type FontLibraryEntry } from "../studio/font-library.js";
 import {
   describePage,
   importFromUrl,
@@ -357,6 +357,11 @@ const MAX_TEXT_LEN = 5000;
 
 interface PendingSetup {
   username: string;
+  email: string;
+  siteName: string;
+  siteNameProvided: boolean;
+  /** Full database connection from install step 1 (memory only). */
+  connection: Record<string, unknown>;
   hash: string;
   salt: string;
   totpSecret: string;
@@ -570,7 +575,7 @@ export class EditorApi {
     if (action === "setup" && rest[1] !== "confirm" && req.method === "POST") {
       const existing = await this.ctx.authStore.getAuth();
       if (existing) throw new EditorError("KE-AUTH", "An admin account already exists. Please log in.");
-      const body = this.bodyObject(req, ["username", "password", "database"]);
+      const body = this.bodyObject(req, ["username", "password", "database", "siteName", "adminEmail"]);
       // Database first (Zain order): no owner login is created
       // before a database is chosen for the website, with the
       // permanent-choice warning acknowledged. Local/GitHub
@@ -611,6 +616,11 @@ export class EditorApi {
           },
         };
       }
+      const siteName = typeof body.siteName === "string" && body.siteName.trim() !== "" ? body.siteName.trim().slice(0, 120) : "My Website";
+      const email = typeof body.adminEmail === "string" ? body.adminEmail.trim().slice(0, 200) : "";
+      if (email !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new EditorError("KE-AUTH", "Enter a valid admin email address.");
+      }
       const username = this.str(body.username, "username", 60).trim();
       const password = this.str(body.password, "password", 200);
       if (username.length < 3) throw new EditorError("KE-AUTH", "Choose a username of at least 3 characters.");
@@ -622,6 +632,10 @@ export class EditorApi {
       const totpSecret = newTotpSecret();
       this.pendingSetup = {
         username,
+        email,
+        siteName,
+        siteNameProvided: typeof body.siteName === "string",
+        connection: { ...(choice as Record<string, unknown>) },
         hash,
         salt,
         totpSecret,
@@ -652,8 +666,44 @@ export class EditorApi {
       if (step === null) {
         throw new EditorError("KE-AUTH", "That code did not match. Check your authenticator app and try again.");
       }
+      // Install-time setup (like WordPress): the database is
+      // installed NOW, once — Studio never asks again after
+      // opening. Create the first website if none exists yet.
+      let siteId: string | null = this.ctx.mode === "site" ? (this.ctx.siteId ?? null) : (this.ctx.listSites()[0]?.id ?? null);
+      if (!siteId && pending.siteNameProvided && this.ctx.createSite) {
+        const created = await this.ctx.createSite({ blank: true, name: pending.siteName }, []);
+        siteId = created.id;
+      }
+      let databaseInstalled = false;
+      if (siteId) {
+        const store = this.ctx.storeFor(siteId);
+        if (store && this.currentBackend(store) === null) {
+          const installBody: Record<string, unknown> = { ...pending.connection, backend: pending.database, riskConfirmed: true };
+          // SQL form fields ride inside database.connection from the wizard.
+          const conn = (pending.connection.connection ?? null) as Record<string, unknown> | null;
+          if (conn) Object.assign(installBody, conn);
+          const installed = await this.installDatabase(store, installBody, pending.username);
+          const payload = installed.json as { ok?: boolean; message?: string } | undefined;
+          if (!payload?.ok) {
+            return { status: 200, json: { ok: false, error: payload?.message ?? "Database installation failed. Check the connection and try again." } };
+          }
+          databaseInstalled = true;
+        } else if (store) {
+          databaseInstalled = true; // already installed — never ask again
+        }
+        // Owner login stored in that database (local-only labelled).
+        if (store && store.setLocalStudioLogins && (pending.database === "local" || pending.database === "github")) {
+          const nowIso = new Date(this.now()).toISOString();
+          await store.setLocalStudioLogins([{
+            username: pending.username, role: "owner", hash: pending.hash, salt: pending.salt,
+            totpSecret: pending.totpSecret, lastTotpStep: step, createdAt: nowIso, passwordChangedAt: nowIso,
+          }]);
+        }
+      }
       const record: AuthRecord = {
         username: pending.username,
+        email: pending.email || undefined,
+        siteName: pending.siteName,
         hash: pending.hash,
         salt: pending.salt,
         totpSecret: pending.totpSecret,
@@ -667,7 +717,7 @@ export class EditorApi {
       const { cookie, csrf } = this.issueSession(record.username, req.secure);
       return {
         status: 200,
-        json: { ok: true, username: record.username, csrf, database: pending.database, storage: loginStorageFor(pending.database) },
+        json: { ok: true, username: record.username, csrf, email: record.email ?? null, siteName: pending.siteName, siteId, database: pending.database, databaseInstalled, storage: loginStorageFor(pending.database) },
         headers: { "set-cookie": cookie },
       };
     }
@@ -1559,6 +1609,43 @@ export class EditorApi {
       const entry = await uploadMedia(store, req.rawBody, alt);
       await this.audit(session.username, "media-upload", `Uploaded ${entry.path} (${entry.width}×${entry.height})`);
       return { status: 200, json: { ok: true, draft: true, media: entry } };
+    }
+
+    if (action === "fonts" && rest[1] === "upload" && req.method === "POST") {
+      await this.requireAnyCapability(store, session, ["manage_settings"]);
+      if (!req.rawBody || req.rawBody.length === 0) {
+        throw new EditorError("KE-FONT", "No font file was received.");
+      }
+      const header = (name: string) =>
+        typeof req.headers[name] === "string" ? (req.headers[name] as string) : "";
+      let filename = header("x-kelik-filename");
+      try { filename = decodeURIComponent(filename); } catch { /* keep raw */ }
+      const weightRaw = header("x-kelik-font-weight");
+      let upload;
+      try {
+        upload = inspectFontUpload(filename, req.rawBody, {
+          family: header("x-kelik-font-family") || undefined,
+          weight: weightRaw ? Number(weightRaw) : undefined,
+          style: header("x-kelik-font-style") === "italic" ? "italic" : undefined,
+        });
+      } catch (err) {
+        throw new EditorError("KE-FONT", err instanceof Error ? err.message : "That font file was refused.");
+      }
+      await store.writeAsset(upload.path, req.rawBody);
+      await this.audit(session.username, "font-upload", `Uploaded custom font ${upload.family} ${upload.weight} (${upload.path})`);
+      return { status: 200, json: { ok: true, draft: true, font: upload } };
+    }
+
+    if (action === "fonts" && rest[1] === "delete" && req.method === "POST") {
+      await this.requireAnyCapability(store, session, ["manage_settings"]);
+      const body = this.bodyObject(req, ["path"]);
+      const relPath = safeRelPath(this.str(body.path, "path", 300));
+      if (!/^fonts\/[a-z0-9][a-z0-9-]*\.(woff2|woff|ttf|otf)$/.test(relPath)) {
+        throw new EditorError("KE-FONT", "That is not an uploaded custom font file.");
+      }
+      await store.deleteAsset(relPath);
+      await this.audit(session.username, "font-delete", `Deleted custom font file ${relPath}`);
+      return { status: 200, json: { ok: true, draft: true, deleted: relPath } };
     }
 
     if (action === "media" && rest[1] === "replace" && req.method === "POST") {
@@ -2490,8 +2577,8 @@ export class EditorApi {
         return { status: 200, json: { ok: false, code: "KE-RISK", message: "Risk warning: " + plan.riskLines.join(" "), plan } };
       }
       for (const file of bundle.files) {
-        if (file.encoding === "base64" && !/^(assets|images)\//.test(file.path)) {
-          return { status: 200, json: { ok: false, message: `"${file.path}" is a binary file outside assets/ or images/ and cannot be imported. Nothing was written.` } };
+        if (file.encoding === "base64" && !/^(assets|images|fonts)\//.test(file.path)) {
+          return { status: 200, json: { ok: false, message: `"${file.path}" is a binary file outside assets/, images/ or fonts/ and cannot be imported. Nothing was written.` } };
         }
       }
       // Settings last, so a failure mid-import keeps the old config.
@@ -2927,6 +3014,18 @@ export class EditorApi {
     return Object.keys(files).length > 0 ? siteEditorFromProject(files) : emptySiteEditorState();
   }
 
+  /** Uploaded custom fonts (fonts/ in the project) as library entries. */
+  private customFontEntries(store: EditorStore): FontLibraryEntry[] {
+    return store.listAssets()
+      .filter((path) => /^fonts\/[a-z0-9-]+\.(woff2|woff|ttf|otf)$/.test(path))
+      .flatMap((path) => {
+        const m = /^fonts\/(.+?)-(\d{3})(-italic)?\./.exec(path);
+        if (!m) return [];
+        const family = (m[1] as string).split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+        try { return [selfHostedFontEntry(family, path, [Number(m[2])])]; } catch { return []; }
+      });
+  }
+
   /** Project .kelik files map (pages, layouts, partials). */
   private projectFiles(store: EditorStore): Record<string, string> {
     const files: Record<string, string> = {};
@@ -3023,7 +3122,7 @@ export class EditorApi {
         assignments: siteEditor.assignments,
         pages: project.pages.map((page) => page.label),
       },
-      fonts: searchFonts(""),
+      fonts: [...this.customFontEntries(store), ...searchFonts("")],
       booking: {
         // The webhook endpoint can carry a secret in its path,
         // so only roles that manage settings see the address;
@@ -3428,7 +3527,7 @@ export class EditorApi {
           customCss: readCustomCss(page.source),
           layers: (() => { try { return listLayers(page.source); } catch { return []; } })(),
           classes: (() => { try { return listClasses(page.source); } catch { return []; } })(),
-          fonts: searchFonts(""),
+          fonts: [...this.customFontEntries(store), ...searchFonts("")],
           templates: listTemplates(this.projectFiles(store)),
         },
       };
@@ -3617,7 +3716,7 @@ export class EditorApi {
         } else if (op === "font-apply") {
           const family = this.str(body.family, "family", 80);
           const kind = typeof body.fontKind === "string" ? body.fontKind : "";
-          const font = searchFonts("").find(
+          const font = [...this.customFontEntries(store), ...searchFonts("")].find(
             (f) => f.family === family && (kind === "" || f.source.kind === kind),
           );
           if (!font) throw new EditorError("KE-BUILDER", "That font is not in the library.");
@@ -3896,6 +3995,154 @@ export class EditorApi {
     );
   }
 
+  /** Install the chosen database into a site (one time, permanent).
+   * Used by the install-time setup wizard AND the Database screen,
+   * so the database is set up once at install and never asked again. */
+  private async installDatabase(store: EditorStore, body: Record<string, unknown>, username: string): Promise<ApiResponse> {
+    const tables = this.siteDataTables(store);
+    const backend = this.str(body.backend, "backend", 20) as DatabaseBackendKind;
+    const currentDb = this.currentBackend(store);
+    if (currentDb !== null) {
+      // Locked (Zain rule): the selected database is permanent
+      // for this website — no switch, no disconnect, and no
+      // re-install onto a different database of the same kind.
+      // Export/import into the same database only; changing
+      // database means starting over from scratch.
+      return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(currentDb) } };
+    }
+    const nowIso = new Date(this.now()).toISOString();
+
+    if (backend === "mysql" || backend === "postgres") {
+      const conn = this.parseSqlForm(body, backend);
+      const install = await runSqlInstall(tables, backend, conn, this.sqlFactory());
+      if (!install.ok) return { status: 200, json: { ok: false, message: install.message } };
+      if (!store.setDbCredentials) {
+        return { status: 200, json: { ok: false, message: "This Studio cannot store database credentials. Set KELIK_DB_* in the API environment instead." } };
+      }
+      await store.setDbCredentials({ backend, sql: conn, updatedAt: nowIso });
+      // Seed the tables with the site's current content so the
+      // live site and the database agree from minute one.
+      const io = sqlBackendIO(backend, conn, this.sqlFactory());
+      const seeded: { table: string; rows: number }[] = [];
+      for (const table of tables) {
+        const rows = this.snapshotRows(store, table);
+        if (rows.length === 0) continue;
+        const written = await io.write(table, rows);
+        if (written.ok) seeded.push({ table: table.name, rows: rows.length });
+      }
+      const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim().replace(/\/+$/, "") : "";
+      await this.recordDatabaseChoice(
+        store,
+        {
+          backend,
+          host: conn.host,
+          port: conn.port,
+          database: conn.database,
+          username: conn.username,
+          tablePrefix: conn.tablePrefix,
+          ssl: conn.ssl,
+          installedAt: nowIso,
+        },
+        { backend, ...(apiUrl ? { readUrl: `${apiUrl}/live` } : {}) },
+      );
+      await this.audit(username, "database-install", `${backend} installed (prefix ${conn.tablePrefix})`, true);
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          message: install.message,
+          progress: install.progress ?? [],
+          tables: install.plan?.tables ?? [],
+          seeded,
+          nextStep: apiUrl
+            ? "Your website will read live data through your API. Publish to refresh the pages."
+            : "Deploy the Kelik API (kelik db create --backend " + backend + ") and add its address here so visitors' browsers can read live data. Until then, publishing keeps the pages up to date from the database.",
+        },
+      };
+    }
+
+    if (backend === "local") {
+      const root = store.siteRoot ? store.siteRoot() : process.cwd();
+      const target: LiveWriteTarget = { kind: "local", file: `${root}/.kelik-history/live-store.json` };
+      const seeded: { table: string; rows: number }[] = [];
+      for (const table of tables) {
+        const rows = this.snapshotRows(store, table);
+        if (rows.length === 0) continue;
+        const result = await liveWrite(table, rows, target);
+        if (result.ok) seeded.push({ table: table.name, rows: rows.length });
+      }
+      await this.recordDatabaseChoice(store, { backend, installedAt: nowIso }, { backend });
+      await this.audit(username, "database-install", "local database chosen", true);
+      return { status: 200, json: { ok: true, message: "Local-only database is ready. It is permanent for this website and cannot be changed later in Studio — now create the owner login (stored local-only on this computer).", seeded } };
+    }
+
+    if (backend === "github") {
+      const repo = this.str(body.repo ?? "", "repo", 120).trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+        return { status: 200, json: { ok: false, message: "Enter the repository as owner/repo." } };
+      }
+      const token = typeof body.token === "string" && body.token.trim() !== "" ? body.token.trim() : undefined;
+      if (token && store.setDbCredentials) {
+        await store.setDbCredentials({ backend, githubToken: token, updatedAt: nowIso });
+      }
+      const io = await this.backendIO(store, "github", undefined, { repo, githubToken: token });
+      const seeded: { table: string; rows: number }[] = [];
+      if (io) {
+        for (const table of tables) {
+          const rows = this.snapshotRows(store, table);
+          if (rows.length === 0) continue;
+          const written = await io.write(table, rows);
+          if (written.ok) seeded.push({ table: table.name, rows: rows.length });
+        }
+      }
+      await this.recordDatabaseChoice(store, { backend, repo, installedAt: nowIso }, { backend, repo });
+      await this.audit(username, "database-install", `github database chosen (${repo})`, true);
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          message: io ? "GitHub database connected and seeded with your current content." : "GitHub chosen. Add a GitHub token (here or KELIK_GITHUB_TOKEN) so Studio can write updates.",
+          seeded,
+        },
+      };
+    }
+
+    if (backend === "supabase") {
+      const url = this.str(body.url ?? "", "url", 300).trim().replace(/\/+$/, "");
+      const anonKey = this.str(body.anonKey ?? "", "anonKey", 500).trim();
+      const serviceKey = typeof body.serviceKey === "string" && body.serviceKey.trim() !== "" ? body.serviceKey.trim() : undefined;
+      if (!/^https:\/\//.test(url) || anonKey === "") {
+        return { status: 200, json: { ok: false, message: "Enter your Supabase project URL and anon key." } };
+      }
+      if (serviceKey && store.setDbCredentials) {
+        await store.setDbCredentials({ backend, supabaseServiceKey: serviceKey, updatedAt: nowIso });
+      }
+      const raw = store.files().read("kelik.json");
+      if (raw === null) throw new EditorError("KE-PROJECT", "kelik.json not found.");
+      const config = JSON.parse(raw) as Record<string, unknown>;
+      config.supabase = { url, anonKey };
+      config.database = { backend, url, installedAt: nowIso };
+      config.live = { backend, url, anonKey };
+      await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
+      await this.audit(username, "database-install", "supabase database chosen", true);
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          message: "Supabase connected. Create the tables with the SQL Studio shows, turn on Row Level Security, and add the public-read policy — then publish.",
+          checklist: [
+            "Run the generated SQL in Supabase → SQL Editor (kelik db create --backend supabase writes it).",
+            "Row Level Security ON for every table.",
+            "Public SELECT policy only on PUBLIC tables.",
+            "Service key stays on this server — never in website files.",
+          ],
+        },
+      };
+    }
+
+    throw new EditorError("KE-REQUEST", "That database choice was not understood.");
+  }
+
   private async databaseRoutes(
     req: ApiRequest,
     store: EditorStore,
@@ -4029,149 +4276,8 @@ export class EditorApi {
         throw new EditorError("KE-STEPUP", "Please confirm your password and code to run the installation.");
       }
       const body = this.bodyObject(req, ["backend", "database", "username", "password", "host", "port", "tablePrefix", "ssl", "repo", "url", "anonKey", "serviceKey", "token", "apiUrl", "riskConfirmed"]);
-      const backend = this.str(body.backend, "backend", 20) as DatabaseBackendKind;
-      const currentDb = this.currentBackend(store);
-      if (currentDb !== null) {
-        // Locked (Zain rule): the selected database is permanent
-        // for this website — no switch, no disconnect, and no
-        // re-install onto a different database of the same kind.
-        // Export/import into the same database only; changing
-        // database means starting over from scratch.
-        return { status: 200, json: { ok: false, code: "KE-DB-LOCKED", message: databaseLockedMessage(currentDb) } };
-      }
-      const nowIso = new Date(this.now()).toISOString();
-
-      if (backend === "mysql" || backend === "postgres") {
-        const conn = this.parseSqlForm(body, backend);
-        const install = await runSqlInstall(tables, backend, conn, this.sqlFactory());
-        if (!install.ok) return { status: 200, json: { ok: false, message: install.message } };
-        if (!store.setDbCredentials) {
-          return { status: 200, json: { ok: false, message: "This Studio cannot store database credentials. Set KELIK_DB_* in the API environment instead." } };
-        }
-        await store.setDbCredentials({ backend, sql: conn, updatedAt: nowIso });
-        // Seed the tables with the site's current content so the
-        // live site and the database agree from minute one.
-        const io = sqlBackendIO(backend, conn, this.sqlFactory());
-        const seeded: { table: string; rows: number }[] = [];
-        for (const table of tables) {
-          const rows = this.snapshotRows(store, table);
-          if (rows.length === 0) continue;
-          const written = await io.write(table, rows);
-          if (written.ok) seeded.push({ table: table.name, rows: rows.length });
-        }
-        const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim().replace(/\/+$/, "") : "";
-        await this.recordDatabaseChoice(
-          store,
-          {
-            backend,
-            host: conn.host,
-            port: conn.port,
-            database: conn.database,
-            username: conn.username,
-            tablePrefix: conn.tablePrefix,
-            ssl: conn.ssl,
-            installedAt: nowIso,
-          },
-          { backend, ...(apiUrl ? { readUrl: `${apiUrl}/live` } : {}) },
-        );
-        await this.audit(session.username, "database-install", `${backend} installed (prefix ${conn.tablePrefix})`, true);
-        return {
-          status: 200,
-          json: {
-            ok: true,
-            message: install.message,
-            progress: install.progress ?? [],
-            tables: install.plan?.tables ?? [],
-            seeded,
-            nextStep: apiUrl
-              ? "Your website will read live data through your API. Publish to refresh the pages."
-              : "Deploy the Kelik API (kelik db create --backend " + backend + ") and add its address here so visitors' browsers can read live data. Until then, publishing keeps the pages up to date from the database.",
-          },
-        };
-      }
-
-      if (backend === "local") {
-        const root = store.siteRoot ? store.siteRoot() : process.cwd();
-        const target: LiveWriteTarget = { kind: "local", file: `${root}/.kelik-history/live-store.json` };
-        const seeded: { table: string; rows: number }[] = [];
-        for (const table of tables) {
-          const rows = this.snapshotRows(store, table);
-          if (rows.length === 0) continue;
-          const result = await liveWrite(table, rows, target);
-          if (result.ok) seeded.push({ table: table.name, rows: rows.length });
-        }
-        await this.recordDatabaseChoice(store, { backend, installedAt: nowIso }, { backend });
-        await this.audit(session.username, "database-install", "local database chosen", true);
-        return { status: 200, json: { ok: true, message: "Local-only database is ready. It is permanent for this website and cannot be changed later in Studio — now create the owner login (stored local-only on this computer).", seeded } };
-      }
-
-      if (backend === "github") {
-        const repo = this.str(body.repo ?? "", "repo", 120).trim();
-        if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-          return { status: 200, json: { ok: false, message: "Enter the repository as owner/repo." } };
-        }
-        const token = typeof body.token === "string" && body.token.trim() !== "" ? body.token.trim() : undefined;
-        if (token && store.setDbCredentials) {
-          await store.setDbCredentials({ backend, githubToken: token, updatedAt: nowIso });
-        }
-        const io = await this.backendIO(store, "github", undefined, { repo, githubToken: token });
-        const seeded: { table: string; rows: number }[] = [];
-        if (io) {
-          for (const table of tables) {
-            const rows = this.snapshotRows(store, table);
-            if (rows.length === 0) continue;
-            const written = await io.write(table, rows);
-            if (written.ok) seeded.push({ table: table.name, rows: rows.length });
-          }
-        }
-        await this.recordDatabaseChoice(store, { backend, repo, installedAt: nowIso }, { backend, repo });
-        await this.audit(session.username, "database-install", `github database chosen (${repo})`, true);
-        return {
-          status: 200,
-          json: {
-            ok: true,
-            message: io ? "GitHub database connected and seeded with your current content." : "GitHub chosen. Add a GitHub token (here or KELIK_GITHUB_TOKEN) so Studio can write updates.",
-            seeded,
-          },
-        };
-      }
-
-      if (backend === "supabase") {
-        const url = this.str(body.url ?? "", "url", 300).trim().replace(/\/+$/, "");
-        const anonKey = this.str(body.anonKey ?? "", "anonKey", 500).trim();
-        const serviceKey = typeof body.serviceKey === "string" && body.serviceKey.trim() !== "" ? body.serviceKey.trim() : undefined;
-        if (!/^https:\/\//.test(url) || anonKey === "") {
-          return { status: 200, json: { ok: false, message: "Enter your Supabase project URL and anon key." } };
-        }
-        if (serviceKey && store.setDbCredentials) {
-          await store.setDbCredentials({ backend, supabaseServiceKey: serviceKey, updatedAt: nowIso });
-        }
-        const raw = store.files().read("kelik.json");
-        if (raw === null) throw new EditorError("KE-PROJECT", "kelik.json not found.");
-        const config = JSON.parse(raw) as Record<string, unknown>;
-        config.supabase = { url, anonKey };
-        config.database = { backend, url, installedAt: nowIso };
-        config.live = { backend, url, anonKey };
-        await store.writeSource("kelik.json", `${JSON.stringify(config, null, 2)}\n`);
-        await this.audit(session.username, "database-install", "supabase database chosen", true);
-        return {
-          status: 200,
-          json: {
-            ok: true,
-            message: "Supabase connected. Create the tables with the SQL Studio shows, turn on Row Level Security, and add the public-read policy — then publish.",
-            checklist: [
-              "Run the generated SQL in Supabase → SQL Editor (kelik db create --backend supabase writes it).",
-              "Row Level Security ON for every table.",
-              "Public SELECT policy only on PUBLIC tables.",
-              "Service key stays on this server — never in website files.",
-            ],
-          },
-        };
-      }
-
-      throw new EditorError("KE-REQUEST", "That database choice was not understood.");
+      return this.installDatabase(store, body, session.username);
     }
-
 
     if (sub === "logins") {
       // One Studio, one website: logins belong to THIS website
@@ -4246,7 +4352,12 @@ export class EditorApi {
           return { status: 200, json: { ok: false, code: "KE-DB-FIRST", message: storage.warning, storage, steps: studioSetupSteps({ backend, hasOwnerLogin: false }) } };
         }
         const accounts = await readAccounts();
-        const username = this.str(body.username, "username", 60).trim();
+        const siteName = typeof body.siteName === "string" && body.siteName.trim() !== "" ? body.siteName.trim().slice(0, 120) : "My Website";
+      const email = typeof body.adminEmail === "string" ? body.adminEmail.trim().slice(0, 200) : "";
+      if (email !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new EditorError("KE-AUTH", "Enter a valid admin email address.");
+      }
+      const username = this.str(body.username, "username", 60).trim();
         if (accounts.some((a) => a.username.toLowerCase() === username.toLowerCase())) {
           return { status: 200, json: { ok: false, message: "That username already exists in this website's Studio." } };
         }

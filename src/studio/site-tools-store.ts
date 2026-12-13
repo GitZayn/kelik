@@ -14,6 +14,7 @@ import { EditorError } from "../editor/edits.js";
 import { buildSite } from "../editor/publish.js";
 import { dedupePlainReasons } from "../editor/plain.js";
 import { STARTER_PATTERNS, insertPattern, saveSectionAsPattern } from "./patterns.js";
+import { applyGlobalCssToSource, globalCssFromSource } from "../global-css.js";
 import { renamePagePermalink } from "./permalinks.js";
 import {
   applyHomepageChoice,
@@ -83,6 +84,19 @@ export function getSiteTools(store: EditorStore): SiteToolsView {
   const { config } = readConfig(store);
   const state = siteToolsFromConfig(config);
   const pages = pageList(store);
+  // Adopt hand-written GLOBALCSS lines into the CSS box when
+  // the project state has none yet, so the next save (even a
+  // menu-only one) re-stamps the same CSS instead of clearing
+  // CSS the owner wrote in source.
+  if ((state.globalStyles.customCss ?? "").trim() === "") {
+    const layout = layoutFile(store);
+    const layoutSource = layout ? store.files().read(layout) : null;
+    const adopted =
+      (layoutSource ? globalCssFromSource(layoutSource) : "") ||
+      pages.map((page) => globalCssFromSource(page.source)).find((css) => css !== "") ||
+      "";
+    if (adopted !== "") state.globalStyles = { ...state.globalStyles, customCss: adopted };
+  }
   return {
     state,
     pages: pages.map(({ file, path, label }) => ({ file, path, label })),
@@ -177,14 +191,20 @@ export async function applySiteTools(
     if (layout && layoutSource !== null) {
       const layoutPage: SiteToolsPage = { file: layout, path: "", label: "Layout", source: layoutSource };
       const appliedLayout = applySiteToolsToPages([layoutPage], nextState, {
-        globalStyles: true, menus: true, widgets: true, settings: false, synced: false,
+        globalStyles: true, globalCss: true, menus: true, widgets: true, settings: false, synced: false,
         knownPagePaths: pages.map((p) => p.path),
       });
       notes.push(...appliedLayout.notes);
       const appliedPages = applySiteToolsToPages(pages, nextState, {
-        globalStyles: false, menus: false, widgets: false, settings: true, synced: true,
+        globalStyles: false, globalCss: false, menus: false, widgets: false, settings: true, synced: true,
         knownPagePaths: pages.map((p) => p.path),
       });
+      // The layout HEAD carries the site-wide CSS; strip any
+      // stale per-page stamp so it cannot override the layout.
+      appliedPages.pages = appliedPages.pages.map((page) => ({
+        ...page,
+        source: applyGlobalCssToSource(page.source, ""),
+      }));
       pages = appliedPages.pages;
       notes.push(...appliedPages.notes.filter((n) => !notes.includes(n)));
       await store.writeSource(layout, appliedLayout.pages[0]?.source ?? layoutSource);

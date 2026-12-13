@@ -161,7 +161,7 @@ export function listMedia(store: EditorStore): MediaEntry[] {
   const sidecar = loadSidecar(store);
   const manifest = loadManifest(store);
   const entries: MediaEntry[] = [];
-  const allAssets = store.listAssets().sort();
+  const allAssets = store.listAssets().filter((p) => p.startsWith("assets/") || p.startsWith("images/")).sort();
   // Variants group under their original even when the manifest is
   // missing/stale (spec 3.18): photo-480.webp is not a second photo.
   const grouped = new Map(groupMediaVariants(allAssets).map((g) => [g.original, g.variants]));

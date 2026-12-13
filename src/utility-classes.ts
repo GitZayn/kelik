@@ -17,9 +17,15 @@
  *   END
  *
  * col-N is N/12 of the row on desktop, col-md-N at tablet widths
- * (761–1024px), col-sm-N at mobile widths (≤760px). A site may still
- * define its own CLASS with the same name in STYLES; its declarations
- * layer over the utility defaults.
+ * (761–1024px), col-sm-N at mobile widths (≤760px). The container
+ * system ships the same way: `.container` (mobile full width,
+ * tablet max 720px, desktop max 1140px, centred), `.container-fluid`,
+ * `.flex-row` and `.flex-col` — the default global CSS, emitted
+ * only for classes a page actually uses. A site may still define
+ * its own CLASS with the same name in STYLES; its declarations
+ * layer over the utility defaults, and the owner's site-wide
+ * custom CSS (Customizer / Global Styles) ships after both and
+ * overrides them.
  */
 import type { ClassDefNode, Prop, SourceSpan } from "./ast.js";
 
@@ -44,6 +50,10 @@ function colProps(n: number): Prop[] {
 }
 
 export const UTILITY_CLASS_NAMES: string[] = [
+  "container",
+  "container-fluid",
+  "flex-row",
+  "flex-col",
   "row",
   ...Array.from({ length: 12 }, (_, i) => `col-${i + 1}`),
   ...Array.from({ length: 12 }, (_, i) => `col-md-${i + 1}`),
@@ -58,6 +68,53 @@ export function isUtilityClass(name: string): boolean {
 
 /** Synthetic class definition for a utility name, or null. */
 export function utilityClassDef(name: string): ClassDefNode | null {
+  // Container system (default global CSS): responsive widths at
+  // Kelik's breakpoints — mobile ≤760px full width, tablet
+  // 761–1024px max 720px, desktop >1024px max 1140px, centred
+  // with side padding. Emitted only when a page uses the class;
+  // the owner's global CSS ships after this and overrides it.
+  if (name === "container" || name === "container-fluid") {
+    const fluid = name === "container-fluid";
+    return {
+      kind: "Class",
+      name,
+      props: [
+        prop("WIDTH", "100%"),
+        ...(fluid ? [] : [prop("MAXWIDTH", "1140px")]),
+        prop("MARGINLEFT", "auto"),
+        prop("MARGINRIGHT", "auto"),
+        prop("PADDINGLEFT", "24px"),
+        prop("PADDINGRIGHT", "24px"),
+      ],
+      variants: {
+        ...(fluid ? {} : { tablet: { props: [prop("MAXWIDTH", "720px")], span: SPAN } }),
+        mobile: {
+          props: [
+            ...(fluid ? [] : [prop("MAXWIDTH", "100%")]),
+            prop("PADDINGLEFT", "16px"),
+            prop("PADDINGRIGHT", "16px"),
+          ],
+          span: SPAN,
+        },
+      },
+      span: SPAN,
+      nameSpan: SPAN,
+    };
+  }
+  if (name === "flex-row" || name === "flex-col") {
+    return {
+      kind: "Class",
+      name,
+      props: [
+        prop("DISPLAY", "flex"),
+        prop("DIRECTION", name === "flex-row" ? "row" : "column"),
+        ...(name === "flex-row" ? [prop("WRAP", "true")] : []),
+      ],
+      variants: {},
+      span: SPAN,
+      nameSpan: SPAN,
+    };
+  }
   if (name === "row") {
     return {
       kind: "Class",

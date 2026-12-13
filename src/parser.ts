@@ -175,7 +175,7 @@ const CONTAINER_PROP_NAMES: ReadonlySet<string> = new Set([
   "ASPECT", "ASPECTMID", "ASPECTSMALL", "POSITION", "SLIDEWIDTH",
   "WRAP", "DOTCOLOR", "DOTACTIVECOLOR", "BTNBACKGROUND", "BTNBORDER",
   "RESULTCOLOR", "METACOLOR", "TAGBACKGROUND", "TAGBORDER", "TAGCOLOR",
-  "TRACKPAD", "MARKER", "STROKE", "GLOW", "BORDERLEFT", "BORDERRIGHT",
+  "TRACKPAD", "MARKER", "MARKERCOLOR", "STROKE", "GLOW", "BORDERLEFT", "BORDERRIGHT",
   "BORDERTOP", "BORDERBOTTOM", "BLUR", "COLUMNS", "CLASS",
   // Spec 3.6 interaction props: element identity, scroll reveal,
   // conditional visibility and initial open/hidden state.

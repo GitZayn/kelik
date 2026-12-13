@@ -20,6 +20,7 @@
 import type { KelikProject, ProjectPageEntry } from "../project.js";
 import { overlayProvider, type FileProvider } from "../editor/model.js";
 import { bodyToKelikLines, dateLabel, excerptFromBody, relFrom } from "./blog.js";
+import { globalCssFromConfigJson, globalCssLines } from "../global-css.js";
 import {
   archivePermalink,
   entryPermalink,
@@ -59,6 +60,8 @@ export interface EntryPagesOptions {
   layout?: string | null;
   /** Absolute site origin for canonical / OG URLs, e.g. https://example.co.uk */
   siteUrl?: string;
+  /** Site-wide custom CSS stamped into generated pages' HEAD. */
+  globalCss?: string;
 }
 
 export interface GeneratedEntryPages {
@@ -129,7 +132,7 @@ function pageSource(
     `// kelik: 3.13`,
     `// ${generatedNote}`,
     `PAGE ${q(title)}`,
-    ...block("HEAD", null, headProps),
+    ...block("HEAD", null, [...headProps, ...globalCssLines(options.globalCss ?? "", "")]),
     ...(options.layout ? [`LAYOUT ${q(options.layout)}`] : []),
     ...block("BODY", null, [
       ...block("MAIN", null, block("SECTION", null, sectionChildren)),
@@ -560,6 +563,7 @@ export function prepareEntryPages(
     siteName: options.siteName ?? project.name,
     siteUrl: options.siteUrl,
     layout,
+    globalCss: options.globalCss ?? globalCssFromConfigJson(files.read("kelik.json")),
   });
   const overlay: Record<string, string> = {};
   for (const page of pages) overlay[page.file] = page.source;

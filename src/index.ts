@@ -839,6 +839,18 @@ export {
   type SyncedUsage,
 } from "./studio/synced-blocks.js";
 export {
+  DEFAULT_GLOBAL_CSS,
+  GLOBAL_CSS_MAX,
+  applyGlobalCssToSource,
+  globalCssFromAst,
+  globalCssFromConfigJson,
+  globalCssFromSource,
+  globalCssHash,
+  globalCssLines,
+  validateGlobalCss,
+  type GlobalCssClaim,
+} from "./global-css.js";
+export {
   FONT_CHOICES,
   GLOBAL_STYLES_DEFAULTS,
   applyGlobalStylesToSource,
@@ -846,6 +858,7 @@ export {
   globalStylesFromSource,
   parseGlobalStyles,
   validateGlobalStyles,
+  type CustomFont,
   type GlobalStyles,
   type SiteIdentity,
 } from "./studio/global-styles.js";
@@ -1022,9 +1035,11 @@ export {
 } from "./studio/site-editor.js";
 export {
   FONT_LIBRARY, searchFonts, findFont, validateFontLibraryEntry,
-  selfHostedFontEntry, applyFontToSource,
+  selfHostedFontEntry, applyFontToSource, inspectFontUpload, customFontEntry,
+  CUSTOM_FONT_MAX_BYTES,
   type FontCategory, type FontSourceKind, type FontSource,
   type FontLibraryEntry, type FontSearchFilters, type ApplyFontOptions,
+  type CustomFontUpload, type CustomFontFormat,
 } from "./studio/font-library.js";
 export {
   SLUG_PATTERN, postDisplayStatus, DISPLAY_STATUS_LABELS,

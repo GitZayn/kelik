@@ -691,15 +691,22 @@ function expandOneInclude(
 
 /** Merge prop lists: layout props first, page props win by name. */
 function mergeProps(base: Prop[], override: Prop[]): Prop[] {
-  const merged = [...base];
+  // Site-wide custom CSS: a page GLOBALCSS set replaces the
+  // layout set whole (never concatenates), so a stale page stamp
+  // cannot double-apply and clearing the layout set clears pages
+  // that carry no set of their own.
+  const baseProps = override.some((p) => p.name === "GLOBALCSS")
+    ? base.filter((p) => p.name !== "GLOBALCSS")
+    : base;
+  const merged = [...baseProps];
   for (const prop of override) {
     // Spec 3.20.4: repeatable head extras merge by identity
     // (LINK rel+href, META key, FOOTERLINK label+href), so a
     // layout's site-wide entries survive and a page entry with
     // the same identity wins. FOOTERTEXT lines accumulate.
-    const repeatable = ["LINK", "META", "FOOTERLINK", "FOOTERTEXT"].includes(prop.name);
+    const repeatable = ["LINK", "META", "FOOTERLINK", "FOOTERTEXT", "GLOBALCSS"].includes(prop.name);
     const index = repeatable
-      ? prop.name === "FOOTERTEXT"
+      ? prop.name === "FOOTERTEXT" || prop.name === "GLOBALCSS"
         ? -1
         : merged.findIndex(
             (p) => p.name === prop.name && p.arg === prop.arg && (prop.name === "META" || p.value === prop.value),
@@ -1055,7 +1062,11 @@ function markLayoutNavActive(nodes: BodyNode[], layoutFile: string | null, pageP
       if (node.kind === "Link" && inNav && node.span.file === layoutFile) {
         const url = getProp(node.props, "URL");
         if (url && typeof url.value === "string") {
-          const isCurrent = normalizePagePath(url.value) === current;
+          // External URLs are never the current page: stripping the
+          // host would turn https://facebook.com/ into index.html
+          // and mark every social link aria-current on the home page.
+          const isExternal = /^[a-z][a-z0-9+.-]*:/i.test(url.value.trim()) || url.value.trim().startsWith("//");
+          const isCurrent = !isExternal && normalizePagePath(url.value) === current;
           const activeIndex = node.props.findIndex((p) => p.name === "ACTIVE");
           if (isCurrent) {
             if (activeIndex >= 0) node.props[activeIndex] = { name: "ACTIVE", value: true, span: url.span };
