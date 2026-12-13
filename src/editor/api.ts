@@ -125,7 +125,7 @@ import {
   moveBlock,
   removeBlock,
 } from "../builder/kelik-builder.js";
-import { applyCustomCss, listSiteClasses, readCustomCss, setSectionClasses, setSectionId, setSectionText } from "../builder/studio-core.js";
+import { CSS_PANEL_GROUPS, applyCssPanelProps, applyCustomCss, applyElementCss, copySection, getSectionStyleProps, listNavigator, pasteSection, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionText, type CssPanelDevice } from "../builder/studio-core.js";
 import {
   applyPluginSettings,
   inspectPluginFromRegistry,
@@ -1869,6 +1869,25 @@ export class EditorApi {
      nodes); every operation writes through the build gate and
      publish stays verify-gated on the Publish screen. */
 
+  /** Builder blocks enriched with per-device CSS panel values. */
+  private builderBlocks(source: string) {
+    return listBlocks(source).map((b) => {
+      let styles: Record<string, Record<string, string>> = { desktop: {}, tablet: {}, mobile: {}, hover: {} };
+      let elementCss: Record<string, string> = { desktop: "", tablet: "", mobile: "", hover: "" };
+      try {
+        const sp = getSectionStyleProps(source, b.index);
+        styles = { desktop: sp.base, tablet: sp.tablet, mobile: sp.mobile, hover: sp.hover };
+        elementCss = {
+          desktop: readElementCss(source, b.index, "desktop"),
+          tablet: readElementCss(source, b.index, "tablet"),
+          mobile: readElementCss(source, b.index, "mobile"),
+          hover: readElementCss(source, b.index, "hover"),
+        };
+      } catch { /* non-container block: no CSS panel values */ }
+      return { ...b, styles, elementCss, navigator: listNavigator(source)[b.index]?.children ?? [] };
+    });
+  }
+
   private builderPage(store: EditorStore, file: string): { file: string; path: string; label: string; source: string } {
     const project = store.project();
     const pages = project.pages.length > 0
@@ -1902,7 +1921,8 @@ export class EditorApi {
           ok: true,
           pages,
           page: { file: page.file, path: page.path, label: page.label },
-          blocks: listBlocks(page.source),
+          blocks: this.builderBlocks(page.source),
+          cssGroups: CSS_PANEL_GROUPS,
           palette: BLOCK_PALETTE.map((b) => ({
             id: b.id, name: b.name, description: b.description, category: b.category,
           })),
@@ -1914,7 +1934,7 @@ export class EditorApi {
 
     if (sub === "op" && req.method === "POST") {
       const body = this.bodyObject(req, [
-        "file", "op", "blockId", "index", "to", "props", "path", "value", "source",
+        "file", "op", "blockId", "index", "to", "props", "path", "value", "source", "device",
       ]);
       const page = this.builderPage(store, safeRelPath(this.str(body.file, "file", 300)));
       const op = this.str(body.op, "op", 32);
@@ -1926,6 +1946,10 @@ export class EditorApi {
             typeof body.to === "number" ? body.to : undefined).source;
         } else if (op === "move") {
           next = moveBlock(page.source, index, typeof body.to === "number" ? body.to : index);
+        } else if (op === "copy") {
+          return { status: 200, json: { ok: true, fragment: copySection(page.source, index) } };
+        } else if (op === "paste") {
+          next = pasteSection(page.source, this.str(body.value, "value", 100000), index + 1);
         } else if (op === "duplicate") {
           next = duplicateBlock(page.source, index);
         } else if (op === "remove") {
@@ -1944,6 +1968,24 @@ export class EditorApi {
           next = setSectionClasses(page.source, index, this.str(body.value, "value", 300));
         } else if (op === "id") {
           next = setSectionId(page.source, index, this.str(body.value, "value", 120));
+        } else if (op === "css-panel" || op === "element-css") {
+          const deviceRaw = typeof body.device === "string" ? body.device : "desktop";
+          if (!["desktop", "tablet", "mobile", "hover"].includes(deviceRaw)) {
+            throw new EditorError("KE-BUILDER", "That device was not understood.");
+          }
+          const device = deviceRaw as CssPanelDevice;
+          if (op === "element-css") {
+            next = applyElementCss(page.source, index, this.str(body.value, "value", 20000), device);
+          } else {
+            if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
+              throw new EditorError("KE-BUILDER", "Block settings were not understood.");
+            }
+            const props: Record<string, string> = {};
+            for (const [key, value] of Object.entries(body.props as Record<string, unknown>)) {
+              props[key] = this.str(value, key, 200);
+            }
+            next = applyCssPanelProps(page.source, index, props, device);
+          }
         } else if (op === "custom-css") {
           next = applyCustomCss(page.source, this.str(body.value, "value", 20000));
         } else if (op === "text") {
@@ -1962,7 +2004,7 @@ export class EditorApi {
       await this.audit(session.username, "builder-op", `Builder ${op} on ${page.file}`);
       return {
         status: 200,
-        json: { ok: true, draft: true, blocks: listBlocks(next), source: page.source },
+        json: { ok: true, draft: true, blocks: this.builderBlocks(next), customCss: readCustomCss(next), source: page.source },
       };
     }
 
