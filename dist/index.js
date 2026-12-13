@@ -39,8 +39,12 @@ export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProjec
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
-export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, SPACING_UNITS, applyCssPanelProps, getElementStyleProps, getElementVisibility, isStyleableKind, setElementClasses, setElementId, setElementProp, setElementVisibility, spacingProps, spacingSides, applyCustomCss, applyElementCss, preserveLayerMeta, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
+export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, DISPLAY_PANEL_FIELDS, applyDisplayProps, FONT_PANEL_OPTIONS, SPACING_UNITS, getElementAttrs, gradientValue, parseGradientValue, setElementAttrs, applyCssPanelProps, getElementStyleProps, getElementVisibility, isStyleableKind, setElementClasses, setElementId, setElementProp, setElementVisibility, spacingProps, spacingSides, applyCustomCss, applyElementCss, preserveLayerMeta, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, uniquifyFragmentIds, validateClassNames, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
+// Display conditions + popup rules: SHOWWHEN/HIDEWHEN targeting
+// (compile-time where known, runtime where visitor-dependent)
+// and MODAL popup triggers/frequency/device/referrer/schedule.
+export { DISPLAY_KEYS, PAGE_TYPES, DEVICE_KINDS, POPUP_PROP_NAMES, parseDisplayCondition, formatDisplayCondition, evaluateDisplay, deviceForWidth, pageTypeFromPath, parsePopupTriggers, parsePopupFrequency, parsePopupDevices, parsePopupReferrers, parsePopupSchedule, frequencyAllows, } from "./display/model.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
 export { BLOCK_PALETTE, BuilderHistory, SPACING_SCALE, addBlock, applyBlockProps, builderBlock, canRollback, contrastVerdict, createVersionHistory, duplicateBlock, listBlocks, moveBlock, parseSpacing, publishGate, publishVersion, removeBlock, rollbackVersion, saveVersion, setBlockImageAlt, snapSpacing, validateBlockProps, } from "./builder/kelik-builder.js";
@@ -65,6 +69,7 @@ export { addOrderNoteInStudio, addProductToSource, assertCanChangePayments, asse
 export { SMTP_ENV_VARS, checkPropagation, compareKelikVersions, domainDnsRecords, fetchLatestVersion, groupMediaVariants, isValidDomain, normaliseDomain, orderConfirmationMessage, sendMailViaBackend, smtpEnvBlock, teamInviteMessage, testEmailMessage, updateStatus, validateSmtpSettings, } from "./studio/ops.js";
 export { HEAD_FOOTER_EMPTY, applyHeadFooterToSource, headFooterFromSource, headFooterLines, validateHeadFooterData, } from "./studio/head-footer-pure.js";
 export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
+export { THEME_MANAGED_CLASSES, applyThemeStructureToSource, installThemeStyles, themeChromeColoursOf, themeClassSpecs, themeMediaBackgroundOf, themeStructureOf, themeStylesBlockText, } from "./studio/theme-apply.js";
 // Kelik CMS/Studio layer: form inbox + version history (3.20),
 // built on the language — pure, browser-safe. Enquiries are
 // labelled local vs backend honestly (a Web3Forms form delivers
