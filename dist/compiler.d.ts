@@ -38,6 +38,7 @@ import { type ProofRecord } from "./proof.js";
 import { type ExpandOptions } from "./expand.js";
 import type { LiveProjectConfig, LiveRow } from "./live/model.js";
 import { type AssetManifest } from "./assets/manifest.js";
+import { type DisplayContext } from "./display/model.js";
 import { type PageWeight } from "./budget.js";
 export type { Target };
 export type { ExpandOptions, IncludeResolver, LayoutResolver, ProjectPage, ResolvedFile } from "./expand.js";
@@ -143,6 +144,16 @@ export interface CompileOptions {
      * compiles: budget then caps document + manifest bytes only.
      */
     assetSizes?: Record<string, number>;
+    /**
+     * Display conditions (SHOWWHEN/HIDEWHEN): facts about this
+     * page the compiler may decide conditions against — page
+     * type, path, categories, tags, author. Project/template
+     * builds supply these per page (e.g. a post's categories);
+     * author falls back to HEAD AUTHOR and page type/path to the
+     * known page path. Visitor clauses (user/device/referrer/
+     * campaign/date) always stay runtime conditions.
+     */
+    displayContext?: DisplayContext;
 }
 export interface CompileStats {
     /** UTF-8 byte size of the output document. */

@@ -399,6 +399,12 @@ export function deriveInteractions(doc, target) {
             kinds.add("autotabs");
         if (countOf(/data-fx-words=/g) > 0)
             kinds.add("words");
+        const display = countOf(/data-kelik-display=/g);
+        if (display > 0)
+            kinds.add("display");
+        if (countOf(/data-kelik-popup=/g) > 0)
+            kinds.add("popup");
+        count += display;
         count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
     }
     else {
@@ -478,6 +484,12 @@ export function deriveInteractions(doc, target) {
             kinds.add("autotabs");
         if (countOf(/"wr":1/g) > 0)
             kinds.add("words");
+        const display = countOf(/"dsp":/g);
+        if (display > 0)
+            kinds.add("display");
+        if (countOf(/"pop":/g) > 0)
+            kinds.add("popup");
+        count += display;
         count += counter + wizard + mega + consent + top + steps + mosaic + hover + videobg + lightbox + peek + sticky + shop;
     }
     return { kinds: [...kinds].sort(), count };

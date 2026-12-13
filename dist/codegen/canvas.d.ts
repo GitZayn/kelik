@@ -238,6 +238,10 @@ export interface IxFields {
     sif?: [string, string, string];
     /** Accessible name override (ARIA prop). */
     aria?: string;
+    /** Display-condition payload (SHOWWHEN/HIDEWHEN runtime remainder), JSON. */
+    dsp?: string;
+    /** Popup trigger/rules payload (MODAL only), JSON. */
+    pop?: string;
 }
 /** Spec 3.11 effects carried by a box scene node. */
 export interface FxScene {
