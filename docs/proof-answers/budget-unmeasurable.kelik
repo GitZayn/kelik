@@ -1,0 +1,16 @@
+// kelik: 3.20
+PAGE "Budget"
+HEAD
+    TITLE "Budget"
+    BUDGET "100KB"
+END HEAD
+BODY
+    MAIN
+        H1 "Budget"
+        IMAGE
+            SOURCE "missing-photo.jpg"
+            ALT "A photo that is not on disk"
+        END IMAGE
+    END MAIN
+END BODY
+END PAGE

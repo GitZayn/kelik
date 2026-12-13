@@ -1,0 +1,4 @@
+examples/plain.kelik:6:1: warning KL3053: Page has no MAIN landmark: wrap the main content in MAIN so assistive technology can jump straight to it
+    BODY
+    ^^^^
+Compiled examples/plain.kelik -> /tmp/kelik-proof/plain-canvas.html (33071 bytes, canvas target)

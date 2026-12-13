@@ -1,0 +1,3 @@
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:5:5: error KL3022: Budget exceeded: html page weight cannot be verified against the 100,000 bytes budget: referenced local file(s) missing-photo.jpg were not found to measure. Add the file(s) or remove the reference(s). Largest known contributors: proof 1,297 bytes, css 859 bytes, body 225 bytes, shell 175 bytes
+        BUDGET "100KB"
+        ^^^^^^^^^^^^^^

@@ -1,0 +1,16 @@
+// kelik: 3.20
+PAGE "Contrast"
+HEAD
+    TITLE "Contrast"
+END HEAD
+STYLE
+    BACKGROUND "#FFFFFF"
+    COLOR "#172B4D"
+END STYLE
+BODY
+    MAIN
+        H1 "Readable"
+        P "Dark text on white."
+    END MAIN
+END BODY
+END PAGE

@@ -1,0 +1,46 @@
+=== price-mismatch ===
+/tmp/kelik-proof/cases/price-mismatch.kelik:15:31: error KL3162: PRODUCT "mug": CHECKOUTPRICE "15.00" differs from PRICE "12.50" — the price shown must be the price charged
+                    CHECKOUTPRICE "15.00"
+                                  ^^^^^^^
+exit:1
+=== stock-zero ===
+Compiled /tmp/kelik-proof/cases/stock-zero.kelik -> /tmp/kelik-proof/cases/stock-zero.html (36063 bytes, html target)
+exit:0
+=== budget-unmeasurable ===
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:10:15: error KL2001: Expected end of line after IMAGE, found string "missing-photo.jpg"
+            IMAGE "missing-photo.jpg" ALT "A photo that is not on disk"
+                  ^^^^^^^^^^^^^^^^^^^
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:11:9: error KL2005: END name mismatch: expected END IMAGE, found END MAIN
+        END MAIN
+            ^^^^
+    yours → fixed (Change END MAIN to END IMAGE):
+      -     END MAIN
+      +     END IMAGE
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:12:5: error KL2005: END name mismatch: expected END MAIN, found END BODY
+    END BODY
+        ^^^^
+    yours → fixed (Change END BODY to END MAIN):
+      - END BODY
+      + END MAIN
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:13:5: error KL2005: END name mismatch: expected END BODY, found END PAGE
+    END PAGE
+        ^^^^
+    yours → fixed (Change END PAGE to END BODY):
+      - END PAGE
+      + END BODY
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:2:1: error KL2002: Unclosed PAGE block: missing END PAGE
+    PAGE "Budget"
+    ^^^^
+    yours → fixed (Close the PAGE block with END PAGE):
+      + END PAGE
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:10:9: error KL3002: Missing required property SOURCE in IMAGE
+            IMAGE "missing-photo.jpg" ALT "A photo that is not on disk"
+            ^^^^^
+    yours → fixed (Add SOURCE "image.jpg" to IMAGE):
+      +     SOURCE "image.jpg"
+/tmp/kelik-proof/cases/budget-unmeasurable.kelik:10:9: error KL3014: IMAGE missing ALT text: add ALT describing the image for screen-reader users (ALT "" only if purely decorative)
+            IMAGE "missing-photo.jpg" ALT "A photo that is not on disk"
+            ^^^^^
+    yours → fixed (Add ALT "…" describing the image (ALT "" only if purely decorative)):
+      +     ALT ""
+exit:1

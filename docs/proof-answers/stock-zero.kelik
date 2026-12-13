@@ -1,0 +1,20 @@
+// kelik: 3.20
+PAGE "home"
+HEAD
+    TITLE "Mug Shop"
+END HEAD
+BODY
+    MAIN
+        H1 "Mug Shop"
+        SHOP "main"
+            CURRENCY "£"
+            COD TRUE
+            PRODUCT "plate"
+                NAME "Plate"
+                PRICE "8.00"
+                STOCK "0"
+            END PRODUCT
+        END SHOP
+    END MAIN
+END BODY
+END PAGE

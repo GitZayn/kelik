@@ -89,6 +89,7 @@ const STUDIO_BROWSER_FILES = new Set([
   "studio/users.js", "studio/comments.js", "studio/posts-depth.js", "studio/media-depth.js", "studio/site-transfer.js",
   "studio/builder-remaining.js", "studio/dashboard.js", "studio/content-types.js", "studio/media-edit.js",
   "studio/theme-library.js", "studio/theme-apply.js", "studio/site-editor.js", "studio/font-library.js", "studio/posts-admin.js",
+  "studio/header-footer-builder.js",
 ]);
 function isPruned(file) {
   const rel = relative(distDir, file).split("\\").join("/");
@@ -292,7 +293,7 @@ const PATCHES = {
           // Keep in step with STUDIO_BROWSER_FILES above: stripping an
           // export app.js imports (theme-apply.js) kills the whole
           // hosted Studio module at load — live shell, no app.
-          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js|inbox\.js|versions\.js|head-footer-pure\.js|badge-pure\.js|seo\.js|booking\.js|form-builder\.js|content-api\.js|site-health\.js|source-blocks\.js|patterns\.js|synced-blocks\.js|global-styles\.js|site-menus\.js|widgets\.js|site-settings\.js|permalinks\.js|site-tools\.js|users\.js|comments\.js|posts-depth\.js|media-depth\.js|site-transfer\.js|builder-remaining\.js|dashboard\.js|content-types\.js|media-edit\.js|theme-library\.js|theme-apply\.js|site-editor\.js|font-library\.js|posts-admin\.js)/.test(line),
+          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js|inbox\.js|versions\.js|head-footer-pure\.js|badge-pure\.js|seo\.js|booking\.js|form-builder\.js|content-api\.js|site-health\.js|source-blocks\.js|patterns\.js|synced-blocks\.js|global-styles\.js|site-menus\.js|widgets\.js|site-settings\.js|permalinks\.js|site-tools\.js|users\.js|comments\.js|posts-depth\.js|media-depth\.js|site-transfer\.js|builder-remaining\.js|dashboard\.js|content-types\.js|media-edit\.js|theme-library\.js|theme-apply\.js|site-editor\.js|font-library\.js|posts-admin\.js|header-footer-builder\.js)/.test(line),
       )
       .join("\n"),
   "project.js": (source) => {
@@ -450,7 +451,7 @@ if (problems.length > 0) {
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
-for (const name of ["index.html", "app.js", "admin-shell.js", "parity-screens.js", "parity-remaining.js", "site-tools.js", "studio.css", "builder.js", "builder.css"]) {
+for (const name of ["index.html", "app.js", "admin-shell.js", "parity-screens.js", "parity-remaining.js", "site-tools.js", "studio.css", "builder.js", "builder.css", "header-footer-builder-ui.js"]) {
   const from = join(studioDir, name);
   if (!existsSync(from)) throw new Error(`studio/${name} is missing`);
   copyFileSync(from, join(outDir, name));

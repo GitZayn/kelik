@@ -1,0 +1,295 @@
+
+> kelik@3.20.11 test
+> vitest run
+
+
+ RUN  v2.1.9 /home/hatch/workspace/kelik
+
+ ✓ tests/parity-dashboard-content.test.ts (43 tests) 124ms
+ ✓ tests/guarantees.test.ts (48 tests) 1922ms
+ ✓ tests/data-seal.test.ts (22 tests) 7825ms
+   ✓ sealed-box crypto (Node WebCrypto) > wrong password fails closed on aes-gcm values; sealed values refuse password decryption 396ms
+   ✓ sealed PR submissions (mock GitHub) > branch payload and PR text contain no plaintext PRIVATE substring 326ms
+   ✓ browser runtime ↔ Node interop (executed runtime string) > PR submit seals in the runtime; owner unlock with seal key unseals and re-encrypts 2031ms
+   ✓ kelik db seal lifecycle > db unseal converts sealed submissions to password encryption 1423ms
+   ✓ kelik db seal lifecycle > db unseal fails closed on a wrong seal key or wrong password 1343ms
+   ✓ kelik db seal lifecycle > sealkey export/import round-trips and refuses a mismatched key 382ms
+   ✓ kelik db seal lifecycle > sealkey --regen refuses while sealed submissions are pending, then rotates 911ms
+ ✓ tests/fullstack.test.ts (28 tests) 18303ms
+   ✓ Full-stack language surface > compiles the full-stack page clean on both targets 405ms
+   ✓ kelik db create (full-stack outputs) > writes migration, function scaffolds, API.md and an honest guide 3896ms
+   ✓ Full-stack runtime end-to-end (mock) > customer A sees only their own orders; customer B's stay invisible 1697ms
+   ✓ Full-stack runtime end-to-end (mock) > owner sees every order with joined name + phone; pagination pages server-side 1996ms
+   ✓ Full-stack runtime end-to-end (mock) > server-side search narrows the board to matching rows 342ms
+ ✓ tests/studio-power.test.ts (31 tests) 14917ms
+   ✓ themes (spec 3.13) > planTheme remaps layout role tokens and previews compile 387ms
+   ✓ blog CMS (spec 3.13) > drafts and scheduled posts never leak into any output 571ms
+   ✓ blog CMS (spec 3.13) > post pages carry BlogPosting JSON-LD and verify clean 387ms
+   ✓ media library (spec 3.13) > rejects SVG, junk and polyglot uploads 974ms
+   ✓ media library (spec 3.13) > uploads gain variants and compiled pages emit srcset 1533ms
+   ✓ media library (spec 3.13) > delete warns where used, force deletes, alt flags missing 576ms
+   ✓ media library (spec 3.13) > crop-replace keeps the path and regenerates variants 1910ms
+   ✓ extensions (spec 3.13) > install → insert → settings → uninstall guard → force uninstall 801ms
+   ✓ extensions (spec 3.13) > a setting that breaks the proof is refused and rolled back (KL3134) 617ms
+   ✓ Studio Power API (spec 3.13) > new routes require auth + CSRF and reject unknown fields 2032ms
+   ✓ Studio Power API (spec 3.13) > theme apply + blog publish flow end to end, scheduled post withheld 2693ms
+   ✓ Studio Power API (spec 3.13) > media upload + extension install through the API 1908ms
+ ✓ tests/layout.test.ts (26 tests) 2096ms
+   ✓ layout proof and determinism > proof verification passes on the layout example for both targets 389ms
+   ✓ layout proof and determinism > layout output is deterministic 417ms
+ ✓ tests/shop-319.test.ts (26 tests) 1475ms
+   ✓ 3.19 language constructs > compiles full shop to HTML + canvas, mirror-exact, verify passes 611ms
+   ✓ Studio (CMS layer): customers, reports, source editing > Studio source edits preserve variations and pass the build gate 325ms
+ ✓ tests/database.test.ts (20 tests) 2204ms
+   ✓ database choice: Studio API > install → publish sync → migrate, with no credential in published files 2077ms
+ ✓ tests/budget-proof.test.ts (40 tests) 2220ms
+   ✓ budget contract (KL3021/KL3022/KL3023) > compiles within budget on both targets 475ms
+ ✓ tests/studio-growth.test.ts (26 tests) 623ms
+ ✓ tests/site-tools.test.ts (20 tests) 1812ms
+   ✓ sections / patterns library > starter packs cover hero, pricing, FAQ and CTA and compile clean 883ms
+   ✓ editor Studio store layer + publish output > applies behind the build gate, persists kelik.json, publishes redirects 315ms
+ ✓ tests/a11y.test.ts (36 tests) 187ms
+ ✓ tests/edit-mode.test.ts (20 tests) 2604ms
+   ✓ edit-mode emission > compile --edit (options.edit) emits a canvas edit page with toolbar, source and span map 301ms
+ ✓ tests/parity-remaining-model.test.ts (31 tests) 796ms
+ ✓ tests/interactions.test.ts (38 tests) 935ms
+ ✓ tests/builder.test.ts (37 tests) 3122ms
+   ✓ block palette > every block inserts as one block and compiles with zero errors 2520ms
+ ✓ tests/plugins-sdk.test.ts (20 tests) 8774ms
+   ✓ scaffold → test → install → use → uninstall > scaffold passes the gauntlet out of the box 1488ms
+   ✓ scaffold → test → install → use → uninstall > installs, inserts, builds, and uninstalls cleanly (data kept by default) 1603ms
+   ✓ scaffold → test → install → use → uninstall > uninstall with deleteData removes the data page too 380ms
+   ✓ scaffold → test → install → use → uninstall > refuses the same version with different bytes (hash pinning) 607ms
+   ✓ marketplace > community badge needs explicit acknowledgement 406ms
+   ✓ Studio API (spec 3.15) > inspect → approve → install → list → uninstall over the API, CSRF enforced 2806ms
+   ✓ bundled examples > opening-hours passes the gauntlet 580ms
+ ✓ tests/studio-parity-depth.test.ts (19 tests) 3441ms
+   ✓ users, roles and capabilities > invited/disabled DB logins cannot sign in 811ms
+   ✓ API wiring (editor Studio) > users invite/accept, comments, posts depth, media depth, transfer 2592ms
+ ✓ tests/figma.test.ts (11 tests) 898ms
+   ✓ figma mapping > maps multiple top-level frames to multiple pages 495ms
+ ✓ tests/live-data.test.ts (33 tests) 2116ms
+ ✓ tests/editor-security.test.ts (27 tests) 26376ms
+   ✓ P0-1 credential stuffing defences > throttles after 5 failures and locks the account 3765ms
+   ✓ P0-1 credential stuffing defences > login errors are generic and identical 1821ms
+   ✓ P0-1 credential stuffing defences > MFA is mandatory: correct password without a valid code cannot log in; codes cannot replay 2579ms
+   ✓ P0-2 stored XSS defences > payloads in editable text render inert in the published site 3328ms
+   ✓ P0-2 stored XSS defences > payloads in DATA fields and alt text render inert 3205ms
+   ✓ P0-2 stored XSS defences > javascript: and data: URLs are rejected in link fields and DATA URL fields 882ms
+   ✓ P0-2 stored XSS defences > admin preview cannot be broken out of by </script> in text 787ms
+   ✓ P0-3 cross-tenant IDOR > a per-site session cannot touch another site 820ms
+   ✓ P0-3 cross-tenant IDOR > unauthenticated requests are rejected everywhere 697ms
+   ✓ P0-8 CSRF and step-up publish > mutations without the CSRF token fail 885ms
+   ✓ P0-8 CSRF and step-up publish > cross-site POST (foreign Origin) fails even with a token 511ms
+   ✓ P0-8 CSRF and step-up publish > publish requires step-up re-auth after 5 minutes 1307ms
+   ✓ session + request hardening > session cookie is HttpOnly + SameSite + Secure on https 684ms
+   ✓ session + request hardening > password change invalidates all sessions 1515ms
+   ✓ session + request hardening > prototype pollution keys are rejected 597ms
+   ✓ session + request hardening > path traversal is rejected on writes and assets 797ms
+   ✓ session + request hardening > admin config and published files contain no secrets 1018ms
+   ✓ session + request hardening > hostile edit is blocked at save with a plain-language reason (bad colour token) 674ms
+ ✓ tests/canvas.test.ts (36 tests) 348ms
+ ✓ tests/cli.test.ts (32 tests) 6191ms
+   ✓ kelik assets + compile --assets (spec 3.7) > generates variants + manifest, then compile emits srcset 1134ms
+   ✓ kelik assets + compile --assets (spec 3.7) > processes png+webp files passed directly (not 0 images) 1369ms
+   ✓ kelik assets + compile --assets (spec 3.7) > processes an image directory with no Kelik project, without re-processing variants 2030ms
+   ✓ kelik assets + compile --assets (spec 3.7) > finds images passed via USE props and installed component defaults 1167ms
+ ✓ tests/studio-shop-editor.test.ts (12 tests) 4423ms
+   ✓ editor Studio shop routes > sidebar always carries Shop; setup flow enables, sells, ships, taxes 1903ms
+   ✓ editor Studio pages + Builder > adds an About page, edits it in Builder, nav shows both, delete is link-guarded 886ms
+   ✓ database risk alerts > export works; database locked — switch/disconnect refused (3.20.5) 686ms
+   ✓ layout themes + import > imports a theme zip, refuses unsafe zips, applies with risk confirm 919ms
+ ✓ tests/data-security.test.ts (26 tests) 4672ms
+   ✓ format v2 encryption (audit E1–E5) > round-trips and binds ciphertext to repo/table/record/field (AAD) 676ms
+   ✓ format v2 encryption (audit E1–E5) > never reuses an IV across 1000 encryptions 696ms
+   ✓ format v2 encryption (audit E1–E5) > pads plaintext so ciphertext length leaks less 309ms
+   ✓ format v2 encryption (audit E1–E5) > separates keys by purpose: the token key cannot open field ciphertext 489ms
+   ✓ format v2 encryption (audit E1–E5) > still decrypts legacy v1 values and upgrades them on rotation 709ms
+   ✓ format v2 encryption (audit E1–E5) > verifier proves the password and rejects a wrong one 809ms
+   ✓ runtime rendering safety (audit T1/XSS) > compiled data pages verify, and verify rejects an innerHTML sink 417ms
+ ✓ tests/voice.test.ts (37 tests) 1608ms
+ ✓ tests/editor.test.ts (10 tests) 6899ms
+   ✓ editor publish pipeline > builds + verifies the fixture site 592ms
+   ✓ editor publish pipeline > publish writes dist + admin + headers, rollback restores byte-identical output 2326ms
+   ✓ editor publish pipeline > publish gate blocks a broken source and leaves dist untouched 966ms
+   ✓ studio server (HTTP) > serves UI + API, creates a site from a brief, publishes it 2501ms
+ ✓ tests/figma-import-fixes.test.ts (14 tests) 6303ms
+   ✓ figma import defect fixes > the mapped project builds 599ms
+   ✓ QA image + spacing false positives > lazy images that exist load clean; full-bleed section is not a spacing fail 5687ms
+ ✓ tests/parity-remaining-language.test.ts (25 tests) 1677ms
+   ✓ QUERY loop > is deterministic and formats idempotently 339ms
+ ✓ tests/supabase.test.ts (27 tests) 10295ms
+   ✓ Supabase language surface > restaurant demo compiles clean on both targets 579ms
+   ✓ Supabase runtime end-to-end (mock) > owner sign-in reveals the queue; approve moves the order to the kitchen 1826ms
+ ✓ tests/agent.test.ts (25 tests) 614ms
+ ✓ tests/plugins-malicious.test.ts (22 tests) 2129ms
+   ✓ injection through settings stays inert > hostile setting values never become executable 1408ms
+ ✓ tests/sql-connectors.test.ts (10 tests) 14123ms
+   ✓ SQL language surface > compiles MYSQL + DATASTATS to a SQL-runtime page 337ms
+   ✓ generated API core (mock SQL executor) > MySQL: login, queue moderation, PRIVATE stripping, stats, parameterized search 1601ms
+   ✓ generated API core (mock SQL executor) > PostgreSQL: $n placeholders and owner-row isolation 2787ms
+   ✓ SQL admin end-to-end (generated API + runtime) > owner logs in, approves the pending order, stats update 2203ms
+ ✓ tests/mcp.test.ts (20 tests) 8522ms
+   ✓ MCP tools > kelik_explain covers codes, constructs and source walkthroughs 400ms
+   ✓ MCP tools > kelik_generate runs brief → generate → repair → QA end to end 4693ms
+   ✓ MCP stdio subprocess > committed dist is complete: every relative import resolves 1111ms
+   ✓ MCP stdio subprocess > serves a full session over real stdio 1336ms
+ ✓ tests/studio-fixes-3206.test.ts (10 tests) 9017ms
+   ✓ fix 3: database first, then owner login > permanent and local-only acknowledgements are required; choice is returned 2526ms
+   ✓ fix 3: database first, then owner login > owner login cannot be created before the database, even with a local-only tick 2664ms
+   ✓ fix 4: Local copy and the database lock > re-installing the same kind is locked too; export/import still work 1008ms
+   ✓ fix 5: Form Inbox in editor Studio > local inbox: list, status, risk-gated delete, then empty 925ms
+   ✓ fix 5: Form Inbox in editor Studio > no database yet: honest empty inbox pointing at database setup 759ms
+   ✓ fix 5: Form Inbox in editor Studio > MySQL inbox reads kelik_form_inbox and deletes with a bound parameter 937ms
+ ✓ tests/fitlab.test.ts (28 tests) 996ms
+   ✓ fitlab pack compiles + verifies on both targets > compiles the gym page and verify passes (html + canvas) 394ms
+   ✓ fitlab pack compiles + verifies on both targets > records every fitlab kind in the proof interactions claim 341ms
+ ✓ tests/explain.test.ts (22 tests) 5222ms
+   ✓ explain: walkthrough content > reports the page's real facts in text form 1100ms
+   ✓ explain: walkthrough content > summarises top-level blocks in one sentence each 355ms
+   ✓ explain: walkthrough content > builds the heading outline, stats, tables and forms inventory 401ms
+   ✓ explain: suggestions from real checks > suggests acting on thin budget headroom 354ms
+   ✓ explain: JSON schema and determinism > is deterministic: two runs produce identical JSON 868ms
+ ✓ tests/forms.test.ts (16 tests) 1307ms
+ ✓ tests/data.test.ts (26 tests) 6092ms
+   ✓ Kelik Data parsing > accepts GITHUB as a prop line inside DATA 742ms
+   ✓ Kelik Data compiler enforcement > fails the build for PRIVATE fields in a public repository (KL3033) 302ms
+   ✓ Kelik Data codegen + proof > compiles and verifies on the canvas target with DOM panels 618ms
+   ✓ Kelik Data codegen + proof > is deterministic 1068ms
+   ✓ Kelik Data codegen + proof > explain describes the data tables and encryption 614ms
+   ✓ Kelik Data encryption > fails to decrypt with the wrong password or repository salt 597ms
+   ✓ Kelik Data GitHub writes (mock API) > writes a table file and merges through a SHA conflict 368ms
+ ✓ tests/lsp.test.ts (23 tests) 470ms
+ ✓ tests/custom.test.ts (20 tests) 1303ms
+   ✓ CUSTOM: canvas target > renders a labelled placeholder, never executes, verify PASSes 307ms
+ ✓ tests/registry.test.ts (17 tests) 2245ms
+   ✓ install + USE > compiles a page that USEs the installed component 589ms
+   ✓ install + USE > every built-in component compiles standalone via USE 1048ms
+ ✓ tests/studio-318.test.ts (19 tests) 1923ms
+   ✓ studio shop editing (3.18) > adds a product that compiles clean 535ms
+   ✓ studio shop editing (3.18) > edits and deletes a product by SKU 432ms
+ ✓ tests/tutorial-layout.test.ts (19 tests) 1489ms
+   ✓ canvas target: tutorial layout > emits sidebar, code, table and dark-button scene data 506ms
+ ✓ tests/studio-inbox-versions.test.ts (11 tests) 2114ms
+   ✓ editor rollback verify gate > a version that no longer verifies keeps the current sources + dist 1922ms
+ ✓ tests/multipage.test.ts (20 tests) 693ms
+ ✓ tests/fmt.test.ts (59 tests) 3926ms
+   ✓ fmt: every example file is stable > layout.kelik: format → reparse → same diagnostics; format twice → identical 321ms
+   ✓ fmt: every example file is stable > restaurant/restaurant.kelik: format → reparse → same diagnostics; format twice → identical 342ms
+   ✓ fmt: every example file is stable > tutorial.kelik: format → reparse → same diagnostics; format twice → identical 362ms
+ ✓ tests/studio.test.ts (24 tests) 1395ms
+   ✓ insertSnippet and SNIPPETS > every snippet inserts and compiles with zero errors 525ms
+ ✓ tests/data-cli.test.ts (7 tests) 4011ms
+   ✓ kelik db > create makes a private repo, schema, table files and kelik.json without secrets 815ms
+   ✓ kelik db > rotate-password re-encrypts PRIVATE values and republishes the verifier 2297ms
+ ✓ tests/mobile.test.ts (16 tests) 1513ms
+   ✓ chip flow and COLUMNS mobile modes (spec 3.1) > pill runs flow on canvas; HTML gets cols-flow / cols-2m classes 316ms
+ ✓ tests/speed-budget-proof-report.test.ts (12 tests) 2396ms
+   ✓ speed budget: total page weight > fails KL3022 when local files push page weight over BUDGET, naming contributors 310ms
+   ✓ proof report page > reports passes N of M guarantees from verify claims only 794ms
+ ✓ tests/assets.test.ts (24 tests | 1 skipped) 1780ms
+   ✓ pipeline > processes a real PNG into variants and a manifest 1671ms
+ ✓ tests/polish.test.ts (11 tests) 1700ms
+   ✓ carousel animation (3.8 polish) > structured-caption carousel verifies on the HTML target 416ms
+ ✓ tests/builder-batch2.test.ts (16 tests) 1382ms
+   ✓ Builder batch 2: nested element selection + styling > styles a nested heading per device; emitted CSS is real 367ms
+ ✓ tests/parser.test.ts (17 tests) 28ms
+ ✓ tests/engine.test.ts (17 tests) 45688ms
+   ✓ generation > generates a complete 5-page project that compiles and verifies 1993ms
+   ✓ generation > never invents prices: missing prices become TODOs and honest copy 496ms
+   ✓ generation > every industry pack generates a compilable site 3473ms
+   ✓ repair loop > fixes five seeded errors across iterations 1420ms
+   ✓ repair loop > reports unfixable diagnostics instead of guessing 1785ms
+   ✓ repair loop > dry-run reports fixes without applying them 1005ms
+   ✓ QA > passes the generated demo site (static checks) 410ms
+   ✓ QA > catches a broken image and low contrast 698ms
+   ✓ QA > browser checks catch horizontal overflow 15092ms
+   ✓ QA > browser QA passes the demo site with screenshots 17505ms
+   ✓ deploy plans > vercel plan builds, deploys via CLI and never embeds tokens 1296ms
+   ✓ deploy plans > github-pages plan writes a workflow 478ms
+ ✓ tests/brief-builder.test.ts (12 tests) 7681ms
+   ✓ pipeline round-trip > form + 3 photos → brief validates → site builds, verifies, QA clean 3597ms
+   ✓ pipeline round-trip > rejects a fake photo and keeps going with the real ones 1696ms
+   ✓ localhost server > serves the wizard, progress, generate and preview 2310ms
+ ✓ tests/scroll32.test.ts (8 tests) 683ms
+ ✓ tests/plugins.test.ts (17 tests) 523ms
+ ✓ tests/target-a11y.test.ts (19 tests) 906ms
+ ✓ tests/codegen.test.ts (24 tests) 616ms
+ ✓ tests/i18n.test.ts (17 tests) 788ms
+ ✓ tests/semantic.test.ts (20 tests) 123ms
+ ✓ tests/effects.test.ts (16 tests) 1268ms
+   ✓ effects grammar + diagnostics > compiles the full effects hero on both targets and verifies 762ms
+ ✓ tests/parity-remaining-ui.test.ts (10 tests) 88ms
+ ✓ tests/shop.test.ts (15 tests) 1173ms
+   ✓ shop language + guarantees > compiles to HTML with cart, checkout routes and out-of-stock 376ms
+   ✓ shop language + guarantees > compiles to canvas with mirror equivalence 395ms
+ ✓ tests/posts-admin.test.ts (10 tests) 94ms
+ ✓ tests/vscode-grammar.test.ts (35 tests) 118ms
+ ✓ tests/studio-logins.test.ts (12 tests) 10213ms
+   ✓ Studio logins in the website's own database (3.20.5) > passwords are hashed only; wrong password refused 2014ms
+   ✓ Studio logins in the website's own database (3.20.5) > owner recovery code is one-time and hashed 3001ms
+   ✓ Studio logins in the website's own database (3.20.5) > SQL storage: additive table, bound params, round-trip 2002ms
+   ✓ Studio logins in the website's own database (3.20.5) > isolation: accounts of one website never verify in another 3177ms
+ ✓ tests/footer.test.ts (11 tests) 3385ms
+   ✓ footer band contrast (spec 3.10.1) > footer links inherit the band colour and pass contrast 308ms
+   ✓ engine footer QA (spec 3.10.1) > generated sites pass every footer check 972ms
+   ✓ engine footer QA (spec 3.10.1) > fails credit-single when footer text duplicates the badge 614ms
+   ✓ engine footer QA (spec 3.10.1) > fails footer-contrast when the band text colour is unreadable 672ms
+ ✓ tests/integrations.test.ts (11 tests) 698ms
+ ✓ tests/builder-palette-blocks.test.ts (9 tests) 2005ms
+   ✓ palette blocks from the block audit > each block inserts as one block and compiles with zero errors 1311ms
+   ✓ palette blocks from the block audit > each block adds no warnings, except embed's unverified notice 591ms
+ ✓ tests/spacing.test.ts (13 tests) 694ms
+ ✓ tests/studio-shop-screens.test.ts (9 tests) 32ms
+ ✓ tests/playground-canonical.test.ts (12 tests) 914ms
+   ✓ spec 3.9 CANONICAL + OG > emits canonical and social tags in both targets 484ms
+ ✓ tests/lexer.test.ts (11 tests) 26ms
+ ✓ tests/duplicate-audit-hosted.test.ts (8 tests) 183ms
+ ✓ tests/seeded-errors.test.ts (15 tests) 1529ms
+   ✓ seeded-error trial (benchmark reproduction) > catches two-h1: Two H1 headings 320ms
+ ✓ tests/duplicate-audit-builder.test.ts (9 tests) 16ms
+ ✓ tests/admin.test.ts (4 tests) 11785ms
+   ✓ admin generator > generated admin compiles clean on both targets 688ms
+   ✓ restaurant admin end-to-end (Supabase mock) > login → approve pending order → stats update 2805ms
+ ✓ tests/diff.test.ts (10 tests) 394ms
+ ✓ tests/builder-css-panel.test.ts (9 tests) 626ms
+   ✓ Builder CSS panel (3.20.9) > desktop values write instance props and compile to CSS 424ms
+ ✓ tests/head-footer.test.ts (4 tests) 933ms
+   ✓ LINK/META/FOOTERLINK/FOOTERTEXT > emits head tags and footer block on both targets, verify PASS 614ms
+ ✓ tests/showcase.test.ts (10 tests) 1279ms
+ ✓ tests/playground-share.test.ts (7 tests) 1092ms
+   ✓ PLAYGROUND pages with share links > emits the Share button and hash handling, and still verifies 464ms
+   ✓ PLAYGROUND pages with share links > canvas target still compiles (share links are an HTML feature) 304ms
+ ✓ tests/components.test.ts (7 tests) 1196ms
+   ✓ COMPONENT / USE > substitutes props, defaults and slot children 517ms
+ ✓ tests/templates.test.ts (11 tests) 7532ms
+   ✓ kelik new templates > business scaffolds, builds and verifies PASS out of the box 2548ms
+   ✓ kelik new templates > restaurant scaffolds, builds and verifies PASS out of the box 839ms
+   ✓ kelik new templates > portfolio scaffolds, builds and verifies PASS out of the box 382ms
+   ✓ kelik new templates > landing scaffolds, builds and verifies PASS out of the box 481ms
+   ✓ kelik new templates > templates carry honest placeholders, never invented prices 1404ms
+   ✓ kelik new templates > business template passes kelik qa (installed components resolve, no KL3070) 1413ms
+ ✓ tests/duplicate-audit-editor.test.ts (7 tests) 138ms
+ ✓ tests/version.test.ts (8 tests) 127ms
+ ✓ tests/badge-toggle.test.ts (8 tests) 3718ms
+   ✓ badge default off + QA respects off (3.20.7) > QA badge checks pass when the badge is off 2005ms
+   ✓ badge default off + QA respects off (3.20.7) > QA badge checks still pass when toggled on 1340ms
+ ✓ tests/builder-elements-classes.test.ts (5 tests) 808ms
+   ✓ Builder elements, classes, ids, custom CSS > slider block compiles and is editable source 577ms
+ ✓ tests/bench.test.ts (5 tests) 1590ms
+   ✓ runBench > reports page weight for the three examples with no errors 681ms
+   ✓ runBench > is deterministic: two runs agree on every field except compileMs 320ms
+ ✓ tests/code-class.test.ts (5 tests) 908ms
+   ✓ CODE style overrides > HTML carries the class on the code window and the mobile size in the media query 659ms
+ ✓ tests/engine-spacing-qa.test.ts (5 tests) 16437ms
+   ✓ engine spacing QA > generated sites pass every static spacing check 1787ms
+   ✓ engine spacing QA > fails when SPACING is removed from the layout 894ms
+   ✓ engine spacing QA > fails when section padding is stripped 612ms
+   ✓ engine spacing QA > fails when a section loses the section class 1009ms
+   ✓ engine spacing QA > browser spacing check passes the generated site at both viewports 12132ms
+
+ Test Files  94 passed (94)
+      Tests  1759 passed | 1 skipped (1760)
+   Start at  07:01:58
+   Duration  214.16s (transform 21.64s, setup 0ms, collect 148.43s, tests 349.58s, environment 51ms, prepare 38.90s)
+

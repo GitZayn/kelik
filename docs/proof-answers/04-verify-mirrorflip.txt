@@ -1,0 +1,23 @@
+PASS proof-present: proof record found in comment and meta
+PASS no-secrets: no secret-key patterns in the document (secret keys stay in the merchant's own backend)
+PASS proof-consistent: comment and meta proof records agree
+PASS compiler-version: proof claims kelik 3.20.11 / spec 3.20 (verifier: 3.20.11 / 3.20)
+PASS target: document is a canvas document
+PASS a11y-section: a11y section present and well-formed (alt, headings, contrast, tap targets, form labels, checks)
+PASS bytes: document is 33071 bytes
+FAIL gzip: document gzips to 11951 bytes
+FAIL build-hash: build hash mismatch — document or proof was modified after compilation
+PASS visible-hash: visible-text hash recomputed from the document
+FAIL mirror-hash: mirror-text hash recomputed from the document
+FAIL mirror-equivalent: visible text and mirror text DIFFER
+PASS requests: 0 external request(s) on load (distinct http(s) image/video URLs)
+PASS a11y-alt: 0/0 images carry alt text
+PASS a11y-headings: heading levels [1] — sane order
+PASS a11y-contrast: 2 contrast pairs recomputed from the embedded theme; all pairs ≥ 4.5
+PASS a11y-tap-targets: 0/0 tap targets measure at least 44px tall
+PASS a11y-form-labels: 0/0 form fields carry an accessible label
+PASS a11y-checks: per-check results: alt pass, headings pass, contrast pass, tap-targets pass, form-labels pass
+PASS budget: no budget applies to this page
+PASS request-budget: no request budget applies to this page
+PASS badge: no badge (as claimed)
+Verification FAILED for /tmp/kelik-proof/plain-canvas-mirrorflip.html: 4 claim(s) failed
