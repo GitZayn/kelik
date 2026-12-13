@@ -35,7 +35,7 @@ const TOGGLE_JS =
 
 const MODAL_JS =
   "var kLastFocus=null;" +
-  "function kOpenModal(id,opener){var d=document.getElementById(id);if(!d)return;kLastFocus=opener||document.activeElement;if(typeof d.showModal==='function'){if(!d.open)d.showModal()}else{d.setAttribute('open','');d.classList.add('k-dialog-fallback');var f=d.querySelector('button,[href],input,select,textarea');if(f)f.focus()}}" +
+  "function kOpenModal(id,opener){var d=document.getElementById(id);if(!d)return;if(typeof kDisplayMatches===\"function\"&&!kDisplayMatches(d))return;kLastFocus=opener||document.activeElement;if(typeof d.showModal==='function'){if(!d.open)d.showModal()}else{d.setAttribute('open','');d.classList.add('k-dialog-fallback');var f=d.querySelector('button,[href],input,select,textarea');if(f)f.focus()}}" +
   "function kCloseModal(id){var d=document.getElementById(id);if(!d)return;if(typeof d.close==='function'&&d.open)d.close();else{d.removeAttribute('open');d.classList.remove('k-dialog-fallback')}if(kLastFocus&&kLastFocus.focus)kLastFocus.focus()}" +
   "kqa('dialog[data-kelik-modal]').forEach(function(d){d.addEventListener('click',function(e){if(e.target===d)kCloseModal(d.id)});d.addEventListener('close',function(){if(kLastFocus&&kLastFocus.focus)kLastFocus.focus()})});";
 
@@ -145,6 +145,129 @@ const SHOWIF_JS =
   "kqa('form').forEach(function(form){if(!kq('[data-showif]',form))return;kApplyShowIf(form);form.addEventListener('input',function(){kApplyShowIf(form)});form.addEventListener('change',function(){kApplyShowIf(form)})});";
 
 /**
+ * Display-condition runtime: evaluates the JSON payload in
+ * data-kelik-display against visitor facts (device width, user
+ * signal, referrer, campaign, date, page path/type, author
+ * meta). Category/tag clauses only reach the runtime when the
+ * compile had no context for them; they cannot be proven here
+ * and never match (the compiler warns KL3179 in that case).
+ * The user signal is a documented hook: a site backend may set
+ * localStorage/cookie "kelik-user" to "signed-in" or role names;
+ * Kelik Data session keys also count as signed-in.
+ */
+const DISPLAY_JS = `
+function kSlug(v){return String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')}
+function kNormPath(p){return String(p||'').trim().toLowerCase().replace(/^\\/+/, '').replace(/\\.html?$/,'').replace(/\\/index$/,'').replace(/\\/$/,'')}
+function kPageType(p){var s=kNormPath(p);if(s===''||s==='index')return 'home';if(s==='404')return '404';if(s==='search')return 'search';if(s==='blog'||s==='archive'||s.slice(-8)==='/archive')return 'archive';if(s.indexOf('blog/')===0)return 'post';if(s==='shop'||s==='store')return 'shop';if(s.indexOf('shop/')===0||s.indexOf('product/')===0||s.indexOf('products/')===0)return 'product';return 'page'}
+function kDevice(){var w=window.innerWidth||document.documentElement.clientWidth||1024;return w<=760?'mobile':w<=1024?'tablet':'desktop'}
+function kUserRoles(){var roles=[];try{var raw=localStorage.getItem('kelik-user');if(raw)roles=roles.concat(raw.split(/[\\s,]+/))}catch(e){}
+ if(!roles.length){var m=/(?:^|;\\s*)kelik-user=([^;]*)/.exec(document.cookie||'');if(m)roles=roles.concat(decodeURIComponent(m[1]).split(/[\\s,]+/))}
+ try{if(localStorage.getItem('kelik-sb-session')||sessionStorage.getItem('kelik-sql-session'))roles.push('signed-in')}catch(e){}
+ roles=roles.map(kSlug).filter(Boolean);
+ if(roles.length&&roles.indexOf('signed-in')<0&&roles.indexOf('signed-out')<0)roles.push('signed-in');
+ if(!roles.length)roles.push('signed-out');
+ return roles}
+function kClause(c){var key=c[0],vals=c[1]||[];var i,v;
+ if(key==='page'){var type=kPageType(location.pathname),slug=kNormPath(location.pathname);
+  for(i=0;i<vals.length;i++){v=vals[i];if(v===type||(v==='single'&&type==='post')||(v==='post'&&type==='single')||v===slug||v===slug.split('/').pop())return true}return false}
+ if(key==='path'){var s2=kNormPath(location.pathname);
+  for(i=0;i<vals.length;i++){var want=kNormPath(vals[i]);if(want.slice(-2)==='/*'?s2.indexOf(want.slice(0,-1))===0:s2===want)return true}return false}
+ if(key==='author'){var meta=document.querySelector('meta[name="author"]');var author=meta?meta.getAttribute('content')||'':'';
+  for(i=0;i<vals.length;i++)if(kSlug(vals[i])===kSlug(author)&&author)return true;return false}
+ if(key==='user'){var roles=kUserRoles();for(i=0;i<vals.length;i++)if(roles.indexOf(kSlug(vals[i]))>=0)return true;return false}
+ if(key==='device')return vals.indexOf(kDevice())>=0;
+ if(key==='referrer'){var ref=(document.referrer||'').toLowerCase();
+  for(i=0;i<vals.length;i++){if(vals[i]==='direct'?ref==='':ref.indexOf(vals[i])>=0)return true}return false}
+ if(key==='campaign'){var camp='';try{camp=new URLSearchParams(location.search).get('utm_campaign')||''}catch(e){}
+  for(i=0;i<vals.length;i++)if(kSlug(vals[i])===kSlug(camp)&&camp)return true;return false}
+ if(key==='after'||key==='before'||key==='date'){var now=Date.now();
+  for(i=0;i<vals.length;i++){v=vals[i];
+   if(key==='after'&&now>=Date.parse(v.replace(' ','T')))return true;
+   if(key==='before'&&now<Date.parse(v.replace(' ','T')))return true;
+   if(key==='date'){var r=v.split('..');var from=Date.parse(r[0].replace(' ','T'));var toRaw=r[1]||r[0];
+    var to=Date.parse(toRaw.replace(' ','T'))+(/^\\d{4}-\\d{2}-\\d{2}$/.test(toRaw)?86400000:0);
+    if(now>=from&&now<to)return true}}
+  return false}
+ return false}
+function kDisplayMatches(el){var raw=el.getAttribute('data-kelik-display');if(!raw)return true;
+ var cond;try{cond=JSON.parse(raw)}catch(e){return true}
+ if(cond.never)return false;
+ var s=cond.s||[],h=cond.h||[],i;
+ for(i=0;i<s.length;i++)if(!kClause(s[i]))return false;
+ for(i=0;i<h.length;i++)if(kClause(h[i]))return false;
+ return true}
+function kApplyDisplay(){kqa('[data-kelik-display]').forEach(function(el){
+ if(el.tagName==='DIALOG')return;
+ if(kDisplayMatches(el))el.removeAttribute('hidden');else el.setAttribute('hidden','')})}
+kApplyDisplay();
+var kDspTimer=null;window.addEventListener('resize',function(){clearTimeout(kDspTimer);kDspTimer=setTimeout(kApplyDisplay,150)});
+`;
+
+/**
+ * Popup runtime: automatic triggers (load delay, scroll depth,
+ * scroll-to-element, inactivity, exit intent) gated by
+ * frequency (once/session/cap in browser storage), device,
+ * referrer and schedule rules, plus the modal's display
+ * condition. A popup only counts against its frequency when
+ * it actually opens. Close-after-submit listens for the form
+ * runtime's confirmed-success event and closes shortly after,
+ * so the visitor sees the confirmation first.
+ */
+const POPUP_JS = `
+function kPopupRules(d){try{return JSON.parse(d.getAttribute('data-kelik-popup')||'null')}catch(e){return null}}
+function kPopupOpens(id){try{return JSON.parse(localStorage.getItem('kelik-popup:'+id)||'[]')}catch(e){return []}}
+function kPopupFrequencyAllows(d,rules){var f=rules.f||['always'],kind=f[0];
+ if(kind==='always')return true;
+ if(kind==='session'){try{return !sessionStorage.getItem('kelik-popup:'+d.id)}catch(e){return true}}
+ var opens=kPopupOpens(d.id),now=Date.now();
+ if(kind==='once')return opens.length===0;
+ if(kind==='cap'){var cap=f[1]||1,days=f[2];
+  var recent=days?opens.filter(function(t){return now-t<days*86400000}):opens;
+  return recent.length<cap}
+ return true}
+function kPopupRecord(d,rules){var kind=(rules.f||['always'])[0];
+ try{if(kind==='session')sessionStorage.setItem('kelik-popup:'+d.id,'1');
+  else if(kind!=='always'){var opens=kPopupOpens(d.id);opens.push(Date.now());
+   localStorage.setItem('kelik-popup:'+d.id,JSON.stringify(opens.slice(-100)))}}catch(e){}}
+function kPopupRulesAllow(d,rules){
+ if(rules.d&&rules.d.length&&rules.d.indexOf(kDevice())<0)return false;
+ if(rules.r&&rules.r.length){var ref=(document.referrer||'').toLowerCase();var ok=false;
+  for(var i=0;i<rules.r.length;i++){if(rules.r[i]==='direct'?ref==='':ref.indexOf(rules.r[i])>=0)ok=true}
+  if(!ok)return false}
+ var now=Date.now();
+ if(rules.from&&now<Date.parse(String(rules.from).replace(' ','T')))return false;
+ if(rules.to){var to=Date.parse(String(rules.to).replace(' ','T'))+(/^\\d{4}-\\d{2}-\\d{2}$/.test(rules.to)?86400000:0);
+  if(now>=to)return false}
+ return kDisplayMatches(d)}
+function kPopupTryOpen(d,rules){if(d.open)return false;
+ if(!kPopupRulesAllow(d,rules))return false;
+ if(!kPopupFrequencyAllows(d,rules))return false;
+ kPopupRecord(d,rules);kOpenModal(d.id,null);return true}
+kqa('dialog[data-kelik-popup]').forEach(function(d){var rules=kPopupRules(d);if(!rules)return;
+ (rules.t||[]).forEach(function(trigger){var kind=trigger[0],value=trigger[1];
+  if(kind==='load'){setTimeout(function(){kPopupTryOpen(d,rules)},Math.max(0,(value||0)*1000))}
+  else if(kind==='scroll'){var onScroll=function(){var doc=document.documentElement;
+    var max=doc.scrollHeight-window.innerHeight;var depth=max<=0?100:(window.scrollY/max)*100;
+    if(depth>=value){window.removeEventListener('scroll',onScroll);kPopupTryOpen(d,rules)}};
+   window.addEventListener('scroll',onScroll,{passive:true});onScroll()}
+  else if(kind==='element'){var target=document.getElementById(String(value));if(!target)return;
+   if('IntersectionObserver' in window){var io=new IntersectionObserver(function(entries){
+     entries.forEach(function(en){if(en.isIntersecting){io.disconnect();kPopupTryOpen(d,rules)}})},{threshold:0.25});
+    io.observe(target)}}
+  else if(kind==='idle'){var timer=null;var arm=function(){clearTimeout(timer);
+     timer=setTimeout(function(){kPopupTryOpen(d,rules)},Math.max(1,value||30)*1000)};
+   ['pointerdown','keydown','scroll','touchstart'].forEach(function(ev){
+     window.addEventListener(ev,arm,{passive:true})});arm()}
+  else if(kind==='exit'){var onLeave=function(e){if(e.clientY<=0){
+     document.removeEventListener('mouseleave',onLeave);kPopupTryOpen(d,rules)}};
+   document.addEventListener('mouseleave',onLeave)}})});
+document.addEventListener('kelik:form-success',function(e){
+ var form=e.target;var d=form&&form.closest?form.closest('dialog[data-kelik-popup]'):null;
+ if(!d)return;var rules=kPopupRules(d);
+ if(rules&&rules.close)setTimeout(function(){kCloseModal(d.id)},1200)});
+`;
+
+/**
  * Build the HTML interactions runtime with only the parts the
  * page's inventory needs. Returns "" when the page has no
  * interactions (plain pages ship zero interaction JS).
@@ -163,13 +286,17 @@ export function buildInteractionsRuntime(inv: InteractionInventory): string {
     !inv.hasCountdown &&
     !inv.hasOpenHours &&
     !inv.hasShowIf &&
+    !inv.hasDisplay &&
+    !inv.hasPopup &&
     !hasFitLabJs
   ) {
     return "";
   }
   let js = PRELUDE;
+  if (inv.hasDisplay || inv.hasPopup) js += DISPLAY_JS;
   if (inv.hasToggle || inv.hasModal) js += TOGGLE_JS;
   if (inv.hasModal) js += MODAL_JS;
+  if (inv.hasPopup) js += POPUP_JS;
   if (inv.hasCopy || inv.hasShare) js += COPY_SHARE_JS;
   if (needsClick) js += CLICK_JS + CARDKEY_JS;
   if (inv.hasTabs) js += TABS_JS;

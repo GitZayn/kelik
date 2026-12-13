@@ -17,6 +17,7 @@
 import type { BodyNode, ProgramNode, Prop } from "../ast.js";
 import { getProp, walkBody } from "../ast.js";
 import { containerEffects, revealTargets } from "../effects/model.js";
+import { hasDisplayProps, hasPopupProps } from "../display/model.js";
 
 /** ONCLICK verbs (spec 3.7). TOGGLE/SHOW/HIDE/OPEN/CLOSE take an element id. */
 export const CLICK_VERBS = ["TOGGLE", "SHOW", "HIDE", "OPEN", "CLOSE", "COPY", "SHARE"] as const;
@@ -423,6 +424,10 @@ export interface InteractionInventory {
   hasPeek: boolean;
   hasStickySplit: boolean;
   hasWordReveal: boolean;
+  /** Elements carrying a runtime SHOWWHEN/HIDEWHEN condition. */
+  hasDisplay: boolean;
+  /** MODALs carrying popup trigger/rules. */
+  hasPopup: boolean;
   /** Ids that start hidden (SHOW/TOGGLE targets without OPEN TRUE, or HIDDEN TRUE). */
   initiallyHidden: Set<string>;
   /** Sorted unique interaction kind names for the proof claim. */
@@ -526,6 +531,8 @@ export function interactionInventory(ast: ProgramNode): InteractionInventory {
     hasPeek: false,
     hasStickySplit: false,
     hasWordReveal: false,
+    hasDisplay: false,
+    hasPopup: false,
     initiallyHidden: new Set(),
     kinds: [],
     count: 0,
@@ -638,6 +645,11 @@ export function interactionInventory(ast: ProgramNode): InteractionInventory {
       }
     }
     if (propStringOf(props, "SHOWIF") !== undefined) inv.hasShowIf = true;
+    if (hasDisplayProps(props)) {
+      inv.hasDisplay = true;
+      inv.count += 1;
+    }
+    if (node.kind === "Modal" && hasPopupProps(props)) inv.hasPopup = true;
     const onclick = propStringOf(props, "ONCLICK");
     if (onclick !== undefined) {
       const action = parseClickAction(onclick);
@@ -685,6 +697,8 @@ export function interactionInventory(ast: ProgramNode): InteractionInventory {
   if (inv.hasPeek) kinds.push("peek");
   if (inv.hasStickySplit) kinds.push("sticky");
   if (inv.hasWordReveal) kinds.push("words");
+  if (inv.hasDisplay) kinds.push("display");
+  if (inv.hasPopup) kinds.push("popup");
   inv.kinds = kinds.sort();
   return inv;
 }

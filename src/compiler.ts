@@ -43,6 +43,12 @@ import { expandProgram, type ExpandOptions } from "./expand.js";
 import type { LiveProjectConfig, LiveRow } from "./live/model.js";
 import { manifestBytesFor, type AssetManifest } from "./assets/manifest.js";
 import { walkBody } from "./ast.js";
+import {
+  applyDisplayConditions,
+  deriveDisplayContext,
+  parseDisplayCondition,
+  type DisplayContext,
+} from "./display/model.js";
 import { largestWeightContributors, measurePageWeight, normaliseLocalPath, type PageWeight } from "./budget.js";
 
 export type { Target };
@@ -145,6 +151,16 @@ export interface CompileOptions {
    * compiles: budget then caps document + manifest bytes only.
    */
   assetSizes?: Record<string, number>;
+  /**
+   * Display conditions (SHOWWHEN/HIDEWHEN): facts about this
+   * page the compiler may decide conditions against — page
+   * type, path, categories, tags, author. Project/template
+   * builds supply these per page (e.g. a post's categories);
+   * author falls back to HEAD AUTHOR and page type/path to the
+   * known page path. Visitor clauses (user/device/referrer/
+   * campaign/date) always stay runtime conditions.
+   */
+  displayContext?: DisplayContext;
 }
 
 export interface CompileStats {
@@ -429,6 +445,46 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       editNote,
       editSpans: [],
     };
+  }
+
+  // Display conditions: resolve what this compile can decide
+  // (page type/path/category/tag/author) before code generation,
+  // so a non-matching element is pruned from both targets and
+  // the mirror together; visitor clauses remain as runtime
+  // data attributes. A category/tag clause with no supplied
+  // context can never be proven, so warn instead of silently
+  // never showing (KL3179).
+  {
+    const known = deriveKnownPages(options);
+    const displayContext = deriveDisplayContext(ast, options.displayContext, known?.currentPage);
+    walkBody(ast.page.body?.children ?? [], (node) => {
+      const props =
+        node.kind === "Container" || node.kind === "Form"
+          ? node.props ?? []
+          : "props" in node && Array.isArray(node.props)
+            ? node.props
+            : [];
+      for (const name of ["SHOWWHEN", "HIDEWHEN"] as const) {
+        const prop = getProp(props, name);
+        if (!prop || typeof prop.value !== "string") continue;
+        const clauses = parseDisplayCondition(prop.value);
+        for (const clause of clauses ?? []) {
+          const missing =
+            (clause.key === "category" && displayContext.categories === undefined) ||
+            (clause.key === "tag" && displayContext.tags === undefined);
+          if (missing) {
+            all.push(
+              warning(
+                "KL3179",
+                `${name} "${prop.value}" uses a ${clause.key} clause, but this compile was given no ${clause.key} context for the page, so the condition can never be proven and the element will not show. Supply the page's ${clause.key === "category" ? "categories" : "tags"} through the build's display context, or remove the clause.`,
+                prop.valueSpan ?? prop.span,
+              ),
+            );
+          }
+        }
+      }
+    });
+    applyDisplayConditions(ast, displayContext);
   }
 
   const budgetLimit = pageBudgetBytes(ast) ?? options.defaultBudget ?? null;

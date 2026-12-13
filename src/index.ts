@@ -239,7 +239,14 @@ export {
   serializeProject,
   CSS_PANEL_GROUPS,
   CSS_PANEL_PROPS,
+  DISPLAY_PANEL_FIELDS,
+  applyDisplayProps,
+  FONT_PANEL_OPTIONS,
   SPACING_UNITS,
+  getElementAttrs,
+  gradientValue,
+  parseGradientValue,
+  setElementAttrs,
   applyCssPanelProps,
   getElementStyleProps,
   getElementVisibility,
@@ -261,12 +268,16 @@ export {
   setSectionId,
   setSectionProp,
   setSectionText,
+  uniquifyFragmentIds,
   validateClassNames,
   type CssPanelDevice,
   type ElementVisibility,
   type SpacingSides,
   type CssPanelField,
+  type DisplayPanelField,
   type CssPanelGroup,
+  type FontPanelOption,
+  type GradientValue,
   type DataTableInfo,
   type NavigatorNode,
   type SectionInfo,
@@ -276,6 +287,34 @@ export {
   type StudioSnippet,
 } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
+
+// Display conditions + popup rules: SHOWWHEN/HIDEWHEN targeting
+// (compile-time where known, runtime where visitor-dependent)
+// and MODAL popup triggers/frequency/device/referrer/schedule.
+export {
+  DISPLAY_KEYS,
+  PAGE_TYPES,
+  DEVICE_KINDS,
+  POPUP_PROP_NAMES,
+  parseDisplayCondition,
+  formatDisplayCondition,
+  evaluateDisplay,
+  deviceForWidth,
+  pageTypeFromPath,
+  parsePopupTriggers,
+  parsePopupFrequency,
+  parsePopupDevices,
+  parsePopupReferrers,
+  parsePopupSchedule,
+  frequencyAllows,
+  type DisplayClause,
+  type DisplayContext,
+  type VisitorContext,
+  type DeviceKind,
+  type PopupTrigger,
+  type PopupFrequency,
+  type PopupRules,
+} from "./display/model.js";
 
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
@@ -490,6 +529,23 @@ export {
   type HeadFooterData,
 } from "./studio/head-footer-pure.js";
 export { applyBadgeToSource, badgeFromSource } from "./studio/badge-pure.js";
+export {
+  THEME_MANAGED_CLASSES,
+  applyThemeStructureToSource,
+  installThemeStyles,
+  themeChromeColoursOf,
+  themeClassSpecs,
+  themeMediaBackgroundOf,
+  themeStructureOf,
+  themeStylesBlockText,
+  type ApplyThemeStructureOptions,
+  type ThemeApplyPalette,
+  type ThemeApplyPreset,
+  type ThemeApplyStructure,
+  type ThemeClassProp,
+  type ThemeClassSpec,
+  type ThemePageKind,
+} from "./studio/theme-apply.js";
 
 // Kelik CMS/Studio layer: form inbox + version history (3.20),
 // built on the language — pure, browser-safe. Enquiries are

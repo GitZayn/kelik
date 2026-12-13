@@ -18,7 +18,7 @@ import { programHasBinds } from "../live/model.js";
 import { LIVE_CSS } from "../live/runtime.js";
 import { interactionInventory } from "../interactions/model.js";
 import { SHOP_CSS } from "../shop.js";
-import { isValidTransition } from "../grammar.js";
+import { isValidClipPath, isValidMask, isValidTransition } from "../grammar.js";
 import { escapeCssString, isSafeCssValue, safeUrl } from "../safety.js";
 
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
@@ -72,7 +72,7 @@ function isExplicitShadow(value: string): boolean {
   );
 }
 
-const SCALE_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s+(?:\d+(?:\.\d+)?|\.\d+))?$/;
+const SCALE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+-?(?:\d+(?:\.\d+)?|\.\d+))?$/;
 const ROTATE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)deg$/;
 const TRANSLATE_RE = /^(?:-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/;
 const OFFSET_RE = /^(?:auto|-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)|-?0(?:\.0+)?)$/;
@@ -183,7 +183,7 @@ export function styleDecls(
       continue;
     }
     if (name === "SCALE") {
-      if (SCALE_RE.test(value) && value.split(/\s+/).every((n) => Number(n) > 0 && Number(n) <= 10)) {
+      if (SCALE_RE.test(value) && value.split(/\s+/).every((n) => Number(n) !== 0 && Math.abs(Number(n)) <= 10)) {
         addTransform(`scale(${value.replace(/\s+/, ",")})`);
       }
       continue;
@@ -192,6 +192,56 @@ export function styleDecls(
       if (ROTATE_RE.test(value) && Math.abs(parseFloat(value)) <= 360) addTransform(`rotate(${value})`);
       continue;
     }
+    if (name === "SKEWX" || name === "SKEWY") {
+      if (ROTATE_RE.test(value) && Math.abs(parseFloat(value)) <= 89) {
+        addTransform(`${name === "SKEWX" ? "skewX" : "skewY"}(${value})`);
+      }
+      continue;
+    }
+    if (name === "FLIP") {
+      const v = value.toLowerCase();
+      if (v === "horizontal") addTransform("scale(-1,1)");
+      else if (v === "vertical") addTransform("scale(1,-1)");
+      else if (v === "both") addTransform("scale(-1,-1)");
+      continue;
+    }
+    if (name === "ALIGNSELF") {
+      const v = value.toLowerCase();
+      const mapped = v === "start" ? "flex-start" : v === "end" ? "flex-end" : v;
+      if (["auto", "flex-start", "center", "flex-end", "stretch", "baseline"].includes(mapped)) {
+        push("align-self", mapped);
+      }
+      continue;
+    }
+    if (name === "ORDER") {
+      if (/^-?\d+$/.test(value) && Math.abs(Number(value)) <= 9999) push("order", value);
+      continue;
+    }
+    if (name === "FLEXGROW" || name === "FLEXSHRINK") {
+      if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) && Number(value) <= 100) {
+        push(name === "FLEXGROW" ? "flex-grow" : "flex-shrink", value);
+      }
+      continue;
+    }
+    if (name === "FLEXBASIS") {
+      const v = value.toLowerCase();
+      if (["auto", "content", "0"].includes(v) || /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|vw|vh|ch)$/.test(v)) {
+        push("flex-basis", v);
+      }
+      continue;
+    }
+    if (name === "MASK") {
+      if (isValidMask(value)) {
+        push("-webkit-mask-image", value.toLowerCase() === "none" ? "none" : value);
+        push("mask-image", value.toLowerCase() === "none" ? "none" : value);
+      }
+      continue;
+    }
+    if (name === "CLIPPATH") {
+      if (isValidClipPath(value)) push("clip-path", value.toLowerCase() === "none" ? "none" : value);
+      continue;
+    }
+    if (name === "ATTR") continue; // attributes render in html.ts, never CSS
     if (name === "TRANSLATEX" || name === "TRANSLATEY") {
       if (TRANSLATE_RE.test(value)) {
         if (transformAt === -1) transformAt = out.length;
@@ -1493,9 +1543,9 @@ export function generateCss(ast: ProgramNode): string {
     }
     const ratios = parseRatios(baseMap.get("RATIOS"));
     if (ratios) addDecl(base, "grid-template-columns", ratios.join(" "));
-    const hasLift = ["hover", "active"].some((k) =>
+    const hasLift = ["hover", "active", "focus"].some((k) =>
       (flat.variants[k] ?? []).some((p) =>
-        ["LIFT", "SCALE", "ROTATE", "TRANSLATEX", "TRANSLATEY"].includes(p.name.toUpperCase())),
+        ["LIFT", "SCALE", "ROTATE", "SKEWX", "SKEWY", "FLIP", "TRANSLATEX", "TRANSLATEY"].includes(p.name.toUpperCase())),
     );
     if (hasLift && !base.has("transition")) addDecl(base, "transition", "transform .15s ease");
     if (base.size > 0) css += `.${def.name}{${declsToCss(base)}}`;

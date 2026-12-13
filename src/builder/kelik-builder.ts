@@ -21,8 +21,8 @@
 
 import { contrastRatio } from "../proof.js";
 import {
+  copySection,
   deleteSection,
-  duplicateSection,
   getSectionStyleProps,
   insertSnippet,
   listSections,
@@ -1133,7 +1133,7 @@ export const BLOCK_PALETTE: BuilderBlockDef[] = [
     "    END EXTENSION",
     "END SECTION",
   ]),
-  block("popup", "Popup", "A button that opens a popup dialog. Opens on click only — no timed, scroll or exit triggers.", "Engagement", [
+  block("popup", "Popup", "A popup dialog with a button, plus automatic triggers — load delay, scroll depth, scroll to an element, inactivity or exit intent — gated by frequency, device, referrer and schedule rules. Display conditions can target it too.", "Engagement", [
     "SECTION",
     '    PADDING "48px 24px"',
     '    ALIGN "center"',
@@ -1145,6 +1145,8 @@ export const BLOCK_PALETTE: BuilderBlockDef[] = [
     "    END BUTTON",
     '    MODAL "popup"',
     '        TITLE "Popup heading"',
+    '        TRIGGER "load:5s"',
+    '        FREQUENCY "once"',
     '        CLOSE "Close"',
     '        P "Your popup text here — replace this with the details visitors asked for."',
     "        LINK",
@@ -1454,7 +1456,9 @@ export function listBlocks(source: string): BuilderBlockInfo[] {
 /**
  * Add a palette block at position `atIndex` (default: end of page;
  * clamped to the block range). Returns the new `.kelik` source and
- * the index the block landed at.
+ * the index the block landed at. Inserting a block whose modal id
+ * or form field names already exist on the page (a second Popup
+ * or Log in form) mints unique ids/names for the new copy.
  */
 export function addBlock(
   source: string,
@@ -1472,9 +1476,13 @@ export function moveBlock(source: string, from: number, to: number): string {
   return moveSection(source, from, to);
 }
 
-/** Duplicate the block at `index`; the copy lands right after it. */
+/**
+ * Duplicate the block at `index`; the copy lands right after it.
+ * Goes through insertSnippet so the duplicate-ID guard mints
+ * unique modal ids / form field names for the copy.
+ */
 export function duplicateBlock(source: string, index: number): string {
-  return duplicateSection(source, index);
+  return insertSnippet(source, index + 1, copySection(source, index));
 }
 
 /** Remove the block at `index`. */
