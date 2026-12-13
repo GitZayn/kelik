@@ -98,7 +98,7 @@ export function createRemainingScreens(ctx) {
           : activity.map((a) => `<p class="shop-row"><span><strong>${esc(a.label)}:</strong> ${esc(a.title)}${a.actor ? ` by ${esc(a.actor)}` : ""}</span><span class="prop-empty">${esc(a.when)}</span></p>`).join("")}</div>`,
       "quick-draft": `<div class="shop-card"><h4>Quick draft</h4>
         <form id="quickDraftForm" class="shop-form">
-          <label>Title <input name="title" placeholder="Post idea"></label>
+          <label>Title <input name="title"></label>
           <label>Notes <textarea name="body" rows="3" placeholder="Jot it down — private until you publish"></textarea></label>
           <div class="shop-actions"><button class="btn btn-primary" type="submit">Save quick draft</button></div>
         </form>
@@ -106,13 +106,13 @@ export function createRemainingScreens(ctx) {
           <span><button class="btn btn-small" type="button" data-draft-publish="${esc(d.id)}">Publish as post</button>
           <button class="btn btn-small" type="button" data-draft-delete="${esc(d.id)}">Delete</button></span></p>`).join("")}</div>`,
       "site-health": `<div class="shop-card"><h4>Site health</h4><p>Checks for this site, honestly reported — including anything Kelik cannot check from here.</p>
-        <button class="btn btn-small" type="button" data-dash-open="health">Open site health</button></div>`,
+        <button class="btn btn-small" type="button" data-dash-open="health">Open Site health</button></div>`,
       shop: `<div class="shop-card"><h4>Shop</h4><p>Products, orders and sales for this site.</p>
         <button class="btn btn-small" type="button" data-dash-open="shop">Open shop</button></div>`,
       welcome: `<div class="shop-card"><h4>Welcome</h4><p>New here? Add a page, write a post, or pick a theme — publish only goes live when the verify check passes.</p>
         <button class="btn btn-small" type="button" data-dash-open="pages">Pages</button>
         <button class="btn btn-small" type="button" data-dash-open="posts">Posts</button>
-        <button class="btn btn-small" type="button" data-dash-open="themes">Theme presets</button></div>`,
+        <button class="btn btn-small" type="button" data-dash-open="theme-library">Installed themes</button></div>`,
     };
 
     /* Localhost Dashboard order: sub, toolbar, Screen options +
@@ -330,13 +330,13 @@ export function createRemainingScreens(ctx) {
        <p id="contentStatus" role="status">${esc(renderContentTypes.status || "")}</p>
        <div class="shop-card"><h4>Register a content type</h4>
        <form id="contentTypeForm" class="shop-form">
-         <label>Label <input name="label" required placeholder="Team members"></label>
-         <label>Slug <input name="slug" required placeholder="team-members"></label>
-         <label>Singular <input name="singular" placeholder="Team member"></label>
-         <label>Permalink base <input name="permalinkBase" placeholder="team (defaults to the slug)"></label>
+         <label>Label <input name="label" required></label>
+         <label>Slug <input name="slug" required></label>
+         <label>Singular <input name="singular"></label>
+         <label>Permalink base <input name="permalinkBase"> <span class="prop-empty">Defaults to the slug.</span></label>
          <label class="check-line"><input type="checkbox" name="hasArchive" checked> Has an archive (listing) page</label>
          <label>Custom fields — one per line as name|Label|type (text, number, date, select, bool, url, media), add |required, select options after a colon
-           <textarea name="fields" rows="3" placeholder="role|Role|text|required&#10;salary|Salary|number"></textarea></label>
+           <textarea name="fields" rows="3" placeholder="role|Role|text|required"></textarea></label>
          <label>Taxonomy — slug|Label|hierarchical or flat (optional)
            <input name="taxonomy" placeholder="departments|Departments|hierarchical"></label>
          <div class="shop-actions"><button class="btn btn-primary" type="submit">Register content type</button></div>
@@ -345,15 +345,15 @@ export function createRemainingScreens(ctx) {
        ${content.taxonomies.length === 0 ? `<p class="prop-empty">No taxonomies yet — add one with a content type above, or below.</p>`
          : content.taxonomies.map((tax) => `<p class="shop-row"><span><strong>${esc(tax.label)}</strong> (${esc(tax.slug)}, ${tax.hierarchical ? "hierarchical" : "flat"}) — terms: ${tax.terms.map((t) => `${esc(t.label)} <span class="prop-empty">${esc(termPermalink(tax, t))}</span>`).join(", ") || "none yet"}</span></p>`).join("")}
        <form id="taxonomyForm" class="shop-form">
-         <label>Taxonomy slug <input name="slug" required placeholder="genres"></label>
-         <label>Label <input name="label" required placeholder="Genres"></label>
+         <label>Taxonomy slug <input name="slug" required></label>
+         <label>Label <input name="label" required></label>
          <label class="check-line"><input type="checkbox" name="hierarchical"> Hierarchical (terms can have parents)</label>
          <div class="shop-actions"><button class="btn" type="submit">Register taxonomy</button></div>
        </form>
        <form id="termForm" class="shop-form">
          <label>Taxonomy <select name="taxonomy">${content.taxonomies.map((t) => `<option value="${esc(t.slug)}">${esc(t.label)}</option>`).join("")}</select></label>
-         <label>Term slug <input name="slug" required placeholder="design"></label>
-         <label>Term label <input name="label" required placeholder="Design"></label>
+         <label>Term slug <input name="slug" required></label>
+         <label>Term label <input name="label" required></label>
          <label>Parent term slug (hierarchical only) <input name="parent"></label>
          <div class="shop-actions"><button class="btn" type="submit">Add term</button></div>
        </form></div>
@@ -380,7 +380,7 @@ export function createRemainingScreens(ctx) {
        <form id="entryForm" class="shop-form">
          <h4>${editing ? `Edit entry: ${esc(editing.title)}` : `New ${esc(type?.singular || "entry")}`}</h4>
          <label>Title <input name="title" required value="${esc(editing?.title || "")}"></label>
-         <label>Slug <input name="slug" value="${esc(editing?.slug || "")}" placeholder="auto from title"></label>
+         <label>Slug <input name="slug" value="${esc(editing?.slug || "")}"> <span class="prop-empty">Auto from title when blank.</span></label>
          <label>Status <select name="status">
            <option value="draft"${editing?.status !== "published" ? " selected" : ""}>Draft</option>
            <option value="published"${editing?.status === "published" ? " selected" : ""}>Published</option></select></label>
@@ -394,7 +394,7 @@ export function createRemainingScreens(ctx) {
          ${(type?.taxonomies || []).map((taxSlug) => {
            const tax = content.taxonomies.find((t) => t.slug === taxSlug);
            if (!tax) return "";
-           return `<label>${esc(tax.label)} (comma-separated term slugs) <input name="terms:${esc(taxSlug)}" value="${esc((editing?.terms[taxSlug] || []).join(", "))}" placeholder="${esc(tax.terms.map((t) => t.slug).join(", "))}"></label>`;
+           return `<label>${esc(tax.label)} (comma-separated term slugs) <input name="terms:${esc(taxSlug)}" value="${esc((editing?.terms[taxSlug] || []).join(", "))}"> <span class="prop-empty">Terms: ${esc(tax.terms.map((t) => t.slug).join(", "))}</span></label>`;
          }).join("")}
          <div class="shop-actions"><button class="btn btn-primary" type="submit">${editing ? "Save entry" : "Add entry"}</button>
          ${editing ? `<button class="btn" type="button" id="entryCancel">Cancel edit</button>` : ""}</div>
@@ -699,11 +699,11 @@ export function createRemainingScreens(ctx) {
        <div class="shop-card"><h4>Create a child theme</h4>
          <p>A child theme inherits its parent and keeps only your adjustments, so parent updates still flow through.</p>
          <form id="childThemeForm" class="shop-form">
-           <label>Name <input name="name" required placeholder="My brand variant"></label>
+           <label>Name <input name="name" required></label>
            <label>Parent theme <select name="parent">${themes.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>
            <label>Brand colour <input name="brand" type="color" value="#0B3D66"></label>
            <label>Accent colour <input name="accent" type="color" value="#F59E0B"></label>
-           <label>Corner radius (px) <input name="radius" type="number" min="0" max="64" placeholder="leave blank to inherit"></label>
+           <label>Corner radius (px) <input name="radius" type="number" min="0" max="64"> <span class="prop-empty">Leave blank to inherit.</span></label>
            <div class="shop-actions"><button class="btn btn-primary" type="submit">Create child theme</button></div>
          </form></div>`;
     const status = (msg) => { renderThemeLibrary.status = msg; renderThemeLibrary(); };
@@ -806,7 +806,7 @@ export function createRemainingScreens(ctx) {
          <div class="shop-actions"><button class="btn btn-primary" type="submit">Save template</button>
          <button class="btn" type="button" id="siteTemplateCancel">Cancel</button></div></form>` : ""}
        <form id="siteTemplateCreateForm" class="shop-form">
-         <label>New template name <input name="name" required placeholder="Recipe archive"></label>
+         <label>New template name <input name="name" required></label>
          <label>Kind <select name="kind">${SITE_TEMPLATE_KINDS.map((k) => `<option value="${esc(k.kind)}">${esc(k.label)} — ${esc(k.hint)}</option>`).join("")}</select></label>
          <div class="shop-actions"><button class="btn" type="submit">Create template</button></div>
        </form></div>
@@ -826,7 +826,7 @@ export function createRemainingScreens(ctx) {
          <label>Applies to <select name="targetKind">
            <option value="page">A page</option><option value="postType">A content type</option>
            <option value="templateKind">A template kind</option></select></label>
-         <label>Page / content type slug / kind <input name="target" list="assign-targets" required placeholder="${esc(pages[0] || "Home")}">
+         <label>Page / content type slug / kind <input name="target" list="assign-targets" required value="${esc(pages[0] || "")}">
            <datalist id="assign-targets">${pages.map((name) => `<option value="${esc(name)}">`).join("")}
            ${SITE_TEMPLATE_KINDS.map((k) => `<option value="${esc(k.kind)}">`).join("")}</datalist></label>
          <label>Template <select name="template">${templates.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} (${esc(t.kind)})</option>`).join("")}</select></label>
@@ -838,7 +838,7 @@ export function createRemainingScreens(ctx) {
            <button class="btn btn-small" type="button" data-assignment-clear="${esc(key)}">Clear</button></p>`;
        }).join("") || `<p class="prop-empty">No assignments yet — each kind uses its own template, falling back to the default (index) template.</p>`}
        <form id="resolveTemplateForm" class="shop-form">
-         <label>Check which template a page uses <input name="page" list="assign-targets" placeholder="${esc(pages[0] || "Home")}"></label>
+         <label>Check which template a page uses <input name="page" list="assign-targets" value="${esc(pages[0] || "")}"></label>
          <div class="shop-actions"><button class="btn" type="submit">Check</button></div>
        </form>
        <p id="resolveTemplateResult" role="status"></p>
@@ -926,7 +926,7 @@ export function createRemainingScreens(ctx) {
   }
   renderSiteEditor.status = "";
 
-  /* ---------------- Booking reminders ---------------- */
+  /* ---------------- Booking ---------------- */
   function renderBookingReminders() {
     const panel = document.querySelector("#tab-booking");
     if (!panel || panel.querySelector("#bookingReminders")) return;
@@ -1001,6 +1001,117 @@ export function createRemainingScreens(ctx) {
       }));
   }
   renderBookingReminders.status = "";
+
+  /* ---------------- Data / Diagnostics / QA / Deploy / Source ----
+   * Those panels are rendered by the shell (app.js); this adds
+   * the editor Studio heading + buttons the shell does not render
+   * yet, idempotently: if the shell renders the same heading or
+   * button itself, the enhancer adds nothing. Headings are the
+   * nav labels; page labels are clean URL paths (no .html). */
+  const cleanPath = (path) => {
+    const clean = String(path || "").replace(/^\.?\//, "").replace(/\/index\.html?$/i, "/").replace(/\.html?$/i, "/");
+    if (clean === "" || clean === "index.html" || clean === "index/") return "/";
+    return clean.startsWith("/") ? clean : `/${clean}`;
+  };
+  const hasButton = (panel, label) =>
+    [...panel.querySelectorAll("button")].some((b) => b.textContent.trim() === label);
+  const hasHeading = (panel, label) =>
+    [...panel.querySelectorAll("h1,h2,h3,h4")].some((h) => h.textContent.trim() === label);
+  function parityButton(label, onClick, primary) {
+    const btn = document.createElement("button");
+    btn.className = primary ? "btn btn-primary" : "btn";
+    btn.type = "button";
+    btn.textContent = label;
+    btn.dataset.parityTools = label;
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+  function ensureHeading(panel, label) {
+    if (!panel || hasHeading(panel, label)) return;
+    const heading = document.createElement("h3");
+    heading.textContent = label;
+    heading.dataset.parityTools = label;
+    panel.prepend(heading);
+  }
+  function enhanceToolsPanels() {
+    ensureHeading(document.querySelector("#tab-data"), "Data tables");
+    ensureHeading(document.querySelector("#tab-qa"), "QA");
+    const deploy = document.querySelector("#tab-deploy");
+    if (deploy && deploy.childElementCount > 0) {
+      ensureHeading(deploy, "Deploy plan");
+      if (!hasButton(deploy, "Open Publish")) {
+        deploy.appendChild(parityButton("Open Publish", () => {
+          const publish = [...document.querySelectorAll('.tab-btn[data-tab="deploy"]')]
+            .find((b) => b.textContent.trim() === "Publish");
+          if (publish) publish.click(); else openTab("deploy");
+        }));
+      }
+    }
+    const diagnostics = document.querySelector("#tab-diagnostics");
+    if (diagnostics && diagnostics.childElementCount > 0) {
+      ensureHeading(diagnostics, "Diagnostics");
+      // Editor shows "Fix it for me" on fixable diagnostics; the
+      // hosted fix engine is the shell Repair action, so the
+      // button runs exactly that — only while errors are shown.
+      if (diagnostics.querySelector(".diag.error") && !hasButton(diagnostics, "Fix it for me")) {
+        diagnostics.appendChild(parityButton("Fix it for me", () => {
+          const repair = document.querySelector("#repairBtn");
+          if (repair) repair.click();
+          else toast("Repair is not available on this screen.");
+        }));
+      }
+    }
+    const source = document.querySelector("#tab-source");
+    if (source) {
+      ensureHeading(source, "Source");
+      const page = state().pages[state().current] || state().pages[0];
+      let label = source.querySelector("[data-parity-source-label]");
+      if (!label) {
+        label = document.createElement("p");
+        label.dataset.paritySourceLabel = "true";
+        const editor = source.querySelector("#sourceEditor");
+        if (editor) source.insertBefore(label, editor); else source.appendChild(label);
+      }
+      if (page) {
+        const text = `${page.name} (${cleanPath(page.path)})`;
+        if (label.textContent !== text) label.textContent = text;
+      }
+      if (!hasButton(source, "Save source")) {
+        const row = document.createElement("div");
+        row.className = "shop-actions";
+        row.append(
+          parityButton("Save source", () => {
+            // Hosted source edits apply as you type; Save re-applies
+            // the current text through the same input path and
+            // confirms it, like editor's "Source saved" message.
+            const editor = source.querySelector("#sourceEditor");
+            if (editor) editor.dispatchEvent(new Event("input", { bubbles: true }));
+            if (ctx.refresh) ctx.refresh();
+            toast("Source saved — publish to make it live.");
+          }, true),
+          parityButton("Open Diagnostics", () => openTab("diagnostics")),
+          parityButton("Open Builder", () => {
+            const builder = document.querySelector('[data-nav="builder"]');
+            if (builder) builder.click(); else openTab("dashboard");
+          }),
+        );
+        source.appendChild(row);
+      }
+    }
+  }
+  let enhanceQueued = false;
+  function mountToolsParity() {
+    if (mountToolsParity.done || typeof MutationObserver === "undefined") return;
+    mountToolsParity.done = true;
+    const queue = () => {
+      if (enhanceQueued) return;
+      enhanceQueued = true;
+      queueMicrotask(() => { enhanceQueued = false; enhanceToolsPanels(); });
+    };
+    new MutationObserver(queue).observe(document.body, { childList: true, subtree: true });
+    queue();
+  }
+  mountToolsParity();
 
   return {
     renderDashboard,
