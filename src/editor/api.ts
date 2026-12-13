@@ -166,7 +166,7 @@ import {
   uninstallExtension,
 } from "../studio/extensions.js";
 import { addPage, applyMenus, deletePage, getMenus, type MenuUpdate } from "../studio/menus.js";
-import { applyHeadFooter, applyHeaderFooterDesignToStore, getHeadFooter, type HeadFooterData } from "../studio/head-footer.js";
+import { applyHeadFooter, applyNamedHeaderFooterDesignToStore, assignHeaderFooterToPage, getHeadFooter, getHeaderFooterLibrary, type HeadFooterData } from "../studio/head-footer.js";
 import type { ChromeItemKind, HeaderFooterDesign } from "../studio/header-footer-builder.js";
 import { applySiteTools, getSiteTools, type SiteToolsAction } from "../studio/site-tools-store.js";
 import { parseSiteTools } from "../studio/site-tools.js";
@@ -1863,8 +1863,23 @@ export class EditorApi {
       return { status: 200, json: { ok: true, draft: true, headFooter } };
     }
 
+    if (action === "header-footer-library" && rest[1] === undefined && req.method === "GET") {
+      return { status: 200, json: { ok: true, library: getHeaderFooterLibrary(store) } };
+    }
+
+    if (action === "header-footer-library" && rest[1] === "assign" && req.method === "POST") {
+      const body = this.bodyObject(req, ["file", "layout"]);
+      const file = this.str(body.file ?? "", "file", 300);
+      const layout = body.layout === null || body.layout === undefined
+        ? null
+        : this.str(body.layout, "layout", 100);
+      const library = await assignHeaderFooterToPage(store, file, layout);
+      await this.audit(session.username, "header-footer-library", `Page ${file} assigned header/footer ${layout ?? "default"}`);
+      return { status: 200, json: { ok: true, draft: true, library } };
+    }
+
     if (action === "header-footer-design" && rest[1] === "apply" && req.method === "POST") {
-      const body = this.bodyObject(req, ["design"]);
+      const body = this.bodyObject(req, ["design", "name"]);
       const raw = body.design as Record<string, unknown> | null;
       if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
         throw new EditorError("KE-REQUEST", "The header/footer design was not understood.");
@@ -1880,6 +1895,9 @@ export class EditorApi {
           if (items.length > 12) throw new EditorError("KE-REQUEST", "Too many items in one column.");
           return {
             id: `col-${ci}`,
+            className: this.str(c?.className ?? "", "className", 200),
+            htmlId: this.str(c?.htmlId ?? "", "htmlId", 100),
+            customCss: this.str(c?.customCss ?? "", "customCss", 2000),
             items: items.map((it, ii) => {
               const r = it as Record<string, unknown>;
               const kind = kinds.includes(r?.kind as ChromeItemKind) ? (r.kind as ChromeItemKind) : "text";
@@ -1921,9 +1939,10 @@ export class EditorApi {
           bottomText: this.str(footer.bottomText ?? "", "bottomText", 300),
         },
       };
-      const saved = await applyHeaderFooterDesignToStore(store, design);
+      const saved = await applyNamedHeaderFooterDesignToStore(
+        store, design, this.str(body.name ?? "main", "name", 100));
       await this.audit(session.username, "header-footer-design", `Custom header/footer design saved (${saved.file})`);
-      return { status: 200, json: { ok: true, draft: true, file: saved.file } };
+      return { status: 200, json: { ok: true, draft: true, file: saved.file, name: saved.name } };
     }
 
     if (action === "badge" && rest[1] === undefined && req.method === "GET") {

@@ -358,7 +358,7 @@ export function buildSite(project: KelikProject, files: FileProvider, now: Date 
   // report each once.
   const seenProblems = new Set<string>();
   const dedupedProblems = problems.filter((p) => {
-    const key = `${p.code}|${p.plain}`;
+    const key = `${p.plain}|${p.technical}`;
     if (seenProblems.has(key)) return false;
     seenProblems.add(key);
     return true;

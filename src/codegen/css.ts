@@ -20,6 +20,7 @@ import { interactionInventory } from "../interactions/model.js";
 import { SHOP_CSS } from "../shop.js";
 import { isValidClipPath, isValidMask, isValidTransition } from "../grammar.js";
 import { escapeCssString, isSafeCssValue, safeUrl } from "../safety.js";
+import { isUtilityClass, withUtilityClasses } from "../utility-classes.js";
 
 /** Kelik STYLE property name -> CSS property name (spec 3.4 full coverage). */
 const STYLE_PROPS: Record<string, string> = {
@@ -616,7 +617,29 @@ export function generatedClasses(ast: ProgramNode): Map<BodyNode, GenClass> {
       if (tagC && isSafeValue(tagC)) tagDecls.push(`color:${minifyValue(tagC)}`);
       if (tagDecls.length > 0) g.extra.push(`.${g.name} .car-tag{${tagDecls.join(";")}}`);
     }
-    if (node.kind === "Container" && node.tag === "LIST" && (propVal(props, "MARKER") ?? "").trim().toLowerCase() === "check") {
+    const listMarker =
+      node.kind === "Container" && node.tag === "LIST"
+        ? (propVal(props, "MARKER") ??
+            propVal(
+              ast.page?.style?.rules.find((r) => r.selector.toUpperCase() === "LIST")?.props,
+              "MARKER",
+            ) ??
+            "")
+            .trim()
+            .toLowerCase()
+        : "";
+    if (node.kind === "Container" && node.tag === "LIST" && listMarker === "traffic") {
+      const g = ensure();
+      // Traffic markers: coloured dots cycling red/amber/green.
+      g.extra.push(
+        `.${g.name}{list-style:none;padding:0;margin:0;display:grid;gap:12px}` +
+          `.${g.name} li{display:flex;gap:12px;align-items:flex-start}` +
+          `.${g.name} li::before{content:"";flex:none;width:12px;height:12px;margin-top:7px;border-radius:50%;background:#e8262f}` +
+          `.${g.name} li:nth-child(3n+2)::before{background:#f5a623}` +
+          `.${g.name} li:nth-child(3n)::before{background:#1faa55}`,
+      );
+    }
+    if (node.kind === "Container" && node.tag === "LIST" && listMarker === "check") {
       const g = ensure();
       g.extra.push(
         `.${g.name}{list-style:none;padding:0;margin:0;display:grid;gap:12px}` +
@@ -728,6 +751,9 @@ export function generateCss(ast: ProgramNode): string {
   let headerSticky = (ruleValue("HEADER", "STICKY") ?? "").trim().toLowerCase() === "true";
   let bgImage = false;
   let bandSection = false;
+  let fullbleedSection = false;
+  let overlayCarousel = false;
+  let headerSocial = false;
   walkBody(bodyChildren, (node) => {
     if (node.kind === "Container") {
       used.add(node.tag);
@@ -736,6 +762,16 @@ export function generateCss(ast: ProgramNode): string {
         props.some((p) => p.name.toUpperCase() === name);
       if (node.tag === "HEADER" && has("BACKGROUND")) headerBand = true;
       if (node.tag === "HEADER" && node.children.some((c) => c.kind === "Container" && c.tag === "NAV")) headerHasNav = true;
+      if (node.tag === "HEADER") {
+        walkBody(node.children, (inner) => {
+          if (
+            (inner.kind === "Link" || inner.kind === "Button") &&
+            inner.props.some((p) => ["ICON", "ICONONLY"].includes(p.name.toUpperCase()))
+          ) {
+            headerSocial = true;
+          }
+        });
+      }
       if (
         node.tag === "HEADER" &&
         props.some(
@@ -749,6 +785,24 @@ export function generateCss(ast: ProgramNode): string {
       }
       if (has("BACKGROUNDIMAGE")) bgImage = true;
       if (node.tag === "SECTION" && has("BACKGROUND")) bandSection = true;
+      if (
+        node.tag === "SECTION" &&
+        props.some(
+          (p) =>
+            p.name.toUpperCase() === "FULLBLEED" &&
+            (p.value === true ||
+              (typeof p.value === "string" && p.value.trim().toLowerCase() === "true")),
+        )
+      ) {
+        fullbleedSection = true;
+        bandSection = true;
+      }
+      if (
+        node.tag === "CAROUSEL" &&
+        (propVal(props, "CONTROLS") ?? "").trim().toLowerCase() === "overlay"
+      ) {
+        overlayCarousel = true;
+      }
     } else if (node.kind === "Form") used.add("FORM");
     else if (node.kind === "Leaf") used.add(node.tag);
     else used.add(node.kind.toUpperCase()); // Image/Link/Button/Input/Video/Slide
@@ -786,6 +840,13 @@ export function generateCss(ast: ProgramNode): string {
     if (rule.props.some((p) => p.name.toUpperCase() === "BACKGROUNDIMAGE")) bgImage = true;
   }
   if (ruleValue("SECTION", "BACKGROUND")) bandSection = true;
+  if ((ruleValue("SECTION", "FULLBLEED") ?? "").trim().toLowerCase() === "true") {
+    fullbleedSection = true;
+    bandSection = true;
+  }
+  if ((ruleValue("CAROUSEL", "CONTROLS") ?? "").trim().toLowerCase() === "overlay") {
+    overlayCarousel = true;
+  }
 
   // Content column width (spec 3.0): page-level STYLE WIDTH, 860 default.
   const globalWidth = page?.style?.props.find((p) => p.name.toUpperCase() === "WIDTH");
@@ -829,6 +890,13 @@ export function generateCss(ast: ProgramNode): string {
   // Long unbreakable strings (emails, URLs) must wrap instead of
   // pushing the page past the viewport (spec 3.6 QA overflow check).
   addDecl(bodyDecls, "overflow-wrap", "anywhere");
+  if (fullbleedSection) {
+    // FULLBLEED sections break out with 100vw (which includes the
+    // scrollbar width); clip the resulting horizontal overflow.
+    // overflow-x:clip (not hidden) keeps sticky headers working.
+    addDecl(bodyDecls, "overflow-x", "clip");
+    addDecl(rule("html"), "overflow-x", "clip");
+  }
 
   // Content column (spec 3.0): bands span the viewport; their
   // content (and loose page content) sits in a centred .wrap.
@@ -892,7 +960,7 @@ export function generateCss(ast: ProgramNode): string {
     const mnavB = rule(".k-mnav-b");
     addDecl(mnavB, "display", "none");
     rawRules.push(
-      `@media(max-width:759px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 8px}header h1,header h2{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1,header .wrap>h2{order:2}header a.pill{order:2;padding:8px 12px;min-height:44px;font-size:13px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav,header:has(.k-tgl:checked) nav.k-mnav{display:flex}}`,
+      `@media(max-width:760px){.k-mnav-b{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:1px solid rgba(127,127,127,.45);border-radius:12px;cursor:pointer;order:3;margin-left:auto;flex:none}.k-tgl:focus-visible+.k-mnav-b{outline:3px solid #0b57d0;outline-offset:2px}header .wrap{flex-wrap:wrap;gap:6px 8px}header h1,header h2{font-size:clamp(16px,4.6vw,28px)!important;min-width:0;flex:0 1 auto;letter-spacing:0}header .wrap>div{order:4;flex-basis:100%}header .wrap>img{order:1}header .wrap>h1,header .wrap>h2{order:2}header a.pill{order:2;padding:8px 12px;min-height:44px;font-size:13px}header nav.k-mnav{display:none;order:4;flex-basis:100%;flex-direction:column;align-items:stretch;margin:6px 0 4px}header nav.k-mnav a{display:block;padding:12px 10px;margin:0;border-top:1px solid rgba(127,127,127,.25)}header .k-tgl:checked~nav.k-mnav,header:has(.k-tgl:checked) nav.k-mnav{display:flex}}`,
     );
     if (headerExact) {
       // Spec 3.4 exact header: burger + panel at <=900px, matching
@@ -915,7 +983,7 @@ export function generateCss(ast: ProgramNode): string {
       }
     });
     rawRules.push(
-      `@media(max-width:759px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}${footerNavUsed ? "footer nav:not(.k-mnav):not(.callbar){flex-wrap:wrap}" : ""}}`,
+      `@media(max-width:760px){nav:not(.k-mnav):not(.callbar){display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}nav:not(.k-mnav):not(.callbar) a{flex:none}${footerNavUsed ? "footer nav:not(.k-mnav):not(.callbar){flex-wrap:wrap}" : ""}}`,
     );
     if (footerNavUsed) {
       // Footer nav: a wrapping flex row with even gaps, never a
@@ -1038,6 +1106,29 @@ export function generateCss(ast: ProgramNode): string {
     const carDotActive = rule(".car-dot.active");
     addDecl(carDotActive, "background", btnBg);
     rawRules.push(`@media(max-width:760px){.car figure,.car .car-slide{flex-basis:100%}}`);
+    if (overlayCarousel) {
+      // CONTROLS "overlay": arrows at the sides and dots along
+      // the bottom edge, absolutely positioned over the slides.
+      // The control layer itself is click-through; only the
+      // buttons/dots take pointer events, so slide links stay live.
+      const carOverlay = rule(".car-overlay");
+      addDecl(carOverlay, "position", "relative");
+      const carOverlayTrack = rule(".car-overlay .car-track");
+      addDecl(carOverlayTrack, "padding-bottom", "0");
+      const carOverlayCtl = rule(".car-overlay .car-ctl");
+      addDecl(carOverlayCtl, "position", "absolute");
+      addDecl(carOverlayCtl, "inset", "0");
+      addDecl(carOverlayCtl, "margin", "0");
+      addDecl(carOverlayCtl, "padding", "0 12px 14px");
+      addDecl(carOverlayCtl, "pointer-events", "none");
+      addDecl(carOverlayCtl, "z-index", "2");
+      const carOverlayBtn = rule(".car-overlay .car-prev,.car-overlay .car-next");
+      addDecl(carOverlayBtn, "pointer-events", "auto");
+      addDecl(carOverlayBtn, "flex", "none");
+      const carOverlayDots = rule(".car-overlay .car-dots");
+      addDecl(carOverlayDots, "align-self", "flex-end");
+      addDecl(carOverlayDots, "pointer-events", "auto");
+    }
   }
   if (pillLink) {
     const pill = rule("a.pill");
@@ -1088,7 +1179,7 @@ export function generateCss(ast: ProgramNode): string {
         scaled.push(`${sel}{font-size:${Math.max(20, Math.round(px * 0.55))}px}`);
       }
     }
-    if (scaled.length > 0) rawRules.push(`@media(max-width:759px){${scaled.join("")}}`);
+    if (scaled.length > 0) rawRules.push(`@media(max-width:760px){${scaled.join("")}}`);
   }
   if (used.has("NAV") || used.has("LINK")) {
     const nav = rule("nav a");
@@ -1192,7 +1283,7 @@ export function generateCss(ast: ProgramNode): string {
     const sbB = rule(".k-sb-b");
     addDecl(sbB, "display", "none");
     rawRules.push(
-      `@media(max-width:759px){aside{width:100%;float:none;padding:0}main{margin-left:0}.k-sb-b{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;font-weight:700;cursor:pointer}.k-tgl:focus-visible+.k-sb-b{outline:3px solid #0b57d0;outline-offset:-3px}aside .sb-links{display:none;padding-bottom:10px}aside .k-tgl:checked~.sb-links{display:block}}`,
+      `@media(max-width:760px){aside{width:100%;float:none;padding:0}main{margin-left:0}.k-sb-b{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;font-weight:700;cursor:pointer}.k-tgl:focus-visible+.k-sb-b{outline:3px solid #0b57d0;outline-offset:-3px}aside .sb-links{display:none;padding-bottom:10px}aside .k-tgl:checked~.sb-links{display:block}}`,
     );
   }
   if (used.has("CODE")) {
@@ -1283,7 +1374,7 @@ export function generateCss(ast: ProgramNode): string {
     // box instead of pushing the page wider than the screen
     // (device-matrix audit: 320px overflow).
     rawRules.push(
-      `@media(max-width:759px){table{display:block;overflow-x:auto;max-width:100%;font-size:13px;-webkit-overflow-scrolling:touch}th,td{padding:8px 8px;overflow-wrap:break-word}}`,
+      `@media(max-width:760px){table{display:block;overflow-x:auto;max-width:100%;font-size:13px;-webkit-overflow-scrolling:touch}th,td{padding:8px 8px;overflow-wrap:break-word}}`,
     );
   }
   if (used.has("SECTION") && ruleValue("SECTION", "BACKGROUND")) {
@@ -1301,6 +1392,21 @@ export function generateCss(ast: ProgramNode): string {
     addDecl(band, "margin", "0");
     addDecl(band, "padding-left", "0");
     addDecl(band, "padding-right", "0");
+  }
+  if (fullbleedSection) {
+    // FULLBLEED "true": the section spans the viewport width,
+    // breaking out of the centred content column even when
+    // nested inside it. Inner content stays in .wrap unless
+    // PADDING "0" opens it edge-to-edge (.k-fullbleed-open).
+    const fb = rule("section.k-fullbleed");
+    addDecl(fb, "width", "100vw");
+    addDecl(fb, "margin-left", "calc(50% - 50vw)");
+    addDecl(fb, "margin-right", "calc(50% - 50vw)");
+    addDecl(fb, "border-radius", "0");
+    const fbOpen = rule("section.k-fullbleed>.wrap.k-fullbleed-open");
+    addDecl(fbOpen, "max-width", "none");
+    addDecl(fbOpen, "padding-left", "0");
+    addDecl(fbOpen, "padding-right", "0");
   }
   if (used.has("IMAGE")) {
     const img = rule("img");
@@ -1444,7 +1550,12 @@ export function generateCss(ast: ProgramNode): string {
       const headerWrap = rule("header .wrap");
       addDecl(headerWrap, "display", "flex");
       addDecl(headerWrap, "align-items", "center");
-      addDecl(headerWrap, "flex-wrap", "wrap");
+      // One row on desktop: brand, nav (incl. social links) and
+      // CTA shrink instead of wrapping into a 2x2 block. The
+      // mobile media queries below re-enable wrapping (burger).
+      addDecl(headerWrap, "flex-wrap", "nowrap");
+      const headerWrapChild = rule("header .wrap>*");
+      addDecl(headerWrapChild, "min-width", "0");
       addDecl(headerWrap, "gap", headerExact ? "18px" : "8px 26px");
       addDecl(headerWrap, "padding-top", "10px");
       addDecl(headerWrap, "padding-bottom", "10px");
@@ -1483,10 +1594,34 @@ export function generateCss(ast: ProgramNode): string {
       if (headerExact) addDecl(headerH1, "text-transform", "uppercase");
       const headerNav = rule("header nav");
       addDecl(headerNav, "margin-left", "auto");
+      // Nav links (incl. social icon links) stay on one line:
+      // the nav shrinks (min-width:0) and scrolls internally
+      // rather than wrapping links 2x2 on desktop.
+      addDecl(headerNav, "display", "flex");
+      addDecl(headerNav, "flex-wrap", "nowrap");
+      addDecl(headerNav, "min-width", "0");
+      addDecl(headerNav, "overflow-x", "auto");
+      addDecl(headerNav, "scrollbar-width", "none");
       if (headerExact) {
-        addDecl(headerNav, "display", "flex");
-        addDecl(headerNav, "align-items", "center");
         addDecl(headerNav, "gap", "4px");
+      }
+      const headerNavA = rule("header nav a");
+      addDecl(headerNavA, "flex", "none");
+      addDecl(headerNavA, "white-space", "nowrap");
+      // Social links grouped in a header DIV (not a NAV) get the
+      // same one-line treatment — emitted only when the header
+      // actually carries social/icon links.
+      if (headerSocial) {
+        const headerSocialDiv = rule("header .wrap>div:has(.k-soc)");
+        addDecl(headerSocialDiv, "display", "flex");
+        addDecl(headerSocialDiv, "flex-wrap", "nowrap");
+        addDecl(headerSocialDiv, "align-items", "center");
+        addDecl(headerSocialDiv, "min-width", "0");
+        addDecl(headerSocialDiv, "overflow-x", "auto");
+        addDecl(headerSocialDiv, "scrollbar-width", "none");
+        const headerSocialA = rule("header .wrap>div:has(.k-soc) a");
+        addDecl(headerSocialA, "flex", "none");
+        addDecl(headerSocialA, "white-space", "nowrap");
       }
       const headerA = rule("header a");
       addDecl(headerA, "color", "inherit");
@@ -1530,7 +1665,19 @@ export function generateCss(ast: ProgramNode): string {
   // User classes (spec 3.4): real CSS classes, EXTENDS flattened,
   // deterministic source order. Cascade: element rules (above) <
   // classes < instance inline styles. Variants: states + breakpoints.
-  const classDefs = page?.styles?.classes ?? [];
+  const referencedClasses = new Set<string>();
+  walkBody(bodyChildren, (node) => {
+    const props = (node as { props?: Prop[] }).props ?? [];
+    for (const p of props) {
+      if (p.name.toUpperCase() === "CLASS" && typeof p.value === "string") {
+        for (const n of p.value.split(/\s+/).filter(Boolean)) referencedClasses.add(n);
+      }
+    }
+  });
+  for (const def of page?.styles?.classes ?? []) {
+    if (def.extends) referencedClasses.add(def.extends);
+  }
+  const classDefs = withUtilityClasses(page?.styles?.classes ?? [], referencedClasses);
   const classByName = new Map(classDefs.map((c) => [c.name, c]));
   const mobileMedia: string[] = [];
   const tabletMedia: string[] = [];

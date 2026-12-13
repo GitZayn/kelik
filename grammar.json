@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.21",
+  "compilerVersion": "3.20.22",
   "language": "Kelik",
   "commands": [
     {
@@ -193,7 +193,7 @@
           "name": "WIDTH",
           "type": "string",
           "required": false,
-          "description": "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content."
+          "description": "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content, and \"full\" is the full container width; a custom px/% width centres the container/section."
         },
         {
           "name": "HEIGHT",
@@ -505,7 +505,12 @@
           "name": "MARKER",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets."
+          "values": [
+            "bullet",
+            "check",
+            "traffic"
+          ],
+          "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
         },
         {
           "name": "STROKE",
@@ -571,7 +576,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "LIFT",
@@ -821,6 +826,26 @@
             "false"
           ],
           "description": "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115."
+        },
+        {
+          "name": "FULLBLEED",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "On SECTION: \"true\" (or bare SECTION FULLBLEED) makes the section span the full viewport width, breaking out of the centred content column (e.g. the 1180px container) even when nested inside it. Inner content stays in the content column unless PADDING is \"0\", which lets it run edge-to-edge too. FULLBLEED off SECTION is KL3181."
+        },
+        {
+          "name": "CONTROLS",
+          "type": "string",
+          "required": false,
+          "values": [
+            "below",
+            "overlay"
+          ],
+          "description": "On CAROUSEL: \"overlay\" puts the prev/next arrows and dots on top of the slides (arrows at the sides, dots along the bottom edge) instead of in a row below them. \"below\" (default) keeps the controls under the slides. CONTROLS off CAROUSEL is KL3182."
         },
         {
           "name": "HOVERREVEAL",
@@ -1163,7 +1188,7 @@
           "name": "WIDTH",
           "type": "string",
           "required": false,
-          "description": "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content."
+          "description": "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content, and \"full\" is the full container width; a custom px/% width centres the container/section."
         },
         {
           "name": "HEIGHT",
@@ -1475,7 +1500,12 @@
           "name": "MARKER",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets."
+          "values": [
+            "bullet",
+            "check",
+            "traffic"
+          ],
+          "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
         },
         {
           "name": "STROKE",
@@ -1541,7 +1571,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "LIFT",
@@ -1791,6 +1821,26 @@
             "false"
           ],
           "description": "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115."
+        },
+        {
+          "name": "FULLBLEED",
+          "type": "string",
+          "required": false,
+          "values": [
+            "true",
+            "false"
+          ],
+          "description": "On SECTION: \"true\" (or bare SECTION FULLBLEED) makes the section span the full viewport width, breaking out of the centred content column (e.g. the 1180px container) even when nested inside it. Inner content stays in the content column unless PADDING is \"0\", which lets it run edge-to-edge too. FULLBLEED off SECTION is KL3181."
+        },
+        {
+          "name": "CONTROLS",
+          "type": "string",
+          "required": false,
+          "values": [
+            "below",
+            "overlay"
+          ],
+          "description": "On CAROUSEL: \"overlay\" puts the prev/next arrows and dots on top of the slides (arrows at the sides, dots along the bottom edge) instead of in a row below them. \"below\" (default) keeps the controls under the slides. CONTROLS off CAROUSEL is KL3182."
         },
         {
           "name": "HOVERREVEAL",
@@ -3250,7 +3300,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "HIDE",
@@ -3484,7 +3534,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "DISABLED",
@@ -3838,7 +3888,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "DISABLED",
@@ -4226,7 +4276,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "HIDE",
@@ -4507,7 +4557,7 @@
           "name": "CLASS",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Unknown class is KL3043."
+          "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win; this element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
         },
         {
           "name": "DISABLED",
@@ -8433,7 +8483,7 @@
       "name": "WIDTH",
       "type": "string",
       "required": false,
-      "description": "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content."
+      "description": "Width, e.g. \"100%\" or \"600px\". As a page-level STYLE property (spec 3.0) it sets the content column max-width instead: a px value between 480px and 1600px (default 860px; KL3026 outside that range). In an element rule or on a container it is that element's width; \"62ch\" (spec 3.4) measures 62 zero-glyphs of the box's font (CSS ch), and \"fit\" shrinks the box to its content, and \"full\" is the full container width; a custom px/% width centres the container/section."
     },
     {
       "name": "HEIGHT",
@@ -8745,7 +8795,12 @@
       "name": "MARKER",
       "type": "string",
       "required": false,
-      "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets."
+      "values": [
+        "bullet",
+        "check",
+        "traffic"
+      ],
+      "description": "Spec 3.4. On LIST: \"check\" draws green check circles instead of bullets; \"traffic\" draws coloured dot markers cycling red, amber, green (the why-choose list pattern). \"bullet\" (default) keeps plain bullets."
     },
     {
       "name": "STROKE",
@@ -8811,7 +8866,7 @@
       "name": "CLASS",
       "type": "string",
       "required": false,
-      "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Unknown class is KL3043."
+      "description": "Spec 3.4. Apply style classes from STYLES: CLASS \"card featured\" (later classes win over earlier ones; the element's own props win over all classes). Default utility classes row, col-1..12, col-md-1..12 (tablet) and col-sm-1..12 (mobile) are always available without a STYLES definition. Unknown class is KL3043."
     },
     {
       "name": "LIFT",
@@ -9061,6 +9116,26 @@
         "false"
       ],
       "description": "Spec 3.11. On SECTION: \"true\" (or STICKY \"split\", or bare SECTION STICKY) makes a sticky-split section — the first child column sticks while the remaining content scrolls beside it (the locations pattern). Stacks normally on narrow screens. Fewer than two children is KL3115."
+    },
+    {
+      "name": "FULLBLEED",
+      "type": "string",
+      "required": false,
+      "values": [
+        "true",
+        "false"
+      ],
+      "description": "On SECTION: \"true\" (or bare SECTION FULLBLEED) makes the section span the full viewport width, breaking out of the centred content column (e.g. the 1180px container) even when nested inside it. Inner content stays in the content column unless PADDING is \"0\", which lets it run edge-to-edge too. FULLBLEED off SECTION is KL3181."
+    },
+    {
+      "name": "CONTROLS",
+      "type": "string",
+      "required": false,
+      "values": [
+        "below",
+        "overlay"
+      ],
+      "description": "On CAROUSEL: \"overlay\" puts the prev/next arrows and dots on top of the slides (arrows at the sides, dots along the bottom edge) instead of in a row below them. \"below\" (default) keeps the controls under the slides. CONTROLS off CAROUSEL is KL3182."
     },
     {
       "name": "HOVERREVEAL",
@@ -10540,6 +10615,14 @@
     {
       "code": "KL3180",
       "meaning": "Invalid popup rule: a MODAL TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE value is malformed, a TRIGGER element:<id> names no element on the page, CLOSEAFTERSUBMIT is not true/false, or a popup-rule prop sits on something that is not a MODAL (error). Triggers: load:<delay>, scroll:<percent>, element:<id>, idle:<delay>, exit."
+    },
+    {
+      "code": "KL3181",
+      "meaning": "Invalid full-bleed section: FULLBLEED on a non-SECTION element, or a malformed FULLBLEED value (error). Write FULLBLEED \"true\" (or bare SECTION FULLBLEED) on the SECTION."
+    },
+    {
+      "code": "KL3182",
+      "meaning": "Invalid carousel controls: CONTROLS on a non-CAROUSEL element (error). Write CONTROLS \"overlay\" or CONTROLS \"below\" on the CAROUSEL."
     },
     {
       "code": "KL4001",

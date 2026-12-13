@@ -1532,16 +1532,41 @@
     var builderHolder = h("div", { class: "card" });
     main.appendChild(builderHolder);
     if (window.KelikHeaderFooterBuilder) {
-      window.KelikHeaderFooterBuilder.mount(builderHolder, {
-        siteName: state.siteName || "Your site",
-        onSave: function (design) {
-          return siteApi("/header-footer-design/apply", {
-            method: "POST", body: { design: design },
-          }).then(function (r) {
-            if (!r.ok) throw new Error(r.error || r.message || "Could not save the design.");
-            state.draft = true;
-          });
-        },
+      siteApi("/header-footer-library").then(function (data) {
+        var library = (data && data.library) || { designs: [{ name: "main", isDefault: true }], pages: [] };
+        window.KelikHeaderFooterBuilder.mount(builderHolder, {
+          siteName: state.siteName || "Your site",
+          library: library.designs,
+          pages: library.pages,
+          onAssign: function (file, layout) {
+            return siteApi("/header-footer-library/assign", {
+              method: "POST", body: { file: file, layout: layout },
+            }).then(function (r) {
+              if (!r.ok) throw new Error(r.error || r.message || "Could not assign the design.");
+              state.draft = true;
+            });
+          },
+          onSave: function (design, name) {
+            return siteApi("/header-footer-design/apply", {
+              method: "POST", body: { design: design, name: name || "main" },
+            }).then(function (r) {
+              if (!r.ok) throw new Error(r.error || r.message || "Could not save the design.");
+              state.draft = true;
+            });
+          },
+        });
+      }).catch(function () {
+        window.KelikHeaderFooterBuilder.mount(builderHolder, {
+          siteName: state.siteName || "Your site",
+          onSave: function (design, name) {
+            return siteApi("/header-footer-design/apply", {
+              method: "POST", body: { design: design, name: name || "main" },
+            }).then(function (r) {
+              if (!r.ok) throw new Error(r.error || r.message || "Could not save the design.");
+              state.draft = true;
+            });
+          },
+        });
       });
     }
     var holder = h("div", {}, [alertBox("info", "Loading head & footer…")]);

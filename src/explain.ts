@@ -727,6 +727,8 @@ const GUIDANCE: Record<string, string> = {
   KL3172: "Fix the product extra named in the message: sale price below price, whole-gram WEIGHT, known TYPE/TAXSTATUS, real linked SKUs, and downloadable products need a DOWNLOAD file id plus a shop DOWNLOADS endpoint.",
   KL3118: "Give the HOVERREVEAL card exactly one CARDOVERLAY child DIV with the revealed content.",
   KL3119: "Put PEEK on a CAROUSEL: CAROUSEL PEEK (or PEEK \"true\").",
+  KL3181: "Put FULLBLEED on a SECTION: FULLBLEED \"true\" (or bare SECTION FULLBLEED); PADDING \"0\" lets the inner content run edge-to-edge too.",
+  KL3182: "Put CONTROLS on a CAROUSEL: CONTROLS \"overlay\" for arrows/dots over the slides, CONTROLS \"below\" (default) under them.",
   KL3120: "Add a heading or paragraph for the word-by-word reveal, or drop WORDS for a whole-element reveal.",
   KL3121: "Bind to a table the page declares: add a DATA \"name\" block, or fix the BIND table name.",
   KL3122: "Use a {field} placeholder that matches a FIELD on the bound table, or add the FIELD to the DATA block.",

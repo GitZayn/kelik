@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.20.22] — Menus, columns, container width, headers per page (2026-12-13)
+
+- Menus apply fixed: applying a menu (including a home item pointing at the builder page) no longer refused by the safety check with a duplicated unreadable-page message; header save no longer refuses a home link as a missing page.
+- Header/Footer Builder columns are selectable and take their own CSS class, id and custom CSS, like items.
+- Utility classes: `flex-row` with `col-1` … `col-12` (plus `col-2-5`) widths usable in Builder and header/footer.
+- Container/section width (full width or custom) now applies on canvas and in compiled output in both Studios.
+- Multiple headers/footers: build as many as you like and assign a different one per page; unassigned pages keep the default.
+- Mobile breakpoint unified at 760px everywhere (header, table, sidebar, navigation, canvas reader, carousel) — no 759px 1-pixel gap.
+
 ## [3.20.21] — Studio design depth, carousel/icons/map, hamburger (2026-12-13)
 
 - Builder design controls depth: per-side borders, custom box-shadow (explicit CSS, not presets only — zero offsets like `0 10px 28px …` now emit), per-corner radius, min-width, underline/nowrap/ellipsis, hover lift — per element and section, per device/state, both Studios.
