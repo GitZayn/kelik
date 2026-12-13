@@ -1509,6 +1509,21 @@ export function createBuilder(host, els) {
     <div class="prop-pane" data-pane="advanced"${propTab === "advanced" ? "" : " hidden"}>
     <p class="prop-note">For developers. You do not need anything here to build a normal page.</p>
     <div class="prop-group">
+      <h3>Class &amp; ID</h3>
+      <div class="prop-row"><label for="prop-CLASS">CSS class</label>
+      <input class="prop-input" id="prop-CLASS" data-class-field type="text" list="page-classes" value="${esc((values.CLASS ?? "").split(/\s+/).filter((n) => n && !n.startsWith("studio-")).join(" "))}" placeholder="my-box featured"></div>
+      <datalist id="page-classes">${listSiteClasses(host.getSource()).filter((n) => !n.startsWith("studio-")).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <p class="prop-note">Type a class name (e.g. my-box), press Enter. Reuse the same class to style many elements the same way.</p>
+      <div class="prop-row"><label for="prop-ID">ID</label>
+      <input class="prop-input" id="prop-ID" data-id-field type="text" value="${esc(values.ID ?? "")}" placeholder="about-us"></div>
+      <p class="prop-note">Unique on this page. Link to it with #${esc(values.ID || "your-id")}.</p>
+      <p class="prop-note" data-class-error role="alert"></p>
+      <h3>Custom CSS (this page)</h3>
+      <textarea class="prop-input" data-custom-css rows="5" spellcheck="false" placeholder=".my-box { color: #123456; padding: 24px; }">${esc(readCustomCss(host.getSource()))}</textarea>
+      <p class="prop-note">Scoped to your classes and stored in this page's source only — it does not change other pages. Whole-site design lives in <strong>Appearance → Customizer / Global Styles</strong>. !important and external imports are refused; verify still checks contrast and speed.</p>
+      <button class="btn btn-small" type="button" data-apply-css>Apply custom CSS</button>
+    </div>
+    <div class="prop-group">
       <h3>${element.kind === "MODAL" ? "Popup rules &amp; display conditions" : "Display conditions"}</h3>
       <p class="prop-note">Show or hide this element by page, category, author, signed-in state, date, device or referrer${element.kind === "MODAL" ? ", and set when the popup opens on its own" : ""}. Leave empty for always shown.</p>
       ${DISPLAY_PANEL_FIELDS.filter((f) => !f.popupOnly || element.kind === "MODAL").map((f) => `
@@ -1528,21 +1543,6 @@ export function createBuilder(host, els) {
       <textarea class="prop-input" data-element-attrs rows="3" spellcheck="false" placeholder="data-track=hero-cta">${esc(Object.entries((() => { try { return getElementAttrs(host.getSource(), index, path); } catch { return {}; } })()).map(([k, v]) => `${k}=${v}`).join("\n"))}</textarea>
       <p class="prop-note">One per line, name=value. Allowlisted data- hooks and aria- attributes only — reserved runtime names are refused.</p>
       <button class="btn btn-small" type="button" data-apply-attrs>Apply attributes</button>
-    </div>
-    <div class="prop-group">
-      <h3>Class &amp; ID</h3>
-      <div class="prop-row"><label for="prop-CLASS">Classes on this block</label>
-      <input class="prop-input" id="prop-CLASS" data-class-field type="text" list="page-classes" value="${esc((values.CLASS ?? "").split(/\s+/).filter((n) => n && !n.startsWith("studio-")).join(" "))}" placeholder="my-box featured"></div>
-      <datalist id="page-classes">${listSiteClasses(host.getSource()).filter((n) => !n.startsWith("studio-")).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
-      <p class="prop-note">Your own classes for this block — reuse a class to style many blocks the same way.</p>
-      <div class="prop-row"><label for="prop-ID">ID</label>
-      <input class="prop-input" id="prop-ID" data-id-field type="text" value="${esc(values.ID ?? "")}" placeholder="about-us"></div>
-      <p class="prop-note">Unique on this page. Link to it with #${esc(values.ID || "your-id")}.</p>
-      <p class="prop-note" data-class-error role="alert"></p>
-      <h3>Custom CSS (this page)</h3>
-      <textarea class="prop-input" data-custom-css rows="5" spellcheck="false" placeholder=".my-box { color: #123456; padding: 24px; }">${esc(readCustomCss(host.getSource()))}</textarea>
-      <p class="prop-note">Scoped to your classes and stored in this page's source only — it does not change other pages. Whole-site design lives in <strong>Appearance → Customizer / Global Styles</strong>. !important and external imports are refused; verify still checks contrast and speed.</p>
-      <button class="btn btn-small" type="button" data-apply-css>Apply custom CSS</button>
     </div>
     ${renderBuilderTools(index, path)}
     </div>`;

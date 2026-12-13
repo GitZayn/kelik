@@ -53,8 +53,11 @@ import {
   isValidDomain,
   checkPropagation,
   applyHeadFooterToSource,
+  applyHeaderFooterDesign,
   headFooterFromSource,
+  layoutFromDesign,
   validateHeadFooterData,
+  validateHeaderFooterDesign,
   applyBadgeToSource,
   applyThemeStructureToSource,
   badgeFromSource,
@@ -2180,6 +2183,7 @@ function renderHeadFooter() {
     (rows.length ? rows.map((r) => row(kind, fields, r)).join("") : `<p class="prop-empty">None yet — add one below.</p>`) +
     `</div><button class="btn" type="button" data-hf-add="${kind}">Add</button>`;
   panel.innerHTML =
+    `<div id="hfbMount"></div><hr>` +
     `<h3>Head &amp; Footer</h3>` +
     `<p>Your website has one header and one footer, defined once in the shared layout (Appearance → Site editor) and shown on every page, post, archive, 404, search and shop page automatically. Edit it once and every page updates. A page hides it only when you explicitly set LAYOUT "none" on that page.</p><p>Add your own head links and meta tags (SEO, site verification, feeds, icons) and footer links and text on <strong>${esc(currentPage().name)}</strong>, or apply to the whole website.</p>` +
     `<label>Scope <select id="hfScope"><option value="page">Only this page: ${esc(currentPage().name)}</option><option value="site">Whole website (every page)</option></select></label>` +
@@ -2225,6 +2229,27 @@ function renderHeadFooter() {
     };
   });
   wireRemove();
+
+  if (window.KelikHeaderFooterBuilder) {
+    window.KelikHeaderFooterBuilder.mount($("#hfbMount"), {
+      siteName: state.projectName,
+      onSave: async (design) => {
+        const problems = validateHeaderFooterDesign(design);
+        if (problems.length > 0) throw new Error(problems.join(" "));
+        const layoutPage = state.pages.find((p) => p.file === "layouts/main.kelik");
+        if (layoutPage) {
+          layoutPage.source = applyHeaderFooterDesign(layoutPage.source, design);
+        } else {
+          state.pages.push({
+            file: "layouts/main.kelik", path: "layouts/main.html",
+            name: "Shared layout", source: layoutFromDesign(design, state.projectName),
+          });
+        }
+        refresh();
+        toast("Header & footer design saved to every page");
+      },
+    });
+  }
 
   $("#hfSave").addEventListener("click", () => {
     const collect = (kind) => [...panel.querySelectorAll(`.hf-row[data-kind="${kind}"]`)].map((el) => {
@@ -3926,7 +3951,7 @@ function renderAppearance() {
     ["sitemenus", "Menus", "Named menus with nested items and custom links, assigned to header, footer, sidebar and mobile locations."],
     ["widgets", "Widgets", "Small blocks around the page — text, links, contact details, an image or a menu — per widget area."],
     ["library", "Sections library", "Reusable sections and synced blocks — save a section once, insert it on any page, edit synced copies everywhere at once."],
-    ["headfooter", "Head & Footer", "Custom head links/meta and footer content, per page or site-wide, with a risk check before saving."],
+    ["headfooter", "Header & Footer Builder", "Design your own header and footer — drag logo, menu, search, cart, social, buttons, text and images into columns. Applies to every page."],
     ["site-editor", "Site editor", "Templates for home, single, archive and 404, plus header/footer parts and assignments."],
     ["links", "Links", "Page addresses (permalinks) and redirects — rename an address and the old one keeps working."],
   ];
