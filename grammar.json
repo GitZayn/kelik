@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.9",
+  "compilerVersion": "3.20.10",
   "language": "Kelik",
   "commands": [
     {
@@ -325,7 +325,7 @@
           "name": "JUSTIFY",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On COLUMNS with RATIOS \"auto,auto\": \"space-between\" pushes the first column to the left edge and the last to the right edge (natural widths). Default packs from the left."
+          "description": "Main-axis alignment of flex/grid children (CSS justify-content): \"start\" | \"center\" | \"end\" | \"space-between\" | \"space-around\" | \"space-evenly\". On COLUMNS with RATIOS \"auto,auto\", \"space-between\" pushes the first column to the left edge and the last to the right edge."
         },
         {
           "name": "ANCHOR",
@@ -397,7 +397,7 @@
           "name": "WRAP",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a DIV: \"true\" lays children inline, wrapping to the next line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere."
+          "description": "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a container: \"true\" lays children out as flex, wrapping to the next line; \"wrap-reverse\" wraps in reverse; \"false\" keeps one line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere."
         },
         {
           "name": "DOTCOLOR",
@@ -655,7 +655,7 @@
           "name": "BGSIZE",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Background-image fit on a box with BACKGROUND-IMAGE: \"cover\" | \"contain\" (CSS background-size)."
+          "description": "Spec 3.4. Background-image fit on a box with BACKGROUNDIMAGE: \"cover\" | \"contain\" | \"auto\" (CSS background-size)."
         },
         {
           "name": "ID",
@@ -847,6 +847,55 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047."
+        },
+        {
+          "name": "PADDINGTOP",
+          "type": "string",
+          "required": false,
+          "description": "Top padding, e.g. \"24px\" (CSS padding-top). Overrides the top side of PADDING; units px/%/em/rem/vw."
+        },
+        {
+          "name": "PADDINGRIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Right padding, e.g. \"24px\" (CSS padding-right). Overrides the right side of PADDING."
+        },
+        {
+          "name": "PADDINGBOTTOM",
+          "type": "string",
+          "required": false,
+          "description": "Bottom padding, e.g. \"24px\" (CSS padding-bottom). Overrides the bottom side of PADDING."
+        },
+        {
+          "name": "PADDINGLEFT",
+          "type": "string",
+          "required": false,
+          "description": "Left padding, e.g. \"24px\" (CSS padding-left). Overrides the left side of PADDING."
+        },
+        {
+          "name": "DIRECTION",
+          "type": "string",
+          "required": false,
+          "values": [
+            "row",
+            "column",
+            "row-reverse",
+            "column-reverse"
+          ],
+          "description": "Flex direction of a flex container (CSS flex-direction): \"row\" | \"column\" | \"row-reverse\" | \"column-reverse\". Pair with DISPLAY \"flex\" (WRAP \"true\" also turns flex on)."
+        },
+        {
+          "name": "ALIGNITEMS",
+          "type": "string",
+          "required": false,
+          "values": [
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "Cross-axis alignment of flex/grid children (CSS align-items): \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\"."
         }
       ],
       "example": "STYLE\n    BACKGROUND \"#F5F8FC\"\n    BUTTON\n        BACKGROUND \"#1677FF\"\n    END\nEND STYLE",
@@ -1044,7 +1093,7 @@
           "name": "JUSTIFY",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On COLUMNS with RATIOS \"auto,auto\": \"space-between\" pushes the first column to the left edge and the last to the right edge (natural widths). Default packs from the left."
+          "description": "Main-axis alignment of flex/grid children (CSS justify-content): \"start\" | \"center\" | \"end\" | \"space-between\" | \"space-around\" | \"space-evenly\". On COLUMNS with RATIOS \"auto,auto\", \"space-between\" pushes the first column to the left edge and the last to the right edge."
         },
         {
           "name": "ANCHOR",
@@ -1116,7 +1165,7 @@
           "name": "WRAP",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a DIV: \"true\" lays children inline, wrapping to the next line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere."
+          "description": "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a container: \"true\" lays children out as flex, wrapping to the next line; \"wrap-reverse\" wraps in reverse; \"false\" keeps one line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere."
         },
         {
           "name": "DOTCOLOR",
@@ -1374,7 +1423,7 @@
           "name": "BGSIZE",
           "type": "string",
           "required": false,
-          "description": "Spec 3.4. Background-image fit on a box with BACKGROUND-IMAGE: \"cover\" | \"contain\" (CSS background-size)."
+          "description": "Spec 3.4. Background-image fit on a box with BACKGROUNDIMAGE: \"cover\" | \"contain\" | \"auto\" (CSS background-size)."
         },
         {
           "name": "ID",
@@ -1566,6 +1615,55 @@
           "type": "string",
           "required": false,
           "description": "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047."
+        },
+        {
+          "name": "PADDINGTOP",
+          "type": "string",
+          "required": false,
+          "description": "Top padding, e.g. \"24px\" (CSS padding-top). Overrides the top side of PADDING; units px/%/em/rem/vw."
+        },
+        {
+          "name": "PADDINGRIGHT",
+          "type": "string",
+          "required": false,
+          "description": "Right padding, e.g. \"24px\" (CSS padding-right). Overrides the right side of PADDING."
+        },
+        {
+          "name": "PADDINGBOTTOM",
+          "type": "string",
+          "required": false,
+          "description": "Bottom padding, e.g. \"24px\" (CSS padding-bottom). Overrides the bottom side of PADDING."
+        },
+        {
+          "name": "PADDINGLEFT",
+          "type": "string",
+          "required": false,
+          "description": "Left padding, e.g. \"24px\" (CSS padding-left). Overrides the left side of PADDING."
+        },
+        {
+          "name": "DIRECTION",
+          "type": "string",
+          "required": false,
+          "values": [
+            "row",
+            "column",
+            "row-reverse",
+            "column-reverse"
+          ],
+          "description": "Flex direction of a flex container (CSS flex-direction): \"row\" | \"column\" | \"row-reverse\" | \"column-reverse\". Pair with DISPLAY \"flex\" (WRAP \"true\" also turns flex on)."
+        },
+        {
+          "name": "ALIGNITEMS",
+          "type": "string",
+          "required": false,
+          "values": [
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "baseline"
+          ],
+          "description": "Cross-axis alignment of flex/grid children (CSS align-items): \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\"."
         }
       ],
       "example": "CLASS \"btn-primary\" EXTENDS \"btn\"\n    BACKGROUND \"#03409e\"\nEND",
@@ -5510,7 +5608,7 @@
       "name": "JUSTIFY",
       "type": "string",
       "required": false,
-      "description": "Spec 3.4. On COLUMNS with RATIOS \"auto,auto\": \"space-between\" pushes the first column to the left edge and the last to the right edge (natural widths). Default packs from the left."
+      "description": "Main-axis alignment of flex/grid children (CSS justify-content): \"start\" | \"center\" | \"end\" | \"space-between\" | \"space-around\" | \"space-evenly\". On COLUMNS with RATIOS \"auto,auto\", \"space-between\" pushes the first column to the left edge and the last to the right edge."
     },
     {
       "name": "ANCHOR",
@@ -5582,7 +5680,7 @@
       "name": "WRAP",
       "type": "string",
       "required": false,
-      "description": "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a DIV: \"true\" lays children inline, wrapping to the next line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere."
+      "description": "Spec 3.4. On CAROUSEL: \"false\" stops at the first/last page instead of wrapping around (the end buttons disable). On a container: \"true\" lays children out as flex, wrapping to the next line; \"wrap-reverse\" wraps in reverse; \"false\" keeps one line (flex-wrap). Default \"true\" for CAROUSEL, \"false\" elsewhere."
     },
     {
       "name": "DOTCOLOR",
@@ -5840,7 +5938,7 @@
       "name": "BGSIZE",
       "type": "string",
       "required": false,
-      "description": "Spec 3.4. Background-image fit on a box with BACKGROUND-IMAGE: \"cover\" | \"contain\" (CSS background-size)."
+      "description": "Spec 3.4. Background-image fit on a box with BACKGROUNDIMAGE: \"cover\" | \"contain\" | \"auto\" (CSS background-size)."
     },
     {
       "name": "ID",
@@ -6032,6 +6130,55 @@
       "type": "string",
       "required": false,
       "description": "Spec 3.7/3.11. Safe interaction on BUTTON, LINK or a card DIV: \"TOGGLE <id>\" / \"SHOW <id>\" / \"HIDE <id>\" / \"OPEN <id>\" / \"CLOSE <id>\" / \"COPY <text>\" / \"SHARE\" (see BUTTON). A card DIV with ONCLICK becomes keyboard-focusable with a button role. Unknown verbs KL3048; unknown ids KL3047."
+    },
+    {
+      "name": "PADDINGTOP",
+      "type": "string",
+      "required": false,
+      "description": "Top padding, e.g. \"24px\" (CSS padding-top). Overrides the top side of PADDING; units px/%/em/rem/vw."
+    },
+    {
+      "name": "PADDINGRIGHT",
+      "type": "string",
+      "required": false,
+      "description": "Right padding, e.g. \"24px\" (CSS padding-right). Overrides the right side of PADDING."
+    },
+    {
+      "name": "PADDINGBOTTOM",
+      "type": "string",
+      "required": false,
+      "description": "Bottom padding, e.g. \"24px\" (CSS padding-bottom). Overrides the bottom side of PADDING."
+    },
+    {
+      "name": "PADDINGLEFT",
+      "type": "string",
+      "required": false,
+      "description": "Left padding, e.g. \"24px\" (CSS padding-left). Overrides the left side of PADDING."
+    },
+    {
+      "name": "DIRECTION",
+      "type": "string",
+      "required": false,
+      "values": [
+        "row",
+        "column",
+        "row-reverse",
+        "column-reverse"
+      ],
+      "description": "Flex direction of a flex container (CSS flex-direction): \"row\" | \"column\" | \"row-reverse\" | \"column-reverse\". Pair with DISPLAY \"flex\" (WRAP \"true\" also turns flex on)."
+    },
+    {
+      "name": "ALIGNITEMS",
+      "type": "string",
+      "required": false,
+      "values": [
+        "start",
+        "center",
+        "end",
+        "stretch",
+        "baseline"
+      ],
+      "description": "Cross-axis alignment of flex/grid children (CSS align-items): \"start\" | \"center\" | \"end\" | \"stretch\" | \"baseline\"."
     }
   ],
   "headProps": [

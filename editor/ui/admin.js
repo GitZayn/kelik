@@ -302,6 +302,7 @@
     { id: "builder", label: "Builder", icon: "▦" },
     { id: "themes", label: "Themes", icon: "◑" },
     { id: "posts", label: "Posts", icon: "✒" },
+    { id: "comments", label: "Comments", icon: "✉" },
     { id: "media", label: "Media", icon: "▣" },
     { id: "shop", label: "Shop", icon: "◈" },
     { id: "extensions", label: "Extensions", icon: "⬡" },
@@ -309,8 +310,11 @@
     { id: "headfooter", label: "Head & Footer", icon: "⌗" },
     { id: "database", label: "Database", icon: "▤" },
     { id: "inbox", label: "Form Inbox", icon: "✉" },
+    { id: "users", label: "Users", icon: "⚿" },
+    { id: "transfer", label: "Export / Import", icon: "⇅" },
     { id: "admin", label: "Admin", icon: "⚙" },
     { id: "publish", label: "Publish", icon: "▲" },
+    { id: "sitetools", label: "Site tools", icon: "▦" },
     { id: "settings", label: "Settings", icon: "☰" },
   ];
 
@@ -407,6 +411,9 @@
     if (state.view === "builder") return renderBuilder(main);
     if (state.view === "themes") return renderThemes(main);
     if (state.view === "posts") return renderPosts(main);
+    if (state.view === "comments") return renderComments(main);
+    if (state.view === "users") return renderUsers(main);
+    if (state.view === "transfer") return renderTransfer(main);
     if (state.view === "media") return renderMedia(main);
     if (state.view === "shop") return renderShop(main);
     if (state.view === "extensions") return renderExtensions(main);
@@ -416,6 +423,7 @@
     if (state.view === "inbox") return renderInbox(main);
     if (state.view === "admin") return renderAdmin(main);
     if (state.view === "publish") return renderPublish(main);
+    if (state.view === "sitetools") return window.KelikSiteTools.render(main, { h: h, field: field, textInput: textInput, alertBox: alertBox, clear: clear, siteApi: siteApi, state: state });
     if (state.view === "settings") return renderSettings(main);
   }
 
@@ -2459,6 +2467,8 @@
         var seoTitle = textInput(post.seoTitle || "");
         var seoDescription = h("textarea", { class: "input", rows: "2" });
         seoDescription.value = post.seoDescription || "";
+        var featured = h("input", { type: "checkbox" });
+        featured.checked = !!post.featured;
         var err = h("div", {});
 
         var card = h("div", { class: "card" }, [
@@ -2493,6 +2503,7 @@
           field("Publish on (leave empty to go live straight away)", publishAt, "A future date keeps the post hidden everywhere until then — pages, RSS and live data included."),
           field("Search title (optional)", seoTitle),
           field("Search description (optional)", seoDescription),
+          h("label", { class: "row" }, [featured, " Featured post (shown first on the blog page)"]),
           h("div", { class: "row" }, [
             h("button", {
               class: "btn", type: "button", text: "Save post",
@@ -2515,6 +2526,7 @@
                     publishAt: publishAt.value ? new Date(publishAt.value).toISOString() : null,
                     seoTitle: seoTitle.value,
                     seoDescription: seoDescription.value,
+                    featured: featured.checked,
                   },
                 }).then(function (r) {
                   if (!r.ok) { clear(err); err.appendChild(alertBox("bad", r.error)); return; }
@@ -2536,6 +2548,14 @@
           h("button", { class: "btn", type: "button", text: "Write a post", onclick: function () { drawEditor(null); } }),
         ]),
       ]));
+      if ((data.categories || []).length || (data.tags || []).length) {
+        holder.appendChild(h("div", { class: "card" }, [
+          h("h3", { text: "Categories & tags" }),
+          h("p", { class: "sub", text: "Categories: " + (data.categories || []).map(function (c) { return c.name + " (" + c.count + ")"; }).join(", ") }),
+          h("p", { class: "sub", text: "Tags: " + (data.tags || []).map(function (t) { return t.name + " (" + t.count + ")"; }).join(", ") }),
+          h("p", { class: "sub", text: data.schedule && data.schedule.nextPublishAt ? "Next scheduled post: " + new Date(data.schedule.nextPublishAt).toLocaleString() : "No posts scheduled." }),
+        ]));
+      }
       holder.appendChild(editorHolder);
       holder.appendChild(listHolder);
       search.addEventListener("input", drawList);
@@ -2591,16 +2611,55 @@
         }),
       ]));
 
-      var search = textInput("", { placeholder: "Search photos…" });
+      var search = textInput("", { placeholder: "Search photos, descriptions, folders…" });
+      var folderFilter = h("select", { class: "input" }, [
+        h("option", { value: "__all", text: "All folders" }),
+        h("option", { value: "", text: "Unfiled" }),
+      ].concat((data.folders || []).map(function (f) {
+        return h("option", { value: f.name, text: f.name + " (" + f.count + ")" });
+      })));
+      var selected = {};
+      var bulkFolder = textInput("", { placeholder: "Folder name (empty = unfiled)" });
+      var bulkAlt = textInput("", { placeholder: "Alt text for selected photos" });
       var gridHolder = h("div", {});
-      holder.appendChild(h("div", { class: "card" }, [field("Search", search)]));
+      holder.appendChild(h("div", { class: "card" }, [
+        h("p", { class: "sub", text: data.summary ? data.summary.total + " photo(s) · " + data.summary.missingAlt + " need a description · " + data.summary.unused + " unused · " + data.summary.folders + " folder(s). Folders organise the library only — files never move, so pages cannot break." : "" }),
+        field("Search", search),
+        field("Folder", folderFilter),
+        h("h3", { text: "Bulk actions (tick photos below)" }),
+        field("Move selected to folder", bulkFolder),
+        h("button", {
+          class: "btn btn-small", type: "button", text: "Move selected",
+          onclick: function () {
+            var paths = Object.keys(selected).filter(function (k) { return selected[k]; });
+            if (!paths.length) { clear(msg); msg.appendChild(alertBox("bad", "Tick at least one photo first.")); return; }
+            siteApi("/media/folder", { method: "POST", body: { paths: paths, folder: bulkFolder.value } }).then(function (r) {
+              if (r.ok) renderShell();
+              else { clear(msg); msg.appendChild(alertBox("bad", r.error)); }
+            });
+          },
+        }),
+        field("Set alt text on selected", bulkAlt),
+        h("button", {
+          class: "btn btn-small", type: "button", text: "Apply alt text to selected",
+          onclick: function () {
+            var paths = Object.keys(selected).filter(function (k) { return selected[k]; });
+            if (!paths.length) { clear(msg); msg.appendChild(alertBox("bad", "Tick at least one photo first.")); return; }
+            siteApi("/media/bulk-alt", { method: "POST", body: { paths: paths, alt: bulkAlt.value } }).then(function (r) {
+              if (r.ok) renderShell();
+              else { clear(msg); msg.appendChild(alertBox("bad", r.error)); }
+            });
+          },
+        }),
+      ]));
       holder.appendChild(gridHolder);
 
       function drawGrid() {
         clear(gridHolder);
         var needle = search.value.toLowerCase();
         var shown = data.media.filter(function (m) {
-          return !needle || (m.path + " " + m.alt).toLowerCase().indexOf(needle) !== -1;
+          if (folderFilter.value !== "__all" && (m.folder || "") !== folderFilter.value) return false;
+          return !needle || (m.path + " " + m.alt + " " + (m.folder || "")).toLowerCase().indexOf(needle) !== -1;
         });
         if (!shown.length) {
           gridHolder.appendChild(h("p", { class: "sub", text: data.media.length ? "No photos match." : "No photos yet — upload your first one above." }));
@@ -2610,7 +2669,11 @@
         shown.forEach(function (m) {
           var altEdit = textInput(m.alt, { placeholder: "Describe this photo" });
           var cardMsg = h("div", {});
+          var pick = h("input", { type: "checkbox" });
+          pick.checked = !!selected[m.path];
+          pick.addEventListener("change", function () { selected[m.path] = pick.checked; });
           var card = h("div", { class: "card media-card" }, [
+            h("label", { class: "row" }, [pick, " Select for bulk actions" + (m.folder ? " · Folder: " + m.folder : " · Unfiled")]),
             h("img", { class: "media-thumb", src: mediaThumbUrl(m), alt: m.alt || "" }),
             h("div", { class: "sub", text: m.path + (m.variants && m.variants.length ? " · " + m.variants.length + " responsive size(s) grouped under this photo" : "") }),
             h("div", { class: "sub", text: (m.width && m.height ? m.width + "×" + m.height + " · " : "") + Math.max(1, Math.round(m.bytes / 1024)) + " KB" + (m.variants.length ? " · phone sizes ready" : "") }),
@@ -2655,6 +2718,7 @@
         gridHolder.appendChild(grid);
       }
       search.addEventListener("input", drawGrid);
+      folderFilter.addEventListener("change", drawGrid);
       drawGrid();
     }).catch(function (e) {
       clear(holder);
@@ -2740,6 +2804,383 @@
   }
 
   /* ---------- Extensions ---------- */
+  /* ---------- Comments (moderation) ---------- */
+  function renderComments(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Comments" }));
+    main.appendChild(h("p", { class: "sub", text: "Visitor comments wait here for approval. Only approved comments appear on your posts when you publish. Spam is held automatically with the reason shown." }));
+    var holder = h("div", {}, [alertBox("info", "Loading comments…")]);
+    main.appendChild(holder);
+    siteApi("/comments").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      (data.problems || []).forEach(function (p) { msg.appendChild(alertBox("bad", p)); });
+      var counts = data.counts || {};
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Waiting: " + (counts.pending || 0) + " · Approved: " + (counts.approved || 0) + " · Spam: " + (counts.spam || 0) + " · Trash: " + (counts.trash || 0) }),
+        h("p", { class: "sub", text: data.settings.holdAll ? "Every new comment is held for approval." : "Clean comments go live straight away; spam is still held." }),
+      ]));
+      var filter = h("select", { class: "input" }, [
+        h("option", { value: "pending", text: "Waiting for approval" }),
+        h("option", { value: "approved", text: "Approved" }),
+        h("option", { value: "spam", text: "Spam" }),
+        h("option", { value: "trash", text: "Trash" }),
+        h("option", { value: "all", text: "All comments" }),
+      ]);
+      var listHolder = h("div", {});
+      holder.appendChild(h("div", { class: "card" }, [field("Show", filter)]));
+      holder.appendChild(listHolder);
+
+      function moderate(ids, action) {
+        siteApi("/comments/moderate", { method: "POST", body: { ids: ids, action: action } }).then(function (r) {
+          if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.error)); return; }
+          renderShell();
+        });
+      }
+      function drawList() {
+        clear(listHolder);
+        var shown = data.comments.filter(function (c) {
+          return filter.value === "all" || c.status === filter.value;
+        });
+        if (!shown.length) {
+          listHolder.appendChild(h("p", { class: "sub", text: "No comments here." }));
+          return;
+        }
+        var bulkIds = shown.map(function (c) { return c.id; });
+        listHolder.appendChild(h("div", { class: "card" }, [
+          h("div", { class: "row" }, [
+            h("button", { class: "btn btn-small", type: "button", text: "Approve all shown", onclick: function () { moderate(bulkIds, "approve"); } }),
+            h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Spam all shown", onclick: function () { moderate(bulkIds, "spam"); } }),
+            h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Trash all shown", onclick: function () { moderate(bulkIds, "trash"); } }),
+          ]),
+        ]));
+        shown.forEach(function (c) {
+          listHolder.appendChild(h("div", { class: "card" }, [
+            h("div", { class: "spread" }, [
+              h("strong", { text: c.author + " · " + c.postSlug }),
+              h("span", { class: "badge " + (c.status === "approved" ? "badge-live" : "badge-draft"), text: c.status }),
+            ]),
+            h("p", { text: c.body }),
+            h("div", { class: "sub", text: c.email + " · " + new Date(c.createdAt).toLocaleString() + (c.spamReason ? " · Held: " + c.spamReason : "") }),
+            h("div", { class: "row" }, [
+              c.status !== "approved" ? h("button", { class: "btn btn-small", type: "button", text: "Approve", onclick: function () { moderate([c.id], "approve"); } }) : null,
+              c.status === "approved" ? h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Hold", onclick: function () { moderate([c.id], "hold"); } }) : null,
+              c.status !== "spam" ? h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Spam", onclick: function () { moderate([c.id], "spam"); } }) : null,
+              c.status !== "trash" ? h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Trash", onclick: function () { moderate([c.id], "trash"); } }) : null,
+              c.status === "trash" ? h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Restore", onclick: function () { moderate([c.id], "restore"); } }) : null,
+              c.status === "trash" ? h("button", {
+                class: "btn btn-small btn-ghost", type: "button", text: "Delete for good",
+                onclick: function () {
+                  if (window.confirm("Risk warning: delete this comment for good? This cannot be undone.")) moderate([c.id], "delete");
+                },
+              }) : null,
+            ]),
+          ]));
+        });
+      }
+      filter.addEventListener("change", drawList);
+      drawList();
+
+      var holdAll = h("input", { type: "checkbox" });
+      holdAll.checked = !!data.settings.holdAll;
+      var maxLinks = h("input", { class: "input", type: "number", min: "0", max: "20" });
+      maxLinks.value = String(data.settings.maxLinks);
+      var blocked = textInput((data.settings.blockedWords || []).join(", "), { placeholder: "casino, free money" });
+      var closeAfter = h("input", { class: "input", type: "number", min: "0", max: "3650" });
+      closeAfter.value = String(data.settings.closeAfterDays || 0);
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Moderation settings" }),
+        h("label", { class: "row" }, [holdAll, " Hold every new comment for approval"]),
+        field("Hold comments with more than this many links", maxLinks),
+        field("Blocked words (comma separated, sent to spam)", blocked),
+        field("Close comments after this many days (0 = never)", closeAfter),
+        h("button", {
+          class: "btn", type: "button", text: "Save settings",
+          onclick: function () {
+            siteApi("/comments/settings", {
+              method: "POST",
+              body: {
+                holdAll: holdAll.checked,
+                maxLinks: Number(maxLinks.value),
+                blockedWords: blocked.value.split(",").map(function (w) { return w.trim(); }).filter(Boolean),
+                closeAfterDays: Number(closeAfter.value),
+              },
+            }).then(function (r) {
+              clear(msg);
+              msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? "Settings saved." : r.error));
+            });
+          },
+        }),
+      ]));
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load comments."));
+    });
+  }
+
+  /* ---------- Users & roles ---------- */
+  function renderUsers(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Users" }));
+    main.appendChild(h("p", { class: "sub", text: "People who can sign in to this website's Studio. Logins live in this website's own database — one Studio, one website. Invite and reset codes are shown once for you to share; Kelik does not email them." }));
+    var holder = h("div", {}, [alertBox("info", "Loading users…")]);
+    main.appendChild(holder);
+    siteApi("/users").then(function (data) {
+      clear(holder);
+      if (!data.ok) { holder.appendChild(alertBox("bad", data.error)); return; }
+      var msg = h("div", {});
+      holder.appendChild(msg);
+      if (data.readError) holder.appendChild(alertBox("bad", data.readError));
+      if (data.storage && data.storage.warning) holder.appendChild(alertBox("info", data.storage.warning));
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Roles" }),
+        h("ul", {}, (data.roles || []).map(function (r) { return h("li", { text: r.label }); })),
+      ]));
+
+      (data.users || []).forEach(function (u) {
+        var roleSelect = h("select", { class: "input" }, (data.roles || []).map(function (r) {
+          return h("option", { value: r.role, text: r.role });
+        }));
+        roleSelect.value = u.role;
+        holder.appendChild(h("div", { class: "card" }, [
+          h("div", { class: "spread" }, [
+            h("strong", { text: u.username + (u.email ? " · " + u.email : "") }),
+            h("span", { class: "badge " + (u.status === "active" ? "badge-live" : "badge-draft"), text: u.role + " · " + u.status }),
+          ]),
+          h("div", { class: "sub", text: "Can: " + (u.capabilities || []).join(", ") }),
+          h("div", { class: "row" }, [
+            roleSelect,
+            h("button", {
+              class: "btn btn-small", type: "button", text: "Change role",
+              onclick: function () {
+                siteApi("/users/role", { method: "POST", body: { username: u.username, role: roleSelect.value } }).then(function (r) {
+                  if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.message || r.error)); return; }
+                  renderShell();
+                });
+              },
+            }),
+            u.status === "active" ? h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Disable",
+              onclick: function () {
+                if (!window.confirm("Risk warning: disable " + u.username + "? They will not be able to sign in until re-enabled.")) return;
+                siteApi("/users/status", { method: "POST", body: { username: u.username, status: "disabled" } }).then(function (r) {
+                  if (!r.ok) { clear(msg); msg.appendChild(alertBox("bad", r.message || r.error)); return; }
+                  renderShell();
+                });
+              },
+            }) : null,
+            u.status === "disabled" ? h("button", {
+              class: "btn btn-small", type: "button", text: "Re-enable",
+              onclick: function () {
+                siteApi("/users/status", { method: "POST", body: { username: u.username, status: "active" } }).then(function () { renderShell(); });
+              },
+            }) : null,
+            u.status === "invited" ? h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "New invite code",
+              onclick: function () {
+                siteApi("/users/resend-invite", { method: "POST", body: { username: u.username } }).then(function (r) {
+                  clear(msg);
+                  msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? r.message + " Code: " + r.inviteToken : (r.message || r.error)));
+                });
+              },
+            }) : null,
+            u.status === "active" ? h("button", {
+              class: "btn btn-small btn-ghost", type: "button", text: "Password reset code",
+              onclick: function () {
+                siteApi("/users/reset-start", { method: "POST", body: { username: u.username } }).then(function (r) {
+                  clear(msg);
+                  msg.appendChild(alertBox(r.ok ? "ok" : "bad", r.ok ? r.message + " Code: " + r.resetToken : (r.message || r.error)));
+                });
+              },
+            }) : null,
+          ]),
+        ]));
+      });
+
+      var username = textInput("", { placeholder: "username" });
+      var email = textInput("", { placeholder: "name@example.co.uk" });
+      var displayName = textInput("");
+      var role = h("select", { class: "input" }, (data.roles || []).map(function (r) {
+        return h("option", { value: r.role, text: r.label });
+      }));
+      role.value = "editor";
+      var localConfirm = h("input", { type: "checkbox" });
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Invite a user" }),
+        field("Username", username),
+        field("Email", email),
+        field("Display name", displayName),
+        field("Role", role),
+        data.storage && data.storage.kind === "local-only"
+          ? h("label", { class: "row" }, [localConfirm, " I understand these logins are local-only on this computer."])
+          : null,
+        h("button", {
+          class: "btn", type: "button", text: "Create invite",
+          onclick: function () {
+            siteApi("/users/invite", {
+              method: "POST",
+              body: {
+                username: username.value, email: email.value, displayName: displayName.value,
+                role: role.value, localOnlyConfirmed: localConfirm.checked,
+              },
+            }).then(function (r) {
+              clear(msg);
+              if (!r.ok) { msg.appendChild(alertBox("bad", r.message || r.error)); return; }
+              msg.appendChild(alertBox("ok", r.message + " Code for " + r.user.username + ": " + r.inviteToken));
+            });
+          },
+        }),
+      ]));
+
+      var acceptUser = textInput("");
+      var acceptToken = textInput("");
+      var acceptPassword = h("input", { class: "input", type: "password" });
+      var acceptKind = h("select", { class: "input" }, [
+        h("option", { value: "accept-invite", text: "Accept an invite" }),
+        h("option", { value: "reset-finish", text: "Finish a password reset" }),
+      ]);
+      holder.appendChild(h("div", { class: "card" }, [
+        h("h3", { text: "Use an invite or reset code" }),
+        field("What for", acceptKind),
+        field("Username", acceptUser),
+        field("Code", acceptToken),
+        field("New password", acceptPassword, "At least 10 characters."),
+        h("button", {
+          class: "btn", type: "button", text: "Set password",
+          onclick: function () {
+            siteApi("/public/users/" + acceptKind.value, {
+              method: "POST",
+              body: { username: acceptUser.value, token: acceptToken.value, password: acceptPassword.value },
+            }).then(function (r) {
+              clear(msg);
+              msg.appendChild(alertBox(r.ok ? "ok" : "bad",
+                r.ok ? r.message + (r.totpSecret ? " Authenticator secret: " + r.totpSecret : "") : (r.message || r.error)));
+              if (r.ok) renderShell();
+            });
+          },
+        }),
+      ]));
+    }).catch(function (e) {
+      clear(holder);
+      holder.appendChild(alertBox("bad", e.message || "Could not load users."));
+    });
+  }
+
+  /* ---------- Export / Import whole site ---------- */
+  function renderTransfer(main) {
+    if (!state.siteId) return needSite(main);
+    main.appendChild(h("h1", { text: "Export / Import" }));
+    main.appendChild(h("p", { class: "sub", text: "Export this whole website — content and settings — as a zip or JSON file, or import one back. Logins, passwords and database credentials are never included, and importing never changes this website's selected database." }));
+    var msg = h("div", {});
+    main.appendChild(msg);
+
+    function download(filename, text, type) {
+      var blob = new Blob([text], { type: type });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    }
+
+    main.appendChild(h("div", { class: "card" }, [
+      h("h3", { text: "Export this website" }),
+      h("div", { class: "row" }, [
+        h("button", {
+          class: "btn", type: "button", text: "Download .zip",
+          onclick: function () {
+            siteApi("/transfer/export", { method: "POST", body: { format: "zip" } }).then(function (r) {
+              clear(msg);
+              if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
+              var bytes = Uint8Array.from(atob(r.zipBase64), function (c) { return c.charCodeAt(0); });
+              var blob = new Blob([bytes], { type: "application/zip" });
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement("a");
+              a.href = url;
+              a.download = r.filename;
+              a.click();
+              setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+              msg.appendChild(alertBox("ok", r.message + " (" + r.files + " files)"));
+            });
+          },
+        }),
+        h("button", {
+          class: "btn btn-ghost", type: "button", text: "Download .json",
+          onclick: function () {
+            siteApi("/transfer/export", { method: "POST", body: { format: "json" } }).then(function (r) {
+              clear(msg);
+              if (!r.ok) { msg.appendChild(alertBox("bad", r.error)); return; }
+              download(r.filename, JSON.stringify(r.bundle, null, 2), "application/json");
+              msg.appendChild(alertBox("ok", r.message));
+            });
+          },
+        }),
+      ]),
+    ]));
+
+    var fileInput = h("input", { type: "file", accept: ".zip,.json,application/zip,application/json" });
+    var planHolder = h("div", {});
+    var pending = null;
+    main.appendChild(h("div", { class: "card" }, [
+      h("h3", { text: "Import a website" }),
+      h("p", { class: "sub", text: "Step 1: choose a Kelik export file. Step 2: check the plan. Step 3: confirm the risk warning to import into the draft — nothing publishes until you publish." }),
+      field("Export file (.zip or .json)", fileInput),
+      h("button", {
+        class: "btn", type: "button", text: "Check import plan",
+        onclick: function () {
+          var file = fileInput.files && fileInput.files[0];
+          if (!file) { clear(msg); msg.appendChild(alertBox("bad", "Choose an export file first.")); return; }
+          file.arrayBuffer().then(function (buf) {
+            var bytes = new Uint8Array(buf);
+            var isZip = bytes.length > 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+            if (isZip) {
+              var binary = "";
+              for (var i = 0; i < bytes.length; i += 0x8000) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+              }
+              pending = { zipBase64: btoa(binary) };
+            } else {
+              try {
+                pending = { bundle: JSON.parse(new TextDecoder().decode(bytes)) };
+              } catch (e) {
+                clear(msg);
+                msg.appendChild(alertBox("bad", "That file is not a Kelik site export."));
+                return;
+              }
+            }
+            siteApi("/transfer/import/inspect", { method: "POST", body: pending }).then(function (r) {
+              clear(planHolder);
+              clear(msg);
+              if (!r.ok) { msg.appendChild(alertBox("bad", r.message || r.error)); return; }
+              var plan = r.plan;
+              planHolder.appendChild(h("div", { class: "card" }, [
+                h("h3", { text: "Import plan — " + plan.siteName }),
+                h("p", { text: plan.totalFiles + " file(s): " + plan.overwrite.length + " replace existing, " + plan.create.length + " new, " + plan.untouched + " existing file(s) untouched." }),
+                h("ul", {}, plan.riskLines.map(function (line) { return h("li", { text: line }); })),
+                h("button", {
+                  class: "btn", type: "button", text: "I understand the risk — import into draft",
+                  onclick: function () {
+                    if (!window.confirm("Risk warning: " + plan.riskLines.join(" "))) return;
+                    var body = Object.assign({}, pending, { riskConfirmed: true });
+                    siteApi("/transfer/import/apply", { method: "POST", body: body }).then(function (r2) {
+                      clear(msg);
+                      msg.appendChild(alertBox(r2.ok ? "ok" : "bad", r2.message || r2.error));
+                      if (r2.ok) clear(planHolder);
+                    });
+                  },
+                }),
+              ]));
+            });
+          });
+        },
+      }),
+      planHolder,
+    ]));
+  }
+
   function renderExtensions(main) {
     if (!state.siteId) return needSite(main);
     main.appendChild(h("h1", { text: "Extensions" }));
@@ -3523,9 +3964,29 @@
       holder.appendChild(msg);
       function say(ok, text) { clear(msg); msg.appendChild(alertBox(ok ? "ok" : "bad", text)); }
       var selected = -1;
+      var selectedPath = "self";
       var device = "desktop";
       var cssDevice = "desktop";
       var clipboard = "";
+      var eyeSvg = function (open) {
+        return open
+          ? '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>'
+          : '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18"/><path d="M10.6 6.2A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3.2 3.6M6.6 6.9A16.6 16.6 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9"/></svg>';
+      };
+      function findElement(block, path) {
+        if (!block || path === "self") {
+          return block ? { kind: block.kind, label: block.label, path: "self", styleable: true,
+            styles: block.styles, elementCss: block.elementCss, visibility: block.visibility } : null;
+        }
+        var found = null;
+        (function walk(nodes) {
+          (nodes || []).forEach(function (n) {
+            if (n.path === path) found = n;
+            walk(n.children);
+          });
+        })(block.navigator);
+        return found;
+      }
 
       var pageSelect = h("select", { class: "input" }, data.pages.map(function (p) {
         return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
@@ -3534,6 +3995,65 @@
       pageSelect.addEventListener("change", function () { undoStack = []; redoStack = []; load(pageSelect.value); });
 
       var preview = h("iframe", { class: "builder-preview", title: "Page preview" });
+      // Canvas click-to-select, including nested elements: match
+      // navigator rows to preview DOM nodes (tag + label, document
+      // order). Same-origin preview only; any mismatch leaves the
+      // preview alone rather than selecting the wrong element.
+      preview.addEventListener("load", function () {
+        try {
+          var doc = preview.contentDocument;
+          if (!doc || !doc.body || !data.blocks.length) return;
+          var candidates = Array.prototype.slice.call(doc.body.children).filter(function (el) {
+            return ["SCRIPT", "STYLE", "LINK"].indexOf(el.tagName) === -1 &&
+              !el.classList.contains("k-skip") && !el.classList.contains("kelik-badge");
+          });
+          var flat = [];
+          candidates.forEach(function (el) {
+            if (el.tagName !== "MAIN") { flat.push(el); return; }
+            var kids = Array.prototype.slice.call(el.children).filter(function (c) {
+              return ["SCRIPT", "STYLE"].indexOf(c.tagName) === -1;
+            });
+            if (kids.length) kids.forEach(function (k) { flat.push(k); }); else flat.push(el);
+          });
+          if (flat.length !== data.blocks.length) return;
+          var style = doc.createElement("style");
+          style.textContent = ".kelik-builder-selected{outline:3px solid #F59E0B;outline-offset:-3px}" +
+            ".kelik-builder-element{outline:3px solid #0B6E4F;outline-offset:-3px}[data-kelik-block]{cursor:pointer}";
+          doc.head.appendChild(style);
+          var TAG_FOR = { H1: "H1", H2: "H2", H3: "H3", P: "P", LINK: "A", BUTTON: "BUTTON",
+            IMAGE: "IMG", LIST: "UL", ITEM: "LI", NAV: "NAV", HEADER: "HEADER", FOOTER: "FOOTER",
+            SECTION: "SECTION", FORM: "FORM", TABLE: "TABLE", ROW: "TR", CELL: "TD", VIDEO: "VIDEO" };
+          flat.forEach(function (el, i) {
+            el.setAttribute("data-kelik-block", String(i));
+            if (i === selected && selectedPath === "self") el.classList.add("kelik-builder-selected");
+            var used = [el];
+            (function annotate(nodes) {
+              (nodes || []).forEach(function (node) {
+                var tag = (TAG_FOR[node.kind] || "DIV").toLowerCase();
+                var label = (node.label || "").trim().slice(0, 40);
+                var match = Array.prototype.slice.call(el.querySelectorAll(tag)).filter(function (cand) {
+                  return used.indexOf(cand) === -1 &&
+                    (label === "" || (cand.textContent || "").indexOf(label) !== -1 ||
+                     cand.getAttribute("alt") === label);
+                })[0];
+                if (match) {
+                  used.push(match);
+                  match.setAttribute("data-kelik-path", node.path);
+                  if (i === selected && selectedPath === node.path) match.classList.add("kelik-builder-element");
+                }
+                annotate(node.children);
+              });
+            })(data.blocks[i].navigator);
+            el.addEventListener("click", function (event) {
+              event.preventDefault();
+              var hit = event.target.closest ? event.target.closest("[data-kelik-path]") : null;
+              selected = i;
+              selectedPath = hit && el.contains(hit) ? hit.getAttribute("data-kelik-path") : "self";
+              drawBlocks();
+            }, true);
+          });
+        } catch (e) { /* cross-origin preview: navigator selection still works */ }
+      });
       function refreshPreview() {
         preview.src = apiBase() + "/api/site/" + encodeURIComponent(state.siteId) +
           "/preview/" + encodeURIComponent(data.page.path) + "?t=" + Date.now();
@@ -3562,10 +4082,21 @@
           return;
         }
         var block = data.blocks[selected];
-        panelHolder.appendChild(h("h3", { text: "Block: " + block.label }));
-        (block.texts || []).forEach(function (t) {
+        var element = findElement(block, selectedPath) || findElement(block, "self");
+        selectedPath = element.path;
+        panelHolder.appendChild(h("h3", { text: (selectedPath === "self" ? "Block: " : element.kind + ": ") + (element.label || block.label) }));
+        if (selectedPath !== "self") {
+          panelHolder.appendChild(h("button", {
+            class: "btn btn-small btn-ghost", type: "button", text: "Back to whole block",
+            onclick: function () { selectedPath = "self"; drawBlocks(); },
+          }));
+        }
+        (block.texts || []).filter(function (t) {
+          var np = t.path.split("#")[0];
+          return selectedPath === "self" || np === selectedPath || np.indexOf(selectedPath + ".") === 0;
+        }).forEach(function (t) {
           var input = textInput(t.text);
-          panelHolder.appendChild(field(t.path.split("#")[0] || "Text", input));
+          panelHolder.appendChild(field((t.path.split("#")[1] || "Text").replace("prop:", ""), input));
           panelHolder.appendChild(h("button", {
             class: "btn btn-small", type: "button", text: "Save text",
             onclick: function () { op({ op: "text", index: selected, path: t.path, value: input.value }, "Text saved as a draft."); },
@@ -3581,15 +4112,67 @@
         }));
         panelHolder.appendChild(deviceRow);
         panelHolder.appendChild(h("p", { class: "sub", text: "Values apply to this element on the selected device only. Clear a value to remove it for that device. Tablet is 761–1024px, mobile up to 760px." }));
-        var cssValues = (block.styles && block.styles[cssDevice]) || {};
+        var cssValues = (element.styles && element.styles[cssDevice]) || {};
         var cssInputs = {};
+        var spacingInputs = {};
+        // Visibility toggles (eye per device)
+        panelHolder.appendChild(h("h4", { text: "Visibility" }));
+        var vis = element.visibility || { desktop: true, tablet: true, mobile: true };
+        panelHolder.appendChild(h("div", { class: "row" }, ["desktop", "tablet", "mobile"].map(function (d) {
+          var btn = h("button", {
+            class: "btn btn-small" + (vis[d] ? " btn-ghost" : ""), type: "button",
+            "aria-pressed": vis[d] ? "false" : "true",
+            title: (vis[d] ? "Hide" : "Show") + " on " + d,
+            onclick: function () {
+              op({ op: "visibility", index: selected, path: selectedPath, device: d, value: vis[d] ? "hide" : "show" },
+                (vis[d] ? "Hidden" : "Shown") + " on " + d + " (draft).");
+            },
+          });
+          btn.innerHTML = eyeSvg(vis[d]) + " " + d;
+          return btn;
+        })));
+        panelHolder.appendChild(h("p", { class: "sub", text: "Hidden elements stay in the page source — the eye brings them back." }));
         (data.cssGroups || []).forEach(function (group) {
           panelHolder.appendChild(h("h4", { text: group.label }));
           group.fields.forEach(function (f) {
+            if (f.kind === "spacing") {
+              var parts = (cssValues[f.prop] || "").trim().split(/\s+/).filter(Boolean);
+              var shorthand = parts.length === 0 ? ["", "", "", ""]
+                : parts.length === 1 ? [parts[0], parts[0], parts[0], parts[0]]
+                : parts.length === 2 ? [parts[0], parts[1], parts[0], parts[1]]
+                : parts.length === 3 ? [parts[0], parts[1], parts[2], parts[1]] : parts;
+              var sideNames = ["Top", "Right", "Bottom", "Left"];
+              var unit = "px";
+              var inputs = (f.sides || []).map(function (sideProp, si) {
+                var raw = cssValues[sideProp] || shorthand[si] || "";
+                var m = /^(.*?)(px|%|em|rem|vw)$/.exec(raw);
+                if (m) unit = m[2];
+                var inp = textInput(raw === "auto" ? "auto" : (m ? m[1] : raw), { placeholder: "0" });
+                inp.setAttribute("aria-label", f.label + " " + sideNames[si]);
+                return inp;
+              });
+              var unitSelect = h("select", { class: "input", "aria-label": f.label + " unit" },
+                ["px", "%", "em", "rem", "vw"].map(function (u) { return h("option", { value: u, text: u }); }));
+              unitSelect.value = unit;
+              var linkBox = h("input", { type: "checkbox", "aria-label": "Link " + f.label + " sides" });
+              inputs.forEach(function (inp) {
+                inp.addEventListener("input", function () {
+                  if (linkBox.checked) inputs.forEach(function (o) { if (o !== inp) o.value = inp.value; });
+                });
+              });
+              spacingInputs[f.prop] = { field: f, inputs: inputs, unitSelect: unitSelect };
+              panelHolder.appendChild(field(f.label, h("div", {}, [
+                h("div", { class: "spacing-grid" }, inputs.map(function (inp, si) {
+                  return h("label", { class: "spacing-side" }, [sideNames[si], inp]);
+                }).concat([h("label", { class: "spacing-side" }, ["Unit", unitSelect])])),
+                h("label", { class: "spacing-link" }, [linkBox, " Link sides"]),
+              ])));
+              return;
+            }
             var input;
             if (f.kind === "select") {
               input = h("select", { class: "input" }, (f.options || [""]).map(function (o) {
-                return h("option", { value: o, text: o === "" ? "Default" : o });
+                return h("option", { value: o, text: o === "" ? "Default" : ((f.optionLabels || {})[o] || o) });
               }));
               input.value = cssValues[f.prop] || "";
             } else {
@@ -3602,6 +4185,31 @@
                 cssInputs[f.prop] = input;
                 return;
               }
+              if (f.kind === "image") {
+                var pickBtn = h("button", {
+                  class: "btn btn-small btn-ghost", type: "button", text: "Choose from media…",
+                  onclick: function () {
+                    mediaPicker(function (m) { input.value = m.path; });
+                  },
+                });
+                cssInputs[f.prop] = input;
+                panelHolder.appendChild(field(f.label, h("div", {}, [input, pickBtn])));
+                return;
+              }
+              if (f.kind === "ratios") {
+                var presets = ["1fr,1fr", "2fr,1fr", "1fr,2fr", "1fr,1fr,1fr", "2fr,1fr,1fr", "auto,auto"];
+                var presetRow = h("div", { class: "row" }, presets.map(function (r) {
+                  var btn = h("button", {
+                    class: "btn btn-small" + ((cssValues[f.prop] || "") === r ? "" : " btn-ghost"),
+                    type: "button", text: r, title: "Column ratios " + r,
+                    onclick: function () { input.value = r; },
+                  });
+                  return btn;
+                }));
+                cssInputs[f.prop] = input;
+                panelHolder.appendChild(field(f.label, h("div", {}, [presetRow, input])));
+                return;
+              }
             }
             cssInputs[f.prop] = input;
             panelHolder.appendChild(field(f.label, input));
@@ -3612,29 +4220,39 @@
           onclick: function () {
             var props = {};
             Object.keys(cssInputs).forEach(function (k) { props[k] = cssInputs[k].value; });
-            op({ op: "css-panel", index: selected, device: cssDevice, props: props }, "CSS saved as a draft.");
+            Object.keys(spacingInputs).forEach(function (k) {
+              var s = spacingInputs[k];
+              props[k] = "";
+              (s.field.sides || []).forEach(function (sideProp, si) {
+                var raw = s.inputs[si].value.trim();
+                props[sideProp] = raw === "" || raw === "auto" || /(px|%|em|rem|vw)$/.test(raw)
+                  ? raw : raw + s.unitSelect.value;
+              });
+            });
+            op({ op: "css-panel", index: selected, path: selectedPath, device: cssDevice, props: props }, "CSS saved as a draft.");
           },
         }));
         var elementCss = h("textarea", { class: "input", rows: "4", placeholder: "color: #123456; padding: 24px;" });
-        elementCss.value = (block.elementCss && block.elementCss[cssDevice]) || "";
+        elementCss.value = (element.elementCss && element.elementCss[cssDevice]) || "";
         panelHolder.appendChild(field("Custom CSS (this element, " + cssDevice + ")", elementCss, "Declarations only — no selector needed. Stored with this element; verify still checks the page."));
         panelHolder.appendChild(h("button", {
           class: "btn btn-small", type: "button", text: "Apply element CSS",
           onclick: function () {
             if (window.confirm("Risk warning: apply custom CSS to this element? Custom CSS can still hurt contrast or layout. Verify checks the page before publishing.")) {
-              op({ op: "element-css", index: selected, device: cssDevice, value: elementCss.value }, "Element CSS saved as a draft.");
+              op({ op: "element-css", index: selected, path: selectedPath, device: cssDevice, value: elementCss.value }, "Element CSS saved as a draft.");
             }
           },
         }));
-        var cls = textInput(((block.style && block.style.CLASS) || "").split(/\s+/).filter(function (n) { return n && n.indexOf("studio-") !== 0; }).join(" "), { placeholder: "my-box featured" });
-        var idf = textInput((block.style && block.style.ID) || "", { placeholder: "about-us" });
+        var baseValues = (element.styles && element.styles.desktop) || {};
+        var cls = textInput((baseValues.CLASS || "").split(/\s+/).filter(function (n) { return n && n.indexOf("studio-") !== 0; }).join(" "), { placeholder: "my-box featured" });
+        var idf = textInput(baseValues.ID || "", { placeholder: "about-us" });
         panelHolder.appendChild(field("Classes", cls, "Your own classes. Reuse: " + ((data.siteClasses || []).filter(function (n) { return n.indexOf("studio-") !== 0; }).join(", ") || "none yet")));
         panelHolder.appendChild(field("ID", idf, "Unique on this page — link to it with #your-id."));
         panelHolder.appendChild(h("button", {
           class: "btn btn-small", type: "button", text: "Save class & ID",
           onclick: function () {
-            op({ op: "classes", index: selected, value: cls.value }, "Classes saved as a draft.").then(function () {
-              op({ op: "id", index: selected, value: idf.value }, "ID saved as a draft.");
+            op({ op: "classes", index: selected, path: selectedPath, value: cls.value }, "Classes saved as a draft.").then(function () {
+              op({ op: "id", index: selected, path: selectedPath, value: idf.value }, "ID saved as a draft.");
             });
           },
         }));
@@ -3665,9 +4283,33 @@
               h("div", {}, [
                 h("strong", { text: block.label }),
                 h("div", { class: "sub", text: block.kind + (block.inMain ? "" : " · outside main") }),
-              h("div", { class: "sub" }, (block.navigator || []).map(function (n) {
+              h("div", { class: "navigator", "aria-label": "Layers inside this block" }, (block.navigator || []).map(function (n) {
                 var rows = [];
-                (function walk(node) { rows.push(h("div", { text: "\u00a0\u00a0".repeat(node.depth) + node.kind + (node.label ? " — " + node.label : "") })); (node.children || []).forEach(walk); })(n);
+                (function walk(node) {
+                  var eyeDevice = cssDevice === "tablet" || cssDevice === "mobile" ? cssDevice : "desktop";
+                  var visible = !node.visibility || node.visibility[eyeDevice] !== false;
+                  var isSel = i === selected && selectedPath === node.path;
+                  var pick = h("button", {
+                    class: "nav-pick" + (isSel ? " nav-selected" : ""), type: "button",
+                    "aria-pressed": isSel ? "true" : "false",
+                    title: "Select this " + node.kind + " element to style it",
+                    onclick: function (e) { e.stopPropagation(); selected = i; selectedPath = node.path; drawBlocks(); },
+                  }, [h("span", { text: "\u00a0\u00a0".repeat(node.depth - 1) + node.kind + (node.label ? " — " + node.label : "") })]);
+                  var eye = h("button", {
+                    class: "nav-eye" + (visible ? "" : " nav-hidden"), type: "button",
+                    "aria-pressed": visible ? "false" : "true",
+                    title: (visible ? "Hide" : "Show") + " this element on " + eyeDevice,
+                    onclick: function (e) {
+                      e.stopPropagation();
+                      selected = i; selectedPath = node.path;
+                      op({ op: "visibility", index: i, path: node.path, device: eyeDevice, value: visible ? "hide" : "show" },
+                        (visible ? "Hidden" : "Shown") + " on " + eyeDevice + " (draft).");
+                    },
+                  });
+                  eye.innerHTML = eyeSvg(visible);
+                  rows.push(h("div", { class: "nav-row" }, [pick, eye]));
+                  (node.children || []).forEach(walk);
+                })(n);
                 return h("div", {}, rows);
               })),
               ]),
@@ -3690,7 +4332,7 @@
               ]),
             ]),
           ]);
-          row.addEventListener("click", function () { selected = i; drawBlocks(); drawPanel(); });
+          row.addEventListener("click", function () { selected = i; selectedPath = "self"; drawBlocks(); });
           row.addEventListener("dragstart", function (e) {
             e.dataTransfer.setData("text/plain", String(i));
           });
@@ -3734,7 +4376,7 @@
                 .then(function (r) {
                   if (!r.ok) { say(false, r.error); return; }
                   redoStack.push(r.source);
-                  data.blocks = r.blocks; selected = -1;
+                  data.blocks = r.blocks; selected = -1; selectedPath = "self";
                   say(true, "Undone. Saved as a draft.");
                   drawBlocks(); refreshPreview();
                 });
@@ -3747,7 +4389,7 @@
                 .then(function (r) {
                   if (!r.ok) { say(false, r.error); return; }
                   undoStack.push(r.source);
-                  data.blocks = r.blocks; selected = -1;
+                  data.blocks = r.blocks; selected = -1; selectedPath = "self";
                   say(true, "Redone. Saved as a draft.");
                   drawBlocks(); refreshPreview();
                 });

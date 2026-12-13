@@ -83,6 +83,10 @@ const PRUNED_PREFIXES = ["mcp/", "lsp/", "figma/", "plugins-sdk/"];
 const PRUNED_FILES = new Set(["registry.js"]);
 const STUDIO_BROWSER_FILES = new Set([
   "studio/shop.js", "studio/ops.js", "studio/inbox.js", "studio/versions.js", "studio/head-footer-pure.js", "studio/badge-pure.js",
+  "studio/seo.js", "studio/booking.js", "studio/form-builder.js", "studio/content-api.js", "studio/site-health.js",
+  "studio/source-blocks.js", "studio/patterns.js", "studio/synced-blocks.js", "studio/global-styles.js",
+  "studio/site-menus.js", "studio/widgets.js", "studio/site-settings.js", "studio/permalinks.js", "studio/site-tools.js",
+  "studio/users.js", "studio/comments.js", "studio/posts-depth.js", "studio/media-depth.js", "studio/site-transfer.js",
 ]);
 function isPruned(file) {
   const rel = relative(distDir, file).split("\\").join("/");
@@ -283,7 +287,7 @@ const PATCHES = {
       .filter(
         (line) =>
           !/from\s+"\.\/(mcp|lsp|figma|plugins-sdk)\//.test(line) &&
-          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js|head-footer-pure\.js|badge-pure\.js)/.test(line),
+          !/from\s+"\.\/studio\/(?!shop\.js|ops\.js|head-footer-pure\.js|badge-pure\.js|users\.js|comments\.js|posts-depth\.js|media-depth\.js|site-transfer\.js)/.test(line),
       )
       .join("\n"),
   "project.js": (source) => {
@@ -441,7 +445,7 @@ if (problems.length > 0) {
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
-for (const name of ["index.html", "app.js", "studio.css", "builder.js", "builder.css"]) {
+for (const name of ["index.html", "app.js", "parity-screens.js", "site-tools.js", "studio.css", "builder.js", "builder.css"]) {
   const from = join(studioDir, name);
   if (!existsSync(from)) throw new Error(`studio/${name} is missing`);
   copyFileSync(from, join(outDir, name));
