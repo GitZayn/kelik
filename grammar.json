@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.8",
+  "compilerVersion": "3.20.9",
   "language": "Kelik",
   "commands": [
     {
@@ -825,6 +825,24 @@
           "description": "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch."
         },
         {
+          "name": "OPACITY",
+          "type": "string",
+          "required": false,
+          "description": "Element opacity 0 to 1, e.g. \"0.85\" (CSS opacity)."
+        },
+        {
+          "name": "MAXWIDTH",
+          "type": "string",
+          "required": false,
+          "description": "Maximum element width, e.g. \"1100px\" (CSS max-width)."
+        },
+        {
+          "name": "ZINDEX",
+          "type": "string",
+          "required": false,
+          "description": "Stacking order, e.g. \"2\" (CSS z-index)."
+        },
+        {
           "name": "ONCLICK",
           "type": "string",
           "required": false,
@@ -1524,6 +1542,24 @@
             "false"
           ],
           "description": "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch."
+        },
+        {
+          "name": "OPACITY",
+          "type": "string",
+          "required": false,
+          "description": "Element opacity 0 to 1, e.g. \"0.85\" (CSS opacity)."
+        },
+        {
+          "name": "MAXWIDTH",
+          "type": "string",
+          "required": false,
+          "description": "Maximum element width, e.g. \"1100px\" (CSS max-width)."
+        },
+        {
+          "name": "ZINDEX",
+          "type": "string",
+          "required": false,
+          "description": "Stacking order, e.g. \"2\" (CSS z-index)."
         },
         {
           "name": "ONCLICK",
@@ -5972,6 +6008,24 @@
         "false"
       ],
       "description": "Spec 3.11. On a DIV inside a HOVERREVEAL card: \"true\" marks the overlay content revealed on hover/focus. Always present in the mirror and visible on touch."
+    },
+    {
+      "name": "OPACITY",
+      "type": "string",
+      "required": false,
+      "description": "Element opacity 0 to 1, e.g. \"0.85\" (CSS opacity)."
+    },
+    {
+      "name": "MAXWIDTH",
+      "type": "string",
+      "required": false,
+      "description": "Maximum element width, e.g. \"1100px\" (CSS max-width)."
+    },
+    {
+      "name": "ZINDEX",
+      "type": "string",
+      "required": false,
+      "description": "Stacking order, e.g. \"2\" (CSS z-index)."
     },
     {
       "name": "ONCLICK",

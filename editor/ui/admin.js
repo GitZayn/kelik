@@ -3524,6 +3524,8 @@
       function say(ok, text) { clear(msg); msg.appendChild(alertBox(ok ? "ok" : "bad", text)); }
       var selected = -1;
       var device = "desktop";
+      var cssDevice = "desktop";
+      var clipboard = "";
 
       var pageSelect = h("select", { class: "input" }, data.pages.map(function (p) {
         return h("option", { value: p.file, text: p.label + " (" + p.path + ")" });
@@ -3544,6 +3546,7 @@
           if (!r.ok) { say(false, r.error); return; }
           if (r.source !== undefined) { undoStack.push(r.source); redoStack = []; }
           data.blocks = r.blocks;
+          if (r.customCss !== undefined) data.customCss = r.customCss;
           say(true, doneText || "Saved as a draft.");
           drawBlocks();
           refreshPreview();
@@ -3568,20 +3571,61 @@
             onclick: function () { op({ op: "text", index: selected, path: t.path, value: input.value }, "Text saved as a draft."); },
           }));
         });
-        var bg = textInput((block.style && block.style.BACKGROUND) || "", { placeholder: "#0b3d66" });
-        var fg = textInput((block.style && block.style.COLOR) || "", { placeholder: "#ffffff" });
-        var pad = textInput((block.style && block.style.PADDING) || "", { placeholder: "48px 24px" });
-        var align = h("select", { class: "input" }, [
-          h("option", { value: "", text: "Default alignment" }),
-          h("option", { value: "left", text: "Left" }),
-          h("option", { value: "center", text: "Centre" }),
-          h("option", { value: "right", text: "Right" }),
-        ]);
-        align.value = (block.style && block.style.ALIGN) || "";
-        panelHolder.appendChild(field("Background colour", bg));
-        panelHolder.appendChild(field("Text colour", fg));
-        panelHolder.appendChild(field("Padding", pad, "8-point spacing, such as 48px 24px."));
-        panelHolder.appendChild(field("Alignment", align));
+        panelHolder.appendChild(h("h3", { text: "CSS" }));
+        var deviceRow = h("div", { class: "row" }, ["desktop", "tablet", "mobile", "hover"].map(function (d) {
+          return h("button", {
+            class: "btn btn-small" + (cssDevice === d ? "" : " btn-ghost"), type: "button",
+            text: d.charAt(0).toUpperCase() + d.slice(1), "aria-pressed": cssDevice === d ? "true" : "false",
+            onclick: function () { cssDevice = d; drawPanel(); },
+          });
+        }));
+        panelHolder.appendChild(deviceRow);
+        panelHolder.appendChild(h("p", { class: "sub", text: "Values apply to this element on the selected device only. Clear a value to remove it for that device. Tablet is 761–1024px, mobile up to 760px." }));
+        var cssValues = (block.styles && block.styles[cssDevice]) || {};
+        var cssInputs = {};
+        (data.cssGroups || []).forEach(function (group) {
+          panelHolder.appendChild(h("h4", { text: group.label }));
+          group.fields.forEach(function (f) {
+            var input;
+            if (f.kind === "select") {
+              input = h("select", { class: "input" }, (f.options || [""]).map(function (o) {
+                return h("option", { value: o, text: o === "" ? "Default" : o });
+              }));
+              input.value = cssValues[f.prop] || "";
+            } else {
+              input = textInput(cssValues[f.prop] || "", { placeholder: f.placeholder || "" });
+              if (f.kind === "color") {
+                var picker = h("input", { type: "color", "aria-label": f.label + " picker" });
+                picker.value = /^#[0-9a-f]{6}$/i.test(cssValues[f.prop] || "") ? cssValues[f.prop] : "#000000";
+                picker.addEventListener("input", function () { input.value = picker.value; });
+                panelHolder.appendChild(field(f.label, h("div", { class: "row" }, [picker, input])));
+                cssInputs[f.prop] = input;
+                return;
+              }
+            }
+            cssInputs[f.prop] = input;
+            panelHolder.appendChild(field(f.label, input));
+          });
+        });
+        panelHolder.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Save CSS (" + cssDevice + ")",
+          onclick: function () {
+            var props = {};
+            Object.keys(cssInputs).forEach(function (k) { props[k] = cssInputs[k].value; });
+            op({ op: "css-panel", index: selected, device: cssDevice, props: props }, "CSS saved as a draft.");
+          },
+        }));
+        var elementCss = h("textarea", { class: "input", rows: "4", placeholder: "color: #123456; padding: 24px;" });
+        elementCss.value = (block.elementCss && block.elementCss[cssDevice]) || "";
+        panelHolder.appendChild(field("Custom CSS (this element, " + cssDevice + ")", elementCss, "Declarations only — no selector needed. Stored with this element; verify still checks the page."));
+        panelHolder.appendChild(h("button", {
+          class: "btn btn-small", type: "button", text: "Apply element CSS",
+          onclick: function () {
+            if (window.confirm("Risk warning: apply custom CSS to this element? Custom CSS can still hurt contrast or layout. Verify checks the page before publishing.")) {
+              op({ op: "element-css", index: selected, device: cssDevice, value: elementCss.value }, "Element CSS saved as a draft.");
+            }
+          },
+        }));
         var cls = textInput(((block.style && block.style.CLASS) || "").split(/\s+/).filter(function (n) { return n && n.indexOf("studio-") !== 0; }).join(" "), { placeholder: "my-box featured" });
         var idf = textInput((block.style && block.style.ID) || "", { placeholder: "about-us" });
         panelHolder.appendChild(field("Classes", cls, "Your own classes. Reuse: " + ((data.siteClasses || []).filter(function (n) { return n.indexOf("studio-") !== 0; }).join(", ") || "none yet")));
@@ -3605,13 +3649,6 @@
             }
           },
         }));
-        panelHolder.appendChild(h("button", {
-          class: "btn btn-small", type: "button", text: "Save style",
-          onclick: function () {
-            op({ op: "props", index: selected, props: { background: bg.value, color: fg.value, padding: pad.value, align: align.value } },
-              "Style saved as a draft.");
-          },
-        }));
       }
 
       function drawBlocks() {
@@ -3628,6 +3665,11 @@
               h("div", {}, [
                 h("strong", { text: block.label }),
                 h("div", { class: "sub", text: block.kind + (block.inMain ? "" : " · outside main") }),
+              h("div", { class: "sub" }, (block.navigator || []).map(function (n) {
+                var rows = [];
+                (function walk(node) { rows.push(h("div", { text: "\u00a0\u00a0".repeat(node.depth) + node.kind + (node.label ? " — " + node.label : "") })); (node.children || []).forEach(walk); })(n);
+                return h("div", {}, rows);
+              })),
               ]),
               h("div", { class: "row" }, [
                 h("button", { class: "btn btn-small btn-ghost", type: "button", text: "↑", "aria-label": "Move block up",
@@ -3636,6 +3678,10 @@
                   onclick: function (e) { e.stopPropagation(); if (i < data.blocks.length - 1) op({ op: "move", index: i, to: i + 1 }); } }),
                 h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Duplicate",
                   onclick: function (e) { e.stopPropagation(); op({ op: "duplicate", index: i }); } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Copy",
+                  onclick: function (e) { e.stopPropagation(); siteApi("/builder/op", { method: "POST", body: { file: data.page.file, op: "copy", index: i } }).then(function (r) { clipboard = r.fragment || ""; say(true, "Block copied — Paste puts it after any block, on any page."); }); } }),
+                h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Paste",
+                  onclick: function (e) { e.stopPropagation(); if (!clipboard) { say(false, "Nothing copied yet — Copy a block first."); return; } op({ op: "paste", index: i, value: clipboard }, "Block pasted as a draft."); } }),
                 h("button", { class: "btn btn-small btn-ghost", type: "button", text: "Delete",
                   onclick: function (e) {
                     e.stopPropagation();

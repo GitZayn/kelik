@@ -98,6 +98,8 @@ export interface SectionStyleProps {
   mobile: Record<string, string>;
   /** TABLET variant props merged from the section's applied classes. */
   tablet: Record<string, string>;
+  /** HOVER variant props merged from the section's applied classes. */
+  hover: Record<string, string>;
 }
 
 /** A DATA table declared on a page (spec 3.3 / 3.7). */
@@ -616,20 +618,27 @@ function appliedClassNames(section: BodyNode): string[] {
 export function getSectionStyleProps(source: string, sectionIndex: number): SectionStyleProps {
   const ast = parseOrThrow(source);
   const section = entryAt(sectionEntries(ast), sectionIndex).node;
-  const base =
-    section.kind === "Container" || section.kind === "Form"
-      ? propsRecord(section.props ?? [])
-      : {};
   const mobile: Record<string, string> = {};
   const tablet: Record<string, string> = {};
+  const hover: Record<string, string> = {};
+  const classBase: Record<string, string> = {};
   const defs = ast.page?.styles?.classes ?? [];
   for (const name of appliedClassNames(section)) {
     const def = defs.find((d) => d.name === name);
     if (def === undefined) continue;
+    // Per-element custom CSS lives in the generated studio-* class base.
+    if (name.startsWith("studio-")) Object.assign(classBase, propsRecord(def.props ?? []));
     Object.assign(mobile, propsRecord(def.variants.mobile?.props ?? []));
     Object.assign(tablet, propsRecord(def.variants.tablet?.props ?? []));
+    Object.assign(hover, propsRecord(def.variants.hover?.props ?? []));
   }
-  return { base, mobile, tablet };
+  const instance =
+    section.kind === "Container" || section.kind === "Form"
+      ? propsRecord(section.props ?? [])
+      : {};
+  // Instance props win over the generated class in the cascade.
+  const base = { ...classBase, ...instance };
+  return { base, mobile, tablet, hover };
 }
 
 function ensureStyles(page: PageNode, span: SourceSpan): StylesNode {
@@ -695,7 +704,7 @@ export function setSectionProp(
   sectionIndex: number,
   propName: string,
   value: string,
-  breakpoint?: "mobile" | "tablet",
+  breakpoint?: "mobile" | "tablet" | "hover",
 ): string {
   const name = propName.trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9]*$/.test(name)) {
@@ -1203,10 +1212,16 @@ export function setSectionId(source: string, sectionIndex: number, id: string): 
 
 const CSS_PROP_MAP: Record<string, string> = {
   color: "COLOR", background: "BACKGROUND", "background-color": "BACKGROUND",
-  padding: "PADDING", margin: "MARGIN", "font-size": "SIZE", "font-weight": "WEIGHT",
-  "text-align": "ALIGN", "border-radius": "RADIUS", border: "BORDER",
-  width: "WIDTH", "max-width": "MAXWIDTH", "line-height": "LINEHEIGHT",
-  "letter-spacing": "LETTERSPACING", opacity: "OPACITY",
+  padding: "PADDING", margin: "MARGIN", "margin-top": "MARGINTOP",
+  "margin-bottom": "MARGINBOTTOM", "margin-left": "MARGINLEFT", "margin-right": "MARGINRIGHT",
+  "font-family": "FONT", "font-size": "SIZE", "font-weight": "WEIGHT", "font-style": "FONTSTYLE",
+  "text-align": "ALIGN", "text-transform": "TRANSFORM", "border-radius": "RADIUS", border: "BORDER",
+  "border-top": "BORDERTOP", "border-bottom": "BORDERBOTTOM",
+  "border-left": "BORDERLEFT", "border-right": "BORDERRIGHT",
+  width: "WIDTH", height: "HEIGHT", "max-width": "MAXWIDTH", "min-height": "MINHEIGHT",
+  "min-width": "MINWIDTH", "line-height": "LINEHEIGHT",
+  "letter-spacing": "LETTERSPACING", opacity: "OPACITY", display: "DISPLAY",
+  gap: "GAP", "box-shadow": "SHADOW", overflow: "OVERFLOW", "z-index": "ZINDEX",
 };
 
 /**
@@ -1249,4 +1264,289 @@ export function readCustomCss(source: string): string {
     .filter((d) => !d.name.startsWith("studio-") && d.props.length > 0)
     .map((d) => `.${d.name} {\n${d.props.map((p) => `  ${reverse[p.name] ?? p.name.toLowerCase()}: ${String(p.value)};`).join("\n")}\n}`)
     .join("\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* CSS panel (3.20.9): visual style controls per element               */
+/* ------------------------------------------------------------------ */
+
+/** One visual control in the Builder CSS panel. */
+export interface CssPanelField {
+  /** Kelik style prop written to source, e.g. "PADDING". */
+  prop: string;
+  label: string;
+  kind: "color" | "text" | "select";
+  placeholder?: string;
+  options?: readonly string[];
+}
+
+/** A labelled group of CSS panel controls. Shared by both Studios. */
+export interface CssPanelGroup {
+  id: string;
+  label: string;
+  fields: readonly CssPanelField[];
+}
+
+/**
+ * The Builder CSS panel: every visual control both Studios render for
+ * the selected element. Only props the compiler actually emits are
+ * listed — a control that does nothing is worse than a missing one.
+ * Values are per device: desktop writes instance props, tablet /
+ * mobile / hover write the generated studio-* class variants.
+ */
+export const CSS_PANEL_GROUPS: readonly CssPanelGroup[] = [
+  {
+    id: "spacing",
+    label: "Spacing",
+    fields: [
+      { prop: "PADDING", label: "Padding", kind: "text", placeholder: "48px 24px" },
+      { prop: "MARGIN", label: "Margin", kind: "text", placeholder: "0px auto" },
+      { prop: "MARGINTOP", label: "Margin top", kind: "text", placeholder: "24px" },
+      { prop: "MARGINBOTTOM", label: "Margin bottom", kind: "text", placeholder: "24px" },
+    ],
+  },
+  {
+    id: "typography",
+    label: "Typography",
+    fields: [
+      { prop: "FONT", label: "Font family", kind: "text", placeholder: "Arial" },
+      { prop: "SIZE", label: "Font size", kind: "text", placeholder: "18px" },
+      { prop: "WEIGHT", label: "Font weight", kind: "select", options: ["", "400", "500", "600", "700", "800", "bold", "normal"] },
+      { prop: "LINEHEIGHT", label: "Line height", kind: "text", placeholder: "1.5" },
+      { prop: "LETTERSPACING", label: "Letter spacing", kind: "text", placeholder: "0px" },
+      { prop: "ALIGN", label: "Text alignment", kind: "select", options: ["", "left", "center", "right"] },
+      { prop: "TRANSFORM", label: "Text transform", kind: "select", options: ["", "none", "uppercase", "lowercase", "capitalize"] },
+      { prop: "FONTSTYLE", label: "Font style", kind: "select", options: ["", "normal", "italic"] },
+    ],
+  },
+  {
+    id: "colours",
+    label: "Colours & background",
+    fields: [
+      { prop: "BACKGROUND", label: "Background", kind: "color", placeholder: "#FFFFFF" },
+      { prop: "COLOR", label: "Text colour", kind: "color", placeholder: "#1F2937" },
+    ],
+  },
+  {
+    id: "size",
+    label: "Size & layout",
+    fields: [
+      { prop: "WIDTH", label: "Width", kind: "text", placeholder: "100% / 600px / fit" },
+      { prop: "MAXWIDTH", label: "Max width", kind: "text", placeholder: "1100px" },
+      { prop: "HEIGHT", label: "Height", kind: "text", placeholder: "auto / 340px" },
+      { prop: "MINHEIGHT", label: "Min height", kind: "text", placeholder: "240px" },
+      { prop: "GAP", label: "Gap", kind: "text", placeholder: "16px" },
+      { prop: "DISPLAY", label: "Display", kind: "select", options: ["", "block", "flex", "grid", "inline-block", "none"] },
+      { prop: "OVERFLOW", label: "Overflow", kind: "select", options: ["", "visible", "hidden"] },
+    ],
+  },
+  {
+    id: "border",
+    label: "Border & shadow",
+    fields: [
+      { prop: "BORDER", label: "Border", kind: "text", placeholder: "1px solid #DDDDDD" },
+      { prop: "RADIUS", label: "Border radius", kind: "text", placeholder: "16px" },
+      { prop: "SHADOW", label: "Shadow", kind: "select", options: ["", "none", "soft", "card"] },
+    ],
+  },
+  {
+    id: "effects",
+    label: "Effects & stacking",
+    fields: [
+      { prop: "OPACITY", label: "Opacity (0–1)", kind: "text", placeholder: "1" },
+      { prop: "ZINDEX", label: "Z-index", kind: "text", placeholder: "1" },
+      { prop: "REVEAL", label: "Reveal animation", kind: "select", options: ["", "fade", "slide", "zoom"] },
+    ],
+  },
+];
+
+/** Every prop the CSS panel may write. Anything else is refused. */
+export const CSS_PANEL_PROPS: ReadonlySet<string> = new Set(
+  CSS_PANEL_GROUPS.flatMap((g) => g.fields.map((f) => f.prop)),
+);
+
+/** Device/state a CSS panel edit targets. */
+export type CssPanelDevice = "desktop" | "tablet" | "mobile" | "hover";
+
+/**
+ * Apply visual CSS panel values to one element for one device.
+ * Desktop writes instance props; tablet/mobile/hover write the
+ * generated studio-* class variant, so one element can carry a
+ * different padding, size or colour on each device. An empty value
+ * removes that prop for that device only.
+ */
+export function applyCssPanelProps(
+  source: string,
+  sectionIndex: number,
+  props: Record<string, string>,
+  device: CssPanelDevice = "desktop",
+): string {
+  let next = source;
+  for (const [rawName, rawValue] of Object.entries(props)) {
+    const name = rawName.trim().toUpperCase();
+    if (!CSS_PANEL_PROPS.has(name)) {
+      throw new Error(`"${rawName}" is not a CSS panel control.`);
+    }
+    const value = rawValue.trim();
+    if (/[{};<>]|!important|url\s*\(|expression\s*\(|javascript:/i.test(value)) {
+      throw new Error(`Unsafe value for ${name} refused.`);
+    }
+    next =
+      device === "desktop"
+        ? setSectionProp(next, sectionIndex, name, value)
+        : setSectionProp(next, sectionIndex, name, value, device);
+  }
+  return next;
+}
+
+function parseCssDeclarations(css: string): [string, string][] {
+  if (/!important/i.test(css)) throw new Error("!important is refused — it overrides Kelik guarantees. Remove it and the rule applies normally.");
+  if (/@import|url\s*\(\s*['"]?https?:/i.test(css)) throw new Error("External imports are refused — they slow the page and Kelik cannot verify them. Paste the declarations directly instead.");
+  if (/[{}]/.test(css)) throw new Error("Write declarations only for this element, like: color: #123456; padding: 24px; — no selector or braces needed.");
+  const out: [string, string][] = [];
+  for (const decl of css.split(";")) {
+    const [rawProp, ...restVal] = decl.split(":");
+    const prop = rawProp?.trim().toLowerCase();
+    const value = restVal.join(":").trim();
+    if (!prop && !value) continue;
+    if (!prop || !value) throw new Error(`"${decl.trim()}" is not a CSS declaration — write prop: value;`);
+    const mapped = CSS_PROP_MAP[prop];
+    if (!mapped) throw new Error(`"${prop}" is not supported in element CSS yet. Supported: ${Object.keys(CSS_PROP_MAP).join(", ")}.`);
+    if (/[<>]|expression\s*\(|javascript:/i.test(value)) throw new Error(`Unsafe value for ${prop} refused.`);
+    out.push([mapped, value]);
+  }
+  return out;
+}
+
+/**
+ * Per-element custom CSS (declarations only, no selector). Stored in
+ * the element's generated studio-* class — base for desktop, the
+ * TABLET/MOBILE/HOVER variant for the other targets — so it travels
+ * with the element and verify still checks the page. Applying
+ * upserts each declaration for that device (visual panel values for
+ * the same device live in the same variant and are kept); clear a
+ * single value from its visual control.
+ */
+export function applyElementCss(
+  source: string,
+  sectionIndex: number,
+  css: string,
+  device: CssPanelDevice = "desktop",
+): string {
+  const decls = parseCssDeclarations(css);
+  const ast = parseOrThrow(source);
+  const page = ast.page as PageNode;
+  const section = entryAt(sectionEntries(ast), sectionIndex).node;
+  const def = ensureStudioClass(page, section, sectionIndex);
+  const span = section.span ?? FALLBACK_SPAN;
+  if (device === "desktop") {
+    for (const [name, value] of decls) upsertProp(def.props, name, value, span);
+  } else {
+    const variant = def.variants[device] ?? { props: [], span };
+    def.variants[device] = variant;
+    for (const [name, value] of decls) upsertProp(variant.props, name, value, span);
+    if (variant.props.length === 0) delete def.variants[device];
+  }
+  return print(ast);
+}
+
+/** This element's custom CSS for one device, as declarations text. */
+export function readElementCss(
+  source: string,
+  sectionIndex: number,
+  device: CssPanelDevice = "desktop",
+): string {
+  const ast = parseOrThrow(source);
+  const section = entryAt(sectionEntries(ast), sectionIndex).node;
+  const defs = ast.page?.styles?.classes ?? [];
+  const reverse = Object.fromEntries(Object.entries(CSS_PROP_MAP).map(([k, v]) => [v, k]));
+  for (const name of appliedClassNames(section)) {
+    if (!name.startsWith("studio-")) continue;
+    const def = defs.find((d) => d.name === name);
+    if (def === undefined) continue;
+    const props = device === "desktop" ? def.props : (def.variants[device]?.props ?? []);
+    return props
+      .map((p) => `${reverse[p.name] ?? p.name.toLowerCase()}: ${String(p.value)};`)
+      .join("\n");
+  }
+  return "";
+}
+
+/* ------------------------------------------------------------------ */
+/* Navigator layers + copy/paste (3.20.9 parity batch 1)               */
+/* ------------------------------------------------------------------ */
+
+/** One row in the Builder navigator (layers) tree. */
+export interface NavigatorNode {
+  /** Section index for top-level rows; -1 for child rows. */
+  index: number;
+  kind: string;
+  label: string;
+  depth: number;
+  children: NavigatorNode[];
+}
+
+function navigatorLabel(node: WalkNode): string {
+  const texts: SectionText[] = [];
+  collectTexts(node, "self", texts);
+  const own = texts.find((t) => t.path.startsWith("self#"));
+  return (own?.text ?? firstHeading(node as BodyNode) ?? "").trim().slice(0, 60);
+}
+
+function navigatorChildren(node: WalkNode, depth: number): NavigatorNode[] {
+  return childList(node).map((child) => ({
+    index: -1,
+    kind: kindOf(child as BodyNode),
+    label: navigatorLabel(child),
+    depth,
+    children: navigatorChildren(child, depth + 1),
+  }));
+}
+
+/**
+ * Navigator (layers) tree: every top-level block with its nested
+ * elements underneath, so the owner can see the page structure and
+ * jump to a block. Child rows are structure only until nested
+ * element selection ships (docs/BUILDER-GAP.md P1).
+ */
+export function listNavigator(source: string): NavigatorNode[] {
+  const { ast } = parse(source);
+  if (ast === null || ast.page === null || ast.page.body === null) return [];
+  return sectionEntries(ast).map((entry, index) => ({
+    index,
+    kind: kindOf(entry.node),
+    label: navigatorLabel(entry.node) || kindOf(entry.node),
+    depth: 0,
+    children: navigatorChildren(entry.node, 1),
+  }));
+}
+
+/**
+ * Copy one block as a Kelik body fragment (clipboard text). Paste it
+ * on this page or another page with pasteSection; the fragment is
+ * plain Kelik source, so it also pastes into a text editor.
+ */
+export function copySection(source: string, index: number): string {
+  const ast = parseOrThrow(source);
+  const entry = entryAt(sectionEntries(ast), index);
+  const shell = parseOrThrow(blankPageSource("Copy"));
+  const body = shell.page?.body;
+  if (!body) throw new Error("Could not copy this block.");
+  body.children = [cloneNode(entry.node)];
+  const printed = print(shell);
+  const lines = printed.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "BODY");
+  const end = lines.findIndex((l) => l.trim() === "END BODY");
+  if (start === -1 || end === -1) throw new Error("Could not copy this block.");
+  return lines
+    .slice(start + 1, end)
+    .map((l) => (l.startsWith("  ") ? l.slice(2) : l))
+    .join("\n")
+    .trim();
+}
+
+/** Paste a copied block fragment at section position `atIndex`. */
+export function pasteSection(source: string, fragment: string, atIndex: number): string {
+  if (fragment.trim() === "") throw new Error("Nothing to paste — copy a block first.");
+  return insertSnippet(source, atIndex, fragment);
 }

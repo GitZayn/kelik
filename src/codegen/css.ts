@@ -52,6 +52,9 @@ const STYLE_PROPS: Record<string, string> = {
   OVERFLOW: "overflow",
   BGSIZE: "background-size",
   BGPOSITION: "background-position",
+  OPACITY: "opacity",
+  MAXWIDTH: "max-width",
+  ZINDEX: "z-index",
 };
 
 /** Explicit box-shadow value ("0 10px 28px rgba(...)") safety check. */
