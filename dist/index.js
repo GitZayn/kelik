@@ -39,7 +39,7 @@ export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProjec
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
-export { SNIPPETS, blankPageSource, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, applyCustomCss, listPageIds, listSiteClasses, readCustomCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
+export { SNIPPETS, blankPageSource, copySection, listNavigator, pasteSection, deleteSection, deserializeProject, duplicateSection, getSectionStyleProps, insertSnippet, listDataTables, listSections, moveSection, roundTrip, serializeProject, CSS_PANEL_GROUPS, CSS_PANEL_PROPS, applyCssPanelProps, applyCustomCss, applyElementCss, listPageIds, listSiteClasses, readCustomCss, readElementCss, setSectionClasses, setSectionId, setSectionProp, setSectionText, validateClassNames, } from "./builder/studio-core.js";
 export { generateAdminSource, generateAdminFromSource } from "./builder/admin.js";
 // Kelik Builder (visual page builder inside Kelik Studio, the CMS
 // layer) — pure block model over .kelik language source.
