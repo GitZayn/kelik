@@ -52,7 +52,9 @@
  * Setting a prop value to the empty string removes the prop.
  */
 import { parse, parseBodyFragment } from "../parser.js";
+import { isValidCustomAttrName, isValidCustomAttrValue } from "../grammar.js";
 import { print } from "../printer.js";
+import { parseDisplayCondition, parsePopupDevices, parsePopupFrequency, parsePopupReferrers, parsePopupSchedule, parsePopupTriggers, } from "../display/model.js";
 /* ------------------------------------------------------------------ */
 /* Parsing helpers                                                     */
 /* ------------------------------------------------------------------ */
@@ -195,71 +197,125 @@ function kindOf(node) {
  * Navigator layer names/locks live in `// kelik:layer …` comment
  * lines (see studio/builder-remaining.ts) and the printer strips
  * comments, so a print-based edit would silently drop them.
- * `preserveLayerMeta(before, after)` re-applies each comment to
- * the block at the same section index + node path + kind in the
- * printed source. That is exact for non-structural edits (text,
- * props, CSS, classes, ids) — the ones wrapped below. Structural
- * edits (move/delete/duplicate/insert) shift positions, so they
- * deliberately do not re-apply positionally: a name could land
- * on the wrong block. Those paths keep meta only when the edit
- * itself is textual (drag-between-containers moves the comment
- * with the block).
+ *
+ * Two mechanisms, both exact:
+ * - `preserveLayerMeta(before, after)` re-applies each comment to
+ *   the block at the same BODY address + kind in the printed
+ *   source. That covers non-structural edits (text, props, CSS,
+ *   classes, ids), where addresses do not move.
+ * - Structural edits (move/delete/duplicate/insert/paste) track
+ *   comments by node identity instead: the comment map is keyed
+ *   by the AST node object before the edit, and after the edit
+ *   each surviving/moved node is looked up at its new address.
+ *   A name therefore follows its own block even when positions
+ *   shift or two blocks are identical, a deleted block's comment
+ *   goes with it, and inserted blocks keep any layer comments
+ *   they arrived with (copy/paste).
  */
 const LAYER_COMMENT_RE = /^[ \t]*\/\/[ \t]*kelik:layer\b.*$/;
-function layerCommentsByAddress(source) {
+/** Layer comments in `source`, keyed by the AST node they name. */
+function layerCommentsByNode(roots, source) {
     const out = new Map();
-    let ast;
-    try {
-        ast = parseOrThrow(source);
-    }
-    catch {
-        return out;
-    }
-    if (ast.page?.body === null || ast.page?.body === undefined)
-        return out;
     const lines = source.split("\n");
-    const walk = (node, section, path) => {
+    const walk = (node) => {
         const before = lines[node.span.line - 2];
         if (before !== undefined && LAYER_COMMENT_RE.test(before)) {
-            out.set(`${section}|${path}|${kindOf(node)}`, before.trim());
+            out.set(node, { comment: before.trim(), kind: kindOf(node) });
         }
-        childList(node).forEach((child, i) => walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+        childList(node).forEach(walk);
     };
-    sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+    roots.forEach(walk);
     return out;
 }
-/** Re-apply layer comments from `before` onto printed `after`. */
-export function preserveLayerMeta(before, after) {
-    const wanted = layerCommentsByAddress(before);
+/** Capture a page's layer comments by node identity, pre-edit. */
+function captureLayerMeta(ast, source) {
+    if (ast.page?.body === null || ast.page?.body === undefined)
+        return new Map();
+    return layerCommentsByNode(bodyChildren(ast), source);
+}
+/**
+ * Address (BODY child index path, e.g. "2.1.0") of every node
+ * carrying a layer comment, computed on the current AST shape.
+ */
+function layerCommentsByBodyAddress(ast, byNode) {
+    const out = new Map();
+    if (byNode.size === 0 || ast.page?.body === null || ast.page?.body === undefined)
+        return out;
+    const walk = (node, address) => {
+        const found = byNode.get(node);
+        if (found !== undefined)
+            out.set(address, found);
+        childList(node).forEach((child, i) => walk(child, `${address}.${i}`));
+    };
+    bodyChildren(ast).forEach((child, i) => walk(child, String(i)));
+    return out;
+}
+/** Insert layer comments into printed source at BODY addresses. */
+function applyLayerComments(printed, wanted) {
     if (wanted.size === 0)
-        return after;
+        return printed;
     let ast;
     try {
-        ast = parseOrThrow(after);
+        ast = parseOrThrow(printed);
     }
     catch {
-        return after;
+        return printed;
     }
     if (ast.page?.body === null || ast.page?.body === undefined)
-        return after;
-    const lines = after.split("\n");
+        return printed;
+    const lines = printed.split("\n");
     const inserts = [];
-    const walk = (node, section, path) => {
-        const comment = wanted.get(`${section}|${path}|${kindOf(node)}`);
-        if (comment !== undefined) {
+    const walk = (node, address) => {
+        const found = wanted.get(address);
+        if (found !== undefined && found.kind === kindOf(node)) {
             const at = node.span.line - 1;
             const indent = /^[ \t]*/.exec(lines[at] ?? "")?.[0] ?? "";
             if (!LAYER_COMMENT_RE.test(lines[at - 1] ?? "")) {
-                inserts.push({ line: at, text: `${indent}${comment}` });
+                inserts.push({ line: at, text: `${indent}${found.comment}` });
             }
         }
-        childList(node).forEach((child, i) => walk(child, section, path === "self" ? String(i) : `${path}.${i}`));
+        childList(node).forEach((child, i) => walk(child, `${address}.${i}`));
     };
-    sectionEntries(ast).forEach((entry, i) => walk(entry.node, i, "self"));
+    bodyChildren(ast).forEach((child, i) => walk(child, String(i)));
     for (const insert of inserts.sort((a, b) => b.line - a.line)) {
         lines.splice(insert.line, 0, insert.text);
     }
     return lines.join("\n");
+}
+/**
+ * Print an edited AST and re-apply the layer comments captured
+ * by node identity before the edit, at each node's new address.
+ */
+function printWithLayerMeta(ast, byNode) {
+    return applyLayerComments(print(ast), layerCommentsByBodyAddress(ast, byNode));
+}
+/**
+ * Copy layer comments from a subtree onto its clone (duplicate /
+ * copy / inserted fragment), node for node.
+ */
+function copyLayerMetaSubtree(from, to, byNode) {
+    const found = byNode.get(from);
+    if (found !== undefined)
+        byNode.set(to, found);
+    const fromChildren = childList(from);
+    const toChildren = childList(to);
+    fromChildren.forEach((child, i) => {
+        const twin = toChildren[i];
+        if (twin !== undefined)
+            copyLayerMetaSubtree(child, twin, byNode);
+    });
+}
+/** Re-apply layer comments from `before` onto printed `after`. */
+export function preserveLayerMeta(before, after) {
+    let beforeAst;
+    try {
+        beforeAst = parseOrThrow(before);
+    }
+    catch {
+        return after;
+    }
+    const byNode = captureLayerMeta(beforeAst, before);
+    return applyLayerComments(after, layerCommentsByBodyAddress(beforeAst, byNode));
 }
 /** String props Studio exposes as editable texts on prop-block nodes. */
 const EDITABLE_PROPS = new Set([
@@ -318,7 +374,8 @@ function collectTexts(node, nodePath, out) {
         case "Button":
         case "Input":
         case "Video":
-        case "Slide": {
+        case "Slide":
+        case "Audio": {
             // Block-form text lives on the TEXT prop; inline text on `text`.
             push("text", node.text ?? propString(node.props, "TEXT"));
             pushEditableProps(node.props);
@@ -405,6 +462,7 @@ export function listSections(source) {
  */
 export function moveSection(source, from, to) {
     const ast = parseOrThrow(source);
+    const layerMeta = captureLayerMeta(ast, source);
     const entries = sectionEntries(ast);
     const fromEntry = entryAt(entries, from);
     if (!Number.isInteger(to) || to < 0 || to >= entries.length) {
@@ -423,21 +481,142 @@ export function moveSection(source, from, to) {
     else {
         insertBeforeEntry(ast, target, [node]);
     }
-    return print(ast);
+    return printWithLayerMeta(ast, layerMeta);
 }
 /** Delete the section at `index`. Returns the printed source. */
 export function deleteSection(source, index) {
     const ast = parseOrThrow(source);
+    const layerMeta = captureLayerMeta(ast, source);
     const entry = entryAt(sectionEntries(ast), index);
     entry.parent.splice(entry.indexInParent, 1);
-    return print(ast);
+    return printWithLayerMeta(ast, layerMeta);
 }
 /** Duplicate the section at `index`, inserting the copy after it. */
 export function duplicateSection(source, index) {
     const ast = parseOrThrow(source);
+    const layerMeta = captureLayerMeta(ast, source);
     const entry = entryAt(sectionEntries(ast), index);
-    entry.parent.splice(entry.indexInParent + 1, 0, cloneNode(entry.node));
-    return print(ast);
+    const copy = cloneNode(entry.node);
+    copyLayerMetaSubtree(entry.node, copy, layerMeta);
+    entry.parent.splice(entry.indexInParent + 1, 0, copy);
+    return printWithLayerMeta(ast, layerMeta);
+}
+/**
+ * Duplicate-ID guard for palette inserts / paste / duplicate:
+ * mint unique ids and field names in an incoming fragment when
+ * the page already uses them, so inserting a second Popup or
+ * Log in form (or pasting/duplicating one) compiles instead of
+ * failing KL3047 (duplicate MODAL/ID) or KL3013 (duplicate INPUT
+ * NAME). References inside the fragment (ONCLICK OPEN/CLOSE/…,
+ * URL "#id", SHOWIF field) follow the rename. First insert is
+ * untouched: names only change on an actual collision.
+ */
+export function uniquifyFragmentIds(fragment, existingSource) {
+    const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const unquote = (raw) => raw.replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+    const quote = (value) => `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    const takenIds = new Set();
+    for (const match of existingSource.matchAll(/^[ \t]*(?:MODAL|ID)\s+"((?:[^"\\]|\\.)*)"/gm)) {
+        takenIds.add(unquote(match[1]));
+    }
+    const takenInputSlugs = new Set();
+    for (const match of existingSource.matchAll(/^[ \t]*NAME\s+"((?:[^"\\]|\\.)*)"/gm)) {
+        takenInputSlugs.add(slug(unquote(match[1])));
+    }
+    const takenForms = new Set();
+    for (const match of existingSource.matchAll(/^[ \t]*FORM\s+"((?:[^"\\]|\\.)*)"/gm)) {
+        takenForms.add(unquote(match[1]).toLowerCase());
+    }
+    const idRenames = new Map();
+    const fieldRenames = new Map();
+    const mintId = (id) => {
+        if (!takenIds.has(id) && !idRenames.has(id)) {
+            takenIds.add(id);
+            return id;
+        }
+        let n = 2;
+        while (takenIds.has(`${id}-${n}`))
+            n += 1;
+        const next = `${id}-${n}`;
+        takenIds.add(next);
+        idRenames.set(id, next);
+        return next;
+    };
+    const lines = fragment.split("\n");
+    // Track INPUT blocks by indent so only field NAMEs are renamed
+    // (a product NAME is content, not a field id).
+    let inputIndent = null;
+    const renamed = lines.map((line) => {
+        const head = /^([ \t]*)([A-Z][A-Z0-9]*)\b/.exec(line);
+        if (inputIndent !== null && head && head[1] === inputIndent && /^END\b/.test(line.trim())) {
+            inputIndent = null;
+            return line;
+        }
+        if (head && head[2] === "INPUT")
+            inputIndent = head[1];
+        const modal = /^([ \t]*MODAL\s+)"((?:[^"\\]|\\.)*)"/.exec(line);
+        if (modal) {
+            const id = unquote(modal[2]);
+            const next = mintId(id);
+            return next === id ? line : line.replace(modal[0], `${modal[1]}${quote(next)}`);
+        }
+        const idProp = /^([ \t]*ID\s+)"((?:[^"\\]|\\.)*)"/.exec(line);
+        if (idProp) {
+            const id = unquote(idProp[2]);
+            const next = mintId(id);
+            return next === id ? line : line.replace(idProp[0], `${idProp[1]}${quote(next)}`);
+        }
+        const form = /^([ \t]*FORM\s+)"((?:[^"\\]|\\.)*)"/.exec(line);
+        if (form) {
+            const name = unquote(form[2]);
+            if (!takenForms.has(name.toLowerCase())) {
+                takenForms.add(name.toLowerCase());
+                return line;
+            }
+            let n = 2;
+            while (takenForms.has(`${name} ${n}`.toLowerCase()))
+                n += 1;
+            const next = `${name} ${n}`;
+            takenForms.add(next.toLowerCase());
+            return line.replace(form[0], `${form[1]}${quote(next)}`);
+        }
+        if (inputIndent !== null) {
+            const nameProp = /^([ \t]*NAME\s+)"((?:[^"\\]|\\.)*)"/.exec(line);
+            if (nameProp) {
+                const name = unquote(nameProp[2]);
+                if (!takenInputSlugs.has(slug(name))) {
+                    takenInputSlugs.add(slug(name));
+                    return line;
+                }
+                let n = 2;
+                while (takenInputSlugs.has(slug(`${name} ${n}`)))
+                    n += 1;
+                const next = `${name} ${n}`;
+                takenInputSlugs.add(slug(next));
+                fieldRenames.set(name, next);
+                return line.replace(nameProp[0], `${nameProp[1]}${quote(next)}`);
+            }
+        }
+        return line;
+    });
+    if (idRenames.size === 0 && fieldRenames.size === 0)
+        return renamed.join("\n");
+    return renamed
+        .map((line) => {
+        let next = line;
+        for (const [from, to] of idRenames) {
+            next = next
+                .replace(new RegExp(`(ONCLICK\\s+"(?:OPEN|CLOSE|TOGGLE|SHOW|HIDE)\\s+)${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(")`, "g"), `$1${to}$2`)
+                .replace(new RegExp(`(URL\\s+"#)${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(")`, "g"), `$1${to}$2`);
+        }
+        for (const [from, to] of fieldRenames) {
+            if (!/\s/.test(from)) {
+                next = next.replace(new RegExp(`(SHOWIF\\s+")${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s+(?:EQUALS|NOTEQUALS|EMPTY|NOTEMPTY)\\b)`, "g"), `$1${to}$2`);
+            }
+        }
+        return next;
+    })
+        .join("\n");
 }
 /**
  * Insert a Kelik body fragment (one or more body commands) at section
@@ -445,7 +624,11 @@ export function duplicateSection(source, index) {
  * appends). Throws when the fragment does not parse.
  */
 export function insertSnippet(source, atIndex, snippetBodySource) {
+    // Palette/paste/duplicate guard: never insert duplicate modal
+    // ids or form field names into a page that already has them.
+    snippetBodySource = uniquifyFragmentIds(snippetBodySource, source);
     const ast = parseOrThrow(source);
+    const layerMeta = captureLayerMeta(ast, source);
     const { children: fragment, diagnostics } = parseBodyFragment(snippetBodySource);
     const error = diagnostics.find((d) => d.severity === "error");
     if (error !== undefined) {
@@ -454,7 +637,19 @@ export function insertSnippet(source, atIndex, snippetBodySource) {
     if (fragment.length === 0) {
         throw new Error("Snippet is empty: it contains no body commands");
     }
-    const nodes = fragment.map((node) => cloneNode(node));
+    // Layer comments the fragment arrived with (copy/paste) ride
+    // along on the cloned nodes; existing blocks keep theirs by
+    // identity even though the insert shifts their positions.
+    const fragmentMeta = layerCommentsByNode(fragment, snippetBodySource);
+    const nodes = fragment.map((node) => {
+        const copy = cloneNode(node);
+        copyLayerMetaSubtree(node, copy, fragmentMeta);
+        for (const [key, value] of fragmentMeta) {
+            if (!layerMeta.has(key))
+                layerMeta.set(key, value);
+        }
+        return copy;
+    });
     const entries = sectionEntries(ast);
     const at = Math.max(0, Math.min(atIndex, entries.length));
     const target = entries[at];
@@ -473,7 +668,7 @@ export function insertSnippet(source, atIndex, snippetBodySource) {
     else {
         insertBeforeEntry(ast, target, nodes);
     }
-    return print(ast);
+    return printWithLayerMeta(ast, layerMeta);
 }
 /* ------------------------------------------------------------------ */
 /* Text and style edits                                                */
@@ -528,7 +723,8 @@ export function setSectionText(source, sectionIndex, textPath, newText) {
         case "Button":
         case "Input":
         case "Video":
-        case "Slide": {
+        case "Slide":
+        case "Audio": {
             // Write back where the text lives: an existing TEXT prop wins,
             // otherwise the inline text slot (the printer folds it back to
             // a TEXT prop when the block also carries props).
@@ -584,7 +780,7 @@ export function getSectionStyleProps(source, sectionIndex) {
 /**
  * Read one element's style props (the section itself at path "self",
  * or a nested heading/button/image/container at a node path like
- * "0.2"), split into base / tablet / mobile / hover.
+ * "0.2"), split into base / tablet / mobile / hover / active / focus.
  */
 export function getElementStyleProps(source, sectionIndex, nodePath) {
     const ast = parseOrThrow(source);
@@ -592,6 +788,8 @@ export function getElementStyleProps(source, sectionIndex, nodePath) {
     const mobile = {};
     const tablet = {};
     const hover = {};
+    const active = {};
+    const focus = {};
     const classBase = {};
     const defs = ast.page?.styles?.classes ?? [];
     for (const name of appliedClassNames(section)) {
@@ -604,11 +802,13 @@ export function getElementStyleProps(source, sectionIndex, nodePath) {
         Object.assign(mobile, propsRecord(def.variants.mobile?.props ?? []));
         Object.assign(tablet, propsRecord(def.variants.tablet?.props ?? []));
         Object.assign(hover, propsRecord(def.variants.hover?.props ?? []));
+        Object.assign(active, propsRecord(def.variants.active?.props ?? []));
+        Object.assign(focus, propsRecord(def.variants.focus?.props ?? []));
     }
     const instance = propsRecord(section.props ?? []);
     // Instance props win over the generated class in the cascade.
     const base = { ...classBase, ...instance };
-    return { base, mobile, tablet, hover };
+    return { base, mobile, tablet, hover, active, focus };
 }
 function ensureStyles(page, span) {
     if (page.styles === null) {
@@ -669,7 +869,7 @@ export function setSectionProp(source, sectionIndex, propName, value, breakpoint
 /**
  * Set a style prop on one element (section or nested element at
  * `nodePath`). Desktop writes an instance prop on that element;
- * tablet/mobile/hover write its generated studio-* class variant.
+ * tablet/mobile/hover/active/focus write its generated studio-* class variant.
  */
 export function setElementProp(source, sectionIndex, nodePath, propName, value, breakpoint) {
     const name = propName.trim().toUpperCase();
@@ -1170,6 +1370,57 @@ export function setElementId(source, sectionIndex, nodePath, id) {
     upsertProp(props, "ID", value, section.span ?? FALLBACK_SPAN);
     return preserveLayerMeta(source, print(ast));
 }
+/**
+ * Custom attributes (ATTR lines) on one element, as a name->value
+ * record. Only allowlisted data- and aria- names ever appear.
+ */
+export function getElementAttrs(source, sectionIndex, nodePath = "self") {
+    const ast = parseOrThrow(source);
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const props = section.props ?? [];
+    const out = {};
+    for (const prop of props) {
+        if (prop.name === "ATTR" && typeof prop.arg === "string" && typeof prop.value === "string") {
+            out[prop.arg.trim().toLowerCase()] = prop.value;
+        }
+    }
+    return out;
+}
+/**
+ * Replace one element's custom attributes with `attrs` (empty
+ * values drop that attribute). Names/values are checked against
+ * the same allowlist the compiler enforces, so the Builder can
+ * never write an ATTR line semantic analysis would refuse.
+ */
+export function setElementAttrs(source, sectionIndex, nodePath, attrs) {
+    const entries = Object.entries(attrs)
+        .map(([name, value]) => [name.trim().toLowerCase(), value])
+        .filter(([, value]) => value !== "");
+    for (const [name, value] of entries) {
+        if (name === "aria-label") {
+            throw new Error('Use the ARIA label for aria-label — custom attributes are for data- hooks and other aria- attributes.');
+        }
+        if (!isValidCustomAttrName(name)) {
+            throw new Error(`"${name}" is not an allowed custom attribute — use a data- hook (not data-kelik-*) or a known aria- attribute.`);
+        }
+        if (!isValidCustomAttrValue(name, value)) {
+            throw new Error(`"${value}" is not a valid value for ${name} — plain text up to 200 characters (true/false for boolean aria attributes).`);
+        }
+    }
+    const ast = parseOrThrow(source);
+    const section = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const props = elementProps(section);
+    if (props === null) {
+        throw new Error(`This ${kindOf(section)} cannot carry custom attributes — select the block or an element inside it instead.`);
+    }
+    const kept = props.filter((prop) => prop.name !== "ATTR");
+    props.length = 0;
+    props.push(...kept);
+    for (const [name, value] of entries) {
+        props.push({ name: "ATTR", arg: name, value, span: section.span ?? FALLBACK_SPAN });
+    }
+    return preserveLayerMeta(source, print(ast));
+}
 const CSS_PROP_MAP = {
     color: "COLOR", background: "BACKGROUND", "background-color": "BACKGROUND",
     padding: "PADDING", margin: "MARGIN", "margin-top": "MARGINTOP",
@@ -1186,6 +1437,9 @@ const CSS_PROP_MAP = {
     "padding-bottom": "PADDINGBOTTOM", "padding-left": "PADDINGLEFT",
     "flex-direction": "DIRECTION", "justify-content": "JUSTIFY",
     "align-items": "ALIGNITEMS", "flex-wrap": "WRAP",
+    "align-self": "ALIGNSELF", order: "ORDER",
+    "flex-grow": "FLEXGROW", "flex-shrink": "FLEXSHRINK", "flex-basis": "FLEXBASIS",
+    "mask-image": "MASK", "-webkit-mask-image": "MASK", "clip-path": "CLIPPATH",
     "background-size": "BGSIZE", "background-position": "BGPOSITION",
     transition: "TRANSITION", cursor: "CURSOR", position: "PLACEMENT",
     top: "OFFSETOP", left: "OFFSETLEFT", right: "OFFSETRIGHT", bottom: "OFFSETBOTTOM",
@@ -1242,7 +1496,7 @@ export function readCustomCss(source) {
  * the selected element. Only props the compiler actually emits are
  * listed — a control that does nothing is worse than a missing one.
  * Values are per device: desktop writes instance props, tablet /
- * mobile / hover write the generated studio-* class variants.
+ * mobile / hover / active / focus write the generated studio-* class variants.
  */
 export const CSS_PANEL_GROUPS = [
     {
@@ -1259,7 +1513,7 @@ export const CSS_PANEL_GROUPS = [
         id: "typography",
         label: "Typography",
         fields: [
-            { prop: "FONT", label: "Font family", kind: "text", placeholder: "Arial" },
+            { prop: "FONT", label: "Font family", kind: "font", placeholder: "Arial, Helvetica, sans-serif" },
             { prop: "SIZE", label: "Font size", kind: "text", placeholder: "18px" },
             { prop: "WEIGHT", label: "Font weight", kind: "select", options: ["", "400", "500", "600", "700", "800", "bold", "normal"] },
             { prop: "LINEHEIGHT", label: "Line height", kind: "text", placeholder: "1.5" },
@@ -1273,7 +1527,7 @@ export const CSS_PANEL_GROUPS = [
         id: "colours",
         label: "Colours & background",
         fields: [
-            { prop: "BACKGROUND", label: "Background", kind: "color", placeholder: "#FFFFFF" },
+            { prop: "BACKGROUND", label: "Background", kind: "gradient", placeholder: "#FFFFFF" },
             { prop: "COLOR", label: "Text colour", kind: "color", placeholder: "#1F2937" },
         ],
     },
@@ -1321,6 +1575,13 @@ export const CSS_PANEL_GROUPS = [
             { prop: "GAP", label: "Gap", kind: "text", placeholder: "16px" },
             { prop: "RATIOS", label: "Column ratios (COLUMNS / grid)", kind: "ratios", placeholder: "1fr,1fr" },
             { prop: "VALIGN", label: "Columns vertical align", kind: "select", options: ["", "top", "center", "bottom"] },
+            { prop: "ALIGNSELF", label: "Align self (this item)", kind: "select",
+                options: ["", "auto", "start", "center", "end", "stretch", "baseline"],
+                optionLabels: { auto: "Auto (follow container)" } },
+            { prop: "ORDER", label: "Order among siblings", kind: "text", placeholder: "0 (-1 = first)" },
+            { prop: "FLEXGROW", label: "Flex grow", kind: "text", placeholder: "0" },
+            { prop: "FLEXSHRINK", label: "Flex shrink", kind: "text", placeholder: "1" },
+            { prop: "FLEXBASIS", label: "Flex basis (starting size)", kind: "text", placeholder: "auto / 240px / 33%" },
         ],
     },
     {
@@ -1339,6 +1600,8 @@ export const CSS_PANEL_GROUPS = [
             { prop: "OPACITY", label: "Opacity (0–1)", kind: "text", placeholder: "1" },
             { prop: "ZINDEX", label: "Z-index", kind: "text", placeholder: "1" },
             { prop: "REVEAL", label: "Reveal animation", kind: "select", options: ["", "fade", "slide", "zoom"] },
+            { prop: "MASK", label: "Gradient mask (fade out)", kind: "text", placeholder: "linear-gradient(180deg, #000 60%, transparent)" },
+            { prop: "CLIPPATH", label: "Clip shape", kind: "text", placeholder: "polygon(0 0, 100% 0, 100% 85%, 0 100%)" },
         ],
     },
     {
@@ -1346,8 +1609,12 @@ export const CSS_PANEL_GROUPS = [
         label: "Motion",
         fields: [
             { prop: "TRANSITION", label: "Transition", kind: "text", placeholder: "all 300ms ease" },
-            { prop: "SCALE", label: "Scale (1 = normal size)", kind: "text", placeholder: "1.05" },
+            { prop: "SCALE", label: "Scale (1 = normal, -1 = flipped)", kind: "text", placeholder: "1.05" },
             { prop: "ROTATE", label: "Rotate", kind: "text", placeholder: "-2deg" },
+            { prop: "SKEWX", label: "Skew sideways (X)", kind: "text", placeholder: "-6deg" },
+            { prop: "SKEWY", label: "Skew up/down (Y)", kind: "text", placeholder: "4deg" },
+            { prop: "FLIP", label: "Flip (mirror)", kind: "select", options: ["", "none", "horizontal", "vertical", "both"],
+                optionLabels: { none: "No flip", horizontal: "Flip left-right", vertical: "Flip up-down", both: "Flip both ways" } },
             { prop: "TRANSLATEX", label: "Move sideways (X)", kind: "text", placeholder: "12px" },
             { prop: "TRANSLATEY", label: "Move up/down (Y)", kind: "text", placeholder: "-8px" },
             { prop: "CURSOR", label: "Mouse cursor", kind: "select",
@@ -1375,6 +1642,61 @@ export const CSS_PANEL_GROUPS = [
 export const CSS_PANEL_PROPS = new Set(CSS_PANEL_GROUPS.flatMap((g) => g.fields.flatMap((f) => [f.prop, ...(f.sides ?? [])])));
 /** Units offered by the per-side spacing controls. */
 export const SPACING_UNITS = ["px", "%", "em", "rem", "vw"];
+/**
+ * Fonts the Builder font picker offers for one element. System
+ * stacks only — they render everywhere with no FONT declaration
+ * and no external request. (Downloadable families live in the
+ * page/site font tools, which write the FONT declaration.)
+ */
+export const FONT_PANEL_OPTIONS = [
+    { label: "System sans", value: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" },
+    { label: "Arial", value: "Arial, Helvetica, sans-serif" },
+    { label: "Helvetica", value: "Helvetica, Arial, sans-serif" },
+    { label: "Verdana", value: "Verdana, Geneva, sans-serif" },
+    { label: "Trebuchet MS", value: "'Trebuchet MS', Verdana, sans-serif" },
+    { label: "Segoe UI", value: "'Segoe UI', Arial, sans-serif" },
+    { label: "Georgia (serif)", value: "Georgia, 'Times New Roman', serif" },
+    { label: "Times New Roman (serif)", value: "'Times New Roman', Times, serif" },
+    { label: "Palatino (serif)", value: "'Palatino Linotype', Palatino, Georgia, serif" },
+    { label: "Courier New (mono)", value: "'Courier New', Courier, monospace" },
+    { label: "Consolas (mono)", value: "Consolas, 'Courier New', monospace" },
+];
+const HEX6_RE = /^#[0-9a-f]{6}$/i;
+/**
+ * Parse a BACKGROUND value the gradient picker can edit: a
+ * two-stop linear/radial gradient with hex stops. Anything else
+ * (a plain colour, a richer gradient) returns null and the picker
+ * leaves the value to the text field.
+ */
+export function parseGradientValue(value) {
+    const v = value.trim();
+    const linear = /^linear-gradient\(\s*(-?\d+(?:\.\d+)?)deg\s*,\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)$/i.exec(v);
+    if (linear) {
+        return { type: "linear", angle: Number(linear[1]), from: linear[2].toUpperCase(), to: linear[3].toUpperCase() };
+    }
+    const radial = /^radial-gradient\(\s*(?:circle\s*,\s*)?(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)$/i.exec(v);
+    if (radial) {
+        return { type: "radial", angle: 180, from: radial[1].toUpperCase(), to: radial[2].toUpperCase() };
+    }
+    return null;
+}
+/**
+ * Compose the BACKGROUND value for a picker gradient. Stops must
+ * be #RRGGBB (the colour inputs' shape); the angle is clamped to
+ * -360..360. Throws on a malformed stop instead of writing CSS
+ * the compiler would refuse.
+ */
+export function gradientValue(gradient) {
+    const from = gradient.from.trim();
+    const to = gradient.to.trim();
+    if (!HEX6_RE.test(from) || !HEX6_RE.test(to)) {
+        throw new Error("Gradient stops must be colours like #0B3D66.");
+    }
+    const angle = Math.max(-360, Math.min(360, Math.round(gradient.angle) || 0));
+    return gradient.type === "radial"
+        ? `radial-gradient(circle, ${from.toUpperCase()}, ${to.toUpperCase()})`
+        : `linear-gradient(${angle}deg, ${from.toUpperCase()}, ${to.toUpperCase()})`;
+}
 /**
  * Expand a spacing shorthand ("48px 24px") into four sides. A side
  * prop (PADDINGTOP…) in `values` wins over the shorthand component.
@@ -1414,7 +1736,7 @@ export function spacingProps(field, sides) {
 }
 /**
  * Apply visual CSS panel values to one element for one device.
- * Desktop writes instance props; tablet/mobile/hover write the
+ * Desktop writes instance props; tablet/mobile/hover/active/focus write the
  * generated studio-* class variant, so one element can carry a
  * different padding, size or colour on each device. An empty value
  * removes that prop for that device only.
@@ -1437,6 +1759,59 @@ export function applyCssPanelProps(source, sectionIndex, props, device = "deskto
             device === "desktop"
                 ? setElementProp(next, sectionIndex, nodePath, name, value)
                 : setElementProp(next, sectionIndex, nodePath, name, value, device);
+    }
+    return next;
+}
+/**
+ * Panel fields for SHOWWHEN/HIDEWHEN (any element) and the MODAL
+ * popup rules. Values are the language rule strings; empty clears.
+ */
+export const DISPLAY_PANEL_FIELDS = [
+    { prop: "SHOWWHEN", label: "Show only when", placeholder: "page:post, category:news" },
+    { prop: "HIDEWHEN", label: "Hide when", placeholder: "user:signed-in, device:mobile" },
+    { prop: "TRIGGER", label: "Popup opens on", placeholder: "load:5s, scroll:50%, exit", popupOnly: true },
+    { prop: "FREQUENCY", label: "Popup frequency", placeholder: "once, session or cap:3/7d", popupOnly: true },
+    { prop: "DEVICE", label: "Popup devices", placeholder: "mobile|tablet", popupOnly: true },
+    { prop: "REFERRER", label: "Popup referrer", placeholder: "google.com|direct", popupOnly: true },
+    { prop: "SCHEDULE", label: "Popup schedule", placeholder: "2026-12-01..2026-12-31", popupOnly: true },
+    { prop: "CLOSEAFTERSUBMIT", label: "Close after form submit", placeholder: "true", popupOnly: true },
+];
+const DISPLAY_PANEL_VALIDATORS = {
+    SHOWWHEN: (v) => parseDisplayCondition(v) !== null,
+    HIDEWHEN: (v) => parseDisplayCondition(v) !== null,
+    TRIGGER: (v) => parsePopupTriggers(v) !== null,
+    FREQUENCY: (v) => parsePopupFrequency(v) !== null,
+    DEVICE: (v) => parsePopupDevices(v) !== null,
+    REFERRER: (v) => parsePopupReferrers(v) !== null,
+    SCHEDULE: (v) => parsePopupSchedule(v) !== null,
+    CLOSEAFTERSUBMIT: (v) => /^(true|false)$/i.test(v.trim()),
+};
+/**
+ * Apply display-condition / popup-rule props to one element.
+ * Values are validated with the language parsers before writing,
+ * so the panel can never store a rule the compiler would reject;
+ * an empty value removes the prop. Popup props require the
+ * selected element to be a MODAL.
+ */
+export function applyDisplayProps(source, sectionIndex, props, nodePath = "self") {
+    const ast = parseOrThrow(source);
+    const node = resolveNodePath(entryAt(sectionEntries(ast), sectionIndex).node, nodePath);
+    const isModal = node.kind === "Modal";
+    let next = source;
+    for (const [rawName, rawValue] of Object.entries(props)) {
+        const name = rawName.trim().toUpperCase();
+        const field = DISPLAY_PANEL_FIELDS.find((f) => f.prop === name);
+        if (field === undefined) {
+            throw new Error(`"${rawName}" is not a display or popup prop`);
+        }
+        if (field.popupOnly && !isModal) {
+            throw new Error(`${name} only applies to a popup (MODAL) — select the popup element first`);
+        }
+        const value = rawValue.trim();
+        if (value !== "" && !DISPLAY_PANEL_VALIDATORS[name](value)) {
+            throw new Error(`"${value}" is not a valid ${name} rule — try ${field.placeholder}`);
+        }
+        next = setElementProp(next, sectionIndex, nodePath, name, value);
     }
     return next;
 }
@@ -1614,13 +1989,16 @@ export function listNavigator(source) {
  */
 export function copySection(source, index) {
     const ast = parseOrThrow(source);
+    const layerMeta = captureLayerMeta(ast, source);
     const entry = entryAt(sectionEntries(ast), index);
     const shell = parseOrThrow(blankPageSource("Copy"));
     const body = shell.page?.body;
     if (!body)
         throw new Error("Could not copy this block.");
-    body.children = [cloneNode(entry.node)];
-    const printed = print(shell);
+    const copy = cloneNode(entry.node);
+    copyLayerMetaSubtree(entry.node, copy, layerMeta);
+    body.children = [copy];
+    const printed = printWithLayerMeta(shell, layerMeta);
     const lines = printed.split("\n");
     const start = lines.findIndex((l) => l.trim() === "BODY");
     const end = lines.findIndex((l) => l.trim() === "END BODY");

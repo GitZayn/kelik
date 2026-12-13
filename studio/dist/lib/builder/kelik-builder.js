@@ -19,7 +19,7 @@
  * runs identically in tests and in the browser Studio.
  */
 import { contrastRatio } from "../proof.js";
-import { deleteSection, duplicateSection, getSectionStyleProps, insertSnippet, listSections, moveSection, setSectionProp, setSectionText, } from "./studio-core.js";
+import { copySection, deleteSection, getSectionStyleProps, insertSnippet, listSections, moveSection, setSectionProp, setSectionText, } from "./studio-core.js";
 function block(id, name, description, category, lines) {
     return { id, name, description, category, source: `${lines.join("\n")}\n` };
 }
@@ -1100,7 +1100,7 @@ export const BLOCK_PALETTE = [
         "    END EXTENSION",
         "END SECTION",
     ]),
-    block("popup", "Popup", "A button that opens a popup dialog. Opens on click only — no timed, scroll or exit triggers.", "Engagement", [
+    block("popup", "Popup", "A popup dialog with a button, plus automatic triggers — load delay, scroll depth, scroll to an element, inactivity or exit intent — gated by frequency, device, referrer and schedule rules. Display conditions can target it too.", "Engagement", [
         "SECTION",
         '    PADDING "48px 24px"',
         '    ALIGN "center"',
@@ -1112,6 +1112,8 @@ export const BLOCK_PALETTE = [
         "    END BUTTON",
         '    MODAL "popup"',
         '        TITLE "Popup heading"',
+        '        TRIGGER "load:5s"',
+        '        FREQUENCY "once"',
         '        CLOSE "Close"',
         '        P "Your popup text here — replace this with the details visitors asked for."',
         "        LINK",
@@ -1403,7 +1405,9 @@ export function listBlocks(source) {
 /**
  * Add a palette block at position `atIndex` (default: end of page;
  * clamped to the block range). Returns the new `.kelik` source and
- * the index the block landed at.
+ * the index the block landed at. Inserting a block whose modal id
+ * or form field names already exist on the page (a second Popup
+ * or Log in form) mints unique ids/names for the new copy.
  */
 export function addBlock(source, blockId, atIndex) {
     const def = builderBlock(blockId);
@@ -1415,9 +1419,13 @@ export function addBlock(source, blockId, atIndex) {
 export function moveBlock(source, from, to) {
     return moveSection(source, from, to);
 }
-/** Duplicate the block at `index`; the copy lands right after it. */
+/**
+ * Duplicate the block at `index`; the copy lands right after it.
+ * Goes through insertSnippet so the duplicate-ID guard mints
+ * unique modal ids / form field names for the copy.
+ */
 export function duplicateBlock(source, index) {
-    return duplicateSection(source, index);
+    return insertSnippet(source, index + 1, copySection(source, index));
 }
 /** Remove the block at `index`. */
 export function removeBlock(source, index) {
