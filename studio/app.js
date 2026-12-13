@@ -2027,7 +2027,7 @@ function renderDatabase() {
   const options = [
     ["github", "GitHub repository", "Data lives in your own repo; publish is verify-gated."],
     ["supabase", "Supabase", "Postgres with row-level security; keys stay in your project."],
-    ["mysql", "MySQL / Postgres", "Your server, your connection string — never stored by Kelik."],
+    ["mysql", "MySQL / Postgres", "Your server, your connection string — never stored by Kelik. Database password is optional: leave it blank if your database has no password (common locally)."],
     ["local", "Local (this browser)", "Sample mode for trying Studio. Not for a live site."],
   ];
   panel.innerHTML =

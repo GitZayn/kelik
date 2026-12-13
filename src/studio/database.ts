@@ -57,7 +57,7 @@ export interface SqlConnectionInput {
   database: string;
   /** Username. */
   username: string;
-  /** Password (server-side only; never returned to the browser). */
+  /** Password (server-side only; never returned to the browser). Optional — blank for local databases with no password. */
   password: string;
   /** Database host. Default "localhost". */
   host: string;
@@ -105,8 +105,14 @@ export function validateSqlConnection(input: Partial<SqlConnectionInput>, dialec
   else if (username.length > 64 || /[\s;'"\\]/.test(username)) {
     problems.push("The username contains characters a database username cannot have.");
   }
-  if (typeof input.password !== "string" || input.password === "") {
-    problems.push("Enter the database password.");
+  // Password is optional: local MySQL/Postgres (XAMPP/WAMP root)
+  // often has no password at all — blank must be accepted and is
+  // passed to the driver as an empty password. Only a non-string
+  // or absurdly long value is a problem.
+  if (input.password !== undefined && typeof input.password !== "string") {
+    problems.push("The database password must be text — leave it blank if your database has no password.");
+  } else if (typeof input.password === "string" && input.password.length > 512) {
+    problems.push("The database password is too long.");
   }
   if (host === "") problems.push("Enter the database host (localhost if the database is on this computer).");
   else if (/[\s;'"\\/@]/.test(host)) problems.push("The database host does not look like a hostname.");
