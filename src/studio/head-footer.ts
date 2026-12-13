@@ -16,6 +16,12 @@ import {
   validateHeadFooterData,
   type HeadFooterData,
 } from "./head-footer-pure.js";
+import {
+  applyHeaderFooterDesign,
+  layoutFromDesign,
+  validateHeaderFooterDesign,
+  type HeaderFooterDesign,
+} from "./header-footer-builder.js";
 
 export {
   HEAD_FOOTER_EMPTY,
@@ -100,4 +106,38 @@ export async function applyHeadFooter(
     );
   }
   return getHeadFooter(store);
+}
+
+/**
+ * Save the owner's custom header/footer design (Header Builder +
+ * Footer Builder) into the shared layout behind the build gate.
+ * Creates layouts/main.kelik when the site has no layout yet, so
+ * the design appears on every page. A refused build restores the
+ * previous layout.
+ */
+export async function applyHeaderFooterDesignToStore(
+  store: EditorStore,
+  design: HeaderFooterDesign,
+): Promise<{ file: string }> {
+  const problems = validateHeaderFooterDesign(design);
+  if (problems.length > 0) {
+    throw new EditorError("KE-HEADFOOTER", `That design was refused: ${problems.join(" ")} Nothing was saved.`);
+  }
+  const file = layoutFile(store) ?? "layouts/main.kelik";
+  const original = store.files().read(file);
+  const siteName = store.project().name || "Your site";
+  const next = original
+    ? applyHeaderFooterDesign(original, design)
+    : layoutFromDesign(design, siteName);
+  await store.writeSource(file, next);
+  const result = buildSite(store.project(), store.files());
+  if (!result.ok) {
+    if (original !== null) await store.writeSource(file, original);
+    const reasons = result.problems.filter((p) => p.severity === "error").map((p) => p.plain).slice(0, 3);
+    throw new EditorError(
+      "KE-HEADFOOTER",
+      `That design was refused by the safety check: ${reasons.join(" ") || "the site did not pass its proof check."} Your header and footer are unchanged.`,
+    );
+  }
+  return { file };
 }
