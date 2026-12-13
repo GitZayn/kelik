@@ -180,7 +180,7 @@ docs/ROBUSTNESS.md) record what is weak or missing.
 
 ## Quick start
 
-From npm (published `latest`, currently 3.20.10):
+From npm (published `latest`, currently 3.20.22):
 
 ```sh
 npm install -g kelik
@@ -634,7 +634,7 @@ What that means in practice:
 
 Compiler `stats.bytes` / `stats.gzipBytes` via the programmatic
 `compile()` API (same numbers `kelik bench` reports), Kelik
-3.20.11, bundled examples, measured 2026-12-13. Every size
+3.20.11, bundled examples, measured 2026-12-13 (historical table; re-measured plain/contact/zee sizes for 3.20.23 are in the comparison PDF). Every size
 includes the embedded proof record and, on canvas, the Reader
 view and mirror. Canvas runtime chunks are feature-gated: pages
 that use columns, carousels, sticky bands, forms or hero images
@@ -1309,7 +1309,7 @@ the analyzer imports it and `grammar.json` serializes it.
 | 26 | AI Website Generation Engine (3.6): brief → generate → repair → QA → deploy, industry packs, MCP-style tool manifest | Done |
 | 27 | Playground (Kelik Studio) | Done — Studio shipped (`kelik editor` + hosted Studio; Builder, Shop, admin screens) |
 | 28 | Testing | Historical audited baseline at 3.7.0 milestone start: 696 passed / 1 failed (TextMate staleness) / 1 skipped — see `docs/ROBUSTNESS.md` (snapshot, not current counts) |
-| 29 | Release | Published on npm (`latest` 3.20.10); 3.20.11 in repo pending publish — see RELEASE.md |
+| 29 | Release | Published on npm (`latest` 3.20.22); 3.20.23 in repo pending publish — see RELEASE.md |
 
 Full reports: [`docs/MILESTONES.md`](docs/MILESTONES.md). Changelog:
 [`CHANGELOG.md`](CHANGELOG.md).

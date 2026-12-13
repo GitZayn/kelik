@@ -31,7 +31,7 @@ publish, or they rot.
 - [ ] Packed CLI smoke-tested from the tarball (unpack to a temp
       dir, run `kelik --version` and compile an example)
 - [ ] `npm view kelik version` checked: the name is registered
-      and published (3.20.10 live at last check); the new version
+      and published (3.20.22 live at last check, 2026-12-13); the new version
       must be greater than `latest`
 - [ ] GitHub pushed: https://github.com/GitZayn/kelik
 
