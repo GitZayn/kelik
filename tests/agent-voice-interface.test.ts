@@ -24,8 +24,8 @@ describe("Kelik Voice intent (full English)", () => {
 
   it("reads spoken permission answers with duration", () => {
     expect(parsePermissionAnswer("yes")).toEqual({ answer: "allow", duration: "once" });
-    expect(parsePermissionAnswer("yes for this session")).toEqual({ answer: "allow", duration: "session" });
-    expect(parsePermissionAnswer("always allow")).toEqual({ answer: "allow", duration: "always" });
+    expect(parsePermissionAnswer("yes for this session")).toEqual({ answer: "allow", duration: "once" });
+    expect(parsePermissionAnswer("always allow")).toEqual({ answer: "allow", duration: "once" });
     expect(parsePermissionAnswer("no")).toEqual({ answer: "deny", duration: "once" });
     expect(parsePermissionAnswer("open chrome")).toBeNull();
   });
@@ -41,10 +41,10 @@ describe("Kelik Voice session + PC permission", () => {
     const yes = handleVoiceUtterance(turn.session, "yes for this session");
     expect(yes.readyToRun).toBe(true);
     expect(yes.session.approved).toHaveLength(1);
-    // Session grant: same action no longer asks.
+    // Permission once only: same action asks again next time.
     const again = handleVoiceUtterance(yes.session, "Open Chrome");
-    expect(again.needsPermission).toBe(false);
-    expect(again.readyToRun).toBe(true);
+    expect(again.needsPermission).toBe(true);
+    expect(again.readyToRun).toBe(false);
   });
 
   it("no means no: denial blocks the action and later repeats", () => {
@@ -63,7 +63,8 @@ describe("Kelik Voice session + PC permission", () => {
     const turn = handleVoiceUtterance(createVoiceSession(), "Open Chrome");
     const yes = answerVoicePermission(turn.session, "allow", "always");
     const list = handleVoiceUtterance(yes.session, "What permissions have I allowed?");
-    expect(list.reply).toContain("Open apps");
+    // Once only: the grant is spent, nothing standing remains.
+    expect(list.reply).toContain("not allowed");
     const revoked = handleVoiceUtterance(list.session, "Revoke all permissions");
     const after = handleVoiceUtterance(revoked.session, "Open Chrome");
     expect(after.needsPermission).toBe(true);
@@ -76,10 +77,11 @@ describe("Kelik Voice interface page", () => {
     expect(VOICE_INTERFACE_LANG).toBe("en-US");
     expect(html).toContain("SpeechRecognition");
     expect(html).toContain("SpeechSynthesisUtterance");
-    expect(html).toContain('rec.lang="en-US"');
+    expect(html).toContain("rec.lang=voicePrefs.language");
     expect(html).toContain("Tap and speak");
     expect(html).toContain("Allow once");
-    expect(html).toContain("This session");
+    expect(html).not.toContain("This session");
+    expect(html).not.toContain("Always</button>");
     expect(html).toContain("Deny");
     expect(html).toContain("/api/voice");
   });

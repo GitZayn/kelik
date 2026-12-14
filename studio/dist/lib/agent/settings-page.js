@@ -63,11 +63,9 @@ export function settingsHtml(version = "") {
 </section>
 
 <section><h2>Permissions</h2>
-  <label for="defaultDuration">When Kelik asks permission, the usual answer length</label>
-  <select id="defaultDuration">
-    <option value="once">Allow once</option>
-    <option value="session">This session</option>
-    <option value="always">Always</option>
+  <label for="defaultDuration">Permission length</label>
+  <select id="defaultDuration" disabled>
+    <option value="once">Allow once only — Kelik asks again next time</option>
   </select>
   <label class="check"><input id="askEveryTime" type="checkbox"> Ask before every PC action (recommended)</label>
   <p class="hint">Deny by default always applies. Say “revoke all permissions” to Kelik Voice to remove every grant.</p>
