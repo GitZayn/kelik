@@ -14,6 +14,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm ci || npm install
       - run: npx -y playwright@1.65.2 install --with-deps chromium
+      - run: node desktop/make-icon.cjs
       - run: npm test
       - run: npm run build
       - run: npm publish --access public
