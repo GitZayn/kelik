@@ -33,7 +33,7 @@ describe("kelik mini model", () => {
     expect(KELIK_MINI_META.offline).toBe(true);
     expect(KELIK_MINI_META.parameters).toBeLessThan(100_000);
     expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.9);
-    expect(KELIK_MINI_INTENTS.length).toBe(16);
+    expect(KELIK_MINI_INTENTS.length).toBe(24);
   });
 
   it.each(CASES)("understands unseen paraphrase: %s", (text, intent) => {

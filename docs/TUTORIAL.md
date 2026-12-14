@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.41 from npm
+or you prefer the command line, install Kelik 3.20.42 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.41 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.42 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -582,3 +582,11 @@ END AGENT
 ```
 
 No model key yet? Kelik says so plainly and still does its shortcut commands — it never pretends. Your key and screenshots go only to the provider you chose. Full guide: [KELIK-AGENT.md](KELIK-AGENT.md).
+
+
+## 21. New in 3.20.42: hears clearly, does it, always replies
+
+1. **Just speak.** "Kelik, close Chrome", "Kelik, play Pasoori", "Kelik, open Notepad and type hello" — everyday commands run straight away with **no model key needed**. Roman Urdu works too: "Chrome band karo", "Pasoori chalao", "notepad kholo hello likho".
+2. **Mis-hearings are corrected.** If Windows hears "clothes crome" or "place pasoori", Kelik understands close Chrome / play Pasoori.
+3. **Kelik always replies out loud** — what it heard, what it did, or why not. If it is unsure it asks: "I heard X. Did you mean Y? Say yes or no."
+4. **Kelik Mini v2** is the upgraded free model inside Kelik: 24 intents with slots (app, song, search query, website type, text to type), fully offline. It understands commands; open-ended multi-step goals still use your chosen model from step 20.

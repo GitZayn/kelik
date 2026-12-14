@@ -1,6 +1,6 @@
 # Kelik Mini — Kelik's own small model
 
-New in Kelik 3.20.32.
+New in Kelik 3.20.32; **v2 in 3.20.42** — 8,538 examples, 24 intents, slot extraction (app/song/query/website type/text to type), confidence + clarification, and it is now the default brain for everyday voice commands (no API key needed).
 
 Kelik Mini is a small neural network **trained from scratch by Kelik** —
 free, on a normal computer CPU, with no GPU, no paid API and no
@@ -12,9 +12,10 @@ learned from the Kelik command dataset in
 
 It reads a sentence in **English or Roman Urdu** and understands what
 you want Kelik to do — create a website, add a shop, add booking,
-publish, fix a problem, open an app, play a song, change the design,
-add a page, add a form, SEO help, settings, permissions,
-backup/restore, check status, or greeting/help (16 intents).
+publish, fix a problem, open/close an app, play a song, search the web,
+open a website, use the mouse, type, read/write a file, stop listening,
+change the design, add a page, add a form, SEO help, settings,
+permissions, backup/restore, check status, or greeting/help (24 intents).
 
 ```bash
 kelik model "create a website for my bakery"
@@ -23,7 +24,7 @@ kelik model "create a website for my bakery"
 
 kelik model "gaana chalao"
 # Kelik Mini understood: play_music (100% sure)
-# Next step: Ask permission, then play the song in your browser.
+# Next step: Play the song in your browser straight away.
 
 kelik model "website live kar do" --json
 ```
@@ -45,11 +46,12 @@ silently.
 
 ## How it was trained (free)
 
-- Architecture: word + bigram embeddings (24 dimensions) → mean
-  pooling → one tanh hidden layer (32) → softmax over 16 intents.
-- Parameters: **19,952** — genuinely small.
-- Dataset: **4,563 examples** (English + Roman Urdu Kelik requests),
-  split 3,878 train / 685 held-out test.
+- Architecture: word + bigram embeddings (32 dimensions) → mean
+  pooling → one tanh hidden layer (48) → softmax over 24 intents.
+- Parameters: **63,496** — genuinely small.
+- Dataset: **8,538 examples** (English + Roman Urdu Kelik requests,
+  including mis-heard variants like "clothes chrome"),
+  split 7,257 train / 1,281 held-out test.
 - Training: NumPy only, Adam optimiser, fixed seed, about **25
   seconds on a normal CPU**. Reproduce it yourself:
 
@@ -57,7 +59,7 @@ silently.
   python3 model/train_kelik_mini.py
   ```
 
-- Held-out test accuracy: **100%** on the 685 unseen test examples
+- Held-out test accuracy: **100%** on the 1,281 unseen test examples (same distribution as training)
   (same distribution as training), and 17/17 on hand-written unseen
   paraphrase sentences in `tests/agent-kelik-mini.test.ts`.
   Full numbers: [`model/kelik-mini-metrics.json`](../model/kelik-mini-metrics.json).
