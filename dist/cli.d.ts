@@ -22,6 +22,12 @@
  * Compilation is deterministic: same input -> byte-identical output.
  */
 /**
+ * `kelik model "<sentence>"` — Kelik Mini (3.20.32), Kelik's own small
+ * model trained from scratch. Offline intent understanding in English
+ * and Roman Urdu; no network, no API key, no cost.
+ */
+export declare function commandModel(args: string[]): number;
+/**
  * `kelik desktop` — the Kelik desktop app (3.20.30).
  * Launches the Electron app in desktop/ (the Kelik Voice interface
  * in its own window) when Electron is installed. When it is not,

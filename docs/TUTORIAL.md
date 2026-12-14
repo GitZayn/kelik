@@ -2,7 +2,7 @@
 
 This tutorial covers the Kelik AI framework, PC-use permissions,
 the Kelik Voice interface, the Kelik desktop app — including the
-3.20.31 desktop features: global shortcut, desktop notifications,
+3.20.32 Kelik Mini (Kelik's own small model, trained from scratch, offline English/Roman Urdu intent) plus 3.20.31 desktop features: global shortcut, desktop notifications,
 update check, screen capture, mouse action plans, playing a song
 via YouTube, and the network devices list — plus Download
 Kelik Desktop, the Settings screen, and the Try Kelik
@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.31 from npm
+or you prefer the command line, install Kelik 3.20.32 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.31 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.32 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -480,7 +480,26 @@ centrally, and no raw API key is shown in Settings.
 
 Change a setting and it applies on this computer only.
 
-## 11. Try Kelik playground
+## 11. New in 3.20.32: Kelik Mini, Kelik's own small model
+
+Kelik now has its own small model, **Kelik Mini**, trained from
+scratch for free — no GPU, no paid API, no downloaded pretrained
+weights. It understands English and Roman Urdu requests and says
+what Kelik would do next, fully offline on your computer:
+
+```sh
+kelik model "create a website for my bakery"
+kelik model "gaana chalao"
+kelik model "website live kar do" --json
+```
+
+Try your own sentences: shop, booking, publish, fix a problem,
+settings, backup — 16 kinds of request in all. Kelik Mini is a
+small intent model (19,952 parameters, trained on 4,563 examples),
+not a large language model: a big model you choose in Settings
+still does the heavy reasoning. Full guide: docs/KELIK-MINI.md.
+
+## 12. Try Kelik playground
 
 Open the Try Kelik page on the Kelik website
 (<https://kelik.zee-developers.co.uk>). Edit the Kelik source on

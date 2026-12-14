@@ -124,3 +124,9 @@ above step by step, with exact commands.
 ## Desktop features + Settings (3.20.31)
 
 New in 3.20.31: desktop shortcut (CmdOrCtrl+Shift+K), notifications, auto-update check (notify + download, never silent install), screen capture only after permission, mouse plan, play a song on YouTube after permission, network devices list (name/IP/online), and Settings — voice, permissions, language, theme, model, shortcut, privacy, backup, history, account (local only, no raw API keys stored). See docs/TUTORIAL.md.
+
+## Kelik Mini (3.20.32)
+
+New in 3.20.32: Kelik Mini, Kelik's own small model trained from scratch for free (19,952 parameters, 4,563 English + Roman Urdu examples, offline intent understanding via `kelik model "..."` / `predictKelikIntent`; a small intent model, not a large language model). Training code and dataset live in
+`model/train_kelik_mini.py`; metrics in `model/kelik-mini-metrics.json`;
+full guide in [KELIK-MINI.md](KELIK-MINI.md).

@@ -139,6 +139,7 @@ import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
+import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
 const VERSION = `kelik ${COMPILER_VERSION}`;
@@ -165,6 +166,7 @@ const USAGE = `Usage:
                                                    Turn spoken-style commands into Kelik source (kelik voice --help)
   kelik voice-app [--port 4320] [--no-open]      Kelik Voice interface: tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC
   kelik desktop                                  Kelik desktop app: the Kelik Voice interface in its own window (kelik desktop --help)
+  kelik model "<sentence>" [--json]              Kelik Mini, Kelik's own small model trained from scratch: understands English/Roman Urdu requests offline, free, no API key (kelik model --help)
   kelik db create [name] [--file page.kelik] [--json]
                                                    Create the private GitHub database repo for the page's DATA tables
   kelik db create --backend supabase [--url <project-url>] [--anon-key <key>] [--out dir] [--json]
@@ -1823,6 +1825,47 @@ function voiceOutputName(title: string): string {
   return `${slug || "page"}.kelik`;
 }
 
+
+/**
+ * `kelik model "<sentence>"` — Kelik Mini (3.20.32), Kelik's own small
+ * model trained from scratch. Offline intent understanding in English
+ * and Roman Urdu; no network, no API key, no cost.
+ */
+export function commandModel(args: string[]): number {
+  if (args.includes("--help") || args.includes("-h") || args.length === 0) {
+    process.stdout.write(
+      "Kelik Mini — Kelik's own small model, trained from scratch\n\n" +
+        '  kelik model "create a website for my bakery"\n' +
+        '  kelik model "gaana chalao" --json\n\n' +
+        "Understands English and Roman Urdu requests and says what Kelik\n" +
+        "would do next. Runs offline on your computer: no internet, no\n" +
+        "API key, no cost. It is a small intent model, not a large\n" +
+        "language model — a big model you choose in Settings still does\n" +
+        "the heavy reasoning.\n",
+    );
+    return args.length === 0 ? 2 : 0;
+  }
+  const json = args.includes("--json");
+  const text = args.filter((a) => a !== "--json").join(" ").trim();
+  if (!text) return usageError('model needs a sentence, e.g. kelik model "play a song"');
+  const result = predictKelikIntent(text);
+  if (json) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.unknown ? 1 : 0;
+  }
+  if (result.unknown) {
+    process.stdout.write(
+      `Kelik Mini did not recognise that yet. Try English or Roman Urdu, ` +
+        `for example: kelik model "website banao mere bakery ke liye"\n`,
+    );
+    return 1;
+  }
+  process.stdout.write(
+    `Kelik Mini understood: ${result.intent} (${Math.round(result.confidence * 100)}% sure)\n` +
+      `Next step: ${result.nextStep}\n`,
+  );
+  return 0;
+}
 
 /**
  * `kelik voice-app` — the Kelik Voice interface (3.20.28).
@@ -5364,6 +5407,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandVoiceApp(args);
     case "desktop":
       return commandDesktop(args);
+    case "model":
+      return commandModel(args);
     case "db":
       return commandDb(args);
     case "admin":
