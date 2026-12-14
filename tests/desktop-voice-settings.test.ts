@@ -122,7 +122,7 @@ describe("Settings page inside Kelik", () => {
       const heard = await (await fetch(`${base}api/listen`, { method: "POST", body: "{}" })).json() as { text: string };
       expect(heard.text).toBe("open Chrome");
       // No executor wired: approval must say so, never "I will do it now" + silence.
-      await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "open Chrome" }) });
+      await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "delete the file old.pdf" }) });
       const denied = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: "once" }) })).json() as { reply: string; execution: { ok: boolean } };
       expect(denied.execution.ok).toBe(false);
       expect(denied.reply).toContain("I could not do that");
@@ -148,9 +148,8 @@ describe("Settings page inside Kelik", () => {
     );
     const base = await listenLocal(server);
     try {
-      const ask = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "open Chrome" }) })).json() as { needsPermission: boolean };
-      expect(ask.needsPermission).toBe(true);
-      const done = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: "once" }) })).json() as { reply: string; execution: { ok: boolean } };
+      const done = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "open Chrome" }) })).json() as { reply: string; needsPermission: boolean; execution: { ok: boolean } };
+      expect(done.needsPermission).toBe(false);
       expect(ran).toEqual(["open-app"]);
       expect(done.execution.ok).toBe(true);
       expect(done.reply).toBe("Done. Opening Chrome.");

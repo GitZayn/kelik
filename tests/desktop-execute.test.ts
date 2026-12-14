@@ -28,6 +28,7 @@ function deps(extra: Record<string, unknown> = {}) {
       cb(null, "done-output", "");
     },
     showMessage: () => {},
+    fetchImpl: async () => ({ text: async () => '{"videoId":"abc123XYZ_-"}' }),
     trashItem: async () => {},
     ...extra,
   };
@@ -42,8 +43,14 @@ describe("approved plan execution", () => {
     expect(d.opened).toContain("https://youtube.com");
     await executePlan({ kind: "search-web", request: "search driving lessons", target: "driving lessons" }, d);
     expect(d.opened.some((u) => u.includes("google.com/search"))).toBe(true);
-    await executePlan({ kind: "play-song", request: "play a Pakistani song", target: "Pakistani song" }, d);
-    expect(d.opened.some((u) => u.includes("youtube.com/results"))).toBe(true);
+    const played = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, d);
+    expect(played.ok).toBe(true);
+    expect(played.message).toContain("Playing Pasoori");
+    expect(d.opened).toContain("https://www.youtube.com/watch?v=abc123XYZ_-&autoplay=1");
+    const noLookup = deps({ fetchImpl: async () => { throw new Error("offline"); } });
+    const fallback = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, noLookup);
+    expect(fallback.message).toContain("could not start");
+    expect(noLookup.opened.some((u) => u.includes("youtube.com/results"))).toBe(true);
   });
 
   it("writes, reads and trashes real files without overwriting", async () => {

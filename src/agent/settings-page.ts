@@ -59,7 +59,10 @@ export function settingsHtml(version = ""): string {
   <label for="voicePitch">Voice pitch</label>
   <input id="voicePitch" type="range" min="0.5" max="2" step="0.1">
   <label class="check"><input id="speakReplies" type="checkbox"> Kelik answers out loud</label>
-  <label class="check"><input id="microphone" type="checkbox"> Microphone on (Kelik listens only when you tap it)</label>
+  <label class="check"><input id="microphone" type="checkbox"> Microphone on</label>
+  <label class="check"><input id="continuous" type="checkbox"> Always listening — say “Kelik, …” any time, no tap needed (like Alexa)</label>
+  <label for="wakeWord">Wake word</label>
+  <input id="wakeWord" type="text" autocomplete="off">
   <p class="hint">On Windows, Kelik listens with the speech recognizer built into Windows — free and offline. If Kelik cannot hear you, check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
 </section>
 
@@ -69,7 +72,7 @@ export function settingsHtml(version = ""): string {
     <option value="once">Allow once only — Kelik asks again next time</option>
   </select>
   <label class="check"><input id="askEveryTime" type="checkbox"> Ask before every PC action (recommended)</label>
-  <p class="hint">Deny by default always applies. Say “revoke all permissions” to Kelik Voice to remove every grant.</p>
+  <p class="hint">Everyday actions (play a song, open apps/websites, search, create a website) run straight away with no permission card. Kelik only asks first for risky actions: delete, run a command, install, publish, screen, mouse/keyboard, logins and payments.</p>
 </section>
 
 <section><h2>Language</h2>
@@ -139,7 +142,7 @@ function el(id){return document.getElementById(id)}
 function applyTheme(){document.body.classList.toggle("light",el("theme").value==="light")}
 function fill(s){S=s;
   el("voiceLanguage").value=s.voice.language;el("voiceRate").value=s.voice.rate;el("voicePitch").value=s.voice.pitch;
-  el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;
+  el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;el("continuous").checked=s.voice.continuous!==false;el("wakeWord").value=s.voice.wakeWord||"Kelik";
   el("defaultDuration").value=s.permissions.defaultDuration;el("askEveryTime").checked=s.permissions.askEveryTime;
   el("language").value=s.language;el("theme").value=s.theme;
   el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";
@@ -153,7 +156,7 @@ function fill(s){S=s;
   applyTheme();
 }
 function collect(){return{version:1,
-  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked},
+  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:el("continuous").checked,wakeWord:el("wakeWord").value},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,apiKeyReference:el("apiKeyReference").value||undefined},

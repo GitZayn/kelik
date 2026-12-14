@@ -32,17 +32,23 @@ describe("Kelik Voice intent (full English)", () => {
 });
 
 describe("Kelik Voice session + PC permission", () => {
-  it("asks permission before any PC action, then runs only after yes", () => {
-    const turn = handleVoiceUtterance(createVoiceSession(), "Open Chrome");
+  it("Alexa style: everyday actions run with no permission, risky ones ask once", () => {
+    const song = handleVoiceUtterance(createVoiceSession(), "Kelik, play Pasoori");
+    expect(song.plan.kind).toBe("play-song");
+    expect(song.plan.target).toBe("Pasoori");
+    expect(song.needsPermission).toBe(false);
+    expect(song.readyToRun).toBe(true);
+    const chrome = handleVoiceUtterance(createVoiceSession(), "Open Chrome");
+    expect(chrome.needsPermission).toBe(false);
+    expect(chrome.readyToRun).toBe(true);
+    const turn = handleVoiceUtterance(createVoiceSession(), "Delete the file old.pdf");
     expect(turn.needsPermission).toBe(true);
     expect(turn.readyToRun).toBe(false);
-    expect(turn.reply).toContain("permission");
     expect(pendingPermissionCard(turn.session)).toContain("Allow Kelik AI to");
-    const yes = handleVoiceUtterance(turn.session, "yes for this session");
+    const yes = handleVoiceUtterance(turn.session, "yes");
     expect(yes.readyToRun).toBe(true);
-    expect(yes.session.approved).toHaveLength(1);
-    // Permission once only: same action asks again next time.
-    const again = handleVoiceUtterance(yes.session, "Open Chrome");
+    // Risky permission is once only: same action asks again.
+    const again = handleVoiceUtterance(yes.session, "Delete the file old.pdf");
     expect(again.needsPermission).toBe(true);
     expect(again.readyToRun).toBe(false);
   });
@@ -60,13 +66,13 @@ describe("Kelik Voice session + PC permission", () => {
 
   it("talk-only intents need no permission; revoke clears grants", () => {
     expect(handleVoiceUtterance(createVoiceSession(), "Hello").needsPermission).toBe(false);
-    const turn = handleVoiceUtterance(createVoiceSession(), "Open Chrome");
+    const turn = handleVoiceUtterance(createVoiceSession(), "Delete the file old.pdf");
     const yes = answerVoicePermission(turn.session, "allow", "always");
     const list = handleVoiceUtterance(yes.session, "What permissions have I allowed?");
     // Once only: the grant is spent, nothing standing remains.
     expect(list.reply).toContain("not allowed");
     const revoked = handleVoiceUtterance(list.session, "Revoke all permissions");
-    const after = handleVoiceUtterance(revoked.session, "Open Chrome");
+    const after = handleVoiceUtterance(revoked.session, "Delete the file old.pdf");
     expect(after.needsPermission).toBe(true);
   });
 });
@@ -78,7 +84,9 @@ describe("Kelik Voice interface page", () => {
     expect(html).toContain("SpeechRecognition");
     expect(html).toContain("SpeechSynthesisUtterance");
     expect(html).toContain("rec.lang=voicePrefs.language");
-    expect(html).toContain("Tap and speak");
+    expect(html).toContain("Listening for");
+    expect(html).toContain("handleHeard");
+    expect(html).toContain("startContinuous");
     expect(html).toContain("Allow once");
     expect(html).not.toContain("This session");
     expect(html).not.toContain("Always</button>");
@@ -89,7 +97,10 @@ describe("Kelik Voice interface page", () => {
 
 describe("MCP kelik_voice", () => {
   it("utterance -> permission -> answer round trip", async () => {
-    const turn = await callTool("kelik_voice", { action: "utterance", text: "Open Chrome" });
+    const everyday = await callTool("kelik_voice", { action: "utterance", text: "Open Chrome" });
+    expect(everyday.data.needsPermission).toBe(false);
+    expect(everyday.data.readyToRun).toBe(true);
+    const turn = await callTool("kelik_voice", { action: "utterance", text: "Delete the file old.pdf" });
     expect(turn.data.needsPermission).toBe(true);
     expect(turn.data.readyToRun).toBe(false);
     const yes = await callTool("kelik_voice", {

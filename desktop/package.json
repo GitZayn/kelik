@@ -96,5 +96,5 @@
     "icon": "node make-icon.cjs",
     "prestart": "node make-icon.cjs"
   },
-  "version": "3.20.37"
+  "version": "3.20.38"
 }

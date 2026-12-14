@@ -168,9 +168,34 @@ async function executePlan(plan, deps = {}) {
   try {
   switch (plan.kind) {
     case "play-song": {
-      const q = encodeURIComponent(target.replace(/^play\s+/i, "") || "Pakistani song");
-      const opened = await openUrl(openExternal, `https://www.youtube.com/results?search_query=${q}`);
-      return opened.ok ? done("Opening YouTube in your browser. Press play on the song you want.") : fail(`I could not open your browser (${opened.error}). Nothing was played.`);
+      // Play the song, do not just show search results: find the
+      // first YouTube video for the request and open it with
+      // autoplay. Only if that lookup fails do we open search,
+      // and then we say so plainly.
+      const song = target.replace(/^(play|put on|listen to)\s+/i, "").replace(/\s+(song|music)\s*$/i, "").trim() || "Pakistani song";
+      const direct = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(song);
+      let videoId = direct ? direct[1] : null;
+      if (!videoId) {
+        try {
+          const fetchImpl = deps.fetchImpl || globalThis.fetch;
+          const res = await fetchImpl(`https://www.youtube.com/results?search_query=${encodeURIComponent(song)}`, {
+            headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36", "accept-language": "en-US,en;q=0.9" },
+          });
+          const html = await res.text();
+          const m = /"videoId":"([\w-]{6,})"/.exec(html);
+          if (m) videoId = m[1];
+        } catch { /* fall through to search */ }
+      }
+      if (videoId) {
+        const opened = await openUrl(openExternal, `https://www.youtube.com/watch?v=${videoId}&autoplay=1`);
+        return opened.ok
+          ? done(`Playing ${song} on YouTube now.`)
+          : fail(`I found ${song} but could not open your browser (${opened.error}). Nothing was played.`);
+      }
+      const opened = await openUrl(openExternal, `https://www.youtube.com/results?search_query=${encodeURIComponent(song)}`);
+      return opened.ok
+        ? done(`I could not start ${song} automatically, so I opened YouTube search for it. Tap the song to play it.`)
+        : fail(`I could not open your browser (${opened.error}). Nothing was played.`);
     }
     case "open-website": {
       const url = /^https?:\/\//i.test(target) ? target : `https://${target.replace(/^www\./i, "www.")}`;

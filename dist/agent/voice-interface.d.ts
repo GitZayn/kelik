@@ -64,10 +64,18 @@ export declare function parsePermissionAnswer(raw: string): {
     duration: GrantDuration;
 } | null;
 /**
- * One spoken turn. PC actions never run silently: with no grant the
- * turn ends in a permission question (card on screen + spoken);
- * the user's next spoken yes/no (or a button) resolves it.
+ * One spoken turn. Everyday actions run straight away (Alexa
+ * style, no permission card); risky actions end in a permission
+ * question (card on screen + spoken) resolved by yes/no.
  */
+/**
+ * Alexa style: everyday actions run straight away, no permission
+ * card. Kelik only asks first for risky actions (delete, run a
+ * command, install, publish, screen, mouse/keyboard, logins,
+ * payments) — and passwords/payments are still always refused
+ * by the executor.
+ */
+export declare const NO_PERMISSION_KINDS: ReadonlySet<VoiceIntentKind>;
 export declare function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now?: number): VoiceTurn;
 /** Resolve the pending permission question (voice or button). */
 export declare function answerVoicePermission(sessionIn: VoiceSession, answer: "allow" | "deny", duration?: GrantDuration, now?: number, heard?: string): VoiceTurn;

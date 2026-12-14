@@ -10,7 +10,7 @@ import { PC_SCOPES, type GrantDuration, type PcScope } from "./permissions.js";
 
 export interface KelikSettings {
   version: 1;
-  voice: { language: string; rate: number; pitch: number; speakReplies: boolean; microphone: boolean };
+  voice: { language: string; rate: number; pitch: number; speakReplies: boolean; microphone: boolean; continuous: boolean; wakeWord: string };
   permissions: { defaultDuration: GrantDuration; askEveryTime: boolean; deniedScopes: PcScope[] };
   language: string;
   theme: "dark" | "light" | "system";
@@ -24,7 +24,7 @@ export interface KelikSettings {
 export function defaultSettings(): KelikSettings {
   return {
     version: 1,
-    voice: { language: "en-US", rate: 1, pitch: 1, speakReplies: true, microphone: true },
+    voice: { language: "en-US", rate: 1, pitch: 1, speakReplies: true, microphone: true, continuous: true, wakeWord: "Kelik" },
     permissions: { defaultDuration: "once", askEveryTime: true, deniedScopes: [] },
     language: "en",
     theme: "dark",
@@ -56,6 +56,8 @@ export function normalizeSettings(input: unknown): KelikSettings {
       language: typeof v.language === "string" && v.language ? v.language : d.voice.language,
       rate: clamp(v.rate, 0.5, 2, 1), pitch: clamp(v.pitch, 0.5, 2, 1),
       speakReplies: v.speakReplies !== false, microphone: v.microphone !== false,
+      continuous: v.continuous !== false,
+      wakeWord: typeof v.wakeWord === "string" && /^[A-Za-z][A-Za-z ]{1,24}$/.test(v.wakeWord.trim()) ? v.wakeWord.trim() : d.voice.wakeWord,
     },
     permissions: {
       defaultDuration: durations.includes(p.defaultDuration) ? p.defaultDuration : "once",

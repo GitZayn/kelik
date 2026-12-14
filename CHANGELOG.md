@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.20.38] — Alexa-style voice: always listening, songs play (2026-12-14)
+
+- Continuous listening with wake word: say "Kelik, play Pasoori" any time — no tap. Background speech without the wake word is ignored; "Kelik, stop listening" turns the microphone off. Settings → Voice has Always listening + Wake word.
+- No permission card for everyday actions (play song, open app/website, search, create website, read/write a note, network devices). Kelik only asks first for risky actions: delete, run command, install, publish, screen, mouse/keyboard, logins, payments.
+- Songs actually play: Kelik finds the first YouTube video and opens it with autoplay instead of showing search results (search is only the honest fallback if the lookup fails).
+
 ## [3.20.37] — Voice actions really run + honest result (2026-12-14)
 
 - Fixed "Kelik says I will do it now but does nothing": the desktop server now waits for the approved action and the reply in the app is the real result (Done / I could not do that + reason), never silence.

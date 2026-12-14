@@ -7,6 +7,8 @@ export interface KelikSettings {
         pitch: number;
         speakReplies: boolean;
         microphone: boolean;
+        continuous: boolean;
+        wakeWord: string;
     };
     permissions: {
         defaultDuration: GrantDuration;
