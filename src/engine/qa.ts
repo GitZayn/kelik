@@ -658,7 +658,11 @@ async function browserChecks(
 
   let chromium: typeof import("playwright-core").chromium;
   try {
-    ({ chromium } = await import("playwright-core"));
+    // Bounded: a hosted/serverless import must never hang QA.
+    ({ chromium } = await Promise.race([
+      import("playwright-core"),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("playwright-core import timed out")), 10_000)),
+    ]));
   } catch {
     checks.push({ id: "browser", label: "Headless browser checks", status: "skip", detail: "playwright-core is not installed" });
     return { checks, screenshots };
@@ -669,7 +673,7 @@ async function browserChecks(
   let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
   try {
     try {
-      browser = await chromium.launch();
+      browser = await chromium.launch({ timeout: 15_000 });
     } catch (err) {
       const reason = err instanceof Error ? err.message.split("\n")[0] : String(err);
       checks.push({ id: "browser", label: "Headless browser checks", status: "skip", detail: `Chromium unavailable: ${reason}` });

@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.42 from npm
+or you prefer the command line, install Kelik 3.20.43 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.42 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.43 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -589,4 +589,34 @@ No model key yet? Kelik says so plainly and still does its shortcut commands —
 1. **Just speak.** "Kelik, close Chrome", "Kelik, play Pasoori", "Kelik, open Notepad and type hello" — everyday commands run straight away with **no model key needed**. Roman Urdu works too: "Chrome band karo", "Pasoori chalao", "notepad kholo hello likho".
 2. **Mis-hearings are corrected.** If Windows hears "clothes crome" or "place pasoori", Kelik understands close Chrome / play Pasoori.
 3. **Kelik always replies out loud** — what it heard, what it did, or why not. If it is unsure it asks: "I heard X. Did you mean Y? Say yes or no."
-4. **Kelik Mini v2** is the upgraded free model inside Kelik: 24 intents with slots (app, song, search query, website type, text to type), fully offline. It understands commands; open-ended multi-step goals still use your chosen model from step 20.
+4. **Test API + secure entry**: Settings → Model → type your key in the masked secure-entry card (saved only on this PC, OS-encrypted when available, shown back only as ••••last4), then press **Test API**. Kelik makes one tiny real call and shows the plain result: working, wrong key, no key, quota or network, with the time. When a website login is needed, Kelik shows a secure entry card — you type the password yourself in Kelik Browser; Kelik never types passwords.
+5. **Kelik Browser**: Settings → Browser chooses Kelik Browser / Chrome / Edge / system. Kelik Browser is Kelik's own browser window (address bar, back, forward, reload; one window for now, tabs next). Inside it, Kelik's own cursor glides to what it is about to click without moving your real mouse — press Stop Kelik any time.
+6. **Web answers + learning**: ask a clear question Kelik does not know and it searches the internet and answers in simple words with the source. Correct Kelik with "nahi, mera matlab…" and it learns your words on this PC only (Settings → Learning shows and deletes them). **Learn from my screen** (Settings, off by default) notes your instructions and periodic screenshots only on this PC while the red indicator shows; stop anytime, delete all in Settings, then say "jo kal kiya tha wahi karo" to replay. Password/login/bank/payment pages are never noted.
+7. **Kelik Mini v3** is the upgraded free model inside Kelik: 33 intents with slots (app incl. Paint 3D, song, search query, website type, text to type, mouse place), trained on 13,904 English + Roman Urdu examples including real mis-heard and background-noise phrases, fully offline. It understands commands; open-ended multi-step goals still use your chosen model from step 20.
+
+
+## 22. New in 3.20.43: Kelik hears with Whisper, offline
+
+Windows' built-in dictation kept mis-hearing commands, so Kelik
+changed its ear. The desktop app (and `kelik voice-app` on
+Windows) now listens with Whisper (base.en model) running on
+your own computer. Nothing you say leaves the PC, and no key
+is needed.
+
+1. Open Kelik. The first time, it downloads its hearing engine
+   (about 69 MB, once) and shows the progress. While it
+   downloads, the old Windows recognizer listens as a fallback.
+   After that, Kelik hears offline.
+2. Look at the line under the heading: it shows your Kelik
+   version and which engine is listening, for example
+   "Kelik 3.20.43 · Listening engine: Whisper base.en (offline,
+   on this PC)".
+3. Tap **Test my microphone**, speak, and watch the level bar
+   move; Kelik then shows exactly what it heard. Nothing runs
+   during the test.
+4. Tap **Test mouse**: the pointer glides to the centre of the
+   screen and back, proving mouse control in one tap.
+5. Speak as before: "Kelik, close Chrome", "Kelik, play
+   Pasoori", "Kelik, open Notepad and type hello". Background
+   speech without the wake word is ignored quietly — Kelik no
+   longer answers noise.
