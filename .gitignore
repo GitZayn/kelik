@@ -4,3 +4,6 @@ editors/vscode/out/
 *.tgz
 # Kelik Data seal private key — never commit
 .kelik-secrets.json
+desktop/node_modules/
+desktop/release/
+desktop/assets/icon.png

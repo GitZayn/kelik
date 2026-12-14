@@ -3,8 +3,8 @@
 Publishing is a manual step (Zain's). Nothing in this repo publishes
 automatically.
 
-Current status (2026-12-14): npm `latest` is **3.20.26**;
-this repo is **3.20.28**, pending publish. Update this line —
+Current status (2026-12-14): npm `latest` is **3.20.29**;
+this repo is **3.20.30**, pending publish. Update this line —
 and the matching status lines in README.md / llms.txt — at each
 publish, or they rot.
 

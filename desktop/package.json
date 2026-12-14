@@ -1,0 +1,91 @@
+{
+  "author": "Zee Developers",
+  "build": {
+    "appId": "uk.co.zee-developers.kelik",
+    "appImage": {
+      "artifactName": "Kelik-${version}-${arch}.${ext}"
+    },
+    "artifactName": "Kelik-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "dmg": {
+      "artifactName": "Kelik-${version}-${arch}.${ext}"
+    },
+    "extraResources": [
+      {
+        "filter": [
+          "voice-interface.js",
+          "permissions.js"
+        ],
+        "from": "../dist/agent",
+        "to": "kelik/dist/agent"
+      }
+    ],
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "server.cjs",
+      "package.json",
+      "assets/icon.png"
+    ],
+    "linux": {
+      "category": "Utility",
+      "description": "Tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
+      "icon": "assets/icon.png",
+      "synopsis": "Kelik Voice desktop app",
+      "target": [
+        "AppImage"
+      ],
+      "executableName": "Kelik"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Kelik listens only when you tap the microphone button, so you can speak English commands."
+      },
+      "icon": "assets/icon.png",
+      "target": [
+        "dmg"
+      ]
+    },
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Kelik-Setup-${version}.${ext}",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "perMachine": false,
+      "shortcutName": "Kelik"
+    },
+    "productName": "Kelik",
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "nsis"
+      ],
+      "executableName": "Kelik"
+    }
+  },
+  "description": "Kelik desktop app \u2014 tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^24.13.3"
+  },
+  "homepage": "https://kelik.zee-developers.co.uk",
+  "license": "MIT",
+  "main": "main.cjs",
+  "name": "kelik-desktop",
+  "private": true,
+  "scripts": {
+    "dist": "node make-icon.cjs && electron-builder",
+    "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage",
+    "dist:mac": "node make-icon.cjs && electron-builder --mac dmg",
+    "dist:win": "node make-icon.cjs && electron-builder --win nsis",
+    "pack": "node make-icon.cjs && electron-builder --dir",
+    "start": "electron .",
+    "icon": "node make-icon.cjs",
+    "prestart": "node make-icon.cjs"
+  },
+  "version": "3.20.30"
+}

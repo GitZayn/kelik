@@ -1,0 +1,327 @@
+# Kelik tutorial — connect your AI coding agent, use every new feature
+
+This tutorial covers the Kelik AI framework, PC-use permissions,
+the Kelik Voice interface, the Kelik desktop app and the Try
+Kelik playground. Everything runs on your computer. Kelik never
+calls an AI model itself and never stores your data, keys or
+logins centrally: your AI coding agent reasons, Kelik remembers,
+verifies and guards.
+
+You need Node.js 18 or newer.
+
+## 1. Install Kelik
+
+```sh
+npm install -g kelik
+kelik --version
+```
+
+Or run without installing, for example:
+
+```sh
+npx -y -p kelik kelik --version
+```
+
+## 2. Connect your AI coding agent (MCP)
+
+Kelik ships an MCP server, `kelik-mcp`, inside the `kelik`
+package. Add it to your AI coding agent's MCP configuration.
+The generic configuration is:
+
+```json
+{
+  "mcpServers": {
+    "kelik": {
+      "command": "npx",
+      "args": ["-y", "-p", "kelik", "kelik-mcp"]
+    }
+  }
+}
+```
+
+If Kelik is installed globally, this also works:
+
+```json
+{
+  "mcpServers": {
+    "kelik": { "command": "kelik-mcp" }
+  }
+}
+```
+
+Restart your AI coding agent, then ask it to list its tools. You
+should see the Kelik tools, including:
+
+| Tool | What it does |
+| --- | --- |
+| `kelik_grammar` | The Kelik language card. Your agent calls this first. |
+| `kelik_compile` | Compile a page or project, with structured diagnostics and fixes. |
+| `kelik_verify` | Recompute a page's proof record: pass or fail per claim. |
+| `kelik_explain` | Explain a diagnostic code, a construct, or a page. |
+| `kelik_generate` | Build a complete site from a business brief. |
+| `kelik_repair` | Apply the compiler's machine fixes until the page is clean. |
+| `kelik_qa` | Structured quality report for a project. |
+| `kelik_proof_report` | One shareable page of every recomputed guarantee. |
+| `kelik_agent` | The Kelik AI framework (section 4). |
+| `kelik_permission` | PC-use permissions (section 5). |
+| `kelik_voice` | Spoken-English understanding with permission enforced (section 6). |
+
+A good first prompt for your agent:
+
+```text
+Use the Kelik tools. Call kelik_grammar first, then build a page
+for my bakery with kelik_generate, run kelik_qa, and show me the
+proof report. Do not invent prices.
+```
+
+The MCP server is local: it makes no network calls and only works
+on the inputs your agent gives it.
+
+## 3. Library API (no agent needed)
+
+Every feature is also a library function:
+
+```js
+import {
+  indexProject,
+  createProjectMemory,
+  contextPack,
+  selfDebug,
+  regressionBaseline,
+  regressionGuard,
+  verifyRequirement,
+  securityAudit,
+  planTask,
+  createPolicy,
+  guardAction,
+  handleVoiceUtterance,
+  createVoiceSession,
+} from "kelik";
+```
+
+A project is a file map: `{ "index.kelik": "…", "style.css": "…" }`.
+Kelik, HTML, CSS, JavaScript, PHP and SQL files are all indexed.
+
+## 4. Kelik AI framework, step by step
+
+Through MCP, all of these are actions of `kelik_agent`. Pass
+`files` (your project file map) plus the action. Through the
+library, call the named function.
+
+### 4.1 Project memory — stop losing context
+
+1. Index the project: `kelik_agent` action `index`, or
+   `indexProject(files)`. You get symbols, imports, dependencies
+   and the architecture summary.
+2. Create memory: `createProjectMemory(files)`. Record decisions
+   with `rememberDecision` so they survive between sessions.
+   Memory is JSON you store where you choose.
+3. Before a task, ask for a context pack: `kelik_agent` action
+   `context`, or `contextPack(memory, "add a booking form")`.
+   You get the ranked, budget-capped files that matter for that
+   task — not the whole project.
+
+### 4.2 Self-debug — reproduce, fix, re-verify
+
+Run `kelik_agent` action `debug`, or `selfDebug(files)`. Kelik
+reproduces the failure, groups the root causes, applies the
+compiler's machine fixes, re-verifies, and returns a step log.
+If a fix does not verify, it is not kept.
+
+### 4.3 Regression guard — changes cannot silently break things
+
+1. Before editing, take a baseline: `regressionBaseline(files)`.
+2. After editing, check: `regressionGuard(baseline, nextFiles)`.
+   The verdict is accept, reject or rollback, with the evidence.
+3. Or use `safeEdit`, which applies an edit and rolls it back
+   automatically if the guard rejects it. `checkpoint`,
+   `diffCheckpoints` and `restoreCheckpoint` give you named
+   restore points.
+
+### 4.4 Structured generation — build inside a contract
+
+1. Declare the contract: `defineContract({ … })` — the sections,
+   forms and rules the page must have.
+2. Scaffold from it: `scaffoldPage(contract)`.
+3. Check any result against it: `checkContract(source, contract)`.
+   Missing pieces are named, not hidden.
+
+### 4.5 Database intelligence
+
+- Read a schema: `kelik_agent` action `schema`, or
+  `parseSchema(sql)` / `schemaFromProject(files)` — tables,
+  columns, foreign keys.
+- Plan a change: `kelik_agent` action `migration` with `fromSql`
+  and `toSql`, or `planMigration(fromSql, toSql)`. You get the
+  statements, a rollback plan, and destructive changes flagged.
+- Check a query before running it: `validateQuery(sql, schema)`
+  warns on `SELECT *` and errors on unguarded `DELETE`/`UPDATE`
+  and injection-shaped concatenation.
+
+### 4.6 Requirement verification — "done" must be proven
+
+Ask `kelik_agent` action `requirement` with, for example,
+`"add booking"`, or call `verifyRequirement("add booking", files)`.
+Kelik decomposes the requirement into evidence checks and reports
+honest pass, fail or unknown per check. It is complete only when
+every check passes.
+
+### 4.7 Multi-agent plans
+
+`kelik_agent` action `plan` with your task, or `planTask(task)`,
+builds a task graph across the roles planner, developer,
+debugger, database, security and testing — always ending in
+verification. `createRun`, `completeTask`, `failTask` and
+`retryTask` run it as a state machine: dependents block on
+failure, retry recovers. `handoff` passes a structured packet
+(decisions, changed files, evidence, open risks) between roles.
+
+### 4.8 Audits and generated docs
+
+- `kelik_agent` action `audit`, or `securityAudit(files)`,
+  `performanceAudit(files)`, `dependencyAudit(files)`,
+  `codeReview(files)` and `visualTestPlan(files)`.
+- `kelik_agent` action `docs`, or `generateDocs(files)`, writes
+  project documentation from the index, so the docs match the
+  code.
+
+## 5. PC-use permissions — your computer, your grant
+
+Your agent must never use your computer without permission.
+Every capability is a named scope with a risk level:
+
+| Scope | Meaning | Risk |
+| --- | --- | --- |
+| `pc.screen.view` | See your screen | medium |
+| `pc.mouse` | Move and click your mouse | high |
+| `pc.keyboard` | Type on your keyboard | high |
+| `pc.apps.open` | Open apps on your PC | medium |
+| `files.read` | Read files on your PC | medium |
+| `files.write` | Create or change files on your PC | high |
+| `files.delete` | Delete files on your PC | critical |
+| `terminal.run` | Run terminal commands on your PC | critical |
+| `browser.use` | Use your browser | medium |
+| `network.access` | Use the internet from your PC | medium |
+| `install.software` | Install software on your PC | high |
+| `publish.deploy` | Publish or deploy from your PC | high |
+| `credentials.use` | Use your saved logins | critical |
+| `payments.make` | Make payments | critical |
+
+How it works, through `kelik_permission` or the library:
+
+1. **Classify** the action: action `classify`, or
+   `classifyAction("delete the file notes.txt")` returns the
+   scope and risk. Unclassified actions are treated as critical.
+2. **Guard** before running anything: action `guard`, or
+   `guardAction(policy, "…")`. The decision is allowed, denied,
+   or needs-approval — with the exact plain-English prompt to
+   show you. Run nothing unless it is allowed.
+3. **Grant** only when you say yes: action `grant`, or
+   `grantPermission(policy, scope, { duration })`. Durations are
+   `once`, `session`, `timed` and `always`, and a grant can be
+   limited to one target (one app, folder or command) and one
+   task.
+4. **Deny** records your no: action `deny`, or `denyPermission`.
+   A denial beats grants until you grant again.
+5. **Revoke** at any time: action `revoke`, or
+   `revokePermission`. Action `list` shows active grants and the
+   audit log. Every request, grant, denial, use and revocation
+   is audit-logged.
+6. Policies are JSON you store yourself, for example
+   `serializePolicy(policy)` to `~/.kelik/permissions.json`, and
+   `parsePolicy(json)` to load it back. The MCP tool is
+   stateless: your agent passes the stored policy JSON in and
+   stores the updated one it gets back.
+
+Deny by default is the whole design: no grant, no PC action.
+
+## 6. Kelik Voice interface
+
+```sh
+kelik voice-app
+```
+
+A page opens in your browser (localhost only) with one microphone
+button.
+
+1. Tap the microphone and speak full English sentences — "Open
+   Chrome", "Create a website for my bakery", "Publish my
+   website". Fixed commands are not needed. You can also type.
+2. Kelik answers out loud in English and shows the transcript.
+3. Before any PC action, a permission card appears: **Allow
+   once / This session / Always / Deny**. Answer by button or by
+   voice: "yes", "yes for this session", "always allow", "no".
+4. Say "What permissions have I allowed?" to hear your grants,
+   and "Revoke all permissions" to clear them.
+
+Options: `kelik voice-app --port 4320 --no-open`. Microphone
+listening needs a browser with speech recognition (Chrome or
+Edge); the typed box works everywhere. The interface hands an
+approved action plan to the host — it never pretends an action
+ran. Agents get the same brain through the `kelik_voice` MCP
+tool (actions `parse`, `utterance`, `answer`).
+
+## 7. Kelik desktop app
+
+The same Voice interface in its own window named Kelik.
+
+Install it with the installer for your system:
+
+- Windows: run `Kelik-Setup-<version>.exe`. It installs for your
+  user and adds desktop and Start menu shortcuts named Kelik.
+- macOS: open `Kelik-<version>-<arch>.dmg` and drag Kelik to
+  Applications. macOS asks once for microphone access; Kelik
+  listens only when you tap the microphone button.
+- Linux: make `Kelik-<version>-<arch>.AppImage` executable and
+  run it.
+
+Installers are built on each operating system by the `desktop`
+GitHub Actions workflow (on a version tag or a manual run) and
+attached to the run. They are unsigned until a signing
+certificate is configured, so your system may show a first-run
+warning — that is expected for an unsigned build.
+
+Or launch it from the command line:
+
+```sh
+kelik desktop          # open the desktop app
+kelik desktop --help   # what it is and how to install it
+```
+
+If the desktop app is not installed, `kelik desktop` says so in
+plain English and points you to the installer and to
+`kelik voice-app`. From source:
+
+```sh
+npm install && npm run build   # in the Kelik folder
+cd desktop && npm install && npm start
+```
+
+Inside the app: the page is served on `127.0.0.1` only, the
+microphone is granted only to that local page, every other
+permission request is denied, and launching Kelik again focuses
+the open window. Your voice session and permissions stay on your
+computer. Honest note: speech listening uses the speech engine
+inside the app; where that is unavailable, type instead, or use
+`kelik voice-app` in Chrome or Edge for the microphone.
+
+## 8. Try Kelik playground
+
+Open the Try Kelik page on the Kelik website
+(<https://kelik.zee-developers.co.uk>). Edit the Kelik source on
+the left; the real compiler runs in your browser and shows the
+compiled page with its proof verdict. Nothing you type leaves
+your browser. When you are ready for your own machine:
+
+```sh
+npm install -g kelik
+kelik compile your-page.kelik
+kelik editor
+```
+
+## Where to go next
+
+- [KELIK-AI.md](KELIK-AI.md) — the framework reference.
+- [MCP.md](MCP.md) — the MCP server in detail.
+- [SPEC.md](SPEC.md) — the language specification.
+- `kelik --help` — every command.

@@ -41,7 +41,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.29",
+  "version": "3.20.30",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
@@ -66,7 +66,15 @@
     "docs/EDITOR-SECURITY.md",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "desktop/main.cjs",
+    "desktop/preload.cjs",
+    "desktop/server.cjs",
+    "desktop/package.json",
+    "desktop/README.md",
+    "desktop/assets/icon.png",
+    "docs/KELIK-AI.md",
+    "docs/TUTORIAL.md"
   ],
   "optionalDependencies": {
     "mysql2": "^3.26.6",

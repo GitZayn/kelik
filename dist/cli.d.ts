@@ -22,6 +22,14 @@
  * Compilation is deterministic: same input -> byte-identical output.
  */
 /**
+ * `kelik desktop` — the Kelik desktop app (3.20.30).
+ * Launches the Electron app in desktop/ (the Kelik Voice interface
+ * in its own window) when Electron is installed. When it is not,
+ * says so in plain English and points to the installer and to
+ * `kelik voice-app` — it never pretends the app opened.
+ */
+export declare function commandDesktop(args: string[]): number;
+/**
  * `kelik voice` — transcript → Kelik source (spec 2.3, §13.3).
  * `readStdin` is injectable for tests; the CLI passes the real one.
  */

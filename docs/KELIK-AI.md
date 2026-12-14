@@ -94,3 +94,29 @@ never pretends an action ran. Library API:
 `parseVoiceIntent` / `handleVoiceUtterance` /
 `answerVoicePermission` / `voiceInterfaceHtml`; MCP tool
 `kelik_voice` (parse/utterance/answer, stateless policy JSON).
+
+## Kelik desktop app (3.20.30)
+
+The same Kelik Voice interface in its own desktop window:
+
+```sh
+kelik desktop
+```
+
+Or install it: Windows `Kelik-Setup-<version>.exe`, macOS dmg,
+Linux AppImage (built per operating system by the `desktop`
+GitHub Actions workflow; unsigned until a signing certificate is
+configured). The window serves the voice page on 127.0.0.1 only,
+grants the microphone only to that local page, denies every other
+permission request, and keeps your voice session and permissions
+on your computer. Approved actions are handed to the host as a
+plan, exactly like `kelik voice-app`. If the desktop app is not
+installed, `kelik desktop` says so and points to the installer
+and to `kelik voice-app`.
+
+## Tutorial
+
+[docs/TUTORIAL.md](TUTORIAL.md) walks through connecting your AI
+coding agent to Kelik (MCP config, `kelik_agent` /
+`kelik_permission` / `kelik_voice`, library API) and every feature
+above step by step, with exact commands.

@@ -27,7 +27,7 @@ import { chmodSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { compile, type CompileResult } from "./compiler.js";
 import { collectBindings, type LiveProjectConfig, type LiveRow } from "./live/model.js";
@@ -164,6 +164,7 @@ const USAGE = `Usage:
   kelik voice --transcript <file|-> [-o page.kelik] [--stdout] [--json]
                                                    Turn spoken-style commands into Kelik source (kelik voice --help)
   kelik voice-app [--port 4320] [--no-open]      Kelik Voice interface: tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC
+  kelik desktop                                  Kelik desktop app: the Kelik Voice interface in its own window (kelik desktop --help)
   kelik db create [name] [--file page.kelik] [--json]
                                                    Create the private GitHub database repo for the page's DATA tables
   kelik db create --backend supabase [--url <project-url>] [--anon-key <key>] [--out dir] [--json]
@@ -1877,6 +1878,62 @@ async function commandVoiceApp(args: string[]): Promise<number> {
     try { spawn(cmd, argv, { detached: true, stdio: "ignore" }).unref(); } catch { /* user can open the URL */ }
   }
   await new Promise<void>(() => { /* serve until Ctrl+C */ });
+  return 0;
+}
+
+/**
+ * `kelik desktop` — the Kelik desktop app (3.20.30).
+ * Launches the Electron app in desktop/ (the Kelik Voice interface
+ * in its own window) when Electron is installed. When it is not,
+ * says so in plain English and points to the installer and to
+ * `kelik voice-app` — it never pretends the app opened.
+ */
+export function commandDesktop(args: string[]): number {
+  for (const a of args) {
+    if (a === "--help" || a === "-h") {
+      process.stdout.write(
+        "Kelik desktop app\n\n" +
+        "  kelik desktop\n\n" +
+        "Opens Kelik in its own desktop window: tap the microphone,\n" +
+        "speak English, Kelik answers out loud and asks permission\n" +
+        "(Allow once / This session / Always / Deny) before using\n" +
+        "your PC. Your voice session and permissions stay on your\n" +
+        "computer.\n\n" +
+        "If the desktop app is not installed yet, install it with the\n" +
+        "Kelik installer for your system (Windows: Kelik-Setup,\n" +
+        "macOS: dmg, Linux: AppImage), or run it from source:\n" +
+        "  cd desktop && npm install && npm start\n" +
+        "The same interface in your browser: kelik voice-app\n",
+      );
+      return 0;
+    }
+    return usageError(`unknown desktop option: ${a}`);
+  }
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const desktopDir = process.env.KELIK_DESKTOP_DIR || path.join(here, "..", "desktop");
+  const exe = process.platform === "win32" ? "electron.exe" : "electron";
+  const candidates = [
+    process.env.KELIK_ELECTRON,
+    path.join(desktopDir, "node_modules", "electron", "dist", exe),
+    path.join(here, "..", "node_modules", "electron", "dist", exe),
+    path.join(desktopDir, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron"),
+  ].filter((c): c is string => typeof c === "string" && c.length > 0);
+  const electron = candidates.find((c) => existsSync(c));
+  if (!existsSync(path.join(desktopDir, "main.cjs")) || !electron) {
+    process.stderr.write(
+      "The Kelik desktop app is not installed on this computer yet.\n" +
+      "Install it with the Kelik installer for your system\n" +
+      "(Windows: Kelik-Setup, macOS: dmg, Linux: AppImage), or run\n" +
+      "it from source:\n" +
+      "  cd desktop && npm install && npm start\n" +
+      "The same Kelik Voice interface in your browser:\n" +
+      "  kelik voice-app\n",
+    );
+    return 1;
+  }
+  const child = spawn(electron, [desktopDir], { detached: true, stdio: "ignore" });
+  child.unref();
+  process.stdout.write("Kelik desktop app is opening. Tap the microphone and speak English.\n");
   return 0;
 }
 
@@ -5305,6 +5362,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandVoice(args);
     case "voice-app":
       return commandVoiceApp(args);
+    case "desktop":
+      return commandDesktop(args);
     case "db":
       return commandDb(args);
     case "admin":
