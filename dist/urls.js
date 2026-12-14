@@ -174,8 +174,15 @@ export function rewriteCleanUrls(html, pagePath) {
     shielded = shieldRowsArrays(shielded, protect);
     let out = shielded.replace(/\b(href|src|action|poster|data-src|background)\s*=\s*(["'])([^"']*)\2/gi, (_m, attr, quote, value) => `${attr}=${quote}${rewriteReference(value, depth)}${quote}`);
     out = out.replace(/\bsrcset\s*=\s*(["'])([^"']*)\1/gi, (_m, quote, value) => `srcset=${quote}${rewriteSrcset(value, depth)}${quote}`);
-    // CSS url(...) references (backgrounds, fonts).
-    out = out.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (_m, quote, value) => `url(${quote}${rewriteReference(value.trim(), depth)}${quote})`);
+    // CSS url(...) references (backgrounds, fonts) — only where
+    // CSS actually lives: <style> blocks and style attributes.
+    // A document-wide url(...) match also hits JavaScript such as
+    // URL.revokeObjectURL(a.href), rewriting it into a syntax
+    // error that kills the whole inline script (the Try Kelik
+    // playground sat on "Loading the Kelik compiler…" forever).
+    const rewriteCssUrls = (css) => css.replace(/(?<![\w-])url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (_m, quote, value) => `url(${quote}${rewriteReference(value.trim(), depth)}${quote})`);
+    out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, css, close) => `${open}${rewriteCssUrls(css)}${close}`);
+    out = out.replace(/\bstyle\s*=\s*(["'])([^"']*)\1/gi, (_m, quote, css) => `style=${quote}${rewriteCssUrls(css)}${quote}`);
     // Canonical, hreflang/next/prev and social URLs are this
     // site's own addresses: clean their .html ending even though
     // they are absolute, whatever order the attributes were

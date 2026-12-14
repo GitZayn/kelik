@@ -233,6 +233,26 @@ describe("clean URLs (no .html extension shown)", () => {
     expect(out).toContain('href="https://example.co.uk/about/"');
   });
 
+  it("CSS url() rebases in style blocks/attributes but never corrupts JavaScript URL APIs", () => {
+    const html = [
+      "<style>.hero{background:url(images/hero.jpg)}@font-face{src:url('fonts/a.woff2')}</style>",
+      '<div style="background-image:url(images/card.png)"></div>',
+      "<script>var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['x']));" +
+        "setTimeout(function(){URL.revokeObjectURL(a.href)},2000);" +
+        "var u=new URL('about.html',location.href);</script>",
+    ].join("");
+    const out = rewriteCleanUrls(html, "try.html");
+    expect(out).toContain("url(../images/hero.jpg)");
+    expect(out).toContain("url('../fonts/a.woff2')");
+    expect(out).toContain("url(../images/card.png)");
+    // The playground-killing corruption: revokeObjectURL(a.href)
+    // must survive byte-identical, as must other JS URL uses.
+    expect(out).toContain("URL.revokeObjectURL(a.href)");
+    expect(out).toContain("URL.createObjectURL(new Blob(['x']))");
+    expect(out).toContain("new URL('about.html',location.href)");
+    expect(out).not.toContain("revokeObjecturl");
+  });
+
   it("sitemap and filled canonicals are clean", () => {
     const pages = [
       { path: "index.html", source: 'PAGE "Home"\nHEAD\n    TITLE "Home"\nEND HEAD\nBODY\n    MAIN\n        H1 "Home"\n    END MAIN\nEND BODY\nEND PAGE\n' },
