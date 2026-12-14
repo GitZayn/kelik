@@ -10,6 +10,8 @@ type ExecFileImpl = (file: string, args: string[], options: {
     timeout: number;
     windowsHide: boolean;
 }, callback: (error: Error | null, stdout: string, stderr: string) => void) => void;
+/** Barge-in: stop the sentence Kelik is speaking right now. */
+export declare function stopSpeaking(): boolean;
 /** Speak one sentence using the OS voice. Windows SAPI; 501 elsewhere. */
 export declare function speakOnce(text: string, options?: {
     platform?: string;

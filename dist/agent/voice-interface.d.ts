@@ -17,7 +17,7 @@
  */
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "close-app" | "open-website" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -66,6 +66,9 @@ export interface VoiceTurn {
     readyToRun: boolean;
 }
 export declare function createVoiceSession(policy?: PermissionPolicy): VoiceSession;
+/** Strip "in your browser / apne browser mein" — that phrase means
+ * use Kelik Browser, it is never part of the search query. */
+export declare function cleanSearchQuery(text: string): string;
 /** Map a Kelik Mini intent+slots to an executable voice plan. */
 export declare function planFromMini(request: string, intent: string, slots: {
     app?: string;
@@ -81,6 +84,8 @@ export declare function planFromMini(request: string, intent: string, slots: {
  * brain first (that delay/failure was "kar nhi raha").
  */
 export declare function isEverydayCommand(raw: string): boolean;
+/** Simple maths, answered locally and instantly: "what is 2+2". */
+export declare function solveMath(raw: string): string | null;
 /** Understand one full spoken English sentence. */
 export declare function parseVoiceIntent(raw: string): VoiceActionPlan;
 /** Read a spoken yes/no (and for how long) from an answer. */

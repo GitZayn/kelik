@@ -44,7 +44,8 @@ export function kelikBrowserHtml(version = "", startUrl = "") {
 </style>
 </head>
 <body>
-<div id="bar">
+<div id="dragHandle" title="Drag to resize" style="position:fixed;left:0;top:0;width:8px;height:100vh;cursor:ew-resize;background:#2b3d5f;z-index:10000"></div>
+<div id="bar" style="margin-left:8px">
   <span id="brand">Kelik Browser${version ? ` ${version}` : ""}</span>
   <button id="back" type="button" aria-label="Back">←</button>
   <button id="fwd" type="button" aria-label="Forward">→</button>
@@ -52,11 +53,12 @@ export function kelikBrowserHtml(version = "", startUrl = "") {
   <input id="addr" type="text" autocomplete="off" spellcheck="false" placeholder="Type a website or search, then Enter">
   <button id="go" type="button">Go</button>
   <button id="stopKelik" type="button" style="background:#5a2430">Stop Kelik</button>
+  <button id="closePanel" type="button" aria-label="Close browser panel">✕ Close</button>
 </div>
 <div id="title">Loading…</div>
 <webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups></webview>
 <div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2 L20 12 L12 13 L9 21 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#04aa6d;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
-<div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press Stop Kelik any time. One window for now — tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
+<div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press Stop Kelik any time. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
 <script>
 var page=document.getElementById("page"),addr=document.getElementById("addr"),title=document.getElementById("title");
 function norm(t){t=String(t||"").trim();if(!t)return "https://www.google.com";
@@ -77,6 +79,11 @@ page.addEventListener("did-navigate-in-page",sync);
 page.addEventListener("page-title-updated",sync);
 page.addEventListener("did-finish-load",sync);
 window.__kelikBrowserGo=function(url){addr.value=url;go();};
+document.getElementById("closePanel").addEventListener("click",function(){if(window.kelikDesktop&&window.kelikDesktop.browserPanel)window.kelikDesktop.browserPanel({action:"close"})});
+(function(){var drag=false,lastX=0;var h=document.getElementById("dragHandle");
+h.addEventListener("mousedown",function(e){drag=true;lastX=e.clientX;e.preventDefault()});
+window.addEventListener("mousemove",function(e){if(!drag)return;var dx=e.clientX-lastX;lastX=e.clientX;if(window.kelikDesktop&&window.kelikDesktop.browserPanel)window.kelikDesktop.browserPanel({action:"resize",deltaX:dx})});
+window.addEventListener("mouseup",function(){drag=false});})();
 var kelikStopped=false;
 document.getElementById("stopKelik").addEventListener("click",function(){
   kelikStopped=true;

@@ -70,6 +70,7 @@ export interface AgentResult {
     steps: AgentStep[];
     /** Why not handled: "no-model" | "talk" */
     reason?: string;
+    brain?: string;
 }
 export interface ModelConfig {
     provider: string;

@@ -1,4 +1,4 @@
-import type { LearnedCorrection, ScreenNote } from "./learning.js";
+import type { LearnedCorrection, ScreenNote, CommandNote } from "./learning.js";
 import { type GrantDuration, type PcScope } from "./permissions.js";
 export interface KelikSettings {
     version: 1;
@@ -47,6 +47,7 @@ export interface KelikSettings {
     learning: {
         enabled: boolean;
         corrections: LearnedCorrection[];
+        history: CommandNote[];
     };
     /** Opt-in screen learning, OFF by default. */
     screenLearning: {

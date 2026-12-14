@@ -38,3 +38,12 @@ export declare function isSensitiveTitle(title: string): boolean;
 export declare function addScreenNote(list: ScreenNote[], text: string, windowTitle: string, now?: number): ScreenNote[];
 /** "jo kal kiya tha wahi karo" / "do what I did yesterday". */
 export declare function isReplayRequest(raw: string): boolean;
+export interface CommandNote {
+    at: number;
+    heard: string;
+    understood: string;
+    result: string;
+    ok: boolean;
+}
+export declare const MAX_COMMAND_NOTES = 200;
+export declare function addCommandNote(list: CommandNote[], note: Omit<CommandNote, "at">, now?: number): CommandNote[];

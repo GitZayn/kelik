@@ -28,9 +28,24 @@ export function windowsSpeakScript(text, rate = 0) {
         "} catch { Write-Output ('KELIK_SPEAK_ERROR:' + $_.Exception.Message) }",
     ].join("\n");
 }
+let currentSpeakChild = null;
 const defaultExec = (file, args, options, callback) => {
-    execFile(file, args, options, (error, stdout, stderr) => callback(error, String(stdout ?? ""), String(stderr ?? "")));
+    currentSpeakChild = execFile(file, args, options, (error, stdout, stderr) => {
+        currentSpeakChild = null;
+        callback(error, String(stdout ?? ""), String(stderr ?? ""));
+    });
 };
+/** Barge-in: stop the sentence Kelik is speaking right now. */
+export function stopSpeaking() {
+    if (!currentSpeakChild)
+        return false;
+    try {
+        currentSpeakChild.kill();
+    }
+    catch { /* already gone */ }
+    currentSpeakChild = null;
+    return true;
+}
 /** Speak one sentence using the OS voice. Windows SAPI; 501 elsewhere. */
 export function speakOnce(text, options = {}) {
     const platform = options.platform ?? process.platform;

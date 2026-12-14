@@ -1,5 +1,5 @@
 /**
- * Kelik Mini v3 (3.20.43, first trained 3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v5 (3.20.45, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
