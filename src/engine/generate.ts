@@ -1147,6 +1147,7 @@ function resolvePhotos(ctx: Ctx, files: Record<string, string>): void {
   const photos = ctx.brief.photos ?? [];
   ctx.photoSrcs = photos.map((photo, i) => {
     if (photo.src.startsWith("https://")) return photo.src;
+    if (photo.attached) return photo.src.replace(/^\//, "");
     const local = photo.src.replace(/^\//, "");
     if (local.toLowerCase().endsWith(".svg")) {
       files[local] = placeholderSvg(ctx, photo.alt);

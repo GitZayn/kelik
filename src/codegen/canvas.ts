@@ -96,6 +96,7 @@ import { globalCssStyleTag } from "../global-css.js";
 import { escapeAttr, escapeHtml, fontDefsFromAst, pluginCommand, pluginHelpers, proofAssetsClaim } from "./html.js";
 import { queryBindings } from "./query.js";
 import { customFallbackLabel, customHeightPx, customTitle, proofCustomClaim } from "../custom.js";
+import { agentTaskFromProps, agentVisibleLabel } from "../agent-task.js";
 import type { CanvasOp, PluginRegistry } from "../plugins.js";
 import {
   REVEAL_KINDS,
@@ -2367,6 +2368,16 @@ function sceneNode(
           { t: "p", x: customFallbackLabel(node) },
           { t: "spacer", h: Math.max(0, customHeightPx(node) - 64) },
         ],
+      };
+      return box;
+    }
+    case "Agent": {
+      // AGENT never acts on canvas: the same labelled card as HTML.
+      const task = agentTaskFromProps(node.name, node.props);
+      const box: SceneNode = {
+        t: "box", k: "stack", aria: task.label,
+        st: { bg: "#F3F4F6", bd: "1px solid #D0D7E3", rad: 12, pt: 16, pr: 16, pb: 16, pl: 16 },
+        c: [{ t: "p", x: agentVisibleLabel(task) }],
       };
       return box;
     }

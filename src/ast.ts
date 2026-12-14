@@ -944,6 +944,22 @@ export interface CustomNode {
   span: SourceSpan;
 }
 
+/**
+ * AGENT (3.20.41): a declarative agent task. The page declares
+ * the goal and the exact tools allowed; the Kelik desktop/CLI
+ * agent (model brain + screen + mouse/keyboard) runs it under
+ * those limits. Payment/login/password tools do not exist in
+ * the vocabulary (KL3185). Props: GOAL (required), ALLOW
+ * (comma tool list), MAXSTEPS (1-40), CONFIRM (risky|always),
+ * LABEL (button text).
+ */
+export interface AgentNode {
+  kind: "Agent";
+  name: string;
+  props: Prop[];
+  span: SourceSpan;
+}
+
 export type BodyNode =
   | LeafNode
   | ContainerNode
@@ -971,6 +987,7 @@ export type BodyNode =
   | BackToTopNode
   | ShopNode
   | CustomNode
+  | AgentNode
   | CallNode
   | PayButtonNode
   | UseNode;

@@ -16,7 +16,7 @@ export interface KelikSettings {
   permissions: { defaultDuration: GrantDuration; askEveryTime: boolean; deniedScopes: PcScope[] };
   language: string;
   theme: "dark" | "light" | "system";
-  model: { provider: string; name: string; apiKeyReference?: string; apiKey?: string };
+  model: { provider: string; name: string; apiKeyReference?: string; apiKey?: string; baseUrl?: string };
   shortcut: string;
   privacy: { telemetry: boolean; screenCapture: boolean; saveHistory: boolean; localOnly: true };
   account: { name: string; email: string };
@@ -74,6 +74,7 @@ export function normalizeSettings(input: unknown): KelikSettings {
       apiKeyReference: typeof m.apiKeyReference === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(m.apiKeyReference) ? m.apiKeyReference : undefined,
       // The user's own key, local file only (see header). The
       // settings API redacts it; backups never contain it.
+      baseUrl: typeof m.baseUrl === "string" && /^https?:\/\/[^\s]{3,200}$/.test(m.baseUrl.trim()) ? m.baseUrl.trim().replace(/\/$/, "") : undefined,
       apiKey: typeof m.apiKey === "string" && /^[\x21-\x7e]{8,300}$/.test(m.apiKey.trim()) ? m.apiKey.trim() : undefined,
     },
     shortcut: typeof s.shortcut === "string" && isValidShortcut(s.shortcut) ? s.shortcut : KELIK_SHORTCUT,

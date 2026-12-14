@@ -40,6 +40,12 @@ export interface BriefPhoto {
   src: string;
   alt: string;
   caption?: string;
+  /**
+   * True when the real image file travels with the project (an MCP
+   * attachment from the connected agent, shipped in the ZIP): the
+   * src is kept as-is, never placeholder-replaced.
+   */
+  attached?: boolean;
 }
 
 export interface BriefReview {
@@ -338,7 +344,7 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
         if (!/^(https:\/\/|assets\/|images\/|\/)/.test(src)) {
           warn("KB1010", `Photo src "${src}" should be an https URL or a project path under assets/ or images/`, `${path}.src`);
         }
-        brief.photos?.push({ src, alt, caption: str(entry.caption, `${path}.caption`) });
+        brief.photos?.push({ src, alt, caption: str(entry.caption, `${path}.caption`), ...(entry.attached === true ? { attached: true } : {}) });
       });
     }
   }

@@ -60,6 +60,7 @@ import {
 import { HONEYPOT_FIELD, destinationsAttr, formConfig, proofFormsClaim } from "../forms.js";
 import { renderShopHtml, shopConfigFromNode, shopVisibleTokens } from "../shop.js";
 import { customFallbackLabel, customHeight, customTitle, proofCustomClaim } from "../custom.js";
+import { agentTaskFromProps, agentVisibleLabel } from "../agent-task.js";
 import { rewriteCleanUrls } from "../urls.js";
 import { liveApiScript } from "../live/api-runtime.js";
 import { analyticsId, analyticsScript, articleJsonLd, articleTags, businessJsonLd, canonicalTags, proofIntegrationsClaim } from "../integrations.js";
@@ -1844,6 +1845,8 @@ function renderNode(node: BodyNode, inForm: boolean, ctx: RenderContext, flow = 
       return renderShopHtml(shopConfigFromNode(node));
     case "Custom":
       return renderCustom(node);
+    case "Agent":
+      return renderAgent(node);
     case "Consent":
       return renderConsent(node, inForm, ctx);
     case "BackToTop":
@@ -2211,6 +2214,24 @@ function renderCustom(node: Extract<BodyNode, { kind: "Custom" }>): string {
 }
 
 /**
+ * AGENT task card: labelled goal + machine-readable task record.
+ * Nothing runs from the web page; the visitor's own Kelik agent
+ * (desktop/CLI, their model, their confirmation) runs the task
+ * under exactly the declared tools/steps.
+ */
+function renderAgent(node: Extract<BodyNode, { kind: "Agent" }>): string {
+  const task = agentTaskFromProps(node.name, node.props);
+  const record = JSON.stringify(task).replace(/</g, "\\u003c");
+  return (
+    `<section data-kelik-agent="${escapeAttr(task.name)}" aria-label="${escapeAttr(task.label)}" ` +
+    `style="border:1px solid #d0d7e3;border-radius:12px;padding:16px;margin:16px 0">` +
+    `<p style="margin:0">${escapeHtml(agentVisibleLabel(task))}</p>` +
+    `<script type="application/json" data-kelik-agent-task="${escapeAttr(task.name)}">${record}</script>` +
+    `</section>`
+  );
+}
+
+/**
  * Visible-text tokens of the page from the AST side, mirroring
  * renderNode's semantics exactly (same fallbacks, same table
  * handling), for the proof record's mirror-equivalence hash.
@@ -2519,6 +2540,9 @@ export function astVisibleTokens(
         // The iframe fallback text; the unverified code's own
         // rendered text is outside the mirror/proof token stream.
         tokens.push(customFallbackLabel(node));
+        return;
+      case "Agent":
+        tokens.push(agentVisibleLabel(agentTaskFromProps(node.name, node.props)));
         return;
     }
   };

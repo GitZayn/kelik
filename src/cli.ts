@@ -145,6 +145,7 @@ import { mergeSettingsSave, normalizeSettings, redactSettings } from "./agent/se
 import { settingsHtml } from "./agent/settings-page.js";
 import { listenOnce } from "./agent/listen.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
+import { runKelikAgent, type AgentHost } from "./agent/brain.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
 const VERSION = `kelik ${COMPILER_VERSION}`;
@@ -171,6 +172,7 @@ const USAGE = `Usage:
                                                    Turn spoken-style commands into Kelik source (kelik voice --help)
   kelik voice-app [--port 4320] [--no-open]      Kelik Voice interface: tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC
   kelik desktop                                  Kelik desktop app: the Kelik Voice interface in its own window (kelik desktop --help)
+  kelik agent "<goal>" [--json]                 Real agent: your chosen model (Settings; Gemini/Groq free keys) sees the screen and uses mouse/keyboard step by step until done
   kelik model "<sentence>" [--json]              Kelik Mini, Kelik's own small model trained from scratch: understands English/Roman Urdu requests offline, free, no API key (kelik model --help)
   kelik db create [name] [--file page.kelik] [--json]
                                                    Create the private GitHub database repo for the page's DATA tables
@@ -1915,6 +1917,77 @@ async function runVoicePlanHere(plan: unknown): Promise<{ ok: boolean; message: 
   }
 }
 
+/** Agent hands/eyes for this PC (desktop/agent-host.cjs). */
+function agentHostHere(confirmRisky?: AgentHost["confirmRisky"]): AgentHost {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const requireHere = createRequire(import.meta.url);
+  const { createAgentHost } = requireHere(path.join(here, "..", "desktop", "agent-host.cjs")) as {
+    createAgentHost: (deps: Record<string, unknown>) => AgentHost;
+  };
+  return createAgentHost({
+    openExternal: (url: string) => new Promise<void>((resolve, reject) => {
+      const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+      const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+      execFile(cmd, argv, { timeout: 15000, windowsHide: true }, (error, _out, stderr) => {
+        if (error || /cannot find|not recognized|no such|unable/i.test(String(stderr || ""))) reject(new Error("the browser did not open"));
+        else resolve();
+      });
+    }),
+    showMessage: (title: string, message: string, detail: string) => {
+      process.stdout.write(`\n${title}\n${message}\n${detail || ""}\n`);
+    },
+    confirmRisky,
+    onStep: (step: { n: number; message: string }) => {
+      process.stdout.write(`Step ${step.n}: ${step.message}\n`);
+    },
+  });
+}
+
+function loadKelikSettings() {
+  const settingsPath = join(homedir(), ".kelik", "settings.json");
+  try { return normalizeSettings(JSON.parse(readFileSync(settingsPath, "utf8"))); }
+  catch { return normalizeSettings(null); }
+}
+
+/**
+ * `kelik agent "<goal>"` — the real agent (3.20.41). The model
+ * chosen in Settings is the brain; Kelik screenshots the screen,
+ * thinks with the model, moves the mouse / types / opens apps,
+ * screenshots again to check, and repeats until done. No model
+ * configured = an honest message, never shortcut pretending.
+ * Risky steps (delete/command/install) ask in the terminal.
+ */
+async function commandAgent(args: string[]): Promise<number> {
+  const json = args.includes("--json");
+  const goal = args.filter((a) => a !== "--json").join(" ").trim();
+  if (!goal || goal === "--help" || goal === "-h") {
+    process.stdout.write(
+      "Kelik real agent\n\n  kelik agent \"<goal>\" [--json]\n\n" +
+      "Your chosen model (Settings in the desktop app or kelik voice-app;\n" +
+      "Gemini and Groq have free API keys) sees your screen and uses the\n" +
+      "mouse and keyboard step by step until the goal is done. Everyday\n" +
+      "steps run straight away; delete/command/install ask first.\n" +
+      "Passwords and payments are never typed or made by Kelik.\n" +
+      'Example: kelik agent "open YouTube and play Pasoori"\n',
+    );
+    return goal ? 0 : 1;
+  }
+  const host = agentHostHere(async (action) => {
+    process.stdout.write(`\nRisky step: ${action.tool.replace(/_/g, " ")} ${action.text || action.target || ""}\nAllow once? Type yes: `);
+    const answer = await new Promise<string>((resolve) => {
+      let buf = "";
+      const onData = (c: Buffer) => { buf += c.toString(); if (buf.includes("\n")) { process.stdin.off("data", onData); resolve(buf.trim().toLowerCase()); } };
+      process.stdin.on("data", onData);
+      setTimeout(() => resolve(""), 60000);
+    });
+    return answer === "yes" || answer === "y";
+  });
+  const result = await runKelikAgent(goal, loadKelikSettings(), host);
+  if (json) process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  else process.stdout.write(`\n${result.message}\n`);
+  return result.ok ? 0 : 1;
+}
+
 /**
  * `kelik voice-app` — the Kelik Voice interface (3.20.28).
  * Serves the microphone page on localhost only and opens it in the
@@ -1986,7 +2059,17 @@ async function commandVoiceApp(args: string[]): Promise<number> {
       req.on("data", (c) => { body += c; if (body.length > 65536) req.destroy(); });
       req.on("end", async () => {
         try {
-          const data = JSON.parse(body || "{}") as { text?: string; answer?: string };
+          const data = JSON.parse(body || "{}") as { text?: string; answer?: string; noModelMessage?: string };
+          // Real agent first when a model brain is configured.
+          if (typeof data.text === "string" && data.text.trim()) {
+            const agent = await runKelikAgent(data.text.trim(), loadSettings(), agentHostHere()).catch(() => null);
+            if (agent && agent.handled) {
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({ reply: agent.message, execution: { ok: agent.ok, message: agent.message }, needsPermission: false, readyToRun: agent.ok, plan: { kind: "agent", request: data.text.trim(), summary: agent.message }, steps: agent.steps, card: null }));
+              return;
+            }
+            if (agent && agent.reason === "no-model") data.noModelMessage = agent.message;
+          }
           const turn = typeof data.answer === "string" && data.answer
             ? answerVoicePermission(session, data.answer === "deny" ? "deny" : "allow", data.answer === "session" ? "session" : data.answer === "always" ? "always" : "once")
             : handleVoiceUtterance(session, String(data.text ?? ""));
@@ -2000,6 +2083,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
             execution = await runVoicePlanHere(turn.plan);
             reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
           }
+          if (turn.plan.kind === "unknown" && data.noModelMessage) reply = data.noModelMessage;
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ reply, execution, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));
         } catch {
@@ -5509,6 +5593,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandDesktop(args);
     case "model":
       return commandModel(args);
+    case "agent":
+      return commandAgent(args);
     case "db":
       return commandDb(args);
     case "admin":
