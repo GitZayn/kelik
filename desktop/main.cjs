@@ -162,8 +162,11 @@ async function runApprovedPlan(plan) {
       listNetworkDevices,
     });
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
+    return result;
   } catch (error) {
-    notify("Kelik could not do that", String(error && error.message || error));
+    const message = String((error && error.message) || error);
+    notify("Kelik could not do that", message);
+    return { ok: false, message };
   }
 }
 

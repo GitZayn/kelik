@@ -114,6 +114,30 @@ describe("approved plan execution", () => {
     expect(pay.message).toContain("never makes payments");
   });
 
+  it("GUI apps launch detached, browser failures and file URLs are honest", async () => {
+    const spawned: string[] = [];
+    const { EventEmitter } = await import("node:events");
+    const d = deps({
+      spawn: (file: string) => {
+        spawned.push(file);
+        const child = new EventEmitter() as InstanceType<typeof EventEmitter> & { unref: () => void };
+        child.unref = () => {};
+        queueMicrotask(() => child.emit("spawn"));
+        return child;
+      },
+    });
+    const note = await executePlan({ kind: "open-app", request: "open Notepad", target: "Notepad" }, d);
+    expect(note.ok).toBe(true);
+    expect(spawned).toContain("notepad.exe");
+    const noBrowser = deps({ openExternal: async () => { throw new Error("no browser"); } });
+    const site = await executePlan({ kind: "open-website", request: "open youtube.com", target: "youtube.com" }, noBrowser);
+    expect(site.ok).toBe(false);
+    expect(site.message).toContain("could not open");
+    const created = await executePlan({ kind: "create-website", request: "create a website for my bakery", target: "my bakery" }, d);
+    expect(created.ok).toBe(true);
+    expect(d.opened.some((u) => u.startsWith("file:") && u.includes("Kelik%20Websites"))).toBe(true);
+  });
+
   it("missing files and unknown apps fail honestly", async () => {
     const d = deps();
     writeFileSync(join(d.home as string, "real.txt"), "x");

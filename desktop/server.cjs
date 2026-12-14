@@ -60,7 +60,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       return;
     }
     if (req.method === "POST" && req.url === "/api/settings" && options.settings) {
-      readBody(req, (body) => {
+      readBody(req, async (body) => {
         try {
           const saved = options.settings.save(JSON.parse(body || "{}"));
           json(res, 200, saved);
@@ -87,7 +87,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       return;
     }
     if (req.method === "POST" && req.url === "/api/voice") {
-      readBody(req, (body) => {
+      readBody(req, async (body) => {
         try {
           const data = JSON.parse(body || "{}");
           const turn =
@@ -99,11 +99,28 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 )
               : voice.handleVoiceUtterance(session, String(data.text ?? ""));
           session = turn.session;
-          if (turn.readyToRun && turn.plan && typeof onApproved === "function") {
-            try { onApproved(turn.plan); } catch { /* host action failed; page already answered honestly */ }
+          // Really run the approved action and wait for the result.
+          // The page must never say "I will do it now" and then go
+          // silent: the reply below is what actually happened.
+          let execution = null;
+          let reply = turn.reply;
+          if (turn.readyToRun && turn.plan) {
+            if (typeof onApproved === "function") {
+              try {
+                execution = await onApproved(turn.plan);
+              } catch (error) {
+                execution = { ok: false, message: String((error && error.message) || error || "The action failed.") };
+              }
+            } else {
+              execution = { ok: false, message: "Kelik cannot use your PC from this page alone. Start the Kelik desktop app, or kelik voice-app, on this computer." };
+            }
+            if (execution && typeof execution.message === "string") {
+              reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
+            }
           }
           json(res, 200, {
-            reply: turn.reply,
+            reply,
+            execution,
             needsPermission: turn.needsPermission,
             readyToRun: turn.readyToRun,
             plan: turn.plan,

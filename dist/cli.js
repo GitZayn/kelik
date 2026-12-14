@@ -71,7 +71,8 @@ import { buildProofReport } from "./proof-report.js";
 import { explain, renderExplainText } from "./explain.js";
 import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { createRequire } from "node:module";
 import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
 import { normalizeSettings } from "./agent/settings.js";
 import { settingsHtml } from "./agent/settings-page.js";
@@ -1663,6 +1664,48 @@ export function commandModel(args) {
     return 0;
 }
 /**
+ * Run one approved voice plan on this computer (kelik voice-app in
+ * Chrome/Edge). Uses the exact executor the desktop app uses
+ * (desktop/execute.cjs) so browser and desktop cannot drift.
+ */
+async function runVoicePlanHere(plan) {
+    try {
+        const here = path.dirname(fileURLToPath(import.meta.url));
+        const requireHere = createRequire(import.meta.url);
+        const { executePlan } = requireHere(path.join(here, "..", "desktop", "execute.cjs"));
+        let shown = "";
+        const result = await executePlan(plan, {
+            openExternal: (url) => new Promise((resolve, reject) => {
+                const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+                const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+                execFile(cmd, argv, { timeout: 15000, windowsHide: true }, (error, _out, stderr) => {
+                    if (error || /cannot find|not recognized|no such|unable/i.test(String(stderr || ""))) {
+                        reject(new Error("the browser did not open"));
+                    }
+                    else
+                        resolve();
+                });
+            }),
+            showMessage: (title, message, detail) => {
+                shown = detail ? `${message}\n${detail}`.slice(0, 2000) : message;
+                process.stdout.write(`\n${title}\n${shown}\n`);
+            },
+            listNetworkDevices: () => new Promise((resolve) => {
+                execFile("arp", ["-a"], { timeout: 8000, windowsHide: true }, (_e, stdout) => {
+                    const ips = [...new Set([...String(stdout || "").matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)].map((m) => m[1]))];
+                    shown = ips.length ? ips.join(", ") : "No devices found yet.";
+                    process.stdout.write(`\nDevices on your network: ${shown}\n`);
+                    resolve();
+                });
+            }),
+        });
+        return shown && result.ok ? { ok: true, message: `${result.message} ${shown}` } : result;
+    }
+    catch (error) {
+        return { ok: false, message: `Kelik could not run that here (${error instanceof Error ? error.message : String(error)}). Nothing was done.` };
+    }
+}
+/**
  * `kelik voice-app` — the Kelik Voice interface (3.20.28).
  * Serves the microphone page on localhost only and opens it in the
  * browser. Speaking and listening happen in the page (English);
@@ -1747,15 +1790,24 @@ async function commandVoiceApp(args) {
             let body = "";
             req.on("data", (c) => { body += c; if (body.length > 65536)
                 req.destroy(); });
-            req.on("end", () => {
+            req.on("end", async () => {
                 try {
                     const data = JSON.parse(body || "{}");
                     const turn = typeof data.answer === "string" && data.answer
                         ? answerVoicePermission(session, data.answer === "deny" ? "deny" : "allow", data.answer === "session" ? "session" : data.answer === "always" ? "always" : "once")
                         : handleVoiceUtterance(session, String(data.text ?? ""));
                     session = turn.session;
+                    // Approved actions really run here too (same executor as
+                    // the desktop app) and the reply says what happened —
+                    // never "I will do it now" followed by silence.
+                    let reply = turn.reply;
+                    let execution = null;
+                    if (turn.readyToRun && turn.plan) {
+                        execution = await runVoicePlanHere(turn.plan);
+                        reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
+                    }
                     res.writeHead(200, { "content-type": "application/json" });
-                    res.end(JSON.stringify({ reply: turn.reply, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));
+                    res.end(JSON.stringify({ reply, execution, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));
                 }
                 catch {
                     res.writeHead(400, { "content-type": "application/json" });

@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.20.37] — Voice actions really run + honest result (2026-12-14)
+
+- Fixed "Kelik says I will do it now but does nothing": the desktop server now waits for the approved action and the reply in the app is the real result (Done / I could not do that + reason), never silence.
+- `kelik voice-app` in Chrome/Edge now runs approved actions with the same executor as the desktop app (it previously only returned a plan).
+- Windows GUI apps (Notepad, Calculator, Explorer, Paint) launch detached instead of being waited on until timeout; browser-open failures are reported; website starter opens via a proper file URL; npm package now includes desktop/execute.cjs.
+
 ## [3.20.36] — Real execution + permission once only (2026-12-14)
 
 - **Approved voice plans really execute** (`desktop/execute.cjs`): open apps (Chrome, Edge, Notepad, Calculator, Explorer, VS Code, Word/Excel/PowerPoint, Paint, Settings, Terminal, Spotify, WhatsApp and more, per-OS), open websites, web search, YouTube songs, read files (shown in a dialog), write notes in Documents without overwriting, delete to the Recycle Bin, run commands with real output shown, install software with winget on Windows, create a real website starter in Documents/Kelik Websites and open it, Windows mouse click and keyboard typing. Publish opens Studio (hosting login stays yours). Passwords/logins and payments are always refused. Every failure is reported honestly — nothing is faked as done.

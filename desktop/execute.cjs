@@ -8,36 +8,37 @@
  * pretends an action ran. Passwords and payments are never
  * entered by Kelik, even with permission.
  */
-const { execFile: defaultExecFile } = require("node:child_process");
+const { execFile: defaultExecFile, spawn: defaultSpawn } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 const fsDefault = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const APPS = {
   win32: {
-    chrome: ["cmd", ["/c", "start", "", "chrome"]],
-    "google chrome": ["cmd", ["/c", "start", "", "chrome"]],
-    edge: ["cmd", ["/c", "start", "", "msedge"]],
-    firefox: ["cmd", ["/c", "start", "", "firefox"]],
+    chrome: ["cmd.exe", ["/c", "start", "", "chrome"]],
+    "google chrome": ["cmd.exe", ["/c", "start", "", "chrome"]],
+    edge: ["cmd.exe", ["/c", "start", "", "msedge"]],
+    firefox: ["cmd.exe", ["/c", "start", "", "firefox"]],
     notepad: ["notepad.exe", []],
     calculator: ["calc.exe", []],
     calc: ["calc.exe", []],
     explorer: ["explorer.exe", []],
     "file explorer": ["explorer.exe", []],
     files: ["explorer.exe", []],
-    vscode: ["cmd", ["/c", "start", "", "code"]],
-    "visual studio code": ["cmd", ["/c", "start", "", "code"]],
-    code: ["cmd", ["/c", "start", "", "code"]],
-    word: ["cmd", ["/c", "start", "", "winword"]],
-    excel: ["cmd", ["/c", "start", "", "excel"]],
-    powerpoint: ["cmd", ["/c", "start", "", "powerpnt"]],
+    vscode: ["cmd.exe", ["/c", "start", "", "code"]],
+    "visual studio code": ["cmd.exe", ["/c", "start", "", "code"]],
+    code: ["cmd.exe", ["/c", "start", "", "code"]],
+    word: ["cmd.exe", ["/c", "start", "", "winword"]],
+    excel: ["cmd.exe", ["/c", "start", "", "excel"]],
+    powerpoint: ["cmd.exe", ["/c", "start", "", "powerpnt"]],
     paint: ["mspaint.exe", []],
-    settings: ["cmd", ["/c", "start", "", "ms-settings:"]],
-    terminal: ["cmd", ["/c", "start", "", "wt"]],
-    powershell: ["cmd", ["/c", "start", "", "powershell"]],
-    cmd: ["cmd", ["/c", "start", "", "cmd"]],
-    spotify: ["cmd", ["/c", "start", "", "spotify:"]],
-    whatsapp: ["cmd", ["/c", "start", "", "whatsapp:"]],
+    settings: ["cmd.exe", ["/c", "start", "", "ms-settings:"]],
+    terminal: ["cmd.exe", ["/c", "start", "", "wt"]],
+    powershell: ["cmd.exe", ["/c", "start", "", "powershell"]],
+    cmd: ["cmd.exe", ["/c", "start", "", "cmd"]],
+    spotify: ["cmd.exe", ["/c", "start", "", "spotify:"]],
+    whatsapp: ["cmd.exe", ["/c", "start", "", "whatsapp:"]],
   },
   darwin: {
     chrome: ["open", ["-a", "Google Chrome"]],
@@ -89,6 +90,36 @@ function run(execFile, file, args, timeout = 30000) {
   });
 }
 
+/**
+ * Launch a GUI program detached and confirm it started. Waiting
+ * for a GUI app to exit (execFile) hangs until the timeout kills
+ * it — that is why Notepad/Calculator "never opened".
+ */
+function launchGui(spawn, file, args) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok, error = "") => { if (!settled) { settled = true; resolve({ ok, error }); } };
+    try {
+      const child = spawn(file, args, { detached: true, stdio: "ignore", windowsHide: false });
+      child.once("error", (e) => done(false, e.message));
+      child.once("spawn", () => { try { child.unref(); } catch {} setTimeout(() => done(true), 250); });
+      setTimeout(() => done(true), 1500);
+    } catch (error) {
+      done(false, String((error && error.message) || error));
+    }
+  });
+}
+
+/** Open a URL/file in the system browser; never throw. */
+async function openUrl(openExternal, url) {
+  try {
+    await openExternal(url);
+    return { ok: true, error: "" };
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error || "the browser did not open") };
+  }
+}
+
 /** Find a named file in home / Documents / Desktop (one level). */
 function findFile(fs, home, name) {
   const base = path.basename(String(name || "").trim());
@@ -127,55 +158,66 @@ async function executePlan(plan, deps = {}) {
   const home = deps.home || os.homedir();
   const fs = deps.fs || fsDefault;
   const execFile = deps.execFile || defaultExecFile;
+  const spawn = deps.spawn || defaultSpawn;
   const openExternal = deps.openExternal || (async () => {});
   const showMessage = deps.showMessage || (() => {});
   const target = cleanTarget(plan);
   const done = (message) => ({ ok: true, message });
   const fail = (message) => ({ ok: false, message });
 
+  try {
   switch (plan.kind) {
     case "play-song": {
       const q = encodeURIComponent(target.replace(/^play\s+/i, "") || "Pakistani song");
-      await openExternal(`https://www.youtube.com/results?search_query=${q}`);
-      return done("Opening YouTube in your browser. Press play on the song you want.");
+      const opened = await openUrl(openExternal, `https://www.youtube.com/results?search_query=${q}`);
+      return opened.ok ? done("Opening YouTube in your browser. Press play on the song you want.") : fail(`I could not open your browser (${opened.error}). Nothing was played.`);
     }
     case "open-website": {
       const url = /^https?:\/\//i.test(target) ? target : `https://${target.replace(/^www\./i, "www.")}`;
       if (!/\./.test(url)) return fail(`I could not tell which website “${target}” is. Say the full address, like youtube.com.`);
-      await openExternal(url);
-      return done(`Opening ${url} in your browser.`);
+      const opened = await openUrl(openExternal, url);
+      return opened.ok ? done(`Opening ${url} in your browser.`) : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
       const q = encodeURIComponent(target.replace(/^search( for)?\s+/i, "") || plan.request);
-      await openExternal(`https://www.google.com/search?q=${q}`);
-      return done("Opening your search in the browser.");
+      const opened = await openUrl(openExternal, `https://www.google.com/search?q=${q}`);
+      return opened.ok ? done("Opening your search in the browser.") : fail(`I could not open your browser (${opened.error}).`);
     }
     case "open-app": {
       const name = target.toLowerCase().replace(/^the\s+/, "").trim();
-      if (name === "youtube") { await openExternal("https://www.youtube.com"); return done("Opening YouTube in your browser."); }
-      if (name === "gmail") { await openExternal("https://mail.google.com"); return done("Opening Gmail in your browser."); }
+      if (name === "youtube") { const o = await openUrl(openExternal, "https://www.youtube.com"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`); }
+      if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
       const table = APPS[platform] || {};
       const known = table[name];
       if (known) {
-        const r = await run(execFile, known[0], known[1], 15000);
-        return r.ok ? done(`Opening ${target}.`) : fail(`I could not open ${target}. It may not be installed on this PC.`);
+        // cmd.exe/open hand off and exit; a direct GUI .exe must be
+        // launched detached, never waited on.
+        if (known[0] === "cmd.exe" || known[0] === "open") {
+          const r = await run(execFile, known[0], known[1], 15000);
+          const bad = /cannot find|not recognized|no such|unable/i.test(r.stderr || "");
+          return r.ok && !bad ? done(`Opening ${target}.`) : fail(`I could not open ${target}. It may not be installed on this PC.`);
+        }
+        const r = await launchGui(spawn, known[0], known[1]);
+        return r.ok ? done(`Opening ${target}.`) : fail(`I could not open ${target} (${r.error}). It may not be installed on this PC.`);
       }
       if (platform === "win32") {
-        const r = await run(execFile, "cmd", ["/c", "start", "", target], 15000);
-        return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this PC.`);
+        if (/[&|<>^%"\r\n]/.test(target)) return fail("That app name has characters Kelik will not pass to Windows. Say the plain app name.");
+        const r = await run(execFile, "cmd.exe", ["/c", "start", "", target], 15000);
+        const bad = /cannot find|not recognized|no such|unable/i.test(r.stderr || "");
+        return r.ok && !bad ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this PC.`);
       }
       if (platform === "darwin") {
         const r = await run(execFile, "open", ["-a", target], 15000);
         return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this Mac.`);
       }
-      const r = await run(execFile, target.split(/\s+/)[0], [], 15000);
+      const r = await launchGui(spawn, target.split(/\s+/)[0], []);
       return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this computer.`);
     }
     case "read-file": {
       const file = findFile(fs, home, target);
       if (!file) return fail(`I could not find “${target}” in your home, Documents, Desktop or Downloads.`);
       const text = fs.readFileSync(file, "utf8").slice(0, 4000);
-      showMessage(path.basename(file), file, text || "(the file is empty)");
+      await showMessage(path.basename(file), file, text || "(the file is empty)");
       return done(`Opened ${path.basename(file)} for you.`);
     }
     case "write-file": {
@@ -195,8 +237,22 @@ async function executePlan(plan, deps = {}) {
     case "delete-file": {
       const file = findFile(fs, home, target);
       if (!file) return fail(`I could not find “${target}”, so nothing was deleted.`);
-      if (typeof deps.trashItem !== "function") return fail("Kelik cannot move files to the Recycle Bin here, so nothing was deleted.");
-      await deps.trashItem(file);
+      try {
+        if (typeof deps.trashItem === "function") await deps.trashItem(file);
+        else if (platform === "win32") {
+          const esc = file.replace(/'/g, "''");
+          const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${esc}', 'OnlyErrorDialogs', 'SendToRecycleBin')`], 30000);
+          if (!r.ok) return fail(`Windows would not move ${path.basename(file)} to the Recycle Bin, so nothing was deleted.`);
+        } else if (platform === "darwin") {
+          const r = await run(execFile, "osascript", ["-e", `tell application "Finder" to delete POSIX file "${file.replace(/"/g, '\\"')}"`], 30000);
+          if (!r.ok) return fail(`Finder would not move ${path.basename(file)} to the Trash, so nothing was deleted.`);
+        } else {
+          const r = await run(execFile, "gio", ["trash", file], 30000);
+          if (!r.ok) return fail(`Kelik could not move ${path.basename(file)} to the trash, so nothing was deleted.`);
+        }
+      } catch (error) {
+        return fail(`I could not move ${path.basename(file)} to the Recycle Bin (${String((error && error.message) || error)}), so nothing was deleted.`);
+      }
       return done(`Moved ${path.basename(file)} to the Recycle Bin. You can restore it from there.`);
     }
     case "run-command": {
@@ -206,7 +262,7 @@ async function executePlan(plan, deps = {}) {
       const args = platform === "win32" ? ["-NoProfile", "-Command", command] : ["-c", command];
       const r = await run(execFile, shellFile, args, 60000);
       const out = (r.stdout + r.stderr).trim().slice(0, 4000);
-      showMessage("Command finished", command, out || (r.ok ? "(no output)" : r.error));
+      await showMessage("Command finished", command, out || (r.ok ? "(no output)" : r.error));
       return r.ok ? done("Command finished. I showed you the output.") : fail("That command failed. I showed you the error.");
     }
     case "install-software": {
@@ -229,22 +285,26 @@ async function executePlan(plan, deps = {}) {
         const title = name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
         fs.writeFileSync(file, `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head>\n<body>\n<h1>${title}</h1>\n<p>Welcome. This website was started by Kelik Voice. Open Kelik Studio to design it properly, then publish when you are happy.</p>\n</body>\n</html>\n`);
       }
-      await openExternal(`file://${file.replace(/\\/g, "/")}`);
-      return done(`Your website starter is ready at ${file} and open in your browser. Open Kelik Studio to design and publish it.`);
+      const opened = await openUrl(openExternal, pathToFileURL(file).href);
+      return done(opened.ok
+        ? `Your website starter is ready at ${file} and open in your browser. Open Kelik Studio to design and publish it.`
+        : `Your website starter is ready at ${file}. I could not open it in your browser (${opened.error}) — open that file yourself. Open Kelik Studio to design and publish it.`);
     }
     case "publish": {
-      await openExternal("https://kelik-studio.vercel.app/");
-      return done("Publishing needs your website and hosting login, so Kelik opened Studio for you. Kelik never publishes without you seeing it first.");
+      const opened = await openUrl(openExternal, "https://kelik-studio.vercel.app/");
+      return opened.ok
+        ? done("Publishing needs your website and hosting login, so Kelik opened Studio for you. Kelik never publishes without you seeing it first.")
+        : fail(`I could not open Kelik Studio (${opened.error}). Nothing was published.`);
     }
     case "use-login":
       return fail("Kelik never types your passwords or logs in as you. Open the site and sign in yourself — Kelik can open it for you if you ask.");
     case "make-payment":
       return fail("Kelik never makes payments or checks out for you. Your money stays under your control.");
     case "see-screen":
-      if (typeof deps.captureScreen === "function") { deps.captureScreen(); return done("Taking one screenshot, as you allowed."); }
+      if (typeof deps.captureScreen === "function") { await deps.captureScreen(); return done("Taking one screenshot, as you allowed."); }
       return fail("Screen capture is not available here.");
     case "network-devices":
-      if (typeof deps.listNetworkDevices === "function") { deps.listNetworkDevices(); return done("Listing the devices on your network."); }
+      if (typeof deps.listNetworkDevices === "function") { await deps.listNetworkDevices(); return done("Listing the devices on your network."); }
       return fail("Network device listing is not available here.");
     case "mouse": {
       if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
@@ -266,6 +326,9 @@ async function executePlan(plan, deps = {}) {
     }
     default:
       return fail("Kelik does not know how to run that yet. Nothing was done.");
+  }
+  } catch (error) {
+    return fail(`That did not work (${String((error && error.message) || error)}). Nothing was faked as done.`);
   }
 }
 

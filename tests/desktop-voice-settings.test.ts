@@ -121,6 +121,39 @@ describe("Settings page inside Kelik", () => {
       expect(saved.model.provider).toBe("openai");
       const heard = await (await fetch(`${base}api/listen`, { method: "POST", body: "{}" })).json() as { text: string };
       expect(heard.text).toBe("open Chrome");
+      // No executor wired: approval must say so, never "I will do it now" + silence.
+      await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "open Chrome" }) });
+      const denied = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: "once" }) })).json() as { reply: string; execution: { ok: boolean } };
+      expect(denied.execution.ok).toBe(false);
+      expect(denied.reply).toContain("I could not do that");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("approved action runs and the reply reports the real result", async () => {
+    const require = createRequire(import.meta.url);
+    const { createKelikDesktopServer, listenLocal } = require("../desktop/server.cjs") as {
+      createKelikDesktopServer: (v: unknown, ver: string, cb: unknown, opts: unknown) => import("node:http").Server;
+      listenLocal: (s: import("node:http").Server) => Promise<string>;
+    };
+    const { createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard } =
+      await import("../src/agent/voice-interface.js");
+    const ran: string[] = [];
+    const server = createKelikDesktopServer(
+      { voiceInterfaceHtml, createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard },
+      "3.20.37",
+      async (plan: { kind: string }) => { ran.push(plan.kind); return { ok: true, message: "Opening Chrome." }; },
+      {},
+    );
+    const base = await listenLocal(server);
+    try {
+      const ask = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "open Chrome" }) })).json() as { needsPermission: boolean };
+      expect(ask.needsPermission).toBe(true);
+      const done = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: "once" }) })).json() as { reply: string; execution: { ok: boolean } };
+      expect(ran).toEqual(["open-app"]);
+      expect(done.execution.ok).toBe(true);
+      expect(done.reply).toBe("Done. Opening Chrome.");
     } finally {
       server.close();
     }
