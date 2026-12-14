@@ -65,7 +65,7 @@ export function settingsHtml(version = ""): string {
   <label class="check"><input id="continuous" type="checkbox"> Always listening — say “Kelik, …” any time, no tap needed (like Alexa)</label>
   <label for="wakeWord">Wake word</label>
   <input id="wakeWord" type="text" autocomplete="off">
-  <p class="hint">On Windows, Kelik listens with the speech recognizer built into Windows — free and offline. If Kelik cannot hear you, check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
+  <p class="hint">On Windows, Kelik hears with Whisper offline on this PC (first run downloads about 69 MB once). If Kelik cannot hear you, use Test my microphone on the voice page and check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
 </section>
 
 <section><h2>Permissions</h2>
@@ -102,15 +102,43 @@ export function settingsHtml(version = ""): string {
   </select>
   <label for="modelName">Model name</label>
   <input id="modelName" placeholder="Leave blank for the provider default (a vision model)">
-  <label for="apiKey">API key</label>
-  <input id="apiKey" type="password" autocomplete="off" placeholder="Paste your API key">
+  <label for="apiKey">Secure entry card — your API key</label>
+  <input id="apiKey" type="password" autocomplete="off" placeholder="Type or paste your API key here">
+  <label class="check"><input id="apiKeyShow" type="checkbox"> Show what I am typing (only while typing — a saved key is never shown back)</label>
+  <p class="hint">You type the key yourself, here. It is saved only on this computer, encrypted by your operating system when available (Windows DPAPI / macOS Keychain), shown back only masked (••••last4), never sent to Kelik servers, never in a backup or log. Kelik uses it only to call the provider you chose above. Press Test API below to check it works.</p>
   <p class="hint" id="apiKeyHint">Saved only on this computer, in Kelik's local settings file. It is never sent to Kelik, never shown back, and never included in a settings backup. Leave blank to keep the saved key.</p>
   <label class="check"><input id="apiKeyRemove" type="checkbox"> Remove the saved API key</label>
   <label for="apiKeyReference">API key reference name (optional)</label>
   <input id="apiKeyReference" placeholder="e.g. OPENAI_API_KEY">
   <label for="modelBaseUrl">Base URL (only for Other / custom endpoints)</label>
   <input id="modelBaseUrl" placeholder="e.g. https://api.example.com/v1">
+  <div class="row"><button type="button" id="testApiBtn">Test API</button></div>
+  <p class="hint" id="apiTestResult" role="status">Test API saves these settings, then makes one tiny real call to the provider above and shows the plain result here — working, wrong key, no key, quota or network — with the time it took. Your key is only ever shown masked (last 4).</p>
   <p class="hint">This model is Kelik's real brain: it sees a screenshot of your screen, thinks, and uses the mouse and keyboard step by step until the job is done. Gemini and Groq offer free API keys. Your key and screenshots go only to the provider you choose here, never to Kelik. Kelik Mini alone is only shortcuts — it cannot do this.</p>
+</section>
+
+<section><h2>Browser</h2>
+  <label for="browserChoice">Open websites, searches and songs in</label>
+  <select id="browserChoice">
+    <option value="kelik">Kelik Browser (inside Kelik)</option>
+    <option value="chrome">Google Chrome</option>
+    <option value="edge">Microsoft Edge</option>
+    <option value="system">System default browser</option>
+  </select>
+  <p class="hint">Kelik Browser is Kelik's own browser window: address bar, back, forward, reload. One window for now — tabs are next. Kelik never stores passwords; login is always yours.</p>
+</section>
+
+<section><h2>Learning</h2>
+  <label class="check"><input id="learningEnabled" type="checkbox"> Kelik learns my words on this computer</label>
+  <p class="hint">When you correct Kelik ("nahi, mera matlab…"), Kelik saves that correction only on this PC and uses it next time. Nothing is sent to Kelik servers. Kelik learns your words and preferences locally — it does not retrain a large model by itself.</p>
+  <ul id="learnedList"></ul>
+</section>
+
+<section><h2>Learn from my screen</h2>
+  <label class="check"><input id="screenLearningEnabled" type="checkbox"> Learn from my screen (off by default)</label>
+  <p class="hint">Only when you turn this on: Kelik notes what you say/type and takes a periodic screenshot, stored ONLY on this computer, so it can learn how you work and repeat it when you say "jo kal kiya tha wahi karo". A clear indicator shows while it is watching; pause or stop any time. Password, login, bank and payment pages are never noted or screenshot. Nothing is sent to Kelik servers.</p>
+  <ul id="screenNotesList"></ul>
+  <div class="row"><button type="button" class="deny" id="deleteScreenNotes">Delete all screen notes</button></div>
 </section>
 
 <section><h2>Shortcut</h2>
@@ -158,7 +186,21 @@ function fill(s){S=s;
   el("language").value=s.language;el("theme").value=s.theme;
   el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";el("modelBaseUrl").value=s.model.baseUrl||"";
   el("apiKeyReference").value=s.model.apiKeyReference||"";el("apiKey").value="";el("apiKeyRemove").checked=false;el("apiKeyHint").textContent=s.model.apiKeySaved?("API key saved on this computer ("+(s.model.apiKeyHint||"••••")+"). Paste a new key to replace it, or tick remove. It is never sent to Kelik and never in a backup."):"No API key saved yet. It will be saved only on this computer, never sent to Kelik, and never included in a settings backup.";
-  el("shortcut").value=s.shortcut;
+  el("shortcut").value=s.shortcut;el("browserChoice").value=s.browser||"kelik";
+  el("screenLearningEnabled").checked=!!(s.screenLearning&&s.screenLearning.enabled);
+  var sl=el("screenNotesList");sl.innerHTML="";
+  var notes=(s.screenLearning&&s.screenLearning.notes)||[];
+  if(!notes.length){var li2=document.createElement("li");li2.textContent="No screen notes. Turn it on above only if you want Kelik to learn from your screen.";sl.appendChild(li2)}
+  notes.slice(0,20).forEach(function(n){var li=document.createElement("li");li.textContent=new Date(n.at).toLocaleString()+" — "+n.text+(n.windowTitle?" ("+n.windowTitle+")":"");sl.appendChild(li)});
+  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;
+  var ll=el("learnedList");ll.innerHTML="";
+  var corrections=(s.learning&&s.learning.corrections)||[];
+  if(!corrections.length){var li=document.createElement("li");li.textContent="Nothing learned yet. Correct Kelik once and it will remember here.";ll.appendChild(li)}
+  corrections.forEach(function(c){var li=document.createElement("li");
+    li.textContent='Heard "'+c.heard+'" → you meant "'+c.meant+'" ';
+    var b=document.createElement("button");b.type="button";b.className="deny";b.textContent="Delete";
+    b.addEventListener("click",function(){if(S&&S.learning)S.learning.corrections=S.learning.corrections.filter(function(x){return x.heard!==c.heard});save("Learned correction deleted.")});
+    li.appendChild(b);ll.appendChild(li)});
   el("telemetry").checked=s.privacy.telemetry;el("screenCapture").checked=s.privacy.screenCapture;el("saveHistory").checked=s.privacy.saveHistory;
   el("accountName").value=s.account.name||"";el("accountEmail").value=s.account.email||"";
   var list=el("historyList");list.innerHTML="";
@@ -171,7 +213,9 @@ function collect(){return{version:1,
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
-  shortcut:el("shortcut").value,
+  shortcut:el("shortcut").value,browser:el("browserChoice").value,
+  learning:{enabled:el("learningEnabled").checked,corrections:(S&&S.learning&&S.learning.corrections)||[]},
+  screenLearning:{enabled:el("screenLearningEnabled").checked,notes:(S&&S.screenLearning&&S.screenLearning.notes)||[]},
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},
   history:(S&&S.history)||[]};}
@@ -179,7 +223,18 @@ function save(msg){fetch("/api/settings",{method:"POST",headers:{"content-type":
   .then(function(r){return r.json()}).then(function(s){fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
   .catch(function(){el("saved").textContent="Could not save. Is Kelik running on this computer?"})}
 el("saveBtn").addEventListener("click",function(){save()});
+el("testApiBtn").addEventListener("click",function(){
+  var out=el("apiTestResult");out.textContent="Testing API… saving settings, then one tiny call to the provider.";
+  fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
+  .then(function(r){return r.json()}).then(function(s){fill(s);return fetch("/api/settings/test-api",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})})
+  .then(function(r){return r.json()}).then(function(t){
+    var head=(t.ok?"✓ ":"✗ ")+t.message;
+    var meta="Provider: "+t.provider+" · Model: "+(t.model||"(default)")+" · Key: "+(t.keySaved?("saved "+(t.keyHint||"••••")):"not saved")+" · Time: "+(t.ms/1000).toFixed(1)+"s";
+    out.textContent=head+"  ["+meta+"]"+(t.reply?"  Model replied: "+t.reply:"");
+  }).catch(function(){out.textContent="✗ Could not run the API test. Is Kelik running on this computer?"});});
 el("theme").addEventListener("change",applyTheme);
+el("apiKeyShow").addEventListener("change",function(){el("apiKey").type=el("apiKeyShow").checked?"text":"password"});
+el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
   var backup=collect();delete backup.model.apiKey;var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});

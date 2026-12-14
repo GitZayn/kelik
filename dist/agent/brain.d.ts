@@ -25,7 +25,7 @@
  * intelligence with the shortcut parser.
  */
 import type { KelikSettings } from "./settings.js";
-export type AgentTool = "look" | "click" | "double_click" | "right_click" | "move" | "drag" | "scroll" | "type" | "key" | "open_app" | "close_app" | "open_url" | "search_web" | "play_song" | "read_file" | "write_file" | "run_command" | "delete_file" | "install" | "wait" | "say" | "ask_user" | "done";
+export type AgentTool = "look" | "click" | "double_click" | "right_click" | "move" | "drag" | "scroll" | "type" | "key" | "open_app" | "close_app" | "open_url" | "search_web" | "play_song" | "read_file" | "write_file" | "run_command" | "delete_file" | "install" | "wait" | "read_page" | "click_text" | "type_in_page" | "say" | "ask_user" | "done";
 export interface AgentAction {
     tool: AgentTool;
     /** 0-1000 relative to the screenshot. */
@@ -82,7 +82,7 @@ export declare function modelConfig(settings: KelikSettings): ModelConfig | null
 export declare const NO_MODEL_MESSAGE = "I need a model brain for that \u2014 shortcuts alone cannot do it. Open Settings, choose Gemini or Groq (both have free API keys), paste your key and save. Then ask me again and I will look at your screen and do it step by step.";
 /** Greetings/help/status stay instant; everything else goes to the brain. */
 export declare function shouldUseBrain(text: string): boolean;
-export declare const AGENT_SYSTEM_PROMPT = "You are Kelik, a real computer agent running on the user's own PC. You can SEE the screen (a screenshot is attached when available) and you act with mouse, keyboard and apps. You are not a chatbot and not a shortcut list: think, look, act one step, look again, until the goal is truly done.\n\nReply with ONLY one JSON object, no markdown, no extra text:\n{\"say\":\"short plain-English note to the user\",\"tool\":\"click\",\"x\":500,\"y\":400}\n\nTools:\n- look {} \u2014 take a fresh screenshot (use after anything changes)\n- click / double_click / right_click / move {x,y} \u2014 coordinates 0-1000 relative to the screenshot (0,0 top-left, 1000,1000 bottom-right). Aim at the centre of the thing you want.\n- drag {x,y,x2,y2}\n- scroll {direction:\"up\"|\"down\",amount:3,x,y optional}\n- type {text} \u2014 type into the focused field. Never type passwords or payment details.\n- key {text} \u2014 e.g. \"enter\", \"tab\", \"escape\", \"ctrl+c\", \"ctrl+l\", \"alt+tab\"\n- open_app {target:\"Chrome\"} / close_app {target:\"Chrome\"}\n- open_url {target:\"youtube.com\"} / search_web {text:\"query\"} / play_song {text:\"Pasoori\"}\n- read_file {target:\"notes.txt\"} / write_file {target:\"note.txt\",text:\"content\"}\n- run_command {text:\"exact command\"} / delete_file {target:\"file.txt\"} / install {target:\"VLC\"} \u2014 risky, Kelik asks the user first\n- wait {seconds:2}\n- say {text} \u2014 answer a question with no PC action, then done next\n- ask_user {text} \u2014 only when truly blocked and the user must decide\n- done {text} \u2014 goal complete; say what actually happened\n\nRules:\n- One action per reply. After acting you get the result and a new screenshot; verify with your eyes before claiming done.\n- If a click missed or nothing changed, look again and try a different spot or way. Do not repeat the same failed action more than twice.\n- Prefer keyboard shortcuts and address bars over hunting pixels when they are reliable (ctrl+l then type a URL).\n- Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.\n- Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.\n- The user may speak English or Roman Urdu; reply in simple English.";
+export declare const AGENT_SYSTEM_PROMPT = "You are Kelik, a real computer agent running on the user's own PC. You can SEE the screen (a screenshot is attached when available) and you act with mouse, keyboard and apps. You are not a chatbot and not a shortcut list: think, look, act one step, look again, until the goal is truly done.\n\nReply with ONLY one JSON object, no markdown, no extra text:\n{\"say\":\"short plain-English note to the user\",\"tool\":\"click\",\"x\":500,\"y\":400}\n\nTools:\n- look {} \u2014 take a fresh screenshot (use after anything changes)\n- click / double_click / right_click / move {x,y} \u2014 coordinates 0-1000 relative to the screenshot (0,0 top-left, 1000,1000 bottom-right). Aim at the centre of the thing you want.\n- drag {x,y,x2,y2}\n- scroll {direction:\"up\"|\"down\",amount:3,x,y optional}\n- type {text} \u2014 type into the focused field. Never type passwords or payment details.\n- key {text} \u2014 e.g. \"enter\", \"tab\", \"escape\", \"ctrl+c\", \"ctrl+l\", \"alt+tab\"\n- open_app {target:\"Chrome\"} / close_app {target:\"Chrome\"}\n- open_url {target:\"youtube.com\"} / search_web {text:\"query\"} / play_song {text:\"Pasoori\"}\n- read_file {target:\"notes.txt\"} / write_file {target:\"note.txt\",text:\"content\"}\n- run_command {text:\"exact command\"} / delete_file {target:\"file.txt\"} / install {target:\"VLC\"} \u2014 risky, Kelik asks the user first\n- read_page {} \u2014 read Kelik Browser page title + text (when Browser = Kelik Browser)\n- click_text {text:\"Sign in\"} \u2014 click a link/button by its visible text in Kelik Browser\n- type_in_page {text} \u2014 type into the focused field in Kelik Browser. Never passwords.\n- wait {seconds:2}\n- say {text} \u2014 answer a question with no PC action, then done next\n- ask_user {text} \u2014 only when truly blocked and the user must decide\n- done {text} \u2014 goal complete; say what actually happened\n\nRules:\n- One action per reply. After acting you get the result and a new screenshot; verify with your eyes before claiming done.\n- If a click missed or nothing changed, look again and try a different spot or way. Do not repeat the same failed action more than twice.\n- Prefer keyboard shortcuts and address bars over hunting pixels when they are reliable (ctrl+l then type a URL).\n- Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.\n- Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.\n- The user may speak English or Roman Urdu; reply in simple English.";
 /** Parse + validate one model reply into a safe action. */
 export declare function parseAgentAction(raw: string): AgentAction | null;
 export declare const RISKY_TOOLS: ReadonlySet<AgentTool>;
@@ -111,6 +111,29 @@ type FetchImpl = (url: string, init: {
     json(): Promise<unknown>;
     text(): Promise<string>;
 }>;
+export interface ApiTestResult {
+    ok: boolean;
+    /** working | wrong-key | no-key | no-provider | quota | network | error */
+    status: string;
+    provider: string;
+    model: string;
+    keySaved: boolean;
+    /** Masked only, e.g. "••••1234" — the raw key never leaves. */
+    keyHint?: string;
+    message: string;
+    ms: number;
+    reply?: string;
+}
+/**
+ * Settings -> Model -> "Test API": one tiny real call to the
+ * chosen provider ("Reply with exactly: OK") so the user sees
+ * plainly whether provider + model + key work, before asking
+ * Kelik to do real work. Never returns the raw key.
+ */
+export declare function testModelApi(settings: KelikSettings, options?: {
+    fetchImpl?: FetchImpl;
+    timeoutMs?: number;
+}): Promise<ApiTestResult>;
 /**
  * The real agent loop. `host` is the hands/eyes on this PC.
  * Returns handled:false when there is no model, so the caller

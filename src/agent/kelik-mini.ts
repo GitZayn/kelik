@@ -1,5 +1,5 @@
 /**
- * Kelik Mini v2 (3.20.42, first trained 3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v3 (3.20.43, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -79,6 +79,15 @@ const NEXT_STEPS: Record<KelikMiniIntent, string> = {
   search_web: "Search the web in your browser.",
   stop_listening: "Turn the microphone off until you tap it again.",
   write_file: "Write and save the note/file without overwriting.",
+  open_and_type: "Open the app, then type/draw in it.",
+  test_mouse: "Glide the mouse to the centre and back to prove it works.",
+  test_microphone: "Show the live microphone level and what was heard.",
+  network_devices: "List devices on your own network.",
+  take_screenshot: "Take a screenshot (asks first, every time).",
+  delete_file: "Move the file to the Recycle Bin (asks first).",
+  install_app: "Install the app (asks first).",
+  run_command: "Run the command (asks first).",
+  unknown_noise: "That sounded like background noise, not a command.",
 };
 
 const VOCAB_INDEX = new Map(KELIK_MINI_VOCAB.map((t, i) => [t, i]));
@@ -93,12 +102,12 @@ export function kelikMiniTokens(text: string): string[] {
 
 export interface KelikMiniSlots {
   app?: string; song?: string; query?: string;
-  websiteType?: string; textToType?: string; url?: string;
+  websiteType?: string; textToType?: string; url?: string; place?: string;
 }
 
-const SLOT_APPS = ["google chrome","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","file explorer","paint","word","excel","powerpoint","gmail","visual studio code","vscode"];
+const SLOT_APPS = ["paint 3d","google chrome","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","file explorer","paint","word","excel","powerpoint","gmail","visual studio code","vscode"];
 
-/** Slot extraction (Mini v2): the useful nouns inside a command. */
+/** Slot extraction (Mini v3): the useful nouns inside a command. */
 export function extractKelikSlots(text: string, intent?: string): KelikMiniSlots {
   const t = ` ${text.toLowerCase().trim()} `;
   const slots: KelikMiniSlots = {};
@@ -120,6 +129,8 @@ export function extractKelikSlots(text: string, intent?: string): KelikMiniSlots
       || /\b(driving school|bakery|restaurant|salon|clinic|gym|cafe|barber shop|plumber|electrician|dentist|florist|tailor|coffee shop)\b/i.exec(text);
     if (m) slots.websiteType = (m[1] as string).trim().slice(0, 60);
   }
+  const placeM = /\b(centre|center|top left|top right|bottom left|bottom right|left side|right side)\b/i.exec(text);
+  if (placeM) slots.place = (placeM[1] as string).toLowerCase();
   const typeM = /\bkholo\s+(.+?)\s+likho\b/i.exec(text) || /\b(?:type|likho)\s+(.+)$/i.exec(text) || /\b(.+?)\s+likho\b/i.exec(text);
   if (typeM && intent === "keyboard_type") slots.textToType = (typeM[1] as string).trim().slice(0, 200);
   return slots;

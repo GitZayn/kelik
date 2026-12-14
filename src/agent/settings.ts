@@ -8,6 +8,7 @@
  * last 4). Nothing leaves the user's computer.
  */
 import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
+import type { LearnedCorrection, ScreenNote } from "./learning.js";
 import { PC_SCOPES, type GrantDuration, type PcScope } from "./permissions.js";
 
 export interface KelikSettings {
@@ -18,9 +19,15 @@ export interface KelikSettings {
   theme: "dark" | "light" | "system";
   model: { provider: string; name: string; apiKeyReference?: string; apiKey?: string; baseUrl?: string };
   shortcut: string;
+  /** Where websites/search/songs open. */
+  browser: "kelik" | "chrome" | "edge" | "system";
   privacy: { telemetry: boolean; screenCapture: boolean; saveHistory: boolean; localOnly: true };
   account: { name: string; email: string };
   history: { at: number; request: string; reply: string }[];
+  /** Local learning: your corrections, this PC only. */
+  learning: { enabled: boolean; corrections: LearnedCorrection[] };
+  /** Opt-in screen learning, OFF by default. */
+  screenLearning: { enabled: boolean; notes: ScreenNote[] };
 }
 
 export function defaultSettings(): KelikSettings {
@@ -32,9 +39,12 @@ export function defaultSettings(): KelikSettings {
     theme: "dark",
     model: { provider: "", name: "" },
     shortcut: KELIK_SHORTCUT,
+    browser: "kelik",
     privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
     account: { name: "", email: "" },
     history: [],
+    learning: { enabled: true, corrections: [] },
+    screenLearning: { enabled: false, notes: [] },
   };
 }
 
@@ -77,11 +87,30 @@ export function normalizeSettings(input: unknown): KelikSettings {
       baseUrl: typeof m.baseUrl === "string" && /^https?:\/\/[^\s]{3,200}$/.test(m.baseUrl.trim()) ? m.baseUrl.trim().replace(/\/$/, "") : undefined,
       apiKey: typeof m.apiKey === "string" && /^[\x21-\x7e]{8,300}$/.test(m.apiKey.trim()) ? m.apiKey.trim() : undefined,
     },
+    browser: ["kelik","chrome","edge","system"].includes(s.browser) ? s.browser : "kelik",
     shortcut: typeof s.shortcut === "string" && isValidShortcut(s.shortcut) ? s.shortcut : KELIK_SHORTCUT,
     privacy: { telemetry: pr.telemetry === true, screenCapture: pr.screenCapture === true, saveHistory: pr.saveHistory !== false, localOnly: true },
     account: {
       name: typeof a.name === "string" ? a.name.slice(0, 80) : "",
       email: typeof a.email === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email) ? a.email : "",
+    },
+    learning: {
+      enabled: (s.learning as Record<string, any> | undefined)?.enabled !== false,
+      corrections: Array.isArray((s.learning as Record<string, any> | undefined)?.corrections)
+        ? ((s.learning as Record<string, any>).corrections as any[])
+            .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
+            .slice(0, 200)
+            .map((c) => ({ heard: String(c.heard).slice(0, 200), meant: String(c.meant).slice(0, 200), at: Number(c.at) || 0 }))
+        : [],
+    },
+    screenLearning: {
+      enabled: (s.screenLearning as Record<string, any> | undefined)?.enabled === true,
+      notes: Array.isArray((s.screenLearning as Record<string, any> | undefined)?.notes)
+        ? ((s.screenLearning as Record<string, any>).notes as any[])
+            .filter((n) => n && typeof n.text === "string")
+            .slice(0, 200)
+            .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined }))
+        : [],
     },
     history: Array.isArray(s.history)
       ? s.history.filter((h: any) => h && typeof h.request === "string").slice(-200).map((h: any) => ({ at: Number(h.at) || 0, request: String(h.request).slice(0, 500), reply: String(h.reply ?? "").slice(0, 500) }))
