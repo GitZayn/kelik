@@ -16,6 +16,7 @@
  * returns an approved action plan and never fakes having run it.
  */
 import { correctHeardCommand } from "./heard.js";
+import { parseCorrection } from "./learning.js";
 import { predictKelikIntent } from "./kelik-mini.js";
 import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
 export const VOICE_INTERFACE_LANG = "en-US";
@@ -62,6 +63,7 @@ const PC_RULES = [
     [/\b(run|execute)\b.*\b(command|terminal|script|powershell|cmd)\b/i, "run-command", "terminal.run"],
     [/\b(publish|deploy|go live|put .* online)\b/i, "publish", "publish.deploy"],
     [/\b(screenshot|look at (my|the) screen|see (my|the) screen|what is on (my|the) screen)\b/i, "see-screen", "pc.screen.view"],
+    [/\btest (the )?mouse\b/i, "mouse", "pc.mouse"],
     [/\b(click|drag|scroll|move the mouse)\b/i, "mouse", "pc.mouse"],
     [/\b(type|write .* in the|press)\b.*\b(key|keyboard|enter|tab)\b/i, "keyboard", "pc.keyboard"],
     [/\b(create|make|build|design)\b.*\b(website|web site|site|page|shop|store)\b/i, "create-website", "files.write"],
@@ -130,6 +132,16 @@ export function planFromMini(request, intent, slots) {
         case "write_file": return mk("write-file", "files.write", request);
         case "settings": return mk("open-app", "pc.apps.open", "settings");
         case "greeting_help": return { kind: "greeting", request, summary: "Hello. I am Kelik. I can open and close apps, play songs, search, use the mouse, type, and create websites — no key needed. Tell me what to do." };
+        case "test_mouse": return mk("mouse", "pc.mouse", "test mouse");
+        case "test_microphone":
+            return { kind: "greeting", request, summary: "Microphone test: I can hear you. Use the Test my microphone button to see the live level and what I heard." };
+        case "network_devices": return mk("network-devices", "network.access", request);
+        case "take_screenshot": return mk("see-screen", "pc.screen.view", request);
+        case "delete_file": return mk("delete-file", "files.delete", request);
+        case "install_app": return mk("install-software", "install.software", request);
+        case "run_command": return mk("run-command", "terminal.run", request);
+        case "open_and_type":
+            return mk("open-and-type", "pc.keyboard", `${slots.app ?? "notepad"}|${slots.textToType ?? "hello"}`);
         case "stop_listening": return { kind: "stop", request, summary: "Okay, I will stop listening. Tap the microphone when you want me again." };
         default: return null;
     }
@@ -172,7 +184,7 @@ export function parseVoiceIntent(raw) {
             };
         }
     }
-    // Kelik Mini v2 (free/offline) is the default brain for
+    // Kelik Mini v3 (free/offline) is the default brain for
     // everyday commands: no API key needed. Confident intent ->
     // real plan; unsure -> clarification, never silence.
     const mini = predictKelikIntent(request);
@@ -235,6 +247,19 @@ export const NO_PERMISSION_KINDS = new Set([
 export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const session = cloneSession(sessionIn);
     const heard = raw.trim();
+    // Local learning: "nahi, mera matlab X" / "no, I meant X"
+    // teaches Kelik what the last heard words really meant,
+    // then runs X. Servers persist it on this PC only.
+    const meant = parseCorrection(heard);
+    if (meant) {
+        const last = session.log[session.log.length - 1];
+        const turn = handleVoiceUtterance(session, meant, now);
+        return {
+            ...turn,
+            reply: `Samajh gaya — I learned that. ${turn.reply}`,
+            ...(last ? { learnedCorrection: { heard: last.heard, meant } } : {}),
+        };
+    }
     if (session.pendingClarification) {
         const answer = parsePermissionAnswer(heard);
         const pending = session.pendingClarification;
@@ -243,7 +268,10 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
             const plan = pending.plan;
             if (!plan.scope || NO_PERMISSION_KINDS.has(plan.kind)) {
                 session.approved.push(plan);
-                return finish(session, heard, `Okay. ${plan.summary}`, plan, { readyToRun: Boolean(plan.scope) });
+                return finish(session, heard, `Okay. ${plan.summary}`, plan, {
+                    readyToRun: Boolean(plan.scope),
+                    learnedCorrection: { heard: pending.heard, meant: plan.request },
+                });
             }
             session.pending = plan;
             return finish(session, heard, `${plan.summary} Say yes to allow this once, or no.`, plan, { needsPermission: true });
@@ -362,24 +390,42 @@ export function voiceInterfaceHtml(version = "") {
   .hint{color:#7186a0;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
   .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
   .topbar a{color:#7ee2b8;font-weight:600;text-decoration:none;padding:8px}
+  #engineLine{color:#7ee2b8;font-size:14px;font-weight:600;text-align:center;margin:0 0 14px;max-width:560px}
+  #testMic,#testMouse{margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer}
+  #levelWrap{display:none;width:100%;max-width:560px;height:14px;background:#16213a;border-radius:8px;overflow:hidden;margin-top:10px}
+  #levelBar{height:100%;width:0%;background:#04aa6d;transition:width .08s}
 </style>
 </head>
 <body>
 <div class="topbar"><a href="/settings">Settings</a></div>
 <h1>Kelik Voice</h1>
 <p class="sub">Just say “Kelik, play a song” — always listening, no tap needed.<br>Everyday things run straight away. Kelik only asks first for risky things.</p>
+<div id="engineLine">Kelik${version ? ` ${version}` : ""} · Listening engine: checking…</div>
 <button id="mic" aria-label="Tap and speak">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
   <span id="micLabel">Listening for “Kelik”</span>
 </button>
 <div id="status">Listening. Say “Kelik”, then tell me what to do.</div>
 <div id="heard"></div>
+<div class="row" style="justify-content:center"><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button></div>
+<div id="levelWrap"><div id="levelBar"></div></div>
+<div id="screenLearnBar" style="display:none;background:#5a2430;border:1px solid #a33;border-radius:12px;padding:10px 14px;max-width:560px;width:100%;margin-top:12px;font-weight:700">● Kelik is learning from your screen (this PC only). <button id="screenLearnStop" type="button" style="margin-left:8px;padding:6px 12px;border-radius:8px;border:0;background:#fff;color:#5a2430;font-weight:700;cursor:pointer">Stop</button></div>
+<div class="row" style="justify-content:center"><button id="screenLearnToggle" type="button" style="margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer">Learn from my screen: OFF</button></div>
 <section id="card" aria-live="polite">
   <h2>Kelik needs your permission</h2>
   <p id="cardText"></p>
   <div class="row">
     <button class="act" data-answer="once">Allow once</button>
     <button class="act deny" data-answer="deny">Deny</button>
+  </div>
+</section>
+<section id="secureCard" style="display:none;background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px;width:100%;margin:18px 0" aria-live="polite">
+  <h2 style="margin:0 0 8px">Secure entry — you type it yourself</h2>
+  <p style="color:#c8d4e4;margin:0 0 12px">Kelik never types passwords into websites and never stores them. Type it here only to check what you are entering, then type it yourself in Kelik Browser on the login page. What you type in this card is not sent anywhere and is cleared when you close the card.</p>
+  <input id="secureInput" type="password" autocomplete="off" placeholder="Type password here (masked)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px;margin-bottom:10px">
+  <div class="row">
+    <button class="act" id="secureBrowser" type="button">Open Kelik Browser — I will log in myself</button>
+    <button class="act deny" id="secureClose" type="button">Clear and close</button>
   </div>
 </section>
 <form id="typeForm"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
@@ -425,6 +471,7 @@ function send(payload,heard){
       awaitingPermission=!!(data.needsPermission&&data.card);
       show(heard,data.reply);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
+      if(/password|log ?in|sign ?in/i.test(data.reply||"")){document.getElementById("secureCard").style.display="block"}
       return speak(data.reply);
     })
     .catch(function(){
@@ -457,8 +504,12 @@ function handleHeard(raw){
     // silently ignoring "close Chrome" feels like not hearing.
     // Anything else is background speech: ignore, keep listening.
     if(/^(open|close|shut|quit|play|put on|search|google|create|make|build|click|scroll|type|press|move|hello|hi|salam|help|stop listening)\b/i.test(text)||/\b(kholo|band karo|chalao|likho)\b/i.test(text))return ask(text);
-    var clarify="I heard: "+text+". Did you mean a Kelik command? Say "+wakeWord()+", then open Chrome, close Chrome, or play Pasoori.";
-    statusEl.textContent=clarify;show(text,clarify);return speak(clarify);
+    // Noise gate: background/garbage speech with no wake word
+    // and no clear command gets NO spoken reply and no log turn
+    // (Zain's PC: every noise utterance was answered). It is
+    // shown small as heard text only, and listening continues.
+    statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do.";
+    return Promise.resolve();
   }
   var command=text.slice(idx+wakeLen).replace(/^[\s,.:;!-]+/,"").trim();
   if(!command){awaitingCommand=true;statusEl.textContent="Yes? Tell me what to do.";return speak("Yes?")}
@@ -502,16 +553,16 @@ function nativeListenOnce(){
     .catch(function(){return{unavailable:true}});
 }
 function listenLoop(){
-  if(loopRunning)return;loopRunning=true;
+  if(loopRunning)return;loopRunning=true;var gen=loopGen;
   function step(){
-    if(!continuous){loopRunning=false;return}
+    if(!continuous||gen!==loopGen){loopRunning=false;return}
     var next=nativeMode===false?browserListenOnce():nativeListenOnce();
     next.then(function(out){
       if(out.unavailable&&nativeMode!==false){nativeMode=false;return browserListenOnce()}
       if(out.text)nativeMode=nativeMode===null?true:nativeMode;
       return out;
     }).then(function(out){
-      if(!continuous){loopRunning=false;return}
+      if(!continuous||gen!==loopGen){loopRunning=false;return}
       if(out.blocked){statusEl.textContent=out.error+" Kelik keeps trying — fix the microphone and just speak.";setTimeout(step,6000);return}
       var p=out.text?handleHeard(out.text):Promise.resolve();
       return p.then(function(){setTimeout(step,50)});
@@ -523,14 +574,173 @@ function startContinuous(){
   if(voicePrefs.microphone===false){statusEl.textContent="Microphone is off in Settings. Turn it on there, or type below.";return}
   continuous=true;setMicLabel();
   statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do.";
-  listenLoop();
+  if(whisperMode&&micStream)return;
+  bootEngine();
 }
 function stopContinuous(){
-  continuous=false;awaitingCommand=false;setMicLabel();
+  continuous=false;awaitingCommand=false;loopGen++;whisperMode=false;setMicLabel();
+  if(!testMode)stopCapture();
   if(rec&&recRunning)try{rec.stop()}catch(e){}
   statusEl.textContent="Microphone off. Tap it to start listening again.";
 }
 mic.addEventListener("click",function(){continuous?stopContinuous():startContinuous()});
+var engineLine=document.getElementById("engineLine"),levelWrap=document.getElementById("levelWrap"),levelBar=document.getElementById("levelBar");
+var loopGen=0,whisperMode=false,testMode=false,micStream=null,audioCtx=null,analyser=null,processor=null;
+var speaking=false,speechChunks=[],silenceMs=0,speechMs=0,noiseFloor=0.01,transcribing=false,lastHeardText="";
+function setEngineLine(text){if(engineLine)engineLine.textContent=text}
+function versionLabel(){var m=/Kelik Voice ([0-9.]+)/.exec(document.title);return m?("Kelik "+m[1]):"Kelik"}
+function encodeWav(chunks,sampleRate){
+  var total=0,i;for(i=0;i<chunks.length;i++)total+=chunks[i].length;
+  var ratio=sampleRate/16000,outLen=Math.floor(total/ratio),pcm=new Int16Array(outLen),pos=0;
+  var flat=new Float32Array(total),off=0;for(i=0;i<chunks.length;i++){flat.set(chunks[i],off);off+=chunks[i].length}
+  for(i=0;i<outLen;i++){var v=flat[Math.floor(i*ratio)]||0;v=Math.max(-1,Math.min(1,v));pcm[i]=v<0?v*32768:v*32767}
+  var buf=new ArrayBuffer(44+pcm.length*2),view=new DataView(buf);
+  function wstr(o,t){for(var j=0;j<t.length;j++)view.setUint8(o+j,t.charCodeAt(j))}
+  wstr(0,"RIFF");view.setUint32(4,36+pcm.length*2,true);wstr(8,"WAVEfmt ");view.setUint32(16,16,true);
+  view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,16000,true);view.setUint32(28,32000,true);
+  view.setUint16(32,2,true);view.setUint16(34,16,true);wstr(36,"data");view.setUint32(40,pcm.length*2,true);
+  for(i=0;i<pcm.length;i++)view.setInt16(44+i*2,pcm[i],true);
+  var bytes=new Uint8Array(buf),bin="";for(i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return btoa(bin);
+}
+function transcribeUtterance(chunks,sampleRate){
+  if(transcribing||!chunks.length)return;
+  transcribing=true;statusEl.textContent="Heard you — understanding…";
+  fetch("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(chunks,sampleRate)})})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      transcribing=false;
+      if(d&&d.text){
+        lastHeardText=d.text;heardEl.textContent="You said: "+d.text;
+        if(testMode){statusEl.textContent="Microphone test heard: "+d.text;show(d.text,"Microphone test: I heard that clearly.");return}
+        if(continuous)handleHeard(d.text);
+      }else if(testMode){
+        statusEl.textContent="Microphone test: I did not hear words. Speak close to the microphone and try again.";
+      }else if(continuous){
+        statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do.";
+      }
+    })
+    .catch(function(){transcribing=false;if(testMode)statusEl.textContent="Microphone test could not transcribe. The hearing engine may still be downloading."});
+}
+function stopCapture(){
+  if(processor){try{processor.disconnect()}catch(e){}processor=null}
+  if(analyser){try{analyser.disconnect()}catch(e){}analyser=null}
+  if(micStream){micStream.getTracks().forEach(function(t){t.stop()});micStream=null}
+  if(audioCtx){try{audioCtx.close()}catch(e){}audioCtx=null}
+  speaking=false;speechChunks=[];
+}
+function startCapture(){
+  if(micStream)return Promise.resolve(true);
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return Promise.resolve(false);
+  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
+    .then(function(stream){
+      micStream=stream;
+      audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+      var source=audioCtx.createMediaStreamSource(stream);
+      analyser=audioCtx.createAnalyser();analyser.fftSize=512;source.connect(analyser);
+      processor=audioCtx.createScriptProcessor(4096,1,1);
+      source.connect(processor);processor.connect(audioCtx.destination);
+      var rate=audioCtx.sampleRate;
+      processor.onaudioprocess=function(e){
+        var input=e.inputBuffer.getChannelData(0),sum=0,i;
+        for(i=0;i<input.length;i++)sum+=input[i]*input[i];
+        var rms=Math.sqrt(sum/input.length);
+        if(levelBar)levelBar.style.width=Math.min(100,Math.round(rms*420))+"%";
+        if(busy||transcribing||(!continuous&&!testMode))return;
+        var frameMs=input.length/rate*1000;
+        if(!speaking){
+          noiseFloor=noiseFloor*0.95+rms*0.05;
+          if(rms>Math.max(0.018,noiseFloor*3.2)){speaking=true;speechChunks=[new Float32Array(input)];speechMs=frameMs;silenceMs=0}
+          return;
+        }
+        speechChunks.push(new Float32Array(input));speechMs+=frameMs;
+        if(rms<Math.max(0.012,noiseFloor*2))silenceMs+=frameMs;else silenceMs=0;
+        if((silenceMs>800&&speechMs>350)||speechMs>12000){
+          var chunks=speechChunks;speaking=false;speechChunks=[];silenceMs=0;speechMs=0;
+          transcribeUtterance(chunks,rate);
+        }
+      };
+      return true;
+    })
+    .catch(function(){return false});
+}
+function startWhisper(){
+  return startCapture().then(function(ok){
+    if(!ok){
+      setEngineLine(versionLabel()+" · Listening engine: Windows fallback (microphone capture was blocked)");
+      statusEl.textContent="Microphone is blocked for Kelik. Allow it in Windows Settings, Privacy and security, Microphone — Kelik keeps trying with the fallback.";
+      whisperMode=false;listenLoop();return false;
+    }
+    whisperMode=true;
+    setEngineLine(versionLabel()+" · Listening engine: Whisper base.en (offline, on this PC)");
+    statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do.";
+    return true;
+  });
+}
+function pollEngineInstall(){
+  fetch("/api/engine").then(function(r){return r.json()}).then(function(d){
+    if(d&&d.installed){
+      loopGen++;whisperMode=false;
+      if(continuous)startWhisper();
+      return;
+    }
+    if(d&&d.installing){
+      setEngineLine(versionLabel()+" · Downloading hearing engine… "+(d.percent||0)+"% · Windows fallback listening meanwhile");
+      setTimeout(pollEngineInstall,1200);return;
+    }
+    if(d&&d.error){
+      setEngineLine(versionLabel()+" · Listening engine: Windows fallback (hearing engine download failed: "+d.error+")");
+      return;
+    }
+    setTimeout(pollEngineInstall,1200);
+  }).catch(function(){setTimeout(pollEngineInstall,3000)});
+}
+function bootEngine(){
+  fetch("/api/engine").then(function(r){return r.json()}).then(function(d){
+    if(d&&d.installed){if(continuous)startWhisper();return}
+    if(d&&d.available){
+      setEngineLine(versionLabel()+" · Downloading hearing engine (about "+(d.downloadMb||69)+" MB, once)… Windows fallback listening meanwhile");
+      fetch("/api/engine/install",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){});
+      listenLoop();pollEngineInstall();return;
+    }
+    setEngineLine(versionLabel()+" · Listening engine: browser speech");
+    listenLoop();
+  }).catch(function(){
+    setEngineLine(versionLabel()+" · Listening engine: browser speech");
+    listenLoop();
+  });
+}
+function refreshScreenLearn(){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
+  var on=!!(s.screenLearning&&s.screenLearning.enabled);
+  document.getElementById("screenLearnBar").style.display=on?"block":"none";
+  document.getElementById("screenLearnToggle").textContent="Learn from my screen: "+(on?"ON — tap to stop":"OFF");
+}).catch(function(){})}
+function setScreenLearn(on){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
+  s.screenLearning=s.screenLearning||{enabled:false,notes:[]};s.screenLearning.enabled=on;
+  return fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(s)});
+}).then(refreshScreenLearn).catch(function(){})}
+document.getElementById("screenLearnToggle").addEventListener("click",function(){
+  var on=document.getElementById("screenLearnBar").style.display!=="block";setScreenLearn(on);});
+document.getElementById("screenLearnStop").addEventListener("click",function(){setScreenLearn(false)});
+refreshScreenLearn();
+document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none"});
+document.getElementById("secureBrowser").addEventListener("click",function(){document.getElementById("secureInput").value="";window.open("/browser","_blank")});
+document.getElementById("testMic").addEventListener("click",function(){
+  testMode=!testMode;
+  levelWrap.style.display=testMode?"block":"none";
+  this.textContent=testMode?"Stop microphone test":"Test my microphone";
+  if(testMode){
+    statusEl.textContent="Microphone test: speak now. The bar should move, then Kelik shows what it heard.";
+    heardEl.textContent=lastHeardText?("Last heard: "+lastHeardText):"";
+    startCapture().then(function(ok){if(!ok)statusEl.textContent="Microphone is blocked or missing. Check Windows Settings, Privacy and security, Microphone."});
+  }else{
+    statusEl.textContent=continuous?("Listening. Say “"+wakeWord()+"”, then tell me what to do."):"Tap the microphone to start listening.";
+    if(!continuous)stopCapture();
+  }
+});
+document.getElementById("testMouse").addEventListener("click",function(){
+  ask("test mouse");
+});
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   if(s&&s.voice)voicePrefs=s.voice;
   if(voicePrefs.continuous===false||voicePrefs.microphone===false){continuous=false;setMicLabel();statusEl.textContent="Tap the microphone and speak English.";return}

@@ -63,6 +63,9 @@ Tools:
 - open_url {target:"youtube.com"} / search_web {text:"query"} / play_song {text:"Pasoori"}
 - read_file {target:"notes.txt"} / write_file {target:"note.txt",text:"content"}
 - run_command {text:"exact command"} / delete_file {target:"file.txt"} / install {target:"VLC"} — risky, Kelik asks the user first
+- read_page {} — read Kelik Browser page title + text (when Browser = Kelik Browser)
+- click_text {text:"Sign in"} — click a link/button by its visible text in Kelik Browser
+- type_in_page {text} — type into the focused field in Kelik Browser. Never passwords.
 - wait {seconds:2}
 - say {text} — answer a question with no PC action, then done next
 - ask_user {text} — only when truly blocked and the user must decide
@@ -80,6 +83,7 @@ const TOOLS = new Set([
     "type", "key", "open_app", "close_app", "open_url", "search_web",
     "play_song", "read_file", "write_file", "run_command", "delete_file",
     "install", "wait", "say", "ask_user", "done",
+    "read_page", "click_text", "type_in_page",
 ]);
 const clampCoord = (v) => typeof v === "number" && Number.isFinite(v) ? Math.min(1000, Math.max(0, Math.round(v))) : undefined;
 /** Parse + validate one model reply into a safe action. */
@@ -115,7 +119,7 @@ export const RISKY_TOOLS = new Set(["run_command", "delete_file", "install"]);
 const NEVER_RUN = /(\bformat\s+[a-z]:|\bdel\s+\/[sq]\b|\brm\s+-rf\s+\/|\bshutdown\b|\brestart-computer\b|\bstop-computer\b|\bmkfs\b|\bdiskpart\b)/i;
 /** Hard safety gate before any action reaches the PC. */
 export function agentSafetyBlock(action) {
-    if (action.tool === "type" && action.text && /\b(password|passwd|card number|cvv|otp|pin code)\b/i.test(action.text)) {
+    if ((action.tool === "type" || action.tool === "type_in_page") && action.text && /\b(password|passwd|card number|cvv|otp|pin code)\b/i.test(action.text)) {
         return "Kelik never types passwords, card numbers or codes. Please type that part yourself.";
     }
     if (action.tool === "run_command" && action.text && NEVER_RUN.test(action.text)) {
@@ -217,6 +221,70 @@ async function askModel(cfg, turn, fetchImpl) {
                 : `${cfg.provider} could not answer (error ${res.status}). ${detail}`);
     }
     return extractModelText(cfg.provider, await res.json());
+}
+/**
+ * Settings -> Model -> "Test API": one tiny real call to the
+ * chosen provider ("Reply with exactly: OK") so the user sees
+ * plainly whether provider + model + key work, before asking
+ * Kelik to do real work. Never returns the raw key.
+ */
+export async function testModelApi(settings, options = {}) {
+    const started = Date.now();
+    const rawProvider = (settings.model.provider || "").trim().toLowerCase();
+    const key = (settings.model.apiKey || "").trim()
+        || (settings.model.apiKeyReference ? (process.env[settings.model.apiKeyReference] || "") : "");
+    const base = {
+        provider: rawProvider || "kelik-mini",
+        model: (settings.model.name || "").trim(),
+        keySaved: Boolean(key),
+        ...(key ? { keyHint: `••••${key.slice(-4)}` } : {}),
+    };
+    const done = (status, message, reply) => ({
+        ok: status === "working", status, ...base,
+        model: base.model || DEFAULT_MODELS[base.provider] || "",
+        message, ms: Date.now() - started, ...(reply ? { reply } : {}),
+    });
+    if (!rawProvider || rawProvider === "kelik-mini" || rawProvider === "kelik mini") {
+        return done("no-provider", "No external provider is selected — Kelik Mini (free, offline) is active, so there is no API to test. Choose Gemini or Groq above, paste a free key, then test.");
+    }
+    const cfg = modelConfig(settings);
+    if (!cfg) {
+        return done("no-key", `No API key is saved for ${rawProvider} yet. Paste your key above, save, then press Test API again. Gemini and Groq keys are free.`);
+    }
+    base.provider = cfg.provider;
+    base.model = cfg.name;
+    const req = buildModelRequest(cfg, {
+        goal: "Reply with exactly: OK", history: [], screenshot: null,
+    });
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    const timeoutMs = options.timeoutMs ?? 20_000;
+    try {
+        const res = await Promise.race([
+            fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
+        ]);
+        if (res.ok) {
+            const text = extractModelText(cfg.provider, await res.json()).trim();
+            return done("working", `API is working. ${cfg.provider} / ${cfg.name} answered in ${((Date.now() - started) / 1000).toFixed(1)}s. Kelik can use this model as its brain.`, text.slice(0, 120));
+        }
+        const detail = (await res.text().catch(() => "")).slice(0, 200);
+        if (res.status === 401 || res.status === 403) {
+            return done("wrong-key", `${cfg.provider} refused the saved key (error ${res.status}). The key is wrong, expired, or for a different provider. Paste the correct key above and test again.`);
+        }
+        if (res.status === 429) {
+            return done("quota", `${cfg.provider} accepted the key but says the free limit / quota is used up for now (error 429). Wait a little, or check your plan with ${cfg.provider}.`);
+        }
+        if (res.status === 404) {
+            return done("error", `${cfg.provider} could not find model "${cfg.name}" (error 404). Check the model name above, or leave it blank for the default.`);
+        }
+        return done("error", `${cfg.provider} answered with error ${res.status}. ${detail}`.trim());
+    }
+    catch (err) {
+        const timedOut = err instanceof Error && err.message === "timeout";
+        return done("network", timedOut
+            ? `${cfg.provider} did not answer within ${Math.round(timeoutMs / 1000)}s. Check your internet connection and test again.`
+            : `Could not reach ${cfg.provider}. Check your internet connection and test again. (${err instanceof Error ? err.message : String(err)})`);
+    }
 }
 /**
  * The real agent loop. `host` is the hands/eyes on this PC.
