@@ -17,8 +17,7 @@
  * Honest contract, same as the CLI: an approved PC action is
  * returned as a plan for the host. Nothing here runs PC actions
  * and nothing pretends one ran. Permission decisions stay in the
- * voice session (deny by default, Allow once / This session /
- * Always / Deny).
+ * voice session (deny by default, Allow once / Deny, once only).
  */
 const { createServer } = require("node:http");
 

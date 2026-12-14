@@ -4,7 +4,7 @@
  *
  * One window, named Kelik, showing the Kelik Voice interface:
  * tap the microphone, speak English, Kelik answers out loud and
- * asks permission (Allow once / This session / Always / Deny)
+ * asks permission (Allow once / Deny, once only)
  * before using your PC. The interface and session logic are the
  * same modules `kelik voice-app` serves — loaded from the Kelik
  * build (dist/agent/voice-interface.js), never copied here, so
@@ -26,6 +26,7 @@ const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs"
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
+const { executePlan } = require("./execute.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
@@ -148,16 +149,22 @@ function listNetworkDevices() {
     dialog.showMessageBox(mainWindow || undefined, { type: "info", title: "Devices on your network", message: ips.length ? `${ips.length} device(s) on your network` : "No devices found yet", detail: ips.length ? ips.join("\n") + "\n\nKelik can see name/IP/online only — never inside other devices." : "Connect to your Wi-Fi and try again." });
   });
 }
-function runApprovedPlan(plan) {
-  // Only runs after the permission card was allowed.
-  if (plan.kind === "play-song") {
-    const q = encodeURIComponent(String(plan.target || plan.request || "Pakistani song").replace(/^play\s+/i, ""));
-    shell.openExternal(`https://www.youtube.com/results?search_query=${q}`);
-    notify("Kelik finished", "Opening YouTube in your browser.");
-  } else if (plan.kind === "network-devices") listNetworkDevices();
-  else if (plan.kind === "see-screen") captureScreen();
-  else if (plan.kind === "mouse") notify("Kelik", "Mouse control needs the host agent; Kelik will not pretend it clicked.");
-  else notify("Kelik", "Approved. The host agent will run this plan.");
+async function runApprovedPlan(plan) {
+  // Only runs after the permission card was allowed. Real
+  // execution on this computer; honest failure messages.
+  try {
+    const result = await executePlan(plan, {
+      openExternal: (url) => shell.openExternal(url),
+      trashItem: (file) => shell.trashItem(file),
+      showMessage: (title, message, detail) =>
+        dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),
+      captureScreen,
+      listNetworkDevices,
+    });
+    notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
+  } catch (error) {
+    notify("Kelik could not do that", String(error && error.message || error));
+  }
 }
 
 function createWindow() {

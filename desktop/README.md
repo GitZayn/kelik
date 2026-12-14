@@ -3,7 +3,7 @@
 Kelik as a desktop app: one window named **Kelik** with the Kelik
 Voice interface inside. Tap the microphone, speak English, Kelik
 answers out loud. Before Kelik uses your PC it always asks —
-Allow once / This session / Always / Deny, by button or by voice.
+Allow once / Deny by button or by voice — permission is once only, Kelik asks again next time.
 Nothing touches your computer without your grant, and an approved
 action is handed to the host as a plan; the app never pretends an
 action ran. Your voice session, permissions and data stay on your

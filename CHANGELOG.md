@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.20.36] — Real execution + permission once only (2026-12-14)
+
+- **Approved voice plans really execute** (`desktop/execute.cjs`): open apps (Chrome, Edge, Notepad, Calculator, Explorer, VS Code, Word/Excel/PowerPoint, Paint, Settings, Terminal, Spotify, WhatsApp and more, per-OS), open websites, web search, YouTube songs, read files (shown in a dialog), write notes in Documents without overwriting, delete to the Recycle Bin, run commands with real output shown, install software with winget on Windows, create a real website starter in Documents/Kelik Websites and open it, Windows mouse click and keyboard typing. Publish opens Studio (hosting login stays yours). Passwords/logins and payments are always refused. Every failure is reported honestly — nothing is faked as done.
+- **Permission once only**: the permission card is Allow once / Deny only (This session and Always removed); spoken "always allow" / "yes for this session" still grant once only; the grant is consumed immediately so the next action asks again. Settings permission length is locked to once only.
+
 ## [3.20.35] — Desktop voice hears + Settings inside Kelik (2026-12-14)
 
 - **Voice not hearing, fixed for real**: the desktop app relied on Chromium Web Speech recognition, which exists as an object in Electron but has no speech service behind it — every listen failed with a network error and Kelik heard nothing. On Windows the app now listens with Windows' built-in speech recognizer (`System.Speech`, the Windows dictation engine) via `POST /api/listen`: free, offline, no key, one utterance per microphone tap, requested culture first (en-US) with fallback to any installed recognizer. Plain-English errors for no speech, missing recognizer and blocked microphone (Windows Settings → Privacy and security → Microphone). macOS/Linux fall back to browser speech (`kelik voice-app` in Chrome/Edge) or typing, and the page says so honestly instead of pretending to listen.

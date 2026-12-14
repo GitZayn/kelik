@@ -1,0 +1,272 @@
+"use strict";
+/**
+ * Real execution of approved Kelik Voice plans (3.20.36).
+ *
+ * This runs ONLY after the permission card was allowed (deny by
+ * default in the voice session). Every kind either really runs
+ * on this computer or says plainly why it cannot — Kelik never
+ * pretends an action ran. Passwords and payments are never
+ * entered by Kelik, even with permission.
+ */
+const { execFile: defaultExecFile } = require("node:child_process");
+const fsDefault = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const APPS = {
+  win32: {
+    chrome: ["cmd", ["/c", "start", "", "chrome"]],
+    "google chrome": ["cmd", ["/c", "start", "", "chrome"]],
+    edge: ["cmd", ["/c", "start", "", "msedge"]],
+    firefox: ["cmd", ["/c", "start", "", "firefox"]],
+    notepad: ["notepad.exe", []],
+    calculator: ["calc.exe", []],
+    calc: ["calc.exe", []],
+    explorer: ["explorer.exe", []],
+    "file explorer": ["explorer.exe", []],
+    files: ["explorer.exe", []],
+    vscode: ["cmd", ["/c", "start", "", "code"]],
+    "visual studio code": ["cmd", ["/c", "start", "", "code"]],
+    code: ["cmd", ["/c", "start", "", "code"]],
+    word: ["cmd", ["/c", "start", "", "winword"]],
+    excel: ["cmd", ["/c", "start", "", "excel"]],
+    powerpoint: ["cmd", ["/c", "start", "", "powerpnt"]],
+    paint: ["mspaint.exe", []],
+    settings: ["cmd", ["/c", "start", "", "ms-settings:"]],
+    terminal: ["cmd", ["/c", "start", "", "wt"]],
+    powershell: ["cmd", ["/c", "start", "", "powershell"]],
+    cmd: ["cmd", ["/c", "start", "", "cmd"]],
+    spotify: ["cmd", ["/c", "start", "", "spotify:"]],
+    whatsapp: ["cmd", ["/c", "start", "", "whatsapp:"]],
+  },
+  darwin: {
+    chrome: ["open", ["-a", "Google Chrome"]],
+    "google chrome": ["open", ["-a", "Google Chrome"]],
+    safari: ["open", ["-a", "Safari"]],
+    firefox: ["open", ["-a", "Firefox"]],
+    calculator: ["open", ["-a", "Calculator"]],
+    finder: ["open", ["-a", "Finder"]],
+    files: ["open", ["-a", "Finder"]],
+    vscode: ["open", ["-a", "Visual Studio Code"]],
+    code: ["open", ["-a", "Visual Studio Code"]],
+    terminal: ["open", ["-a", "Terminal"]],
+    spotify: ["open", ["-a", "Spotify"]],
+    whatsapp: ["open", ["-a", "WhatsApp"]],
+    settings: ["open", ["-a", "System Settings"]],
+  },
+  linux: {
+    chrome: ["google-chrome", []],
+    "google chrome": ["google-chrome", []],
+    firefox: ["firefox", []],
+    calculator: ["gnome-calculator", []],
+    files: ["xdg-open", [os.homedir()]],
+    explorer: ["xdg-open", [os.homedir()]],
+    vscode: ["code", []],
+    code: ["code", []],
+    terminal: ["xterm", []],
+    spotify: ["spotify", []],
+  },
+};
+
+function cleanTarget(plan) {
+  return String(plan.target || plan.request || "").trim();
+}
+
+function run(execFile, file, args, timeout = 30000) {
+  return new Promise((resolve) => {
+    try {
+      execFile(file, args, { timeout, windowsHide: true }, (error, stdout, stderr) => {
+        resolve({
+          ok: !error,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+          error: error ? error.message : "",
+        });
+      });
+    } catch (error) {
+      resolve({ ok: false, stdout: "", stderr: "", error: String(error && error.message || error) });
+    }
+  });
+}
+
+/** Find a named file in home / Documents / Desktop (one level). */
+function findFile(fs, home, name) {
+  const base = path.basename(String(name || "").trim());
+  if (!base) return null;
+  const dirs = [home, path.join(home, "Documents"), path.join(home, "Desktop"), path.join(home, "Downloads")];
+  for (const dir of dirs) {
+    const direct = path.join(dir, base);
+    try { if (fs.existsSync(direct) && fs.statSync(direct).isFile()) return direct; } catch {}
+  }
+  for (const dir of dirs) {
+    try {
+      for (const entry of fs.readdirSync(dir)) {
+        if (entry.toLowerCase() === base.toLowerCase()) {
+          const full = path.join(dir, entry);
+          if (fs.statSync(full).isFile()) return full;
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function slug(text) {
+  return String(text || "my-website").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "my-website";
+}
+
+/**
+ * Execute one approved plan. deps are injected for tests:
+ * { platform, home, fs, execFile, openExternal, trashItem,
+ *   showMessage(title, message, detail), captureScreen,
+ *   listNetworkDevices }
+ * Returns { ok, message } — message is shown to the user.
+ */
+async function executePlan(plan, deps = {}) {
+  const platform = deps.platform || process.platform;
+  const home = deps.home || os.homedir();
+  const fs = deps.fs || fsDefault;
+  const execFile = deps.execFile || defaultExecFile;
+  const openExternal = deps.openExternal || (async () => {});
+  const showMessage = deps.showMessage || (() => {});
+  const target = cleanTarget(plan);
+  const done = (message) => ({ ok: true, message });
+  const fail = (message) => ({ ok: false, message });
+
+  switch (plan.kind) {
+    case "play-song": {
+      const q = encodeURIComponent(target.replace(/^play\s+/i, "") || "Pakistani song");
+      await openExternal(`https://www.youtube.com/results?search_query=${q}`);
+      return done("Opening YouTube in your browser. Press play on the song you want.");
+    }
+    case "open-website": {
+      const url = /^https?:\/\//i.test(target) ? target : `https://${target.replace(/^www\./i, "www.")}`;
+      if (!/\./.test(url)) return fail(`I could not tell which website “${target}” is. Say the full address, like youtube.com.`);
+      await openExternal(url);
+      return done(`Opening ${url} in your browser.`);
+    }
+    case "search-web": {
+      const q = encodeURIComponent(target.replace(/^search( for)?\s+/i, "") || plan.request);
+      await openExternal(`https://www.google.com/search?q=${q}`);
+      return done("Opening your search in the browser.");
+    }
+    case "open-app": {
+      const name = target.toLowerCase().replace(/^the\s+/, "").trim();
+      if (name === "youtube") { await openExternal("https://www.youtube.com"); return done("Opening YouTube in your browser."); }
+      if (name === "gmail") { await openExternal("https://mail.google.com"); return done("Opening Gmail in your browser."); }
+      const table = APPS[platform] || {};
+      const known = table[name];
+      if (known) {
+        const r = await run(execFile, known[0], known[1], 15000);
+        return r.ok ? done(`Opening ${target}.`) : fail(`I could not open ${target}. It may not be installed on this PC.`);
+      }
+      if (platform === "win32") {
+        const r = await run(execFile, "cmd", ["/c", "start", "", target], 15000);
+        return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this PC.`);
+      }
+      if (platform === "darwin") {
+        const r = await run(execFile, "open", ["-a", target], 15000);
+        return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this Mac.`);
+      }
+      const r = await run(execFile, target.split(/\s+/)[0], [], 15000);
+      return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this computer.`);
+    }
+    case "read-file": {
+      const file = findFile(fs, home, target);
+      if (!file) return fail(`I could not find “${target}” in your home, Documents, Desktop or Downloads.`);
+      const text = fs.readFileSync(file, "utf8").slice(0, 4000);
+      showMessage(path.basename(file), file, text || "(the file is empty)");
+      return done(`Opened ${path.basename(file)} for you.`);
+    }
+    case "write-file": {
+      const name = /\.[a-z0-9]+$/i.test(target) ? path.basename(target) : "kelik-note.txt";
+      const dir = path.join(home, "Documents");
+      fs.mkdirSync(dir, { recursive: true });
+      let file = path.join(dir, name);
+      let n = 1;
+      while (fs.existsSync(file)) {
+        const ext = path.extname(name);
+        file = path.join(dir, `${name.slice(0, name.length - ext.length)}-${n}${ext}`);
+        n += 1;
+      }
+      fs.writeFileSync(file, `Created by Kelik Voice\n\nYou asked: ${plan.request}\n`);
+      return done(`Saved ${file}. Kelik never overwrites your files.`);
+    }
+    case "delete-file": {
+      const file = findFile(fs, home, target);
+      if (!file) return fail(`I could not find “${target}”, so nothing was deleted.`);
+      if (typeof deps.trashItem !== "function") return fail("Kelik cannot move files to the Recycle Bin here, so nothing was deleted.");
+      await deps.trashItem(file);
+      return done(`Moved ${path.basename(file)} to the Recycle Bin. You can restore it from there.`);
+    }
+    case "run-command": {
+      const command = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
+      if (!command) return fail("Tell me the exact command to run.");
+      const shellFile = platform === "win32" ? "powershell.exe" : "/bin/sh";
+      const args = platform === "win32" ? ["-NoProfile", "-Command", command] : ["-c", command];
+      const r = await run(execFile, shellFile, args, 60000);
+      const out = (r.stdout + r.stderr).trim().slice(0, 4000);
+      showMessage("Command finished", command, out || (r.ok ? "(no output)" : r.error));
+      return r.ok ? done("Command finished. I showed you the output.") : fail("That command failed. I showed you the error.");
+    }
+    case "install-software": {
+      if (platform === "win32") {
+        const r = await run(execFile, "winget", ["install", "--name", target, "-e", "--accept-source-agreements", "--accept-package-agreements"], 300000);
+        return r.ok ? done(`Installed ${target}.`) : fail(`Windows could not install “${target}”. Check the exact app name and try again.`);
+      }
+      if (platform === "darwin") {
+        const r = await run(execFile, "brew", ["install", target.toLowerCase().replace(/\s+/g, "-")], 300000);
+        return r.ok ? done(`Installed ${target}.`) : fail(`Homebrew could not install “${target}”.`);
+      }
+      return fail("Kelik cannot install software on this system yet. Nothing was installed.");
+    }
+    case "create-website": {
+      const name = slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
+      const dir = path.join(home, "Documents", "Kelik Websites", name);
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, "index.html");
+      if (!fs.existsSync(file)) {
+        const title = name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        fs.writeFileSync(file, `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head>\n<body>\n<h1>${title}</h1>\n<p>Welcome. This website was started by Kelik Voice. Open Kelik Studio to design it properly, then publish when you are happy.</p>\n</body>\n</html>\n`);
+      }
+      await openExternal(`file://${file.replace(/\\/g, "/")}`);
+      return done(`Your website starter is ready at ${file} and open in your browser. Open Kelik Studio to design and publish it.`);
+    }
+    case "publish": {
+      await openExternal("https://kelik-studio.vercel.app/");
+      return done("Publishing needs your website and hosting login, so Kelik opened Studio for you. Kelik never publishes without you seeing it first.");
+    }
+    case "use-login":
+      return fail("Kelik never types your passwords or logs in as you. Open the site and sign in yourself — Kelik can open it for you if you ask.");
+    case "make-payment":
+      return fail("Kelik never makes payments or checks out for you. Your money stays under your control.");
+    case "see-screen":
+      if (typeof deps.captureScreen === "function") { deps.captureScreen(); return done("Taking one screenshot, as you allowed."); }
+      return fail("Screen capture is not available here.");
+    case "network-devices":
+      if (typeof deps.listNetworkDevices === "function") { deps.listNetworkDevices(); return done("Listing the devices on your network."); }
+      return fail("Network device listing is not available here.");
+    case "mouse": {
+      if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
+      const script = [
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); }'",
+        "[KelikMouse]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)",
+        "[KelikMouse]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)",
+      ].join("; ");
+      const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", script], 15000);
+      return r.ok ? done("Clicked where your mouse pointer is.") : fail("Kelik could not click. Nothing was clicked.");
+    }
+    case "keyboard": {
+      if (platform !== "win32") return fail("Typing for you works on Windows for now. Nothing was typed.");
+      const text = target.replace(/^type\s+/i, "").replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
+      if (!text) return fail("Tell me exactly what to type.");
+      const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${text}')`;
+      const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", script], 15000);
+      return r.ok ? done("Typed it for you.") : fail("Kelik could not type that. Nothing was typed.");
+    }
+    default:
+      return fail("Kelik does not know how to run that yet. Nothing was done.");
+  }
+}
+
+module.exports = { executePlan, findFile, APPS };
