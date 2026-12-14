@@ -1,0 +1,11 @@
+/** Kelik AI agent framework (3.20.27): project memory, self-debug,
+ * regression protection, structured contracts, database intelligence,
+ * requirement verification, multi-agent orchestration, security /
+ * performance / dependency audits, visual test planning, automatic
+ * documentation, checkpoint recovery — and PC-use permissions:
+ * the agent never touches the user's computer without a grant. */
+export * from "./types.js";
+export * from "./memory.js";
+export * from "./verify.js";
+export * from "./orchestrate.js";
+export * from "./permissions.js";

@@ -1,0 +1,73 @@
+# Kelik AI — agent development framework
+
+Kelik is two products in one package:
+
+1. **Kelik** — the programming language, compiler, Studio and CMS.
+2. **Kelik AI** — a deterministic agent framework any AI model or
+   coding agent (its own, or an existing one) drives through the
+   library API or MCP (`kelik_agent`, `kelik_permission`). The
+   framework never calls a model itself: the model reasons, Kelik
+   remembers, verifies and guards. That split is the point —
+   hallucinated code, context loss and "done" that isn't done are
+   caught by checks, not by hoping the model behaves.
+
+## What it solves
+
+| Agent problem | Kelik AI answer |
+|---|---|
+| Context loss on big projects | `indexProject` + `createProjectMemory` (symbols, dependencies, architecture, decisions, JSON-persistent) and `contextPack` (ranked, budget-capped relevant files per task) |
+| Hallucinated files/functions/APIs | Index is ground truth; `codeReview` flags dead local links; compiler diagnostics carry machine fixes |
+| Repeated bugs / regression | `regressionBaseline` + `regressionGuard` (accept/reject/rollback verdict), `safeEdit` (guard or automatic rollback), checkpoints |
+| Incomplete implementation | `verifyRequirement` decomposes a requirement (booking, shop, auth, forms…) into evidence checks — honest pass/fail/unknown, complete only when every check passes |
+| Poor debugging | `selfDebug`: reproduce → root-cause grouping → machine fixes → re-verify → regression, with a step log |
+| Architecture drift | `defineContract` / `checkContract` / `scaffoldPage`: structured generation inside declared contracts; `generateDocs` keeps documentation generated from the index |
+| Security holes | `securityAudit` (secrets, eval/innerHTML, SQL concatenation, unescaped input, http resources…), plus PC-use permissions below |
+| Tool/environment failure | `dependencyAudit`, `performanceAudit`, `visualTestPlan` (viewport/overflow/alt/tap-target risks) |
+| Unreliable completion | Requirement verification + regression guard + QA proof records; failed changes roll back |
+
+## Database intelligence
+
+`parseSchema` / `schemaFromProject` read SQL (and project files)
+into tables, columns and foreign keys. `planMigration(from, to)`
+emits statements **and** a rollback plan, flagging destructive
+changes instead of hiding them. `validateQuery` checks tables and
+columns exist, warns on `SELECT *`, and errors on unguarded
+`DELETE`/`UPDATE` and concatenation-shaped injection risk.
+
+## Multi-agent orchestration
+
+`AGENT_ROLES` (planner, developer, debugger, database, security,
+testing), `planTask` builds a deterministic task graph that always
+ends in verification, `createRun` / `completeTask` / `failTask` /
+`retryTask` run it as a state machine (dependents block on failure,
+retry recovers), and `handoff` passes a structured context packet
+between roles — decisions, changed files, evidence, open risks.
+
+## PC-use permissions
+
+The agent never touches the user's computer silently. Every PC
+capability is a named scope with a risk level: `pc.screen.view`,
+`pc.mouse`, `pc.keyboard`, `pc.apps.open`, `files.read`,
+`files.write`, `files.delete`, `terminal.run`, `browser.use`,
+`network.access`, `install.software`, `publish.deploy`,
+`credentials.use`, `payments.make`.
+
+- Deny by default. A request must state its reason in plain
+  English; `permissionPrompt` renders the approval card.
+- Grants: once / session / timed / always, optionally limited to
+  one target (folder, app, command) and one task. Revocable.
+- Denial beats grants until the user grants again.
+- `classifyAction` + `guardAction`: describe the action, get
+  allowed / denied / needs-approval. Unclassified actions are
+  treated as critical. Run nothing unless allowed.
+- Every request, grant, denial, use and revocation is audit-logged.
+  Policies serialize to JSON for storage (e.g. `~/.kelik/permissions.json`).
+
+## Surfaces
+
+- Library: everything above is exported from `kelik` (`src/agent/`).
+- MCP: `kelik_agent` (index/context/debug/requirement/audit/plan/
+  schema/migration/docs) and `kelik_permission`
+  (classify/guard/grant/deny/revoke/list, stateless policy JSON).
+- Works on Kelik projects and on HTML/CSS/JS/PHP/SQL projects —
+  the index, audits and memory are language-agnostic.

@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.20.27] — Kelik AI agent framework + PC-use permissions (2026-12-14)
+
+- **Kelik AI framework** (`src/agent/`, exported from the package, MCP `kelik_agent`): project understanding + long-term memory (index of symbols/dependencies/architecture for Kelik, HTML, CSS, JS, PHP, SQL; JSON-persistent memory with decisions; ranked budget-capped context packs), self-debugging (reproduce → root cause → machine fixes → re-verify), regression protection (baseline + accept/reject/rollback guard, safe edits, checkpoints), structured generation contracts, database intelligence (schema parsing, migrations with rollback plans and destructive-change warnings, query validation), requirement verification (booking/shop/auth/forms decomposed into evidence checks — honest pass/fail/unknown), multi-agent orchestration (planner/developer/debugger/database/security/testing task graphs with blocking, retry and structured handoffs), security/performance/dependency/code-review audits, visual test planning and generated documentation. Deterministic and model-agnostic: any AI model drives it; Kelik remembers, verifies and guards. See docs/KELIK-AI.md.
+- **PC-use permissions** (MCP `kelik_permission`): the agent never uses the user's computer without a grant. Fourteen named scopes (screen, mouse, keyboard, apps, files read/write/delete, terminal, browser, network, installs, publishing, logins, payments) with risk levels, deny-by-default, plain-English approval prompts with a mandatory reason, once/session/timed/always grants optionally limited to one target and task, denial beats grants, revocation, action classification with a one-call guard, and a full audit log. Policies serialize to JSON.
+
 ## [3.20.26] — One Studio, exact words (2026-12-14)
 
 - **Exact parity, word for word**: localhost and hosted Studio now show the same 39 tabs in the same order with the same labels, the same screen headings (one H1 per screen, no repeated or prefixed titles), the same button words and the same placeholders. An exact-words guard test fails if the two Studios drift.

@@ -103,6 +103,8 @@ describe("MCP protocol", () => {
       "kelik_generate",
       "kelik_repair",
       "kelik_qa",
+      "kelik_agent",
+      "kelik_permission",
     ]);
     for (const t of tools) {
       expect(t.description.length).toBeGreaterThan(40);

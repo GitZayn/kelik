@@ -19,6 +19,7 @@ import { hasErrors } from "../diagnostics.js";
 import { expandA11yChecks } from "../proof.js";
 import { isLiveUrlAllowed, isSecretShapedKey } from "../live/model.js";
 import { buildLanguageCard } from "./language-card.js";
+import { contextPack, createPolicy, generateDocs, guardAction, indexProject, parsePolicy, planMigration, planTask, schemaFromProject, securityAudit, performanceAudit, dependencyAudit, codeReview, selfDebug, serializePolicy, verifyRequirement, visualTestPlan, grantPermission, denyPermission, revokePermission, activeGrants, classifyAction, PC_SCOPES, } from "../agent/index.js";
 import { buildProject, generateSite, qaProjectFiles, repairProjectFiles, validateBrief, } from "../engine/index.js";
 /* ------------------------------------------------------------------ */
 /* Shared helpers                                                      */
@@ -609,6 +610,136 @@ async function qaHandler(args) {
     return { data: qaJson(report, args.full === true) };
 }
 /* ------------------------------------------------------------------ */
+/* kelik_agent — Kelik AI framework (3.20.27)                          */
+/* ------------------------------------------------------------------ */
+const agentTool = {
+    name: "kelik_agent",
+    description: "Kelik AI agent framework over a project file map (Kelik, HTML, CSS, JS, PHP, SQL): action index (project understanding: symbols, dependencies, architecture), context (ranked context pack for a task, budget-capped), debug (reproduce, root-cause, machine-fix, re-verify), requirement (verify a requirement like 'add booking' against real evidence, honest pass/fail/unknown), audit (security + performance + dependency + code review + visual plan), plan (multi-agent task graph: planner/developer/debugger/database/security/testing), schema (database schema + relationships), migration (fromSql/toSql -> statements + rollback, destructive flagged), docs (generated project documentation). Deterministic; no model call inside.",
+    inputSchema: {
+        type: "object",
+        properties: {
+            action: { type: "string", enum: ["index", "context", "debug", "requirement", "audit", "plan", "schema", "migration", "docs"] },
+            files: { type: "object", description: "Project file map.", additionalProperties: { type: "string" } },
+            task: { type: "string", description: "Task or requirement text (context/requirement/plan)." },
+            budgetChars: { type: "number" },
+            fromSql: { type: "string" },
+            toSql: { type: "string" },
+        },
+        required: ["action"],
+        additionalProperties: false,
+    },
+};
+function agentHandler(args) {
+    const action = String(args.action ?? "");
+    if (action === "migration") {
+        if (typeof args.fromSql !== "string" || typeof args.toSql !== "string")
+            return invalid("migration needs fromSql and toSql");
+        return { data: { ok: true, ...planMigration(args.fromSql, args.toSql) } };
+    }
+    const files = asFiles(args);
+    if (!files)
+        return invalid("provide files (object) for this action");
+    const task = typeof args.task === "string" ? args.task : "";
+    switch (action) {
+        case "index": return { data: { ok: true, ...indexProject(files) } };
+        case "context": {
+            if (!task)
+                return invalid("context needs task");
+            return { data: { ok: true, ...contextPack(files, task, typeof args.budgetChars === "number" ? args.budgetChars : undefined) } };
+        }
+        case "debug": return { data: { ok: true, ...selfDebug(files) } };
+        case "requirement": {
+            if (!task)
+                return invalid("requirement needs task");
+            return { data: { ok: true, ...verifyRequirement(task, files) } };
+        }
+        case "audit": return { data: { ok: true, security: securityAudit(files), performance: performanceAudit(files), dependencies: dependencyAudit(files), review: codeReview(files), visual: visualTestPlan(files) } };
+        case "plan": {
+            if (!task)
+                return invalid("plan needs task");
+            return { data: { ok: true, tasks: planTask(task, files) } };
+        }
+        case "schema": return { data: { ok: true, ...schemaFromProject(files) } };
+        case "docs": return { data: { ok: true, markdown: generateDocs(files) } };
+        default: return invalid(`unknown agent action: ${action}`);
+    }
+}
+/* ------------------------------------------------------------------ */
+/* kelik_permission — PC-use permissions (3.20.27)                     */
+/* ------------------------------------------------------------------ */
+const permissionTool = {
+    name: "kelik_permission",
+    description: "PC-use permissions: the agent must never use the user's computer (screen, mouse, keyboard, apps, files, terminal, browser, network, installs, publishing, logins, payments) without a user grant. Stateless: pass the stored policy JSON (or omit for a fresh deny-by-default policy), get back the decision plus the updated policy JSON to store. Actions: classify (action text -> scope + risk), guard (classify + check; run the action only when decision is allowed; needs-approval returns the exact prompt to show the user), grant (record the user's yes: once/session/timed/always, optional target/task limits), deny (record the user's no; beats grants), revoke, list (active grants + audit).",
+    inputSchema: {
+        type: "object",
+        properties: {
+            action: { type: "string", enum: ["classify", "guard", "grant", "deny", "revoke", "list"] },
+            policy: { type: "string", description: "Stored policy JSON from a previous call." },
+            text: { type: "string", description: "Action description (classify/guard)." },
+            scope: { type: "string", enum: [...PC_SCOPES] },
+            duration: { type: "string", enum: ["once", "session", "timed", "always"] },
+            minutes: { type: "number" },
+            target: { type: "string" },
+            taskId: { type: "string" },
+            grantId: { type: "string" },
+        },
+        required: ["action"],
+        additionalProperties: false,
+    },
+};
+function permissionHandler(args) {
+    const action = String(args.action ?? "");
+    const text = typeof args.text === "string" ? args.text : "";
+    if (action === "classify") {
+        if (!text)
+            return invalid("classify needs text");
+        return { data: { ok: true, ...classifyAction(text) } };
+    }
+    let policy = createPolicy();
+    if (typeof args.policy === "string" && args.policy.trim()) {
+        try {
+            policy = parsePolicy(args.policy);
+        }
+        catch {
+            return invalid("policy is not valid JSON");
+        }
+    }
+    const scope = typeof args.scope === "string" ? args.scope : undefined;
+    switch (action) {
+        case "guard": {
+            if (!text)
+                return invalid("guard needs text");
+            const r = guardAction(policy, text, { target: typeof args.target === "string" ? args.target : undefined, taskId: typeof args.taskId === "string" ? args.taskId : undefined });
+            return { data: { ok: true, scope: r.scope, why: r.why, decision: r.decision, policy: serializePolicy(r.policy) } };
+        }
+        case "grant": {
+            if (!scope)
+                return invalid("grant needs scope");
+            const r = grantPermission(policy, scope, {
+                duration: args.duration ?? "once",
+                minutes: typeof args.minutes === "number" ? args.minutes : undefined,
+                target: typeof args.target === "string" ? args.target : undefined,
+                taskId: typeof args.taskId === "string" ? args.taskId : undefined,
+            });
+            return { data: { ok: true, grant: r.grant, policy: serializePolicy(r.policy) } };
+        }
+        case "deny": {
+            if (!scope)
+                return invalid("deny needs scope");
+            return { data: { ok: true, policy: serializePolicy(denyPermission(policy, scope)) } };
+        }
+        case "revoke": {
+            const id = typeof args.grantId === "string" ? args.grantId : scope;
+            if (!id)
+                return invalid("revoke needs grantId or scope");
+            return { data: { ok: true, policy: serializePolicy(revokePermission(policy, id)) } };
+        }
+        case "list":
+            return { data: { ok: true, grants: activeGrants(policy), denied: policy.denied, audit: policy.audit } };
+        default: return invalid(`unknown permission action: ${action}`);
+    }
+}
+/* ------------------------------------------------------------------ */
 /* Registry                                                            */
 /* ------------------------------------------------------------------ */
 export const MCP_TOOLS = [
@@ -620,6 +751,8 @@ export const MCP_TOOLS = [
     generateTool,
     repairTool,
     qaTool,
+    agentTool,
+    permissionTool,
 ];
 const HANDLERS = {
     kelik_grammar: grammarHandler,
@@ -630,6 +763,8 @@ const HANDLERS = {
     kelik_generate: generateHandler,
     kelik_repair: repairHandler,
     kelik_qa: qaHandler,
+    kelik_agent: agentHandler,
+    kelik_permission: permissionHandler,
 };
 export async function callTool(name, args) {
     const handler = HANDLERS[name];

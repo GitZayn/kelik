@@ -118,3 +118,5 @@ export { SLUG_PATTERN, postDisplayStatus, DISPLAY_STATUS_LABELS, searchPosts, fi
 export { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey, validateReminderConfig, parseReminderConfig, dueReminders, markReminderSent, markRemindersSent, reminderMessage, reminderEndpointProblem, reminderPayload, sendDueReminders, sendBookingReminders, } from "./studio/booking.js";
 export { cleanAbsoluteHref, cleanAbsoluteUrl, cleanPageHref, cleanPagePath, legacyPagePath, legacyRedirectHtml, pageOutputPath, rewriteCleanUrls, rewriteReference } from "./urls.js";
 export { isLiveApiUrlAllowed, liveApiScript } from "./live/api-runtime.js";
+// Kelik AI agent framework (3.20.27) + PC-use permissions.
+export * from "./agent/index.js";
