@@ -117,6 +117,31 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       readBody(req, async (body) => {
         try {
           const data = JSON.parse(body || "{}");
+          // Real agent first: when a model brain is configured,
+          // the goal goes to the brain (screenshot -> think ->
+          // mouse/keyboard -> check), not the shortcut parser.
+          // handled:false (no model / greeting) falls through to
+          // the voice session below, honestly.
+          if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim()) {
+            try {
+              const agent = await options.runAgent(data.text.trim());
+              if (agent && agent.handled) {
+                json(res, 200, {
+                  reply: agent.message,
+                  execution: { ok: agent.ok, message: agent.message },
+                  needsPermission: false, readyToRun: agent.ok,
+                  plan: { kind: "agent", request: data.text.trim(), summary: agent.message },
+                  steps: agent.steps || [], card: null,
+                });
+                return;
+              }
+              if (agent && agent.reason === "no-model" && agent.message) {
+                // Still try shortcuts for simple things; the
+                // no-model note is appended when they cannot help.
+                data.noModelMessage = agent.message;
+              }
+            } catch { /* fall through to shortcuts */ }
+          }
           const turn =
             typeof data.answer === "string" && data.answer
               ? voice.answerVoicePermission(
@@ -143,6 +168,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             }
             if (execution && typeof execution.message === "string") {
               reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
+            }
+            if (turn.plan && turn.plan.kind === "unknown" && data.noModelMessage) {
+              reply = data.noModelMessage;
             }
           }
           json(res, 200, {

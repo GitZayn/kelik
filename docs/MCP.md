@@ -83,7 +83,7 @@ negotiates protocol revisions 2024-11-05, 2025-03-26 and 2025-06-18.
 | `kelik_compile` | Compile `source` (one page) or `files` (project map incl. `kelik.json`) → ok, byte/gzip/request stats, proof summary, structured diagnostics with fixes. Any error ⇒ `ok: false`, no output — never partial success. `output: "full"` adds the HTML. |
 | `kelik_verify` | Recompute a document's embedded proof record: PASS/FAIL per claim (bytes, budget, mirror parity, a11y, security scans). |
 | `kelik_explain` | Explain a diagnostic `code` (e.g. `KL3022`), a `construct` (e.g. `CAROUSEL`), or walk through `source`. |
-| `kelik_generate` | Full Generation Engine from a business `brief`: validate → generate → repair → QA → compiled summary. Missing data becomes owner TODOs — prices are never invented. |
+| `kelik_generate` | Full Generation Engine from a business `brief`: validate → generate → repair → QA → compiled summary, plus a downloadable ZIP attachment (compiled site + editable sources + attached images/files) as an embedded resource. Missing data becomes owner TODOs — prices are never invented. |
 | `kelik_repair` | Apply compiler-issued fixes until clean; returns repaired source and what changed. |
 | `kelik_agent` | Kelik AI framework: project index/memory context, self-debug, requirement verification, security/performance/dependency/review/visual audits, multi-agent plan, schema, migration with rollback, generated docs. See KELIK-AI.md. |
 | `kelik_permission` | PC-use permissions: classify/guard/grant/deny/revoke/list. Deny by default; the agent never uses the user's PC without a grant. |
@@ -181,3 +181,38 @@ applies automatically.
 
 See also: `docs/SPEC.md` §13.10 (normative), `docs/AGENTS.md`
 (the agent workflow + language card), `docs/ENGINE.md`.
+
+## Attachments, images and the ZIP download
+
+`kelik_generate` returns a ZIP attachment (`<business>-website.zip`)
+as an MCP embedded resource (`kelik://download/<filename>`,
+`application/zip`): the compiled site at the root, the editable
+Kelik project under `project/`, and every accepted attachment at
+its site path. Offer it to the user as the download. Pass
+`zip: false` only when no download is wanted.
+
+Kelik does not generate photos. When the user wants images in the
+website, the connected agent generates them and passes them in:
+
+```json
+{
+  "brief": { "name": "Example Driving School", "type": "driving-school" },
+  "agentCanGenerateImages": true,
+  "attachments": [
+    { "name": "hero.png", "mimeType": "image/png", "dataBase64": "<base64>", "alt": "Learner car on a Leeds street" }
+  ]
+}
+```
+
+Image attachments become the site photos (`images/hero.png`) and
+ship in the ZIP — no placeholder replacement. Safe non-image files
+(pdf/txt/md/json/csv/fonts) ship under `attachments/`. Limits: 12
+files, 5 MB each, 15 MB total; image bytes are checked against the
+claimed type, and executables/scripts are refused.
+
+Declare `agentCanGenerateImages` honestly. If your agent cannot
+generate images, pass `false`: the result's `images.userMessage`
+tells the user plainly that the site has no photos because the
+connected agent cannot make them, and asks for real photo uploads
+(which you then pass as attachments). Never present placeholder
+art as real imagery.

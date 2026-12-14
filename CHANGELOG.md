@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.20.41] — Real agent, not shortcuts + AGENT language construct + MCP attachments/ZIP (2026-12-14)
+
+- **MCP attachments + ZIP download**: `kelik_generate` now returns a downloadable ZIP attachment (compiled site + editable project sources + attached images/files) as an MCP embedded resource — an agent in ChatGPT no longer has to report "no downloadable ZIP was provided". Images: Kelik does not generate photos; the connected agent generates them and passes `attachments: [{name, mimeType, dataBase64, alt}]`, and they become the site photos and ship in the ZIP (bytes checked against claimed type; executables/scripts refused). The agent declares `agentCanGenerateImages` honestly — if it cannot generate images, the result carries a plain-words `userMessage` saying the site has no photos because the connected agent cannot make them and asking for real photo uploads; placeholder art is never presented as real imagery.
+
+- **Model brain**: choose a model in Settings (Gemini and Groq free API keys, OpenAI, Claude, OpenRouter, Ollama local, or any OpenAI-compatible endpoint) and Kelik becomes a real agent: screenshot the screen, the model thinks with the picture, one action runs (mouse glide/click/drag/scroll, type, key combos, open/close apps, websites, search, songs, files), screenshot again to verify, repeat until done, honestly stuck, or the 25-step cap. Desktop app and `kelik voice-app` both; greetings stay instant; no model configured = an honest message on how to add a free key, never shortcut pretending.
+- **Safety**: everyday steps run with no permission card; delete/run-command/install ask once every time; passwords, card numbers and payments are never typed or made (no such tool); wipe/shutdown commands are refused; the same failed step three times stops the agent. Screenshots and your key go only to the provider you chose, never to Kelik.
+- **`kelik agent "<goal>"`** runs the same loop from the terminal (risky steps ask there); `--json` for structured steps.
+- **Language**: new declarative `AGENT` task construct — `AGENT "book-table"` with GOAL (required), ALLOW (closed tool list), MAXSTEPS (1-40), CONFIRM (risky|always), LABEL — validated KL3185, rendered as a labelled card with a machine-readable task record on HTML and canvas. Naming a payment/login/password tool is a compile error: that capability does not exist. Library: `runKelikAgent`, `runKelikAgentTask`, `modelConfig`, `parseAgentAction`.
+- Settings Model gains OpenRouter/Ollama providers and a Base URL field for custom endpoints; blank model name uses a vision-capable provider default.
+
 ## [3.20.40] — Kelik hearing never dies (2026-12-14)
 
 - Windows listening script now reaches PowerShell base64-encoded (-EncodedCommand), so command-line quoting cannot mangle it and stop the recognizer starting.

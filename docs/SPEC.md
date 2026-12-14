@@ -2050,6 +2050,7 @@ reused or renumbered within a major version (§12).
 | KL3171 | error | semantic | Invalid display currency: FXRATE ISO code/SYMBOL/RATE, CURRENCYCODE (v3.19). |
 | KL3172 | error | semantic | Invalid product extra: sale window/price, WEIGHT, TYPE/TAXSTATUS, grouped/external/linked SKUs, downloadable delivery (v3.19). |
 | KL3177 | error | semantic | Invalid QUERY loop: LIMIT outside 1–100, SORT outside date/title/price, ORDER outside asc/desc, SORT field missing on the source, or LIVE/REFRESH on a compile-time QUERY (§13.29). |
+| KL3185 | error | semantic | Invalid AGENT task (3.20.41): missing/invalid task name, missing or overlong GOAL, ALLOW naming an unknown tool or a forbidden payment/login/password tool, MAXSTEPS outside 1–40, CONFIRM outside risky/always, or an unknown/duplicate prop (§13.31). |
 | KL3095 | warning | semantic | Unverified local link (v3.10): a local page target could not be verified because the compile context knows only part of the page set (e.g. single-file compile) (§6.3). |
 | KL4001 | error    | project  | `kelik.json` cannot be read or is not valid JSON. |
 | KL4002 | error    | project  | Invalid field value in `kelik.json`. |
@@ -5428,3 +5429,49 @@ host error document and leaves the sitemap. Internal links,
 canonicals, sitemap and RSS use the clean form, relative
 references are rebased for the deeper folder, and each old
 `.html` address gets a static redirect page to the clean URL.
+
+### 13.31 Real agent + AGENT task construct (3.20.41)
+
+Kelik's desktop app, `kelik voice-app` and `kelik agent "<goal>"`
+run a real agent loop when the user chooses a model in Settings
+(Gemini/Groq free keys, OpenAI, Claude, OpenRouter, Ollama local,
+or an OpenAI-compatible endpoint): screenshot the screen, the
+model thinks with the picture, one action runs (mouse
+glide/click/drag/scroll at 0–1000 relative coordinates, type, key
+combos, open/close apps, websites, search, songs, files), a new
+screenshot verifies the result, and the loop repeats until done,
+honestly stuck, the same step fails three times, or the step cap
+(25 default) is reached. Everyday steps run with no permission
+card; delete/run-command/install ask once every time; passwords,
+card numbers and payments are never typed or made — no such tool
+exists — and wipe/shutdown commands are refused. With no model
+configured Kelik says so plainly and falls back to shortcut
+commands; it never pretends. The API key and screenshots go only
+to the provider the user chose.
+
+The language declares such a task with the `AGENT` construct:
+
+```kelik
+AGENT "book-table"
+    GOAL "Book a table for two on Friday evening"
+    ALLOW "look,click,type,key,open_url"
+    MAXSTEPS "20"
+    CONFIRM "risky"
+    LABEL "Book with Kelik"
+END AGENT
+```
+
+`GOAL` is required (≤500 chars). `ALLOW` is a comma list from the
+closed tool vocabulary (look, click, double_click, right_click,
+move, drag, scroll, type, key, open_app, close_app, open_url,
+search_web, play_song, read_file, write_file, run_command,
+delete_file, install, wait; default all). `MAXSTEPS` is 1–40.
+`CONFIRM` is `risky` (default) or `always`; there is no `never`
+for risky steps. Naming a payment/login/password tool, an unknown
+tool, or any malformation is **KL3185**. The HTML target renders a
+labelled card (`data-kelik-agent`) with the goal and a
+machine-readable task record; canvas draws the same labelled card
+and never acts. Nothing runs from the web page itself — the
+visitor's own Kelik agent runs the task under exactly the
+declared limits (`runKelikAgentTask`). Full guide:
+docs/KELIK-AGENT.md.

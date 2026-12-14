@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.40 from npm
+or you prefer the command line, install Kelik 3.20.41 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.40 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.41 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -561,3 +561,24 @@ When you allow a voice action, Kelik now really runs it on your PC and reports t
 2. **Close apps by voice.** "Close Chrome", "shut Spotify", "Chrome band karo" — Kelik closes the app gracefully (save prompts still appear; it never force-kills). If the app was not running, Kelik says so.
 3. **Mouse by voice (Windows).** After the once-only permission: "click", "double click", "right click", "scroll down", "move the mouse to the centre".
 4. **Save your model API key.** Settings → Model → paste your key (Gemini and Groq offer free keys) → Save settings. The key stays in the local settings file on your computer only: Kelik never receives it, the page only ever shows "saved ••••last4", backups never contain it, and ticking "Remove the saved API key" deletes it.
+
+## 20. New in 3.20.41: real agent — model brain, screen, mouse, keyboard
+
+Kelik is no longer only shortcuts. With a model chosen, it works like an agent:
+
+1. **Settings → Model.** Choose **Google (Gemini)** or **Groq** — both have free API keys — paste your key and **Save settings**. (OpenAI, Claude, OpenRouter, a local Ollama model, or a custom endpoint also work. Leave the model name blank for a vision default.)
+2. **Say or type a goal**, in full sentences: "Kelik, open YouTube and play Pasoori", "book a table for two on Friday", "find my invoice file and read it".
+3. **Watch it work.** Kelik screenshots your screen, the model thinks with the picture, the mouse glides and clicks, Kelik types, then screenshots again to check — step by step until the goal is done. Everyday steps need no permission card; delete/command/install ask once. Passwords and payments are never typed or made — Kelik stops and asks you for that part.
+4. **Terminal:** `kelik agent "open YouTube and play Pasoori"` does the same.
+5. **In Kelik source**, declare a task with limits:
+
+```kelik
+AGENT "book-table"
+    GOAL "Book a table for two on Friday evening"
+    ALLOW "look,click,type,key,open_url"
+    MAXSTEPS "20"
+    CONFIRM "risky"
+END AGENT
+```
+
+No model key yet? Kelik says so plainly and still does its shortcut commands — it never pretends. Your key and screenshots go only to the provider you chose. Full guide: [KELIK-AGENT.md](KELIK-AGENT.md).

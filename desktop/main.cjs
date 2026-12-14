@@ -27,6 +27,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
 const { executePlan } = require("./execute.cjs");
+const { createAgentHost } = require("./agent-host.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
@@ -141,6 +142,13 @@ async function captureScreen() {
   const file = path.join(app.getPath("pictures"), `kelik-screen-${Date.now()}.png`);
   writeFileSync(file, shot.toPNG());
   notify("Kelik finished", `Screenshot saved: ${file}`);
+}
+async function captureScreenForAgent() {
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1280, height: 800 } });
+  const shot = sources[0] && sources[0].thumbnail;
+  if (!shot || shot.isEmpty()) return null;
+  const size = shot.getSize();
+  return { base64: shot.toPNG().toString("base64"), mimeType: "image/png", width: size.width, height: size.height };
 }
 function listNetworkDevices() {
   execFile("arp", ["-a"], { timeout: 8000 }, (err, stdout) => {
@@ -302,6 +310,7 @@ if (!gotLock) {
       const settingsMod = await loadAgentModule("settings.js");
       const settingsPage = await loadAgentModule("settings-page.js");
       const listenMod = await loadAgentModule("listen.js");
+      const brainMod = await loadAgentModule("brain.js");
       const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
       const loadNorm = () => normalize(loadSettings());
       server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
@@ -319,6 +328,31 @@ if (!gotLock) {
           },
         },
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
+        // Real agent: model brain + screen + mouse/keyboard.
+        // No model configured -> handled:false -> shortcuts +
+        // an honest note on how to add a free Gemini/Groq key.
+        runAgent: brainMod ? async (goal) => {
+          const host = createAgentHost({
+            captureScreen: captureScreenForAgent,
+            openExternal: (url) => shell.openExternal(url),
+            trashItem: (file) => shell.trashItem(file),
+            showMessage: (title, message, detail) =>
+              dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),
+            confirmRisky: async (action) => {
+              const answer = await dialog.showMessageBox(mainWindow || undefined, {
+                type: "question", buttons: ["Allow once", "Deny"], defaultId: 1,
+                title: "Kelik agent — risky step",
+                message: `Allow Kelik to ${String(action.tool).replace(/_/g, " ")}?`,
+                detail: String(action.text || action.target || action.say || "This step can change or remove things on your PC. Kelik asks again next time."),
+              });
+              return answer.response === 0;
+            },
+            onStep: (step) => notify("Kelik agent", `Step ${step.n}: ${step.message}`.slice(0, 180)),
+          });
+          const result = await brainMod.runKelikAgent(goal, loadNorm(), host);
+          if (result.handled) notify(result.ok ? "Kelik finished" : "Kelik agent", result.message.slice(0, 180));
+          return result;
+        } : undefined,
       });
       localUrl = await listenLocal(server);
     } catch (err) {
