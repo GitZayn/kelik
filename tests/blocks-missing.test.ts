@@ -100,11 +100,11 @@ function errors(source: string, options?: Parameters<typeof compile>[1]) {
 }
 
 describe("missing Builder blocks — palette", () => {
-  it("offers every new block exactly once (palette is 99)", () => {
+  it("offers every new block exactly once (palette is 101)", () => {
     const ids = BLOCK_PALETTE.map((b) => b.id);
     for (const id of NEW_IDS) expect(ids).toContain(id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(99);
+    expect(ids).toHaveLength(101);
   });
 
   it("each block inserts as one block and compiles with zero errors", () => {

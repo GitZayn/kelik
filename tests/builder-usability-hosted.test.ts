@@ -60,7 +60,7 @@ describe("hosted Builder usability — copy rules", () => {
 describe("drag palette block onto the live canvas", () => {
   it("keeps click-to-add and adds a canvas drop line", () => {
     expect(builder).toContain("Drag a block onto the page where you want it");
-    expect(builder).toContain("or click it to add it after the selected block");
+    expect(builder).toContain("click a palette block to add it after the selected block");
     expect(builder).toContain('btn.addEventListener("click"');
     expect(builder).toContain("kelik-drop-line");
     expect(builder).toContain("Add ${def ? def.name : \"block\"} here");

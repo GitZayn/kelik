@@ -67,7 +67,7 @@ describe("drag Container into Section nests, highlights, selects (both Studios)"
     expect(hostedBuilder).toContain("drop-into");
     expect(read("studio/studio.css")).toContain(".section-card.drop-into");
     // After the drop the new nested block is selected, not the section.
-    expect(editorAdmin).toContain("selectedPath = String(childIndex)");
+    expect(editorAdmin).toContain('selectedPath = path === "self" ? String(childIndex)');
     expect(hostedBuilder).toContain("selectElement(index, childPath)");
   });
 });

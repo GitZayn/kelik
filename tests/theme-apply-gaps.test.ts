@@ -452,7 +452,7 @@ describe("touch drag in Builder (pointer events)", () => {
     expect(builder).toContain("kelik-touch-ghost");
     // Press-and-hold for palette/rows so scrolling still works.
     expect(builder).toContain("setTimeout(begin, 240)");
-    expect(builder).toContain("press and hold, then drag");
+    expect(builder).toContain("plus button under a section");
     // Canvas drop + click suppression after a touch drag.
     expect(builder).toContain("canvasPointerDrop");
     expect(builder).toContain("suppressClick");
