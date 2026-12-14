@@ -113,6 +113,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       });
       return;
     }
+    if (req.method === "POST" && req.url === "/api/speak") {
+      // Windows SAPI reply voice: Electron speechSynthesis often
+      // has no voices, so Kelik must still answer out loud.
+      readBody(req, async (body) => {
+        try {
+          const data = JSON.parse(body || "{}");
+          if (typeof options.speak !== "function") { json(res, 501, { ok: false, unavailable: true }); return; }
+          const result = await options.speak(String(data.text || ""));
+          json(res, result.unavailable ? 501 : 200, result);
+        } catch { json(res, 200, { ok: false, error: "Windows voice could not speak. The reply is on screen." }); }
+      });
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/voice") {
       readBody(req, async (body) => {
         try {
@@ -122,7 +135,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // mouse/keyboard -> check), not the shortcut parser.
           // handled:false (no model / greeting) falls through to
           // the voice session below, honestly.
-          if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim()) {
+          if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
             try {
               const agent = await options.runAgent(data.text.trim());
               if (agent && agent.handled) {
@@ -170,7 +183,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
             }
             if (turn.plan && turn.plan.kind === "unknown" && data.noModelMessage) {
-              reply = data.noModelMessage;
+              reply = `${reply} For open-ended tasks I need a model key in Settings (Gemini/Groq free); everyday commands work without one.`;
             }
           }
           json(res, 200, {

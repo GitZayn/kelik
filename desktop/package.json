@@ -21,7 +21,11 @@
           "settings.js",
           "listen.js",
           "settings-page.js",
-          "brain.js"
+          "brain.js",
+          "heard.js",
+          "speak.js",
+          "kelik-mini.js",
+          "kelik-mini-weights.js"
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
@@ -98,5 +102,5 @@
     "icon": "node make-icon.cjs",
     "prestart": "node make-icon.cjs"
   },
-  "version": "3.20.41"
+  "version": "3.20.42"
 }

@@ -1,0 +1,161 @@
+/**
+ * Heard-command correction (3.20.42) — pure, browser-safe.
+ *
+ * Windows dictation mangles short commands ("clothes crome",
+ * "place pasoori", "mouth centre"). This module holds the
+ * known Kelik command phrases (also used to bias the Windows
+ * recognizer grammar in listen.ts), the mis-hearing map, fuzzy
+ * correction, and alternate picking — shared by the desktop
+ * app, Chrome/Edge voice-app and tests, with no Node imports
+ * so Studio's browser build stays clean.
+ */
+
+export interface HeardAlternate {
+  text: string;
+  confidence: number;
+}
+
+/**
+ * Phrases the Windows recognizer is biased toward. Short known
+ * commands are exactly what free dictation mangles ("close
+ * Chrome" -> "clothes chrome"), so they get their own grammar.
+ * Plain words/spaces only — they are embedded in the script.
+ */
+export const KELIK_COMMAND_PHRASES: readonly string[] = [
+  "kelik", "hey kelik", "hello kelik", "hi kelik", "salam kelik",
+  "kelik stop listening", "stop listening", "yes", "no", "allow", "deny", "okay",
+  "what can you do", "help", "are you listening", "can you hear me",
+  ...["chrome","google chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","file explorer","paint","word","excel","powerpoint","gmail","visual studio code"].flatMap(a=>[`open ${a}`,`close ${a}`,`shut ${a}`,`${a} kholo`,`${a} band karo`]),
+  "play a song", "play song", "play music", "play a pakistani song", "play pasoori",
+  "gaana chalao", "pasoori chalao", "song chalao", "music chalao",
+  "create a website", "create website", "make a website", "website banao",
+  "search google", "google search karo",
+  "click", "double click", "right click", "scroll down", "scroll up",
+  "move the mouse to the centre", "move the mouse to the center",
+  "move the mouse to the top left", "move the mouse to the top right",
+  "move the mouse to the bottom left", "move the mouse to the bottom right",
+  "mouse centre par le jao", "click karo", "scroll karo",
+  "type hello", "hello likho", "open notepad and type hello",
+  "notepad kholo hello likho", "press enter", "press tab", "press escape",
+  "read my notes", "write a note", "open settings", "settings kholo",
+];
+
+/** Verbs that start a command; the rest is free dictation. */
+export const KELIK_COMMAND_VERBS: readonly string[] = [
+  "kelik open", "kelik close", "kelik play", "kelik search", "kelik create",
+  "kelik make", "kelik click", "kelik type", "kelik scroll", "kelik move",
+  "open", "close", "shut", "quit", "exit", "launch", "start",
+  "play", "put on", "listen to", "search", "search for", "google",
+  "create", "make", "build", "read", "write", "delete", "publish",
+  "click", "double click", "right click", "scroll", "move", "drag",
+  "type", "press", "kholo", "band karo", "chalao", "likho", "banao",
+];
+
+/**
+ * Fix the mis-hearings Windows dictation makes on Kelik's own
+ * words, so "kelic, close crome" still works. Only well-known
+ * names are touched; song titles and free text pass through.
+ */
+const MISHEARD: [RegExp, string][] = [
+  [/\b(kelik|ke lick|ke leak|ke like|kelic|kelick|kellik|kellick|kalik|keelik|kelique|kaylick|kelikah)\b/gi, "Kelik"],
+  [/\b(crome|krome|chrom|crhome|grome|chrome browser|google crome)\b/gi, "Chrome"],
+  [/\byou tube\b/gi, "YouTube"],
+  [/\bnote pad\b/gi, "Notepad"],
+  [/\bwhats app\b/gi, "WhatsApp"],
+  [/\bfile explore\b/gi, "File Explorer"],
+  [/\b(clothes|cloze|closee|closs) (chrome|edge|firefox|youtube|notepad|spotify|whatsapp|settings|terminal|paint|word|excel)\b/gi, "close $2"],
+  [/\b(o pen|opem|opn|oh pen) (chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel)\b/gi, "open $2"],
+  [/\b(place|pla|pley|playe) (pasoori|a song|song|music|the song)\b/gi, "play $2"],
+  [/\b(pasori|passori|pasoory|pasuri|pasauri|basoori|pasoori song)\b/gi, "Pasoori"],
+  [/\b(mouth|mose|mice) (to|centre|center|left|right|click)\b/gi, "mouse $2"],
+  [/\bmove the (mouth|mose)\b/gi, "move the mouse"],
+  [/\b(clock|clik|cleek|klick) (karo|here|there|the|on)\b/gi, "click $2"],
+  [/\bdouble (clock|clik)\b/gi, "double click"],
+  [/\bright (clock|clik)\b/gi, "right click"],
+  [/\b(scrol|skroll|scrolls) (down|up|karo)\b/gi, "scroll $2"],
+  [/\b(church|serch|sarch|searchh) (for|google|youtube)\b/gi, "search $2"],
+  [/\b(google|search) (church|serch)\b/gi, "search"],
+  [/\b(tipe|typ|right) hello\b/gi, "type hello"],
+  [/\b(calculater|calculater app)\b/gi, "calculator"],
+  [/\b(spotifi|spotifyy)\b/gi, "Spotify"],
+  [/\b(whatsapp|whats app|watsapp)\b/gi, "WhatsApp"],
+  [/\b(open|close|shut|quit) (the )?(google )?chrome\b/gi, "$1 Chrome"],
+];
+
+export function normalizeHeardText(raw: string): string {
+  let text = String(raw ?? "").trim().replace(/\s+/g, " ");
+  for (const [re, rep] of MISHEARD) text = text.replace(re, rep);
+  text = text.replace(/\b(chrome|youtube|notepad|whatsapp|spotify|pasoori)\b/gi,
+    (m) => m.toLowerCase() === 'youtube' ? 'YouTube' : m.charAt(0).toUpperCase() + m.slice(1).toLowerCase());
+  return text.trim();
+}
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) dp[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    dp[i]![j] = Math.min(dp[i-1]![j]! + 1, dp[i]![j-1]! + 1, dp[i-1]![j-1]! + (a[i-1] === b[j-1] ? 0 : 1));
+  return dp[a.length]![b.length]!;
+}
+
+const COMMAND_WORDS = ["open","close","shut","quit","play","search","create","make","build","click","scroll","type","press","move","drag","read","write","delete","publish","stop","help","hello","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","paint","word","excel","mouse","pasoori","song","music","website","google","centre","center","left","right","down","up","double"];
+const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","spotify"]);
+
+/**
+ * Phonetic/fuzzy correction (3.20.42): a near-miss command word
+ * ("cloze crome", "place pasoori", "mouth centre") becomes the
+ * known command, while free text/song titles away from command
+ * position are left alone. Only words within edit distance 1
+ * (2 for long words) of a known command word are touched, and
+ * only in the first six words where commands live.
+ */
+export function correctHeardCommand(raw: string): string {
+  const normalized = normalizeHeardText(raw);
+  const words = normalized.split(" ");
+  return words.map((word, i) => {
+    if (i > 5) return word;
+    const bare = word.toLowerCase().replace(/[^a-z]/g, "");
+    if (!bare || COMMAND_WORDS.includes(bare) || PROTECTED.has(bare)) return word;
+    let best = ""; let bestD = 99;
+    for (const known of COMMAND_WORDS) {
+      const d = editDistance(bare, known);
+      if (d < bestD) { bestD = d; best = known; }
+    }
+    const limit = bare.length >= 7 ? 2 : 1;
+    if (best && bestD <= limit && Math.abs(best.length - bare.length) <= 2) {
+      return /^[A-Z]/.test(word) ? best.charAt(0).toUpperCase() + best.slice(1) : best;
+    }
+    return word;
+  }).join(" ");
+}
+
+export const KNOWN_COMMAND_WORDS =
+  /\b(kelik|open|close|shut|quit|play|song|music|chrome|youtube|edge|firefox|notepad|calculator|spotify|whatsapp|settings|terminal|website|search|google|create|make|build|read|write|delete|publish|stop listening|yes|no|allow|deny|help|click|scroll|mouse|type|press|move|drag|pasoori|kholo|band karo|chalao|likho|banao)\b/i;
+
+/**
+ * Pick the alternate that is most likely what was meant: the
+ * recognizer's confidence, plus a bonus when the words look
+ * like a Kelik command (wake word, known verb/app). This is
+ * what fixes "bolo kuch sunta kuch hai" when the right words
+ * were the recognizer's second guess.
+ */
+export function chooseBestTranscript(alternates: HeardAlternate[]): HeardAlternate | null {
+  let best: HeardAlternate | null = null;
+  let bestScore = -Infinity;
+  for (const alt of alternates) {
+    const text = correctHeardCommand(alt.text);
+    if (!text) continue;
+    const lower = text.toLowerCase();
+    let score = Number.isFinite(alt.confidence) ? alt.confidence : 0;
+    if (/\bkelik\b/.test(lower)) score += 1.0; // wake word: without it the page ignores the command
+    if (/^(kelik[ ,]+)?(open|close|shut|quit|play|put on|listen to|search|google|create|make|build|read|write|delete|publish|stop|yes|no|allow|deny|help)\b/.test(lower)) score += 0.3;
+    if (KNOWN_COMMAND_WORDS.test(lower)) score += 0.15;
+    if (KELIK_COMMAND_PHRASES.includes(lower)) score += 0.25;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { text, confidence: alt.confidence };
+    }
+  }
+  return best;
+}
+

@@ -310,6 +310,7 @@ if (!gotLock) {
       const settingsMod = await loadAgentModule("settings.js");
       const settingsPage = await loadAgentModule("settings-page.js");
       const listenMod = await loadAgentModule("listen.js");
+      const speakMod = await loadAgentModule("speak.js");
       const brainMod = await loadAgentModule("brain.js");
       const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
       const loadNorm = () => normalize(loadSettings());
@@ -328,6 +329,7 @@ if (!gotLock) {
           },
         },
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
+        speak: speakMod ? (text) => speakMod.speakOnce(text) : undefined,
         // Real agent: model brain + screen + mouse/keyboard.
         // No model configured -> handled:false -> shortcuts +
         // an honest note on how to add a free Gemini/Groq key.

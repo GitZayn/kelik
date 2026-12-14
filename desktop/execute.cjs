@@ -448,8 +448,23 @@ async function executePlan(plan, deps = {}) {
       const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
       return r.ok ? done(message) : fail("Kelik could not click. Nothing was clicked.");
     }
+    case "open-and-type": {
+      // "Open Notepad and type hello" — one everyday command,
+      // no model key: open the app, wait for focus, type.
+      const parts = target.split("|");
+      const app = (parts[0] || "notepad").trim();
+      const words = (parts[1] || "").trim();
+      if (/\b(password|card number|cvv|otp|pin)\b/i.test(words)) return fail("Kelik never types passwords or codes. Nothing was typed.");
+      const opened = await executePlan({ kind: "open-app", target: app, request: plan.request }, deps);
+      if (!opened.ok) return opened;
+      await new Promise((r) => setTimeout(r, deps.typeDelayMs ?? 900));
+      if (!words) return done(`Opened ${app}.`);
+      const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request }, deps);
+      return typed.ok ? done(`Opened ${app} and typed "${words}".`) : fail(`Opened ${app}, but typing failed: ${typed.message}`);
+    }
     case "keyboard": {
       if (platform !== "win32") return fail("Typing for you works on Windows for now. Nothing was typed.");
+      if (/\b(password|card number|cvv|otp|pin code)\b/i.test(target)) return fail("Kelik never types passwords or codes. Nothing was typed.");
       const text = target.replace(/^type\s+/i, "").replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
       if (!text) return fail("Tell me exactly what to type.");
       const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${text}')`;

@@ -1,6 +1,6 @@
 /**
  * Native listening for Kelik Voice (3.20.35, hearing accuracy
- * 3.20.39).
+ * 3.20.39, command-first correction 3.20.42).
  *
  * Why this exists: the desktop app is Electron. Chromium's Web
  * Speech recognition (webkitSpeechRecognition) exists as an
@@ -29,6 +29,15 @@
  * back to browser speech (Chrome/Edge `kelik voice-app`) or typing.
  */
 import { execFile } from "node:child_process";
+import {
+  KELIK_COMMAND_PHRASES, KELIK_COMMAND_VERBS, chooseBestTranscript,
+  correctHeardCommand, KNOWN_COMMAND_WORDS, normalizeHeardText, type HeardAlternate,
+} from "./heard.js";
+
+export {
+  KELIK_COMMAND_PHRASES, KELIK_COMMAND_VERBS, chooseBestTranscript,
+  correctHeardCommand, KNOWN_COMMAND_WORDS, normalizeHeardText, type HeardAlternate,
+};
 
 export interface ListenResult {
   ok: boolean;
@@ -42,91 +51,6 @@ export interface ListenResult {
   engine: string;
   /** True when the caller should fall back to browser speech. */
   unavailable?: boolean;
-}
-
-export interface HeardAlternate {
-  text: string;
-  confidence: number;
-}
-
-/**
- * Phrases the Windows recognizer is biased toward. Short known
- * commands are exactly what free dictation mangles ("close
- * Chrome" -> "clothes chrome"), so they get their own grammar.
- * Plain words/spaces only — they are embedded in the script.
- */
-export const KELIK_COMMAND_PHRASES: readonly string[] = [
-  "kelik", "hey kelik", "hello kelik", "kelik stop listening",
-  "stop listening", "yes", "no", "allow", "deny", "okay",
-  "open chrome", "close chrome", "open google chrome", "close google chrome",
-  "shut chrome", "close the chrome", "open edge", "close edge",
-  "open firefox", "close firefox", "open youtube", "close youtube",
-  "open notepad", "close notepad", "open calculator", "close calculator",
-  "open spotify", "close spotify", "open whatsapp", "close whatsapp",
-  "open settings", "close settings", "open terminal", "close terminal",
-  "open file explorer", "close file explorer", "open paint", "close paint",
-  "open word", "close word", "open excel", "close excel",
-  "play a song", "play song", "play music", "play a pakistani song",
-  "create a website", "create website", "make a website",
-  "search google", "what can you do", "help",
-];
-
-/** Verbs that start a command; the rest is free dictation. */
-export const KELIK_COMMAND_VERBS: readonly string[] = [
-  "kelik open", "kelik close", "kelik play", "kelik search",
-  "kelik create", "kelik make", "open", "close", "shut", "quit",
-  "play", "put on", "listen to", "search", "google", "create",
-  "make", "build", "read", "write", "delete", "publish",
-];
-
-/**
- * Fix the mis-hearings Windows dictation makes on Kelik's own
- * words, so "kelic, close crome" still works. Only well-known
- * names are touched; song titles and free text pass through.
- */
-export function normalizeHeardText(raw: string): string {
-  return String(raw ?? "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/\b(kelik|ke lick|ke leak|kelic|kelick|kellik|kellick|kalik|keelik)\b/gi, "Kelik")
-    .replace(/\b(crome|krome|chrom|chrome browser)\b/gi, "Chrome")
-    .replace(/\byou tube\b/gi, "YouTube")
-    .replace(/\bnote pad\b/gi, "Notepad")
-    .replace(/\bwhats app\b/gi, "WhatsApp")
-    .replace(/\bfile explore\b/gi, "File Explorer")
-    .replace(/\bclothes (chrome|edge|firefox|youtube|notepad|spotify|whatsapp)\b/gi, "close $1")
-    .replace(/\b(open|close|shut|quit) (the )?(google )?chrome\b/gi, "$1 Chrome")
-    .trim();
-}
-
-const KNOWN_WORDS =
-  /\b(kelik|open|close|shut|quit|play|song|music|chrome|youtube|edge|firefox|notepad|calculator|spotify|whatsapp|settings|terminal|website|search|google|create|make|build|read|write|delete|publish|stop listening|yes|no|allow|deny|help)\b/i;
-
-/**
- * Pick the alternate that is most likely what was meant: the
- * recognizer's confidence, plus a bonus when the words look
- * like a Kelik command (wake word, known verb/app). This is
- * what fixes "bolo kuch sunta kuch hai" when the right words
- * were the recognizer's second guess.
- */
-export function chooseBestTranscript(alternates: HeardAlternate[]): HeardAlternate | null {
-  let best: HeardAlternate | null = null;
-  let bestScore = -Infinity;
-  for (const alt of alternates) {
-    const text = normalizeHeardText(alt.text);
-    if (!text) continue;
-    const lower = text.toLowerCase();
-    let score = Number.isFinite(alt.confidence) ? alt.confidence : 0;
-    if (/\bkelik\b/.test(lower)) score += 0.6; // wake word: without it the page ignores the command
-    if (/^(kelik[ ,]+)?(open|close|shut|quit|play|put on|listen to|search|google|create|make|build|read|write|delete|publish|stop|yes|no|allow|deny|help)\b/.test(lower)) score += 0.3;
-    if (KNOWN_WORDS.test(lower)) score += 0.15;
-    if (KELIK_COMMAND_PHRASES.includes(lower)) score += 0.25;
-    if (score > bestScore) {
-      bestScore = score;
-      best = { text, confidence: alt.confidence };
-    }
-  }
-  return best;
 }
 
 /**
@@ -291,7 +215,7 @@ export function listenOnce(options: {
           }
           const best = chooseBestTranscript(alternates);
           if (best) {
-            if (best.confidence < 0.12 && !KNOWN_WORDS.test(best.text)) {
+            if (best.confidence <= 0.05 && !KNOWN_COMMAND_WORDS.test(best.text)) {
               resolve({ result: { ok: false, engine: "windows-native", error: plainError("no-speech") }, rawError: "no-speech" });
               return;
             }

@@ -1,5 +1,5 @@
 /**
- * Kelik Mini (3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v2 (3.20.42, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -45,6 +45,12 @@ export interface KelikMiniPrediction {
   knownTokens: string[];
   /** True when nothing was recognised — ask, never guess silently. */
   unknown: boolean;
+  /** Extracted slots: app, song, query, website type, text to type. */
+  slots: KelikMiniSlots;
+  /** True when Kelik should ask "did you mean…?" instead of acting. */
+  needsClarification: boolean;
+  /** Spoken clarification question when needsClarification. */
+  clarification?: string;
   model: typeof KELIK_MINI_META;
 }
 
@@ -59,12 +65,20 @@ const NEXT_STEPS: Record<KelikMiniIntent, string> = {
   create_website: "Start Create Website: answer a few questions, add photos, Kelik builds it.",
   fix_problem: "Find the problem, fix it, and re-check the website.",
   greeting_help: "Show what Kelik can do and how to start.",
-  open_app: "Ask permission, then open the app on your PC.",
+  open_app: "Open the app on your PC straight away.",
   permissions: "Show or change what Kelik is allowed to do on your PC.",
-  play_music: "Ask permission, then play the song in your browser.",
+  play_music: "Play the song in your browser straight away.",
   publish_site: "Publish the website so everyone can see it live.",
   seo_help: "Check Google visibility and fix the SEO problems found.",
   settings: "Open Settings: voice, model, language, theme and privacy.",
+  close_app: "Close the app gracefully, with no permission card.",
+  keyboard_type: "Type the words / press the key on your PC.",
+  mouse_control: "Move the mouse smoothly, click, drag or scroll.",
+  open_website: "Open the website in your browser.",
+  read_file: "Find and show the file.",
+  search_web: "Search the web in your browser.",
+  stop_listening: "Turn the microphone off until you tap it again.",
+  write_file: "Write and save the note/file without overwriting.",
 };
 
 const VOCAB_INDEX = new Map(KELIK_MINI_VOCAB.map((t, i) => [t, i]));
@@ -75,6 +89,48 @@ export function kelikMiniTokens(text: string): string[] {
   const bigrams = words.slice(1).map((w, i) => `${words[i]}_${w}`);
   return [...words, ...bigrams];
 }
+
+
+export interface KelikMiniSlots {
+  app?: string; song?: string; query?: string;
+  websiteType?: string; textToType?: string; url?: string;
+}
+
+const SLOT_APPS = ["google chrome","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","file explorer","paint","word","excel","powerpoint","gmail","visual studio code","vscode"];
+
+/** Slot extraction (Mini v2): the useful nouns inside a command. */
+export function extractKelikSlots(text: string, intent?: string): KelikMiniSlots {
+  const t = ` ${text.toLowerCase().trim()} `;
+  const slots: KelikMiniSlots = {};
+  for (const app of SLOT_APPS) if (t.includes(` ${app} `) || t.includes(` ${app}`)) { slots.app = app; break; }
+  const url = /\b((?:https?:\/\/)?[\w-]+\.(?:com|co\.uk|org|net|io|dev)(?:\/\S*)?)\b/i.exec(text);
+  if (url) slots.url = url[1];
+  if (intent === "play_music" || /\b(play|chalao|gaana|song)\b/i.test(text)) {
+    const song = text.replace(/^(kelik[, ]*)?(play|put on|listen to)\s+/i, "")
+      .replace(/\s+(song|music|gaana)\s*$/i, "").replace(/\s+chalao\s*$/i, "").trim();
+    if (song && !/^(a|some|the)?\s*(song|music|gaana)$/i.test(song)) slots.song = song.slice(0, 80);
+    if (/pasoori/i.test(text)) slots.song = "Pasoori";
+  }
+  if (intent === "search_web") {
+    const q = text.replace(/^(kelik[, ]*)?(search( for)?|google|look up|find online)\s+/i, "").replace(/^karo\s+/i, "").replace(/\s+karo\s*$/i, "").trim();
+    if (q) slots.query = q.slice(0, 120);
+  }
+  if (intent === "create_website" || /\bwebsite\b/i.test(text)) {
+    const m = /\b(?:for (?:my|a|the)|ke liye|for)\s+([a-z][a-z ]{2,40}?)(?:\s+ke liye|\s+website|\s*$)/i.exec(text)
+      || /\b(driving school|bakery|restaurant|salon|clinic|gym|cafe|barber shop|plumber|electrician|dentist|florist|tailor|coffee shop)\b/i.exec(text);
+    if (m) slots.websiteType = (m[1] as string).trim().slice(0, 60);
+  }
+  const typeM = /\bkholo\s+(.+?)\s+likho\b/i.exec(text) || /\b(?:type|likho)\s+(.+)$/i.exec(text) || /\b(.+?)\s+likho\b/i.exec(text);
+  if (typeM && intent === "keyboard_type") slots.textToType = (typeM[1] as string).trim().slice(0, 200);
+  return slots;
+}
+
+const CLARIFY_LABEL: Partial<Record<KelikMiniIntent, string>> = {
+  open_app: "open an app", close_app: "close an app", play_music: "play a song",
+  search_web: "search the web", create_website: "create a website",
+  mouse_control: "use the mouse", keyboard_type: "type for you",
+  settings: "open Settings", greeting_help: "say hello / help",
+};
 
 /**
  * Predict what the user wants Kelik to do. Offline, deterministic,
@@ -119,6 +175,13 @@ export function predictKelikIntent(text: string): KelikMiniPrediction {
     nextStep: NEXT_STEPS[best.intent],
     knownTokens,
     unknown: knownTokens.length === 0,
+    slots: extractKelikSlots(text, best.intent),
+    needsClarification: knownTokens.length === 0 || best.confidence < 0.45,
+    ...(knownTokens.length > 0 && best.confidence < 0.45
+      ? { clarification: `I heard: "${text.trim()}". Did you mean ${CLARIFY_LABEL[best.intent] ?? best.intent.replace(/_/g, " ")}? Say yes or no.` }
+      : knownTokens.length === 0
+        ? { clarification: `I heard: "${text.trim()}". I did not understand that. Say it again slowly, or say help.` }
+        : {}),
     model: KELIK_MINI_META,
   };
 }
