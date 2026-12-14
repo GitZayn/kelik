@@ -400,3 +400,20 @@
   box-shadow: 0 8px 24px rgba(0,0,0,.3); max-width: min(260px, calc(100vw - 32px));
   overflow-wrap: anywhere;
 }
+
+/* Plus-button add-inside (same classes/words in localhost Studio). */
+.add-inside-bar{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:40px;margin-top:8px;border:1.5px dashed var(--primary-hover,#0a4b78);border-radius:6px;background:#f0f6fc;color:var(--primary,#0B3D66);font:inherit;font-weight:600;cursor:pointer}
+.add-inside-bar:hover{background:#e2eef9}
+.add-inside-bar svg{width:16px;height:16px;flex:none}
+.nav-plus{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;color:var(--primary,#0B3D66)}
+.add-inside-menu{margin:8px 0;padding:10px;border:1px solid var(--card-line,#dcdcde);border-radius:6px;background:#fbf7ec;white-space:normal}
+.add-inside-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.add-inside-close{background:none;border:0;color:inherit;font:inherit;cursor:pointer;text-decoration:underline}
+.add-inside-hint{margin:4px 0 8px;font-size:12px;opacity:.85}
+.add-inside-search{width:100%;box-sizing:border-box;min-height:38px;padding:6px 10px;border:1px solid var(--card-line,#dcdcde);border-radius:6px;font:inherit;background:#fff;color:#111}
+.add-inside-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-height:220px;overflow:auto}
+.add-inside-item{min-height:36px;padding:6px 10px;border:1px solid var(--card-line,#dcdcde);border-radius:999px;background:#fff;color:var(--primary,#0B3D66);font:inherit;font-size:12.5px;cursor:pointer}
+.add-inside-item:hover{border-color:var(--primary-hover,#0a4b78);background:#f0f6fc}
+.add-inside-none{margin:8px 0 0;font-size:12px}
+.nav-row{flex-wrap:wrap}
+.nav-pick{min-width:64px}

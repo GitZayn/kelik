@@ -26,7 +26,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSyn
 import { chmodSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
-import path from "node:path";
+import path, { join } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { compile, type CompileResult } from "./compiler.js";
@@ -139,6 +140,9 @@ import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
+import { normalizeSettings } from "./agent/settings.js";
+import { settingsHtml } from "./agent/settings-page.js";
+import { listenOnce } from "./agent/listen.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
@@ -1884,10 +1888,53 @@ async function commandVoiceApp(args: string[]): Promise<number> {
     else return usageError(`unknown voice-app option: ${a}`);
   }
   let session = createVoiceSession();
+  // Settings live in ~/.kelik/settings.json, edited on the
+  // graphical /settings page inside Kelik — never as raw JSON.
+  const settingsPath = join(homedir(), ".kelik", "settings.json");
+  const loadSettings = () => {
+    try { return normalizeSettings(JSON.parse(readFileSync(settingsPath, "utf8"))); }
+    catch { return normalizeSettings(null); }
+  };
+  const saveSettings = (next: unknown) => {
+    const saved = normalizeSettings(next);
+    mkdirSync(join(homedir(), ".kelik"), { recursive: true });
+    writeFileSync(settingsPath, JSON.stringify(saved, null, 2));
+    return saved;
+  };
   const server = createServer((req, res) => {
     if (req.method === "GET" && (req.url === "/" || req.url === "/voice")) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(voiceInterfaceHtml(COMPILER_VERSION));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/settings") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(settingsHtml(COMPILER_VERSION));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/settings") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(loadSettings()));
+      return;
+    }
+    if (req.method === "POST" && (req.url === "/api/settings" || req.url === "/api/listen")) {
+      let body = "";
+      req.on("data", (c) => { body += c; if (body.length > 262144) req.destroy(); });
+      req.on("end", async () => {
+        if (req.url === "/api/listen") {
+          const result = await listenOnce({ language: loadSettings().voice.language });
+          res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        }
+        try {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(saveSettings(JSON.parse(body || "{}"))));
+        } catch {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Settings could not be saved." }));
+        }
+      });
       return;
     }
     if (req.method === "POST" && req.url === "/api/voice") {

@@ -1,0 +1,185 @@
+/**
+ * Kelik Settings page (3.20.35): the graphical Settings screen
+ * inside the desktop app / voice-app — Voice, Permissions,
+ * Language, Theme, Model, Shortcut, Privacy, Backup, History,
+ * Account. Before this, the desktop Settings menu opened the raw
+ * JSON file in whatever editor owned .json (VS Code for many
+ * people). Settings now open here, inside Kelik, and save through
+ * the local server. Everything stays on the user's computer; a
+ * model API key is only ever a reference name, never the key.
+ */
+
+export function settingsHtml(version = ""): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kelik Settings${version ? ` ${version}` : ""}</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#eef2f7;padding:24px 16px 48px}
+  body.light{background:#f4f7fb;color:#12233a}
+  main{max-width:680px;margin:0 auto}
+  h1{font-size:28px;margin:8px 0 4px} .sub{color:#9fb0c3;margin:0 0 20px}
+  body.light .sub{color:#52657c}
+  section{background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;margin:0 0 16px}
+  body.light section{background:#fff;border-color:#d4dee9}
+  h2{margin:0 0 12px;font-size:19px}
+  label{display:block;margin:12px 0 6px;font-weight:600;font-size:14px}
+  .hint{color:#9fb0c3;font-size:13px;margin:6px 0 0} body.light .hint{color:#52657c}
+  input,select{width:100%;padding:12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:15px}
+  body.light input,body.light select{background:#f4f7fb;color:#12233a;border-color:#c3d0df}
+  input[type=checkbox]{width:auto;margin-right:8px}
+  .check{display:flex;align-items:center;gap:4px;font-weight:500}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  button{padding:12px 18px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#04aa6d;color:#fff}
+  button.alt{background:#24365a;color:#fff} body.light button.alt{background:#dbe7f3;color:#12233a}
+  button.deny{background:#5a2430;color:#fff}
+  a.back{color:#7ee2b8;font-weight:600;text-decoration:none}
+  #saved{min-height:22px;color:#7ee2b8;font-weight:600;margin:14px 0}
+  #historyList{margin:0;padding-left:18px;color:#c8d4e4} body.light #historyList{color:#33465e}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="/">← Back to Kelik Voice</a>
+<h1>Kelik Settings</h1>
+<p class="sub">Everything here is stored only on this computer. Nothing is sent to Kelik or anyone else.</p>
+<div id="saved" role="status"></div>
+
+<section><h2>Voice</h2>
+  <label for="voiceLanguage">Listening language</label>
+  <select id="voiceLanguage">
+    <option value="en-US">English (US)</option>
+    <option value="en-GB">English (UK)</option>
+    <option value="ur-PK">Urdu (Pakistan)</option>
+  </select>
+  <label for="voiceRate">Speaking speed</label>
+  <input id="voiceRate" type="range" min="0.5" max="2" step="0.1">
+  <label for="voicePitch">Voice pitch</label>
+  <input id="voicePitch" type="range" min="0.5" max="2" step="0.1">
+  <label class="check"><input id="speakReplies" type="checkbox"> Kelik answers out loud</label>
+  <label class="check"><input id="microphone" type="checkbox"> Microphone on (Kelik listens only when you tap it)</label>
+  <p class="hint">On Windows, Kelik listens with the speech recognizer built into Windows — free and offline. If Kelik cannot hear you, check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
+</section>
+
+<section><h2>Permissions</h2>
+  <label for="defaultDuration">When Kelik asks permission, the usual answer length</label>
+  <select id="defaultDuration">
+    <option value="once">Allow once</option>
+    <option value="session">This session</option>
+    <option value="always">Always</option>
+  </select>
+  <label class="check"><input id="askEveryTime" type="checkbox"> Ask before every PC action (recommended)</label>
+  <p class="hint">Deny by default always applies. Say “revoke all permissions” to Kelik Voice to remove every grant.</p>
+</section>
+
+<section><h2>Language</h2>
+  <label for="language">Kelik language</label>
+  <select id="language"><option value="en">English</option><option value="ur">Urdu</option></select>
+</section>
+
+<section><h2>Theme</h2>
+  <label for="theme">How Kelik looks</label>
+  <select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select>
+</section>
+
+<section><h2>Model</h2>
+  <label for="modelProvider">Provider</label>
+  <select id="modelProvider">
+    <option value="">Kelik Mini (free, offline, built in)</option>
+    <option value="openai">OpenAI</option>
+    <option value="anthropic">Anthropic (Claude)</option>
+    <option value="google">Google (Gemini)</option>
+    <option value="azure">Azure</option>
+    <option value="other">Other</option>
+  </select>
+  <label for="modelName">Model name</label>
+  <input id="modelName" placeholder="e.g. the model name from your provider">
+  <label for="apiKeyReference">API key reference name</label>
+  <input id="apiKeyReference" placeholder="e.g. OPENAI_API_KEY">
+  <p class="hint">Only the reference name is stored here — never the key itself. Kelik Mini needs no key and no internet. Other providers may be free or paid; heavy reasoning uses the model you choose.</p>
+</section>
+
+<section><h2>Shortcut</h2>
+  <label for="shortcut">Global shortcut to open Kelik</label>
+  <input id="shortcut" placeholder="CmdOrCtrl+Shift+K">
+</section>
+
+<section><h2>Privacy</h2>
+  <label class="check"><input id="telemetry" type="checkbox"> Send anonymous usage data (off by default)</label>
+  <label class="check"><input id="screenCapture" type="checkbox"> Allow screen capture when Kelik asks</label>
+  <label class="check"><input id="saveHistory" type="checkbox"> Save voice history on this computer</label>
+  <p class="hint">Your data, keys and logins are never held centrally.</p>
+</section>
+
+<section><h2>Backup</h2>
+  <div class="row">
+    <button type="button" class="alt" id="exportBtn">Download settings backup</button>
+    <button type="button" class="alt" id="importBtn">Restore from backup</button>
+    <input type="file" id="importFile" accept="application/json" hidden>
+  </div>
+</section>
+
+<section><h2>History</h2>
+  <ul id="historyList"></ul>
+  <div class="row"><button type="button" class="deny" id="clearHistory">Clear history</button></div>
+</section>
+
+<section><h2>Account</h2>
+  <label for="accountName">Your name</label>
+  <input id="accountName" autocomplete="name">
+  <label for="accountEmail">Email</label>
+  <input id="accountEmail" type="email" autocomplete="email">
+</section>
+
+<button id="saveBtn" type="button">Save settings</button>
+</main>
+<script>
+var S=null;
+function el(id){return document.getElementById(id)}
+function applyTheme(){document.body.classList.toggle("light",el("theme").value==="light")}
+function fill(s){S=s;
+  el("voiceLanguage").value=s.voice.language;el("voiceRate").value=s.voice.rate;el("voicePitch").value=s.voice.pitch;
+  el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;
+  el("defaultDuration").value=s.permissions.defaultDuration;el("askEveryTime").checked=s.permissions.askEveryTime;
+  el("language").value=s.language;el("theme").value=s.theme;
+  el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";
+  el("apiKeyReference").value=s.model.apiKeyReference||"";
+  el("shortcut").value=s.shortcut;
+  el("telemetry").checked=s.privacy.telemetry;el("screenCapture").checked=s.privacy.screenCapture;el("saveHistory").checked=s.privacy.saveHistory;
+  el("accountName").value=s.account.name||"";el("accountEmail").value=s.account.email||"";
+  var list=el("historyList");list.innerHTML="";
+  if(!s.history||!s.history.length){var li=document.createElement("li");li.textContent="No history yet.";list.appendChild(li)}
+  (s.history||[]).slice(-20).reverse().forEach(function(h){var li=document.createElement("li");li.textContent=h.request;list.appendChild(li)});
+  applyTheme();
+}
+function collect(){return{version:1,
+  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked},
+  permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
+  language:el("language").value,theme:el("theme").value,
+  model:{provider:el("modelProvider").value,name:el("modelName").value,apiKeyReference:el("apiKeyReference").value||undefined},
+  shortcut:el("shortcut").value,
+  privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
+  account:{name:el("accountName").value,email:el("accountEmail").value},
+  history:(S&&S.history)||[]};}
+function save(msg){fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
+  .then(function(r){return r.json()}).then(function(s){fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
+  .catch(function(){el("saved").textContent="Could not save. Is Kelik running on this computer?"})}
+el("saveBtn").addEventListener("click",function(){save()});
+el("theme").addEventListener("change",applyTheme);
+el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
+el("exportBtn").addEventListener("click",function(){
+  var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:collect()},null,2)],{type:"application/json"});
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
+el("importBtn").addEventListener("click",function(){el("importFile").click()});
+el("importFile").addEventListener("change",function(){
+  var f=el("importFile").files[0];if(!f)return;
+  f.text().then(function(t){var parsed=JSON.parse(t);fill(parsed.settings||parsed);save("Settings restored from backup.")})
+  .catch(function(){el("saved").textContent="That backup file could not be read."});});
+fetch("/api/settings").then(function(r){return r.json()}).then(fill)
+  .catch(function(){el("saved").textContent="Could not load settings. Is Kelik running on this computer?"});
+</script>
+</body>
+</html>`;
+}

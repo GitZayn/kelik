@@ -187,6 +187,9 @@ export function createBuilder(host, els) {
   let fontQuery = "";
   let propTab = "content"; // Content first; Style/Advanced on demand
   let paletteQuery = "";
+  // Plus-button add-inside menu target: { index, path, after }
+  // (after = insert position when the element cannot hold blocks).
+  let addInside = null;
   let templateEditFile = "";
   // Canvas overlay sync (set by attachPreview once the preview
   // document is wired): repositions toolbars/outlines after a
@@ -442,24 +445,70 @@ export function createBuilder(host, els) {
     if (host.isPhone()) host.setView("edit");
   }
 
-  /** Palette block dropped ON a section/container nests inside it. */
-  function insertInto(blockId, index, path) {
+  /** Palette block dropped ON a section/container nests inside it.
+   * The plus button uses the same path (toIndex = add-after slot
+   * for elements that cannot hold blocks). */
+  function insertInto(blockId, index, path, toIndex) {
     const def = BLOCK_PALETTE.find((b) => b.id === blockId);
+    if (blockId === "custom-code" && !confirm("Add a Custom code block?\n\nCustom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.\n\nContinue?")) return;
     const nav = listNavigator(host.getSource())[index];
     let parent = nav;
     if (path !== "self") {
       for (const part of path.split(".")) parent = parent?.children?.[Number(part)];
     }
-    const childIndex = parent?.children?.length ?? 0;
+    const childIndex = toIndex ?? parent?.children?.length ?? 0;
     const childPath = path === "self" ? String(childIndex) : `${path}.${childIndex}`;
+    addInside = null;
     try {
       host.applyEdit(
-        () => addBlockIntoContainer(host.getSource(), blockId, { section: index, path }),
+        () => addBlockIntoContainer(host.getSource(), blockId, { section: index, path }, toIndex),
         { select: index, message: `${def ? paletteName(def) : "Block"} added inside — edit it in the Block panel` },
       );
       selectElement(index, childPath);
     } catch (err) { host.toast(err.message); return; }
     if (host.isPhone()) host.setView("edit");
+  }
+
+  /* Plus-button menu: the no-drag way to add inside. Every
+   * section gets a plus bar under it and every element row gets
+   * a plus; the menu lists every block that can go inside
+   * (Container first), with search. Wording is identical in
+   * localhost Studio (editor/ui/admin.js). */
+  const ADD_INSIDE_SKIP = new Set(["section", "map", "call-bar", "back-to-top"]);
+  function addInsideBlocks() {
+    const first = ["container", "heading", "text", "image", "button", "columns"];
+    const all = BLOCK_PALETTE.filter((b) => !ADD_INSIDE_SKIP.has(b.id));
+    return first.map((id) => all.find((b) => b.id === id)).filter(Boolean)
+      .concat(all.filter((b) => !first.includes(b.id)));
+  }
+  function addInsideMenuHtml(index, path, after) {
+    if (!addInside || addInside.index !== index || addInside.path !== path) return "";
+    const heading = path === "self"
+      ? "Add inside this section"
+      : after !== null && after !== undefined
+        ? "Add after this element"
+        : "Add inside this element";
+    const hint = after !== null && after !== undefined
+      ? "This element cannot hold blocks, so the new block goes right after it, inside the same parent."
+      : "Choose a block — it goes inside, not after.";
+    const items = addInsideBlocks().map((b) =>
+      `<button class="add-inside-item" type="button" data-add-inside-block="${esc(b.id)}" data-search="${esc(`${paletteName(b)} ${paletteDesc(b)} ${b.category}`.toLowerCase())}" title="Add ${esc(paletteName(b))} inside">${esc(paletteName(b))}</button>`).join("");
+    return `<div class="add-inside-menu" data-add-inside-menu role="group" aria-label="${esc(heading)}">
+      <div class="add-inside-head"><strong>${esc(heading)}</strong>
+      <button class="add-inside-close" type="button" data-add-inside-close>Close</button></div>
+      <p class="add-inside-hint">${esc(hint)}</p>
+      <input type="search" class="add-inside-search" data-add-inside-search placeholder="Search blocks to add inside" aria-label="Search blocks to add inside" autocomplete="off">
+      <div class="add-inside-grid">${items}</div>
+      <p class="add-inside-none" hidden>No block matches that search.</p>
+    </div>`;
+  }
+  function toggleAddInside(index, path, after, leaf) {
+    const key = leaf || path;
+    addInside = addInside && addInside.index === index && (addInside.leaf || addInside.path) === key
+      ? null : { index, path, after: after ?? null, leaf: leaf || null };
+    renderBlocks();
+    const search = els.sectionList.querySelector("[data-add-inside-search]");
+    if (search && addInside) search.focus();
   }
 
   /* Editor Studio palette wording, word for word: category
@@ -494,7 +543,7 @@ export function createBuilder(host, els) {
         BLOCK_PALETTE.filter((b) => b.category === category && !MOST_USED.includes(b.id)),
       ]));
     els.palette.innerHTML =
-      `<p class="palette-hint">Drag a block onto the page where you want it — drop it on a Section or Container to put it inside (on touch, press and hold, then drag) — or click it to add it after the selected block.</p>` +
+      `<p class="palette-hint">Drag a block onto the page where you want it, click a palette block to add it after the selected block, or use the plus button under a section (or on any element) to add a block inside it — Container included.</p>` +
       `<label class="palette-search"><span class="visually-hidden">Search blocks</span>` +
       `<input type="search" data-palette-search placeholder="Search blocks — e.g. photo, price, form" value="${esc(paletteQuery)}" autocomplete="off"></label>` +
       groups
@@ -802,11 +851,17 @@ export function createBuilder(host, els) {
           <span class="kind-chip">${esc(n.kind)}</span> <span class="nav-label">${esc(display)}${layer?.locked ? " (locked)" : ""}</span>
         </button>
         ${layerButtons(index, n.path, layer)}
+        <button class="nav-eye nav-plus" type="button" data-nav-plus="${esc(n.path)}" data-nav-hold="${n.canHold ? "1" : ""}"
+          aria-expanded="${!!(addInside && addInside.index === index && (addInside.leaf || addInside.path) === n.path)}"
+          title="${n.canHold ? "Add a block inside this element" : "Add a block after this element"}" aria-label="${n.canHold ? "Add inside this element" : "Add after this element"}">${ICONS.plus}</button>
         <button class="nav-eye" type="button" data-nav-del="${esc(n.path)}"
           title="Delete just this ${esc(n.kind)} element — the rest of the block stays" aria-label="Delete this element">${ICONS.trash}</button>
         <button class="nav-eye${visible ? "" : " nav-hidden"}" type="button" data-nav-eye="${esc(n.path)}"
           aria-pressed="${!visible}" title="${visible ? "Hide" : "Show"} this element on ${device}">${eyeSvg(visible)}</button>
       </div>`);
+      if (addInside && addInside.index === index && addInside.path === n.path) {
+        rows.push(addInsideMenuHtml(index, n.path, addInside.after));
+      }
       n.children.forEach(walk);
     };
     node.children.forEach(walk);
@@ -883,6 +938,10 @@ export function createBuilder(host, els) {
           <button class="icon-btn" type="button" data-act="paste" title="Paste copied block after this one">Paste</button>
           <button class="icon-btn danger" type="button" data-act="del" title="Remove">${ICONS.trash} Remove</button>
         </div>
+        <button class="add-inside-bar" type="button" data-add-inside="${blocks[i].index}"
+          aria-expanded="${!!(addInside && addInside.index === blocks[i].index && addInside.path === "self")}"
+          title="Add a block inside this section — Container, heading, text, anything">${ICONS.plus}<span>Add inside this section</span></button>
+        ${addInsideMenuHtml(blocks[i].index, "self", null)}
       </article>`)
       .join("");
 
@@ -1015,6 +1074,45 @@ export function createBuilder(host, els) {
       card.querySelectorAll("[data-act]").forEach((btn) => {
         btn.addEventListener("click", () => blockAction(btn.dataset.act, index));
       });
+      card.querySelector("[data-add-inside]")?.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleAddInside(index, "self", null);
+      });
+      card.querySelectorAll("[data-nav-plus]").forEach((btn) => {
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const path = btn.dataset.navPlus;
+          if (btn.dataset.navHold) { toggleAddInside(index, path, null); return; }
+          const parts = path.split(".");
+          const after = Number(parts.pop()) + 1;
+          toggleAddInside(index, parts.length ? parts.join(".") : "self", after, path);
+        });
+      });
+      const menu = card.querySelector("[data-add-inside-menu]");
+      if (menu && addInside && addInside.index === index) {
+        const target = { ...addInside };
+        menu.addEventListener("click", (event) => event.stopPropagation());
+        menu.querySelector("[data-add-inside-close]")?.addEventListener("click", () => {
+          addInside = null;
+          renderBlocks();
+        });
+        const search = menu.querySelector("[data-add-inside-search]");
+        search?.addEventListener("input", () => {
+          const q = search.value.trim().toLowerCase();
+          let any = false;
+          menu.querySelectorAll("[data-add-inside-block]").forEach((btn) => {
+            btn.hidden = !!q && !btn.dataset.search.includes(q);
+            if (!btn.hidden) any = true;
+          });
+          menu.querySelector(".add-inside-none").hidden = any;
+        });
+        menu.querySelectorAll("[data-add-inside-block]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            insertInto(btn.dataset.addInsideBlock, target.index, target.path,
+              target.after === null ? undefined : target.after);
+          });
+        });
+      }
       const handle = card.querySelector(".drag-handle");
       if (handle) {
         attachTouchDrag(

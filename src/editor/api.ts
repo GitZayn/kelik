@@ -3902,8 +3902,10 @@ export class EditorApi {
           // Palette block dropped ON a section/container nests inside.
           const toSection = typeof body.toSection === "number" ? body.toSection : index;
           const toPath = typeof body.toPath === "string" ? body.toPath : "self";
+          const toIndex = typeof body.to === "number" && Number.isInteger(body.to) && body.to >= 0
+            ? body.to : undefined;
           next = addBlockIntoContainer(page.source, this.str(body.blockId, "blockId", 64),
-            { section: toSection, path: toPath });
+            { section: toSection, path: toPath }, toIndex);
         } else if (op === "props") {
           if (body.props === null || typeof body.props !== "object" || Array.isArray(body.props)) {
             throw new EditorError("KE-BUILDER", "Block settings were not understood.");

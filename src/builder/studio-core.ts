@@ -2361,6 +2361,10 @@ export interface NavigatorNode {
   depth: number;
   /** False for tab/accordion items, which carry no style props. */
   styleable: boolean;
+  /** True when this element can hold other blocks inside it
+   * (section, container, column, form, …) — the Builder plus
+   * button adds inside these; leaves get add-after instead. */
+  canHold: boolean;
   /** Eye state per device. */
   visibility: ElementVisibility;
   children: NavigatorNode[];
@@ -2433,6 +2437,9 @@ function navigatorLabel(node: WalkNode): string {
   return (own?.text ?? firstHeading(node as BodyNode) ?? "").trim().slice(0, 60);
 }
 
+const HOLD_KINDS = new Set(["Container", "Form", "Modal", "Plugin", "Tab", "AccordionItem", "Tabs", "Accordion"]);
+function canHoldBlocks(node: WalkNode): boolean { return HOLD_KINDS.has(node.kind); }
+
 function navigatorChildren(
   node: WalkNode,
   depth: number,
@@ -2449,6 +2456,7 @@ function navigatorChildren(
       label: navigatorLabel(child),
       depth,
       styleable: elementProps(child) !== null,
+      canHold: canHoldBlocks(child),
       visibility: visibilityOf(child, defs),
       children: navigatorChildren(child, depth + 1, sectionIndex, path, defs),
     };
@@ -2473,6 +2481,7 @@ export function listNavigator(source: string): NavigatorNode[] {
     label: navigatorLabel(entry.node) || kindOf(entry.node),
     depth: 0,
     styleable: elementProps(entry.node) !== null,
+    canHold: canHoldBlocks(entry.node),
     visibility: visibilityOf(entry.node, defs),
     children: navigatorChildren(entry.node, 1, index, "self", defs),
   }));
