@@ -1,0 +1,49 @@
+import { type GrantDuration, type PcScope } from "./permissions.js";
+export interface KelikSettings {
+    version: 1;
+    voice: {
+        language: string;
+        rate: number;
+        pitch: number;
+        speakReplies: boolean;
+        microphone: boolean;
+    };
+    permissions: {
+        defaultDuration: GrantDuration;
+        askEveryTime: boolean;
+        deniedScopes: PcScope[];
+    };
+    language: string;
+    theme: "dark" | "light" | "system";
+    model: {
+        provider: string;
+        name: string;
+        apiKeyReference?: string;
+    };
+    shortcut: string;
+    privacy: {
+        telemetry: boolean;
+        screenCapture: boolean;
+        saveHistory: boolean;
+        localOnly: true;
+    };
+    account: {
+        name: string;
+        email: string;
+    };
+    history: {
+        at: number;
+        request: string;
+        reply: string;
+    }[];
+}
+export declare function defaultSettings(): KelikSettings;
+/** Validate + repair any settings object; unknown fields are dropped. */
+export declare function normalizeSettings(input: unknown): KelikSettings;
+export declare function updateSettings(current: KelikSettings, patch: Partial<KelikSettings>): KelikSettings;
+export declare function addHistory(s: KelikSettings, request: string, reply: string, at?: number): KelikSettings;
+export declare function clearHistory(s: KelikSettings): KelikSettings;
+/** Backup = one JSON file the user owns. Restore validates everything. */
+export declare function exportSettings(s: KelikSettings): string;
+export declare function importSettings(json: string): KelikSettings;
+export declare const SETTINGS_SECTIONS: readonly ["Voice", "Permissions", "Language", "Theme", "Model", "Shortcut", "Privacy", "Backup", "History", "Account"];

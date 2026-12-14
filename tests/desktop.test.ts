@@ -7,7 +7,9 @@
  * message, never a pretend launch).
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -26,7 +28,7 @@ const desktopPkg = JSON.parse(read("desktop/package.json")) as {
     appId: string;
     productName: string;
     files: string[];
-    extraResources: { from: string; to: string; filter: string[] }[];
+    extraResources: { from: string; to: string; filter?: string[] }[];
     win: { target: string[] };
     nsis: { artifactName: string; shortcutName: string };
     mac: { target: string[]; extendInfo: Record<string, string> };
@@ -62,6 +64,31 @@ describe("desktop app package", () => {
     expect(extra?.filter).toContain("permissions.js");
     expect(desktopPkg.build.files).toContain("assets/icon.png");
     expect(existsSync(join(root, "desktop/assets/icon.png"))).toBe(true);
+  });
+
+  it("packaged voice build is marked as ES modules (no import-outside-module crash)", async () => {
+    // Regression: the installer copies dist/agent/*.js (ES modules) to
+    // resources/kelik/dist/agent, outside the app archive. Without a
+    // package.json there, Electron's Node treats .js as CommonJS and the
+    // app dies on start: "Cannot use import statement outside a module".
+    const marker = desktopPkg.build.extraResources.find((e) => e.to === "kelik/package.json");
+    expect(marker?.from).toBe("esm/package.json");
+    const esmPkg = JSON.parse(read("desktop/esm/package.json")) as { type?: string };
+    expect(esmPkg.type).toBe("module");
+    // Simulate the packaged layout and load it the way main.cjs does.
+    const resources = mkdtempSync(join(tmpdir(), "kelik-packaged-"));
+    const agentDir = join(resources, "kelik", "dist", "agent");
+    mkdirSync(agentDir, { recursive: true });
+    copyFileSync(join(root, "desktop/esm/package.json"), join(resources, "kelik", "package.json"));
+    writeFileSync(join(agentDir, "permissions.js"), "export const ok = 41;\n");
+    writeFileSync(
+      join(agentDir, "voice-interface.js"),
+      'import { ok } from "./permissions.js";\nexport const answer = ok + 1;\n',
+    );
+    const mod = (await import(pathToFileURL(join(agentDir, "voice-interface.js")).href)) as {
+      answer: number;
+    };
+    expect(mod.answer).toBe(42);
   });
 
   it("main, preload and server are valid JavaScript", () => {

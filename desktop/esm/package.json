@@ -1,0 +1,6 @@
+{
+  "name": "kelik-desktop-agent",
+  "private": true,
+  "type": "module",
+  "description": "Marks the bundled Kelik agent build (resources/kelik/dist/agent/*.js) as ES modules so Electron loads it instead of failing with: Cannot use import statement outside a module."
+}

@@ -22,6 +22,10 @@
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
+      },
+      {
+        "from": "esm/package.json",
+        "to": "kelik/package.json"
       }
     ],
     "files": [
@@ -89,5 +93,5 @@
     "icon": "node make-icon.cjs",
     "prestart": "node make-icon.cjs"
   },
-  "version": "3.20.32"
+  "version": "3.20.33"
 }

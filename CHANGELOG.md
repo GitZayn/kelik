@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.20.33] — Desktop installer start fixed (2026-12-14)
+
+- **Desktop app no longer fails on start** with "Cannot use import statement outside a module". The installer bundles the Kelik voice build (`resources/kelik/dist/agent/*.js`, ES modules) outside the app archive, where no `package.json` marked it as a module — Electron's Node treated the `.js` files as CommonJS and refused their `import` statements. The installer now ships `resources/kelik/package.json` with `"type": "module"` (source: `desktop/esm/package.json`, wired in `desktop/package.json` extraResources), with a regression test that simulates the packaged layout. Re-download the installer from the release page; the old 3.20.31/3.20.32 installers have this bug.
+- The built `dist/agent/desktop-features.js` and `dist/agent/settings.js` (with their `.d.ts`/`.js.map`) are now in the repository; they were missing from GitHub.
+
 ## [3.20.32] — Kelik Mini, Kelik's own small model (2026-12-14)
 
 - **Kelik Mini**: a small neural network trained from scratch by Kelik — free, on a normal CPU with NumPy only, no GPU, no paid API, no downloaded pretrained weights. 19,952 parameters, trained on 4,563 English + Roman Urdu Kelik requests across 16 intents (create website, shop, booking, publish, fix, open app, play music, design, page, form, SEO, settings, permissions, backup, status, greeting). Held-out test accuracy 100% on 685 unseen examples; 17/17 hand-written unseen paraphrases in tests. Runs offline: `kelik model "mere bakery ke liye website banao"`, `kelik model "gaana chalao" --json`, library `predictKelikIntent`. Training code + dataset: `model/train_kelik_mini.py` (retrain free in ~25 seconds); metrics: `model/kelik-mini-metrics.json`; guide: `docs/KELIK-MINI.md`. Honest limit: a small intent model, not a large language model — a user-chosen big model still does the heavy reasoning.
