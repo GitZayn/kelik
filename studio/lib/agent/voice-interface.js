@@ -39,6 +39,8 @@ const TALK = [
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
 ];
 const PC_RULES = [
+    [/\b(play|put on|listen to)\b.*\b(song|music|youtube)\b/i, "play-song", "browser.use"],
+    [/\b(devices?|who is|what is)\b.*\b(network|wifi|wi-fi|connected)\b/i, "network-devices", "network.access"],
     [/\b(delete|remove|erase|trash|wipe)\b.*\b(file|folder|document|photo|picture)\b/i, "delete-file", "files.delete"],
     [/\b(pay|payment|buy|purchase|checkout|transfer)\b/i, "make-payment", "payments.make"],
     [/\b(log ?in|sign ?in|password|my account)\b/i, "use-login", "credentials.use"],
@@ -225,9 +227,12 @@ export function voiceInterfaceHtml(version = "") {
   input{flex:1;padding:13px;border-radius:12px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px}
   form button{padding:13px 20px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer}
   .hint{color:#7186a0;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
+  .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
+  .topbar a{color:#7ee2b8;font-weight:600;text-decoration:none;padding:8px}
 </style>
 </head>
 <body>
+<div class="topbar"><a href="/settings">Settings</a></div>
 <h1>Kelik Voice</h1>
 <p class="sub">Tap the microphone and speak English. Kelik answers out loud.<br>Before Kelik uses your PC, it always asks your permission.</p>
 <button id="mic" aria-label="Tap and speak">
@@ -251,7 +256,9 @@ export function voiceInterfaceHtml(version = "") {
 <p class="hint">Examples: "Open Chrome", "Create a website for my bakery", "Read the file notes.txt", "Publish my website", "What permissions have I allowed?"</p>
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
-function speak(text){try{var u=new SpeechSynthesisUtterance(text);u.lang="${VOICE_INTERFACE_LANG}";var v=speechSynthesis.getVoices().filter(function(x){return x.lang&&x.lang.indexOf("en")===0})[0];if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true};
+fetch("/api/settings").then(function(r){return r.json()}).then(function(s){if(s&&s.voice)voicePrefs=s.voice}).catch(function(){});
+function speak(text){if(voicePrefs.speakReplies===false)return;try{var u=new SpeechSynthesisUtterance(text);u.lang=voicePrefs.language||"${VOICE_INTERFACE_LANG}";u.rate=voicePrefs.rate||1;u.pitch=voicePrefs.pitch||1;var v=speechSynthesis.getVoices().filter(function(x){return x.lang&&x.lang.indexOf((voicePrefs.language||"en").slice(0,2))===0})[0];if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
 function show(heard,reply){var d=document.createElement("div");d.className="turn";var b=document.createElement("b");b.textContent="You: "+heard;var k=document.createElement("div");k.className="k";k.textContent="Kelik: "+reply;d.appendChild(b);d.appendChild(k);logEl.prepend(d);statusEl.textContent=reply}
 function send(payload,heard){
   statusEl.textContent="Thinking...";
@@ -269,15 +276,41 @@ function send(payload,heard){
 function ask(text){heardEl.textContent="You said: "+text;send({text:text},text)}
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
 document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");if(box.value.trim()){ask(box.value.trim());box.value=""}});
+var listening=false;
+function setListening(on){listening=on;mic.classList.toggle("listening",on);micLabel.textContent=on?"Listening... tap to stop":"Tap and speak"}
 var Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(!Recognition){statusEl.textContent="This browser cannot listen. Use Chrome or Edge, or type below.";mic.disabled=true;micLabel.textContent="No microphone here"}
-else{
-  var rec=new Recognition();rec.lang="${VOICE_INTERFACE_LANG}";rec.interimResults=true;rec.continuous=false;var listening=false;
-  rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++)text+=e.results[i][0].transcript;heardEl.textContent="You said: "+text;if(e.results[e.results.length-1].isFinal&&text.trim())ask(text.trim())};
-  rec.onend=function(){listening=false;mic.classList.remove("listening");micLabel.textContent="Tap and speak"};
-  rec.onerror=function(e){listening=false;mic.classList.remove("listening");micLabel.textContent="Tap and speak";statusEl.textContent=e.error==="not-allowed"?"Microphone is blocked. Allow the microphone in your browser, then tap again.":"I could not hear that. Tap and try again."};
-  mic.addEventListener("click",function(){if(listening){rec.stop();return}try{speechSynthesis.cancel();rec.start();listening=true;mic.classList.add("listening");micLabel.textContent="Listening... tap to stop";statusEl.textContent="Listening. Speak English."}catch(e){}});
+var rec=null;
+function browserListen(){
+  if(!Recognition){statusEl.textContent="This browser cannot listen. Use the Kelik desktop app on Windows, Chrome or Edge, or type below.";return}
+  if(!rec){
+    rec=new Recognition();rec.lang=voicePrefs.language||"${VOICE_INTERFACE_LANG}";rec.interimResults=true;rec.continuous=false;
+    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++)text+=e.results[i][0].transcript;heardEl.textContent="You said: "+text;if(e.results[e.results.length-1].isFinal&&text.trim())ask(text.trim())};
+    rec.onend=function(){setListening(false)};
+    rec.onerror=function(e){setListening(false);
+      if(e.error==="not-allowed"||e.error==="service-not-allowed")statusEl.textContent="Microphone is blocked. Allow the microphone for Kelik, then tap again — or type below.";
+      else if(e.error==="audio-capture")statusEl.textContent="No microphone was found. Plug one in or check Windows sound settings, then tap again.";
+      else if(e.error==="no-speech")statusEl.textContent="I did not hear anything. Tap the microphone and speak close to it, in English.";
+      else if(e.error==="network")statusEl.textContent="This browser has no speech service, so Kelik cannot hear here. Use the Kelik desktop app on Windows (it listens with Windows itself), or kelik voice-app in Chrome or Edge — or type below.";
+      else statusEl.textContent="I could not hear that. Tap and try again, or type below."};
+  }
+  try{speechSynthesis.cancel();rec.lang=voicePrefs.language||"${VOICE_INTERFACE_LANG}";rec.start();setListening(true);statusEl.textContent="Listening. Speak English."}catch(e){setListening(false)}
 }
+mic.addEventListener("click",function(){
+  if(listening){if(rec)try{rec.stop()}catch(e){} setListening(false);return}
+  try{speechSynthesis.cancel()}catch(e){}
+  setListening(true);statusEl.textContent="Listening. Speak English.";
+  // Desktop app on Windows: listen with Windows' own recognizer
+  // (Electron's browser speech has no service behind it).
+  fetch("/api/listen",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})
+    .then(function(r){return r.json().then(function(data){return{status:r.status,data:data}})})
+    .then(function(out){
+      setListening(false);
+      if(out.data&&out.data.text){ask(out.data.text);return}
+      if(out.status===501||(out.data&&out.data.unavailable)){browserListen();return}
+      statusEl.textContent=(out.data&&out.data.error)||"I could not hear that. Tap and try again, or type below.";
+    })
+    .catch(function(){setListening(false);browserListen()});
+});
 </script>
 </body>
 </html>`;

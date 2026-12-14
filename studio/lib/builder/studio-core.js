@@ -2085,6 +2085,8 @@ function navigatorLabel(node) {
     const own = texts.find((t) => t.path.startsWith("self#"));
     return (own?.text ?? firstHeading(node) ?? "").trim().slice(0, 60);
 }
+const HOLD_KINDS = new Set(["Container", "Form", "Modal", "Plugin", "Tab", "AccordionItem", "Tabs", "Accordion"]);
+function canHoldBlocks(node) { return HOLD_KINDS.has(node.kind); }
 function navigatorChildren(node, depth, sectionIndex, parentPath, defs) {
     return childList(node).map((child, i) => {
         const path = parentPath === "self" ? String(i) : `${parentPath}.${i}`;
@@ -2095,6 +2097,7 @@ function navigatorChildren(node, depth, sectionIndex, parentPath, defs) {
             label: navigatorLabel(child),
             depth,
             styleable: elementProps(child) !== null,
+            canHold: canHoldBlocks(child),
             visibility: visibilityOf(child, defs),
             children: navigatorChildren(child, depth + 1, sectionIndex, path, defs),
         };
@@ -2119,6 +2122,7 @@ export function listNavigator(source) {
         label: navigatorLabel(entry.node) || kindOf(entry.node),
         depth: 0,
         styleable: elementProps(entry.node) !== null,
+        canHold: canHoldBlocks(entry.node),
         visibility: visibilityOf(entry.node, defs),
         children: navigatorChildren(entry.node, 1, index, "self", defs),
     }));
