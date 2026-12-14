@@ -398,6 +398,10 @@ export interface NavigatorNode {
     depth: number;
     /** False for tab/accordion items, which carry no style props. */
     styleable: boolean;
+    /** True when this element can hold other blocks inside it
+     * (section, container, column, form, …) — the Builder plus
+     * button adds inside these; leaves get add-after instead. */
+    canHold: boolean;
     /** Eye state per device. */
     visibility: ElementVisibility;
     children: NavigatorNode[];
