@@ -465,7 +465,11 @@ async function browserChecks(files, build, options) {
     const viewports = options.viewports ?? QA_VIEWPORTS;
     let chromium;
     try {
-        ({ chromium } = await import("playwright-core"));
+        // Bounded: a hosted/serverless import must never hang QA.
+        ({ chromium } = await Promise.race([
+            import("playwright-core"),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("playwright-core import timed out")), 10_000)),
+        ]));
     }
     catch {
         checks.push({ id: "browser", label: "Headless browser checks", status: "skip", detail: "playwright-core is not installed" });
@@ -476,7 +480,7 @@ async function browserChecks(files, build, options) {
     let browser = null;
     try {
         try {
-            browser = await chromium.launch();
+            browser = await chromium.launch({ timeout: 15_000 });
         }
         catch (err) {
             const reason = err instanceof Error ? err.message.split("\n")[0] : String(err);

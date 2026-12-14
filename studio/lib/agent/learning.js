@@ -57,4 +57,10 @@ export function isReplayRequest(raw) {
     const t = String(raw ?? "").toLowerCase();
     return /jo kal kiya tha wahi karo|wahi karo jo kal|do what i did yesterday|repeat yesterday|kal wala kaam phir karo/.test(t);
 }
+export const MAX_COMMAND_NOTES = 200;
+export function addCommandNote(list, note, now = Date.now()) {
+    if (!note.heard.trim())
+        return list;
+    return [{ at: now, heard: note.heard.slice(0, 200), understood: note.understood.slice(0, 120), result: note.result.slice(0, 200), ok: note.ok }, ...list].slice(0, MAX_COMMAND_NOTES);
+}
 //# sourceMappingURL=learning.js.map

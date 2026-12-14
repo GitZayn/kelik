@@ -42,6 +42,10 @@ const TALK = [
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
 ];
 const PC_RULES = [
+    [/\bclick\b.*\b(button|link|video|thumbnail)\b/i, "mouse", "pc.mouse"],
+    [/\b(open|play|watch|search|chalao|lagao)\b.+\b(in|on|inside|par|mein)\s+(youtube|you tube|spotify)\b/i, "play-song", "browser.use"],
+    [/\b(youtube|you tube|spotify)\b.*\b(par|mein)\b/i, "play-song", "browser.use"],
+    [/\b(open|play|search|watch)\b.+\b(in|on|inside)\s+(chrome|the browser|your browser|kelik browser)\b/i, "search-web", "browser.use"],
     [/\b(open|kholo)\b.*\b(and type|aur likho|type|likho)\b/i, "open-and-type", "pc.keyboard"],
     [/\b(notepad|chrome|edge|firefox|spotify|whatsapp|calculator|paint|word|excel)\b.*\b(kholo)\b/i, "open-app", "pc.apps.open"],
     [/\b(gaana|song|music|pasoori)\b.*\b(chalao|lagao|sunao)\b/i, "play-song", "browser.use"],
@@ -68,12 +72,24 @@ const PC_RULES = [
     [/\b(type|write .* in the|press)\b.*\b(key|keyboard|enter|tab)\b/i, "keyboard", "pc.keyboard"],
     [/\b(create|make|build|design)\b.*\b(website|web site|site|page|shop|store)\b/i, "create-website", "files.write"],
     [/\b(search|google(?! chrome)|find online|look up)\b/i, "search-web", "browser.use"],
+    [/\b(open|launch|start|kholo)\b.*\b(kelik browser|browser)\b/i, "open-browser", "browser.use"],
+    [/\b(browser)\b.*\b(kholo)\b/i, "open-browser", "browser.use"],
     [/\b(open|go to|visit|browse)\b.*\b(website|site|page|www\.|https?:|\.com|\.co\.uk|\.org|\.net)\b/i, "open-website", "browser.use"],
     [/\b(open|launch|start|kholo)\b/i, "open-app", "pc.apps.open"],
     [/\b(read|show|open|list)\b.*\b(file|folder|document|notes)\b/i, "read-file", "files.read"],
     [/\b(write|save|create|edit|change|rename|move|copy)\b.*\b(file|folder|document|note)\b/i, "write-file", "files.write"],
     [/\btype\b/i, "keyboard", "pc.keyboard"],
 ];
+/** Strip "in your browser / apne browser mein" — that phrase means
+ * use Kelik Browser, it is never part of the search query. */
+export function cleanSearchQuery(text) {
+    return text
+        .replace(/^(search|google|find online|look up)(\s+for)?\s+/i, "")
+        .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
+        .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
+        .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
+        .replace(/\s+/g, " ").trim().replace(/^(for|about)\s+/i, "");
+}
 function targetOf(kind, text) {
     if (kind === "open-and-type") {
         const m = /\b(open|kholo)\s+(?:the\s+)?([a-z ]+?)\s+(?:and\s+)?(?:type|likho)\s+(.+)$/i.exec(text)
@@ -93,12 +109,14 @@ function targetOf(kind, text) {
         const song = text
             .replace(/^(play|put on|listen to)\s+/i, "")
             .replace(/\s+(song|music)\s*$/i, "")
-            .replace(/\s+on youtube\s*$/i, "").replace(/\s+(chalao|lagao|sunao)\s*$/i, "").replace(/^(gaana|song)\s+/i, "")
+            .replace(/\s+(in|on|inside)\s+(youtube|you tube|spotify|chrome|the browser|your browser)\s*$/i, "").replace(/^(open|watch|search)\s+/i, "").replace(/\s+(chalao|lagao|sunao)\s*$/i, "").replace(/^(gaana|song)\s+/i, "")
             .trim();
         return song && !/^(a|some|the)?\s*(song|music)$/i.test(song) ? song.slice(0, 80) : "Pakistani song";
     }
+    if (kind === "search-web")
+        return cleanSearchQuery(text);
     const url = /\b((?:https?:\/\/)?[\w-]+\.(?:com|co\.uk|org|net|io|dev)(?:\/\S*)?)\b/i.exec(text);
-    if (url && (kind === "open-website" || kind === "search-web"))
+    if (url && kind === "open-website")
         return url[1];
     const file = /\b([\w][\w .-]*\.(?:txt|md|docx?|pdf|xlsx?|csv|kelik|html|css|js|json|png|jpe?g))\b/i.exec(text);
     if (file)
@@ -119,10 +137,21 @@ export function planFromMini(request, intent, slots) {
         reason: `You asked by voice: "${request}".`,
     });
     switch (intent) {
-        case "open_app": return mk("open-app", "pc.apps.open", slots.app ?? request.replace(/^(open|kholo)\s+/i, ""));
+        case "open_app": {
+            const app = slots.app ?? request.replace(/^(open|kholo)\s+/i, "");
+            if (/\bbrowser\b/i.test(app) || /\bbrowser\b/i.test(request))
+                return mk("open-browser", "browser.use", "https://www.google.com");
+            return mk("open-app", "pc.apps.open", app);
+        }
         case "close_app": return mk("close-app", "pc.apps.open", slots.app ?? "chrome");
         case "play_music": return mk("play-song", "browser.use", slots.song ?? "Pakistani song");
-        case "search_web": return mk("search-web", "browser.use", slots.query ?? request);
+        case "search_web": {
+            const q = cleanSearchQuery(slots.query ?? request);
+            if (!q)
+                return { kind: "greeting", request, summary: "What should I search for? Say: search, then the words." };
+            return mk("search-web", "browser.use", q);
+        }
+        case "open_browser": return mk("open-browser", "browser.use", slots.url ?? "https://www.google.com");
         case "open_website": return mk("open-website", "browser.use", slots.url ?? slots.app ?? "youtube.com");
         case "create_website": return mk("create-website", "files.write", slots.websiteType ?? request);
         case "mouse_control": return mk("mouse", "pc.mouse", request);
@@ -159,10 +188,73 @@ export function isEverydayCommand(raw) {
         return false;
     return true;
 }
+/** Simple maths, answered locally and instantly: "what is 2+2". */
+export function solveMath(raw) {
+    let text = raw.toLowerCase().replace(/^(kelik[, ]*)?(what is|what's|calculate|solve|kitna hota hai|kitne hote hain)\s+/i, "")
+        .replace(/\?+$/, "").replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-")
+        .replace(/\b(times|multiplied by|into)\b/g, "*").replace(/\b(divided by|over)\b/g, "/")
+        .replace(/\bjama\b/g, "+").replace(/\btafreeq\b/g, "-").trim();
+    if (!/^[0-9+\-*/(). ]+$/.test(text) || !/[+\-*/]/.test(text) || !/\d/.test(text))
+        return null;
+    try {
+        const tokens = text.match(/\d+(?:\.\d+)?|[+\-*/()]/g) ?? [];
+        let pos = 0;
+        const peek = () => tokens[pos];
+        const eat = (t) => { if (t && tokens[pos] !== t)
+            throw new Error("bad"); return tokens[pos++]; };
+        const factor = () => {
+            if (peek() === "(") {
+                eat("(");
+                const v = expr();
+                eat(")");
+                return v;
+            }
+            if (peek() === "-") {
+                eat("-");
+                return -factor();
+            }
+            const n = Number(eat());
+            if (!Number.isFinite(n))
+                throw new Error("bad");
+            return n;
+        };
+        const term = () => { let v = factor(); while (peek() === "*" || peek() === "/") {
+            const op = eat();
+            const r = factor();
+            v = op === "*" ? v * r : v / r;
+        } return v; };
+        const expr = () => { let v = term(); while (peek() === "+" || peek() === "-") {
+            const op = eat();
+            const r = term();
+            v = op === "+" ? v + r : v - r;
+        } return v; };
+        const value = expr();
+        if (pos !== tokens.length || !Number.isFinite(value))
+            return null;
+        const shown = Number.isInteger(value) ? String(value) : String(Math.round(value * 10000) / 10000);
+        return `${text.replace(/\*/g, "×").replace(/\//g, "÷")} = ${shown}`;
+    }
+    catch {
+        return null;
+    }
+}
 /** Understand one full spoken English sentence. */
 export function parseVoiceIntent(raw) {
     const request = clean(raw);
     const text = request.toLowerCase();
+    if (!request)
+        return { kind: "greeting", request: raw, summary: "Hello. I am Kelik. Tell me what to do." };
+    if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
+        return { kind: "greeting", request, summary: "__LEARNED__" };
+    }
+    const webService = /^(open|kholo|launch|go to)\s+(tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web)\b/i.exec(text);
+    if (webService && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
+        const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com" };
+        return { kind: "open-website", request, target: urls[webService[2].toLowerCase()], scope: "browser.use", risk: SCOPE_RISK["browser.use"], summary: `Opening ${webService[2]} in Kelik Browser.`, reason: "Web service opens in Kelik Browser unless you say PC/installed app." };
+    }
+    const math = solveMath(request);
+    if (math)
+        return { kind: "greeting", request, summary: math };
     for (const [re, kind, reply] of TALK) {
         if (re.test(text))
             return { kind, request, summary: reply };
@@ -173,6 +265,9 @@ export function parseVoiceIntent(raw) {
     for (const [re, kind, scope] of PC_RULES) {
         if (re.test(text)) {
             const target = targetOf(kind, request);
+            if (kind === "search-web" && !target) {
+                return { kind: "greeting", request, summary: "What should I search for? Say: search, then the words. I will search in Kelik Browser." };
+            }
             return {
                 kind,
                 request,
@@ -190,6 +285,11 @@ export function parseVoiceIntent(raw) {
     const mini = predictKelikIntent(request);
     if (mini.unknown) {
         return { kind: "unknown", request, summary: mini.clarification ?? `I heard: "${request}". I did not understand that. Say it again slowly, or say help.` };
+    }
+    // Questions go to web/API answers, never greeting/help.
+    const isQuestion = /^(what|who|when|where|why|how|which|is|are|can|could|do|does|did|kya|kab|kahan|kyun|kaun|kitna|kitne)\b/i.test(text) || /\?$/.test(request);
+    if (isQuestion && (mini.intent === "greeting_help" || mini.intent === "unknown_noise")) {
+        return { kind: "unknown", request, summary: `Let me check that for you: ${request}` };
     }
     const miniPlan = planFromMini(request, mini.intent, mini.slots);
     if (miniPlan && !mini.needsClarification)
@@ -240,7 +340,7 @@ function finish(session, heard, reply, plan, extra = {}) {
  * by the executor.
  */
 export const NO_PERMISSION_KINDS = new Set([
-    "play-song", "open-app", "close-app", "open-website", "search-web",
+    "play-song", "open-app", "close-app", "open-website", "open-browser", "search-web",
     "create-website", "read-file", "write-file", "network-devices",
     "mouse", "keyboard", "open-and-type",
 ]);
@@ -391,7 +491,7 @@ export function voiceInterfaceHtml(version = "") {
   .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
   .topbar a{color:#7ee2b8;font-weight:600;text-decoration:none;padding:8px}
   #engineLine{color:#7ee2b8;font-size:14px;font-weight:600;text-align:center;margin:0 0 14px;max-width:560px}
-  #testMic,#testMouse{margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer}
+  #testMic,#testMouse,#openBrowser,#testVoice{margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer}
   #levelWrap{display:none;width:100%;max-width:560px;height:14px;background:#16213a;border-radius:8px;overflow:hidden;margin-top:10px}
   #levelBar{height:100%;width:0%;background:#04aa6d;transition:width .08s}
 </style>
@@ -400,17 +500,21 @@ export function voiceInterfaceHtml(version = "") {
 <div class="topbar"><a href="/settings">Settings</a></div>
 <h1>Kelik Voice</h1>
 <p class="sub">Just say “Kelik, play a song” — always listening, no tap needed.<br>Everyday things run straight away. Kelik only asks first for risky things.</p>
+<div id="brainLine" style="color:#c8d4e4;font-weight:600;margin-top:6px">Brain: checking…</div>
+<div id="learnLine" style="color:#7ee2b8;font-weight:600;margin-top:6px">Learning: checking…</div>
 <div id="engineLine">Kelik${version ? ` ${version}` : ""} · Listening engine: checking…</div>
 <button id="mic" aria-label="Tap and speak">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
   <span id="micLabel">Listening for “Kelik”</span>
 </button>
+<div id="stateLine" style="color:#7ee2b8;font-weight:700">● Listening</div>
 <div id="status">Listening. Say “Kelik”, then tell me what to do.</div>
 <div id="heard"></div>
-<div class="row" style="justify-content:center"><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button></div>
+<div id="stepLog" aria-live="polite" style="width:100%;max-width:560px;margin-top:10px;background:#111c31;border:1px solid #2b3d5f;border-radius:12px;padding:10px 14px;color:#c8d4e4;font-size:14px;text-align:left">Steps: waiting to hear you…</div>
+<div class="row" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
 <div id="levelWrap"><div id="levelBar"></div></div>
-<div id="screenLearnBar" style="display:none;background:#5a2430;border:1px solid #a33;border-radius:12px;padding:10px 14px;max-width:560px;width:100%;margin-top:12px;font-weight:700">● Kelik is learning from your screen (this PC only). <button id="screenLearnStop" type="button" style="margin-left:8px;padding:6px 12px;border-radius:8px;border:0;background:#fff;color:#5a2430;font-weight:700;cursor:pointer">Stop</button></div>
-<div class="row" style="justify-content:center"><button id="screenLearnToggle" type="button" style="margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer">Learn from my screen: OFF</button></div>
+<div id="screenLearnBar" style="display:none;background:#5a2430;border:1px solid #a33;border-radius:12px;padding:10px 14px;max-width:560px;width:100%;margin-top:12px;font-weight:700">● Kelik is learning from your whole screen — any app or website (this PC only). Ctrl+Shift+L or tray stops it. <button id="screenLearnStop" type="button" style="margin-left:8px;padding:6px 12px;border-radius:8px;border:0;background:#fff;color:#5a2430;font-weight:700;cursor:pointer">Stop</button></div>
+<div class="row" style="justify-content:center"><button id="screenLearnToggle" type="button" style="margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer">Learn from my whole screen: OFF</button></div>
 <section id="card" aria-live="polite">
   <h2>Kelik needs your permission</h2>
   <p id="cardText"></p>
@@ -430,22 +534,40 @@ export function voiceInterfaceHtml(version = "") {
 </section>
 <form id="typeForm"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
 <div id="log"></div>
+<p class="hint">Kelik by Zee Developers. Source-available: use it, keep the credit, do not copy it as your own product.</p>
 <p class="hint">Examples: "Kelik, play Pasoori", "Kelik, open Chrome", "Kelik, create a website for my bakery". Say "Kelik, stop listening" to turn the microphone off.</p>
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:true,wakeWord:"Kelik"};
-var continuous=true,busy=false,awaitingCommand=false,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null;
+var continuous=true,busy=false,busySince=0,awaitingCommand=false,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null;
+var stepLines=[];
+function step(msg){var t=new Date().toLocaleTimeString();stepLines.push(t+" · "+msg);if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el)el.innerHTML=stepLines.map(function(x){return x.replace(/&/g,"&amp;").replace(/</g,"&lt;")}).join("<br>")}
+function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timer=c?setTimeout(function(){c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);throw e})}
 function wakeWord(){return (voicePrefs.wakeWord||"Kelik").trim()||"Kelik"}
 function setMicLabel(){mic.classList.toggle("listening",continuous);micLabel.textContent=continuous?("Listening for “"+wakeWord()+"” — tap to stop"):"Tap to start listening"}
+var kelikSpeaking=false;
+function setState(x){var el=document.getElementById("stateLine");if(el)el.textContent="● "+x}
+function stopSpeakingNow(){kelikSpeaking=false;try{speechSynthesis.cancel()}catch(e){}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
 function speakNative(text){
-  return fetch("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:text})})
+  return fetchTimeout("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:text})},20000)
     .then(function(r){return r.json()}).then(function(d){return !!(d&&d.ok)}).catch(function(){return false});
 }
 function speak(text){
-  if(voicePrefs.speakReplies===false||!text)return Promise.resolve();
+  if(!text)return Promise.resolve();
+  if(voicePrefs.speakReplies===false){statusEl.textContent=text+" (voice replies are off in Settings)";return Promise.resolve()}
+  // Desktop app: always Windows SAPI first. Electron speechSynthesis
+  // can list voices yet stay silent (Zain 3.20.43: heard, no reply).
+  if(window.kelikDesktop&&window.kelikDesktop.desktop){
+    kelikSpeaking=true;setState("Speaking");
+    var parts=String(text).match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[text];
+    var chain=Promise.resolve(true);
+    parts.forEach(function(part){chain=chain.then(function(ok){return kelikSpeaking?speakNative(part.trim()).then(function(o){return ok&&o}):ok})});
+    return chain.then(function(ok){
+      kelikSpeaking=false;setState(continuous?"Listening":"Idle");
+      if(!ok)statusEl.textContent=text+" (I could not speak out loud — press Test voice, or check Windows sound)";
+    });
+  }
   var voices=[];try{voices=speechSynthesis.getVoices()}catch(e){}
-  // Electron often has NO speechSynthesis voices: Kelik looked
-  // like it never replied. Use Windows SAPI via the local server.
   if(!voices.length)return speakNative(text);
   return new Promise(function(resolve){
     var done=false,started=false;
@@ -463,27 +585,30 @@ function speak(text){
   });
 }
 function show(heard,reply){var d=document.createElement("div");d.className="turn";var b=document.createElement("b");b.textContent="You: "+heard;var k=document.createElement("div");k.className="k";k.textContent="Kelik: "+reply;d.appendChild(b);d.appendChild(k);logEl.prepend(d);statusEl.textContent=reply}
-function send(payload,heard){
-  busy=true;statusEl.textContent="Working...";
-  return fetch("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)})
+function send(payload,heard,typed){
+  busy=true;busySince=Date.now();statusEl.textContent="Working...";setState("Thinking / working");step("Doing: "+(payload.text||payload.answer||""));if(!typed){var ackAt=Date.now();speak("Ji, kar raha hun.");step("Acknowledged out loud immediately.");}
+  return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},90000)
     .then(function(r){return r.json()})
     .then(function(data){
       awaitingPermission=!!(data.needsPermission&&data.card);
+      step("Understood: "+((data.plan&&data.plan.kind)||"reply"));step("Reply: "+String(data.reply||"").slice(0,120));
       show(heard,data.reply);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
       if(/password|log ?in|sign ?in/i.test(data.reply||"")){document.getElementById("secureCard").style.display="block"}
-      return speak(data.reply);
+      refreshLearnLine();return typed?Promise.resolve():speak(data.reply);
     })
     .catch(function(){
       var msg="I heard you, but the local Kelik app is not connected, so I cannot use your PC from this page alone. Start Kelik Voice on your PC and open this page from there.";
-      show(heard,msg);return speak(msg);
+      show(heard,msg);return typed?Promise.resolve():speak(msg);
     })
-    .then(function(){busy=false;if(queuedHeard){var q=queuedHeard;queuedHeard=null;return handleHeard(q)}if(continuous)statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do."});
+    .then(function(){busy=false;if(queuedHeard){var q=queuedHeard;queuedHeard=null;step("Doing queued voice: "+q);return handleHeard(q)}if(continuous)statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do."});
 }
-function ask(text){heardEl.textContent="You said: "+text;return send({text:text},text)}
+function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;return send({text:text},text,typed)}
 function handleHeard(raw){
   var text=(raw||"").trim();if(!text)return Promise.resolve();
-  if(busy){queuedHeard=text;heardEl.textContent="You said: "+text+" (queued)";return Promise.resolve()}
+  step("Heard: "+text);
+  if(busy&&Date.now()-busySince>95000){step("Previous job took too long — starting this one now.");busy=false}
+  if(busy){queuedHeard=text;heardEl.textContent="You said: "+text+" (queued)";step("Queued — Kelik is still finishing the last job.");return Promise.resolve()}
   heardEl.textContent="You said: "+text;
   var lower=text.toLowerCase();
   if(awaitingPermission&&/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it|no|nope|deny|don'?t|do not|not now)\b/.test(lower)){
@@ -508,7 +633,7 @@ function handleHeard(raw){
     // and no clear command gets NO spoken reply and no log turn
     // (Zain's PC: every noise utterance was answered). It is
     // shown small as heard text only, and listening continues.
-    statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do.";
+    statusEl.textContent="I heard that, but it did not sound like a Kelik command. Say “"+wakeWord()+", open Chrome”.";step("Not dispatched: no wake word and no clear command. Say Kelik first.");
     return Promise.resolve();
   }
   var command=text.slice(idx+wakeLen).replace(/^[\s,.:;!-]+/,"").trim();
@@ -517,7 +642,7 @@ function handleHeard(raw){
   return ask(command);
 }
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
-document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");if(box.value.trim()){ask(box.value.trim());box.value=""}});
+document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");if(box.value.trim()){ask(box.value.trim(),true);box.value=""}});
 var Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 var rec=null,recRunning=false;
 function browserListenOnce(){
@@ -534,7 +659,7 @@ function browserListenOnce(){
       recRunning=false;
       if(e.error==="not-allowed"||e.error==="service-not-allowed")resolve({blocked:true,error:"Microphone is blocked. Allow the microphone for Kelik, then tap the microphone — or type below."});
       else if(e.error==="audio-capture")resolve({blocked:true,error:"No microphone was found. Plug one in or check Windows sound settings, then tap the microphone."});
-      else if(e.error==="network")resolve({blocked:true,error:"This browser has no speech service, so Kelik cannot hear here. Use the Kelik desktop app on Windows (it listens with Windows itself), or kelik voice-app in Chrome or Edge — or type below."});
+      else if(e.error==="network")resolve({blocked:true,error:"This browser has no speech service, so Kelik cannot hear here. Use the Kelik desktop app on Windows (it hears with Whisper offline), or kelik voice-app in Chrome or Edge — or type below."});
       else resolve({noSpeech:true});
     };
     try{speechSynthesis.cancel();rec.start();recRunning=true}catch(e){resolve({noSpeech:true})}
@@ -606,21 +731,21 @@ function encodeWav(chunks,sampleRate){
 function transcribeUtterance(chunks,sampleRate){
   if(transcribing||!chunks.length)return;
   transcribing=true;statusEl.textContent="Heard you — understanding…";
-  fetch("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(chunks,sampleRate)})})
+  fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(chunks,sampleRate)})},45000)
     .then(function(r){return r.json()})
     .then(function(d){
       transcribing=false;
       if(d&&d.text){
-        lastHeardText=d.text;heardEl.textContent="You said: "+d.text;
-        if(testMode){statusEl.textContent="Microphone test heard: "+d.text;show(d.text,"Microphone test: I heard that clearly.");return}
-        if(continuous)handleHeard(d.text);
+        lastHeardText=d.text;heardEl.textContent="You said: "+d.text;step("Transcript: "+d.text);
+        if(testMode){testMode=false;levelWrap.style.display="none";document.getElementById("testMic").textContent="Test my microphone";statusEl.textContent="Microphone test heard: "+d.text+" — test off, commands work again.";show(d.text,"Microphone test: I heard that clearly. Test is off now.");return}
+        if(continuous)handleHeard(d.text);else step("Not dispatched: microphone is off. Tap the microphone.");
       }else if(testMode){
         statusEl.textContent="Microphone test: I did not hear words. Speak close to the microphone and try again.";
       }else if(continuous){
         statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do.";
       }
     })
-    .catch(function(){transcribing=false;if(testMode)statusEl.textContent="Microphone test could not transcribe. The hearing engine may still be downloading."});
+    .catch(function(){transcribing=false;step("Transcription timed out or failed — speak again.");statusEl.textContent="I could not transcribe that. Speak again."});
 }
 function stopCapture(){
   if(processor){try{processor.disconnect()}catch(e){}processor=null}
@@ -646,11 +771,11 @@ function startCapture(){
         for(i=0;i<input.length;i++)sum+=input[i]*input[i];
         var rms=Math.sqrt(sum/input.length);
         if(levelBar)levelBar.style.width=Math.min(100,Math.round(rms*420))+"%";
-        if(busy||transcribing||(!continuous&&!testMode))return;
+        if(transcribing||(!continuous&&!testMode))return;
         var frameMs=input.length/rate*1000;
         if(!speaking){
           noiseFloor=noiseFloor*0.95+rms*0.05;
-          if(rms>Math.max(0.018,noiseFloor*3.2)){speaking=true;speechChunks=[new Float32Array(input)];speechMs=frameMs;silenceMs=0}
+          if(rms>Math.max(0.018,noiseFloor*3.2)){if(kelikSpeaking){stopSpeakingNow();step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening")}speaking=true;speechChunks=[new Float32Array(input)];speechMs=frameMs;silenceMs=0}
           return;
         }
         speechChunks.push(new Float32Array(input));speechMs+=frameMs;
@@ -713,7 +838,7 @@ function bootEngine(){
 function refreshScreenLearn(){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   var on=!!(s.screenLearning&&s.screenLearning.enabled);
   document.getElementById("screenLearnBar").style.display=on?"block":"none";
-  document.getElementById("screenLearnToggle").textContent="Learn from my screen: "+(on?"ON — tap to stop":"OFF");
+  document.getElementById("screenLearnToggle").textContent="Learn from my whole screen: "+(on?"ON — tap to stop":"OFF");
 }).catch(function(){})}
 function setScreenLearn(on){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   s.screenLearning=s.screenLearning||{enabled:false,notes:[]};s.screenLearning.enabled=on;
@@ -725,6 +850,13 @@ document.getElementById("screenLearnStop").addEventListener("click",function(){s
 refreshScreenLearn();
 document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none"});
 document.getElementById("secureBrowser").addEventListener("click",function(){document.getElementById("secureInput").value="";window.open("/browser","_blank")});
+document.getElementById("openBrowser").addEventListener("click",function(){ask("open browser")});
+document.getElementById("testVoice").addEventListener("click",function(){
+  statusEl.textContent="Testing voice…";
+  speakNative("Hello, I am Kelik. I can speak.").then(function(ok){
+    statusEl.textContent=ok?"Voice test sent to Windows. If you heard nothing, check Windows sound output and volume.":"Voice test failed: Windows voice could not speak. Check Windows sound, then try again.";
+  });
+});
 document.getElementById("testMic").addEventListener("click",function(){
   testMode=!testMode;
   levelWrap.style.display=testMode?"block":"none";
@@ -741,6 +873,16 @@ document.getElementById("testMic").addEventListener("click",function(){
 document.getElementById("testMouse").addEventListener("click",function(){
   ask("test mouse");
 });
+function refreshLearnLine(){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
+  var l=s&&s.learning;var n=l?((l.corrections||[]).length+(l.history||[]).length):0;
+  var last=l&&l.history&&l.history[0]?(" · last: "+l.history[0].heard+" → "+l.history[0].understood):"";
+  document.getElementById("learnLine").textContent="Learning: "+(l&&l.enabled===false?"off":"on")+" · "+n+" things learned (this PC only)"+last;
+}).catch(function(){document.getElementById("learnLine").textContent="Learning: on (this PC only)"})}
+refreshLearnLine();
+fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
+  var m=s&&s.model;
+  document.getElementById("brainLine").textContent=m&&m.provider?("Brain: "+m.provider+" "+(m.name||"default model")+" (open-ended work) · Kelik Mini for everyday commands"):"Brain: Kelik Mini (free, offline). Add a free Gemini/Groq key in Settings for open-ended work.";
+}).catch(function(){});
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   if(s&&s.voice)voicePrefs=s.voice;
   if(voicePrefs.continuous===false||voicePrefs.microphone===false){continuous=false;setMicLabel();statusEl.textContent="Tap the microphone and speak English.";return}

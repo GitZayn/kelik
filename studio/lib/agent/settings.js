@@ -22,7 +22,7 @@ export function defaultSettings() {
         privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
         account: { name: "", email: "" },
         history: [],
-        learning: { enabled: true, corrections: [] },
+        learning: { enabled: true, corrections: [], history: [] },
         screenLearning: { enabled: false, notes: [] },
     };
 }
@@ -78,6 +78,12 @@ export function normalizeSettings(input) {
                     .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
                     .slice(0, 200)
                     .map((c) => ({ heard: String(c.heard).slice(0, 200), meant: String(c.meant).slice(0, 200), at: Number(c.at) || 0 }))
+                : [],
+            history: Array.isArray(s.learning?.history)
+                ? s.learning.history
+                    .filter((h) => h && typeof h.heard === "string")
+                    .slice(0, 200)
+                    .map((h) => ({ at: Number(h.at) || 0, heard: String(h.heard).slice(0, 200), understood: String(h.understood ?? "").slice(0, 120), result: String(h.result ?? "").slice(0, 200), ok: h.ok === true }))
                 : [],
         },
         screenLearning: {

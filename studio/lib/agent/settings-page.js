@@ -60,6 +60,8 @@ export function settingsHtml(version = "") {
   <label for="voicePitch">Voice pitch</label>
   <input id="voicePitch" type="range" min="0.5" max="2" step="0.1">
   <label class="check"><input id="speakReplies" type="checkbox"> Kelik answers out loud</label>
+  <div class="row"><button type="button" id="testVoiceBtn" class="alt">Test voice</button></div>
+  <p class="hint" id="voiceTestResult" role="status">Test voice makes Kelik speak one sentence through Windows. If you hear nothing, check Windows sound output and volume.</p>
   <label class="check"><input id="microphone" type="checkbox"> Microphone on</label>
   <label class="check"><input id="continuous" type="checkbox"> Always listening — say “Kelik, …” any time, no tap needed (like Alexa)</label>
   <label for="wakeWord">Wake word</label>
@@ -131,6 +133,8 @@ export function settingsHtml(version = "") {
   <label class="check"><input id="learningEnabled" type="checkbox"> Kelik learns my words on this computer</label>
   <p class="hint">When you correct Kelik ("nahi, mera matlab…"), Kelik saves that correction only on this PC and uses it next time. Nothing is sent to Kelik servers. Kelik learns your words and preferences locally — it does not retrain a large model by itself.</p>
   <ul id="learnedList"></ul>
+  <p class="hint" id="learnCount"></p>
+  <ul id="commandList"></ul>
 </section>
 
 <section><h2>Learn from my screen</h2>
@@ -173,6 +177,7 @@ export function settingsHtml(version = "") {
 </section>
 
 <button id="saveBtn" type="button">Save settings</button>
+<section><h2>About</h2><p class="hint">Kelik by Zee Developers. Source-available licence: you may use Kelik to build your own projects and must keep the credit; copying, redistributing or cloning Kelik as your own product is not allowed. Websites you create with Kelik are yours.</p></section>
 </main>
 <script>
 var S=null;
@@ -192,6 +197,10 @@ function fill(s){S=s;
   if(!notes.length){var li2=document.createElement("li");li2.textContent="No screen notes. Turn it on above only if you want Kelik to learn from your screen.";sl.appendChild(li2)}
   notes.slice(0,20).forEach(function(n){var li=document.createElement("li");li.textContent=new Date(n.at).toLocaleString()+" — "+n.text+(n.windowTitle?" ("+n.windowTitle+")":"");sl.appendChild(li)});
   el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;
+  var hist=(s.learning&&s.learning.history)||[];
+  el("learnCount").textContent="Learning: "+(!s.learning||s.learning.enabled!==false?"on":"off")+" · "+(((s.learning&&s.learning.corrections)||[]).length+hist.length)+" things learned on this PC.";
+  var cl=el("commandList");cl.innerHTML="";
+  hist.slice(0,20).forEach(function(h){var li=document.createElement("li");li.textContent=h.heard+" → "+h.understood+" → "+(h.ok?"done":"not done");cl.appendChild(li)});
   var ll=el("learnedList");ll.innerHTML="";
   var corrections=(s.learning&&s.learning.corrections)||[];
   if(!corrections.length){var li=document.createElement("li");li.textContent="Nothing learned yet. Correct Kelik once and it will remember here.";ll.appendChild(li)}
@@ -213,7 +222,7 @@ function collect(){return{version:1,
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,browser:el("browserChoice").value,
-  learning:{enabled:el("learningEnabled").checked,corrections:(S&&S.learning&&S.learning.corrections)||[]},
+  learning:{enabled:el("learningEnabled").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
   screenLearning:{enabled:el("screenLearningEnabled").checked,notes:(S&&S.screenLearning&&S.screenLearning.notes)||[]},
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},
@@ -245,6 +254,13 @@ el("importFile").addEventListener("change",function(){
   .catch(function(){el("saved").textContent="That backup file could not be read."});});
 fetch("/api/settings").then(function(r){return r.json()}).then(fill)
   .catch(function(){el("saved").textContent="Could not load settings. Is Kelik running on this computer?"});
+el("testVoiceBtn").addEventListener("click",function(){
+  el("voiceTestResult").textContent="Testing voice…";
+  fetch("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:"Hello, I am Kelik. I can speak."})})
+    .then(function(r){return r.json()}).then(function(d){
+      el("voiceTestResult").textContent=d&&d.ok?"Voice test sent to Windows. If you heard nothing, check Windows sound output and volume.":"Voice test failed: "+((d&&d.error)||"Windows voice could not speak.");
+    }).catch(function(){el("voiceTestResult").textContent="Voice test failed: Kelik local app is not connected."});
+});
 </script>
 </body>
 </html>`;
