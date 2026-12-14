@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.33 from npm
+or you prefer the command line, install Kelik 3.20.35 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.33 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.35 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -519,3 +519,24 @@ kelik editor
 - [MCP.md](MCP.md) — the MCP server in detail.
 - [SPEC.md](SPEC.md) — the language specification.
 - `kelik --help` — every command.
+
+
+## 16. New in 3.20.34: the Builder plus button — add inside anything
+
+No dragging needed to put a block inside another block:
+
+1. Open **Builder** and look at **Page order**. Under every section there is a dashed **+ Add inside this section** bar.
+2. Click it. A menu opens: **Container** is first, then Heading, Text, Image, Button and Columns, then every other block that can go inside. Use **Search blocks to add inside** to filter.
+3. Click **Container** — a container lands inside that section, selected and ready to edit. The same works for a heading, a form, a shop block, anything in the menu.
+4. Every element row in **Parts inside this block** also has a **+** button. On an element that can hold blocks (a container, column, form…) it adds inside that element. On an element that cannot hold blocks (a heading, a paragraph…) the menu says so and the new block goes right after it, inside the same parent.
+5. Rows with more than two columns: add **3 columns** or **4 columns** from the palette (or from the plus menu inside a section). Each column is a container — use its **+** to put headings, text, images or buttons inside it.
+
+The plus button, menu and words are identical in localhost Studio and hosted Studio.
+
+
+## 17. New in 3.20.35: desktop voice hears you + Settings inside Kelik
+
+Two real fixes:
+
+1. **Voice hears you on Windows.** The desktop app used the browser speech API, which inside Electron has no speech service behind it — it failed silently and Kelik heard nothing. Kelik now listens with the speech recognizer built into Windows (the same engine as Windows dictation): free, offline, no key. Tap the microphone, speak English, and Kelik answers. If Kelik still cannot hear, check Windows Settings → Privacy and security → Microphone → allow desktop apps to use your microphone. On macOS/Linux, use `kelik voice-app` in Chrome or Edge, or type.
+2. **Settings open inside Kelik.** The Settings menu used to open the raw settings JSON file in your default editor (VS Code for many people). Now it opens a graphical Settings page in the Kelik window: Voice (language, speed, pitch, answers out loud), Permissions, Language, Theme, Model (provider picker — Kelik Mini free and offline by default, or OpenAI / Anthropic / Google / Azure with only an API key reference name stored, never the key), Shortcut, Privacy, Backup (download/restore), History and Account. Click **Save settings** and it applies on this computer only. The voice page also has a **Settings** link at the top.

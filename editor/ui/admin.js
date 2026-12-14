@@ -5485,6 +5485,7 @@
       var dropIntoSection = null; // section index when dropping INTO it
       var canvasBlocks = [];      // preview DOM nodes, one per block
       var addMenuAt = null;       // insert index for the section-bar add menu
+      var addInside = null;       // plus-button target { section, path, after, leaf }
       var startDesc = "";
       var startUrl = "";
       var clipboard = "";
@@ -5787,14 +5788,92 @@
       // One add path for tap, drag-drop and the section bar.
       // The add op takes an insert index, so a dropped block
       // lands exactly where the drop line pointed.
-      function addPaletteBlockInto(b, section) {
-        var childIndex = childCount(section, "self");
+      function addPaletteBlockInto(b, section, path, after) {
+        path = path || "self";
+        var childIndex = after === null || after === undefined ? childCount(section, path) : after;
         if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
-        op({ op: "add-into", blockId: b.id, index: section, toSection: section, toPath: "self" },
-          plainBlockName(b) + " added inside the section as a draft \u2014 click it on the page to edit it.")
+        addInside = null;
+        var body = { op: "add-into", blockId: b.id, index: section, toSection: section, toPath: path };
+        if (after !== null && after !== undefined) body.to = after;
+        op(body, plainBlockName(b) + " added inside as a draft \u2014 click it on the page to edit it.")
           .then(function (r) {
-            if (r && r.ok) { selected = section; selectedPath = String(childIndex); drawBlocks(); }
+            if (r && r.ok) {
+              selected = section;
+              selectedPath = path === "self" ? String(childIndex) : path + "." + childIndex;
+              drawBlocks();
+            }
           });
+      }
+      // Plus-button menu: the no-drag way to add inside. Every
+      // section gets a plus bar under it and every element row
+      // gets a plus; the menu lists every block that can go
+      // inside (Container first), with search. Wording is
+      // identical in hosted Studio (studio/builder.js).
+      var ADD_INSIDE_SKIP = ["section", "map", "call-bar", "back-to-top"];
+      function addInsideBlocks() {
+        var first = ["container", "heading", "text", "image", "button", "columns"];
+        var all = (data.palette || []).filter(function (b) { return ADD_INSIDE_SKIP.indexOf(b.id) === -1; });
+        return first.map(function (id) {
+          return all.find(function (b) { return b.id === id; });
+        }).filter(Boolean).concat(all.filter(function (b) { return first.indexOf(b.id) === -1; }));
+      }
+      function toggleAddInside(section, path, after, leaf) {
+        var key = leaf || path;
+        addInside = addInside && addInside.section === section && (addInside.leaf || addInside.path) === key
+          ? null : { section: section, path: path, after: after === undefined ? null : after, leaf: leaf || null };
+        drawBlocks();
+        var search = blocksHolder.querySelector("[data-add-inside-search]");
+        if (search && addInside) search.focus();
+      }
+      function addInsideMenu(section, path, after) {
+        if (!addInside || addInside.section !== section || addInside.path !== path) return null;
+        var heading = path === "self" ? "Add inside this section"
+          : after !== null && after !== undefined ? "Add after this element" : "Add inside this element";
+        var hint = after !== null && after !== undefined
+          ? "This element cannot hold blocks, so the new block goes right after it, inside the same parent."
+          : "Choose a block \u2014 it goes inside, not after.";
+        var grid = h("div", { class: "add-inside-grid" });
+        var none = h("p", { class: "add-inside-none", text: "No block matches that search." });
+        none.hidden = true;
+        addInsideBlocks().forEach(function (b) {
+          var btn = h("button", { class: "add-inside-item", type: "button",
+            text: plainBlockName(b), title: "Add " + plainBlockName(b) + " inside",
+            onclick: function (e) {
+              e.stopPropagation();
+              addPaletteBlockInto(b, section, path, after);
+            } });
+          btn.setAttribute("data-search",
+            (plainBlockName(b) + " " + (b.description || "") + " " + b.category).toLowerCase());
+          grid.appendChild(btn);
+        });
+        var search = h("input", { type: "search", class: "add-inside-search",
+          placeholder: "Search blocks to add inside",
+          "aria-label": "Search blocks to add inside", autocomplete: "off" });
+        search.setAttribute("data-add-inside-search", "");
+        search.addEventListener("input", function () {
+          var q = search.value.trim().toLowerCase();
+          var any = false;
+          Array.prototype.forEach.call(grid.children, function (btn) {
+            btn.hidden = !!q && btn.getAttribute("data-search").indexOf(q) === -1;
+            if (!btn.hidden) any = true;
+          });
+          none.hidden = any;
+        });
+        search.addEventListener("click", function (e) { e.stopPropagation(); });
+        var menu = h("div", { class: "add-inside-menu", role: "group", "aria-label": heading }, [
+          h("div", { class: "add-inside-head" }, [
+            h("strong", { text: heading }),
+            h("button", { class: "add-inside-close", type: "button", text: "Close",
+              onclick: function (e) { e.stopPropagation(); addInside = null; drawBlocks(); } }),
+          ]),
+          h("p", { class: "add-inside-hint", text: hint }),
+          search, grid, none,
+        ]);
+        menu.addEventListener("click", function (e) { e.stopPropagation(); });
+        return menu;
+      }
+      function plusSvg() {
+        return '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
       }
       function addPaletteBlock(b, at) {
         if (b.id === "custom-code" && !window.confirm("Risk warning: add a Custom code block? Custom code can break layout or slow this page. It runs sandboxed, Kelik guarantees cover the rest of the page, and the block is marked unverified in the proof report. Verify still checks the page before publishing.")) return;
@@ -6831,7 +6910,21 @@
                         "Element deleted (draft) — the rest of the block stays. Undo brings it back.");
                     },
                   });
-                  var navRow = h("div", { class: "nav-row", draggable: "true" }, [pick, renameBtn, lockBtn, delBtn, eye]);
+                  var plusBtn = h("button", {
+                    class: "nav-eye nav-plus", type: "button",
+                    "aria-expanded": addInside && addInside.section === i && (addInside.leaf || addInside.path) === node.path ? "true" : "false",
+                    "aria-label": node.canHold ? "Add inside this element" : "Add after this element",
+                    title: node.canHold ? "Add a block inside this element" : "Add a block after this element",
+                    onclick: function (e) {
+                      e.stopPropagation();
+                      if (node.canHold) { toggleAddInside(i, node.path, null); return; }
+                      var parts = node.path.split(".");
+                      var after = Number(parts.pop()) + 1;
+                      toggleAddInside(i, parts.length ? parts.join(".") : "self", after, node.path);
+                    },
+                  });
+                  plusBtn.innerHTML = plusSvg();
+                  var navRow = h("div", { class: "nav-row", draggable: "true" }, [pick, renameBtn, lockBtn, plusBtn, delBtn, eye]);
                   navRow.addEventListener("dragstart", function (e) {
                     e.stopPropagation();
                     e.dataTransfer.setData("text/plain",
@@ -6850,6 +6943,10 @@
                     dropInto(payload, i, node.path);
                   });
                   rows.push(navRow);
+                  if (addInside && addInside.section === i && addInside.path === node.path) {
+                    var menu = addInsideMenu(i, node.path, addInside.after);
+                    if (menu) rows.push(menu);
+                  }
                   (node.children || []).forEach(walk);
                 })(n);
                 return h("div", {}, rows);
@@ -6929,6 +7026,16 @@
           }
           row.addEventListener("dragstart", function () { row.classList.add("builder-dragging"); });
           row.addEventListener("dragend", function () { row.classList.remove("builder-dragging"); });
+          var plusBar = h("button", {
+            class: "add-inside-bar", type: "button",
+            "aria-expanded": addInside && addInside.section === i && addInside.path === "self" ? "true" : "false",
+            title: "Add a block inside this section \u2014 Container, heading, text, anything",
+            onclick: function (e) { e.stopPropagation(); toggleAddInside(i, "self", null); },
+          });
+          plusBar.innerHTML = plusSvg() + "<span>Add inside this section</span>";
+          row.appendChild(plusBar);
+          var sectionMenu = addInsideMenu(i, "self", null);
+          if (sectionMenu) row.appendChild(sectionMenu);
           blocksHolder.appendChild(row);
         });
         drawSectionBar();
@@ -7076,7 +7183,7 @@
       holder.appendChild(h("div", { class: "builder-layout" }, [
         h("aside", { class: "card builder-add", "aria-label": "Add a block" }, [
           h("h2", { text: "Add a block" }),
-          h("p", { class: "sub", text: "Drag one onto the page where you want it \u2014 or tap it and it appears after the block you selected. Then click it to make it yours." }),
+          h("p", { class: "sub", text: "Drag one onto the page where you want it, tap it to add it after the block you selected, or use the plus button under a section (or on any element) to add a block inside it \u2014 Container included." }),
           paletteSearch,
           paletteList,
         ]),
