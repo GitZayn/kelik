@@ -472,10 +472,10 @@ export function voiceInterfaceHtml(version = "") {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kelik Voice${version ? ` ${version}` : ""}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#eef2f7;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:24px 16px}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#eef2f7;height:100vh;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:24px 16px 96px}
   h1{font-size:28px;margin:8px 0 4px} .sub{color:#9fb0c3;margin:0 0 24px;text-align:center}
-  #mic{width:150px;height:150px;border-radius:50%;border:0;background:#04aa6d;color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:16px;font-weight:600;box-shadow:0 10px 34px rgba(4,170,109,.35)}
-  #mic svg{width:52px;height:52px} #mic.listening{background:#d92d20;box-shadow:0 10px 34px rgba(217,45,32,.4)}
+  #mic{width:48px;height:48px;flex:0 0 48px;border-radius:50%;border:0;background:#04aa6d;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(4,170,109,.35)}
+  #mic svg{width:22px;height:22px} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   #status{margin:18px 0 6px;font-size:17px;min-height:24px;text-align:center}
   #heard{color:#9fb0c3;min-height:22px;text-align:center}
   #card{display:none;background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px;width:100%;margin:18px 0}
@@ -484,7 +484,7 @@ export function voiceInterfaceHtml(version = "") {
   button.act.alt{background:#24365a} button.act.deny{background:#5a2430}
   #log{width:100%;max-width:560px;margin-top:18px;display:flex;flex-direction:column;gap:10px}
   .turn{background:#111c31;border-radius:12px;padding:12px 14px} .turn b{color:#7ee2b8} .turn .k{color:#c8d4e4;margin-top:4px}
-  form{width:100%;max-width:560px;display:flex;gap:10px;margin-top:18px}
+  form{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;align-items:center;padding:12px 16px;background:rgba(11,18,32,.97);border-top:1px solid #2b3d5f} form input{min-width:0}
   input{flex:1;padding:13px;border-radius:12px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px}
   form button{padding:13px 20px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer}
   .hint{color:#7186a0;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
@@ -503,10 +503,6 @@ export function voiceInterfaceHtml(version = "") {
 <div id="brainLine" style="color:#c8d4e4;font-weight:600;margin-top:6px">Brain: checking…</div>
 <div id="learnLine" style="color:#7ee2b8;font-weight:600;margin-top:6px">Learning: checking…</div>
 <div id="engineLine">Kelik${version ? ` ${version}` : ""} · Listening engine: checking…</div>
-<button id="mic" aria-label="Tap and speak">
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
-  <span id="micLabel">Listening for “Kelik”</span>
-</button>
 <div id="stateLine" style="color:#7ee2b8;font-weight:700">● Listening</div>
 <div id="status">Listening. Say “Kelik”, then tell me what to do.</div>
 <div id="heard"></div>
@@ -532,7 +528,7 @@ export function voiceInterfaceHtml(version = "") {
     <button class="act deny" id="secureClose" type="button">Clear and close</button>
   </div>
 </section>
-<form id="typeForm"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
+<form id="typeForm"><button id="mic" type="button" aria-label="Call Kelik" title="Call Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span id="micLabel">Listening for “Kelik”</span></button><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
 <div id="log"></div>
 <p class="hint">Kelik by Zee Developers. Source-available: use it, keep the credit, do not copy it as your own product.</p>
 <p class="hint">Examples: "Kelik, play Pasoori", "Kelik, open Chrome", "Kelik, create a website for my bakery". Say "Kelik, stop listening" to turn the microphone off.</p>
@@ -584,7 +580,7 @@ function speak(text){
     }catch(e){speakNative(text).then(resolve)}
   });
 }
-function show(heard,reply){var d=document.createElement("div");d.className="turn";var b=document.createElement("b");b.textContent="You: "+heard;var k=document.createElement("div");k.className="k";k.textContent="Kelik: "+reply;d.appendChild(b);d.appendChild(k);logEl.prepend(d);statusEl.textContent=reply}
+function show(heard,reply){var d=document.createElement("div");d.className="turn";var b=document.createElement("b");b.textContent="You: "+heard;var k=document.createElement("div");k.className="k";k.textContent="Kelik: "+reply;d.appendChild(b);d.appendChild(k);logEl.appendChild(d);window.scrollTo(0,document.body.scrollHeight);statusEl.textContent=reply}
 function send(payload,heard,typed){
   busy=true;busySince=Date.now();statusEl.textContent="Working...";setState("Thinking / working");step("Doing: "+(payload.text||payload.answer||""));if(!typed){var ackAt=Date.now();speak("Ji, kar raha hun.");step("Acknowledged out loud immediately.");}
   return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},90000)

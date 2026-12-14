@@ -36,7 +36,7 @@ let mainWindow = null;
 let browserWindow = null;
 let browserGuest = null;
 let browserPanel = null;
-let browserPanelWidth = 0.55; // fraction of main window width
+let browserPanelWidth = 0.65; // fraction of main window width
 let tray = null;
 let server = null;
 let localUrl = null;
@@ -188,11 +188,22 @@ function listNetworkDevices() {
 
 /** Kelik Browser: Kelik's own browser window (one window;
  * tabs next). Login stays the user's; no passwords stored. */
+/** Voice/chat content reflows into the space left of the panel:
+ * no overlap, no cut text. Padding-right = panel width shifts
+ * the centred column into the remaining left space. */
+function reflowMainContent(panelWidth) {
+  if (!mainWindow) return;
+  const px = panelWidth > 0 ? panelWidth + 16 : 16;
+  mainWindow.webContents.executeJavaScript(
+    `document.body.style.boxSizing="border-box";document.body.style.paddingRight="${px}px";document.documentElement.style.overflowX="hidden";`,
+  ).catch(() => {});
+}
 function layoutBrowserPanel() {
   if (!browserPanel || !mainWindow) return;
   const [w, h] = mainWindow.getContentSize();
   const pw = Math.max(360, Math.min(w - 360, Math.round(w * browserPanelWidth)));
   browserPanel.setBounds({ x: w - pw, y: 0, width: pw, height: h });
+  reflowMainContent(pw);
 }
 function closeKelikBrowserPanel() {
   if (browserPanel && mainWindow) {
@@ -200,13 +211,14 @@ function closeKelikBrowserPanel() {
     try { browserPanel.webContents.close(); } catch {}
   }
   browserPanel = null; browserGuest = null;
+  reflowMainContent(0);
 }
 function openKelikBrowser(url) {
   const target = /^https?:\/\//i.test(String(url || "")) ? String(url) : "https://www.google.com";
   showWindow();
   if (!mainWindow) return false;
   const [w] = mainWindow.getSize();
-  if (w < 1180) mainWindow.setSize(1380, Math.max(780, mainWindow.getSize()[1]));
+  if (w < 1320) mainWindow.setSize(1500, Math.max(780, mainWindow.getSize()[1]));
   if (!browserPanel) {
     browserPanel = new WebContentsView({
       webPreferences: {

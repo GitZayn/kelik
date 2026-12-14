@@ -178,3 +178,27 @@ in the UI:
   small-business records: orders, bookings, enquiries).
 - Deploy depends on external accounts (Vercel/GitHub). The
   engine prepares and verifies everything up to that step.
+
+
+## Design-thinking stage (3.20.45)
+
+Before generating, the engine analyses the brief — industry signals
+in the name, tagline, description and services, audience, tone,
+price level, reviews and location — and chooses a design plan:
+palette, typography (system stacks, no external download), hero
+layout (split / centred / dark-band), section order, card/button
+shape and density. Thirteen archetypes (driving, restaurant, café,
+barber, salon, fitness, cleaning, trades, legal, health, tech,
+retail, pet services) plus a name-derived fallback. A plan that
+scores generic is iterated before generation. Owner brand colours
+always override the planned palette.
+
+Uniqueness rule: every user's design must be different. Each plan
+is varied deterministically from the business's own details and
+carries a fingerprint (hash of palette+layout+type+order only — no
+private data). Pass already-issued fingerprints as
+`brief.design.avoidFingerprints` and generation re-varies until
+different. The only allowed repeat is explicit reference mode
+(`brief.design.reference`), when the user supplied that website as
+a reference. The plan and its reasoning are returned by
+`kelik_generate` and written to `design.json` in the project.

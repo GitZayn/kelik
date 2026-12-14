@@ -122,6 +122,26 @@ export interface Brief {
      * Spec 3.11 FitLab interaction pack toggles. Only brief-supplied
      * facts are used (video file, counter values) — never invented.
      */
+    /**
+     * Design uniqueness (spec 3.12): fingerprints of designs already
+     * given to other users (fingerprint only — no private data), and
+     * an explicit reference design the user asked to match.
+     */
+    design?: {
+        avoidFingerprints?: string[];
+        reference?: {
+            fingerprint?: string;
+            palette?: {
+                brand?: string;
+                accent?: string;
+                paper?: string;
+                ink?: string;
+            };
+            headingFont?: string;
+            bodyFont?: string;
+            hero?: "split" | "centred" | "dark-band";
+        };
+    };
     features?: {
         videoHero?: {
             src: string;

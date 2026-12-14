@@ -50,3 +50,22 @@ third-party data above keeps its own licence.
   Licence: CC-BY-4.0.
   https://huggingface.co/datasets/junaid008/pak_roman_urdu_sentiment
   Short Roman Urdu comments as background-speech examples.
+
+## Website design data (design-thinking engine)
+
+- **WebSight v0.2** — Hugging Face M4. Licence: CC-BY-4.0.
+  https://huggingface.co/datasets/HuggingFaceM4/WebSight
+  Synthetic HTML/CSS + screenshots (1.92M rows). A 1,000-row
+  stratified sample was analysed locally
+  (`model/train_design_priors.py`, sample in gitignored
+  `model/external-data/design/`); per-industry pattern rates
+  (centred/dark/pill/gallery/testimonials, common colours) are
+  distilled as `DESIGN_PRIORS` in `src/engine/design.ts` and
+  `model/design-priors.json`. Synthetic data: priors only nudge
+  emphasis and button shape, never override the company plan.
+  Industry classifier on held-out ideas: 51% (200 rows) — weak,
+  so it is NOT shipped; only aggregate priors are used.
+- **datapointai/vibe-landing-page-arena** — CC-BY-4.0 but gated
+  (login + accept conditions); not used until access is granted.
+- **obaydata/design-repo-web-design-benchmark** — CC-BY-NC-4.0
+  (non-commercial); not used in Kelik.

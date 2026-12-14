@@ -15,6 +15,7 @@
  */
 import { type Brief, type BriefDiagnostic } from "./brief.js";
 import { type PackPage } from "./packs.js";
+import { type DesignPlan } from "./design.js";
 export interface EngineTodo {
     id: string;
     severity: "needed" | "review";
@@ -28,6 +29,11 @@ export interface GenerateResult {
     diagnostics: BriefDiagnostic[];
     pack: string | null;
     pages: PackPage[];
+    /** Design-thinking plan chosen for this company (spec 3.12). */
+    design: (DesignPlan & {
+        fingerprint: string;
+        referenceMode: boolean;
+    }) | null;
 }
 export interface Palette {
     brand: string;
@@ -45,7 +51,7 @@ export interface Palette {
  * that fails with white text is darkened deterministically and the
  * adjustment is reported as a TODO.
  */
-export declare function resolvePalette(brief: Brief, todos: EngineTodo[]): Palette;
+export declare function resolvePalette(brief: Brief, todos: EngineTodo[], design?: DesignPlan): Palette;
 /** Split items into COLUMNS rows of 2–4 (the language's column range). */
 export declare function chunkColumns<T>(items: T[], maxPerRow?: number): T[][];
 /**

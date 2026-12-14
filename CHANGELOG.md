@@ -2,6 +2,21 @@
 
 ## [3.20.45] — Voice actually dispatches, side-panel browser, Mini v5 (2026-12-14)
 
+- **Design-thinking generation**: `kelik_generate` now analyses the
+  company first (industry signals in name/services, audience, tone,
+  price level, location) and deliberately chooses palette,
+  typography, hero layout (split/centred/dark-band), section order
+  and shape language for that business — a restaurant, a plumber
+  and a barber no longer come out as the same blue Arial template.
+  The plan + reasoning ship in `design.json` and the MCP result.
+- **Every user's design is different**: each design carries a
+  fingerprint (palette+layout+type+order hash, no private data);
+  palette/type/shape are varied from the business's own details,
+  and `brief.design.avoidFingerprints` re-varies until the design
+  differs from already-issued ones. Matching a design happens only
+  in explicit reference mode (`brief.design.reference`) when the
+  user supplied that website as a reference.
+
 - Voice path root-cause fix: a stuck reply/agent/speak/transcribe job no
   longer blocks every later voice command (timeouts + busy watchdog +
   capture continues while busy). On-screen step log shows

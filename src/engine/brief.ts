@@ -121,6 +121,21 @@ export interface Brief {
    * Spec 3.11 FitLab interaction pack toggles. Only brief-supplied
    * facts are used (video file, counter values) — never invented.
    */
+  /**
+   * Design uniqueness (spec 3.12): fingerprints of designs already
+   * given to other users (fingerprint only — no private data), and
+   * an explicit reference design the user asked to match.
+   */
+  design?: {
+    avoidFingerprints?: string[];
+    reference?: {
+      fingerprint?: string;
+      palette?: { brand?: string; accent?: string; paper?: string; ink?: string };
+      headingFont?: string;
+      bodyFont?: string;
+      hero?: "split" | "centred" | "dark-band";
+    };
+  };
   features?: {
     videoHero?: { src: string; poster?: string; bytes?: number };
     counters?: { value: string; suffix?: string; label?: string }[];
@@ -155,7 +170,7 @@ const KNOWN_KEYS = new Set([
   "name", "type", "tagline", "description", "location", "contact",
   "services", "hours", "hoursText", "photos", "reviews", "brand",
   "pages", "tone", "form", "analytics", "domain", "socials",
-  "established", "priceRange", "effects", "features",
+  "established", "priceRange", "effects", "features", "design",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -620,6 +635,36 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
         }
       }
       brief.features = features;
+    }
+  }
+
+  if (input.design !== undefined && input.design !== null) {
+    if (!isRecord(input.design)) {
+      err("KB1021", `"design" must be an object`, "design");
+    } else {
+      const design: NonNullable<Brief["design"]> = {};
+      if (Array.isArray(input.design.avoidFingerprints)) {
+        design.avoidFingerprints = input.design.avoidFingerprints
+          .filter((f): f is string => typeof f === "string" && f.trim() !== "")
+          .map((f) => f.trim());
+      }
+      if (isRecord(input.design.reference)) {
+        const ref = input.design.reference;
+        const palette = isRecord(ref.palette) ? ref.palette : {};
+        design.reference = {
+          fingerprint: str(ref.fingerprint, "design.reference.fingerprint"),
+          palette: {
+            brand: str(palette.brand, "design.reference.palette.brand"),
+            accent: str(palette.accent, "design.reference.palette.accent"),
+            paper: str(palette.paper, "design.reference.palette.paper"),
+            ink: str(palette.ink, "design.reference.palette.ink"),
+          },
+          headingFont: str(ref.headingFont, "design.reference.headingFont"),
+          bodyFont: str(ref.bodyFont, "design.reference.bodyFont"),
+          hero: ref.hero === "split" || ref.hero === "centred" || ref.hero === "dark-band" ? ref.hero : undefined,
+        };
+      }
+      brief.design = design;
     }
   }
 

@@ -24,6 +24,7 @@ import {
   type PageKind,
 } from "./brief.js";
 import { getPack, PACK_IDS, type IndustryPack, type PackPage } from "./packs.js";
+import { designForBrief, type DesignPlan } from "./design.js";
 import { cleanAbsoluteUrl } from "../urls.js";
 
 export interface EngineTodo {
@@ -40,6 +41,8 @@ export interface GenerateResult {
   diagnostics: BriefDiagnostic[];
   pack: string | null;
   pages: PackPage[];
+  /** Design-thinking plan chosen for this company (spec 3.12). */
+  design: (DesignPlan & { fingerprint: string; referenceMode: boolean }) | null;
 }
 
 export interface Palette {
@@ -110,11 +113,13 @@ function darken(hex: string, factor: number): string {
  * that fails with white text is darkened deterministically and the
  * adjustment is reported as a TODO.
  */
-export function resolvePalette(brief: Brief, todos: EngineTodo[]): Palette {
-  let brand = brief.brand?.primary ?? "#0B57D0";
-  const accent = brief.brand?.accent ?? "#B45309";
-  const paper = brief.brand?.background ?? "#FFFFFF";
-  const ink = brief.brand?.ink ?? "#14213D";
+export function resolvePalette(brief: Brief, todos: EngineTodo[], design?: DesignPlan): Palette {
+  // Owner brand colours win; otherwise the design plan's palette
+  // (chosen for this industry) replaces the old single default.
+  let brand = brief.brand?.primary ?? design?.palette.brand ?? "#0B57D0";
+  const accent = brief.brand?.accent ?? design?.palette.accent ?? "#B45309";
+  const paper = brief.brand?.background ?? design?.palette.paper ?? "#FFFFFF";
+  const ink = brief.brand?.ink ?? design?.palette.ink ?? "#14213D";
 
   let onBrand = "#FFFFFF";
   const whiteRatio = contrastRatio("#FFFFFF", brand) ?? 0;
@@ -227,10 +232,10 @@ function fxLines(ctx: Ctx, kind: "hero" | "section"): string[] {
       lines.push(parts.join(" "));
     }
     if (effects.gradient ?? true) {
-      if (ctx.brief.features?.videoHero) {
+      if (ctx.brief.features?.videoHero || ctx.design.layout.hero === "dark-band") {
         // Dark hero: gradient stops stay dark so white hero text
         // passes KL3108 (video sits above the gradient wash).
-        lines.push('EFFECT GRADIENT FROM "#0B1220" TO "#1B2440" ANGLE "135"');
+        lines.push(`EFFECT GRADIENT FROM ${q(ctx.palette.ink)} TO ${q(darkenBy(ctx.palette.brand, 0.25))} ANGLE "135"`);
       } else {
         let from = lighten(ctx.palette.brand, 0.9);
         let to = lighten(ctx.palette.accent, 0.9);
@@ -279,8 +284,8 @@ function link(text: string, url: string, extra: string[] = []): string[] {
   return block("LINK", null, [`TEXT ${q(text)}`, `URL ${q(url)}`, ...extra]);
 }
 
-function pill(text: string, url: string, background: string, color: string): string[] {
-  return link(text, url, [`BACKGROUND ${q(background)}`, `COLOR ${q(color)}`, `PADDING "14px 26px"`]);
+function pill(text: string, url: string, background: string, color: string, radius = "999px"): string[] {
+  return link(text, url, [`BACKGROUND ${q(background)}`, `COLOR ${q(color)}`, `PADDING "14px 26px"`, `RADIUS ${q(radius)}`]);
 }
 
 function metaDescription(text: string): string {
@@ -294,6 +299,7 @@ function metaDescription(text: string): string {
 
 interface Ctx {
   brief: Brief;
+  design: DesignPlan & { fingerprint: string; referenceMode: boolean };
   pack: IndustryPack;
   palette: Palette;
   todos: EngineTodo[];
@@ -576,7 +582,7 @@ function photoBlock(ctx: Ctx, index: number, caption: boolean): string[] {
     `SOURCE ${q(ctx.photoSrcs[index] as string)}`,
     `ALT ${q(photo.alt)}`,
     `HEIGHT "360px"`,
-    `RADIUS "16px"`,
+    `RADIUS ${q(ctx.design.layout.cardRadius)}`,
   ]);
   if (caption && photo.caption) lines.push(`TEXT ${q(photo.caption)}`);
   return lines;
@@ -591,8 +597,9 @@ function homeBody(ctx: Ctx): string[] {
   const features = brief.features;
   const lines: string[] = [];
   const eyebrow = brief.tagline ?? `${pack.label}${brief.location?.city ? ` · ${brief.location.city}` : ""}`;
+  const heroVariant = features?.videoHero ? "split" : ctx.design.layout.hero;
   const heroText = [
-    ...block("P", null, [`TEXT ${q(eyebrow)}`, `CLASS "eyebrow"`]),
+    ...block("P", null, [`TEXT ${q(eyebrow)}`, `CLASS "eyebrow"`, ...(heroVariant === "dark-band" ? [`COLOR ${q(ctx.palette.accent)}`] : [])]),
     `H1 ${q(pack.heroHeadline(brief))}`,
     `P ${q(pack.heroSub(brief))}`,
     ...ctaLinks(ctx, 0),
@@ -603,21 +610,33 @@ function homeBody(ctx: Ctx): string[] {
   // column the words live on the text DIV, not the SECTION.
   const wordsLine = heroFx.find((l) => l.includes("REVEAL WORDS"));
   const sectionFx = heroPhoto.length > 0 && wordsLine ? heroFx.filter((l) => l !== wordsLine) : heroFx;
+  const heroProps = [
+    ...videoHeroProps(ctx),
+    ...(heroVariant === "dark-band" && !features?.videoHero
+      ? [`BACKGROUND ${q(ctx.palette.ink)}`, `COLOR "#FFFFFF"`]
+      : []),
+    ...(heroVariant === "centred" ? [`ALIGN "center"`] : []),
+  ];
   lines.push(
     ...sectionBlock(
-      heroPhoto.length > 0
+      heroVariant === "split" && heroPhoto.length > 0
         ? [
             ...block("COLUMNS", null, [
               ...block("DIV", null, [...(wordsLine ? [wordsLine] : []), ...heroText]),
               ...block("DIV", null, [...block("DIV", null, [`CLASS "hero-photo"`, ...heroPhoto])]),
             ]),
           ]
-        : heroText,
+        : [...heroText, ...(heroPhoto.length > 0 ? heroPhoto : [])],
       sectionFx,
-      videoHeroProps(ctx),
+      heroProps,
     ),
   );
-  lines.push(...countersSection(ctx));
+  // Design plan section order (spec 3.12): segments are built
+  // once, then emitted in the order chosen for this business.
+  const segments: Record<string, string[]> = {
+    counters: countersSection(ctx),
+    services: [], steps: [], why: [], reviews: [], faq: [], areas: [],
+  };
   const services = brief.services ?? [];
   if (services.length > 0) {
     if (features?.peekCarousel && (brief.photos ?? []).length >= 2) {
@@ -628,7 +647,7 @@ function homeBody(ctx: Ctx): string[] {
           ...(photo.caption ? [`CAPTION ${q(photo.caption)}`] : []),
         ]),
       );
-      lines.push(
+      segments.services.push(
         ...sectionBlock(
           [
             `H2 ${q(pack.servicesHeading(brief))}`,
@@ -641,7 +660,7 @@ function homeBody(ctx: Ctx): string[] {
         ),
       );
     } else {
-      lines.push(
+      segments.services.push(
         ...sectionBlock(
           [
             `H2 ${q(pack.servicesHeading(brief))}`,
@@ -654,7 +673,7 @@ function homeBody(ctx: Ctx): string[] {
       );
     }
   }
-  lines.push(...stepsSection(ctx));
+  segments.steps = stepsSection(ctx);
   if (features?.videoLightbox && features.videoHero) {
     const poster = features.videoHero.poster ?? ctx.photoSrcs[0];
     lines.push(
@@ -672,18 +691,19 @@ function homeBody(ctx: Ctx): string[] {
       ),
     );
   }
-  lines.push(
-    ...sectionBlock(
+  segments.why = sectionBlock(
       [
         `H2 ${q(pack.whyHeading(brief))}`,
         ...block("LIST", null, pack.whyItems(brief).map((item) => `ITEM ${q(item)}`)),
       ],
       fxLines(ctx, "section"),
-    ),
-  );
-  lines.push(...reviewsSection(ctx));
-  lines.push(...faqSection(ctx));
-  lines.push(...areasSection(ctx));
+    );
+  segments.reviews = reviewsSection(ctx);
+  segments.faq = faqSection(ctx);
+  segments.areas = areasSection(ctx);
+  for (const key of ctx.design.layout.sectionOrder) {
+    lines.push(...(segments[key] ?? []));
+  }
   lines.push(...serviceModals(ctx));
   lines.push(`INCLUDE "partials/cta.kelik"`);
   return lines;
@@ -940,8 +960,19 @@ function pageBody(ctx: Ctx, page: PackPage): string[] {
 /* Layout, styles, partials                                            */
 /* ------------------------------------------------------------------ */
 
+/** System font stack for a planned family: designed type with no
+ * external download, so generated sites work offline and QA stays
+ * clean. The named family is used when the visitor has it. */
+function fontStack(family: string): string {
+  const serif = ["Playfair Display", "Fraunces", "Cormorant Garamond", "Source Serif 4", "DM Serif Display", "Libre Baskerville"];
+  const condensed = ["Oswald", "Barlow Condensed", "Archivo"];
+  if (serif.includes(family)) return `${family}, Georgia, 'Times New Roman', serif`;
+  if (condensed.includes(family)) return `${family}, 'Arial Narrow', Arial, sans-serif`;
+  return `${family}, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif`;
+}
+
 function layoutFile(ctx: Ctx): string {
-  const { brief, palette } = ctx;
+  const { brief, palette, design } = ctx;
   const navBlock: string[] = brief.features?.megaMenu
     ? block("NAV", null, [
         'ARIA "Primary"',
@@ -965,7 +996,7 @@ function layoutFile(ctx: Ctx): string {
       ])
     : block("NAV", null, ['ARIA "Primary"', "PAGES"]);
   const headerChildren: string[] = [
-    ...link(brief.name, "index.html", [`SIZE "20px"`, `WEIGHT "800"`, `COLOR "#FFFFFF"`]),
+    ...link(brief.name, "index.html", [`SIZE "20px"`, `WEIGHT "800"`, `COLOR ${q(design.layout.headerDark ? "#FFFFFF" : palette.ink)}`]),
     ...navBlock,
   ];
   if (brief.contact?.phone) {
@@ -1005,19 +1036,19 @@ function layoutFile(ctx: Ctx): string {
     ...block("STYLE", null, [
       `BACKGROUND TOKEN "paper"`,
       `COLOR TOKEN "ink"`,
-      `FONT "Arial"`,
+      `FONT ${q(fontStack(design.typography.body))}`,
       `SIZE "17px"`,
       `LINEHEIGHT "1.6"`,
-      `WIDTH "1100px"`,
+      `WIDTH ${q(design.layout.contentWidth)}`,
       // Flow spacing (spec 3.9 spacing audit): generated pages
       // never rely on UA heading/paragraph margins.
       `SPACING "16px"`,
-      ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(palette.onBrand)}`, `RADIUS "999px"`, `SHADOW "soft"`]),
+      ...block("BUTTON", null, [`BACKGROUND TOKEN "brand"`, `COLOR ${q(palette.onBrand)}`, `RADIUS ${q(design.layout.buttonRadius)}`, `SHADOW "soft"`]),
       ...block("LINK", null, [`COLOR TOKEN "brand"`]),
-      ...block("HEADER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `STICKY "true"`]),
-      ...block("H1", null, [`SIZE "48px"`, `WEIGHT "800"`, `LINEHEIGHT "1.12"`]),
-      ...block("H2", null, [`SIZE "34px"`, `WEIGHT "800"`, `LINEHEIGHT "1.2"`]),
-      ...block("H3", null, [`SIZE "20px"`, `WEIGHT "700"`, `LINEHEIGHT "1.3"`]),
+      ...block("HEADER", null, design.layout.headerDark ? [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `STICKY "true"`] : [`BACKGROUND ${q(palette.paper)}`, `COLOR ${q(palette.ink)}`, `STICKY "true"`]),
+      ...block("H1", null, [`FONT ${q(fontStack(design.typography.heading))}`, `SIZE ${q(design.typography.h1Size)}`, `WEIGHT ${q(design.typography.headingWeight)}`, `LINEHEIGHT "1.12"`]),
+      ...block("H2", null, [`FONT ${q(fontStack(design.typography.heading))}`, `SIZE "34px"`, `WEIGHT ${q(design.typography.headingWeight)}`, `LINEHEIGHT "1.2"`]),
+      ...block("H3", null, [`FONT ${q(fontStack(design.typography.heading))}`, `SIZE "20px"`, `WEIGHT "700"`, `LINEHEIGHT "1.3"`]),
       ...block("FOOTER", null, [`BACKGROUND TOKEN "ink"`, `COLOR "#FFFFFF"`, `PADDING "48px 0 32px"`]),
     ]).map((l, i, arr) => (i === arr.length - 1 ? "END STYLE" : l)),
     "",
@@ -1047,7 +1078,7 @@ function layoutFile(ctx: Ctx): string {
 }
 
 function stylesFile(ctx: Ctx): string {
-  const { palette } = ctx;
+  const { palette, design } = ctx;
   const lines = [
     `// kelik: 3.13`,
     `// Project class library generated by the Kelik engine.`,
@@ -1055,7 +1086,7 @@ function stylesFile(ctx: Ctx): string {
       // Section rhythm (spec 3.9 spacing audit): every generated
       // section breathes 48px top/bottom (32px on mobile).
       ...block("CLASS", "section", [
-        `PADDING "56px 0"`,
+        `PADDING ${q(design.layout.sectionPadding)}`,
         ...block("MOBILE", null, [`PADDING "36px 0"`]),
       ]),
       // Alternating band rhythm (3.11 design bar): every other
@@ -1071,14 +1102,14 @@ function stylesFile(ctx: Ctx): string {
         `LETTERSPACING "0.14em"`,
       ]),
       ...block("CLASS", "hero-photo", [
-        `RADIUS "20px"`,
+        `RADIUS ${q(design.layout.cardRadius)}`,
         `SHADOW "soft"`,
         `BORDER ${q(`1px solid ${palette.cardBorder}`)}`,
       ]),
       ...block("CLASS", "card", [
         `BACKGROUND "#FFFFFF"`,
         `BORDER ${q(`1px solid ${palette.cardBorder}`)}`,
-        `RADIUS "18px"`,
+        `RADIUS ${q(design.layout.cardRadius)}`,
         `PADDING "26px"`,
         `SHADOW "soft"`,
         ...block("HOVER", null, [`LIFT "3px"`]),
@@ -1090,7 +1121,7 @@ function stylesFile(ctx: Ctx): string {
       ...block("CLASS", "cta-band", [
         `BACKGROUND TOKEN "brand"`,
         `COLOR ${q(palette.onBrand)}`,
-        `RADIUS "16px"`,
+        `RADIUS ${q(design.layout.cardRadius)}`,
         `PADDING "32px"`,
         `ALIGN "center"`,
         ...block("MOBILE", null, [`PADDING "22px"`]),
@@ -1190,6 +1221,11 @@ function todoReport(ctx: Ctx): string {
     `The engine never invents prices or facts: everything below needs the`,
     `business owner's input or review before the site goes live.`,
     ``,
+    `## Design chosen for ${ctx.brief.name}`,
+    ``,
+    `Industry read: ${ctx.design.archetype} · Audience: ${ctx.design.audience} · Tone: ${ctx.design.tone}`,
+    ...ctx.design.rationale.map((r) => `- ${r}`),
+    ``,
   ];
   const sorted = [...ctx.todos].sort((a, b) => a.id.localeCompare(b.id));
   if (sorted.length === 0) {
@@ -1256,7 +1292,7 @@ function collectTodos(ctx: Ctx): void {
 export function generateSite(input: unknown): GenerateResult {
   const validation = validateBrief(input, PACK_IDS);
   if (!validation.ok || validation.brief === null) {
-    return { ok: false, files: {}, todos: [], diagnostics: validation.diagnostics, pack: null, pages: [] };
+    return { ok: false, files: {}, todos: [], diagnostics: validation.diagnostics, pack: null, pages: [], design: null };
   }
   const brief = validation.brief;
   const pack = getPack(brief.type) as IndustryPack;
@@ -1264,8 +1300,11 @@ export function generateSite(input: unknown): GenerateResult {
   const pages = pack.pages.filter((p) => wanted === null || wanted.has(p.kind));
 
   const todos: EngineTodo[] = [];
-  const palette = resolvePalette(brief, todos);
-  const ctx: Ctx = { brief, pack, palette, todos, pages, photoSrcs: [] };
+  // Design-thinking stage: analyse the company, choose the
+  // design, iterate if it scores generic — then generate.
+  const design = designForBrief(brief);
+  const palette = resolvePalette(brief, todos, design);
+  const ctx: Ctx = { brief, design, pack, palette, todos, pages, photoSrcs: [] };
 
   const files: Record<string, string> = {};
   resolvePhotos(ctx, files);
@@ -1291,6 +1330,7 @@ export function generateSite(input: unknown): GenerateResult {
   }
   files["kelik.json"] = stableJson(kelikJson);
   files["brief.json"] = stableJson(brief);
+  files["design.json"] = stableJson(design);
   files["layouts/main.kelik"] = layoutFile(ctx);
   files["styles.kelik"] = stylesFile(ctx);
   files["partials/cta.kelik"] = ctaPartial(ctx);
@@ -1312,5 +1352,6 @@ export function generateSite(input: unknown): GenerateResult {
     diagnostics: validation.diagnostics,
     pack: pack.id,
     pages,
+    design,
   };
 }
