@@ -25,7 +25,7 @@ export const KELIK_COMMAND_PHRASES: readonly string[] = [
   "kelik", "hey kelik", "hello kelik", "hi kelik", "salam kelik",
   "kelik stop listening", "stop listening", "yes", "no", "allow", "deny", "okay",
   "what can you do", "help", "are you listening", "can you hear me",
-  ...["chrome","google chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","file explorer","paint","word","excel","powerpoint","gmail","visual studio code"].flatMap(a=>[`open ${a}`,`close ${a}`,`shut ${a}`,`${a} kholo`,`${a} band karo`]),
+  ...["chrome","google chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","file explorer","paint","paint 3d","word","excel","powerpoint","gmail","visual studio code"].flatMap(a=>[`open ${a}`,`close ${a}`,`shut ${a}`,`${a} kholo`,`${a} band karo`]),
   "play a song", "play song", "play music", "play a pakistani song", "play pasoori",
   "gaana chalao", "pasoori chalao", "song chalao", "music chalao",
   "create a website", "create website", "make a website", "website banao",
@@ -80,6 +80,11 @@ const MISHEARD: [RegExp, string][] = [
   [/\b(spotifi|spotifyy)\b/gi, "Spotify"],
   [/\b(whatsapp|whats app|watsapp)\b/gi, "WhatsApp"],
   [/\b(open|close|shut|quit) (the )?(google )?chrome\b/gi, "$1 Chrome"],
+  // Zain's real 3.20.42 transcript: "Open Nolan" meant Notepad.
+  [/\b(open|close|shut|quit|launch|start) (nolan|no land|note land|notepad app)\b/gi, "$1 Notepad"],
+  [/\bpaint (three d|3 d|three dee)\b/gi, "Paint 3D"],
+  [/\btest (the )?mouth\b/gi, "test mouse"],
+  [/\bmic (test|check) karo\b/gi, "test my microphone"],
 ];
 
 export function normalizeHeardText(raw: string): string {
@@ -98,7 +103,7 @@ function editDistance(a: string, b: string): number {
   return dp[a.length]![b.length]!;
 }
 
-const COMMAND_WORDS = ["open","close","shut","quit","play","search","create","make","build","click","scroll","type","press","move","drag","read","write","delete","publish","stop","help","hello","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","paint","word","excel","mouse","pasoori","song","music","website","google","centre","center","left","right","down","up","double"];
+const COMMAND_WORDS = ["open","close","shut","quit","play","search","create","make","build","click","scroll","type","press","move","drag","read","write","delete","publish","stop","help","hello","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","paint","paint 3d","word","excel","mouse","pasoori","song","music","website","google","centre","center","left","right","down","up","double"];
 const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","spotify"]);
 
 /**
