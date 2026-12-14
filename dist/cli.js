@@ -73,10 +73,11 @@ import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { createRequire } from "node:module";
-import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
+import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, isEverydayCommand, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
 import { mergeSettingsSave, normalizeSettings, redactSettings } from "./agent/settings.js";
 import { settingsHtml } from "./agent/settings-page.js";
 import { listenOnce } from "./agent/listen.js";
+import { speakOnce } from "./agent/speak.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { runKelikAgent } from "./agent/brain.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
@@ -1841,11 +1842,22 @@ async function commandVoiceApp(args) {
             res.end(JSON.stringify(redactSettings(loadSettings())));
             return;
         }
-        if (req.method === "POST" && (req.url === "/api/settings" || req.url === "/api/listen")) {
+        if (req.method === "POST" && (req.url === "/api/settings" || req.url === "/api/listen" || req.url === "/api/speak")) {
             let body = "";
             req.on("data", (c) => { body += c; if (body.length > 262144)
                 req.destroy(); });
             req.on("end", async () => {
+                if (req.url === "/api/speak") {
+                    let text = "";
+                    try {
+                        text = String(JSON.parse(body || "{}").text ?? "");
+                    }
+                    catch { /* empty */ }
+                    const result = await speakOnce(text);
+                    res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
+                    res.end(JSON.stringify(result));
+                    return;
+                }
                 if (req.url === "/api/listen") {
                     const result = await listenOnce({ language: loadSettings().voice.language });
                     res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
@@ -1871,7 +1883,7 @@ async function commandVoiceApp(args) {
                 try {
                     const data = JSON.parse(body || "{}");
                     // Real agent first when a model brain is configured.
-                    if (typeof data.text === "string" && data.text.trim()) {
+                    if (typeof data.text === "string" && data.text.trim() && !isEverydayCommand(data.text.trim())) {
                         const agent = await runKelikAgent(data.text.trim(), loadSettings(), agentHostHere()).catch(() => null);
                         if (agent && agent.handled) {
                             res.writeHead(200, { "content-type": "application/json" });
@@ -1895,7 +1907,7 @@ async function commandVoiceApp(args) {
                         reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
                     }
                     if (turn.plan.kind === "unknown" && data.noModelMessage)
-                        reply = data.noModelMessage;
+                        reply = `${reply} For open-ended tasks I need a model key in Settings (Gemini/Groq free); everyday commands work without one.`;
                     res.writeHead(200, { "content-type": "application/json" });
                     res.end(JSON.stringify({ reply, execution, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));
                 }

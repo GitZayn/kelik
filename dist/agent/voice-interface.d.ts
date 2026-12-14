@@ -17,7 +17,7 @@
  */
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "close-app" | "open-website" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "close-app" | "open-website" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -38,6 +38,11 @@ export interface VoiceSession {
     pending?: VoiceActionPlan;
     /** Approved actions, newest last. The host executes these. */
     approved: VoiceActionPlan[];
+    /** "Did you mean…?" waiting for yes/no (3.20.42). */
+    pendingClarification?: {
+        plan: VoiceActionPlan;
+        heard: string;
+    };
     log: {
         at: number;
         heard: string;
@@ -56,6 +61,21 @@ export interface VoiceTurn {
     readyToRun: boolean;
 }
 export declare function createVoiceSession(policy?: PermissionPolicy): VoiceSession;
+/** Map a Kelik Mini intent+slots to an executable voice plan. */
+export declare function planFromMini(request: string, intent: string, slots: {
+    app?: string;
+    song?: string;
+    query?: string;
+    websiteType?: string;
+    textToType?: string;
+    url?: string;
+}): VoiceActionPlan | null;
+/**
+ * Everyday command? Kelik Mini + executor handle these with no
+ * external model key, so servers must NOT send them to a model
+ * brain first (that delay/failure was "kar nhi raha").
+ */
+export declare function isEverydayCommand(raw: string): boolean;
 /** Understand one full spoken English sentence. */
 export declare function parseVoiceIntent(raw: string): VoiceActionPlan;
 /** Read a spoken yes/no (and for how long) from an answer. */

@@ -1,5 +1,5 @@
 /**
- * Kelik Mini (3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v2 (3.20.42, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -34,10 +34,26 @@ export interface KelikMiniPrediction {
     knownTokens: string[];
     /** True when nothing was recognised — ask, never guess silently. */
     unknown: boolean;
+    /** Extracted slots: app, song, query, website type, text to type. */
+    slots: KelikMiniSlots;
+    /** True when Kelik should ask "did you mean…?" instead of acting. */
+    needsClarification: boolean;
+    /** Spoken clarification question when needsClarification. */
+    clarification?: string;
     model: typeof KELIK_MINI_META;
 }
 /** Same tokenisation as training: words plus adjacent bigrams. */
 export declare function kelikMiniTokens(text: string): string[];
+export interface KelikMiniSlots {
+    app?: string;
+    song?: string;
+    query?: string;
+    websiteType?: string;
+    textToType?: string;
+    url?: string;
+}
+/** Slot extraction (Mini v2): the useful nouns inside a command. */
+export declare function extractKelikSlots(text: string, intent?: string): KelikMiniSlots;
 /**
  * Predict what the user wants Kelik to do. Offline, deterministic,
  * no network, no API key, no cost.
