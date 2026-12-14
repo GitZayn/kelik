@@ -333,6 +333,11 @@ function summariseBlock(node) {
             return { kind: "SLOT", summary: `The "${node.name}" slot where page content goes in a layout.` };
         case "Pages":
             return { kind: "PAGES", summary: "Navigation generated from the project page list." };
+        case "Agent":
+            return {
+                kind: "AGENT",
+                summary: `An agent task "${node.name}": the visitor's own Kelik agent (model brain, screen, mouse and keyboard) works toward the declared goal using only the declared tools, capped steps, risky steps confirmed. Nothing runs from the page itself.`,
+            };
         case "Custom":
             return {
                 kind: "CUSTOM",

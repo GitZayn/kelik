@@ -36,6 +36,12 @@ export interface BriefPhoto {
     src: string;
     alt: string;
     caption?: string;
+    /**
+     * True when the real image file travels with the project (an MCP
+     * attachment from the connected agent, shipped in the ZIP): the
+     * src is kept as-is, never placeholder-replaced.
+     */
+    attached?: boolean;
 }
 export interface BriefReview {
     author: string;

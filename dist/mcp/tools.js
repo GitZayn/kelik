@@ -19,6 +19,7 @@ import { hasErrors } from "../diagnostics.js";
 import { expandA11yChecks } from "../proof.js";
 import { isLiveUrlAllowed, isSecretShapedKey } from "../live/model.js";
 import { buildLanguageCard } from "./language-card.js";
+import { acceptAttachments, imagesReport, zipAttachment } from "./attachments.js";
 import { contextPack, createPolicy, generateDocs, guardAction, indexProject, parsePolicy, planMigration, planTask, schemaFromProject, securityAudit, performanceAudit, dependencyAudit, codeReview, selfDebug, serializePolicy, verifyRequirement, visualTestPlan, grantPermission, denyPermission, revokePermission, activeGrants, classifyAction, PC_SCOPES, createVoiceSession, handleVoiceUtterance, answerVoicePermission, parseVoiceIntent, pendingPermissionCard, } from "../agent/index.js";
 import { buildProject, generateSite, qaProjectFiles, repairProjectFiles, validateBrief, } from "../engine/index.js";
 /* ------------------------------------------------------------------ */
@@ -482,13 +483,34 @@ function explainHandler(args) {
 /* ------------------------------------------------------------------ */
 const generateTool = {
     name: "kelik_generate",
-    description: "Run the full Kelik Generation Engine from a structured business brief: validate → generate → repair → QA → compiled summary. Returns the generated project sources, owner TODOs (data the brief lacked — prices are never invented), the QA report and per-page compile summaries. Brief fields: name, type (driving-school | trades | restaurant | salon | generic-business), tagline, description, location {city, areas, address}, contact {phone, whatsapp, email}, services [{name, description, price, duration}], hours, hoursText, photos [{src, alt}], reviews [{author, text, rating}], brand {primary, accent, background, ink, logo}, pages, tone, form {action, web3formsKey, subject}, effects {particles: bool|{count,color,speed,linked}, reveal: bool|{words}, parallax, gradient} (spec 3.11 decorative motion, reduced-motion safe, particle-budgeted), features {videoHero {src,poster,bytes}, counters [{value,suffix,label}], peekCarousel, modals, autoTabs, wizard, stickyLocations, consent, backToTop, steps, mosaic, hoverCards, megaMenu, videoLightbox} (spec 3.11 FitLab interaction pack; counter values and video files come only from the brief).",
+    description: "Run the full Kelik Generation Engine from a structured business brief: validate → generate → repair → QA → compiled summary. Returns the generated project sources, owner TODOs (data the brief lacked — prices are never invented), the QA report, per-page compile summaries, and a downloadable ZIP attachment (compiled site + editable sources + attached images/files) as an MCP embedded resource — always offer that ZIP to the user as the download. Images: Kelik does not generate photos. If the user wants images in the website, YOU (the connected agent) generate them and pass them as attachments [{name, mimeType, dataBase64, alt}]; they become the site photos and ship in the ZIP. Declare agentCanGenerateImages honestly: if you cannot generate images, pass false and tell the user plainly the site has no photos because you cannot make them — never present placeholder art as real imagery. The result images.userMessage is the plain-words message for the user; pass it on. Brief fields: name, type (driving-school | trades | restaurant | salon | generic-business), tagline, description, location {city, areas, address}, contact {phone, whatsapp, email}, services [{name, description, price, duration}], hours, hoursText, photos [{src, alt}], reviews [{author, text, rating}], brand {primary, accent, background, ink, logo}, pages, tone, form {action, web3formsKey, subject}, effects {particles: bool|{count,color,speed,linked}, reveal: bool|{words}, parallax, gradient} (spec 3.11 decorative motion, reduced-motion safe, particle-budgeted), features {videoHero {src,poster,bytes}, counters [{value,suffix,label}], peekCarousel, modals, autoTabs, wizard, stickyLocations, consent, backToTop, steps, mosaic, hoverCards, megaMenu, videoLightbox} (spec 3.11 FitLab interaction pack; counter values and video files come only from the brief).",
     inputSchema: {
         type: "object",
         properties: {
             brief: { type: "object", description: "The business brief (see tool description for fields)." },
             browser: { type: "boolean", description: "Run headless-browser QA checks too (default false; static checks always run)." },
             output: { type: "string", enum: ["summary", "full"], description: "full also includes compiled HTML per page." },
+            attachments: {
+                type: "array",
+                description: "Files from you, the connected agent: [{name, mimeType, dataBase64, alt?, role?: photo|logo|file}]. Images (png/jpg/webp/gif/svg) you generate become the website photos and ship in the ZIP; safe files (pdf/txt/md/json/csv/fonts) ship under attachments/. Max 12 files, 5 MB each.",
+                items: {
+                    type: "object",
+                    properties: {
+                        name: { type: "string" },
+                        mimeType: { type: "string" },
+                        dataBase64: { type: "string" },
+                        alt: { type: "string" },
+                        role: { type: "string", enum: ["photo", "logo", "file"] },
+                    },
+                    required: ["name", "mimeType", "dataBase64"],
+                    additionalProperties: false,
+                },
+            },
+            agentCanGenerateImages: {
+                type: "boolean",
+                description: "Declare honestly whether you, the connected agent, can generate images. true: generate hero/gallery images and pass them as attachments. false: the user is told plainly the site has no photos because you cannot make them.",
+            },
+            zip: { type: "boolean", description: "Include the downloadable ZIP attachment (default true). Set false only when the user does not want a download." },
         },
         required: ["brief"],
         additionalProperties: false,
@@ -497,7 +519,29 @@ const generateTool = {
 async function generateHandler(args) {
     if (typeof args.brief !== "object" || args.brief === null)
         return invalid("brief (object) is required");
-    const validation = validateBrief(args.brief);
+    const accepted = acceptAttachments(args.attachments);
+    if (!accepted.ok)
+        return invalid(accepted.error);
+    const attachments = accepted.attachments;
+    const briefInput = { ...args.brief };
+    const briefPhotos = Array.isArray(briefInput.photos) ? [...briefInput.photos] : [];
+    const imageAttachments = attachments.filter((a) => a.isImage && a.role !== "file");
+    if (imageAttachments.length > 0) {
+        // Agent-generated images become the site photos (attached: the
+        // real bytes ship in the ZIP, never placeholder-replaced).
+        briefInput.photos = [
+            ...imageAttachments.map((a) => ({ src: a.path, alt: a.alt, attached: true })),
+            ...briefPhotos,
+        ];
+    }
+    const logoAttachment = attachments.find((a) => a.role === "logo");
+    if (logoAttachment) {
+        const brand = typeof briefInput.brand === "object" && briefInput.brand !== null ? { ...briefInput.brand } : {};
+        if (typeof brand.logo !== "string")
+            brand.logo = logoAttachment.path;
+        briefInput.brand = brand;
+    }
+    const validation = validateBrief(briefInput);
     if (!validation.ok || validation.brief === null) {
         return {
             data: {
@@ -507,7 +551,7 @@ async function generateHandler(args) {
             },
         };
     }
-    const generated = generateSite(args.brief);
+    const generated = generateSite(briefInput);
     if (!generated.ok) {
         return {
             data: {
@@ -521,9 +565,47 @@ async function generateHandler(args) {
     const qa = await qaProjectFiles(files, { browser: args.browser === true, outDir: null });
     const build = buildProject(files);
     const includeOutput = args.output === "full";
+    const images = imagesReport({
+        attachments,
+        briefPhotoCount: briefPhotos.length,
+        agentCanGenerateImages: typeof args.agentCanGenerateImages === "boolean" ? args.agentCanGenerateImages : undefined,
+    });
+    // Downloadable ZIP: compiled site at the root, editable sources
+    // under project/, agent attachments at their site paths.
+    let attachment = null;
+    if (args.zip !== false) {
+        const encoder = new TextEncoder();
+        const entries = [];
+        const seen = new Set();
+        const add = (path, bytes) => {
+            if (seen.has(path))
+                return;
+            seen.add(path);
+            entries.push({ path, bytes });
+        };
+        for (const page of build.pages) {
+            if (page.result.output)
+                add(page.path, encoder.encode(page.result.output));
+        }
+        for (const [path, content] of Object.entries(files)) {
+            if (path.endsWith(".html"))
+                add(path, encoder.encode(content));
+        }
+        for (const a of attachments)
+            add(a.path, a.bytes);
+        for (const [path, content] of Object.entries(files)) {
+            add(`project/${path}`, encoder.encode(content));
+        }
+        add("README.txt", encoder.encode(`${String(briefInput.name ?? "Kelik website")}\n\nOpen index.html to see the website. The editable Kelik project is in project/.\n${images.userMessage}\n`));
+        const slug = String(briefInput.name ?? "kelik-website").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "kelik-website";
+        attachment = zipAttachment(`${slug}-website.zip`, entries);
+    }
     return {
         data: {
             ok: build.ok && qa.ok,
+            images,
+            userMessage: images.userMessage,
+            ...(attachment ? { attachment } : {}),
             pack: generated.pack,
             pages: generated.pages.map((p) => ({ kind: p.kind, path: p.path, label: p.label })),
             files,

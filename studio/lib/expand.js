@@ -225,6 +225,7 @@ function substituteProps(nodes, values, component, use, diagnostics) {
             case "OpenHours":
             case "LiveContent":
             case "Custom":
+            case "Agent":
             case "Steps":
             case "Mosaic":
             case "Consent":
@@ -407,6 +408,7 @@ function tagNode(node, file) {
             tagSpan(node.valueSpan, file);
             return;
         case "Custom":
+        case "Agent":
             tagProps(node.props, file);
             return;
         default:
@@ -893,7 +895,8 @@ function allPropLists(page) {
             node.kind === "Video" ||
             node.kind === "Slide" ||
             node.kind === "Audio" ||
-            node.kind === "Custom") {
+            node.kind === "Custom" ||
+            node.kind === "Agent") {
             lists.push(node.props ?? []);
         }
     });
