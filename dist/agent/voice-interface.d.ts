@@ -76,7 +76,7 @@ export declare function pendingPermissionCard(session: VoiceSession): string | n
 /**
  * The voice interface page: one microphone button, English speech
  * in and out, transcript, typed fallback, and a permission card
- * with Allow once / This session / Always / Deny. It talks to the
+ * with Allow once / Deny only — permission is once only, Kelik asks again next time. It talks to the
  * local Kelik server (`POST /api/voice`); opened as a plain file it
  * still listens and speaks, and says plainly that PC actions need
  * the local Kelik app running.

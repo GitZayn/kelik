@@ -1884,7 +1884,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
     const a = args[i] as string;
     if (a === "--port") { port = Number(args[++i]); if (!Number.isInteger(port) || port < 1 || port > 65535) return usageError("voice-app --port needs a port number"); }
     else if (a === "--no-open") open = false;
-    else if (a === "--help" || a === "-h") { process.stdout.write("Kelik Voice interface\n\n  kelik voice-app [--port 4320] [--no-open]\n\nOpens a page with a microphone button. Tap it, speak English,\nKelik answers out loud. Before Kelik uses your PC it shows a\npermission card: Allow once / This session / Always / Deny.\nYou can also answer by voice: yes, yes for this session,\nalways allow, or no.\n"); return 0; }
+    else if (a === "--help" || a === "-h") { process.stdout.write("Kelik Voice interface\n\n  kelik voice-app [--port 4320] [--no-open]\n\nOpens a page with a microphone button. Tap it, speak English,\nKelik answers out loud. Before Kelik uses your PC it shows a\npermission card: Allow once / Deny. Permission is once only;\nKelik asks again next time. Answer by voice: yes, or no.\n"); return 0; }
     else return usageError(`unknown voice-app option: ${a}`);
   }
   let session = createVoiceSession();
@@ -1986,7 +1986,7 @@ export function commandDesktop(args: string[]): number {
         "  kelik desktop\n\n" +
         "Opens Kelik in its own desktop window: tap the microphone,\n" +
         "speak English, Kelik answers out loud and asks permission\n" +
-        "(Allow once / This session / Always / Deny) before using\n" +
+        "(Allow once / Deny, once only) before using\n" +
         "your PC. Your voice session and permissions stay on your\n" +
         "computer.\n\n" +
         "If the desktop app is not installed yet, install it with the\n" +

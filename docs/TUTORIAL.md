@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.35 from npm
+or you prefer the command line, install Kelik 3.20.36 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.35 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.36 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -540,3 +540,16 @@ Two real fixes:
 
 1. **Voice hears you on Windows.** The desktop app used the browser speech API, which inside Electron has no speech service behind it — it failed silently and Kelik heard nothing. Kelik now listens with the speech recognizer built into Windows (the same engine as Windows dictation): free, offline, no key. Tap the microphone, speak English, and Kelik answers. If Kelik still cannot hear, check Windows Settings → Privacy and security → Microphone → allow desktop apps to use your microphone. On macOS/Linux, use `kelik voice-app` in Chrome or Edge, or type.
 2. **Settings open inside Kelik.** The Settings menu used to open the raw settings JSON file in your default editor (VS Code for many people). Now it opens a graphical Settings page in the Kelik window: Voice (language, speed, pitch, answers out loud), Permissions, Language, Theme, Model (provider picker — Kelik Mini free and offline by default, or OpenAI / Anthropic / Google / Azure with only an API key reference name stored, never the key), Shortcut, Privacy, Backup (download/restore), History and Account. Click **Save settings** and it applies on this computer only. The voice page also has a **Settings** link at the top.
+
+
+## 18. New in 3.20.36: real execution + permission once only
+
+When you allow a voice action, Kelik now really runs it on your PC and reports the real result:
+
+- **Open apps and websites** — "Open Chrome", "Open youtube.com", "Search driving lessons", "Play a Pakistani song" (YouTube in your browser).
+- **Files** — read a file (shown to you), write a note in Documents (never overwrites), delete moves to the Recycle Bin so you can restore it.
+- **Commands** — run a command and see its output. **Install** — Windows installs with winget. **Create a website** — a real starter page in Documents/Kelik Websites, opened in your browser, ready for Studio.
+- **Mouse and keyboard (Windows)** — click where the pointer is, type the words you said.
+- **Never** — Kelik never types passwords, logs in as you, or makes payments, even if you ask.
+
+**Permission once only:** the card has only **Allow once** and **Deny**. The grant is spent the moment the action runs, and Kelik asks again next time — even if you say "always allow". No standing permission.

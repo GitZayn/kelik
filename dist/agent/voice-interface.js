@@ -15,7 +15,7 @@
  * an approved PC action is the host/agent's job — the interface
  * returns an approved action plan and never fakes having run it.
  */
-import { SCOPE_LABEL, SCOPE_RISK, activeGrants, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
+import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
 export const VOICE_INTERFACE_LANG = "en-US";
 export function createVoiceSession(policy = createPolicy()) {
     return { policy, approved: [], log: [] };
@@ -104,11 +104,11 @@ export function parseVoiceIntent(raw) {
 /** Read a spoken yes/no (and for how long) from an answer. */
 export function parsePermissionAnswer(raw) {
     const text = clean(raw).toLowerCase();
-    if (/\b(always|every time|from now on)\b/.test(text) && /\b(yes|allow|approve|okay|ok|sure)\b/.test(text)) {
-        return { answer: "allow", duration: "always" };
-    }
-    if (/\b(session|this time only|until i close|while .* open)\b/.test(text) && /\b(yes|allow|approve|okay|ok|sure)\b/.test(text)) {
-        return { answer: "allow", duration: "session" };
+    // Permission is once only: even "always allow" / "yes for this
+    // session" grant this single action, and Kelik asks again next
+    // time. No standing permission from voice.
+    if (/\b(always|every time|from now on|session|this time only)\b/.test(text) && /\b(yes|allow|approve|okay|ok|sure)\b/.test(text)) {
+        return { answer: "allow", duration: "once" };
     }
     if (/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it)\b/.test(text)) {
         return { answer: "allow", duration: "once" };
@@ -159,6 +159,8 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const { policy, decision } = requestPermission(session.policy, { scope: plan.scope, reason: plan.reason ?? plan.summary, target: plan.target, taskId: "voice" }, now);
     session.policy = policy;
     if (decision.decision === "allowed") {
+        if (decision.grantId)
+            session.policy = consumeGrant(session.policy, decision.grantId, now);
         session.approved.push(plan);
         return finish(session, heard, `Okay. ${plan.summary} You already allowed this, so I will do it now.`, plan, { decision, readyToRun: true });
     }
@@ -166,7 +168,7 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         return finish(session, heard, `I cannot do that. ${decision.prompt}`, plan, { decision });
     }
     session.pending = plan;
-    const reply = `${plan.summary} Before I use your PC, I need your permission. ${SCOPE_LABEL[plan.scope]}${plan.target ? `, only for ${plan.target}` : ""}. Say yes to allow once, yes for this session, always allow, or no.`;
+    const reply = `${plan.summary} Before I use your PC, I need your permission. ${SCOPE_LABEL[plan.scope]}${plan.target ? `, only for ${plan.target}` : ""}. Say yes to allow this once only, or no. Kelik asks again next time.`;
     return finish(session, heard, reply, plan, { decision, needsPermission: true });
 }
 /** Resolve the pending permission question (voice or button). */
@@ -182,11 +184,14 @@ export function answerVoicePermission(sessionIn, answer, duration = "once", now 
         session.policy = denyPermission(session.policy, plan.scope, now);
         return finish(session, heard, `Okay, I will not do that. I have not touched your PC.`, plan);
     }
-    const granted = grantPermission(session.policy, plan.scope, { duration, target: plan.target, taskId: "voice", now });
-    session.policy = granted.policy;
+    // Once only, whatever duration was asked for.
+    const granted = grantPermission(session.policy, plan.scope, { duration: "once", target: plan.target, taskId: "voice", now });
+    // Spend the once grant immediately: the approved action runs
+    // now, and the next action asks permission again.
+    session.policy = consumeGrant(granted.policy, granted.grant.id, now);
     session.approved.push(plan);
-    const howLong = duration === "once" ? "this once" : duration === "session" ? "for this session" : duration === "always" ? "always" : "for a while";
-    return finish(session, heard, `Thank you. Allowed ${howLong}. ${plan.summary} I will do it now.`, plan, { readyToRun: true });
+    void duration;
+    return finish(session, heard, `Thank you. Allowed this once only. ${plan.summary} I will do it now, and ask again next time.`, plan, { readyToRun: true });
 }
 /** The permission card text for the pending action, if any. */
 export function pendingPermissionCard(session) {
@@ -198,7 +203,7 @@ export function pendingPermissionCard(session) {
 /**
  * The voice interface page: one microphone button, English speech
  * in and out, transcript, typed fallback, and a permission card
- * with Allow once / This session / Always / Deny. It talks to the
+ * with Allow once / Deny only — permission is once only, Kelik asks again next time. It talks to the
  * local Kelik server (`POST /api/voice`); opened as a plain file it
  * still listens and speaks, and says plainly that PC actions need
  * the local Kelik app running.
@@ -246,8 +251,6 @@ export function voiceInterfaceHtml(version = "") {
   <p id="cardText"></p>
   <div class="row">
     <button class="act" data-answer="once">Allow once</button>
-    <button class="act alt" data-answer="session">This session</button>
-    <button class="act alt" data-answer="always">Always</button>
     <button class="act deny" data-answer="deny">Deny</button>
   </div>
 </section>

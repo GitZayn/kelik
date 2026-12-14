@@ -159,7 +159,7 @@ export function permissionPrompt(req: PermissionRequest): string {
     `Why: ${req.reason}`,
   ];
   if (req.target) lines.push(`Only for: ${req.target}`);
-  lines.push(`Risk: ${risk}. You can allow once, for this session, or always — or deny.`);
+  lines.push(`Risk: ${risk}. Allow once only, or deny. Kelik asks again next time.`);
   if (risk === "critical") lines.push("This can change or remove things on your PC. Only allow it if you asked for this task.");
   return lines.join("\n");
 }
