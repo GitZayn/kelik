@@ -31,9 +31,9 @@ describe("kelik mini model", () => {
   it("is a small model trained from scratch, shipped offline", () => {
     expect(KELIK_MINI_META.trainedFromScratch).toBe(true);
     expect(KELIK_MINI_META.offline).toBe(true);
-    expect(KELIK_MINI_META.parameters).toBeLessThan(200_000); // Mini v3: 123,329
+    expect(KELIK_MINI_META.parameters).toBeLessThan(600_000); // Mini v5
     expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.9);
-    expect(KELIK_MINI_INTENTS.length).toBe(33);
+    expect(KELIK_MINI_INTENTS.length).toBe(34);
   });
 
   it.each(CASES)("understands unseen paraphrase: %s", (text, intent) => {
@@ -55,6 +55,6 @@ describe("kelik mini model", () => {
   it("admits unknown input instead of guessing silently", () => {
     const result = predictKelikIntent("zxqw vbnm kjhg");
     expect(result.unknown).toBe(true);
-    expect(result.knownTokens).toEqual([]);
+    expect(result.needsClarification).toBe(true);
   });
 });

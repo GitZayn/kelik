@@ -1,5 +1,5 @@
 /**
- * Kelik Mini v3 (3.20.43, first trained 3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v5 (3.20.45, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -88,6 +88,7 @@ const NEXT_STEPS: Record<KelikMiniIntent, string> = {
   install_app: "Install the app (asks first).",
   run_command: "Run the command (asks first).",
   unknown_noise: "That sounded like background noise, not a command.",
+  open_browser: "Open Kelik Browser in the side panel.",
 };
 
 const VOCAB_INDEX = new Map(KELIK_MINI_VOCAB.map((t, i) => [t, i]));
@@ -96,7 +97,12 @@ const VOCAB_INDEX = new Map(KELIK_MINI_VOCAB.map((t, i) => [t, i]));
 export function kelikMiniTokens(text: string): string[] {
   const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
   const bigrams = words.slice(1).map((w, i) => `${words[i]}_${w}`);
-  return [...words, ...bigrams];
+  const chars: string[] = [];
+  for (const w of words) {
+    const padded = `#${w}#`;
+    for (let i = 0; i + 3 <= padded.length; i += 1) chars.push(padded.slice(i, i + 3));
+  }
+  return [...words, ...bigrams, ...chars];
 }
 
 
@@ -185,12 +191,12 @@ export function predictKelikIntent(text: string): KelikMiniPrediction {
     top: scored.slice(0, 3),
     nextStep: NEXT_STEPS[best.intent],
     knownTokens,
-    unknown: knownTokens.length === 0,
+    unknown: knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).length / 2)),
     slots: extractKelikSlots(text, best.intent),
-    needsClarification: knownTokens.length === 0 || best.confidence < 0.45,
+    needsClarification: knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).length / 2)) || best.confidence < 0.45,
     ...(knownTokens.length > 0 && best.confidence < 0.45
       ? { clarification: `I heard: "${text.trim()}". Did you mean ${CLARIFY_LABEL[best.intent] ?? best.intent.replace(/_/g, " ")}? Say yes or no.` }
-      : knownTokens.length === 0
+      : knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).length / 2))
         ? { clarification: `I heard: "${text.trim()}". I did not understand that. Say it again slowly, or say help.` }
         : {}),
     model: KELIK_MINI_META,

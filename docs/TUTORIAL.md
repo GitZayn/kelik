@@ -628,3 +628,17 @@ screen. Kelik answers out loud through Windows voice; press **Test
 voice** in Settings or on the voice screen if you hear nothing, then
 check Windows sound output. Kelik by Zee Developers — source-available:
 use it, keep the credit, do not copy it as your own product.
+
+## 24. New in 3.20.45: one workflow, side-panel browser, Mini v5
+
+Every request follows one workflow: hear/type → understand (Kelik
+Mini) → decide route (known command / maths / learning / question-web
+/ brain / PC only if you say PC) → act (side-panel browser, mouse,
+keyboard, app) → verify → reply (voice if spoken, text if typed) →
+learn locally. The step log on the voice screen shows
+heard → transcript → doing → reply. Kelik Browser opens as a side
+panel (voice left, browser right; drag its left edge, ✕ Close hides
+it). Speak while Kelik talks to interrupt it. "What is 2+2" is
+answered instantly, "open Geo News in YouTube" and "open TikTok"
+open in Kelik Browser, and "what have you learned" is answered from
+your local learned list. Full method: docs/KELIK-WORKFLOW.md.

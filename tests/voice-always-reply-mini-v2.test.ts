@@ -186,8 +186,8 @@ describe("clarification flow (never silence)", () => {
 });
 
 describe("Kelik Mini v3 (was v2 in 3.20.42)", () => {
-  it("33 intents, slots extracted", () => {
-    expect(KELIK_MINI_INTENTS.length).toBe(33);
+  it("34 intents, slots extracted", () => {
+    expect(KELIK_MINI_INTENTS.length).toBe(34);
     expect(extractKelikSlots("close chrome", "close_app").app).toBe("chrome");
     expect(extractKelikSlots("play pasoori", "play_music").song).toBe("Pasoori");
     expect(extractKelikSlots("search karo cricket score", "search_web").query).toBe("cricket score");
@@ -199,7 +199,7 @@ describe("Kelik Mini v3 (was v2 in 3.20.42)", () => {
     ["chrome band kar do zara", "close_app"],
     ["koi acha gaana chalao", "play_music"],
     ["mouse ko centre mein le ja kar click karo", "mouse_control"],
-    ["notepad khol kar hello likh do", "keyboard_type"],
+    ["notepad khol kar hello likh do", "open_and_type"],
     ["cricket ka score search karo", "search_web"],
     ["sunna band kar do", "stop_listening"],
     ["meri bakery ki website bana do", "create_website"],

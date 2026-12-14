@@ -35,9 +35,21 @@ export function windowsSpeakScript(text: string, rate = 0): string {
 type ExecFileImpl = (file: string, args: string[], options: { timeout: number; windowsHide: boolean },
   callback: (error: Error | null, stdout: string, stderr: string) => void) => void;
 
+let currentSpeakChild: { kill: () => void } | null = null;
 const defaultExec: ExecFileImpl = (file, args, options, callback) => {
-  execFile(file, args, options, (error, stdout, stderr) => callback(error, String(stdout ?? ""), String(stderr ?? "")));
+  currentSpeakChild = execFile(file, args, options, (error, stdout, stderr) => {
+    currentSpeakChild = null;
+    callback(error, String(stdout ?? ""), String(stderr ?? ""));
+  }) as unknown as { kill: () => void };
 };
+
+/** Barge-in: stop the sentence Kelik is speaking right now. */
+export function stopSpeaking(): boolean {
+  if (!currentSpeakChild) return false;
+  try { currentSpeakChild.kill(); } catch { /* already gone */ }
+  currentSpeakChild = null;
+  return true;
+}
 
 /** Speak one sentence using the OS voice. Windows SAPI; 501 elsewhere. */
 export function speakOnce(text: string, options: {

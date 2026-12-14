@@ -437,6 +437,24 @@ async function executePlan(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
+      // Named target ("click any video", "click the login button"):
+      // find the real element in Kelik Browser and glide Kelik's
+      // cursor to it. Never claim a pointer-position click.
+      const named = /\bclick\b.*\b(video|thumbnail|link|button|result|song)\b/.exec(want)
+        || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+)$/.exec(want);
+      const bareClick = /^\s*(use (the )?mouse and )?((double |right )?click\s*)+$/.test(want.trim())
+        || /\bclick (here|there)\b/.test(want);
+      if (named && !bareClick && !/\b(centre|center|middle|top left|top right|bottom left|bottom right)\b/.test(want)) {
+        const label = named[1].trim().replace(/\s+button$/, "").replace(/^button\s+/, "");
+        if (deps.browserPage && typeof deps.browserPage.clickText === "function") {
+          const clicked = label === "video" || label === "thumbnail"
+            ? await deps.browserPage.clickVideo().catch(() => false)
+            : await deps.browserPage.clickText(label).catch(() => false);
+          if (clicked) return done(`Kelik's cursor glided to the ${label} in Kelik Browser and clicked it.`);
+          return fail(`I could not find a ${label} to click in Kelik Browser. Open the page in Kelik Browser first, then say click the ${label}. Nothing was clicked.`);
+        }
+        return fail(`I need Kelik Browser open to find the ${label} and click it. Say "open browser" first. Nothing was clicked.`);
+      }
       const lines = [
         "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
         // Smooth agent-style glide: ease-out steps from wherever the

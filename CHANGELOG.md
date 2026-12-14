@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.20.45] — Voice actually dispatches, side-panel browser, Mini v5 (2026-12-14)
+
+- Voice path root-cause fix: a stuck reply/agent/speak/transcribe job no
+  longer blocks every later voice command (timeouts + busy watchdog +
+  capture continues while busy). On-screen step log shows
+  heard → transcript → doing → reply, so a screenshot shows where it stops.
+  Microphone test turns itself off after one test.
+- Real-time voice: immediate spoken acknowledgement, sentence-by-sentence
+  reply, barge-in (speak and Kelik stops talking), Listening/Thinking/
+  Speaking state line. Honest latency: Whisper waits for ~0.8s of silence
+  after you finish, then transcribes on your PC; acknowledgement is
+  spoken as soon as the command is dispatched.
+- Kelik Browser is now a side panel inside the app window (voice left,
+  browser right), drag its left edge to resize, ✕ Close hides it.
+- "what is 2+2" answered locally (4); questions go to web/API answers,
+  greeting only for greetings. "open geo news in youtube" plays/searches
+  in Kelik Browser YouTube, not the app launcher.
+- Kelik Mini v5: 17,025 examples, 34 intents, 431,970 parameters,
+  held-out 98.79% on 2,567 real-speech-mix examples and 99.77% on
+  2,186 template examples (v3: 98.99% template; v4: 97.68% real-mix).
+  Licence-checked external data only (docs/DATASETS.md).
+
 ## [3.20.44] — Browser opens, voice replies, credits + licence (2026-12-14)
 
 - **"Kelik, open browser" works**: new open-browser intent (English + Roman Urdu) opens Kelik Browser; it no longer falls through to "could not find an app called browser". Voice screen gains an **Open Kelik Browser** button.

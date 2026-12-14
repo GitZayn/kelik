@@ -33,10 +33,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 42
-EMBED_DIM = 48
-HIDDEN_DIM = 80
-EPOCHS = 150
-LR = 0.08
+EMBED_DIM = 64
+HIDDEN_DIM = 128
+EPOCHS = 170
+LR = 0.05
 WEIGHT_DECAY = 1e-4
 
 # ---------------------------------------------------------------- dataset
@@ -140,7 +140,7 @@ TEMPLATES: dict[str, list[str]] = {
         "kuch toot gaya hai website mein",
         "repair my website",
         "the checkout page crashes",
-        "links are broken on the site",
+        "links are broken on the site", "homepage mobile par sahi nahi dikh raha", "page theek nahi dikh raha mobile par", "website sahi nazar nahi aa rahi",
     ],
     "open_app": [
         "open chrome",
@@ -168,7 +168,7 @@ TEMPLATES: dict[str, list[str]] = {
         "music chalao please",
         "play the latest song",
         "ek gaana sunao",
-        "put some music on",
+        "put some music on", "koi gaana sunna hai", "pakistani gaana sunao", "mujhe gaana sunna hai", "song sunna hai please",
     ],
     "change_design": [
         "change the colours of my website",
@@ -237,7 +237,7 @@ TEMPLATES: dict[str, list[str]] = {
         "settings mein theme badalna hai",
         "show me the settings page",
         "how do i change the model in settings",
-        "privacy settings dikhao",
+        "privacy settings dikhao", "volume up karo", "awaz tez karo", "volume down", "mute karo", "brightness change karo", "language settings", "api key kahan dalun", "groq model select karo", "model kahan se select karun", "settings mein model kahan hai", "model select kahan hota hai",
     ],
     "permissions": [
         "allow kelik to use my pc",
@@ -256,7 +256,7 @@ TEMPLATES: dict[str, list[str]] = {
         "make a backup of the site",
         "restore my website from backup",
         "export my site data",
-        "backup banao website ka",
+        "backup banao website ka", "website ka backup le lo", "backup le lo pehle site ka", "site ka backup bana do",
         "purana backup wapas lao",
         "save a copy of everything",
         "import my backup file",
@@ -286,7 +286,7 @@ TEMPLATES: dict[str, list[str]] = {
         "good morning kelik",
         "show me how to use kelik",
         "i need help getting started",
-        "salam kelik kese ho",
+        "salam kelik kese ho", "hello", "hi kelik", "salam", "good evening", "kelik hello kese ho", "assalamualaikum kelik", "hey there", "hello hello",
     ],
     "close_app": [
         "close chrome", "shut chrome", "quit chrome", "chrome band karo",
@@ -301,7 +301,7 @@ TEMPLATES: dict[str, list[str]] = {
         "search google for weather", "look up pasoori lyrics online",
         "find online a plumber near me", "church for news",
         "search karo cricket score", "google search karo kelik",
-        "search the web for jobs", "internet par dhundo",
+        "search the web for jobs", "internet par dhundo", "what is the weather today", "aaj mausam kesa hai", "cricket score batao", "news batao aaj ki", "who won the match", "dollar ka rate kya hai",
     ],
     "open_website": [
         "open youtube dot com", "go to google dot com", "open the website",
@@ -339,7 +339,7 @@ TEMPLATES: dict[str, list[str]] = {
         "open paint and draw", "chrome kholo aur search karo",
         "open word and type my name", "notepad khol kar hello likh do",
         "open calculator and add numbers", "app khol kar naam likh do",
-        "open notepad then write assalam o alaikum", "paint kholo aur drawing banao",
+        "open notepad then write assalam o alaikum", "paint kholo aur drawing banao", "open word and write a letter", "excel kholo aur numbers likho", "open chrome and search pasoori", "notepad kholo aur apna naam likho", "open paint and write hello",
     ],
     "test_mouse": [
         "test mouse", "mouse test karo", "check the mouse",
@@ -372,6 +372,11 @@ TEMPLATES: dict[str, list[str]] = {
         "run this command", "command chalao terminal mein",
         "run npm install", "terminal command chalao please",
     ],
+    "open_browser": [
+        "open browser", "open kelik browser", "browser kholo",
+        "apna browser kholo", "kelik browser open karo",
+        "launch your browser", "browser open kar do",
+    ],
     "unknown_noise": [
         "owner on a lan has leased", "gannett bowling alone",
         "kennedy also e", "galileo and loan", "it all in loan",
@@ -386,7 +391,7 @@ PREFIXES = ["", "", "", "kelik ", "please ", "hey kelik ", "acha ", "zara "]
 SUFFIXES = ["", "", "", " please", " now", " jaldi", " kar do"]
 
 
-def build_dataset(rng: np.random.Generator):
+def build_dataset(rng: np.random.Generator, external: bool = True):
     rows: list[tuple[str, str]] = []
     for intent, templates in TEMPLATES.items():
         seen: set[str] = set()
@@ -455,6 +460,95 @@ def build_dataset(rng: np.random.Generator):
     for text, intent in MISHEARD:
         for _ in range(25):
             rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), intent))
+
+    # ---- External licence-checked data (see docs/DATASETS.md) ----
+    # MASSIVE en-US (Amazon, CC-BY-4.0), roman-urdu-cs-asr transcripts
+    # (CC-BY-4.0), CLSG-Benchmark benign rows (MIT). Files in
+    # model/external-data/; training works without them.
+    ext = ROOT / "model" / "external-data" if external else ROOT / "model" / "no-external-data"
+    massive_map = {
+        "play_music": "play_music", "play_radio": "play_music",
+        "play_podcasts": "play_music", "play_audiobook": "play_music",
+        "qa_definition": "search_web", "qa_factoid": "search_web",
+        "qa_maths": "search_web", "qa_currency": "search_web",
+        "qa_stock": "search_web", "news_query": "search_web",
+        "weather_query": "search_web", "cooking_recipe": "search_web",
+        "cooking_query": "search_web",
+        "recommendation_movies": "search_web",
+        "recommendation_locations": "search_web",
+        "general_greet": "greeting_help", "general_joke": "greeting_help",
+        "general_quirky": "greeting_help",
+        "audio_volume_up": "settings", "audio_volume_down": "settings",
+        "audio_volume_mute": "settings", "audio_volume_other": "settings",
+        "music_settings": "settings",
+        "lists_createoradd": "write_file",
+    }
+    caps = {"play_music": 500, "search_web": 550, "greeting_help": 140,
+            "settings": 140, "write_file": 120}
+    counts: dict[str, int] = {}
+    mf = ext / "massive-en-US.jsonl"
+    if mf.exists():
+        for line in mf.read_text().splitlines():
+            j = json.loads(line)
+            if j.get("partition") != "train":
+                continue
+            intent = massive_map.get(j.get("intent", ""))
+            if not intent or counts.get(intent, 0) >= caps[intent]:
+                continue
+            text = re.sub(r"\[[^\]]+\s*:\s*([^\]]+)\]", r"\1", j["utt"]).strip()
+            if 2 <= len(text.split()) <= 14:
+                rows.append((text, intent))
+                counts[intent] = counts.get(intent, 0) + 1
+    af = ext / "roman-urdu-asr-first100.json"
+    if af.exists():
+        banned = {"open","close","play","search","website","kholo","band",
+                  "chalao","browser","kelik","fuck","shit"}
+        added = 0
+        for row in json.loads(af.read_text()):
+            words = row.get("text", "").split()
+            for i in range(0, max(0, len(words) - 7), 7):
+                snip = words[i:i + 7]
+                if len(snip) == 7 and not (set(snip) & banned) and added < 350:
+                    rows.append((" ".join(snip), "unknown_noise"))
+                    added += 1
+    cf = ext / "clsg.jsonl"
+    if cf.exists():
+        for line in cf.read_text().splitlines():
+            j = json.loads(line)
+            if str(j.get("intent_category", "")).startswith("Benign"):
+                for k in ("english", "roman_urdu", "code_switched"):
+                    if j.get(k):
+                        rows.append((j[k].lower(), "search_web"))
+
+    # CLINC150 (CC-BY-3.0): OOS -> unknown_noise, mapped intents.
+    clf = ext / "clinc.json"
+    if clf.exists():
+        clinc_map = {"oos": "unknown_noise", "play_music": "play_music",
+                     "what_song": "play_music", "tell_joke": "greeting_help",
+                     "weather": "search_web", "definition": "search_web",
+                     "meaning_of_life": "search_web", "translate": "search_web",
+                     "shopping_list": "write_file", "change_language": "settings",
+                     "whisper_mode": "settings", "timer": "settings",
+                     "alarm": "settings", "reminder": "write_file",
+                     "restaurant_reservation": "add_booking",
+                     "accept_reservations": "add_booking",
+                     "schedule_meeting": "add_booking",
+                     "meeting_schedule": "add_booking"}
+        cc: dict[str, int] = {}
+        for row in json.loads(clf.read_text()):
+            intent = clinc_map.get(row.get("intent", ""))
+            if intent and cc.get(intent, 0) < (350 if intent == "unknown_noise" else 200) and 2 <= len(row["text"].split()) <= 14:
+                rows.append((row["text"], intent))
+                cc[intent] = cc.get(intent, 0) + 1
+    # Roman Urdu sentiment comments (CC-BY-4.0): background speech.
+    sf = ext / "roman-urdu-sentiment.json"
+    if sf.exists():
+        added = 0
+        for row in json.loads(sf.read_text()):
+            text = row.get("text", "").lower().strip()
+            if 3 <= len(text.split()) <= 10 and added < 250:
+                if not any(w in text for w in ("website", "kholo", "chalao", "browser")):
+                    rows.append((text, "unknown_noise")); added += 1
     rng.shuffle(rows)
     return rows
 
@@ -462,104 +556,128 @@ def build_dataset(rng: np.random.Generator):
 def tokenize(text: str) -> list[str]:
     words = re.findall(r"[a-z0-9]+", text.lower())
     bigrams = [f"{a}_{b}" for a, b in zip(words, words[1:])]
-    return words + bigrams
+    chars = []
+    for w in words:
+        padded = f"#{w}#"
+        chars += [padded[i:i + 3] for i in range(len(padded) - 2)]
+    return words + bigrams + chars
 
 
-def main() -> None:
-    started = time.time()
-    rng = np.random.default_rng(SEED)
-    rows = build_dataset(rng)
+def clean_rows(rows):
+    """Drop texts labelled with two intents equally (ambiguous)."""
+    from collections import Counter
+    by = {}
+    for text, intent in rows:
+        by.setdefault(text, Counter())[intent] += 1
+    out = []
+    for text, counter in by.items():
+        top = counter.most_common()
+        if len(top) > 1 and top[0][1] == top[1][1]:
+            continue
+        out.extend([(text, top[0][0])] * top[0][1])
+    return out
+
+
+def train_model(rows, seed=SEED):
+    """Stratified split, minibatch Adam, class weights. Returns
+    (params, vocab, test_acc, per_intent, train_acc, n_train, n_test)."""
+    from collections import Counter, defaultdict
+    rng = np.random.default_rng(seed)
     intents = sorted(TEMPLATES.keys())
     intent_index = {name: i for i, name in enumerate(intents)}
-
-    # Vocabulary from the training split only (honest held-out test).
-    split = int(len(rows) * 0.85)
-    train_rows, test_rows = rows[:split], rows[split:]
-    freq: dict[str, int] = {}
+    by = defaultdict(list)
+    for row in rows:
+        by[row[1]].append(row)
+    train_rows, test_rows = [], []
+    for rs in by.values():
+        idx = rng.permutation(len(rs)); cut = int(len(rs) * 0.85)
+        train_rows += [rs[j] for j in idx[:cut]]
+        test_rows += [rs[j] for j in idx[cut:]]
+    freq = Counter()
     for text, _ in train_rows:
         for tok in set(tokenize(text)):
-            freq[tok] = freq.get(tok, 0) + 1
-    vocab = sorted(t for t, c in freq.items() if c >= (6 if "_" in t else 2))
+            freq[tok] += 1
+    vocab = sorted(t for t, c in freq.items() if c >= (4 if "_" in t or "#" in t else 2))
     vocab_index = {t: i for i, t in enumerate(vocab)}
-    print(f"dataset={len(rows)} train={len(train_rows)} test={len(test_rows)} "
-          f"vocab={len(vocab)} intents={len(intents)}")
-
-    def encode(text: str) -> list[int]:
-        return [vocab_index[t] for t in tokenize(text) if t in vocab_index]
-
-    train_x = [encode(t) for t, _ in train_rows]
-    train_y = np.array([intent_index[i] for _, i in train_rows])
-    test_x = [encode(t) for t, _ in test_rows]
-    test_y = np.array([intent_index[i] for _, i in test_rows])
-
-    # Parameters: embeddings E, hidden W1/b1, output W2/b2.
+    print(f"dataset={len(rows)} train={len(train_rows)} test={len(test_rows)} vocab={len(vocab)} intents={len(intents)}", flush=True)
+    def encode(rs):
+        idx, seg, lens = [], [], []
+        for n, (text, _) in enumerate(rs):
+            e = [vocab_index[t] for t in tokenize(text) if t in vocab_index]
+            idx += e; seg += [n] * len(e); lens.append(max(1, len(e)))
+        return (np.array(idx), np.array(seg), np.array(lens, float),
+                np.array([intent_index[i] for _, i in rs]))
+    tri, trseg, trlen, train_y = encode(train_rows)
+    tei, teseg, telen, test_y = encode(test_rows)
+    counts = np.bincount(trseg, minlength=len(train_rows))
+    starts = np.concatenate([[0], np.cumsum(counts)])
     E = rng.normal(0, 0.5 / np.sqrt(EMBED_DIM), (len(vocab), EMBED_DIM))
-    W1 = rng.normal(0, 1 / np.sqrt(EMBED_DIM), (EMBED_DIM, HIDDEN_DIM))
-    b1 = np.zeros(HIDDEN_DIM)
-    W2 = rng.normal(0, 1 / np.sqrt(HIDDEN_DIM), (HIDDEN_DIM, len(intents)))
-    b2 = np.zeros(len(intents))
+    W1 = rng.normal(0, 1 / np.sqrt(EMBED_DIM), (EMBED_DIM, HIDDEN_DIM)); b1 = np.zeros(HIDDEN_DIM)
+    W2 = rng.normal(0, 1 / np.sqrt(HIDDEN_DIM), (HIDDEN_DIM, len(intents))); b2 = np.zeros(len(intents))
     params = [E, W1, b1, W2, b2]
-    m = [np.zeros_like(p) for p in params]
-    v = [np.zeros_like(p) for p in params]
-
-    def forward(xs):
-        pooled = np.zeros((len(xs), EMBED_DIM))
-        for i, idx in enumerate(xs):
-            if idx:
-                pooled[i] = E[idx].mean(axis=0)
+    m = [np.zeros_like(x) for x in params]; v = [np.zeros_like(x) for x in params]
+    cnt = np.bincount(train_y, minlength=len(intents)).astype(float)
+    cw = np.clip(np.sqrt(cnt.mean() / np.maximum(cnt, 1)), 0.5, 3.0)
+    def forward(idx, seg, lens, n):
+        pooled = np.zeros((n, EMBED_DIM))
+        if len(idx): np.add.at(pooled, seg, E[idx])
+        pooled /= lens[:, None]
         hidden = np.tanh(pooled @ W1 + b1)
-        logits = hidden @ W2 + b2
-        logits -= logits.max(axis=1, keepdims=True)
-        probs = np.exp(logits)
-        probs /= probs.sum(axis=1, keepdims=True)
+        logits = hidden @ W2 + b2; logits -= logits.max(axis=1, keepdims=True)
+        probs = np.exp(logits); probs /= probs.sum(axis=1, keepdims=True)
         return pooled, hidden, probs
-
-    n = len(train_x)
+    n = len(train_rows); step = 0
     for epoch in range(1, EPOCHS + 1):
-        pooled, hidden, probs = forward(train_x)
-        loss = -np.log(probs[np.arange(n), train_y] + 1e-12).mean()
-        dlogits = probs.copy()
-        dlogits[np.arange(n), train_y] -= 1
-        dlogits /= n
-        dW2 = hidden.T @ dlogits + WEIGHT_DECAY * W2
-        db2 = dlogits.sum(axis=0)
-        dhidden = (dlogits @ W2.T) * (1 - hidden ** 2)
-        dW1 = pooled.T @ dhidden + WEIGHT_DECAY * W1
-        db1 = dhidden.sum(axis=0)
-        dpooled = dhidden @ W1.T
-        dE = np.zeros_like(E)
-        for i, idx in enumerate(train_x):
-            if idx:
-                np.add.at(dE, idx, dpooled[i] / len(idx))
-        grads = [dE, dW1, db1, dW2, db2]
-        for j in range(len(params)):
-            m[j] = 0.9 * m[j] + 0.1 * grads[j]
-            v[j] = 0.999 * v[j] + 0.001 * grads[j] ** 2
-            mhat = m[j] / (1 - 0.9 ** epoch)
-            vhat = v[j] / (1 - 0.999 ** epoch)
-            params[j] -= LR * mhat / (np.sqrt(vhat) + 1e-8)
-        if epoch % 55 == 0 or epoch == 1:
-            acc = (probs.argmax(axis=1) == train_y).mean()
-            print(f"epoch {epoch:3d} loss {loss:.4f} train-acc {acc:.3f}")
-
-    _, _, train_probs = forward(train_x)
-    _, _, test_probs = forward(test_x)
-    train_acc = float((train_probs.argmax(axis=1) == train_y).mean())
-    test_acc = float((test_probs.argmax(axis=1) == test_y).mean())
+        order = rng.permutation(n)
+        for s0 in range(0, n, 1024):
+            step += 1; sel = order[s0:s0 + 1024]
+            parts = [tri[starts[i]:starts[i + 1]] for i in sel]
+            idx = np.concatenate(parts) if parts else np.array([], int)
+            seg = np.repeat(np.arange(len(sel)), [len(x) for x in parts])
+            lens = trlen[sel]; ys = train_y[sel]
+            pooled, hidden, probs = forward(idx, seg, lens, len(sel))
+            dlogits = probs.copy(); dlogits[np.arange(len(ys)), ys] -= 1
+            dlogits *= cw[ys][:, None]; dlogits /= len(ys)
+            dW2 = hidden.T @ dlogits + WEIGHT_DECAY * W2; db2 = dlogits.sum(axis=0)
+            dhidden = (dlogits @ W2.T) * (1 - hidden ** 2)
+            dW1 = pooled.T @ dhidden + WEIGHT_DECAY * W1; db1 = dhidden.sum(axis=0)
+            dpooled = dhidden @ W1.T
+            dE = np.zeros_like(E)
+            if len(idx): np.add.at(dE, idx, (dpooled / lens[:, None])[seg])
+            for j, g in enumerate([dE, dW1, db1, dW2, db2]):
+                m[j] = 0.9 * m[j] + 0.1 * g; v[j] = 0.999 * v[j] + 0.001 * g ** 2
+                params[j] -= LR * (m[j] / (1 - 0.9 ** step)) / (np.sqrt(v[j] / (1 - 0.999 ** step)) + 1e-8)
+        if epoch % 55 == 0:
+            print(f"epoch {epoch}", flush=True)
+    train_pred = forward(tri, trseg, trlen, len(train_rows))[2].argmax(axis=1)
+    test_pred = forward(tei, teseg, telen, len(test_rows))[2].argmax(axis=1)
     per_intent = {}
     for name in intents:
         mask = test_y == intent_index[name]
         if mask.any():
-            per_intent[name] = round(float(
-                (test_probs.argmax(axis=1)[mask] == test_y[mask]).mean()), 4)
-    param_count = int(sum(p.size for p in params))
+            per_intent[name] = round(float((test_pred[mask] == test_y[mask]).mean()), 4)
+    return (params, vocab, float((test_pred == test_y).mean()), per_intent,
+            float((train_pred == train_y).mean()), len(train_rows), len(test_rows))
+
+
+def main() -> None:
+    started = time.time()
+    rows = clean_rows(build_dataset(np.random.default_rng(SEED)))
+    intents = sorted(TEMPLATES.keys())
+    params, vocab, test_acc, per_intent, train_acc, n_train, n_test = train_model(rows)
+    E, W1, b1, W2, b2 = params
+    train_rows = [None] * n_train; test_rows = [None] * n_test
+    # Template-only held-out (v3 comparison): same trainer, no external data.
+    template_rows = clean_rows(build_dataset(np.random.default_rng(SEED), external=False))
+    _, _, template_acc, _, _, _, template_test = train_model(template_rows)
+    print(f"template-only test-acc {template_acc:.4f} on {template_test}")
+    param_count = int(sum(x.size for x in params))
     seconds = round(time.time() - started, 2)
-    print(f"train-acc {train_acc:.4f} test-acc {test_acc:.4f} "
-          f"params {param_count} time {seconds}s")
+    print(f"train-acc {train_acc:.4f} test-acc {test_acc:.4f} params {param_count} time {seconds}s")
 
     metrics = {
         "model": "kelik-mini",
-        "version": "3.0.0",
+        "version": "5.0.0",
         "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
         "architecture": f"word+bigram embeddings ({EMBED_DIM}d) -> mean pool -> tanh hidden ({HIDDEN_DIM}) -> softmax over {len(intents)} intents",
         "datasetExamples": len(rows),
@@ -570,6 +688,8 @@ def main() -> None:
         "parameters": param_count,
         "trainAccuracy": round(train_acc, 4),
         "testAccuracy": round(test_acc, 4),
+        "templateOnlyTestAccuracy": round(template_acc, 4),
+        "templateOnlyTestExamples": template_test,
         "perIntentTestAccuracy": per_intent,
         "trainingSeconds": seconds,
         "seed": SEED,
@@ -608,7 +728,7 @@ export const KELIK_MINI_B2: readonly number[] = {fmt(b2)};
 
 export const KELIK_MINI_META = {{
   name: "kelik-mini",
-  version: "3.0.0",
+  version: "5.0.0",
   parameters: {param_count},
   datasetExamples: {len(rows)},
   testAccuracy: {round(test_acc, 4)},

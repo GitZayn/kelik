@@ -20,7 +20,7 @@
  * - Nothing is sent to any Kelik server. Your voice session,
  *   permissions and data stay on your computer.
  */
-const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
@@ -35,6 +35,8 @@ app.setName(APP_NAME);
 let mainWindow = null;
 let browserWindow = null;
 let browserGuest = null;
+let browserPanel = null;
+let browserPanelWidth = 0.55; // fraction of main window width
 let tray = null;
 let server = null;
 let localUrl = null;
@@ -186,34 +188,60 @@ function listNetworkDevices() {
 
 /** Kelik Browser: Kelik's own browser window (one window;
  * tabs next). Login stays the user's; no passwords stored. */
+function layoutBrowserPanel() {
+  if (!browserPanel || !mainWindow) return;
+  const [w, h] = mainWindow.getContentSize();
+  const pw = Math.max(360, Math.min(w - 360, Math.round(w * browserPanelWidth)));
+  browserPanel.setBounds({ x: w - pw, y: 0, width: pw, height: h });
+}
+function closeKelikBrowserPanel() {
+  if (browserPanel && mainWindow) {
+    try { mainWindow.contentView.removeChildView(browserPanel); } catch {}
+    try { browserPanel.webContents.close(); } catch {}
+  }
+  browserPanel = null; browserGuest = null;
+}
 function openKelikBrowser(url) {
   const target = /^https?:\/\//i.test(String(url || "")) ? String(url) : "https://www.google.com";
-  if (!browserWindow) {
-    browserWindow = new BrowserWindow({
-      width: 1100, height: 800, minWidth: 420, minHeight: 480,
-      title: "Kelik Browser", icon: iconPath(), backgroundColor: "#0b1220",
+  showWindow();
+  if (!mainWindow) return false;
+  const [w] = mainWindow.getSize();
+  if (w < 1180) mainWindow.setSize(1380, Math.max(780, mainWindow.getSize()[1]));
+  if (!browserPanel) {
+    browserPanel = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, "preload.cjs"),
         contextIsolation: true, nodeIntegration: false, sandbox: true,
         webviewTag: true,
       },
     });
-    browserWindow.webContents.on("did-attach-webview", (_event, guest) => {
+    browserPanel.webContents.on("did-attach-webview", (_event, guest) => {
       browserGuest = guest;
       guest.setWindowOpenHandler(({ url: popup }) => {
         if (/^https?:\/\//.test(popup)) openKelikBrowser(popup);
         return { action: "deny" };
       });
     });
-    browserWindow.on("closed", () => { browserWindow = null; browserGuest = null; });
-    if (localUrl) browserWindow.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
+    mainWindow.contentView.addChildView(browserPanel);
+    layoutBrowserPanel();
+    if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   } else {
-    browserWindow.show(); browserWindow.focus();
+    layoutBrowserPanel();
     if (browserGuest) browserGuest.loadURL(target).catch(() => {});
-    else if (localUrl) browserWindow.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
+    else if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   }
+  mainWindow.focus();
   return true;
 }
+ipcMain.on("kelik:browser-panel", (_event, msg) => {
+  if (!msg) return;
+  if (msg.action === "close") closeKelikBrowserPanel();
+  if (msg.action === "resize" && typeof msg.deltaX === "number" && mainWindow) {
+    const [w] = mainWindow.getContentSize();
+    browserPanelWidth = Math.max(0.3, Math.min(0.75, browserPanelWidth - msg.deltaX / Math.max(1, w)));
+    layoutBrowserPanel();
+  }
+});
 
 /** Agent page access inside Kelik Browser (title/text/click/type). */
 const browserPage = {
@@ -250,6 +278,26 @@ const browserPage = {
       + "el.click();"
       + "setTimeout(function(){c.style.display='none'},600);"
       + "return true;})(" + JSON.stringify(String(want)) + ")";
+    return Boolean(await browserGuest.executeJavaScript(script));
+  },
+  async clickVideo() {
+    if (!browserGuest) return false;
+    const script = "(async function(){"
+      + "var el=document.querySelector('a#thumbnail[href*=\\'/watch\\'],ytd-thumbnail a,a[href*=\\'/watch?v=\\'],a[href*=\\'/shorts/\\'],video');"
+      + "if(!el)return false;"
+      + "el.scrollIntoView({block:'center'});"
+      + "var r=el.getBoundingClientRect();"
+      + "var c=document.getElementById('kelik-cursor');"
+      + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
+      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left .55s ease,top .55s ease';"
+      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
+      + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
+      + "document.body.appendChild(c);}"
+      + "c.querySelector('span').textContent='Kelik: click video';c.style.display='block';"
+      + "requestAnimationFrame(function(){c.style.left=(r.left+r.width/2)+'px';c.style.top=(r.top+r.height/2)+'px';});"
+      + "await new Promise(function(res){setTimeout(res,750)});"
+      + "if(window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
+      + "el.click();setTimeout(function(){c.style.display='none'},600);return true;})()";
     return Boolean(await browserGuest.executeJavaScript(script));
   },
   async typeInPage(text) {
@@ -331,6 +379,7 @@ async function runApprovedPlan(plan) {
         dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),
       captureScreen,
       listNetworkDevices,
+      browserPage,
     });
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
     return result;
@@ -356,8 +405,10 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
   });
+  mainWindow.on("resize", layoutBrowserPanel);
 
   // The window only ever shows the local Kelik page. Links that
   // point outside open in the system browser, never inside Kelik.
@@ -553,6 +604,7 @@ if (!gotLock) {
           saveSettings(s);
         } : undefined,
         speak: speakMod ? (text) => speakMod.speakOnce(text) : undefined,
+        stopSpeak: speakMod && speakMod.stopSpeaking ? () => speakMod.stopSpeaking() : undefined,
         // Offline Whisper hearing engine (first-run download,
         // cached in userData). Falls back to Windows recognizer
         // in the page if this is missing or fails.

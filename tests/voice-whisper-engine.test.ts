@@ -226,12 +226,12 @@ describe("MCP generate+zip returns quickly; timeout is honest", () => {
   });
 });
 
-describe("Kelik Mini v3 (model upgraded again)", () => {
-  it("is v3: 33 intents, 13,904 examples, 124,481 params, honest held-out", () => {
-    expect(KELIK_MINI_META.version).toBe("3.0.0");
-    expect(KELIK_MINI_INTENTS.length).toBe(33);
-    expect(KELIK_MINI_META.datasetExamples).toBe(13_904);
-    expect(KELIK_MINI_META.parameters).toBe(124_481);
+describe("Kelik Mini v5 (model upgraded again)", () => {
+  it("is v5: 34 intents, honest held-out", () => {
+    expect(KELIK_MINI_META.version).toBe("5.0.0");
+    expect(KELIK_MINI_INTENTS.length).toBe(34);
+    expect(KELIK_MINI_META.datasetExamples).toBe(17_025);
+    expect(KELIK_MINI_META.parameters).toBe(431_970);
     expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.98);
     expect(KELIK_MINI_META.testAccuracy).toBeLessThanOrEqual(1);
   });
@@ -323,7 +323,7 @@ describe("Kelik Browser + Kelik cursor + secure card", () => {
   it("browser page: address bar, back/forward/reload, own cursor, stop, honest tabs", () => {
     const html = kelikBrowserHtml("3.20.43", "youtube.com");
     for (const t of ["Kelik Browser 3.20.43", 'id="addr"', 'id="back"', 'id="fwd"',
-      'id="reload"', "Stop Kelik", "kelikCursor", "tabs are next",
+      'id="reload"', "Stop Kelik", "kelikCursor", "Tabs are next",
       "never stores passwords", "without moving your real mouse"]) {
       expect(html).toContain(t);
     }

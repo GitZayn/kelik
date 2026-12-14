@@ -1,6 +1,6 @@
 # Kelik Mini — Kelik's own small model
 
-New in Kelik 3.20.32; **v2 in 3.20.42** — 8,538 examples, 24 intents, slot extraction (app/song/query/website type/text to type), confidence + clarification, and it is now the default brain for everyday voice commands (no API key needed).
+New in Kelik 3.20.32; **v4 trained** (16,681 examples, 34 intents incl. open_browser, licence-checked external data — see [DATASETS.md](DATASETS.md)); v2 in 3.20.42 — 8,538 examples, 24 intents, slot extraction (app/song/query/website type/text to type), confidence + clarification, and it is now the default brain for everyday voice commands (no API key needed).
 
 Kelik Mini is a small neural network **trained from scratch by Kelik** —
 free, on a normal computer CPU, with no GPU, no paid API and no

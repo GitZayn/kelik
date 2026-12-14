@@ -21,6 +21,9 @@
  */
 const { createServer } = require("node:http");
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms/1000) + " seconds.")), ms))]);
+}
 function readBody(req, done, limit = 262144) {
   let body = "";
   req.on("data", (chunk) => {
@@ -139,7 +142,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         try {
           const data = JSON.parse(body || "{}");
           const wav = Buffer.from(String(data.wavBase64 || ""), "base64");
-          const result = await options.engine.transcribe(wav);
+          const result = await withTimeout(options.engine.transcribe(wav), 45000, "Transcription");
           json(res, result.unavailable ? 501 : 200, result);
         } catch {
           json(res, 200, { ok: false, error: "Kelik could not transcribe that. Speak again." });
@@ -163,6 +166,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       });
       return;
     }
+    if (req.method === "POST" && req.url === "/api/speak/stop") {
+      readBody(req, async () => {
+        const stopped = typeof options.stopSpeak === "function" ? Boolean(options.stopSpeak()) : false;
+        json(res, 200, { ok: true, stopped });
+      });
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/speak") {
       // Windows SAPI reply voice: Electron speechSynthesis often
       // has no voices, so Kelik must still answer out loud.
@@ -170,7 +180,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         try {
           const data = JSON.parse(body || "{}");
           if (typeof options.speak !== "function") { json(res, 501, { ok: false, unavailable: true }); return; }
-          const result = await options.speak(String(data.text || ""));
+          const result = await withTimeout(options.speak(String(data.text || "")), 20000, "Windows voice");
           json(res, result.unavailable ? 501 : 200, result);
         } catch { json(res, 200, { ok: false, error: "Windows voice could not speak. The reply is on screen." }); }
       });
@@ -185,9 +195,20 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // mouse/keyboard -> check), not the shortcut parser.
           // handled:false (no model / greeting) falls through to
           // the voice session below, honestly.
+          if (typeof data.text === "string" && /\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(data.text)) {
+            let reply = "I have not learned anything yet. Correct me once and I will remember it on this PC.";
+            try {
+              const st = options.settings ? options.settings.load() : {};
+              const l = st.learning || {}; const hist = l.history || []; const corr = l.corrections || [];
+              const total = hist.length + corr.length;
+              if (total) reply = `I have learned ${total} thing${total === 1 ? "" : "s"} on this PC.` + (hist[0] ? ` Last: "${hist[0].heard}" means ${hist[0].understood}.` : "") + (corr[0] ? ` Correction: "${corr[0].heard}" means "${corr[0].meant}".` : "") + " Full list is in Settings.";
+            } catch {}
+            json(res, 200, { reply, execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
+            return;
+          }
           if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
             try {
-              const agent = await options.runAgent(data.text.trim());
+              const agent = await withTimeout(options.runAgent(data.text.trim()), 75000, "Agent brain");
               if (agent && agent.handled) {
                 json(res, 200, {
                   reply: agent.brain ? `Brain: ${agent.brain}. ${agent.message}` : agent.message,
@@ -235,7 +256,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (turn.readyToRun && turn.plan) {
             if (typeof onApproved === "function") {
               try {
-                execution = await onApproved(turn.plan);
+                execution = await withTimeout(onApproved(turn.plan), 60000, "Action");
               } catch (error) {
                 execution = { ok: false, message: String((error && error.message) || error || "The action failed.") };
               }

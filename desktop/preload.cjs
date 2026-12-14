@@ -5,9 +5,10 @@
  * so the page can adapt its wording. No files, no keys, no
  * user data cross this bridge.
  */
-const { contextBridge } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("kelikDesktop", {
   platform: process.platform,
   desktop: true,
+  browserPanel: (msg) => ipcRenderer.send("kelik:browser-panel", msg),
 });
