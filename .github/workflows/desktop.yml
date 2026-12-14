@@ -1,6 +1,13 @@
 name: Desktop installers
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to attach the installers to (leave empty to only build artifacts)
+        required: false
+        type: string
+permissions:
+  contents: write
 jobs:
   build:
     strategy:
@@ -29,3 +36,12 @@ jobs:
         with:
           name: kelik-desktop-${{ matrix.os }}
           path: desktop/release/*
+      - name: Attach installer to release
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          files: |
+            desktop/release/Kelik-Setup-*.exe
+            desktop/release/Kelik-*.dmg
+            desktop/release/Kelik-*-x86_64.AppImage
