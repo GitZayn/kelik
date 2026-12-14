@@ -1,10 +1,13 @@
 # Changelog
 
+## [3.20.29] — Try Kelik playground fixed (2026-12-14)
+
+- **Try Kelik playground fixed**: the clean-URL rewriter matched CSS `url(...)` across the whole document, including JavaScript `URL.revokeObjectURL(a.href)`, rewriting it into a syntax error that killed the playground script — the page sat on "Loading the Kelik compiler…" with a blank output. CSS `url()` references are now rewritten only inside `<style>` blocks and style attributes, with a regression test; the playground compiles in-browser again (proof PASS).
+
 ## [3.20.28] — Kelik Voice interface (2026-12-14)
 
 - **Kelik Voice** (`kelik voice-app`): a real voice interface, not a terminal. One microphone button in the browser; speak full English sentences ("Kelik, could you please open Chrome?", "Create a website for my bakery") — not fixed commands — and Kelik answers out loud in English. Typed fallback included. Before any PC action (apps, files, browser, terminal, installs, publishing, logins, payments) Kelik shows a permission card — Allow once / This session / Always / Deny — and the same answer works by voice ("yes", "yes for this session", "always allow", "no"). Deny by default, denial beats grants, "revoke all permissions" clears everything, every decision audit-logged through the PC permission layer. The interface returns an approved action plan to the host/agent and never fakes having run it. Library: `parseVoiceIntent`, `handleVoiceUtterance`, `answerVoicePermission`, `voiceInterfaceHtml`; MCP: `kelik_voice`. Includes the 3.20.27 Kelik AI framework + PC-use permissions.
 
-- **Try Kelik playground fixed**: the clean-URL rewriter matched CSS `url(...)` across the whole document, including JavaScript `URL.revokeObjectURL(a.href)`, rewriting it into a syntax error that killed the playground script — the page sat on "Loading the Kelik compiler…" with a blank output. CSS `url()` references are now rewritten only inside `<style>` blocks and style attributes, with a regression test; the playground compiles in-browser again (proof PASS).
 
 ## [3.20.27] — Kelik AI agent framework + PC-use permissions (2026-12-14)
 
