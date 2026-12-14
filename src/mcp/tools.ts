@@ -26,6 +26,7 @@ import {
   performanceAudit, dependencyAudit, codeReview, selfDebug, serializePolicy,
   verifyRequirement, visualTestPlan, grantPermission, denyPermission,
   revokePermission, activeGrants, classifyAction, PC_SCOPES, type PcScope,
+  createVoiceSession, handleVoiceUtterance, answerVoicePermission, parseVoiceIntent, pendingPermissionCard,
 } from "../agent/index.js";
 import {
   buildProject,
@@ -782,6 +783,56 @@ function permissionHandler(args: Record<string, unknown>): McpToolResult {
   }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* kelik_voice — English voice interface brain (3.20.28)               */
+/* ------------------------------------------------------------------ */
+
+const voiceTool: McpToolDefinition = {
+  name: "kelik_voice",
+  description:
+    "Kelik Voice: understand a full spoken English sentence (not fixed commands) and answer in English, with PC-use permission enforced. Actions: parse (sentence -> intent plan + PC scope/risk), utterance (one spoken turn against a stored policy JSON; PC actions return needsPermission with the exact card text and a pending plan — run nothing until the user allows), answer (record the user's yes/no for the pending plan: once/session/always/deny; returns readyToRun only when allowed). Stateless: pass policy + pending back from the previous call. The microphone interface itself is `kelik voice-app`.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["parse", "utterance", "answer"] },
+      text: { type: "string", description: "What the user said, in English." },
+      policy: { type: "string", description: "Stored policy JSON from a previous call." },
+      pending: { type: "object", description: "Pending plan from a previous utterance call." },
+      answer: { type: "string", enum: ["once", "session", "always", "deny"] },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  },
+};
+
+function voiceHandler(args: Record<string, unknown>): McpToolResult {
+  const action = String(args.action ?? "");
+  const text = typeof args.text === "string" ? args.text : "";
+  if (action === "parse") {
+    if (!text) return invalid("parse needs text");
+    return { data: { ok: true, plan: parseVoiceIntent(text) } as unknown as Record<string, unknown> };
+  }
+  let policy = createPolicy();
+  if (typeof args.policy === "string" && args.policy.trim()) {
+    try { policy = parsePolicy(args.policy); } catch { return invalid("policy is not valid JSON"); }
+  }
+  const session = createVoiceSession(policy);
+  if (args.pending && typeof args.pending === "object") session.pending = args.pending as typeof session.pending;
+  if (action === "utterance") {
+    if (!text) return invalid("utterance needs text");
+    const turn = handleVoiceUtterance(session, text);
+    return { data: { ok: true, reply: turn.reply, plan: turn.plan, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, card: pendingPermissionCard(turn.session), pending: turn.session.pending ?? null, policy: serializePolicy(turn.session.policy) } as unknown as Record<string, unknown> };
+  }
+  if (action === "answer") {
+    const a = String(args.answer ?? "");
+    if (!["once", "session", "always", "deny"].includes(a)) return invalid("answer needs once|session|always|deny");
+    const turn = answerVoicePermission(session, a === "deny" ? "deny" : "allow", a === "session" ? "session" : a === "always" ? "always" : "once");
+    return { data: { ok: true, reply: turn.reply, plan: turn.plan, needsPermission: false, readyToRun: turn.readyToRun, pending: null, policy: serializePolicy(turn.session.policy) } as unknown as Record<string, unknown> };
+  }
+  return invalid(`unknown voice action: ${action}`);
+}
+
 /* ------------------------------------------------------------------ */
 /* Registry                                                            */
 /* ------------------------------------------------------------------ */
@@ -797,6 +848,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   qaTool,
   agentTool,
   permissionTool,
+  voiceTool,
 ];
 
 const HANDLERS: Record<string, Handler> = {
@@ -810,6 +862,7 @@ const HANDLERS: Record<string, Handler> = {
   kelik_qa: qaHandler,
   kelik_agent: agentHandler,
   kelik_permission: permissionHandler,
+  kelik_voice: voiceHandler,
 };
 
 export async function callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult> {

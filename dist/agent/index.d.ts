@@ -1,4 +1,4 @@
-/** Kelik AI agent framework (3.20.27): project memory, self-debug,
+/** Kelik AI agent framework (3.20.27, voice interface 3.20.28): project memory, self-debug,
  * regression protection, structured contracts, database intelligence,
  * requirement verification, multi-agent orchestration, security /
  * performance / dependency audits, visual test planning, automatic
@@ -9,3 +9,4 @@ export * from "./memory.js";
 export * from "./verify.js";
 export * from "./orchestrate.js";
 export * from "./permissions.js";
+export * from "./voice-interface.js";

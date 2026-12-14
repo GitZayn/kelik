@@ -71,3 +71,26 @@ capability is a named scope with a risk level: `pc.screen.view`,
   (classify/guard/grant/deny/revoke/list, stateless policy JSON).
 - Works on Kelik projects and on HTML/CSS/JS/PHP/SQL projects —
   the index, audits and memory are language-agnostic.
+
+## Kelik Voice interface (3.20.28)
+
+Voice needs an interface, not a terminal:
+
+```sh
+kelik voice-app
+```
+
+That opens the Kelik Voice page in your browser (localhost only).
+Tap the microphone, speak full English sentences — "Kelik, could
+you please open Chrome?", "Create a website for my bakery",
+"Publish my website" — and Kelik answers out loud in English
+(browser speech recognition + synthesis, en-US; typed fallback on
+the same page). Before any PC action it shows a permission card
+(Allow once / This session / Always / Deny); the same answer works
+by voice. Nothing touches the PC without a grant, denial beats
+grants, and "revoke all permissions" clears everything. The
+interface hands an approved action plan to the host/agent; it
+never pretends an action ran. Library API:
+`parseVoiceIntent` / `handleVoiceUtterance` /
+`answerVoicePermission` / `voiceInterfaceHtml`; MCP tool
+`kelik_voice` (parse/utterance/answer, stateless policy JSON).

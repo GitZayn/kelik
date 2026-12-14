@@ -1,0 +1,84 @@
+/**
+ * Kelik AI voice interface (3.20.28).
+ *
+ * A real interface, not a terminal: `kelik voice-app` opens a page
+ * with one big microphone button. The browser listens in English
+ * (Web Speech API, en-US), Kelik understands full spoken sentences
+ * (not fixed commands), answers out loud (speech synthesis, en-US),
+ * and — before it touches the PC — asks permission on screen and
+ * by voice. Deny by default, exactly like the PC permission layer
+ * it sits on (permissions.ts): nothing runs without a grant.
+ *
+ * This module is the deterministic brain: intent parsing, the
+ * session state machine and the interface page itself. Speech
+ * recognition/synthesis live in the page (browser APIs); executing
+ * an approved PC action is the host/agent's job — the interface
+ * returns an approved action plan and never fakes having run it.
+ */
+import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
+export declare const VOICE_INTERFACE_LANG = "en-US";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "open-website" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "see-screen" | "mouse" | "keyboard" | "unknown";
+export interface VoiceActionPlan {
+    kind: VoiceIntentKind;
+    /** What the user asked, cleaned up. */
+    request: string;
+    /** Plain-English summary Kelik speaks back. */
+    summary: string;
+    /** PC scope needed, absent for talk-only intents. */
+    scope?: PcScope;
+    risk?: RiskLevel;
+    /** App, site, file or command the grant is limited to. */
+    target?: string;
+    /** Why Kelik needs the scope — shown on the permission card. */
+    reason?: string;
+}
+export interface VoiceSession {
+    policy: PermissionPolicy;
+    /** Action waiting for the user's yes/no. */
+    pending?: VoiceActionPlan;
+    /** Approved actions, newest last. The host executes these. */
+    approved: VoiceActionPlan[];
+    log: {
+        at: number;
+        heard: string;
+        reply: string;
+    }[];
+}
+export interface VoiceTurn {
+    session: VoiceSession;
+    /** What Kelik says out loud (and shows on screen). */
+    reply: string;
+    plan: VoiceActionPlan;
+    decision?: PermissionDecision;
+    /** True when the interface must show the permission card. */
+    needsPermission: boolean;
+    /** True when the action is approved and ready for the host to run. */
+    readyToRun: boolean;
+}
+export declare function createVoiceSession(policy?: PermissionPolicy): VoiceSession;
+/** Understand one full spoken English sentence. */
+export declare function parseVoiceIntent(raw: string): VoiceActionPlan;
+/** Read a spoken yes/no (and for how long) from an answer. */
+export declare function parsePermissionAnswer(raw: string): {
+    answer: "allow" | "deny";
+    duration: GrantDuration;
+} | null;
+/**
+ * One spoken turn. PC actions never run silently: with no grant the
+ * turn ends in a permission question (card on screen + spoken);
+ * the user's next spoken yes/no (or a button) resolves it.
+ */
+export declare function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now?: number): VoiceTurn;
+/** Resolve the pending permission question (voice or button). */
+export declare function answerVoicePermission(sessionIn: VoiceSession, answer: "allow" | "deny", duration?: GrantDuration, now?: number, heard?: string): VoiceTurn;
+/** The permission card text for the pending action, if any. */
+export declare function pendingPermissionCard(session: VoiceSession): string | null;
+/**
+ * The voice interface page: one microphone button, English speech
+ * in and out, transcript, typed fallback, and a permission card
+ * with Allow once / This session / Always / Deny. It talks to the
+ * local Kelik server (`POST /api/voice`); opened as a plain file it
+ * still listens and speaks, and says plainly that PC actions need
+ * the local Kelik app running.
+ */
+export declare function voiceInterfaceHtml(version?: string): string;

@@ -136,6 +136,9 @@ import { verifyDocument } from "./verify.js";
 import { buildProofReport } from "./proof-report.js";
 import { explain, renderExplainText } from "./explain.js";
 import { voiceToKelik, voiceHelpText } from "./voice.js";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
 const VERSION = `kelik ${COMPILER_VERSION}`;
@@ -160,6 +163,7 @@ const USAGE = `Usage:
   kelik bench [files...] [--json]                 Benchmark compilation (default: examples/*.kelik)
   kelik voice --transcript <file|-> [-o page.kelik] [--stdout] [--json]
                                                    Turn spoken-style commands into Kelik source (kelik voice --help)
+  kelik voice-app [--port 4320] [--no-open]      Kelik Voice interface: tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC
   kelik db create [name] [--file page.kelik] [--json]
                                                    Create the private GitHub database repo for the page's DATA tables
   kelik db create --backend supabase [--url <project-url>] [--anon-key <key>] [--out dir] [--json]
@@ -1816,6 +1820,64 @@ function voiceOutputName(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return `${slug || "page"}.kelik`;
+}
+
+
+/**
+ * `kelik voice-app` — the Kelik Voice interface (3.20.28).
+ * Serves the microphone page on localhost only and opens it in the
+ * browser. Speaking and listening happen in the page (English);
+ * PC actions end in a permission card here, never silent use.
+ */
+async function commandVoiceApp(args: string[]): Promise<number> {
+  let port = 4320;
+  let open = true;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--port") { port = Number(args[++i]); if (!Number.isInteger(port) || port < 1 || port > 65535) return usageError("voice-app --port needs a port number"); }
+    else if (a === "--no-open") open = false;
+    else if (a === "--help" || a === "-h") { process.stdout.write("Kelik Voice interface\n\n  kelik voice-app [--port 4320] [--no-open]\n\nOpens a page with a microphone button. Tap it, speak English,\nKelik answers out loud. Before Kelik uses your PC it shows a\npermission card: Allow once / This session / Always / Deny.\nYou can also answer by voice: yes, yes for this session,\nalways allow, or no.\n"); return 0; }
+    else return usageError(`unknown voice-app option: ${a}`);
+  }
+  let session = createVoiceSession();
+  const server = createServer((req, res) => {
+    if (req.method === "GET" && (req.url === "/" || req.url === "/voice")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(voiceInterfaceHtml(COMPILER_VERSION));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/voice") {
+      let body = "";
+      req.on("data", (c) => { body += c; if (body.length > 65536) req.destroy(); });
+      req.on("end", () => {
+        try {
+          const data = JSON.parse(body || "{}") as { text?: string; answer?: string };
+          const turn = typeof data.answer === "string" && data.answer
+            ? answerVoicePermission(session, data.answer === "deny" ? "deny" : "allow", data.answer === "session" ? "session" : data.answer === "always" ? "always" : "once")
+            : handleVoiceUtterance(session, String(data.text ?? ""));
+          session = turn.session;
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ reply: turn.reply, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));
+        } catch {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ reply: "Sorry, I could not understand that. Please try again." }));
+        }
+      });
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("Not found");
+  });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
+  const url = `http://localhost:${port}/`;
+  process.stdout.write(`Kelik Voice is open at ${url}\nTap the microphone and speak English. Press Ctrl+C to stop.\n`);
+  if (open) {
+    const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+    const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+    try { spawn(cmd, argv, { detached: true, stdio: "ignore" }).unref(); } catch { /* user can open the URL */ }
+  }
+  await new Promise<void>(() => { /* serve until Ctrl+C */ });
+  return 0;
 }
 
 /**
@@ -5241,6 +5303,8 @@ export async function main(argv: string[]): Promise<number> {
       return commandBench(args);
     case "voice":
       return commandVoice(args);
+    case "voice-app":
+      return commandVoiceApp(args);
     case "db":
       return commandDb(args);
     case "admin":
