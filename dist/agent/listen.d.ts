@@ -47,7 +47,7 @@ export declare function chooseBestTranscript(alternates: HeardAlternate[]): Hear
  * Output protocol: `KELIK_ALT:<confidence>:<transcript>` lines
  * (best first), or `KELIK_ERROR:<reason>`.
  */
-export declare function windowsListenScript(language?: string): string;
+export declare function windowsListenScript(language?: string, mode?: "full" | "simple"): string;
 type ExecFileImpl = (file: string, args: string[], options: {
     timeout: number;
     windowsHide: boolean;

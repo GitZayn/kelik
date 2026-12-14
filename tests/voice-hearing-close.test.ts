@@ -167,3 +167,48 @@ describe("mouse control", () => {
     expect(parseVoiceIntent("move the mouse to the centre").kind).toBe("mouse");
   });
 });
+
+describe("hearing never dies (3.20.40)", () => {
+  it("retries plain dictation when the command grammar fails", async () => {
+    let calls = 0;
+    const result = await listenOnce({
+      platform: "win32",
+      execFileImpl: (_f, args, _o, cb) => {
+        calls += 1;
+        // Script travels base64-encoded, never as raw -Command.
+        expect(args).toContain("-EncodedCommand");
+        if (calls === 1) cb(null, "KELIK_ERROR:grammar rejected\n", "");
+        else cb(null, "KELIK_TEXT:close Chrome\n", "");
+      },
+    });
+    expect(calls).toBe(2);
+    expect(result.ok).toBe(true);
+    expect(result.text).toBe("close Chrome");
+    expect(windowsListenScript("en-US", "simple")).not.toContain("Kelik commands");
+    expect(windowsListenScript("en-US", "simple")).toContain("DictationGrammar");
+  });
+
+  it("does not retry on plain no-speech, and shows the real Windows reason when both fail", async () => {
+    let calls = 0;
+    const quiet = await listenOnce({
+      platform: "win32",
+      execFileImpl: (_f, _a, _o, cb) => { calls += 1; cb(null, "KELIK_ERROR:no-speech\n", ""); },
+    });
+    expect(calls).toBe(1);
+    expect(quiet.ok).toBe(false);
+    const broken = await listenOnce({
+      platform: "win32",
+      execFileImpl: (_f, _a, _o, cb) => cb(null, "KELIK_ERROR:No audio input device found\n", ""),
+    });
+    expect(broken.ok).toBe(false);
+    expect(broken.error).toContain("Windows said: No audio input device found");
+  });
+
+  it("voice page shows what it heard, accepts commands without the wake word, and keeps listening after an error", () => {
+    const html = voiceInterfaceHtml("3.20.40");
+    expect(html).toContain('heardEl.textContent="You said: "+text');
+    expect(html).toContain("open|close|shut|quit|play");
+    expect(html).toContain("Kelik keeps trying");
+    expect(html).not.toContain("if(out.blocked){continuous=false");
+  });
+});

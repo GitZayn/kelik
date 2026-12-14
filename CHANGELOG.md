@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.20.40] — Kelik hearing never dies (2026-12-14)
+
+- Windows listening script now reaches PowerShell base64-encoded (-EncodedCommand), so command-line quoting cannot mangle it and stop the recognizer starting.
+- If the Kelik command grammar fails on a PC, Kelik retries plain Windows dictation instead of going deaf; if both fail, the real Windows reason is shown on screen.
+- The voice page always shows what it heard, clear commands ("close Chrome") work even without the wake word, and a microphone error no longer stops listening — Kelik keeps trying and recovers once the mic is fixed.
+
 ## [3.20.39] — Hearing accuracy, close Chrome, mouse, API key in Settings (2026-12-14)
 
 - **Voice hearing fixed on Windows** ("kam kar raha hai sun nhi raha" / "bolo kuch sunta kuch hai"): free dictation alone mangled short commands and the wake word. Kelik now also loads a Kelik command grammar (known phrases like "close Chrome" plus verb-then-dictation like "play <song>"), lowers the confidence-rejection threshold so quiet/accented speech is not thrown away, keeps the recognizer listening longer between utterances (fewer deaf restarts), and chooses among the recognizer's alternates by confidence + Kelik-command fit instead of blindly taking the top guess. Wake-word mis-hearings (kelic, ke lick) and app-name mis-hearings (crome, you tube, clothes chrome) are understood, in the desktop app and in Chrome/Edge (`kelik voice-app`, which now uses recognition alternates too). Very-low-confidence noise with no known Kelik word is ignored instead of acted on.

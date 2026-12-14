@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.39 from npm
+or you prefer the command line, install Kelik 3.20.40 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.39 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.40 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 

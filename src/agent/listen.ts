@@ -138,7 +138,7 @@ export function chooseBestTranscript(alternates: HeardAlternate[]): HeardAlterna
  * Output protocol: `KELIK_ALT:<confidence>:<transcript>` lines
  * (best first), or `KELIK_ERROR:<reason>`.
  */
-export function windowsListenScript(language = "en-US"): string {
+export function windowsListenScript(language = "en-US", mode: "full" | "simple" = "full"): string {
   const lang = /^[a-z]{2}-[A-Z]{2}$/.test(language) ? language : "en-US";
   const phrases = KELIK_COMMAND_PHRASES.map((p) => `'${p}'`).join(",");
   const verbs = KELIK_COMMAND_VERBS.map((p) => `'${p}'`).join(",");
@@ -168,7 +168,10 @@ export function windowsListenScript(language = "en-US"): string {
     "  try { $engine.UpdateRecognizerSetting('CFGConfidenceRejectionThreshold', 10) } catch {}",
     "  try { $engine.UpdateRecognizerSetting('AdaptationOn', 1) } catch {}",
     // Known Kelik commands get their own grammar: dictation
-    // alone mangles short commands and app names.
+    // alone mangles short commands and app names. Simple mode
+    // skips the custom grammars entirely — the fallback if a
+    // PC's recognizer rejects them, so Kelik still hears.
+    ...(mode === "simple" ? [] : [
     `  $phrases = New-Object System.Speech.Recognition.Choices`,
     `  $phrases.Add([string[]]@(${phrases}))`,
     "  $phraseBuilder = New-Object System.Speech.Recognition.GrammarBuilder",
@@ -190,6 +193,7 @@ export function windowsListenScript(language = "en-US"): string {
     "  $verbGrammar.Name = 'Kelik verb commands'",
     "  try { $verbGrammar.Priority = 5 } catch {}",
     "  $engine.LoadGrammar($verbGrammar)",
+    ]),
     "  $dictation = [System.Speech.Recognition.DictationGrammar]::new()",
     "  $engine.LoadGrammar($dictation)",
     "  $engine.SetInputToDefaultAudioDevice()",
@@ -262,59 +266,71 @@ export function listenOnce(options: {
     });
   }
   const run = options.execFileImpl ?? defaultExec;
-  return new Promise((resolve) => {
-    run(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        windowsListenScript(options.language),
-      ],
-      { timeout: options.timeoutMs ?? 45_000, windowsHide: true },
-      (error, stdout) => {
-        const lines = String(stdout ?? "").split(/\r?\n/);
-        const alternates: HeardAlternate[] = [];
-        for (const line of lines) {
-          const m = /^KELIK_ALT:([0-9]*\.?[0-9]+):(.*)$/.exec(line);
-          if (m && m[2].trim()) alternates.push({ confidence: Number(m[1]), text: m[2].trim() });
-        }
-        const textLine = lines.find((l) => l.startsWith("KELIK_TEXT:"));
-        if (textLine && textLine.slice("KELIK_TEXT:".length).trim()) {
-          alternates.push({ confidence: 0.5, text: textLine.slice("KELIK_TEXT:".length).trim() });
-        }
-        const best = chooseBestTranscript(alternates);
-        if (best) {
-          // Very low confidence with no known Kelik word is
-          // background noise, not a command — keep listening
-          // instead of doing the wrong thing.
-          if (best.confidence < 0.12 && !KNOWN_WORDS.test(best.text)) {
-            resolve({ ok: false, engine: "windows-native", error: plainError("no-speech") });
+  const attempt = (mode: "full" | "simple"): Promise<{ result: ListenResult; rawError: string }> =>
+    new Promise((resolve) => {
+      // -EncodedCommand (UTF-16LE base64): the script reaches
+      // PowerShell exactly as written. Passing it as a plain
+      // -Command argument lets Windows command-line quoting
+      // mangle $variables and quotes, and the recognizer then
+      // never starts — Kelik simply does not hear.
+      const encoded = Buffer.from(windowsListenScript(options.language, mode), "utf16le").toString("base64");
+      run(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+        { timeout: options.timeoutMs ?? 45_000, windowsHide: true },
+        (error, stdout) => {
+          const lines = String(stdout ?? "").split(/\r?\n/);
+          const alternates: HeardAlternate[] = [];
+          for (const line of lines) {
+            const m = /^KELIK_ALT:([0-9]*\.?[0-9]+):(.*)$/.exec(line);
+            if (m && m[2].trim()) alternates.push({ confidence: Number(m[1]), text: m[2].trim() });
+          }
+          const textLine = lines.find((l) => l.startsWith("KELIK_TEXT:"));
+          if (textLine && textLine.slice("KELIK_TEXT:".length).trim()) {
+            alternates.push({ confidence: 0.5, text: textLine.slice("KELIK_TEXT:".length).trim() });
+          }
+          const best = chooseBestTranscript(alternates);
+          if (best) {
+            if (best.confidence < 0.12 && !KNOWN_WORDS.test(best.text)) {
+              resolve({ result: { ok: false, engine: "windows-native", error: plainError("no-speech") }, rawError: "no-speech" });
+              return;
+            }
+            resolve({
+              result: {
+                ok: true,
+                text: best.text,
+                ...(alternates.length > 1 || lines.some((l) => l.startsWith("KELIK_ALT:"))
+                  ? { confidence: best.confidence }
+                  : {}),
+                engine: "windows-native",
+              },
+              rawError: "",
+            });
             return;
           }
+          const errorLine = lines.find((l) => l.startsWith("KELIK_ERROR:"));
+          const rawError = errorLine ? errorLine.slice("KELIK_ERROR:".length) : error ? error.message : "no-speech";
           resolve({
-            ok: true,
-            text: best.text,
-            ...(alternates.length > 1 || lines.some((l) => l.startsWith("KELIK_ALT:"))
-              ? { confidence: best.confidence }
-              : {}),
-            engine: "windows-native",
+            result: { ok: false, engine: "windows-native", error: plainError(rawError) },
+            rawError,
           });
-          return;
-        }
-        const errorLine = lines.find((l) => l.startsWith("KELIK_ERROR:"));
-        if (errorLine) {
-          resolve({ ok: false, engine: "windows-native", error: plainError(errorLine.slice("KELIK_ERROR:".length)) });
-          return;
-        }
-        resolve({
-          ok: false,
-          engine: "windows-native",
-          error: plainError(error ? error.message : "no-speech"),
-        });
-      },
-    );
+        },
+      );
+    });
+  return attempt("full").then(async (first) => {
+    if (first.result.ok) return first.result;
+    // No speech heard is normal in the always-listening loop.
+    // Any other failure (grammar rejected, recognizer would not
+    // start) retries once with plain dictation only, so one bad
+    // grammar can never make Kelik deaf.
+    if (first.rawError.includes("no-speech") || first.rawError.includes("no-recognizer")) {
+      return first.result;
+    }
+    const second = await attempt("simple");
+    if (second.result.ok || second.rawError.includes("no-speech")) return second.result;
+    // Both failed: keep the plain-English help, and append the
+    // real Windows reason so a screenshot shows the true cause.
+    const detail = (second.rawError || first.rawError).trim().slice(0, 200);
+    return { ...second.result, error: detail ? `${second.result.error} (Windows said: ${detail})` : second.result.error };
   });
 }

@@ -424,6 +424,7 @@ function send(payload,heard){
 function ask(text){heardEl.textContent="You said: "+text;return send({text:text},text)}
 function handleHeard(raw){
   var text=(raw||"").trim();if(!text||busy)return Promise.resolve();
+  heardEl.textContent="You said: "+text;
   var lower=text.toLowerCase();
   if(awaitingPermission&&/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it|no|nope|deny|don'?t|do not|not now)\b/.test(lower)){
     card.style.display="none";
@@ -438,7 +439,14 @@ function handleHeard(raw){
     if(/stop listening|turn off|go to sleep/.test(lower)){stopContinuous();return Promise.resolve()}
     return ask(text);
   }
-  if(idx===-1)return Promise.resolve(); // background speech: ignore, keep listening
+  if(idx===-1){
+    // A clear Kelik command works even without the wake word —
+    // silently ignoring "close Chrome" feels like not hearing.
+    // Anything else is background speech: ignore, keep listening.
+    if(/^(open|close|shut|quit|play|put on|search|google|create|make|build|stop listening)\b/i.test(text))return ask(text);
+    statusEl.textContent="I heard: \u201c"+text+"\u201d. Say \u201c"+wakeWord()+", ...\u201d and I will do it.";
+    return Promise.resolve();
+  }
   var command=text.slice(idx+wakeLen).replace(/^[\s,.:;!-]+/,"").trim();
   if(!command){awaitingCommand=true;statusEl.textContent="Yes? Tell me what to do.";return speak("Yes?")}
   if(/^(stop listening|turn off|go to sleep)\b/i.test(command)){stopContinuous();return Promise.resolve()}
@@ -491,7 +499,7 @@ function listenLoop(){
       return out;
     }).then(function(out){
       if(!continuous){loopRunning=false;return}
-      if(out.blocked){continuous=false;setMicLabel();statusEl.textContent=out.error;loopRunning=false;return}
+      if(out.blocked){statusEl.textContent=out.error+" Kelik keeps trying — fix the microphone and just speak.";setTimeout(step,6000);return}
       var p=out.text?handleHeard(out.text):Promise.resolve();
       return p.then(function(){setTimeout(step,50)});
     }).catch(function(){setTimeout(step,600)});
