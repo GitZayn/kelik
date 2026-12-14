@@ -18,7 +18,9 @@
           "voice-interface.js",
           "permissions.js",
           "desktop-features.js",
-          "settings.js"
+          "settings.js",
+          "listen.js",
+          "settings-page.js"
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
@@ -93,5 +95,5 @@
     "icon": "node make-icon.cjs",
     "prestart": "node make-icon.cjs"
   },
-  "version": "3.20.33"
+  "version": "3.20.35"
 }

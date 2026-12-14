@@ -8,6 +8,12 @@
  * only owns the HTTP shell, bound to 127.0.0.1, so the desktop
  * window and the browser page can never drift apart.
  *
+ * Routes: `/` voice page, `/settings` graphical Settings page
+ * (inside Kelik — never the raw JSON file in an external editor),
+ * `POST /api/voice`, `GET|POST /api/settings`,
+ * `POST /api/listen` (Windows' built-in speech recognizer; 501
+ * elsewhere so the page falls back to browser speech).
+ *
  * Honest contract, same as the CLI: an approved PC action is
  * returned as a plan for the host. Nothing here runs PC actions
  * and nothing pretends one ran. Permission decisions stay in the
@@ -16,7 +22,25 @@
  */
 const { createServer } = require("node:http");
 
-function createKelikDesktopServer(voice, version, onApproved) {
+function readBody(req, done) {
+  let body = "";
+  req.on("data", (chunk) => {
+    body += chunk;
+    if (body.length > 262144) req.destroy();
+  });
+  req.on("end", () => done(body));
+}
+
+function json(res, status, value) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(value));
+}
+
+/**
+ * options: { settings: { load(), save(next) }, settingsHtml,
+ *            listen(language) -> Promise<ListenResult> }
+ */
+function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   if (!voice || typeof voice.voiceInterfaceHtml !== "function") {
     throw new Error("Kelik desktop: voice interface module is missing. Run npm run build in the Kelik folder first.");
   }
@@ -27,13 +51,44 @@ function createKelikDesktopServer(voice, version, onApproved) {
       res.end(voice.voiceInterfaceHtml(version || ""));
       return;
     }
-    if (req.method === "POST" && req.url === "/api/voice") {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-        if (body.length > 65536) req.destroy();
+    if (req.method === "GET" && req.url === "/settings" && typeof options.settingsHtml === "function") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(options.settingsHtml(version || ""));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/settings" && options.settings) {
+      json(res, 200, options.settings.load());
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/settings" && options.settings) {
+      readBody(req, (body) => {
+        try {
+          const saved = options.settings.save(JSON.parse(body || "{}"));
+          json(res, 200, saved);
+        } catch {
+          json(res, 400, { error: "Settings could not be saved." });
+        }
       });
-      req.on("end", () => {
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/listen") {
+      if (typeof options.listen !== "function") {
+        json(res, 501, { unavailable: true, error: "Native listening is not available here." });
+        return;
+      }
+      readBody(req, async () => {
+        try {
+          const language = options.settings ? options.settings.load().voice.language : undefined;
+          const result = await options.listen(language);
+          json(res, result.unavailable ? 501 : 200, result);
+        } catch {
+          json(res, 200, { ok: false, error: "Kelik could not listen on this PC. Check the microphone, or type below." });
+        }
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/voice") {
+      readBody(req, (body) => {
         try {
           const data = JSON.parse(body || "{}");
           const turn =
@@ -48,19 +103,15 @@ function createKelikDesktopServer(voice, version, onApproved) {
           if (turn.readyToRun && turn.plan && typeof onApproved === "function") {
             try { onApproved(turn.plan); } catch { /* host action failed; page already answered honestly */ }
           }
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              reply: turn.reply,
-              needsPermission: turn.needsPermission,
-              readyToRun: turn.readyToRun,
-              plan: turn.plan,
-              card: voice.pendingPermissionCard(session),
-            }),
-          );
+          json(res, 200, {
+            reply: turn.reply,
+            needsPermission: turn.needsPermission,
+            readyToRun: turn.readyToRun,
+            plan: turn.plan,
+            card: voice.pendingPermissionCard(session),
+          });
         } catch {
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ reply: "Sorry, I could not understand that. Please try again." }));
+          json(res, 400, { reply: "Sorry, I could not understand that. Please try again." });
         }
       });
       return;

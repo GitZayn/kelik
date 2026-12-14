@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.20.35] — Desktop voice hears + Settings inside Kelik (2026-12-14)
+
+- **Voice not hearing, fixed for real**: the desktop app relied on Chromium Web Speech recognition, which exists as an object in Electron but has no speech service behind it — every listen failed with a network error and Kelik heard nothing. On Windows the app now listens with Windows' built-in speech recognizer (`System.Speech`, the Windows dictation engine) via `POST /api/listen`: free, offline, no key, one utterance per microphone tap, requested culture first (en-US) with fallback to any installed recognizer. Plain-English errors for no speech, missing recognizer and blocked microphone (Windows Settings → Privacy and security → Microphone). macOS/Linux fall back to browser speech (`kelik voice-app` in Chrome/Edge) or typing, and the page says so honestly instead of pretending to listen.
+- **Settings no longer open VS Code**: the desktop Settings menu opened the raw `kelik-settings.json` in the default .json editor. Settings now open as a graphical page inside Kelik (`/settings`, also linked from the voice page): Voice, Permissions, Language, Theme, Model (provider picker — Kelik Mini free/offline by default, OpenAI/Anthropic/Google/Azure/Other with API key reference name only, never the key), Shortcut (re-registers live), Privacy, Backup download/restore, History, Account. Saved locally through the desktop server; `kelik voice-app` serves the same page with settings in `~/.kelik/settings.json`. Voice rate/pitch/language and speak-replies now apply to Kelik's spoken answers.
+
+## [3.20.34] — Builder plus button + 3/4 columns (2026-12-14)
+
+- **Plus button add-inside**: a dashed "+ Add inside this section" bar under every section in Builder Page order, and a + button on every element row. The menu lists every block that can go inside — Container first, then Heading/Text/Image/Button/Columns, then the rest — with search. Clicking Container puts a container inside that section, selected; no dragging needed. Elements that can hold blocks (container, column, form…) get add-inside; elements that cannot (heading, paragraph…) get add-after in the same parent, and the menu says so in plain English. Same button, menu and words in localhost Studio and hosted Studio.
+- **3 columns / 4 columns**: new Layout palette blocks for rows with more than two columns (palette is now 101 blocks). Each column is a container with its own plus button.
+- Navigator rows now carry `canHold` so both Studios know which elements can hold blocks; the editor `add-into` op accepts an insert position for add-after.
+
 ## [3.20.33] — Desktop installer start fixed (2026-12-14)
 
 - **Desktop app no longer fails on start** with "Cannot use import statement outside a module". The installer bundles the Kelik voice build (`resources/kelik/dist/agent/*.js`, ES modules) outside the app archive, where no `package.json` marked it as a module — Electron's Node treated the `.js` files as CommonJS and refused their `import` statements. The installer now ships `resources/kelik/package.json` with `"type": "module"` (source: `desktop/esm/package.json`, wired in `desktop/package.json` extraResources), with a regression test that simulates the packaged layout. Re-download the installer from the release page; the old 3.20.31/3.20.32 installers have this bug.

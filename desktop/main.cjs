@@ -63,6 +63,14 @@ function kelikVersion() {
   return "";
 }
 
+async function loadAgentModule(name) {
+  for (const candidate of voiceModuleCandidates()) {
+    const file = candidate.replace(/voice-interface\.js$/, name);
+    if (existsSync(file)) return import(pathToFileURL(file).href);
+  }
+  return null;
+}
+
 async function loadVoiceModule() {
   for (const candidate of voiceModuleCandidates()) {
     if (existsSync(candidate)) {
@@ -197,6 +205,13 @@ function showWindow() {
   mainWindow.focus();
 }
 
+/** Settings open INSIDE Kelik (graphical page), never as a raw
+ * JSON file in VS Code or any external editor. */
+function showSettings() {
+  showWindow();
+  if (localUrl && mainWindow) mainWindow.loadURL(localUrl + "settings");
+}
+
 function buildMenu() {
   const template = [
     {
@@ -207,7 +222,7 @@ function buildMenu() {
         { label: "Check for Updates", click: () => checkForUpdates(true) },
         { label: "Capture Screen (asks first)", click: captureScreen },
         { label: "Devices on My Network", click: listNetworkDevices },
-        { label: "Settings", click: () => { const f = settingsFile(); if (!existsSync(f)) saveSettings({ shortcut: SHORTCUT, theme: "dark", language: "en" }); shell.openPath(f); } },
+        { label: "Settings", click: showSettings },
         { type: "separator" },
         {
           label: "About Kelik",
@@ -250,6 +265,7 @@ function buildTray() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "Open Kelik", click: showWindow },
+        { label: "Settings", click: showSettings },
         { type: "separator" },
         { label: "Quit Kelik", click: () => app.quit() },
       ]),
@@ -273,7 +289,27 @@ if (!gotLock) {
     buildMenu();
     try {
       const voice = await loadVoiceModule();
-      server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan);
+      const settingsMod = await loadAgentModule("settings.js");
+      const settingsPage = await loadAgentModule("settings-page.js");
+      const listenMod = await loadAgentModule("listen.js");
+      const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
+      const loadNorm = () => normalize(loadSettings());
+      server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
+        settingsHtml: settingsPage ? settingsPage.settingsHtml : undefined,
+        settings: {
+          load: loadNorm,
+          save: (next) => {
+            const saved = normalize(next);
+            saveSettings(saved);
+            try {
+              globalShortcut.unregisterAll();
+              globalShortcut.register(saved.shortcut || SHORTCUT, showWindow);
+            } catch {}
+            return saved;
+          },
+        },
+        listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
+      });
       localUrl = await listenLocal(server);
     } catch (err) {
       dialog.showErrorBox(

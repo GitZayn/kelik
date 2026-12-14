@@ -12,4 +12,5 @@ export * from "./permissions.js";
 export * from "./voice-interface.js";
 export * from "./desktop-features.js";
 export * from "./settings.js";
+export * from "./settings-page.js";
 export * from "./kelik-mini.js";
