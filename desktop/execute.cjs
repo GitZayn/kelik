@@ -393,29 +393,46 @@ async function executePlan(plan, deps = {}) {
       return fail("Network device listing is not available here.");
     case "mouse": {
       if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
-      // "click", "double click", "right click", "scroll down/up",
-      // "move the mouse to the centre / top left / bottom right".
+      // Agent-style mouse: the pointer glides smoothly (eased, step by
+      // step, like a person moving it) instead of teleporting, pauses
+      // briefly, then clicks. "click", "double click", "right click",
+      // "scroll down/up", "move the mouse to the centre / top left /
+      // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
       const lines = [
-        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); }'",
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
+        // Smooth agent-style glide: ease-out steps from wherever the
+        // pointer is now to the target, ~0.45s, so you can watch it move.
+        "function Move-KelikMouse([int]$tx, [int]$ty) { $p = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$p) | Out-Null; $sx = $p.X; $sy = $p.Y; $steps = 28; for ($i = 1; $i -le $steps; $i++) { $k = $i / $steps; $e = 1 - [Math]::Pow(1 - $k, 3); $x = [int]($sx + ($tx - $sx) * $e); $y = [int]($sy + ($ty - $sy) * $e); [KelikMouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 16 } }",
       ];
       let message = "Clicked where your mouse pointer is.";
       const place = /(centre|center|middle|top left|top right|bottom left|bottom right)/.exec(want);
-      if (/\bmove\b/.test(want) && place) {
+      const dragging = /\bdrag\b/.test(want);
+      if ((/\bmove\b/.test(want) || dragging) && place) {
         const frac = { centre: [0.5, 0.5], center: [0.5, 0.5], middle: [0.5, 0.5],
           "top left": [0.05, 0.05], "top right": [0.95, 0.05],
           "bottom left": [0.05, 0.95], "bottom right": [0.95, 0.95] }[place[1]];
-        lines.push(`[KelikMouse]::SetCursorPos([int]([KelikMouse]::GetSystemMetrics(0) * ${frac[0]}), [int]([KelikMouse]::GetSystemMetrics(1) * ${frac[1]})) | Out-Null`);
+        if (dragging) lines.push("[KelikMouse]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120");
+        lines.push(`Move-KelikMouse ([int]([KelikMouse]::GetSystemMetrics(0) * ${frac[0]})) ([int]([KelikMouse]::GetSystemMetrics(1) * ${frac[1]}))`);
+        if (dragging) {
+          lines.push("Start-Sleep -Milliseconds 120; [KelikMouse]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)");
+          const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
+          return r.ok ? done(`Dragged to the ${place[1]} of the screen.`) : fail("Kelik could not drag. Nothing was dragged.");
+        }
         message = `Moved the mouse to the ${place[1]} of the screen.`;
         if (!/click/.test(want)) {
           const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
           return r.ok ? done(message) : fail("Kelik could not move the mouse. Nothing was moved.");
         }
+        lines.push("Start-Sleep -Milliseconds 150");
         message = `Moved the mouse to the ${place[1]} and clicked.`;
       }
       if (/scroll (down|up)/.test(want)) {
         const down = /scroll down/.test(want);
-        lines.push(`[KelikMouse]::mouse_event(0x0800, 0, 0, ${down ? "4294967176" : "120"}, [IntPtr]::Zero)`);
+        // Agent-style scroll: three small notches instead of one jump.
+        for (let i = 0; i < 3; i++) {
+          lines.push(`[KelikMouse]::mouse_event(0x0800, 0, 0, ${down ? "4294967176" : "120"}, [IntPtr]::Zero); Start-Sleep -Milliseconds 90`);
+        }
         const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
         return r.ok ? done(down ? "Scrolled down." : "Scrolled up.") : fail("Kelik could not scroll. Nothing was scrolled.");
       }
@@ -423,11 +440,11 @@ async function executePlan(plan, deps = {}) {
       const downFlag = /right click/.test(want) ? "0x0008" : "0x0002";
       const upFlag = /right click/.test(want) ? "0x0010" : "0x0004";
       for (let i = 0; i < clicks; i++) {
-        lines.push(`[KelikMouse]::mouse_event(${downFlag}, 0, 0, 0, [IntPtr]::Zero)`);
-        lines.push(`[KelikMouse]::mouse_event(${upFlag}, 0, 0, 0, [IntPtr]::Zero)`);
+        lines.push(`[KelikMouse]::mouse_event(${downFlag}, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 70; [KelikMouse]::mouse_event(${upFlag}, 0, 0, 0, [IntPtr]::Zero)`);
+        if (clicks === 2 && i === 0) lines.push("Start-Sleep -Milliseconds 110");
       }
-      if (clicks === 2) message = "Double-clicked where your mouse pointer is.";
-      if (/right click/.test(want)) message = "Right-clicked where your mouse pointer is.";
+      if (clicks === 2 && !place) message = "Double-clicked where your mouse pointer is.";
+      if (/right click/.test(want) && !place) message = "Right-clicked where your mouse pointer is.";
       const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
       return r.ok ? done(message) : fail("Kelik could not click. Nothing was clicked.");
     }

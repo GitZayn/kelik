@@ -109,6 +109,15 @@ describe("approved plan execution", () => {
     expect(d.ran.join(" ")).toContain("SendKeys");
     const linux = deps({ platform: "linux" });
     expect((await executePlan({ kind: "mouse", request: "click" }, linux)).ok).toBe(false);
+    // Agent-style mouse: glides smoothly instead of teleporting, drag works.
+    const glide = deps();
+    const moved = await executePlan({ kind: "mouse", request: "move the mouse to the centre and click", target: "centre" }, glide);
+    expect(moved.ok).toBe(true);
+    expect(glide.ran.join(" ")).toContain("Move-KelikMouse");
+    expect(glide.ran.join(" ")).toContain("GetCursorPos");
+    const drag = deps();
+    expect((await executePlan({ kind: "mouse", request: "drag to the top left", target: "top left" }, drag)).ok).toBe(true);
+    expect(drag.ran.join(" ")).toContain("Move-KelikMouse");
   });
 
   it("never enters passwords or makes payments", async () => {

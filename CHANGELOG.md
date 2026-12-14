@@ -4,6 +4,7 @@
 
 - Windows listening script now reaches PowerShell base64-encoded (-EncodedCommand), so command-line quoting cannot mangle it and stop the recognizer starting.
 - If the Kelik command grammar fails on a PC, Kelik retries plain Windows dictation instead of going deaf; if both fail, the real Windows reason is shown on screen.
+- Agent-style mouse: the pointer glides smoothly to its target like a person moving it (no teleporting), pauses, then clicks; drag to a corner/centre and stepped scrolling work too.
 - The voice page always shows what it heard, clear commands ("close Chrome") work even without the wake word, and a microphone error no longer stops listening — Kelik keeps trying and recovers once the mic is fixed.
 
 ## [3.20.39] — Hearing accuracy, close Chrome, mouse, API key in Settings (2026-12-14)
