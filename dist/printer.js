@@ -360,6 +360,12 @@ function printBodyNode(node, level, out) {
             }
             return;
         }
+        case "Agent": {
+            out.push(`${indent(level)}AGENT ${quoted(node.name)}`);
+            printProps(node.props, level + 1, out);
+            out.push(`${indent(level)}END AGENT`);
+            return;
+        }
         case "Custom": {
             out.push(`${indent(level)}CUSTOM ${quoted(node.name)}`);
             printProps(node.props, level + 1, out);
