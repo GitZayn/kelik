@@ -33,9 +33,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 42
-EMBED_DIM = 24
-HIDDEN_DIM = 32
-EPOCHS = 220
+EMBED_DIM = 32
+HIDDEN_DIM = 48
+EPOCHS = 180
 LR = 0.08
 WEIGHT_DECAY = 1e-4
 
@@ -270,7 +270,8 @@ TEMPLATES: dict[str, list[str]] = {
         "is everything working fine",
         "check the website health",
         "koi naya message aya",
-        "show me the site stats",
+        "show me the site stats", "site live hai ya band hai batao",
+        "website chal rahi hai ya band hai", "live hai ya nahi batao",
     ],
     "greeting_help": [
         "hello kelik",
@@ -283,6 +284,52 @@ TEMPLATES: dict[str, list[str]] = {
         "show me how to use kelik",
         "i need help getting started",
         "salam kelik kese ho",
+    ],
+    "close_app": [
+        "close chrome", "shut chrome", "quit chrome", "chrome band karo",
+        "close notepad", "close spotify", "close youtube", "close edge",
+        "band karo chrome ko", "app band kar do", "close the browser",
+        "clothes chrome", "cloze crome", "close whatsapp", "close settings",
+        "chrome close karo", "notepad band karo", "stop the song",
+        "gaana band karo", "close calculator", "exit paint",
+    ],
+    "search_web": [
+        "search for pakistan news", "google karo best driving school",
+        "search google for weather", "look up pasoori lyrics online",
+        "find online a plumber near me", "church for news",
+        "search karo cricket score", "google search karo kelik",
+        "search the web for jobs", "internet par dhundo",
+    ],
+    "open_website": [
+        "open youtube dot com", "go to google dot com", "open the website",
+        "visit zee developers website", "youtube kholo website",
+        "open gmail", "go to facebook", "website kholo",
+    ],
+    "mouse_control": [
+        "click here", "double click", "right click", "scroll down",
+        "scroll up", "move the mouse to the centre", "mouse centre par le jao",
+        "click karo", "scroll karo neeche", "move mouse to top left",
+        "drag to the centre", "mouth centre", "double clock",
+        "mouse ko right side le jao aur click karo",
+    ],
+    "keyboard_type": [
+        "type hello", "hello likho", "type my name", "press enter",
+        "press tab", "likho assalam o alaikum", "type thank you",
+        "open notepad and type hello", "notepad kholo hello likho",
+        "keyboard se likho", "press escape", "notepad khol kar hello likh do",
+        "app khol kar naam likh do", "khol kar likh do hello",
+    ],
+    "read_file": [
+        "read my notes file", "open the file notes txt", "show my document",
+        "file parho", "read the document please", "notes dikhao",
+    ],
+    "write_file": [
+        "write a note for me", "save a note", "note likh kar save karo",
+        "create a text file", "write down this idea in a file",
+    ],
+    "stop_listening": [
+        "stop listening", "kelik stop listening", "go to sleep",
+        "sunna band karo", "microphone off karo", "turn off listening",
     ],
 }
 
@@ -301,11 +348,29 @@ def build_dataset(rng: np.random.Generator):
             elif "{thing}" in t:
                 variants = [t.format(thing=x) for x in THING]
             for v in variants:
-                for _ in range(8):
+                for _ in range(14):
                     text = (rng.choice(PREFIXES) + v + rng.choice(SUFFIXES)).strip()
                     if text not in seen:
                         seen.add(text)
                         rows.append((text, intent))
+    extra_rows = [
+        ("clothes chrome", "close_app"), ("cloze crome", "close_app"),
+        ("place pasoori", "play_music"), ("pasori chalao", "play_music"),
+        ("o pen chrome", "open_app"), ("crome kholo", "open_app"),
+        ("sun nhi raha", "fix_problem"), ("kelik sun nahi raha", "fix_problem"),
+        ("reply nahi de raha", "fix_problem"), ("kaam nahi kar raha", "fix_problem"),
+        ("kaho kuch sunta kuch hai", "fix_problem"),
+        ("free model upgrade karo", "settings"), ("model upgrade karna hai", "settings"),
+        ("open notepad and type hello", "keyboard_type"),
+        ("notepad kholo hello likho", "keyboard_type"),
+        ("mouse use karo agent ki tarah", "mouse_control"),
+        ("chrome band karo", "close_app"), ("gaana chalao pasoori", "play_music"),
+        ("website banao driving school ke liye", "create_website"),
+        ("salam kelik", "greeting_help"), ("kelik kese ho", "greeting_help"),
+    ]
+    for text, intent in extra_rows:
+        for _ in range(30):
+            rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), intent))
     rng.shuffle(rows)
     return rows
 
@@ -330,7 +395,7 @@ def main() -> None:
     for text, _ in train_rows:
         for tok in set(tokenize(text)):
             freq[tok] = freq.get(tok, 0) + 1
-    vocab = sorted(t for t, c in freq.items() if c >= (10 if "_" in t else 3))
+    vocab = sorted(t for t, c in freq.items() if c >= (6 if "_" in t else 2))
     vocab_index = {t: i for i, t in enumerate(vocab)}
     print(f"dataset={len(rows)} train={len(train_rows)} test={len(test_rows)} "
           f"vocab={len(vocab)} intents={len(intents)}")
@@ -410,7 +475,7 @@ def main() -> None:
 
     metrics = {
         "model": "kelik-mini",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
         "architecture": f"word+bigram embeddings ({EMBED_DIM}d) -> mean pool -> tanh hidden ({HIDDEN_DIM}) -> softmax over {len(intents)} intents",
         "datasetExamples": len(rows),
@@ -459,7 +524,7 @@ export const KELIK_MINI_B2: readonly number[] = {fmt(b2)};
 
 export const KELIK_MINI_META = {{
   name: "kelik-mini",
-  version: "1.0.0",
+  version: "2.0.0",
   parameters: {param_count},
   datasetExamples: {len(rows)},
   testAccuracy: {round(test_acc, 4)},
