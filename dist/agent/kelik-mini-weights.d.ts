@@ -3,14 +3,14 @@
  * Do not edit by hand; retrain instead (free, local CPU, seconds).
  *
  * Kelik's own small model, trained from scratch on the Kelik command
- * dataset (English + Roman Urdu). 19952 parameters,
- * held-out test accuracy 100.0% on 685 unseen examples.
+ * dataset (English + Roman Urdu). 63496 parameters,
+ * held-out test accuracy 100.0% on 1281 unseen examples.
  * Intent classification only — not a large language model.
  */
-export declare const KELIK_MINI_INTENTS: readonly ["add_booking", "add_form", "add_page", "add_shop", "backup_restore", "change_design", "check_status", "create_website", "fix_problem", "greeting_help", "open_app", "permissions", "play_music", "publish_site", "seo_help", "settings"];
+export declare const KELIK_MINI_INTENTS: readonly ["add_booking", "add_form", "add_page", "add_shop", "backup_restore", "change_design", "check_status", "close_app", "create_website", "fix_problem", "greeting_help", "keyboard_type", "mouse_control", "open_app", "open_website", "permissions", "play_music", "publish_site", "read_file", "search_web", "seo_help", "settings", "stop_listening", "write_file"];
 export declare const KELIK_MINI_VOCAB: readonly string[];
-export declare const KELIK_MINI_EMBED_DIM = 24;
-export declare const KELIK_MINI_HIDDEN_DIM = 32;
+export declare const KELIK_MINI_EMBED_DIM = 32;
+export declare const KELIK_MINI_HIDDEN_DIM = 48;
 /** Word embeddings, one row per vocabulary token. */
 export declare const KELIK_MINI_EMBEDDINGS: readonly (readonly number[])[];
 export declare const KELIK_MINI_W1: readonly (readonly number[])[];
@@ -19,9 +19,9 @@ export declare const KELIK_MINI_W2: readonly (readonly number[])[];
 export declare const KELIK_MINI_B2: readonly number[];
 export declare const KELIK_MINI_META: {
     readonly name: "kelik-mini";
-    readonly version: "1.0.0";
-    readonly parameters: 19952;
-    readonly datasetExamples: 4563;
+    readonly version: "2.0.0";
+    readonly parameters: 63496;
+    readonly datasetExamples: 8538;
     readonly testAccuracy: 1;
     readonly trainedFromScratch: true;
     readonly offline: true;
