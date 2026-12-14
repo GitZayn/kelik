@@ -604,7 +604,7 @@ function speak(text){
   });
 }
 function show(heard,reply){var d=document.createElement("div");d.className="turn";var b=document.createElement("b");b.textContent="You: "+heard;var k=document.createElement("div");k.className="k";k.textContent="Kelik: "+reply;d.appendChild(b);d.appendChild(k);logEl.prepend(d);statusEl.textContent=reply}
-function send(payload,heard){
+function send(payload,heard,typed){
   busy=true;statusEl.textContent="Working...";
   return fetch("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)})
     .then(function(r){return r.json()})
@@ -613,15 +613,15 @@ function send(payload,heard){
       show(heard,data.reply);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
       if(/password|log ?in|sign ?in/i.test(data.reply||"")){document.getElementById("secureCard").style.display="block"}
-      refreshLearnLine();return speak(data.reply);
+      refreshLearnLine();return typed?Promise.resolve():speak(data.reply);
     })
     .catch(function(){
       var msg="I heard you, but the local Kelik app is not connected, so I cannot use your PC from this page alone. Start Kelik Voice on your PC and open this page from there.";
-      show(heard,msg);return speak(msg);
+      show(heard,msg);return typed?Promise.resolve():speak(msg);
     })
     .then(function(){busy=false;if(queuedHeard){var q=queuedHeard;queuedHeard=null;return handleHeard(q)}if(continuous)statusEl.textContent="Listening. Say “"+wakeWord()+"”, then tell me what to do."});
 }
-function ask(text){heardEl.textContent="You said: "+text;return send({text:text},text)}
+function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;return send({text:text},text,typed)}
 function handleHeard(raw){
   var text=(raw||"").trim();if(!text)return Promise.resolve();
   if(busy){queuedHeard=text;heardEl.textContent="You said: "+text+" (queued)";return Promise.resolve()}
@@ -658,7 +658,7 @@ function handleHeard(raw){
   return ask(command);
 }
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
-document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");if(box.value.trim()){ask(box.value.trim());box.value=""}});
+document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");if(box.value.trim()){ask(box.value.trim(),true);box.value=""}});
 var Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 var rec=null,recRunning=false;
 function browserListenOnce(){

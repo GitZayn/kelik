@@ -93,3 +93,11 @@ describe("brain routing", () => {
     expect(calls).toBeGreaterThan(0); expect(r.brain).toContain("groq"); expect(r.message).toContain("All done");
   });
 });
+
+describe("typed input", () => {
+  it("typed = text reply only, spoken = spoken reply", () => {
+    const html = voiceInterfaceHtml("3.20.44");
+    expect(html).toContain("ask(box.value.trim(),true)");
+    expect(html).toContain("typed?Promise.resolve():speak(data.reply)");
+  });
+});
