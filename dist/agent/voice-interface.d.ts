@@ -50,6 +50,11 @@ export interface VoiceSession {
     }[];
 }
 export interface VoiceTurn {
+    /** Correction Kelik learned this turn (persist locally). */
+    learnedCorrection?: {
+        heard: string;
+        meant: string;
+    };
     session: VoiceSession;
     /** What Kelik says out loud (and shows on screen). */
     reply: string;

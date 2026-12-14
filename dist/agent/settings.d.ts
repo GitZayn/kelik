@@ -1,3 +1,4 @@
+import type { LearnedCorrection, ScreenNote } from "./learning.js";
 import { type GrantDuration, type PcScope } from "./permissions.js";
 export interface KelikSettings {
     version: 1;
@@ -25,6 +26,8 @@ export interface KelikSettings {
         baseUrl?: string;
     };
     shortcut: string;
+    /** Where websites/search/songs open. */
+    browser: "kelik" | "chrome" | "edge" | "system";
     privacy: {
         telemetry: boolean;
         screenCapture: boolean;
@@ -40,6 +43,16 @@ export interface KelikSettings {
         request: string;
         reply: string;
     }[];
+    /** Local learning: your corrections, this PC only. */
+    learning: {
+        enabled: boolean;
+        corrections: LearnedCorrection[];
+    };
+    /** Opt-in screen learning, OFF by default. */
+    screenLearning: {
+        enabled: boolean;
+        notes: ScreenNote[];
+    };
 }
 export declare function defaultSettings(): KelikSettings;
 /** Validate + repair any settings object; unknown fields are dropped. */

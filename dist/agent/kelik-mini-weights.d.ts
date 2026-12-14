@@ -3,14 +3,14 @@
  * Do not edit by hand; retrain instead (free, local CPU, seconds).
  *
  * Kelik's own small model, trained from scratch on the Kelik command
- * dataset (English + Roman Urdu). 63496 parameters,
- * held-out test accuracy 100.0% on 1281 unseen examples.
+ * dataset (English + Roman Urdu). 124481 parameters,
+ * held-out test accuracy 99.0% on 2086 unseen examples.
  * Intent classification only — not a large language model.
  */
-export declare const KELIK_MINI_INTENTS: readonly ["add_booking", "add_form", "add_page", "add_shop", "backup_restore", "change_design", "check_status", "close_app", "create_website", "fix_problem", "greeting_help", "keyboard_type", "mouse_control", "open_app", "open_website", "permissions", "play_music", "publish_site", "read_file", "search_web", "seo_help", "settings", "stop_listening", "write_file"];
+export declare const KELIK_MINI_INTENTS: readonly ["add_booking", "add_form", "add_page", "add_shop", "backup_restore", "change_design", "check_status", "close_app", "create_website", "delete_file", "fix_problem", "greeting_help", "install_app", "keyboard_type", "mouse_control", "network_devices", "open_and_type", "open_app", "open_website", "permissions", "play_music", "publish_site", "read_file", "run_command", "search_web", "seo_help", "settings", "stop_listening", "take_screenshot", "test_microphone", "test_mouse", "unknown_noise", "write_file"];
 export declare const KELIK_MINI_VOCAB: readonly string[];
-export declare const KELIK_MINI_EMBED_DIM = 32;
-export declare const KELIK_MINI_HIDDEN_DIM = 48;
+export declare const KELIK_MINI_EMBED_DIM = 48;
+export declare const KELIK_MINI_HIDDEN_DIM = 80;
 /** Word embeddings, one row per vocabulary token. */
 export declare const KELIK_MINI_EMBEDDINGS: readonly (readonly number[])[];
 export declare const KELIK_MINI_W1: readonly (readonly number[])[];
@@ -19,10 +19,10 @@ export declare const KELIK_MINI_W2: readonly (readonly number[])[];
 export declare const KELIK_MINI_B2: readonly number[];
 export declare const KELIK_MINI_META: {
     readonly name: "kelik-mini";
-    readonly version: "2.0.0";
-    readonly parameters: 63496;
-    readonly datasetExamples: 8538;
-    readonly testAccuracy: 1;
+    readonly version: "3.0.0";
+    readonly parameters: 124481;
+    readonly datasetExamples: 13904;
+    readonly testAccuracy: 0.9899;
     readonly trainedFromScratch: true;
     readonly offline: true;
 };

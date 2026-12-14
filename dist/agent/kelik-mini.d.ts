@@ -1,5 +1,5 @@
 /**
- * Kelik Mini v2 (3.20.42, first trained 3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v3 (3.20.43, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -51,8 +51,9 @@ export interface KelikMiniSlots {
     websiteType?: string;
     textToType?: string;
     url?: string;
+    place?: string;
 }
-/** Slot extraction (Mini v2): the useful nouns inside a command. */
+/** Slot extraction (Mini v3): the useful nouns inside a command. */
 export declare function extractKelikSlots(text: string, intent?: string): KelikMiniSlots;
 /**
  * Predict what the user wants Kelik to do. Offline, deterministic,

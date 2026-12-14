@@ -16,4 +16,7 @@ export * from "./settings-page.js";
 export * from "./kelik-mini.js";
 export * from "./brain.js";
 export * from "./heard.js";
+// whisper.js is Node/desktop-only (downloads + spawns the offline
+// hearing engine); it is loaded directly by the desktop app and
+// CLI, never through this browser-safe index.
 //# sourceMappingURL=index.js.map
