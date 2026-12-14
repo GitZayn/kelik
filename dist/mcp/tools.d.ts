@@ -43,4 +43,10 @@ export interface McpToolResult {
  */
 export declare function projectTrustProblem(files: ProjectFiles): string | null;
 export declare const MCP_TOOLS: McpToolDefinition[];
-export declare function callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult>;
+/**
+ * Every tool call is time-bounded (default 25s, override with
+ * KELIK_MCP_TOOL_TIMEOUT_MS). A hosted kelik_generate once hung
+ * 12+ minutes with no answer; now the caller gets an honest
+ * timeout error it can act on instead of silence.
+ */
+export declare function callTool(name: string, args: Record<string, unknown>, timeoutMs?: number): Promise<McpToolResult>;
