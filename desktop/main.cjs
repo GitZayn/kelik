@@ -20,7 +20,7 @@
  * - Nothing is sent to any Kelik server. Your voice session,
  *   permissions and data stay on your computer.
  */
-const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
@@ -33,6 +33,8 @@ const APP_NAME = "Kelik";
 app.setName(APP_NAME);
 
 let mainWindow = null;
+let browserWindow = null;
+let browserGuest = null;
 let tray = null;
 let server = null;
 let localUrl = null;
@@ -120,8 +122,32 @@ function iconPath() {
 const SHORTCUT = "CmdOrCtrl+Shift+K";
 function notify(title, body) { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch {} }
 function settingsFile() { return path.join(app.getPath("userData"), "kelik-settings.json"); }
-function loadSettings() { try { return JSON.parse(readFileSync(settingsFile(), "utf8")); } catch { return {}; } }
-function saveSettings(next) { try { mkdirSync(app.getPath("userData"), { recursive: true }); writeFileSync(settingsFile(), JSON.stringify(next, null, 2)); } catch {} }
+function loadSettings() {
+  try {
+    const parsed = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    // Secure entry: the API key is stored OS-encrypted
+    // (Electron safeStorage: DPAPI on Windows, Keychain on
+    // macOS) when available. Decrypt only in memory here.
+    if (parsed && parsed.model && parsed.model.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
+      try {
+        parsed.model.apiKey = safeStorage.decryptString(Buffer.from(parsed.model.apiKeyEnc, "base64"));
+      } catch { /* key unreadable on this PC: treat as not saved */ }
+      delete parsed.model.apiKeyEnc;
+    }
+    return parsed;
+  } catch { return {}; }
+}
+function saveSettings(next) {
+  try {
+    mkdirSync(app.getPath("userData"), { recursive: true });
+    const copy = JSON.parse(JSON.stringify(next || {}));
+    if (copy.model && copy.model.apiKey && safeStorage.isEncryptionAvailable()) {
+      copy.model.apiKeyEnc = safeStorage.encryptString(String(copy.model.apiKey)).toString("base64");
+      delete copy.model.apiKey; // never plain text on disk when OS encryption exists
+    }
+    writeFileSync(settingsFile(), JSON.stringify(copy, null, 2));
+  } catch {}
+}
 async function checkForUpdates(manual) {
   try {
     const res = await fetch("https://registry.npmjs.org/kelik/latest");
@@ -157,12 +183,133 @@ function listNetworkDevices() {
     dialog.showMessageBox(mainWindow || undefined, { type: "info", title: "Devices on your network", message: ips.length ? `${ips.length} device(s) on your network` : "No devices found yet", detail: ips.length ? ips.join("\n") + "\n\nKelik can see name/IP/online only — never inside other devices." : "Connect to your Wi-Fi and try again." });
   });
 }
+
+/** Kelik Browser: Kelik's own browser window (one window;
+ * tabs next). Login stays the user's; no passwords stored. */
+function openKelikBrowser(url) {
+  const target = /^https?:\/\//i.test(String(url || "")) ? String(url) : "https://www.google.com";
+  if (!browserWindow) {
+    browserWindow = new BrowserWindow({
+      width: 1100, height: 800, minWidth: 420, minHeight: 480,
+      title: "Kelik Browser", icon: iconPath(), backgroundColor: "#0b1220",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
+        webviewTag: true,
+      },
+    });
+    browserWindow.webContents.on("did-attach-webview", (_event, guest) => {
+      browserGuest = guest;
+      guest.setWindowOpenHandler(({ url: popup }) => {
+        if (/^https?:\/\//.test(popup)) openKelikBrowser(popup);
+        return { action: "deny" };
+      });
+    });
+    browserWindow.on("closed", () => { browserWindow = null; browserGuest = null; });
+    if (localUrl) browserWindow.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
+  } else {
+    browserWindow.show(); browserWindow.focus();
+    if (browserGuest) browserGuest.loadURL(target).catch(() => {});
+    else if (localUrl) browserWindow.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
+  }
+  return true;
+}
+
+/** Agent page access inside Kelik Browser (title/text/click/type). */
+const browserPage = {
+  async text() {
+    if (!browserGuest) throw new Error("Kelik Browser is not open.");
+    const out = await browserGuest.executeJavaScript(
+      "({title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 6000)})");
+    return `Page: ${out.title} (${out.url})\n${out.text}`;
+  },
+  async clickText(want) {
+    if (!browserGuest || !want) return false;
+    // Kelik's own cursor inside the page: glide to the element,
+    // show what is about to be clicked, pause so the user can
+    // press Stop Kelik, then click. The real Windows mouse is
+    // never moved for Kelik Browser work.
+    const script = "(async function(w){"
+      + "var els=[].slice.call(document.querySelectorAll('a,button,[role=button],input[type=submit]'));"
+      + "var el=els.find(function(e){return ((e.innerText||e.value||'').trim().toLowerCase())===w.toLowerCase()})"
+      + "||els.find(function(e){return ((e.innerText||e.value||'').toLowerCase()).indexOf(w.toLowerCase())!==-1});"
+      + "if(!el)return false;"
+      + "el.scrollIntoView({block:'center'});"
+      + "var r=el.getBoundingClientRect();"
+      + "var c=document.getElementById('kelik-cursor');"
+      + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
+      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left .55s ease,top .55s ease';"
+      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
+      + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
+      + "document.body.appendChild(c);}"
+      + "c.querySelector('span').textContent='Kelik: click '+(el.innerText||el.value||w).trim().slice(0,40);"
+      + "c.style.display='block';"
+      + "requestAnimationFrame(function(){c.style.left=(r.left+r.width/2)+'px';c.style.top=(r.top+r.height/2)+'px';});"
+      + "await new Promise(function(res){setTimeout(res,750)});"
+      + "if(window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
+      + "el.click();"
+      + "setTimeout(function(){c.style.display='none'},600);"
+      + "return true;})(" + JSON.stringify(String(want)) + ")";
+    return Boolean(await browserGuest.executeJavaScript(script));
+  },
+  async typeInPage(text) {
+    if (!browserGuest || !text) return false;
+    const script = "(function(t){var el=document.activeElement;"
+      + "if(!el||!/INPUT|TEXTAREA/.test(el.tagName)||el.type==='password')return false;"
+      + "el.focus();document.execCommand('selectAll',false,null);"
+      + "return document.execCommand('insertText',false,t);})("
+      + JSON.stringify(String(text)) + ")";
+    return Boolean(await browserGuest.executeJavaScript(script));
+  },
+};
+
+/** Open a URL where Settings -> Browser says: Kelik Browser
+ * (default), Chrome, Edge, or the system browser. */
+function openUrlRouted(url) {
+  let choice = "kelik";
+  try { choice = String(loadSettings().browser || "kelik").toLowerCase(); } catch {}
+  if (choice === "kelik") { openKelikBrowser(url); return; }
+  if (choice === "chrome" || choice === "edge") {
+    const exe = choice === "chrome" ? "chrome" : "msedge";
+    execFile(exe, [url], { timeout: 8000 }, (err) => { if (err) shell.openExternal(url); });
+    return;
+  }
+  shell.openExternal(url);
+}
+
+
+/** Learn-from-my-screen (opt-in, OFF by default): periodic
+ * screenshot + notes, this PC only, sensitive pages skipped. */
+let screenLearnTimer = null;
+async function screenLearnTick() {
+  try {
+    const s = loadSettings();
+    if (!s.screenLearning || !s.screenLearning.enabled) return;
+    const title = browserGuest ? browserGuest.getTitle() : (mainWindow ? mainWindow.getTitle() : "");
+    if (/\b(password|log ?in|sign ?in|bank|payment|checkout|card|otp|pin)\b/i.test(title)) return;
+    const shot = await captureScreenForAgent();
+    if (!shot) return;
+    const dir = path.join(app.getPath("userData"), "screen-notes");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `screen-${Date.now()}.png`), Buffer.from(shot.base64, "base64"));
+    // Cap stored screenshots at 50, oldest deleted first.
+    const { readdirSync, unlinkSync, statSync } = require("node:fs");
+    const files = readdirSync(dir).filter((f) => f.endsWith(".png"))
+      .sort((a, b) => statSync(path.join(dir, a)).mtimeMs - statSync(path.join(dir, b)).mtimeMs);
+    while (files.length > 50) { try { unlinkSync(path.join(dir, files.shift())); } catch { break; } }
+  } catch {}
+}
+function startScreenLearning() {
+  if (screenLearnTimer) return;
+  screenLearnTimer = setInterval(screenLearnTick, 30000);
+}
+
 async function runApprovedPlan(plan) {
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
   try {
     const result = await executePlan(plan, {
-      openExternal: (url) => shell.openExternal(url),
+      openExternal: openUrlRouted,
       trashItem: (file) => shell.trashItem(file),
       showMessage: (title, message, detail) =>
         dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),
@@ -240,6 +387,7 @@ function buildMenu() {
         { label: "Check for Updates", click: () => checkForUpdates(true) },
         { label: "Capture Screen (asks first)", click: captureScreen },
         { label: "Devices on My Network", click: listNetworkDevices },
+        { label: "Open Kelik Browser", click: () => openKelikBrowser("https://www.google.com") },
         { label: "Settings", click: showSettings },
         { type: "separator" },
         {
@@ -311,11 +459,18 @@ if (!gotLock) {
       const settingsPage = await loadAgentModule("settings-page.js");
       const listenMod = await loadAgentModule("listen.js");
       const speakMod = await loadAgentModule("speak.js");
+      const whisperMod = await loadAgentModule("whisper.js");
+      const browserPageMod = await loadAgentModule("browser-page.js");
+      const webAnswerMod = await loadAgentModule("web-answer.js");
+      const learningMod = await loadAgentModule("learning.js");
+      const hearingDir = path.join(app.getPath("userData"), "hearing-engine");
       const brainMod = await loadAgentModule("brain.js");
       const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
       const loadNorm = () => normalize(loadSettings());
+      startScreenLearning();
       server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
         settingsHtml: settingsPage ? settingsPage.settingsHtml : undefined,
+        browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
         settings: {
           load: loadNorm,
           save: (next) => {
@@ -329,14 +484,61 @@ if (!gotLock) {
           },
         },
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
+        testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
+        webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text) : null : undefined,
+        applyLearned: learningMod ? (text) => {
+          const s = loadNorm();
+          return s.learning && s.learning.enabled ? learningMod.applyLearned(text, s.learning.corrections || []) : text;
+        } : undefined,
+        screenNote: learningMod ? (text) => {
+          const s = loadNorm();
+          if (!s.screenLearning || !s.screenLearning.enabled) return;
+          const title = browserGuest ? browserGuest.getTitle() : "";
+          s.screenLearning.notes = learningMod.addScreenNote(s.screenLearning.notes || [], text, title);
+          saveSettings(s);
+        } : undefined,
+        replay: learningMod ? async (text) => {
+          if (!learningMod.isReplayRequest(text)) return null;
+          const s = loadNorm();
+          const notes = (s.screenLearning && s.screenLearning.notes) || [];
+          const commands = notes.map((n) => n.text).filter((t) => !learningMod.isReplayRequest(t)).slice(0, 5).reverse();
+          if (!commands.length) {
+            return { reply: "I have no screen notes yet, so there is nothing to repeat. Turn on Learn from my screen in Settings, do the work once, then ask me again.", execution: null, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Nothing to replay yet." }, card: null };
+          }
+          const done = [];
+          for (const cmd of commands) {
+            const voice = await loadVoiceModule();
+            const turn = voice.handleVoiceUtterance(voice.createVoiceSession(), cmd);
+            if (turn.readyToRun && turn.plan) {
+              const r = await runApprovedPlan(turn.plan);
+              done.push(`${cmd}: ${r.ok ? "done" : r.message}`);
+            } else done.push(`${cmd}: skipped (${turn.plan.kind})`);
+          }
+          return { reply: `Doing what you did before. ${done.join("; ")}`, execution: { ok: true, message: done.join("; ") }, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Replayed learned workflow." }, card: null };
+        } : undefined,
+        learn: learningMod ? (correction) => {
+          const s = loadNorm();
+          if (!s.learning || !s.learning.enabled) return;
+          s.learning.corrections = learningMod.learnCorrection(s.learning.corrections || [], correction.heard, correction.meant);
+          saveSettings(s);
+        } : undefined,
         speak: speakMod ? (text) => speakMod.speakOnce(text) : undefined,
+        // Offline Whisper hearing engine (first-run download,
+        // cached in userData). Falls back to Windows recognizer
+        // in the page if this is missing or fails.
+        engine: whisperMod ? {
+          status: () => whisperMod.engineStatus(hearingDir),
+          install: (onProgress) => whisperMod.installWhisperEngine(hearingDir, { onProgress }),
+          transcribe: (wav) => whisperMod.transcribeWav(hearingDir, wav),
+        } : undefined,
         // Real agent: model brain + screen + mouse/keyboard.
         // No model configured -> handled:false -> shortcuts +
         // an honest note on how to add a free Gemini/Groq key.
         runAgent: brainMod ? async (goal) => {
           const host = createAgentHost({
             captureScreen: captureScreenForAgent,
-            openExternal: (url) => shell.openExternal(url),
+            openExternal: openUrlRouted,
+            browserPage,
             trashItem: (file) => shell.trashItem(file),
             showMessage: (title, message, detail) =>
               dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),

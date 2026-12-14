@@ -76,10 +76,13 @@ import { createRequire } from "node:module";
 import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, isEverydayCommand, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
 import { mergeSettingsSave, normalizeSettings, redactSettings } from "./agent/settings.js";
 import { settingsHtml } from "./agent/settings-page.js";
+import { answerFromWeb, isKnowledgeQuestion } from "./agent/web-answer.js";
+import { applyLearned, learnCorrection } from "./agent/learning.js";
 import { listenOnce } from "./agent/listen.js";
 import { speakOnce } from "./agent/speak.js";
+import { engineStatus, installWhisperEngine, transcribeWav } from "./agent/whisper.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
-import { runKelikAgent } from "./agent/brain.js";
+import { runKelikAgent, testModelApi } from "./agent/brain.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 const VERSION = `kelik ${COMPILER_VERSION}`;
 const USAGE = `Usage:
@@ -1826,10 +1829,49 @@ async function commandVoiceApp(args) {
         writeFileSync(settingsPath, JSON.stringify(saved, null, 2));
         return saved;
     };
+    const hearingDir = join(homedir(), ".kelik", "hearing-engine");
+    const engineState = { installing: false, percent: 0, error: "" };
     const server = createServer((req, res) => {
         if (req.method === "GET" && (req.url === "/" || req.url === "/voice")) {
             res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
             res.end(voiceInterfaceHtml(COMPILER_VERSION));
+            return;
+        }
+        if (req.method === "GET" && req.url === "/api/engine") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ...engineStatus(hearingDir), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
+            return;
+        }
+        if (req.method === "POST" && (req.url === "/api/engine/install" || req.url === "/api/transcribe")) {
+            let body = "";
+            req.on("data", (c) => { body += c; if (body.length > 3145728)
+                req.destroy(); });
+            req.on("end", async () => {
+                if (req.url === "/api/engine/install") {
+                    if (!engineState.installing && !engineStatus(hearingDir).installed) {
+                        engineState.installing = true;
+                        engineState.percent = 0;
+                        engineState.error = "";
+                        installWhisperEngine(hearingDir, { onProgress: (p) => { engineState.percent = p.percent; } })
+                            .then(() => { engineState.percent = 100; })
+                            .catch((e) => { engineState.error = String((e && e.message) || e || "download failed"); })
+                            .finally(() => { engineState.installing = false; });
+                    }
+                    res.writeHead(200, { "content-type": "application/json" });
+                    res.end(JSON.stringify({ ...engineStatus(hearingDir), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
+                    return;
+                }
+                try {
+                    const data = JSON.parse(body || "{}");
+                    const result = await transcribeWav(hearingDir, Buffer.from(String(data.wavBase64 || ""), "base64"));
+                    res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
+                    res.end(JSON.stringify(result));
+                }
+                catch {
+                    res.writeHead(200, { "content-type": "application/json" });
+                    res.end(JSON.stringify({ ok: false, error: "Kelik could not transcribe that. Speak again." }));
+                }
+            });
             return;
         }
         if (req.method === "GET" && req.url === "/settings") {
@@ -1840,6 +1882,15 @@ async function commandVoiceApp(args) {
         if (req.method === "GET" && req.url === "/api/settings") {
             res.writeHead(200, { "content-type": "application/json" });
             res.end(JSON.stringify(redactSettings(loadSettings())));
+            return;
+        }
+        if (req.method === "POST" && req.url === "/api/settings/test-api") {
+            req.on("data", () => undefined);
+            req.on("end", async () => {
+                const result = await testModelApi(loadSettings()).catch((e) => ({ ok: false, status: "error", provider: "", model: "", keySaved: false, ms: 0, message: `API test could not run: ${e instanceof Error ? e.message : String(e)}` }));
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(JSON.stringify(result));
+            });
             return;
         }
         if (req.method === "POST" && (req.url === "/api/settings" || req.url === "/api/listen" || req.url === "/api/speak")) {
@@ -1893,10 +1944,22 @@ async function commandVoiceApp(args) {
                         if (agent && agent.reason === "no-model")
                             data.noModelMessage = agent.message;
                     }
+                    if (typeof data.text === "string") {
+                        const ls = loadSettings();
+                        if (ls.learning.enabled)
+                            data.text = applyLearned(data.text, ls.learning.corrections);
+                    }
                     const turn = typeof data.answer === "string" && data.answer
                         ? answerVoicePermission(session, data.answer === "deny" ? "deny" : "allow", data.answer === "session" ? "session" : data.answer === "always" ? "always" : "once")
                         : handleVoiceUtterance(session, String(data.text ?? ""));
                     session = turn.session;
+                    if (turn.learnedCorrection) {
+                        const ls = loadSettings();
+                        if (ls.learning.enabled) {
+                            ls.learning.corrections = learnCorrection(ls.learning.corrections, turn.learnedCorrection.heard, turn.learnedCorrection.meant);
+                            saveSettings(ls);
+                        }
+                    }
                     // Approved actions really run here too (same executor as
                     // the desktop app) and the reply says what happened —
                     // never "I will do it now" followed by silence.
@@ -1906,7 +1969,12 @@ async function commandVoiceApp(args) {
                         execution = await runVoicePlanHere(turn.plan);
                         reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
                     }
-                    if (turn.plan.kind === "unknown" && data.noModelMessage)
+                    if (turn.plan.kind === "unknown" && typeof data.text === "string" && isKnowledgeQuestion(data.text)) {
+                        const web = await answerFromWeb(data.text).catch(() => null);
+                        if (web && web.answer)
+                            reply = web.answer;
+                    }
+                    else if (turn.plan.kind === "unknown" && data.noModelMessage)
                         reply = `${reply} For open-ended tasks I need a model key in Settings (Gemini/Groq free); everyday commands work without one.`;
                     res.writeHead(200, { "content-type": "application/json" });
                     res.end(JSON.stringify({ reply, execution, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));

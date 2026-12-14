@@ -153,7 +153,11 @@ describe("mouse control", () => {
           ran.push(args.join(" ")); cb(null, "", "");
         },
       });
-      return { r, script: ran.join(" ") };
+      const script = ran.map((line) => {
+        const m = /-EncodedCommand\s+(\S+)/.exec(line);
+        return m ? Buffer.from(m[1] as string, "base64").toString("utf16le") : line;
+      }).join(" ");
+      return { r, script };
     };
     expect((await run("click")).r.message).toContain("Clicked");
     const dbl = await run("double click");

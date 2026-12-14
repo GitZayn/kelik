@@ -91,7 +91,11 @@ describe("execute without a model key (kar nhi raha)", () => {
     );
     expect(result.ok).toBe(true);
     expect(result.message).toContain('typed "hello"');
-    expect(calls.some((c) => c.includes("SendKeys"))).toBe(true);
+    expect(calls.some((c) => {
+      const m = /-EncodedCommand\s+(\S+)/.exec(c);
+      const decoded = m ? Buffer.from(m[1] as string, "base64").toString("utf16le") : c;
+      return decoded.includes("SendKeys");
+    })).toBe(true);
   });
 
   it("never types passwords", async () => {
@@ -119,7 +123,7 @@ describe("always reply (reply bhi nhi dy raha)", () => {
     expect(html).toContain("/api/speak");
     expect(html).toContain("speakNative");
     expect(html).toContain("queuedHeard");
-    expect(html).toContain("Did you mean a Kelik command");
+    expect(html).toContain("Noise gate"); // 3.20.43: background noise gets no spoken reply
   });
 
   it("SAPI script speaks the exact reply text (base64, quoting-proof)", async () => {
@@ -181,9 +185,9 @@ describe("clarification flow (never silence)", () => {
   });
 });
 
-describe("Kelik Mini v2", () => {
-  it("24 intents, slots extracted", () => {
-    expect(KELIK_MINI_INTENTS.length).toBe(24);
+describe("Kelik Mini v3 (was v2 in 3.20.42)", () => {
+  it("33 intents, slots extracted", () => {
+    expect(KELIK_MINI_INTENTS.length).toBe(33);
     expect(extractKelikSlots("close chrome", "close_app").app).toBe("chrome");
     expect(extractKelikSlots("play pasoori", "play_music").song).toBe("Pasoori");
     expect(extractKelikSlots("search karo cricket score", "search_web").query).toBe("cricket score");

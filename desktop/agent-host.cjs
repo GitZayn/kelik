@@ -141,6 +141,24 @@ async function executeAgentAction(action, deps = {}) {
   const fail = (message) => ({ ok: false, message });
   const tool = action && action.tool;
 
+  // Kelik Browser page tools (read/click/type inside Kelik's
+  // own browser window). Passwords are refused in brain.ts.
+  if (["read_page", "click_text", "type_in_page"].includes(tool)) {
+    const page = deps.browserPage;
+    if (!page) return fail("Kelik Browser is not open. Open a website first, or set Settings -> Browser to Kelik Browser. Nothing was done.");
+    try {
+      if (tool === "read_page") return done(await page.text());
+      if (tool === "click_text") return (await page.clickText(String(action.text || action.target || "")))
+        ? done(`Clicked "${action.text || action.target}" in Kelik Browser.`)
+        : fail(`No link or button saying "${action.text || action.target}" on this page. Nothing was clicked.`);
+      return (await page.typeInPage(String(action.text || "")))
+        ? done("Typed in Kelik Browser.")
+        : fail("No focused text field in Kelik Browser. Click the field first. Nothing was typed.");
+    } catch (e) {
+      return fail(`Kelik Browser page action failed: ${String((e && e.message) || e)}`);
+    }
+  }
+
   // App / web / file / command tools reuse the voice executor.
   const planKinds = {
     open_app: "open-app", close_app: "close-app", open_url: "open-website",

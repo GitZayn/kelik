@@ -21,11 +21,11 @@
  */
 const { createServer } = require("node:http");
 
-function readBody(req, done) {
+function readBody(req, done, limit = 262144) {
   let body = "";
   req.on("data", (chunk) => {
     body += chunk;
-    if (body.length > 262144) req.destroy();
+    if (body.length > limit) req.destroy();
   });
   req.on("end", () => done(body));
 }
@@ -71,10 +71,18 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     throw new Error("Kelik desktop: voice interface module is missing. Run npm run build in the Kelik folder first.");
   }
   let session = voice.createVoiceSession();
+  // Hearing engine (Whisper) install state for progress polling.
+  const engineState = { installing: false, percent: 0, error: "" };
   const server = createServer((req, res) => {
     if (req.method === "GET" && (req.url === "/" || req.url === "/voice")) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(voice.voiceInterfaceHtml(version || ""));
+      return;
+    }
+    if (req.method === "GET" && req.url.startsWith("/browser") && typeof options.browserHtml === "function") {
+      const q = new URL(req.url, "http://127.0.0.1").searchParams.get("url") || "";
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(options.browserHtml(version || "", q));
       return;
     }
     if (req.method === "GET" && req.url === "/settings" && typeof options.settingsHtml === "function") {
@@ -95,6 +103,48 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           json(res, 400, { error: "Settings could not be saved." });
         }
       });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/settings/test-api") {
+      if (typeof options.testApi !== "function") { json(res, 501, { ok: false, status: "error", message: "API test is not available here." }); return; }
+      readBody(req, async () => {
+        try { json(res, 200, await options.testApi()); }
+        catch (e) { json(res, 200, { ok: false, status: "error", provider: "", model: "", keySaved: false, ms: 0, message: "API test could not run: " + String((e && e.message) || e) }); }
+      });
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/engine") {
+      if (!options.engine) { json(res, 501, { available: false, installed: false }); return; }
+      json(res, 200, { ...options.engine.status(), installing: engineState.installing, percent: engineState.percent, error: engineState.error });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/engine/install") {
+      if (!options.engine) { json(res, 501, { available: false, installed: false }); return; }
+      readBody(req, async () => {
+        if (!engineState.installing && !options.engine.status().installed) {
+          engineState.installing = true; engineState.percent = 0; engineState.error = "";
+          options.engine.install((p) => { engineState.percent = p.percent || 0; })
+            .then(() => { engineState.percent = 100; })
+            .catch((e) => { engineState.error = String((e && e.message) || e || "download failed"); })
+            .finally(() => { engineState.installing = false; });
+        }
+        json(res, 200, { ...options.engine.status(), installing: engineState.installing, percent: engineState.percent, error: engineState.error });
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/transcribe") {
+      if (!options.engine) { json(res, 501, { ok: false, unavailable: true, error: "Hearing engine is not available here." }); return; }
+      // One spoken sentence as base64 WAV: allow up to ~3 MB.
+      readBody(req, async (body) => {
+        try {
+          const data = JSON.parse(body || "{}");
+          const wav = Buffer.from(String(data.wavBase64 || ""), "base64");
+          const result = await options.engine.transcribe(wav);
+          json(res, result.unavailable ? 501 : 200, result);
+        } catch {
+          json(res, 200, { ok: false, error: "Kelik could not transcribe that. Speak again." });
+        }
+      }, 3145728);
       return;
     }
     if (req.method === "POST" && req.url === "/api/listen") {
@@ -155,6 +205,16 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
             } catch { /* fall through to shortcuts */ }
           }
+          if (typeof data.text === "string" && typeof options.screenNote === "function") {
+            try { options.screenNote(data.text); } catch {}
+          }
+          if (typeof data.text === "string" && typeof options.replay === "function") {
+            const replayed = await options.replay(data.text).catch(() => null);
+            if (replayed) { json(res, 200, replayed); return; }
+          }
+          if (typeof data.text === "string" && typeof options.applyLearned === "function") {
+            data.text = options.applyLearned(data.text);
+          }
           const turn =
             typeof data.answer === "string" && data.answer
               ? voice.answerVoicePermission(
@@ -164,6 +224,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 )
               : voice.handleVoiceUtterance(session, String(data.text ?? ""));
           session = turn.session;
+          if (turn.learnedCorrection && typeof options.learn === "function") {
+            try { options.learn(turn.learnedCorrection); } catch {}
+          }
           // Really run the approved action and wait for the result.
           // The page must never say "I will do it now" and then go
           // silent: the reply below is what actually happened.
@@ -185,6 +248,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             if (turn.plan && turn.plan.kind === "unknown" && data.noModelMessage) {
               reply = `${reply} For open-ended tasks I need a model key in Settings (Gemini/Groq free); everyday commands work without one.`;
             }
+          }
+          // Clear question Kelik cannot answer -> search the
+          // internet and answer with the source (no key needed).
+          if (turn.plan && turn.plan.kind === "unknown" && typeof options.webAnswer === "function" && typeof data.text === "string") {
+            try {
+              const web = await options.webAnswer(data.text);
+              if (web && web.answer) reply = web.answer;
+            } catch {}
           }
           json(res, 200, {
             reply,

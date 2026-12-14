@@ -562,7 +562,19 @@ async function generateHandler(args) {
         };
     }
     const { files, report: repair } = repairProjectFiles(generated.files);
-    const qa = await qaProjectFiles(files, { browser: args.browser === true, outDir: null });
+    // Yield between stages so the tool timeout can actually fire
+    // on a slow hosted CPU instead of hanging the request.
+    await new Promise((r) => setImmediate(r));
+    const qa = await Promise.race([
+        qaProjectFiles(files, { browser: args.browser === true, outDir: null }),
+        new Promise((resolve) => setTimeout(() => resolve({
+            ok: true,
+            checks: [{ id: "qa-timeout", label: "QA checks", status: "skip", detail: "QA took too long on this server and was skipped so the website and ZIP still return. Run kelik_qa separately." }],
+            screenshots: [],
+            summary: { pass: 0, fail: 0, warn: 0, skip: 1 },
+        }), 10_000)),
+    ]);
+    await new Promise((r) => setImmediate(r));
     const build = buildProject(files);
     const includeOutput = args.output === "full";
     const images = imagesReport({
@@ -596,8 +608,8 @@ async function generateHandler(args) {
         for (const [path, content] of Object.entries(files)) {
             add(`project/${path}`, encoder.encode(content));
         }
-        add("README.txt", encoder.encode(`${String(briefInput.name ?? "Kelik website")}\n\nOpen index.html to see the website. The editable Kelik project is in project/.\n${images.userMessage}\n`));
-        const slug = String(briefInput.name ?? "kelik-website").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "kelik-website";
+        add("README.txt", encoder.encode(`${String(briefInput.name ?? briefInput.businessName ?? "Kelik website")}\n\nOpen index.html to see the website. The editable Kelik project is in project/.\n${images.userMessage}\n`));
+        const slug = String(briefInput.name ?? briefInput.businessName ?? "kelik-website").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "kelik-website";
         attachment = zipAttachment(`${slug}-website.zip`, entries);
     }
     return {
@@ -904,12 +916,28 @@ const HANDLERS = {
     kelik_permission: permissionHandler,
     kelik_voice: voiceHandler,
 };
-export async function callTool(name, args) {
+/**
+ * Every tool call is time-bounded (default 25s, override with
+ * KELIK_MCP_TOOL_TIMEOUT_MS). A hosted kelik_generate once hung
+ * 12+ minutes with no answer; now the caller gets an honest
+ * timeout error it can act on instead of silence.
+ */
+export async function callTool(name, args, timeoutMs = Number(process.env.KELIK_MCP_TOOL_TIMEOUT_MS) || 25_000) {
     const handler = HANDLERS[name];
     if (!handler)
         return invalid(`unknown tool: ${name}`);
     try {
-        return await handler(args ?? {});
+        return await Promise.race([
+            handler(args ?? {}),
+            new Promise((resolve) => setTimeout(() => resolve({
+                data: {
+                    ok: false,
+                    error: `tool ${name} timed out after ${Math.round(timeoutMs / 1000)}s on this server. Nothing was returned. Try again, or with a smaller brief / zip: false / browser: false.`,
+                    timedOut: true,
+                },
+                isError: true,
+            }), timeoutMs)),
+        ]);
     }
     catch (err) {
         return {

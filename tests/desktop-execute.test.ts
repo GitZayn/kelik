@@ -15,6 +15,11 @@ const { executePlan } = require("../desktop/execute.cjs") as {
   executePlan: (plan: { kind: string; request: string; target?: string }, deps: Record<string, unknown>) => Promise<{ ok: boolean; message: string }>;
 };
 
+const decodeRan = (ran: string[]) => ran.map((line) => {
+  const m = /-EncodedCommand\s+(\S+)/.exec(line);
+  return m ? Buffer.from(m[1] as string, "base64").toString("utf16le") : line;
+}).join(" ");
+
 function deps(extra: Record<string, unknown> = {}) {
   const opened: string[] = [];
   const ran: string[] = [];
@@ -104,20 +109,20 @@ describe("approved plan execution", () => {
   it("mouse and keyboard run on Windows, honestly unavailable elsewhere", async () => {
     const d = deps();
     expect((await executePlan({ kind: "mouse", request: "click", target: "click" }, d)).ok).toBe(true);
-    expect(d.ran.join(" ")).toContain("mouse_event");
+    expect(decodeRan(d.ran)).toContain("mouse_event");
     expect((await executePlan({ kind: "keyboard", request: "type hello", target: "type hello" }, d)).ok).toBe(true);
-    expect(d.ran.join(" ")).toContain("SendKeys");
+    expect(decodeRan(d.ran)).toContain("SendKeys");
     const linux = deps({ platform: "linux" });
     expect((await executePlan({ kind: "mouse", request: "click" }, linux)).ok).toBe(false);
     // Agent-style mouse: glides smoothly instead of teleporting, drag works.
     const glide = deps();
     const moved = await executePlan({ kind: "mouse", request: "move the mouse to the centre and click", target: "centre" }, glide);
     expect(moved.ok).toBe(true);
-    expect(glide.ran.join(" ")).toContain("Move-KelikMouse");
-    expect(glide.ran.join(" ")).toContain("GetCursorPos");
+    expect(decodeRan(glide.ran)).toContain("Move-KelikMouse");
+    expect(decodeRan(glide.ran)).toContain("GetCursorPos");
     const drag = deps();
     expect((await executePlan({ kind: "mouse", request: "drag to the top left", target: "top left" }, drag)).ok).toBe(true);
-    expect(drag.ran.join(" ")).toContain("Move-KelikMouse");
+    expect(decodeRan(drag.ran)).toContain("Move-KelikMouse");
   });
 
   it("never enters passwords or makes payments", async () => {
@@ -144,7 +149,8 @@ describe("approved plan execution", () => {
     });
     const note = await executePlan({ kind: "open-app", request: "open Notepad", target: "Notepad" }, d);
     expect(note.ok).toBe(true);
-    expect(spawned).toContain("notepad.exe");
+    expect(d.ran.join(" ")).toContain("start");
+    expect(d.ran.join(" ")).toContain("notepad"); // shell-start: Store/UWP-safe (3.20.43)
     const noBrowser = deps({ openExternal: async () => { throw new Error("no browser"); } });
     const site = await executePlan({ kind: "open-website", request: "open youtube.com", target: "youtube.com" }, noBrowser);
     expect(site.ok).toBe(false);

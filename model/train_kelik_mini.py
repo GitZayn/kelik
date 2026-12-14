@@ -33,9 +33,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 42
-EMBED_DIM = 32
-HIDDEN_DIM = 48
-EPOCHS = 180
+EMBED_DIM = 48
+HIDDEN_DIM = 80
+EPOCHS = 150
 LR = 0.08
 WEIGHT_DECAY = 1e-4
 
@@ -221,6 +221,9 @@ TEMPLATES: dict[str, list[str]] = {
         "make my site rank higher",
         "search console shows errors",
         "i need more traffic from search",
+        "google search mein meri site kyun nahi aati",
+        "meri website google par kyun nahi dikhti",
+        "site google mein nahi aa rahi ranking theek karo",
     ],
     "settings": [
         "open settings",
@@ -331,6 +334,52 @@ TEMPLATES: dict[str, list[str]] = {
         "stop listening", "kelik stop listening", "go to sleep",
         "sunna band karo", "microphone off karo", "turn off listening",
     ],
+    "open_and_type": [
+        "open notepad and type hello", "notepad kholo hello likho",
+        "open paint and draw", "chrome kholo aur search karo",
+        "open word and type my name", "notepad khol kar hello likh do",
+        "open calculator and add numbers", "app khol kar naam likh do",
+        "open notepad then write assalam o alaikum", "paint kholo aur drawing banao",
+    ],
+    "test_mouse": [
+        "test mouse", "mouse test karo", "check the mouse",
+        "mouse chal raha hai test karo", "prove the mouse works",
+        "mouse hila kar dikhao", "test my mouse please",
+    ],
+    "test_microphone": [
+        "test my microphone", "microphone test karo", "can you hear me",
+        "mic check karo", "sun rahe ho mujhe", "test the mic",
+        "microphone chal raha hai", "awaz aa rahi hai meri",
+    ],
+    "network_devices": [
+        "show devices on my network", "network par kon hai",
+        "which devices are connected", "wifi par kitne mobile hain",
+        "scan my network", "ghar ke network devices dikhao",
+    ],
+    "take_screenshot": [
+        "take a screenshot", "screenshot lo", "screen ki photo lo",
+        "capture the screen", "screenshot banao please",
+    ],
+    "delete_file": [
+        "delete this file", "file delete karo", "remove the old notes file",
+        "recycle bin mein bhejo file ko", "delete the document please",
+    ],
+    "install_app": [
+        "install vlc", "app install karo", "install spotify please",
+        "naya software lagao pc par", "download and install zoom",
+    ],
+    "run_command": [
+        "run this command", "command chalao terminal mein",
+        "run npm install", "terminal command chalao please",
+    ],
+    "unknown_noise": [
+        "owner on a lan has leased", "gannett bowling alone",
+        "kennedy also e", "galileo and loan", "it all in loan",
+        "msn", "b", "the purple elephant dances quietly",
+        "banana window yesterday purple", "flibberty gibbet nonsense words",
+        "qwerty asdfgh zxcvbn", "um uh hmm er", "blah blah blah",
+        "random background television talking", "somebody else talking far away",
+    ],
 }
 
 PREFIXES = ["", "", "", "kelik ", "please ", "hey kelik ", "acha ", "zara "]
@@ -348,7 +397,7 @@ def build_dataset(rng: np.random.Generator):
             elif "{thing}" in t:
                 variants = [t.format(thing=x) for x in THING]
             for v in variants:
-                for _ in range(14):
+                for _ in range(22):
                     text = (rng.choice(PREFIXES) + v + rng.choice(SUFFIXES)).strip()
                     if text not in seen:
                         seen.add(text)
@@ -370,6 +419,41 @@ def build_dataset(rng: np.random.Generator):
     ]
     for text, intent in extra_rows:
         for _ in range(30):
+            rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), intent))
+
+    APPS = ["chrome","notepad","paint","paint 3d","calculator","spotify",
+            "whatsapp","edge","firefox","word","excel","file explorer",
+            "settings","terminal","youtube","gmail","powerpoint"]
+    for app in APPS:
+        for text, intent in [
+            (f"open {app}", "open_app"), (f"{app} kholo", "open_app"),
+            (f"launch {app} please", "open_app"), (f"start {app}", "open_app"),
+            (f"close {app}", "close_app"), (f"{app} band karo", "close_app"),
+            (f"shut {app}", "close_app"), (f"quit {app}", "close_app"),
+        ]:
+            for _ in range(6):
+                rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), intent))
+    SONGS = ["pasoori","tu hai kahan","kahani suno","zalima","tere bina",
+             "aadat","woh lamhe","dil diyan gallan","raataan lambiyan"]
+    for song in SONGS:
+        for text in [f"play {song}", f"{song} chalao", f"gaana chalao {song}", f"play the song {song}"]:
+            for _ in range(6):
+                rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), "play_music"))
+    MISHEARD = [
+        ("open nolan", "open_app"), ("open note land", "open_app"),
+        ("open paint three d", "open_app"), ("paint kholo", "open_app"),
+        ("clothes chrome", "close_app"), ("cloze crome", "close_app"),
+        ("place pasoori", "play_music"), ("pasori chalao", "play_music"),
+        ("mouth centre", "mouse_control"), ("double clock", "mouse_control"),
+        ("church for news", "search_web"), ("o pen chrome", "open_app"),
+        ("crome kholo", "open_app"), ("chrome band karo", "close_app"),
+        ("sun nhi raha sahi", "fix_problem"), ("mouse nhi chala raha", "fix_problem"),
+        ("model ko or bhi upgrade karo", "settings"),
+        ("free model ko upgrade karna", "settings"),
+        ("test mouse karo", "test_mouse"), ("mic test karo", "test_microphone"),
+    ]
+    for text, intent in MISHEARD:
+        for _ in range(25):
             rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), intent))
     rng.shuffle(rows)
     return rows
@@ -475,7 +559,7 @@ def main() -> None:
 
     metrics = {
         "model": "kelik-mini",
-        "version": "2.0.0",
+        "version": "3.0.0",
         "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
         "architecture": f"word+bigram embeddings ({EMBED_DIM}d) -> mean pool -> tanh hidden ({HIDDEN_DIM}) -> softmax over {len(intents)} intents",
         "datasetExamples": len(rows),
@@ -524,7 +608,7 @@ export const KELIK_MINI_B2: readonly number[] = {fmt(b2)};
 
 export const KELIK_MINI_META = {{
   name: "kelik-mini",
-  version: "2.0.0",
+  version: "3.0.0",
   parameters: {param_count},
   datasetExamples: {len(rows)},
   testAccuracy: {round(test_acc, 4)},

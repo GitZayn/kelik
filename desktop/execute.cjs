@@ -20,19 +20,25 @@ const APPS = {
     "google chrome": ["cmd.exe", ["/c", "start", "", "chrome"]],
     edge: ["cmd.exe", ["/c", "start", "", "msedge"]],
     firefox: ["cmd.exe", ["/c", "start", "", "firefox"]],
-    notepad: ["notepad.exe", []],
-    calculator: ["calc.exe", []],
-    calc: ["calc.exe", []],
-    explorer: ["explorer.exe", []],
-    "file explorer": ["explorer.exe", []],
-    files: ["explorer.exe", []],
+    // Shell-start these: on Windows 11 Notepad/Paint/Calculator
+    // are Store/UWP apps and spawning the bare .exe name fails
+    // with ENOENT (Zain's PC: "open paint" -> spawn mspaint.exe
+    // ENOENT). `cmd /c start` resolves them like the Start menu.
+    notepad: ["cmd.exe", ["/c", "start", "", "notepad"]],
+    calculator: ["cmd.exe", ["/c", "start", "", "calculator:"]],
+    calc: ["cmd.exe", ["/c", "start", "", "calculator:"]],
+    explorer: ["cmd.exe", ["/c", "start", "", "explorer"]],
+    "file explorer": ["cmd.exe", ["/c", "start", "", "explorer"]],
+    files: ["cmd.exe", ["/c", "start", "", "explorer"]],
     vscode: ["cmd.exe", ["/c", "start", "", "code"]],
     "visual studio code": ["cmd.exe", ["/c", "start", "", "code"]],
     code: ["cmd.exe", ["/c", "start", "", "code"]],
     word: ["cmd.exe", ["/c", "start", "", "winword"]],
     excel: ["cmd.exe", ["/c", "start", "", "excel"]],
     powerpoint: ["cmd.exe", ["/c", "start", "", "powerpnt"]],
-    paint: ["mspaint.exe", []],
+    paint: ["cmd.exe", ["/c", "start", "", "ms-paint:"]],
+    "paint 3d": ["cmd.exe", ["/c", "start", "", "ms-paint:"]],
+    "microsoft paint": ["cmd.exe", ["/c", "start", "", "ms-paint:"]],
     settings: ["cmd.exe", ["/c", "start", "", "ms-settings:"]],
     terminal: ["cmd.exe", ["/c", "start", "", "wt"]],
     powershell: ["cmd.exe", ["/c", "start", "", "powershell"]],
@@ -115,6 +121,27 @@ function run(execFile, file, args, timeout = 30000) {
       resolve({ ok: false, stdout: "", stderr: "", error: String(error && error.message || error) });
     }
   });
+}
+
+/**
+ * PowerShell scripts go as -EncodedCommand (UTF-16LE base64),
+ * never as a plain -Command argument: Windows command-line
+ * quoting mangles embedded quotes/$variables and the script
+ * silently never runs — that is why the mouse did not move on
+ * Zain's PC (3.20.42) while the agent host, which already
+ * encoded, worked.
+ */
+function psEncoded(script) {
+  return Buffer.from(String(script), "utf16le").toString("base64");
+}
+function runPowerShell(execFile, script, timeout = 15000) {
+  return run(execFile, "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", psEncoded(script)],
+    timeout);
+}
+function psDetail(r) {
+  const detail = String((r && (r.stderr || r.error)) || "").trim().split(/\r?\n/)[0].slice(0, 180);
+  return detail ? ` (Windows said: ${detail})` : "";
 }
 
 /**
@@ -326,7 +353,7 @@ async function executePlan(plan, deps = {}) {
         if (typeof deps.trashItem === "function") await deps.trashItem(file);
         else if (platform === "win32") {
           const esc = file.replace(/'/g, "''");
-          const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${esc}', 'OnlyErrorDialogs', 'SendToRecycleBin')`], 30000);
+          const r = await runPowerShell(execFile, `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${esc}', 'OnlyErrorDialogs', 'SendToRecycleBin')`, 30000);
           if (!r.ok) return fail(`Windows would not move ${path.basename(file)} to the Recycle Bin, so nothing was deleted.`);
         } else if (platform === "darwin") {
           const r = await run(execFile, "osascript", ["-e", `tell application "Finder" to delete POSIX file "${file.replace(/"/g, '\\"')}"`], 30000);
@@ -344,7 +371,7 @@ async function executePlan(plan, deps = {}) {
       const command = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
       if (!command) return fail("Tell me the exact command to run.");
       const shellFile = platform === "win32" ? "powershell.exe" : "/bin/sh";
-      const args = platform === "win32" ? ["-NoProfile", "-Command", command] : ["-c", command];
+      const args = platform === "win32" ? ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", psEncoded(command)] : ["-c", command];
       const r = await run(execFile, shellFile, args, 60000);
       const out = (r.stdout + r.stderr).trim().slice(0, 4000);
       await showMessage("Command finished", command, out || (r.ok ? "(no output)" : r.error));
@@ -406,6 +433,18 @@ async function executePlan(plan, deps = {}) {
         "function Move-KelikMouse([int]$tx, [int]$ty) { $p = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$p) | Out-Null; $sx = $p.X; $sy = $p.Y; $steps = 28; for ($i = 1; $i -le $steps; $i++) { $k = $i / $steps; $e = 1 - [Math]::Pow(1 - $k, 3); $x = [int]($sx + ($tx - $sx) * $e); $y = [int]($sy + ($ty - $sy) * $e); [KelikMouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 16 } }",
       ];
       let message = "Clicked where your mouse pointer is.";
+      if (/test (the )?mouse/.test(want)) {
+        // One tap proves the mouse: glide to the centre, pause,
+        // glide back to exactly where the pointer started.
+        lines.push("$start = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$start) | Out-Null");
+        lines.push("Move-KelikMouse ([int]([KelikMouse]::GetSystemMetrics(0) * 0.5)) ([int]([KelikMouse]::GetSystemMetrics(1) * 0.5))");
+        lines.push("Start-Sleep -Milliseconds 350");
+        lines.push("Move-KelikMouse $start.X $start.Y");
+        const r = await runPowerShell(execFile, lines.join("; "), 15000);
+        return r.ok
+          ? done("Mouse test done: the pointer glided to the centre of the screen and back.")
+          : fail(`Mouse test failed — the pointer did not move.${psDetail(r)}`);
+      }
       const place = /(centre|center|middle|top left|top right|bottom left|bottom right)/.exec(want);
       const dragging = /\bdrag\b/.test(want);
       if ((/\bmove\b/.test(want) || dragging) && place) {
@@ -416,13 +455,13 @@ async function executePlan(plan, deps = {}) {
         lines.push(`Move-KelikMouse ([int]([KelikMouse]::GetSystemMetrics(0) * ${frac[0]})) ([int]([KelikMouse]::GetSystemMetrics(1) * ${frac[1]}))`);
         if (dragging) {
           lines.push("Start-Sleep -Milliseconds 120; [KelikMouse]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)");
-          const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
-          return r.ok ? done(`Dragged to the ${place[1]} of the screen.`) : fail("Kelik could not drag. Nothing was dragged.");
+          const r = await runPowerShell(execFile, lines.join("; "), 15000);
+          return r.ok ? done(`Dragged to the ${place[1]} of the screen.`) : fail(`Kelik could not drag. Nothing was dragged.${psDetail(r)}`);
         }
         message = `Moved the mouse to the ${place[1]} of the screen.`;
         if (!/click/.test(want)) {
-          const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
-          return r.ok ? done(message) : fail("Kelik could not move the mouse. Nothing was moved.");
+          const r = await runPowerShell(execFile, lines.join("; "), 15000);
+          return r.ok ? done(message) : fail(`Kelik could not move the mouse. Nothing was moved.${psDetail(r)}`);
         }
         lines.push("Start-Sleep -Milliseconds 150");
         message = `Moved the mouse to the ${place[1]} and clicked.`;
@@ -433,8 +472,8 @@ async function executePlan(plan, deps = {}) {
         for (let i = 0; i < 3; i++) {
           lines.push(`[KelikMouse]::mouse_event(0x0800, 0, 0, ${down ? "4294967176" : "120"}, [IntPtr]::Zero); Start-Sleep -Milliseconds 90`);
         }
-        const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
-        return r.ok ? done(down ? "Scrolled down." : "Scrolled up.") : fail("Kelik could not scroll. Nothing was scrolled.");
+        const r = await runPowerShell(execFile, lines.join("; "), 15000);
+        return r.ok ? done(down ? "Scrolled down." : "Scrolled up.") : fail(`Kelik could not scroll. Nothing was scrolled.${psDetail(r)}`);
       }
       const clicks = /double click/.test(want) ? 2 : 1;
       const downFlag = /right click/.test(want) ? "0x0008" : "0x0002";
@@ -445,8 +484,8 @@ async function executePlan(plan, deps = {}) {
       }
       if (clicks === 2 && !place) message = "Double-clicked where your mouse pointer is.";
       if (/right click/.test(want) && !place) message = "Right-clicked where your mouse pointer is.";
-      const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
-      return r.ok ? done(message) : fail("Kelik could not click. Nothing was clicked.");
+      const r = await runPowerShell(execFile, lines.join("; "), 15000);
+      return r.ok ? done(message) : fail(`Kelik could not click. Nothing was clicked.${psDetail(r)}`);
     }
     case "open-and-type": {
       // "Open Notepad and type hello" — one everyday command,
@@ -465,11 +504,22 @@ async function executePlan(plan, deps = {}) {
     case "keyboard": {
       if (platform !== "win32") return fail("Typing for you works on Windows for now. Nothing was typed.");
       if (/\b(password|card number|cvv|otp|pin code)\b/i.test(target)) return fail("Kelik never types passwords or codes. Nothing was typed.");
-      const text = target.replace(/^type\s+/i, "").replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
-      if (!text) return fail("Tell me exactly what to type.");
+      const raw = target.replace(/^type\s+/i, "").trim();
+      if (!raw) return fail("Tell me exactly what to type.");
+      // "press enter" must press Enter, not type the word enter.
+      const KEYS = { enter: "{ENTER}", tab: "{TAB}", escape: "{ESC}", esc: "{ESC}",
+        backspace: "{BACKSPACE}", delete: "{DELETE}", space: " ",
+        "ctrl+c": "^c", "ctrl+v": "^v", "ctrl+a": "^a", "ctrl+l": "^l", "alt+tab": "%{TAB}" };
+      const press = /^press\s+(.+)$/i.exec(plan.request || "") || /^press\s+(.+)$/i.exec(raw);
+      const keyName = press ? press[1].trim().toLowerCase() : (KEYS[raw.toLowerCase()] ? raw.toLowerCase() : "");
+      const text = keyName && KEYS[keyName]
+        ? KEYS[keyName]
+        : raw.replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
       const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${text}')`;
-      const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", script], 15000);
-      return r.ok ? done("Typed it for you.") : fail("Kelik could not type that. Nothing was typed.");
+      const r = await runPowerShell(execFile, script, 15000);
+      return r.ok
+        ? done(keyName && KEYS[keyName] ? `Pressed ${keyName}.` : "Typed it for you.")
+        : fail(`Kelik could not type that. Nothing was typed.${psDetail(r)}`);
     }
     default:
       return fail("Kelik does not know how to run that yet. Nothing was done.");
@@ -479,4 +529,4 @@ async function executePlan(plan, deps = {}) {
   }
 }
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded };

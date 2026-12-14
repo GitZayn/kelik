@@ -25,7 +25,11 @@
           "heard.js",
           "speak.js",
           "kelik-mini.js",
-          "kelik-mini-weights.js"
+          "kelik-mini-weights.js",
+          "whisper.js",
+          "browser-page.js",
+          "web-answer.js",
+          "learning.js"
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
@@ -102,5 +106,5 @@
     "icon": "node make-icon.cjs",
     "prestart": "node make-icon.cjs"
   },
-  "version": "3.20.42"
+  "version": "3.20.43"
 }
