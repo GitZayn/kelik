@@ -268,6 +268,8 @@ export function classifyAction(action: string): { scope: PcScope; risk: RiskLeve
     [/\b(install|setup\.exe|msi|apt(-get)? install|brew install|winget|pip install|npm i(nstall)?\s+-g)\b/, "install.software", "installs software"],
     [/\b(sudo|powershell|cmd\.exe|terminal|shell|bash|command line|run command|exec)\b/, "terminal.run", "runs terminal commands"],
     [/\b(click|drag|mouse|scroll)\b/, "pc.mouse", "controls the mouse"],
+    [/\b(play .*song|youtube|music)\b/, "browser.use", "plays music in the browser"],
+    [/\b(devices? .*network|network devices?)\b/, "network.access", "lists devices on your network"],
     [/\b(type|typing|keyboard|press keys?|hotkey)\b/, "pc.keyboard", "types on the keyboard"],
     [/\b(screenshot|see (the )?screen|screen (view|capture)|look at (the )?screen)\b/, "pc.screen.view", "sees the screen"],
     [/\b(open|launch|start)\b.*\b(app|application|program|chrome|browser|editor|word|excel)\b/, "pc.apps.open", "opens an app"],

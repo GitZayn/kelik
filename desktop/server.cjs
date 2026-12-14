@@ -16,7 +16,7 @@
  */
 const { createServer } = require("node:http");
 
-function createKelikDesktopServer(voice, version) {
+function createKelikDesktopServer(voice, version, onApproved) {
   if (!voice || typeof voice.voiceInterfaceHtml !== "function") {
     throw new Error("Kelik desktop: voice interface module is missing. Run npm run build in the Kelik folder first.");
   }
@@ -45,6 +45,9 @@ function createKelikDesktopServer(voice, version) {
                 )
               : voice.handleVoiceUtterance(session, String(data.text ?? ""));
           session = turn.session;
+          if (turn.readyToRun && turn.plan && typeof onApproved === "function") {
+            try { onApproved(turn.plan); } catch { /* host action failed; page already answered honestly */ }
+          }
           res.writeHead(200, { "content-type": "application/json" });
           res.end(
             JSON.stringify({

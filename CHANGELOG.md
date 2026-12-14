@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.20.31] — Desktop features + Settings (2026-12-14)
+
+- Global shortcut CmdOrCtrl+Shift+K, desktop notifications, auto-update check (notify + download link, never silent install).
+- Screen capture only after permission (one screenshot, no continuous watching), mouse action plan, play a song on YouTube after permission, network devices list (name/IP/online, local ARP only).
+- Settings: voice, permissions, language, theme, model (API key reference only, raw keys refused), shortcut, privacy (local only), backup export/import, history, account.
+
 ## [3.20.30] — Kelik desktop app + tutorial (2026-12-14)
 
 - **Kelik desktop app** (`desktop/`, `kelik desktop`): Kelik Voice in its own desktop window named Kelik — tap the microphone, speak English, Kelik answers out loud, and the permission card (Allow once / This session / Always / Deny, by button or voice) still gates every PC action. The window loads the same voice interface and session logic `kelik voice-app` serves (from the Kelik build, never a copied page), served on 127.0.0.1 only; the microphone is granted only to that local page and every other permission request is denied; the renderer has no Node access; one window at a time (a second launch focuses it); simple menu and tray. An approved action is handed to the host as a plan — the app never pretends a PC action ran — and your voice session, permissions and data stay on your computer. `kelik desktop --help` explains it; when the app is not installed the command says so in plain English and points to the installer and `kelik voice-app`.

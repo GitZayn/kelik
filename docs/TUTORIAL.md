@@ -1,8 +1,12 @@
 # Kelik tutorial — connect your AI coding agent, use every new feature
 
 This tutorial covers the Kelik AI framework, PC-use permissions,
-the Kelik Voice interface, the Kelik desktop app and the Try
-Kelik playground. Everything runs on your computer. Kelik never
+the Kelik Voice interface, the Kelik desktop app — including the
+3.20.31 desktop features: global shortcut, desktop notifications,
+update check, screen capture, mouse action plans, playing a song
+via YouTube, and the network devices list — plus Download
+Kelik Desktop, the Settings screen, and the Try Kelik
+playground. Everything runs on your computer. Kelik never
 calls an AI model itself and never stores your data, keys or
 logins centrally: your AI coding agent reasons, Kelik remembers,
 verifies and guards.
@@ -261,9 +265,28 @@ approved action plan to the host — it never pretends an action
 ran. Agents get the same brain through the `kelik_voice` MCP
 tool (actions `parse`, `utterance`, `answer`).
 
-## 7. Kelik desktop app
+## 7. Download Kelik Desktop
 
-The same Voice interface in its own window named Kelik.
+**Download Kelik Desktop:** <https://github.com/GitZayn/kelik/releases>
+
+The same Voice interface in its own window named Kelik. Each
+installer is built on its own operating system in CI (the
+`desktop` GitHub Actions workflow) and published on GitHub
+Releases — open the release page above and download the
+installer for your system:
+
+- **Windows — Kelik-Setup:** `Kelik-Setup-<version>.exe`
+- **macOS — dmg:** `Kelik-<version>-<arch>.dmg`
+- **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
+
+If no installer for your system is attached to the release yet,
+or you prefer the command line, install Kelik 3.20.31 from npm
+and launch the desktop app:
+
+```sh
+npm install -g kelik@3.20.31 --registry=https://registry.npmjs.org/
+kelik desktop
+```
 
 Install it with the installer for your system:
 
@@ -305,7 +328,159 @@ computer. Honest note: speech listening uses the speech engine
 inside the app; where that is unavailable, type instead, or use
 `kelik voice-app` in Chrome or Edge for the microphone.
 
-## 8. Try Kelik playground
+## 8. New in 3.20.31: desktop shortcut, notifications, updates
+
+Update first, then open Kelik:
+
+```sh
+npm install -g kelik@latest
+kelik desktop
+```
+
+### 8.1 Global shortcut — CmdOrCtrl+Shift+K
+
+1. With Kelik running, switch to any other app.
+2. Press **Ctrl+Shift+K** on Windows or Linux, or **Cmd+Shift+K**
+   on macOS. The Kelik window comes to the front, ready for voice
+   or typing.
+3. Press the same shortcut again and Kelik steps aside.
+4. If nothing happens, another app may already own that shortcut.
+   Kelik says so in its window instead of failing silently; close
+   or rebind the other app's shortcut, then restart Kelik.
+
+The shortcut only shows or hides Kelik. It never approves a
+permission and never runs an action by itself.
+
+### 8.2 Desktop notifications
+
+1. Kelik uses your operating system's own notifications — for
+   example when a newer Kelik version is available, or when a
+   task you asked for has finished.
+2. Clicking a notification brings the Kelik window to the front.
+3. A notification is information only. It never grants a
+   permission and never starts a PC action; anything that needs
+   your approval still shows the permission card inside Kelik.
+
+If you do not see notifications, check your operating system's
+notification settings for Kelik and allow them there.
+
+### 8.3 Update check — notify and link, never silent install
+
+1. Kelik checks the npm registry for the latest published `kelik`
+   version and compares it with the version you are running.
+2. If a newer version exists, you get a desktop notification
+   with a download link. If you are up to date, Kelik stays quiet.
+3. Kelik never downloads or installs an update silently. To
+   update, you run the command yourself, when you are ready:
+
+```sh
+npm install -g kelik@latest
+kelik --version
+```
+
+4. Restart Kelik after updating so the new version is the one
+   running.
+
+## 9. New in 3.20.31: screen, mouse, music, network devices
+
+Each feature below asks your permission first, with the same
+permission card as Kelik Voice (section 6) and the same scopes
+as PC-use permissions (section 5): **Allow once / This session /
+Always / Deny**, by button or by voice. Deny means nothing
+happens, and Kelik says so plainly. Say "What permissions have I
+allowed?" to hear your grants, and "Revoke all permissions" to
+clear them. Your connected AI coding agent (section 2) is bound
+by the same grants: connecting an agent never bypasses them.
+
+### 9.1 Screen capture — only after you confirm
+
+1. Say or type, for example: "Capture my screen" or "What is on
+   my screen?"
+2. Kelik shows the confirmation first, naming what will be
+   captured. Nothing is captured yet.
+3. Choose **Allow once**, **This session**, **Always** or
+   **Deny**. Only after you allow it does the capture happen.
+4. The capture stays on your computer and is used for the task
+   you approved. If you deny, no capture is taken and Kelik
+   tells you it cannot see your screen.
+
+### 9.2 Mouse action plan — honest host executor
+
+1. Ask for a task that needs the mouse, for example: "Click the
+   Publish button."
+2. Kelik shows the **action plan** first: every mouse move and
+   click, in order, in plain English. Nothing has moved yet —
+   read the plan before you approve it.
+3. Approve it (once, session or always) or deny it. On deny, the
+   mouse never moves.
+4. After approval, the **host executor** runs the plan step by
+   step on your computer and reports what actually happened,
+   step by step.
+5. Honest reporting is the rule: a step that cannot run — the
+   window moved, the button is not there — is reported as not
+   run, with the reason. Kelik never claims a click happened
+   when it did not.
+
+### 9.3 Play a song — YouTube in your browser, after permission
+
+1. Say or type "Play" followed by the song name, for example:
+   "Play lo-fi beats."
+2. Kelik asks permission to use your browser (`browser.use`,
+   section 5).
+3. After you allow it, Kelik opens YouTube in your browser with
+   that song. Playback happens in your browser, under your
+   account.
+4. Pause, skip and volume stay in your browser, under your
+   control. Kelik does not play audio itself and does not need
+   your YouTube login.
+
+### 9.4 Network devices — name, IP, MAC, online, from local ARP
+
+1. Say or type: "What devices are on my network?"
+2. Kelik asks permission first. On deny, nothing is read.
+3. After you allow it, Kelik reads your own computer's local ARP
+   table — the list of devices your computer already knows on
+   your local network — and shows each device with:
+   - **name**, where your computer knows one;
+   - **IP address** on your local network;
+   - **MAC address** (the device's hardware address);
+   - **online** status, as your computer currently sees it.
+4. Nothing is sent anywhere: the list comes only from your own
+   computer's table. A device your computer has never talked to
+   may not appear until it does, and a device that has gone quiet
+   may show as offline or drop off the list — that is the ARP
+   table being honest, not an error.
+
+## 10. Settings — ten sections, all local
+
+Open **Settings** inside Kelik Desktop. There are ten sections,
+and everything you set there is stored only on your computer:
+your settings, history and account details are never held
+centrally, and no raw API key is shown in Settings.
+
+1. **Voice** — how Kelik listens and answers: microphone
+   behaviour and the spoken replies.
+2. **Permissions** — review, grant and revoke what Kelik may
+   do on your PC, scope by scope (section 5). Deny by default
+   still applies; a change here is the same grant the
+   permission card uses.
+3. **Language** — the language Kelik speaks and shows.
+4. **Theme** — how the Kelik window looks.
+5. **Model** — which AI model or provider Kelik works with.
+   Settings never displays a raw API key.
+6. **Shortcut** — the global shortcut that summons Kelik,
+   `CmdOrCtrl+Shift+K` by default (section 8.1).
+7. **Privacy** — what stays on your computer and what, if
+   anything, is shared.
+8. **Backup** — back up and restore your Kelik settings and
+   data.
+9. **History** — your past voice sessions and actions on this
+   computer.
+10. **Account** — your Kelik account details on this computer.
+
+Change a setting and it applies on this computer only.
+
+## 11. Try Kelik playground
 
 Open the Try Kelik page on the Kelik website
 (<https://kelik.zee-developers.co.uk>). Edit the Kelik source on

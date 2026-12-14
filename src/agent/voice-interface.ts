@@ -55,6 +55,8 @@ export type VoiceIntentKind =
   | "publish"
   | "use-login"
   | "make-payment"
+  | "play-song"
+  | "network-devices"
   | "see-screen"
   | "mouse"
   | "keyboard"
@@ -121,6 +123,8 @@ const TALK: [RegExp, VoiceIntentKind, string][] = [
 ];
 
 const PC_RULES: [RegExp, VoiceIntentKind, PcScope][] = [
+  [/\b(play|put on|listen to)\b.*\b(song|music|youtube)\b/i, "play-song", "browser.use"],
+  [/\b(devices?|who is|what is)\b.*\b(network|wifi|wi-fi|connected)\b/i, "network-devices", "network.access"],
   [/\b(delete|remove|erase|trash|wipe)\b.*\b(file|folder|document|photo|picture)\b/i, "delete-file", "files.delete"],
   [/\b(pay|payment|buy|purchase|checkout|transfer)\b/i, "make-payment", "payments.make"],
   [/\b(log ?in|sign ?in|password|my account)\b/i, "use-login", "credentials.use"],

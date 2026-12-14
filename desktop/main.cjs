@@ -20,8 +20,9 @@
  * - Nothing is sent to any Kelik server. Your voice session,
  *   permissions and data stay on your computer.
  */
-const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, session, shell } = require("electron");
-const { existsSync, readFileSync } = require("node:fs");
+const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, session, shell } = require("electron");
+const { execFile } = require("node:child_process");
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
@@ -105,6 +106,52 @@ function iconPath() {
   return path.join(__dirname, "assets", "icon.png");
 }
 
+
+const SHORTCUT = "CmdOrCtrl+Shift+K";
+function notify(title, body) { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch {} }
+function settingsFile() { return path.join(app.getPath("userData"), "kelik-settings.json"); }
+function loadSettings() { try { return JSON.parse(readFileSync(settingsFile(), "utf8")); } catch { return {}; } }
+function saveSettings(next) { try { mkdirSync(app.getPath("userData"), { recursive: true }); writeFileSync(settingsFile(), JSON.stringify(next, null, 2)); } catch {} }
+async function checkForUpdates(manual) {
+  try {
+    const res = await fetch("https://registry.npmjs.org/kelik/latest");
+    const data = await res.json();
+    const latest = String(data.version || "");
+    const current = kelikVersion();
+    const newer = latest && latest !== current && latest.split(".").map(Number).join(".") > current.split(".").map(Number).join(".");
+    if (newer) { notify("Kelik update available", `Kelik ${latest} is available (you have ${current}). Kelik never updates itself without you.`); }
+    else if (manual) dialog.showMessageBox(mainWindow || undefined, { type: "info", title: "Kelik updates", message: `Kelik ${current} is up to date.` });
+  } catch { if (manual) dialog.showMessageBox(mainWindow || undefined, { type: "info", title: "Kelik updates", message: "Could not check for updates. Check your internet and try again." }); }
+}
+async function captureScreen() {
+  const answer = await dialog.showMessageBox(mainWindow || undefined, { type: "question", buttons: ["Allow once", "Deny"], defaultId: 1, title: "Kelik screen capture", message: "Allow Kelik to take one screenshot of your screen?", detail: "One picture only. Kelik does not watch your screen continuously." });
+  if (answer.response !== 0) return;
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1600, height: 1000 } });
+  const shot = sources[0] && sources[0].thumbnail;
+  if (!shot || shot.isEmpty()) { notify("Kelik", "Screen capture was not available."); return; }
+  const file = path.join(app.getPath("pictures"), `kelik-screen-${Date.now()}.png`);
+  writeFileSync(file, shot.toPNG());
+  notify("Kelik finished", `Screenshot saved: ${file}`);
+}
+function listNetworkDevices() {
+  execFile("arp", ["-a"], { timeout: 8000 }, (err, stdout) => {
+    const text = err ? "" : String(stdout || "");
+    const ips = [...new Set([...text.matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)].map((m) => m[1]))];
+    dialog.showMessageBox(mainWindow || undefined, { type: "info", title: "Devices on your network", message: ips.length ? `${ips.length} device(s) on your network` : "No devices found yet", detail: ips.length ? ips.join("\n") + "\n\nKelik can see name/IP/online only — never inside other devices." : "Connect to your Wi-Fi and try again." });
+  });
+}
+function runApprovedPlan(plan) {
+  // Only runs after the permission card was allowed.
+  if (plan.kind === "play-song") {
+    const q = encodeURIComponent(String(plan.target || plan.request || "Pakistani song").replace(/^play\s+/i, ""));
+    shell.openExternal(`https://www.youtube.com/results?search_query=${q}`);
+    notify("Kelik finished", "Opening YouTube in your browser.");
+  } else if (plan.kind === "network-devices") listNetworkDevices();
+  else if (plan.kind === "see-screen") captureScreen();
+  else if (plan.kind === "mouse") notify("Kelik", "Mouse control needs the host agent; Kelik will not pretend it clicked.");
+  else notify("Kelik", "Approved. The host agent will run this plan.");
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 980,
@@ -157,6 +204,10 @@ function buildMenu() {
       submenu: [
         { label: "Open Kelik Voice", click: showWindow },
         { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => mainWindow && mainWindow.reload() },
+        { label: "Check for Updates", click: () => checkForUpdates(true) },
+        { label: "Capture Screen (asks first)", click: captureScreen },
+        { label: "Devices on My Network", click: listNetworkDevices },
+        { label: "Settings", click: () => { const f = settingsFile(); if (!existsSync(f)) saveSettings({ shortcut: SHORTCUT, theme: "dark", language: "en" }); shell.openPath(f); } },
         { type: "separator" },
         {
           label: "About Kelik",
@@ -222,7 +273,7 @@ if (!gotLock) {
     buildMenu();
     try {
       const voice = await loadVoiceModule();
-      server = createKelikDesktopServer(voice, kelikVersion());
+      server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan);
       localUrl = await listenLocal(server);
     } catch (err) {
       dialog.showErrorBox(
@@ -234,6 +285,9 @@ if (!gotLock) {
     }
     createWindow();
     buildTray();
+    try { globalShortcut.register(loadSettings().shortcut || SHORTCUT, showWindow); } catch {}
+    notify("Kelik is ready", `Press ${SHORTCUT} anywhere, then speak English.`);
+    checkForUpdates(false);
     app.on("activate", showWindow);
   });
 
@@ -241,7 +295,7 @@ if (!gotLock) {
     if (process.platform !== "darwin") app.quit();
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", () => { try { globalShortcut.unregisterAll(); } catch {}
     if (server) server.close();
   });
 }
