@@ -141,7 +141,7 @@ import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
-import { normalizeSettings } from "./agent/settings.js";
+import { mergeSettingsSave, normalizeSettings, redactSettings } from "./agent/settings.js";
 import { settingsHtml } from "./agent/settings-page.js";
 import { listenOnce } from "./agent/listen.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
@@ -1940,7 +1940,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
     catch { return normalizeSettings(null); }
   };
   const saveSettings = (next: unknown) => {
-    const saved = normalizeSettings(next);
+    const saved = mergeSettingsSave(loadSettings(), next);
     mkdirSync(join(homedir(), ".kelik"), { recursive: true });
     writeFileSync(settingsPath, JSON.stringify(saved, null, 2));
     return saved;
@@ -1958,7 +1958,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
     }
     if (req.method === "GET" && req.url === "/api/settings") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(loadSettings()));
+      res.end(JSON.stringify(redactSettings(loadSettings())));
       return;
     }
     if (req.method === "POST" && (req.url === "/api/settings" || req.url === "/api/listen")) {
@@ -1973,7 +1973,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
         }
         try {
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify(saveSettings(JSON.parse(body || "{}"))));
+          res.end(JSON.stringify(redactSettings(saveSettings(JSON.parse(body || "{}")))));
         } catch {
           res.writeHead(400, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: "Settings could not be saved." }));

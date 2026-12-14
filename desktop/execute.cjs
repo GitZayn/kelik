@@ -69,6 +69,33 @@ const APPS = {
   },
 };
 
+/** Process / app names for "close <app>" (graceful, never force). */
+const CLOSE_NAMES = {
+  win32: {
+    chrome: "chrome.exe", "google chrome": "chrome.exe", edge: "msedge.exe",
+    firefox: "firefox.exe", notepad: "notepad.exe", calculator: "calc.exe",
+    calc: "calc.exe", paint: "mspaint.exe", word: "winword.exe",
+    excel: "excel.exe", powerpoint: "powerpnt.exe", spotify: "spotify.exe",
+    whatsapp: "whatsapp.exe", terminal: "windowsterminal.exe",
+    powershell: "powershell.exe", cmd: "cmd.exe", vscode: "code.exe",
+    "visual studio code": "code.exe", code: "code.exe",
+    explorer: "explorer.exe", "file explorer": "explorer.exe",
+    youtube: "chrome.exe", song: "chrome.exe", music: "chrome.exe",
+  },
+  darwin: {
+    chrome: "Google Chrome", "google chrome": "Google Chrome", safari: "Safari",
+    firefox: "Firefox", calculator: "Calculator", spotify: "Spotify",
+    whatsapp: "WhatsApp", terminal: "Terminal", vscode: "Visual Studio Code",
+    code: "Visual Studio Code", settings: "System Settings",
+    youtube: "Google Chrome", song: "Google Chrome", music: "Google Chrome",
+  },
+  linux: {
+    chrome: "chrome", "google chrome": "chrome", firefox: "firefox",
+    calculator: "gnome-calculator", spotify: "spotify", code: "code",
+    vscode: "code", youtube: "chrome", song: "chrome", music: "chrome",
+  },
+};
+
 function cleanTarget(plan) {
   return String(plan.target || plan.request || "").trim();
 }
@@ -238,6 +265,39 @@ async function executePlan(plan, deps = {}) {
       const r = await launchGui(spawn, target.split(/\s+/)[0], []);
       return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this computer.`);
     }
+    case "close-app": {
+      // "Kelik, close Chrome" — graceful close (taskkill without
+      // /F sends the normal close message, so unsaved work gets
+      // its usual save prompt; Kelik never force-kills).
+      const name = target.toLowerCase()
+        .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
+        .replace(/\s+(band karo|band kar do|band kro)$/, "")
+        .trim();
+      const table = CLOSE_NAMES[platform] || {};
+      const proc = table[name];
+      const label = name === "song" || name === "music" || name === "youtube" ? "Chrome" : target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim() || name;
+      if (platform === "win32") {
+        const image = proc || (/^[a-z0-9][a-z0-9 ._-]*$/i.test(name) ? `${name.replace(/\s+/g, "")}.exe` : null);
+        if (!image) return fail("That app name has characters Kelik will not pass to Windows. Say the plain app name.");
+        if (image === "explorer.exe") return fail("Kelik will not close File Explorer — Windows needs it for the desktop and taskbar.");
+        const r = await run(execFile, "taskkill", ["/IM", image], 15000);
+        if (r.ok) return done(`Closed ${label}.`);
+        if (/not found|no running|not running/i.test(r.stderr + r.stdout + r.error)) {
+          return done(`${label} was not running, so there was nothing to close.`);
+        }
+        return fail(`I could not close ${label}. It may be asking to save something — check its window.`);
+      }
+      if (platform === "darwin") {
+        const app = proc || target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim();
+        if (/["\\]/.test(app)) return fail("That app name has characters Kelik will not pass to macOS. Say the plain app name.");
+        const r = await run(execFile, "osascript", ["-e", `tell application "${app}" to quit`], 15000);
+        return r.ok ? done(`Closed ${label}.`) : fail(`I could not close ${label}. It may not be running, or it is asking to save something.`);
+      }
+      const procName = proc || name.split(/\s+/)[0];
+      if (!/^[a-z0-9._-]+$/i.test(procName)) return fail("That app name has characters Kelik will not pass to the system. Say the plain app name.");
+      const r = await run(execFile, "pkill", ["-x", procName], 15000);
+      return r.ok ? done(`Closed ${label}.`) : done(`${label} was not running, so there was nothing to close.`);
+    }
     case "read-file": {
       const file = findFile(fs, home, target);
       if (!file) return fail(`I could not find “${target}” in your home, Documents, Desktop or Downloads.`);
@@ -333,13 +393,43 @@ async function executePlan(plan, deps = {}) {
       return fail("Network device listing is not available here.");
     case "mouse": {
       if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
-      const script = [
-        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); }'",
-        "[KelikMouse]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)",
-        "[KelikMouse]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)",
-      ].join("; ");
-      const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", script], 15000);
-      return r.ok ? done("Clicked where your mouse pointer is.") : fail("Kelik could not click. Nothing was clicked.");
+      // "click", "double click", "right click", "scroll down/up",
+      // "move the mouse to the centre / top left / bottom right".
+      const want = `${plan.request || ""} ${target}`.toLowerCase();
+      const lines = [
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); }'",
+      ];
+      let message = "Clicked where your mouse pointer is.";
+      const place = /(centre|center|middle|top left|top right|bottom left|bottom right)/.exec(want);
+      if (/\bmove\b/.test(want) && place) {
+        const frac = { centre: [0.5, 0.5], center: [0.5, 0.5], middle: [0.5, 0.5],
+          "top left": [0.05, 0.05], "top right": [0.95, 0.05],
+          "bottom left": [0.05, 0.95], "bottom right": [0.95, 0.95] }[place[1]];
+        lines.push(`[KelikMouse]::SetCursorPos([int]([KelikMouse]::GetSystemMetrics(0) * ${frac[0]}), [int]([KelikMouse]::GetSystemMetrics(1) * ${frac[1]})) | Out-Null`);
+        message = `Moved the mouse to the ${place[1]} of the screen.`;
+        if (!/click/.test(want)) {
+          const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
+          return r.ok ? done(message) : fail("Kelik could not move the mouse. Nothing was moved.");
+        }
+        message = `Moved the mouse to the ${place[1]} and clicked.`;
+      }
+      if (/scroll (down|up)/.test(want)) {
+        const down = /scroll down/.test(want);
+        lines.push(`[KelikMouse]::mouse_event(0x0800, 0, 0, ${down ? "4294967176" : "120"}, [IntPtr]::Zero)`);
+        const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
+        return r.ok ? done(down ? "Scrolled down." : "Scrolled up.") : fail("Kelik could not scroll. Nothing was scrolled.");
+      }
+      const clicks = /double click/.test(want) ? 2 : 1;
+      const downFlag = /right click/.test(want) ? "0x0008" : "0x0002";
+      const upFlag = /right click/.test(want) ? "0x0010" : "0x0004";
+      for (let i = 0; i < clicks; i++) {
+        lines.push(`[KelikMouse]::mouse_event(${downFlag}, 0, 0, 0, [IntPtr]::Zero)`);
+        lines.push(`[KelikMouse]::mouse_event(${upFlag}, 0, 0, 0, [IntPtr]::Zero)`);
+      }
+      if (clicks === 2) message = "Double-clicked where your mouse pointer is.";
+      if (/right click/.test(want)) message = "Right-clicked where your mouse pointer is.";
+      const r = await run(execFile, "powershell.exe", ["-NoProfile", "-Command", lines.join("; ")], 15000);
+      return r.ok ? done(message) : fail("Kelik could not click. Nothing was clicked.");
     }
     case "keyboard": {
       if (platform !== "win32") return fail("Typing for you works on Windows for now. Nothing was typed.");
@@ -357,4 +447,4 @@ async function executePlan(plan, deps = {}) {
   }
 }
 
-module.exports = { executePlan, findFile, APPS };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES };

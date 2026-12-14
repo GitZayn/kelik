@@ -17,7 +17,7 @@
  */
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "open-website" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "close-app" | "open-website" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */

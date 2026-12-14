@@ -21,6 +21,7 @@ export interface KelikSettings {
         provider: string;
         name: string;
         apiKeyReference?: string;
+        apiKey?: string;
     };
     shortcut: string;
     privacy: {
@@ -47,5 +48,18 @@ export declare function addHistory(s: KelikSettings, request: string, reply: str
 export declare function clearHistory(s: KelikSettings): KelikSettings;
 /** Backup = one JSON file the user owns. Restore validates everything. */
 export declare function exportSettings(s: KelikSettings): string;
+/** What the settings page/API may see: never the key itself. */
+export declare function redactSettings(s: KelikSettings): KelikSettings & {
+    model: KelikSettings["model"] & {
+        apiKeySaved: boolean;
+        apiKeyHint?: string;
+    };
+};
+/**
+ * Merge a settings-page save with what is stored: a blank key
+ * field keeps the saved key, "__REMOVE__" deletes it, a pasted
+ * key replaces it.
+ */
+export declare function mergeSettingsSave(current: KelikSettings, incoming: unknown): KelikSettings;
 export declare function importSettings(json: string): KelikSettings;
 export declare const SETTINGS_SECTIONS: readonly ["Voice", "Permissions", "Language", "Theme", "Model", "Shortcut", "Privacy", "Backup", "History", "Account"];

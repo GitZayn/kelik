@@ -1,9 +1,11 @@
 /**
  * Kelik Settings (3.20.31): voice, permissions, language, theme,
  * model, shortcut, privacy, backup, history and account — one
- * validated, local-only settings value. No secrets are stored:
- * a model API key is only ever a reference name, never the key.
- * Nothing leaves the user's computer.
+ * validated, local-only settings value. A model API key the
+ * user pastes is stored only in this file on their own
+ * computer: never sent to Kelik, never in a settings backup,
+ * and never shown back by the settings API (only "saved" +
+ * last 4). Nothing leaves the user's computer.
  */
 import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
 import { PC_SCOPES } from "./permissions.js";
@@ -53,8 +55,10 @@ export function normalizeSettings(input) {
         model: {
             provider: typeof m.provider === "string" ? m.provider : "",
             name: typeof m.name === "string" ? m.name : "",
-            // Only a reference name (e.g. an env var name) — a raw key is refused.
             apiKeyReference: typeof m.apiKeyReference === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(m.apiKeyReference) ? m.apiKeyReference : undefined,
+            // The user's own key, local file only (see header). The
+            // settings API redacts it; backups never contain it.
+            apiKey: typeof m.apiKey === "string" && /^[\x21-\x7e]{8,300}$/.test(m.apiKey.trim()) ? m.apiKey.trim() : undefined,
         },
         shortcut: typeof s.shortcut === "string" && isValidShortcut(s.shortcut) ? s.shortcut : KELIK_SHORTCUT,
         privacy: { telemetry: pr.telemetry === true, screenCapture: pr.screenCapture === true, saveHistory: pr.saveHistory !== false, localOnly: true },
@@ -84,7 +88,30 @@ export function addHistory(s, request, reply, at = Date.now()) {
 export function clearHistory(s) { return { ...s, history: [] }; }
 /** Backup = one JSON file the user owns. Restore validates everything. */
 export function exportSettings(s) {
-    return JSON.stringify({ kelikSettingsBackup: 1, exportedAt: new Date().toISOString(), settings: normalizeSettings(s) }, null, 2);
+    const clean = normalizeSettings(s);
+    delete clean.model.apiKey; // a backup may be shared; the key never travels
+    return JSON.stringify({ kelikSettingsBackup: 1, exportedAt: new Date().toISOString(), settings: clean }, null, 2);
+}
+/** What the settings page/API may see: never the key itself. */
+export function redactSettings(s) {
+    const clean = normalizeSettings(s);
+    const key = clean.model.apiKey;
+    delete clean.model.apiKey;
+    return { ...clean, model: { ...clean.model, apiKeySaved: Boolean(key), ...(key ? { apiKeyHint: `••••${key.slice(-4)}` } : {}) } };
+}
+/**
+ * Merge a settings-page save with what is stored: a blank key
+ * field keeps the saved key, "__REMOVE__" deletes it, a pasted
+ * key replaces it.
+ */
+export function mergeSettingsSave(current, incoming) {
+    const next = normalizeSettings(incoming);
+    const raw = incoming?.model?.apiKey;
+    if (raw === "__REMOVE__")
+        delete next.model.apiKey;
+    else if (!next.model.apiKey && current.model.apiKey)
+        next.model.apiKey = current.model.apiKey;
+    return next;
 }
 export function importSettings(json) {
     const parsed = JSON.parse(json);

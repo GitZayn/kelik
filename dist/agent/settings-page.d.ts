@@ -6,6 +6,8 @@
  * JSON file in whatever editor owned .json (VS Code for many
  * people). Settings now open here, inside Kelik, and save through
  * the local server. Everything stays on the user's computer; a
- * model API key is only ever a reference name, never the key.
+ * pasted model API key is saved only in the local settings
+ * file, shown back only as "saved ••••last4", and never put
+ * in a settings backup.
  */
 export declare function settingsHtml(version?: string): string;

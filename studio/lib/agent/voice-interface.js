@@ -24,7 +24,7 @@ function clean(text) {
     return text
         .trim()
         .replace(/\s+/g, " ")
-        .replace(/^(hey |hi |hello )?(kelik[, ]*)?/i, "")
+        .replace(/^(hey |hi |hello )?(kelik|kelic|kelick|kellik|ke lick|ke leak|kalik)[, ]*/i, "")
         .replace(/^(please |can you |could you |would you |will you |i want you to |i need you to |i would like you to |go ahead and )/i, "")
         .replace(/^please /i, "")
         .replace(/[.!?]+$/, "")
@@ -32,13 +32,16 @@ function clean(text) {
 }
 const TALK = [
     [/^(hi|hello|hey|good (morning|afternoon|evening))\b/i, "greeting", "Hello. I am Kelik. Tell me what you would like me to do."],
-    [/^(stop|cancel|never mind|forget it|be quiet)\b/i, "stop", "Okay, stopped. Nothing is running."],
+    [/^(stop|cancel|never mind|forget it|be quiet)\b(?!\s+(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel|song|music)\b)/i, "stop", "Okay, stopped. Nothing is running."],
     [/\b(what can you do|help|how do i|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, create a website for my bakery, read the file notes.txt, or publish my website. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
     [/\b(what are you doing|status|are you (working|busy))\b/i, "status", "I am listening. Say Kelik, then tell me what to do."],
     [/\b(what permissions|which permissions|show (my )?permissions|what have i allowed)\b/i, "list-permissions", ""],
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
 ];
 const PC_RULES = [
+    [/\b(close|quit|shut( down)?|exit)\b/i, "close-app", "pc.apps.open"],
+    [/\bstop\s+(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel|the song|song|music)\b/i, "close-app", "pc.apps.open"],
+    [/\b(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel)\b.*\b(band karo|band kar do|band kro)\b/i, "close-app", "pc.apps.open"],
     [/\b(play|put on|listen to)\b.*\b(song|music|youtube)\b/i, "play-song", "browser.use"],
     [/^(play|put on)\s+.+/i, "play-song", "browser.use"],
     [/\b(devices?|who is|what is)\b.*\b(network|wifi|wi-fi|connected)\b/i, "network-devices", "network.access"],
@@ -52,9 +55,9 @@ const PC_RULES = [
     [/\b(click|drag|scroll|move the mouse)\b/i, "mouse", "pc.mouse"],
     [/\b(type|write .* in the|press)\b.*\b(key|keyboard|enter|tab)\b/i, "keyboard", "pc.keyboard"],
     [/\b(create|make|build|design)\b.*\b(website|web site|site|page|shop|store)\b/i, "create-website", "files.write"],
-    [/\b(search|google|find online|look up)\b/i, "search-web", "browser.use"],
+    [/\b(search|google(?! chrome)|find online|look up)\b/i, "search-web", "browser.use"],
     [/\b(open|go to|visit|browse)\b.*\b(website|site|page|www\.|https?:|\.com|\.co\.uk|\.org|\.net)\b/i, "open-website", "browser.use"],
-    [/\b(open|launch|start)\b/i, "open-app", "pc.apps.open"],
+    [/\b(open|launch|start|kholo)\b/i, "open-app", "pc.apps.open"],
     [/\b(read|show|open|list)\b.*\b(file|folder|document|notes)\b/i, "read-file", "files.read"],
     [/\b(write|save|create|edit|change|rename|move|copy)\b.*\b(file|folder|document|note)\b/i, "write-file", "files.write"],
     [/\btype\b/i, "keyboard", "pc.keyboard"],
@@ -74,7 +77,10 @@ function targetOf(kind, text) {
     const file = /\b([\w][\w .-]*\.(?:txt|md|docx?|pdf|xlsx?|csv|kelik|html|css|js|json|png|jpe?g))\b/i.exec(text);
     if (file)
         return file[1].trim();
-    const after = /\b(?:open|launch|start|install|publish|deploy|search(?: for)?|google|delete|remove|read|create|make|build)\s+(?:the\s+|a\s+|my\s+)?(.+)$/i.exec(text);
+    const band = /\b(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel)\b.*\bband (karo|kar do|kro)\b/i.exec(text);
+    if (band)
+        return band[1];
+    const after = /\b(?:open|close|quit|shut(?: down)?|exit|stop|launch|start|kholo|install|publish|deploy|search(?: for)?|google|delete|remove|read|create|make|build)\s+(?:the\s+|a\s+|my\s+)?(.+)$/i.exec(text);
     if (after)
         return after[1].trim().slice(0, 80);
     return undefined;
@@ -147,7 +153,7 @@ function finish(session, heard, reply, plan, extra = {}) {
  * by the executor.
  */
 export const NO_PERMISSION_KINDS = new Set([
-    "play-song", "open-app", "open-website", "search-web",
+    "play-song", "open-app", "close-app", "open-website", "search-web",
     "create-website", "read-file", "write-file", "network-devices",
 ]);
 export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
@@ -325,14 +331,16 @@ function handleHeard(raw){
     return send({answer:/^(no|nope|deny|don|do not|not now)/.test(lower)?"deny":"once"},text);
   }
   var wake=wakeWord().toLowerCase();
-  var idx=lower.indexOf(wake);
+  var wakeMatch=new RegExp("\\b("+wake.replace(/[^a-z0-9 ]/g,"")+"|kelic|kelick|kellik|kellick|ke lick|ke leak|kalik|keelik)\\b").exec(lower);
+  var idx=wakeMatch?wakeMatch.index:-1;
+  var wakeLen=wakeMatch?wakeMatch[0].length:wake.length;
   if(awaitingCommand){
     awaitingCommand=false;
     if(/stop listening|turn off|go to sleep/.test(lower)){stopContinuous();return Promise.resolve()}
     return ask(text);
   }
   if(idx===-1)return Promise.resolve(); // background speech: ignore, keep listening
-  var command=text.slice(idx+wake.length).replace(/^[\s,.:;!-]+/,"").trim();
+  var command=text.slice(idx+wakeLen).replace(/^[\s,.:;!-]+/,"").trim();
   if(!command){awaitingCommand=true;statusEl.textContent="Yes? Tell me what to do.";return speak("Yes?")}
   if(/^(stop listening|turn off|go to sleep)\b/i.test(command)){stopContinuous();return Promise.resolve()}
   return ask(command);
@@ -345,11 +353,11 @@ function browserListenOnce(){
   return new Promise(function(resolve){
     if(!Recognition){resolve({unavailable:true,error:"This browser cannot listen. Use the Kelik desktop app on Windows, Chrome or Edge, or type below."});return}
     if(!rec){
-      rec=new Recognition();rec.interimResults=true;rec.continuous=false;
+      rec=new Recognition();rec.interimResults=true;rec.continuous=false;try{rec.maxAlternatives=5}catch(e){}
     }
     rec.lang=voicePrefs.language||"${VOICE_INTERFACE_LANG}";
     var finalText="";
-    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++)text+=e.results[i][0].transcript;heardEl.textContent="You said: "+text;if(e.results[e.results.length-1].isFinal)finalText=text.trim()};
+    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++){var best=e.results[i][0],bestScore=-1;for(var j=0;j<e.results[i].length;j++){var alt=e.results[i][j],score=(alt.confidence||0)+(/\b(kelik|kelic|kelick|ke lick)\b/i.test(alt.transcript)?0.35:0)+(/\b(open|close|shut|play|chrome|youtube|website|search|stop listening)\b/i.test(alt.transcript)?0.2:0);if(score>bestScore){bestScore=score;best=alt}}text+=best.transcript}heardEl.textContent="You said: "+text;if(e.results[e.results.length-1].isFinal)finalText=text.trim()};
     rec.onend=function(){recRunning=false;resolve(finalText?{text:finalText}:{noSpeech:true})};
     rec.onerror=function(e){
       recRunning=false;
@@ -386,7 +394,7 @@ function listenLoop(){
       if(!continuous){loopRunning=false;return}
       if(out.blocked){continuous=false;setMicLabel();statusEl.textContent=out.error;loopRunning=false;return}
       var p=out.text?handleHeard(out.text):Promise.resolve();
-      return p.then(function(){setTimeout(step,150)});
+      return p.then(function(){setTimeout(step,50)});
     }).catch(function(){setTimeout(step,600)});
   }
   step();

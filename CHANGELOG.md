@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.39] — Hearing accuracy, close Chrome, mouse, API key in Settings (2026-12-14)
+
+- **Voice hearing fixed on Windows** ("kam kar raha hai sun nhi raha" / "bolo kuch sunta kuch hai"): free dictation alone mangled short commands and the wake word. Kelik now also loads a Kelik command grammar (known phrases like "close Chrome" plus verb-then-dictation like "play <song>"), lowers the confidence-rejection threshold so quiet/accented speech is not thrown away, keeps the recognizer listening longer between utterances (fewer deaf restarts), and chooses among the recognizer's alternates by confidence + Kelik-command fit instead of blindly taking the top guess. Wake-word mis-hearings (kelic, ke lick) and app-name mis-hearings (crome, you tube, clothes chrome) are understood, in the desktop app and in Chrome/Edge (`kelik voice-app`, which now uses recognition alternates too). Very-low-confidence noise with no known Kelik word is ignored instead of acted on.
+- **"Kelik, close Chrome" works**: close/shut/quit/stop <app> and "<app> band karo" close the app gracefully (Windows `taskkill` without force, so save prompts still appear; never force-kill), with no permission card like other everyday actions. If the app was not running, Kelik says so plainly. File Explorer is refused with a reason.
+- **Mouse control**: click, double click, right click, scroll up/down, and "move the mouse to the centre / top left / top right / bottom left / bottom right" (optionally "…and click") on Windows, after the usual once-only permission for risky actions.
+- **API key in Settings**: Model settings now have a password API key field (Gemini and Groq free keys listed). The key is saved only in the local settings file on your own computer — never sent to Kelik, never shown back by the settings API (only "saved ••••last4"), never included in a settings backup, removable with one tick, and a blank field keeps the saved key.
+
 ## [3.20.38] — Alexa-style voice: always listening, songs play (2026-12-14)
 
 - Continuous listening with wake word: say "Kelik, play Pasoori" any time — no tap. Background speech without the wake word is ignored; "Kelik, stop listening" turns the microphone off. Settings → Voice has Always listening + Wake word.

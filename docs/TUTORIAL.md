@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.38 from npm
+or you prefer the command line, install Kelik 3.20.39 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.38 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.39 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -539,7 +539,7 @@ The plus button, menu and words are identical in localhost Studio and hosted Stu
 Two real fixes:
 
 1. **Voice hears you on Windows.** The desktop app used the browser speech API, which inside Electron has no speech service behind it — it failed silently and Kelik heard nothing. Kelik now listens with the speech recognizer built into Windows (the same engine as Windows dictation): free, offline, no key. Tap the microphone, speak English, and Kelik answers. If Kelik still cannot hear, check Windows Settings → Privacy and security → Microphone → allow desktop apps to use your microphone. On macOS/Linux, use `kelik voice-app` in Chrome or Edge, or type.
-2. **Settings open inside Kelik.** The Settings menu used to open the raw settings JSON file in your default editor (VS Code for many people). Now it opens a graphical Settings page in the Kelik window: Voice (language, speed, pitch, answers out loud), Permissions, Language, Theme, Model (provider picker — Kelik Mini free and offline by default, or OpenAI / Anthropic / Google / Azure with only an API key reference name stored, never the key), Shortcut, Privacy, Backup (download/restore), History and Account. Click **Save settings** and it applies on this computer only. The voice page also has a **Settings** link at the top.
+2. **Settings open inside Kelik.** The Settings menu used to open the raw settings JSON file in your default editor (VS Code for many people). Now it opens a graphical Settings page in the Kelik window: Voice (language, speed, pitch, answers out loud), Permissions, Language, Theme, Model (provider picker — Kelik Mini free and offline by default, or OpenAI / Anthropic / Google / Azure with an API key field saved only in the local settings file on your own computer — never sent to Kelik, never shown back, never in a backup), Shortcut, Privacy, Backup (download/restore), History and Account. Click **Save settings** and it applies on this computer only. The voice page also has a **Settings** link at the top.
 
 
 ## 18. New in 3.20.36: real execution + permission once only
@@ -553,3 +553,11 @@ When you allow a voice action, Kelik now really runs it on your PC and reports t
 - **Never** — Kelik never types passwords, logs in as you, or makes payments, even if you ask.
 
 **Permission once only:** the card has only **Allow once** and **Deny**. The grant is spent the moment the action runs, and Kelik asks again next time — even if you say "always allow". No standing permission.
+
+
+### Voice hearing, close apps, mouse, and your API key (3.20.39)
+
+1. **Kelik hears commands better on Windows.** Say "Kelik, close Chrome" — the recognizer is now biased toward Kelik commands, checks its alternate guesses, and understands wake-word mis-hearings like "kelic". Everyday actions still run with no permission card.
+2. **Close apps by voice.** "Close Chrome", "shut Spotify", "Chrome band karo" — Kelik closes the app gracefully (save prompts still appear; it never force-kills). If the app was not running, Kelik says so.
+3. **Mouse by voice (Windows).** After the once-only permission: "click", "double click", "right click", "scroll down", "move the mouse to the centre".
+4. **Save your model API key.** Settings → Model → paste your key (Gemini and Groq offer free keys) → Save settings. The key stays in the local settings file on your computer only: Kelik never receives it, the page only ever shows "saved ••••last4", backups never contain it, and ticking "Remove the saved API key" deletes it.

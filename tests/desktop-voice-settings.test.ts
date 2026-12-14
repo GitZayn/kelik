@@ -64,7 +64,9 @@ describe("Settings page inside Kelik", () => {
     }
     expect(html).toContain("Kelik Mini (free, offline, built in)");
     expect(html).toContain("API key reference name");
-    expect(html).toContain("never the key itself");
+    expect(html).toContain("never sent to Kelik");
+    expect(html).toContain('id="apiKey"');
+    expect(html).toContain('type="password"');
     expect(html).toContain("Save settings");
     expect(html).toContain('href="/"');
   });

@@ -30,6 +30,33 @@ function readBody(req, done) {
   req.on("end", () => done(body));
 }
 
+/**
+ * The saved model API key lives only in the local settings
+ * file. The settings API never returns it — only whether one
+ * is saved and its last 4 characters.
+ */
+function redactSettings(settings) {
+  const copy = JSON.parse(JSON.stringify(settings || {}));
+  const key = copy.model && copy.model.apiKey;
+  if (copy.model) {
+    delete copy.model.apiKey;
+    copy.model.apiKeySaved = Boolean(key);
+    if (key) copy.model.apiKeyHint = "••••" + String(key).slice(-4);
+  }
+  return copy;
+}
+
+/** Blank key field keeps the saved key; "__REMOVE__" deletes it. */
+function mergeApiKey(current, incoming) {
+  const next = incoming && typeof incoming === "object" ? incoming : {};
+  next.model = next.model && typeof next.model === "object" ? next.model : {};
+  if (next.model.apiKey === "__REMOVE__") delete next.model.apiKey;
+  else if (!next.model.apiKey && current && current.model && current.model.apiKey) {
+    next.model.apiKey = current.model.apiKey;
+  }
+  return next;
+}
+
 function json(res, status, value) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(value));
@@ -56,14 +83,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       return;
     }
     if (req.method === "GET" && req.url === "/api/settings" && options.settings) {
-      json(res, 200, options.settings.load());
+      json(res, 200, redactSettings(options.settings.load()));
       return;
     }
     if (req.method === "POST" && req.url === "/api/settings" && options.settings) {
       readBody(req, async (body) => {
         try {
-          const saved = options.settings.save(JSON.parse(body || "{}"));
-          json(res, 200, saved);
+          const saved = options.settings.save(mergeApiKey(options.settings.load(), JSON.parse(body || "{}")));
+          json(res, 200, redactSettings(saved));
         } catch {
           json(res, 400, { error: "Settings could not be saved." });
         }
@@ -149,4 +176,4 @@ function listenLocal(server) {
   });
 }
 
-module.exports = { createKelikDesktopServer, listenLocal };
+module.exports = { createKelikDesktopServer, listenLocal, redactSettings, mergeApiKey };

@@ -6,7 +6,9 @@
  * JSON file in whatever editor owned .json (VS Code for many
  * people). Settings now open here, inside Kelik, and save through
  * the local server. Everything stays on the user's computer; a
- * model API key is only ever a reference name, never the key.
+ * pasted model API key is saved only in the local settings
+ * file, shown back only as "saved ••••last4", and never put
+ * in a settings backup.
  */
 
 export function settingsHtml(version = ""): string {
@@ -91,15 +93,20 @@ export function settingsHtml(version = ""): string {
     <option value="">Kelik Mini (free, offline, built in)</option>
     <option value="openai">OpenAI</option>
     <option value="anthropic">Anthropic (Claude)</option>
-    <option value="google">Google (Gemini)</option>
+    <option value="google">Google (Gemini — free API key available)</option>
+    <option value="groq">Groq (free API key available)</option>
     <option value="azure">Azure</option>
     <option value="other">Other</option>
   </select>
   <label for="modelName">Model name</label>
   <input id="modelName" placeholder="e.g. the model name from your provider">
-  <label for="apiKeyReference">API key reference name</label>
+  <label for="apiKey">API key</label>
+  <input id="apiKey" type="password" autocomplete="off" placeholder="Paste your API key">
+  <p class="hint" id="apiKeyHint">Saved only on this computer, in Kelik's local settings file. It is never sent to Kelik, never shown back, and never included in a settings backup. Leave blank to keep the saved key.</p>
+  <label class="check"><input id="apiKeyRemove" type="checkbox"> Remove the saved API key</label>
+  <label for="apiKeyReference">API key reference name (optional)</label>
   <input id="apiKeyReference" placeholder="e.g. OPENAI_API_KEY">
-  <p class="hint">Only the reference name is stored here — never the key itself. Kelik Mini needs no key and no internet. Other providers may be free or paid; heavy reasoning uses the model you choose.</p>
+  <p class="hint">Kelik Mini needs no key and no internet. Gemini and Groq offer free API keys; other providers may be paid. Heavy reasoning uses the model you choose.</p>
 </section>
 
 <section><h2>Shortcut</h2>
@@ -146,7 +153,7 @@ function fill(s){S=s;
   el("defaultDuration").value=s.permissions.defaultDuration;el("askEveryTime").checked=s.permissions.askEveryTime;
   el("language").value=s.language;el("theme").value=s.theme;
   el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";
-  el("apiKeyReference").value=s.model.apiKeyReference||"";
+  el("apiKeyReference").value=s.model.apiKeyReference||"";el("apiKey").value="";el("apiKeyRemove").checked=false;el("apiKeyHint").textContent=s.model.apiKeySaved?("API key saved on this computer ("+(s.model.apiKeyHint||"••••")+"). Paste a new key to replace it, or tick remove. It is never sent to Kelik and never in a backup."):"No API key saved yet. It will be saved only on this computer, never sent to Kelik, and never included in a settings backup.";
   el("shortcut").value=s.shortcut;
   el("telemetry").checked=s.privacy.telemetry;el("screenCapture").checked=s.privacy.screenCapture;el("saveHistory").checked=s.privacy.saveHistory;
   el("accountName").value=s.account.name||"";el("accountEmail").value=s.account.email||"";
@@ -159,7 +166,7 @@ function collect(){return{version:1,
   voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:el("continuous").checked,wakeWord:el("wakeWord").value},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   language:el("language").value,theme:el("theme").value,
-  model:{provider:el("modelProvider").value,name:el("modelName").value,apiKeyReference:el("apiKeyReference").value||undefined},
+  model:{provider:el("modelProvider").value,name:el("modelName").value,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},
@@ -171,7 +178,7 @@ el("saveBtn").addEventListener("click",function(){save()});
 el("theme").addEventListener("change",applyTheme);
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:collect()},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){

@@ -1,16 +1,28 @@
 /**
- * Native listening for Kelik Voice (3.20.35).
+ * Native listening for Kelik Voice (3.20.35, hearing accuracy
+ * 3.20.39).
  *
  * Why this exists: the desktop app is Electron. Chromium's Web
  * Speech recognition (webkitSpeechRecognition) exists as an
  * object in Electron but has no speech service behind it — it
- * fails with a "network" error and Kelik hears nothing. That was
- * the real "voice not hearing" bug.
+ * fails with a "network" error and Kelik hears nothing.
  *
  * The fix uses the speech recognizer already built into Windows
  * (System.Speech, the same engine Windows dictation uses): free,
- * offline, no key, no download. Kelik runs it only when the user
- * taps the microphone, for one utterance, then it exits.
+ * offline, no key, no download.
+ *
+ * Hearing accuracy (Zain: "bolo kuch sunta kuch hai" / "kam kar
+ * raha hai sun nhi raha"): plain DictationGrammar alone is weak
+ * on short commands, app names and the wake word "Kelik", so
+ * 3.20.39 also loads a Kelik command grammar (known phrases +
+ * verb-then-dictation, e.g. "close Chrome", "play <song>"),
+ * lowers the confidence-rejection threshold so quiet/accented
+ * speech is not thrown away, returns the recognizer's
+ * alternates with confidence, and picks the alternate that
+ * actually looks like a Kelik command instead of blindly taking
+ * the top guess. Common mis-hearings (kelic, crome, you tube)
+ * are normalised. Background speech still needs the wake word
+ * in the page, so hearing more does not mean acting on noise.
  *
  * macOS/Linux have no built-in command-line dictation engine, so
  * listenOnce reports native-unavailable there and the page falls
@@ -18,38 +30,166 @@
  */
 import { execFile } from "node:child_process";
 /**
+ * Phrases the Windows recognizer is biased toward. Short known
+ * commands are exactly what free dictation mangles ("close
+ * Chrome" -> "clothes chrome"), so they get their own grammar.
+ * Plain words/spaces only — they are embedded in the script.
+ */
+export const KELIK_COMMAND_PHRASES = [
+    "kelik", "hey kelik", "hello kelik", "kelik stop listening",
+    "stop listening", "yes", "no", "allow", "deny", "okay",
+    "open chrome", "close chrome", "open google chrome", "close google chrome",
+    "shut chrome", "close the chrome", "open edge", "close edge",
+    "open firefox", "close firefox", "open youtube", "close youtube",
+    "open notepad", "close notepad", "open calculator", "close calculator",
+    "open spotify", "close spotify", "open whatsapp", "close whatsapp",
+    "open settings", "close settings", "open terminal", "close terminal",
+    "open file explorer", "close file explorer", "open paint", "close paint",
+    "open word", "close word", "open excel", "close excel",
+    "play a song", "play song", "play music", "play a pakistani song",
+    "create a website", "create website", "make a website",
+    "search google", "what can you do", "help",
+];
+/** Verbs that start a command; the rest is free dictation. */
+export const KELIK_COMMAND_VERBS = [
+    "kelik open", "kelik close", "kelik play", "kelik search",
+    "kelik create", "kelik make", "open", "close", "shut", "quit",
+    "play", "put on", "listen to", "search", "google", "create",
+    "make", "build", "read", "write", "delete", "publish",
+];
+/**
+ * Fix the mis-hearings Windows dictation makes on Kelik's own
+ * words, so "kelic, close crome" still works. Only well-known
+ * names are touched; song titles and free text pass through.
+ */
+export function normalizeHeardText(raw) {
+    return String(raw ?? "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .replace(/\b(kelik|ke lick|ke leak|kelic|kelick|kellik|kellick|kalik|keelik)\b/gi, "Kelik")
+        .replace(/\b(crome|krome|chrom|chrome browser)\b/gi, "Chrome")
+        .replace(/\byou tube\b/gi, "YouTube")
+        .replace(/\bnote pad\b/gi, "Notepad")
+        .replace(/\bwhats app\b/gi, "WhatsApp")
+        .replace(/\bfile explore\b/gi, "File Explorer")
+        .replace(/\bclothes (chrome|edge|firefox|youtube|notepad|spotify|whatsapp)\b/gi, "close $1")
+        .replace(/\b(open|close|shut|quit) (the )?(google )?chrome\b/gi, "$1 Chrome")
+        .trim();
+}
+const KNOWN_WORDS = /\b(kelik|open|close|shut|quit|play|song|music|chrome|youtube|edge|firefox|notepad|calculator|spotify|whatsapp|settings|terminal|website|search|google|create|make|build|read|write|delete|publish|stop listening|yes|no|allow|deny|help)\b/i;
+/**
+ * Pick the alternate that is most likely what was meant: the
+ * recognizer's confidence, plus a bonus when the words look
+ * like a Kelik command (wake word, known verb/app). This is
+ * what fixes "bolo kuch sunta kuch hai" when the right words
+ * were the recognizer's second guess.
+ */
+export function chooseBestTranscript(alternates) {
+    let best = null;
+    let bestScore = -Infinity;
+    for (const alt of alternates) {
+        const text = normalizeHeardText(alt.text);
+        if (!text)
+            continue;
+        const lower = text.toLowerCase();
+        let score = Number.isFinite(alt.confidence) ? alt.confidence : 0;
+        if (/\bkelik\b/.test(lower))
+            score += 0.6; // wake word: without it the page ignores the command
+        if (/^(kelik[ ,]+)?(open|close|shut|quit|play|put on|listen to|search|google|create|make|build|read|write|delete|publish|stop|yes|no|allow|deny|help)\b/.test(lower))
+            score += 0.3;
+        if (KNOWN_WORDS.test(lower))
+            score += 0.15;
+        if (KELIK_COMMAND_PHRASES.includes(lower))
+            score += 0.25;
+        if (score > bestScore) {
+            bestScore = score;
+            best = { text, confidence: alt.confidence };
+        }
+    }
+    return best;
+}
+/**
  * One utterance through Windows' built-in recognizer. Tries the
- * requested culture first (en-US), then any installed recognizer,
- * so a PC without the en-US speech pack still hears the user.
- * Output protocol: one line `KELIK_TEXT:<transcript>` or
- * `KELIK_ERROR:<reason>`.
+ * requested culture first (en-US), then en-GB/en-IN/en-AU (closer
+ * to a Pakistani accent than a random first recognizer), then any
+ * installed recognizer, so a PC without the en-US speech pack
+ * still hears the user.
+ * Output protocol: `KELIK_ALT:<confidence>:<transcript>` lines
+ * (best first), or `KELIK_ERROR:<reason>`.
  */
 export function windowsListenScript(language = "en-US") {
     const lang = /^[a-z]{2}-[A-Z]{2}$/.test(language) ? language : "en-US";
+    const phrases = KELIK_COMMAND_PHRASES.map((p) => `'${p}'`).join(",");
+    const verbs = KELIK_COMMAND_VERBS.map((p) => `'${p}'`).join(",");
     return [
         "$ErrorActionPreference = 'Stop'",
         "try {",
         "  Add-Type -AssemblyName System.Speech",
         "  $engine = $null",
+        "  $culture = $null",
         "  try {",
         `    $culture = [System.Globalization.CultureInfo]::new('${lang}')`,
         "    $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($culture)",
         "  } catch {",
         "    $installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()",
         "    if ($installed.Count -eq 0) { throw 'no-recognizer' }",
-        "    $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($installed[0].Culture)",
+        "    $pick = $null",
+        "    foreach ($want in @('en-GB','en-IN','en-AU','en-US')) {",
+        "      foreach ($r in $installed) { if ($r.Culture.Name -eq $want) { $pick = $r; break } }",
+        "      if ($null -ne $pick) { break }",
+        "    }",
+        "    if ($null -eq $pick) { $pick = $installed[0] }",
+        "    $culture = $pick.Culture",
+        "    $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($culture)",
         "  }",
-        "  $grammar = [System.Speech.Recognition.DictationGrammar]::new()",
-        "  $engine.LoadGrammar($grammar)",
+        // Hear quiet / accented speech instead of rejecting it;
+        // the wake-word gate in the page filters background noise.
+        "  try { $engine.UpdateRecognizerSetting('CFGConfidenceRejectionThreshold', 10) } catch {}",
+        "  try { $engine.UpdateRecognizerSetting('AdaptationOn', 1) } catch {}",
+        // Known Kelik commands get their own grammar: dictation
+        // alone mangles short commands and app names.
+        `  $phrases = New-Object System.Speech.Recognition.Choices`,
+        `  $phrases.Add([string[]]@(${phrases}))`,
+        "  $phraseBuilder = New-Object System.Speech.Recognition.GrammarBuilder",
+        "  $phraseBuilder.Culture = $culture",
+        "  $phraseBuilder.Append($phrases)",
+        "  $phraseGrammar = New-Object System.Speech.Recognition.Grammar($phraseBuilder)",
+        "  $phraseGrammar.Name = 'Kelik commands'",
+        "  try { $phraseGrammar.Priority = 10 } catch {}",
+        "  $engine.LoadGrammar($phraseGrammar)",
+        // Verb + free tail: "play Pasoori", "close Chrome",
+        // "create a website for my bakery".
+        `  $verbs = New-Object System.Speech.Recognition.Choices`,
+        `  $verbs.Add([string[]]@(${verbs}))`,
+        "  $verbBuilder = New-Object System.Speech.Recognition.GrammarBuilder",
+        "  $verbBuilder.Culture = $culture",
+        "  $verbBuilder.Append($verbs)",
+        "  $verbBuilder.AppendDictation()",
+        "  $verbGrammar = New-Object System.Speech.Recognition.Grammar($verbBuilder)",
+        "  $verbGrammar.Name = 'Kelik verb commands'",
+        "  try { $verbGrammar.Priority = 5 } catch {}",
+        "  $engine.LoadGrammar($verbGrammar)",
+        "  $dictation = [System.Speech.Recognition.DictationGrammar]::new()",
+        "  $engine.LoadGrammar($dictation)",
         "  $engine.SetInputToDefaultAudioDevice()",
-        "  $engine.InitialSilenceTimeout = [TimeSpan]::FromSeconds(8)",
-        "  $engine.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.2)",
-        "  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(20)",
-        "  $result = $engine.Recognize([TimeSpan]::FromSeconds(25))",
+        // Long initial silence = fewer recognizer restarts in the
+        // always-listening loop, so Kelik is not deaf while a new
+        // PowerShell/recognizer starts up between utterances.
+        "  $engine.InitialSilenceTimeout = [TimeSpan]::FromSeconds(15)",
+        "  $engine.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.0)",
+        "  try { $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromSeconds(1.6) } catch {}",
+        "  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(25)",
+        "  $result = $engine.Recognize([TimeSpan]::FromSeconds(30))",
         "  $engine.Dispose()",
         "  if ($null -eq $result -or [string]::IsNullOrWhiteSpace($result.Text)) {",
         "    Write-Output 'KELIK_ERROR:no-speech'",
         "  } else {",
+        "    $inv = [System.Globalization.CultureInfo]::InvariantCulture",
+        "    foreach ($alt in $result.Alternates) {",
+        "      if (-not [string]::IsNullOrWhiteSpace($alt.Text)) {",
+        "        Write-Output ('KELIK_ALT:' + $alt.Confidence.ToString($inv) + ':' + $alt.Text)",
+        "      }",
+        "    }",
         "    Write-Output ('KELIK_TEXT:' + $result.Text)",
         "  }",
         "} catch {",
@@ -92,11 +232,35 @@ export function listenOnce(options = {}) {
             "Bypass",
             "-Command",
             windowsListenScript(options.language),
-        ], { timeout: options.timeoutMs ?? 35_000, windowsHide: true }, (error, stdout) => {
+        ], { timeout: options.timeoutMs ?? 45_000, windowsHide: true }, (error, stdout) => {
             const lines = String(stdout ?? "").split(/\r?\n/);
+            const alternates = [];
+            for (const line of lines) {
+                const m = /^KELIK_ALT:([0-9]*\.?[0-9]+):(.*)$/.exec(line);
+                if (m && m[2].trim())
+                    alternates.push({ confidence: Number(m[1]), text: m[2].trim() });
+            }
             const textLine = lines.find((l) => l.startsWith("KELIK_TEXT:"));
             if (textLine && textLine.slice("KELIK_TEXT:".length).trim()) {
-                resolve({ ok: true, text: textLine.slice("KELIK_TEXT:".length).trim(), engine: "windows-native" });
+                alternates.push({ confidence: 0.5, text: textLine.slice("KELIK_TEXT:".length).trim() });
+            }
+            const best = chooseBestTranscript(alternates);
+            if (best) {
+                // Very low confidence with no known Kelik word is
+                // background noise, not a command — keep listening
+                // instead of doing the wrong thing.
+                if (best.confidence < 0.12 && !KNOWN_WORDS.test(best.text)) {
+                    resolve({ ok: false, engine: "windows-native", error: plainError("no-speech") });
+                    return;
+                }
+                resolve({
+                    ok: true,
+                    text: best.text,
+                    ...(alternates.length > 1 || lines.some((l) => l.startsWith("KELIK_ALT:"))
+                        ? { confidence: best.confidence }
+                        : {}),
+                    engine: "windows-native",
+                });
                 return;
             }
             const errorLine = lines.find((l) => l.startsWith("KELIK_ERROR:"));
