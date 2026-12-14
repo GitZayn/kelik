@@ -8,7 +8,7 @@
  * last 4). Nothing leaves the user's computer.
  */
 import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
-import type { LearnedCorrection, ScreenNote } from "./learning.js";
+import type { LearnedCorrection, ScreenNote, CommandNote } from "./learning.js";
 import { PC_SCOPES, type GrantDuration, type PcScope } from "./permissions.js";
 
 export interface KelikSettings {
@@ -25,7 +25,7 @@ export interface KelikSettings {
   account: { name: string; email: string };
   history: { at: number; request: string; reply: string }[];
   /** Local learning: your corrections, this PC only. */
-  learning: { enabled: boolean; corrections: LearnedCorrection[] };
+  learning: { enabled: boolean; corrections: LearnedCorrection[]; history: CommandNote[] };
   /** Opt-in screen learning, OFF by default. */
   screenLearning: { enabled: boolean; notes: ScreenNote[] };
 }
@@ -43,7 +43,7 @@ export function defaultSettings(): KelikSettings {
     privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
     account: { name: "", email: "" },
     history: [],
-    learning: { enabled: true, corrections: [] },
+    learning: { enabled: true, corrections: [], history: [] },
     screenLearning: { enabled: false, notes: [] },
   };
 }
@@ -101,6 +101,12 @@ export function normalizeSettings(input: unknown): KelikSettings {
             .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
             .slice(0, 200)
             .map((c) => ({ heard: String(c.heard).slice(0, 200), meant: String(c.meant).slice(0, 200), at: Number(c.at) || 0 }))
+        : [],
+      history: Array.isArray((s.learning as Record<string, any> | undefined)?.history)
+        ? ((s.learning as Record<string, any>).history as any[])
+            .filter((h) => h && typeof h.heard === "string")
+            .slice(0, 200)
+            .map((h) => ({ at: Number(h.at) || 0, heard: String(h.heard).slice(0, 200), understood: String(h.understood ?? "").slice(0, 120), result: String(h.result ?? "").slice(0, 200), ok: h.ok === true }))
         : [],
     },
     screenLearning: {

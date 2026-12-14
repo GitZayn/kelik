@@ -27,7 +27,7 @@
     "canvas",
     "seo"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "dist/index.js",
   "name": "kelik",
   "scripts": {
@@ -41,7 +41,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.43",
+  "version": "3.20.44",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",

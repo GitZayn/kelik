@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.43";
+export const COMPILER_VERSION = "3.20.44";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -90,7 +90,7 @@ export const BUSINESS_TYPES = [
 export const BUSINESS_PROPS = [
     { name: "NAME", type: "string", required: true, description: "Business name for schema.org LocalBusiness JSON-LD (KL3042 when missing)." },
     { name: "TYPE", type: "string", required: false, values: [...BUSINESS_TYPES], description: "schema.org @type (default \"LocalBusiness\"). Other values are KL3042." },
-    { name: "PHONE", type: "string", required: false, description: "Contact telephone, e.g. \"+447729820644\" (KL3042 when malformed)." },
+    { name: "PHONE", type: "string", required: false, description: "Contact telephone, e.g. \"+44 7700 900123\" (KL3042 when malformed)." },
     { name: "AREA", type: "string", required: false, description: "Areas served, comma-separated, e.g. \"Luton, Dunstable\" → schema.org areaServed list." },
     { name: "HOURS", type: "string", required: false, description: "Opening hours in schema.org shorthand, e.g. \"Mo-Fr 08:00-20:00\" → openingHours." },
     { name: "PRICE", type: "string", required: false, description: "Price range, e.g. \"££\" → priceRange." },
@@ -674,7 +674,7 @@ export const COMMANDS = [
         kind: "container",
         props: [],
         children: ["LINK", "BUTTON"],
-        example: "CALLBAR\n    LINK\n        TEXT \"Call 07729 820644\"\n        URL \"tel:+447729820644\"\n        BACKGROUND \"#D90416\"\n    END\n    LINK\n        TEXT \"WhatsApp\"\n        URL \"https://wa.me/447729820644\"\n        BACKGROUND \"#1FAA55\"\n    END\nEND",
+        example: "CALLBAR\n    LINK\n        TEXT \"Call 07700 900123\"\n        URL \"tel:+44 7700 900123\"\n        BACKGROUND \"#D90416\"\n    END\n    LINK\n        TEXT \"WhatsApp\"\n        URL \"https://wa.me/447700900123\"\n        BACKGROUND \"#1FAA55\"\n    END\nEND",
         description: "Sticky mobile call bar (spec 3.1): a bottom-fixed row of LINK/BUTTON actions shown only on screens narrower than 760px (canvas: drawn fixed above the scrolling page; HTML: position:fixed in a max-width media query). Direct child of BODY; 2-4 actions share the bar width equally. Non-LINK/BUTTON children or a nested CALLBAR warn KL3029. The mirror and Reader view expose the same links as a \"Quick contact\" navigation landmark. Page content gains bottom padding so the bar never covers the footer.",
     },
     container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
@@ -983,7 +983,7 @@ export const COMMANDS = [
             { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
         ],
         children: [...BODY_COMMANDS],
-        example: 'MODAL "book"\n    TITLE "Book a lesson"\n    P "Call 07729 820644 or send the form."\nEND',
+        example: 'MODAL "book"\n    TITLE "Book a lesson"\n    P "Call 07700 900123 or send the form."\nEND',
         description: "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it and no TRIGGER is set). TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE/CLOSEAFTERSUBMIT make it a popup with automatic opening rules, and SHOWWHEN/HIDEWHEN target where it may appear (KL3179/KL3180 when malformed). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror.",
     },
     {
@@ -1629,7 +1629,7 @@ export const COMMANDS = [
         name: "BUSINESS",
         kind: "block",
         props: BUSINESS_PROPS,
-        example: 'BUSINESS\n    NAME "WH Driving School"\n    TYPE "DrivingSchool"\n    PHONE "+447729820644"\n    AREA "Luton, Dunstable"\nEND',
+        example: 'BUSINESS\n    NAME "WH Driving School"\n    TYPE "DrivingSchool"\n    PHONE "+44 7700 900123"\n    AREA "Luton, Dunstable"\nEND',
         description: "Business identity (spec 3.5): a page-level block emitted as schema.org LocalBusiness JSON-LD in both targets and recorded as a proof claim. NAME is required; TYPE must be a known schema.org business type (KL3042).",
     },
     {

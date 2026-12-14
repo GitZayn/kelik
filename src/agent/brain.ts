@@ -71,13 +71,14 @@ export interface AgentResult {
   steps: AgentStep[];
   /** Why not handled: "no-model" | "talk" */
   reason?: string;
+  brain?: string;
 }
 
 export interface ModelConfig { provider: string; name: string; apiKey: string; baseUrl: string }
 
 const DEFAULT_MODELS: Record<string, string> = {
   gemini: "gemini-2.5-flash",
-  groq: "meta-llama/llama-4-scout-17b-16e-instruct",
+  groq: "openai/gpt-oss-120b",
   openai: "gpt-4o-mini",
   anthropic: "claude-sonnet-4-5",
   openrouter: "google/gemini-2.5-flash",
@@ -383,8 +384,18 @@ export async function testModelApi(
         `${cfg.provider} accepted the key but says the free limit / quota is used up for now (error 429). Wait a little, or check your plan with ${cfg.provider}.`);
     }
     if (res.status === 404) {
+      let models = "";
+      try {
+        const mr = await fetchImpl(`${cfg.baseUrl.replace(/\/chat\/completions$/, "")}/models`,
+          { method: "GET", headers: req.headers, body: "" });
+        if (mr.ok) {
+          const mj = await mr.json() as { data?: { id?: string }[] };
+          const ids = (mj.data || []).map((m) => m.id).filter(Boolean).slice(0, 12);
+          if (ids.length) models = ` Models on your account: ${ids.join(", ")}. Copy one exactly into Model name.`;
+        }
+      } catch { /* honest 404 below */ }
       return done("error",
-        `${cfg.provider} could not find model "${cfg.name}" (error 404). Check the model name above, or leave it blank for the default.`);
+        `${cfg.provider} could not find model "${cfg.name}" (error 404).${models || " Check the model name above, or leave it blank for the default."}`);
     }
     return done("error",
       `${cfg.provider} answered with error ${res.status}. ${detail}`.trim());
@@ -409,6 +420,7 @@ export async function runKelikAgent(
 ): Promise<AgentResult> {
   const cfg = modelConfig(settings);
   if (!cfg) return { handled: false, ok: false, message: NO_MODEL_MESSAGE, steps: [], reason: "no-model" };
+  const brain = `${cfg.provider} ${cfg.name}`;
   if (!shouldUseBrain(goal)) return { handled: false, ok: true, message: "", steps: [], reason: "talk" };
 
   const fetchImpl = options.fetchImpl || (globalThis.fetch as unknown as FetchImpl);
@@ -435,24 +447,24 @@ export async function runKelikAgent(
         action = parseAgentAction(retry);
       }
     } catch (error) {
-      return { handled: true, ok: false, steps, message: error instanceof Error ? error.message : String(error) };
+      return { handled: true, ok: false, steps, brain, message: error instanceof Error ? error.message : String(error) };
     }
     if (!action) {
-      return { handled: true, ok: false, steps, message: "The model did not give a usable action, so I stopped instead of guessing. Ask me again." };
+      return { handled: true, ok: false, steps, brain, message: "The model did not give a usable action, so I stopped instead of guessing. Ask me again." };
     }
 
     if (action.tool === "done" || action.tool === "say" || action.tool === "ask_user") {
       const message = action.text || action.say || (action.tool === "done" ? "Done." : "");
       const step = { n, action, ok: action.tool !== "ask_user", message };
       steps.push(step); host.onStep?.(step);
-      return { handled: true, ok: action.tool === "done" || action.tool === "say", message, steps };
+      return { handled: true, ok: action.tool === "done" || action.tool === "say", message, steps, brain };
     }
 
     const signature = JSON.stringify(action);
     repeats = signature === lastSignature ? repeats + 1 : 0;
     lastSignature = signature;
     if (repeats >= 2) {
-      return { handled: true, ok: false, steps, message: `I tried the same step three times and the screen did not change, so I stopped. Last step: ${action.tool}. Tell me what you see and I will try another way.` };
+      return { handled: true, ok: false, steps, brain, message: `I tried the same step three times and the screen did not change, so I stopped. Last step: ${action.tool}. Tell me what you see and I will try another way.` };
     }
 
     if (options.allowedTools && !["look", "wait", "say", "ask_user", "done"].includes(action.tool)
@@ -496,7 +508,7 @@ export async function runKelikAgent(
     history.push(`Step ${n}: ${action.tool}${action.target ? ` ${action.target}` : ""}${action.x !== undefined ? ` at ${action.x},${action.y}` : ""}${action.text && action.tool !== "type" ? ` "${action.text.slice(0, 120)}"` : ""} -> ${result.ok ? "ok" : "FAILED"}: ${result.message.slice(0, 300)}`);
   }
   return {
-    handled: true, ok: false, steps,
+    handled: true, ok: false, steps, brain,
     message: `I did ${steps.length} steps but the goal is not finished yet, so I stopped instead of running forever. Ask me to continue and I will pick it up from the screen as it is now.`,
   };
 }

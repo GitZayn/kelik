@@ -251,6 +251,11 @@ async function executePlan(plan, deps = {}) {
         ? done(`I could not start ${song} automatically, so I opened YouTube search for it. Tap the song to play it.`)
         : fail(`I could not open your browser (${opened.error}). Nothing was played.`);
     }
+    case "open-browser": {
+      const url = /^https?:\/\//i.test(target) ? target : "https://www.google.com";
+      const opened = await openUrl(openExternal, url);
+      return opened.ok ? done("Opening Kelik Browser.") : fail(`I could not open Kelik Browser (${opened.error}).`);
+    }
     case "open-website": {
       const url = /^https?:\/\//i.test(target) ? target : `https://${target.replace(/^www\./i, "www.")}`;
       if (!/\./.test(url)) return fail(`I could not tell which website “${target}” is. Say the full address, like youtube.com.`);
@@ -258,12 +263,18 @@ async function executePlan(plan, deps = {}) {
       return opened.ok ? done(`Opening ${url} in your browser.`) : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
-      const q = encodeURIComponent(target.replace(/^search( for)?\s+/i, "") || plan.request);
+      const cleaned = target.replace(/^search( for)?\s+/i, "")
+        .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
+        .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
+        .replace(/\s+/g, " ").trim();
+      if (!cleaned) return fail("What should I search for? Say: search, then the words.");
+      const q = encodeURIComponent(cleaned);
       const opened = await openUrl(openExternal, `https://www.google.com/search?q=${q}`);
-      return opened.ok ? done("Opening your search in the browser.") : fail(`I could not open your browser (${opened.error}).`);
+      return opened.ok ? done(`Searching for ${cleaned} in Kelik Browser.`) : fail(`I could not open your browser (${opened.error}).`);
     }
     case "open-app": {
       const name = target.toLowerCase().replace(/^the\s+/, "").trim();
+      if (/\bbrowser\b/.test(name)) { const o = await openUrl(openExternal, "https://www.google.com"); return o.ok ? done("Opening Kelik Browser.") : fail(`I could not open Kelik Browser (${o.error}).`); }
       if (name === "youtube") { const o = await openUrl(openExternal, "https://www.youtube.com"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`); }
       if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
       const table = APPS[platform] || {};
@@ -430,7 +441,7 @@ async function executePlan(plan, deps = {}) {
         "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
         // Smooth agent-style glide: ease-out steps from wherever the
         // pointer is now to the target, ~0.45s, so you can watch it move.
-        "function Move-KelikMouse([int]$tx, [int]$ty) { $p = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$p) | Out-Null; $sx = $p.X; $sy = $p.Y; $steps = 28; for ($i = 1; $i -le $steps; $i++) { $k = $i / $steps; $e = 1 - [Math]::Pow(1 - $k, 3); $x = [int]($sx + ($tx - $sx) * $e); $y = [int]($sy + ($ty - $sy) * $e); [KelikMouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 16 } }",
+        "function Move-KelikMouse([int]$tx, [int]$ty) { $p = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$p) | Out-Null; $sx = $p.X; $sy = $p.Y; $steps = 45; for ($i = 1; $i -le $steps; $i++) { $k = $i / $steps; $e = 1 - [Math]::Pow(1 - $k, 3); $x = [int]($sx + ($tx - $sx) * $e); $y = [int]($sy + ($ty - $sy) * $e); [KelikMouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 24 } }",
       ];
       let message = "Clicked where your mouse pointer is.";
       if (/test (the )?mouse/.test(want)) {
@@ -438,11 +449,13 @@ async function executePlan(plan, deps = {}) {
         // glide back to exactly where the pointer started.
         lines.push("$start = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$start) | Out-Null");
         lines.push("Move-KelikMouse ([int]([KelikMouse]::GetSystemMetrics(0) * 0.5)) ([int]([KelikMouse]::GetSystemMetrics(1) * 0.5))");
-        lines.push("Start-Sleep -Milliseconds 350");
+        lines.push("Start-Sleep -Milliseconds 500");
+        lines.push("Move-KelikMouse ([int]([KelikMouse]::GetSystemMetrics(0) * 0.85)) ([int]([KelikMouse]::GetSystemMetrics(1) * 0.5))");
+        lines.push("Start-Sleep -Milliseconds 400");
         lines.push("Move-KelikMouse $start.X $start.Y");
         const r = await runPowerShell(execFile, lines.join("; "), 15000);
         return r.ok
-          ? done("Mouse test done: the pointer glided to the centre of the screen and back.")
+          ? done("Mouse test done: the pointer glided to the centre, then right, then back.")
           : fail(`Mouse test failed — the pointer did not move.${psDetail(r)}`);
       }
       const place = /(centre|center|middle|top left|top right|bottom left|bottom right)/.exec(want);

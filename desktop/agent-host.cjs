@@ -93,7 +93,7 @@ async function captureScreenImage(deps = {}) {
 const MOUSE_TYPE = [
   "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
   // Agent-style glide: eased steps, visible, like a person.
-  "function Move-KelikMouse([int]$tx, [int]$ty) { $p = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$p) | Out-Null; $sx = $p.X; $sy = $p.Y; $steps = 28; for ($i = 1; $i -le $steps; $i++) { $k = $i / $steps; $e = 1 - [Math]::Pow(1 - $k, 3); [KelikMouse]::SetCursorPos([int]($sx + ($tx - $sx) * $e), [int]($sy + ($ty - $sy) * $e)) | Out-Null; Start-Sleep -Milliseconds 16 } }",
+  "function Move-KelikMouse([int]$tx, [int]$ty) { $p = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$p) | Out-Null; $sx = $p.X; $sy = $p.Y; $steps = 45; for ($i = 1; $i -le $steps; $i++) { $k = $i / $steps; $e = 1 - [Math]::Pow(1 - $k, 3); [KelikMouse]::SetCursorPos([int]($sx + ($tx - $sx) * $e), [int]($sy + ($ty - $sy) * $e)) | Out-Null; Start-Sleep -Milliseconds 24 } }",
   "function KelikX([double]$f) { return [int]([KelikMouse]::GetSystemMetrics(0) * $f / 1000) }",
   "function KelikY([double]$f) { return [int]([KelikMouse]::GetSystemMetrics(1) * $f / 1000) }",
 ];

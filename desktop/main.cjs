@@ -281,12 +281,28 @@ function openUrlRouted(url) {
 /** Learn-from-my-screen (opt-in, OFF by default): periodic
  * screenshot + notes, this PC only, sensitive pages skipped. */
 let screenLearnTimer = null;
+function activeWindowTitle() {
+  // Whole-desktop learning: name the app/site in front, any app.
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve(browserGuest ? browserGuest.getTitle() : "");
+    const script = "Add-Type @'\nusing System;using System.Runtime.InteropServices;using System.Text;public class K{[DllImport(\"user32.dll\")]public static extern IntPtr GetForegroundWindow();[DllImport(\"user32.dll\")]public static extern int GetWindowText(IntPtr h,StringBuilder t,int n);}\n'@;$h=[K]::GetForegroundWindow();$t=New-Object Text.StringBuilder 512;[void][K]::GetWindowText($h,$t,512);$t.ToString()";
+    const enc = Buffer.from(script, "utf16le").toString("base64");
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", enc], { timeout: 8000, windowsHide: true },
+      (err, stdout) => resolve(err ? "" : String(stdout || "").trim().slice(0, 120)));
+  });
+}
+let lastScreenTitle = "";
 async function screenLearnTick() {
   try {
     const s = loadSettings();
     if (!s.screenLearning || !s.screenLearning.enabled) return;
-    const title = browserGuest ? browserGuest.getTitle() : (mainWindow ? mainWindow.getTitle() : "");
+    const title = await activeWindowTitle();
     if (/\b(password|log ?in|sign ?in|bank|payment|checkout|card|otp|pin)\b/i.test(title)) return;
+    if (title && title !== lastScreenTitle) {
+      lastScreenTitle = title;
+      s.screenLearning.notes = [{ at: Date.now(), text: `Working in: ${title}`, windowTitle: title }, ...(s.screenLearning.notes || [])].slice(0, 200);
+      saveSettings(s);
+    }
     const shot = await captureScreenForAgent();
     if (!shot) return;
     const dir = path.join(app.getPath("userData"), "screen-notes");
@@ -431,6 +447,14 @@ function buildTray() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "Open Kelik", click: showWindow },
+        { label: "Learn from my screen (whole desktop): on/off", click: () => {
+          const s = loadSettings();
+          s.screenLearning = s.screenLearning || { enabled: false, notes: [] };
+          s.screenLearning.enabled = !s.screenLearning.enabled;
+          saveSettings(s);
+          notify("Kelik learning", s.screenLearning.enabled ? "Learning from your whole screen is ON (this PC only). Tray menu stops it." : "Screen learning is OFF.");
+          if (tray) tray.setToolTip(s.screenLearning.enabled ? "Kelik — LEARNING from your screen (this PC only)" : "Kelik — tap the microphone and speak");
+        } },
         { label: "Settings", click: showSettings },
         { type: "separator" },
         { label: "Quit Kelik", click: () => app.quit() },
@@ -516,6 +540,12 @@ if (!gotLock) {
           }
           return { reply: `Doing what you did before. ${done.join("; ")}`, execution: { ok: true, message: done.join("; ") }, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Replayed learned workflow." }, card: null };
         } : undefined,
+        noteCommand: learningMod ? (note) => {
+          const s = loadNorm();
+          if (!s.learning || !s.learning.enabled) return;
+          s.learning.history = learningMod.addCommandNote(s.learning.history || [], note);
+          saveSettings(s);
+        } : undefined,
         learn: learningMod ? (correction) => {
           const s = loadNorm();
           if (!s.learning || !s.learning.enabled) return;
@@ -570,6 +600,13 @@ if (!gotLock) {
     createWindow();
     buildTray();
     try { globalShortcut.register(loadSettings().shortcut || SHORTCUT, showWindow); } catch {}
+    try { globalShortcut.register("CommandOrControl+Shift+L", () => {
+      const s = loadSettings();
+      s.screenLearning = s.screenLearning || { enabled: false, notes: [] };
+      s.screenLearning.enabled = !s.screenLearning.enabled;
+      saveSettings(s);
+      notify("Kelik learning", s.screenLearning.enabled ? "Learning from your whole screen is ON (this PC only). Ctrl+Shift+L stops it." : "Screen learning is OFF.");
+    }); } catch {}
     notify("Kelik is ready", `Press ${SHORTCUT} anywhere, then speak English.`);
     checkForUpdates(false);
     app.on("activate", showWindow);

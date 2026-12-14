@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.20.44] — Browser opens, voice replies, credits + licence (2026-12-14)
+
+- **"Kelik, open browser" works**: new open-browser intent (English + Roman Urdu) opens Kelik Browser; it no longer falls through to "could not find an app called browser". Voice screen gains an **Open Kelik Browser** button.
+- **Spoken reply fixed on desktop**: the app now always speaks through Windows SAPI first (Electron speech synthesis can list voices yet stay silent), shows the real reason on screen if speaking fails, and Settings + voice screen gain a **Test voice** button.
+- **Groq default model** is now `openai/gpt-oss-120b`; Test API on a 404 lists the models actually on your account so you can copy one exactly.
+- **Credits + licence**: Kelik by Zee Developers in app, site and repo. Source-available licence: use Kelik and build your own projects with it, keep the credit; copying/redistributing/cloning Kelik as your own product is not allowed. Websites you create with Kelik are yours.
+- **Website**: the tall narrow card section is redesigned wider with shorter text; buttons are centred on desktop and mobile.
+- **Privacy cleanup**: example phone numbers/emails in code and docs are fictional; personal data, keys, screen notes and learned corrections never belong in the repo (gitignore guards added).
+
 ## [3.20.43] — A real hearing engine: Whisper, offline (2026-12-14)
 
 - **Approach changed, not tweaked**: Windows System.Speech kept mis-hearing commands across four releases (real transcript: "Open Nolan" for Notepad, garbage sentences for ordinary speech). Kelik now listens with **Whisper (whisper.cpp, base.en 5-bit quantized)** running entirely on the user's PC: the voice page captures the microphone, cuts one spoken sentence (voice-activity detection), and the local server transcribes it offline with a Kelik-command prompt bias ("Kelik, Pasoori, Chrome band karo…"). Roman Urdu commands still go through mis-hearing correction + Kelik Mini v3. Always-reply (Windows SAPI) and execute-without-key are unchanged.

@@ -33,7 +33,7 @@ END HEAD
 BUSINESS
     TYPE "LocalBusiness"
     NAME "Demo Co"
-    PHONE "07729 820644"
+    PHONE "07700 900123"
     EMAIL "hello@demo.example"
 END BUSINESS
 DATA "notes" GITHUB "demo/notes"
@@ -239,7 +239,7 @@ describe("P0-2 stored XSS defences", () => {
     expect(() => validateUrl("java\tscript:alert(1)")).toThrow(EditorError);
     expect(validateUrl("https://example.com")).toBe("https://example.com");
     expect(validateUrl("prices.html")).toBe("prices.html");
-    expect(validateUrl("tel:+447729820644")).toBe("tel:+447729820644");
+    expect(validateUrl("tel:+44 7700 900123")).toBe("tel:+447700900123");
 
     const dir = makeProject();
     const { api } = makeApi(dir);

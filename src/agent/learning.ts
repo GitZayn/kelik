@@ -88,3 +88,10 @@ export function isReplayRequest(raw: string): boolean {
   const t = String(raw ?? "").toLowerCase();
   return /jo kal kiya tha wahi karo|wahi karo jo kal|do what i did yesterday|repeat yesterday|kal wala kaam phir karo/.test(t);
 }
+
+export interface CommandNote { at:number; heard:string; understood:string; result:string; ok:boolean }
+export const MAX_COMMAND_NOTES=200;
+export function addCommandNote(list:CommandNote[], note:Omit<CommandNote,"at">, now:number=Date.now()):CommandNote[]{
+  if(!note.heard.trim()) return list;
+  return [{at:now,heard:note.heard.slice(0,200),understood:note.understood.slice(0,120),result:note.result.slice(0,200),ok:note.ok},...list].slice(0,MAX_COMMAND_NOTES);
+}

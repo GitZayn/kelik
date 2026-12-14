@@ -429,7 +429,7 @@ describe("learn from my screen (opt-in, off by default)", () => {
     expect(settings).toContain("Delete all screen notes");
     expect(settings).toContain("Nothing is sent to Kelik servers");
     const voice = voiceInterfaceHtml("3.20.43");
-    expect(voice).toContain("Kelik is learning from your screen");
+    expect(voice).toContain("Kelik is learning from your whole screen");
     expect(voice).toContain("screenLearnStop");
   });
 });

@@ -190,7 +190,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const agent = await options.runAgent(data.text.trim());
               if (agent && agent.handled) {
                 json(res, 200, {
-                  reply: agent.message,
+                  reply: agent.brain ? `Brain: ${agent.brain}. ${agent.message}` : agent.message,
                   execution: { ok: agent.ok, message: agent.message },
                   needsPermission: false, readyToRun: agent.ok,
                   plan: { kind: "agent", request: data.text.trim(), summary: agent.message },
@@ -256,6 +256,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const web = await options.webAnswer(data.text);
               if (web && web.answer) reply = web.answer;
             } catch {}
+          }
+          if (typeof options.noteCommand === "function" && typeof data.text === "string" && data.text.trim()) {
+            try { options.noteCommand({ heard: data.text.trim(), understood: turn.plan ? turn.plan.kind : "unknown", result: reply, ok: execution ? execution.ok : !turn.needsPermission }); } catch {}
           }
           json(res, 200, {
             reply,

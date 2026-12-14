@@ -280,11 +280,11 @@ installer for your system:
 - **Linux — AppImage:** `Kelik-<version>-<arch>.AppImage`
 
 If no installer for your system is attached to the release yet,
-or you prefer the command line, install Kelik 3.20.43 from npm
+or you prefer the command line, install Kelik 3.20.44 from npm
 and launch the desktop app:
 
 ```sh
-npm install -g kelik@3.20.43 --registry=https://registry.npmjs.org/
+npm install -g kelik@3.20.44 --registry=https://registry.npmjs.org/
 kelik desktop
 ```
 
@@ -620,3 +620,11 @@ is needed.
    Pasoori", "Kelik, open Notepad and type hello". Background
    speech without the wake word is ignored quietly — Kelik no
    longer answers noise.
+
+## 23. New in 3.20.44: Browser opens, voice replies
+
+Say "Kelik, open browser" or press **Open Kelik Browser** on the voice
+screen. Kelik answers out loud through Windows voice; press **Test
+voice** in Settings or on the voice screen if you hear nothing, then
+check Windows sound output. Kelik by Zee Developers — source-available:
+use it, keep the credit, do not copy it as your own product.

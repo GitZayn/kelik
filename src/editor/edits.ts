@@ -69,6 +69,7 @@ export function validateUrl(value: string): string {
   }
   // Control characters / whitespace inside a URL can smuggle a
   // scheme past naive parsers ("java\tscript:"); reject outright.
+  if (/^tel:/i.test(trimmed)) return trimmed.replace(/\s+/g, "");
   if (/[\u0000-\u0020\u007f]/.test(trimmed)) {
     throw new EditorError("KE-URL", "The link contains spaces or hidden characters — please paste it again.");
   }
