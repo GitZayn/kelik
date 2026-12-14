@@ -892,7 +892,22 @@ export interface CustomNode {
     code: string;
     span: SourceSpan;
 }
-export type BodyNode = LeafNode | ContainerNode | EffectNode | PropBlockNode | FormNode | PluginNode | DataViewNode | BindNode | IncludeNode | SlotNode | PagesNode | TabsNode | PlaygroundNode | AccordionNode | ModalNode | CountdownNode | OpenHoursNode | LiveContentNode | CounterNode | FormStepNode | StepsNode | MosaicNode | ConsentNode | BackToTopNode | ShopNode | CustomNode | CallNode | PayButtonNode | UseNode;
+/**
+ * AGENT (3.20.41): a declarative agent task. The page declares
+ * the goal and the exact tools allowed; the Kelik desktop/CLI
+ * agent (model brain + screen + mouse/keyboard) runs it under
+ * those limits. Payment/login/password tools do not exist in
+ * the vocabulary (KL3185). Props: GOAL (required), ALLOW
+ * (comma tool list), MAXSTEPS (1-40), CONFIRM (risky|always),
+ * LABEL (button text).
+ */
+export interface AgentNode {
+    kind: "Agent";
+    name: string;
+    props: Prop[];
+    span: SourceSpan;
+}
+export type BodyNode = LeafNode | ContainerNode | EffectNode | PropBlockNode | FormNode | PluginNode | DataViewNode | BindNode | IncludeNode | SlotNode | PagesNode | TabsNode | PlaygroundNode | AccordionNode | ModalNode | CountdownNode | OpenHoursNode | LiveContentNode | CounterNode | FormStepNode | StepsNode | MosaicNode | ConsentNode | BackToTopNode | ShopNode | CustomNode | AgentNode | CallNode | PayButtonNode | UseNode;
 /**
  * A plugin-provided command, written `plugin:NAME` in source.
  * Parsed generically; validated and rendered through the plugin registry.

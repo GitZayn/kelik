@@ -22,6 +22,7 @@ export interface KelikSettings {
         name: string;
         apiKeyReference?: string;
         apiKey?: string;
+        baseUrl?: string;
     };
     shortcut: string;
     privacy: {

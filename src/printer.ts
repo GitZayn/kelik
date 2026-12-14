@@ -367,6 +367,12 @@ function printBodyNode(node: BodyNode, level: number, out: string[]): void {
       }
       return;
     }
+    case "Agent": {
+      out.push(`${indent(level)}AGENT ${quoted(node.name)}`);
+      printProps(node.props, level + 1, out);
+      out.push(`${indent(level)}END AGENT`);
+      return;
+    }
     case "Custom": {
       out.push(`${indent(level)}CUSTOM ${quoted(node.name)}`);
       printProps(node.props, level + 1, out);

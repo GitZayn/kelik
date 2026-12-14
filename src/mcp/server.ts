@@ -103,7 +103,7 @@ export async function handleMessage(msg: unknown): Promise<JsonRpcResponse | nul
             capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
             serverInfo: { name: "kelik", version: COMPILER_VERSION },
             instructions:
-              "Kelik is an AI Website Generation Engine with compile-time guarantees. Call kelik_grammar first to learn the language, write Kelik source, kelik_compile to build it (fix diagnostics with kelik_repair), kelik_qa to check quality, and kelik_verify to prove the output. Or hand kelik_generate a business brief for a complete site. Never invent prices or facts — the engine reports missing data as TODOs.",
+              "Kelik is an AI Website Generation Engine with compile-time guarantees. Call kelik_grammar first to learn the language, write Kelik source, kelik_compile to build it (fix diagnostics with kelik_repair), kelik_qa to check quality, and kelik_verify to prove the output. Or hand kelik_generate a business brief for a complete site: it returns a downloadable ZIP attachment to offer the user. Kelik does not generate photos — if the user wants images in the website, generate them yourself and pass them to kelik_generate as attachments; if you cannot generate images, declare agentCanGenerateImages: false and tell the user plainly. Never invent prices or facts — the engine reports missing data as TODOs.",
           },
         };
       }
@@ -120,12 +120,39 @@ export async function handleMessage(msg: unknown): Promise<JsonRpcResponse | nul
         if (typeof name !== "string") return errorResponse(id, ERR_INVALID_PARAMS, "tools/call requires params.name");
         const args = (typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {}) as Record<string, unknown>;
         const result = await callTool(name, args);
+        // A ZIP attachment travels as an MCP embedded resource (the
+        // host offers it as a download); its base64 is kept out of
+        // the text/structured copies so the agent's context is not
+        // flooded with the archive bytes.
+        const attachment = result.data.attachment as
+          | { filename?: unknown; mimeType?: unknown; dataBase64?: unknown }
+          | undefined;
+        const hasAttachment =
+          attachment !== undefined &&
+          typeof attachment.filename === "string" &&
+          typeof attachment.dataBase64 === "string";
+        const { attachment: _attachment, ...dataWithoutAttachment } = result.data;
+        const structured = hasAttachment
+          ? { ...dataWithoutAttachment, attachment: { ...(attachment as Record<string, unknown>), dataBase64: undefined, download: "embedded resource in this result" } }
+          : result.data;
         return {
           jsonrpc: "2.0",
           id,
           result: {
-            content: [{ type: "text", text: JSON.stringify(result.data, null, 2) }],
-            structuredContent: result.data,
+            content: [
+              { type: "text", text: JSON.stringify(structured, null, 2) },
+              ...(hasAttachment
+                ? [{
+                    type: "resource",
+                    resource: {
+                      uri: `kelik://download/${attachment.filename as string}`,
+                      mimeType: typeof attachment.mimeType === "string" ? attachment.mimeType : "application/zip",
+                      blob: attachment.dataBase64 as string,
+                    },
+                  }]
+                : []),
+            ],
+            structuredContent: structured,
             ...(result.isError ? { isError: true } : {}),
           },
         };

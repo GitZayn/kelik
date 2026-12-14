@@ -30,6 +30,7 @@ import type {
   ClassDefNode,
   CountdownNode,
   CustomNode,
+  AgentNode,
   FontNode,
   ModalNode,
   LiveContentNode,
@@ -135,7 +136,7 @@ const BODY_COMMANDS: ReadonlySet<string> = new Set([
   "FORM", "DATATABLE", "DATAFORM", "INCLUDE", "SLOT", "PAGES", "TABS",
   "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "LIVECONTENT", "CALL", "PAYBUTTON",
   "PLAYGROUND", "PRESET", "EFFECT",
-  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
+  "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM", "AGENT",
   "AUDIO", "PULLQUOTE", "FOOTNOTES", "NOTE", "PAGEBREAK", "READMORE",
   "POSTTITLE", "POSTCONTENT", "POSTEXCERPT", "POSTIMAGE", "POSTDATE",
   "POSTAUTHOR", "POSTCATEGORIES", "POSTTAGS", "POSTNAV",
@@ -2576,6 +2577,7 @@ class Parser {
     if (word === "MOSAIC") return this.parseMosaic();
     if (word === "SHOP") return this.parseShop();
     if (word === "CUSTOM") return this.parseCustom();
+    if (word === "AGENT") return this.parseAgent();
     if (BLOCK_CONSTRUCTS.has(word)) return this.parseBlockConstruct(word);
     if (word === "CONSENT") return this.parseConsent();
     if (word === "BACKTOTOP") return this.parseBackToTop();
@@ -3564,6 +3566,37 @@ class Parser {
       code,
       span: spanBetween(opener.span, (endLast ?? last).span),
     };
+  }
+
+  /**
+   * Parse an AGENT task block (3.20.41): AGENT "name" with GOAL /
+   * ALLOW / MAXSTEPS / CONFIRM / LABEL prop lines. Validation is
+   * semantic KL3185; the parser keeps every prop line.
+   */
+  private parseAgent(): AgentNode {
+    const opener = this.advance(); // AGENT
+    this.blockStack.push("END AGENT");
+    let name = "";
+    let last: Token = opener;
+    const nameToken = this.peek();
+    if (nameToken.kind === "String") {
+      this.advance();
+      name = tokenText(nameToken);
+      last = nameToken;
+    } else {
+      this.report("KL3185", `Expected a quoted name after AGENT, found ${describe(nameToken)}`, nameToken.span, {
+        description: 'Name the task: AGENT "book-table"',
+        edits: [{
+          line: opener.span.endLine, column: opener.span.endColumn,
+          endLine: opener.span.endLine, endColumn: opener.span.endColumn,
+          newText: ' "book-table"',
+        }],
+      });
+    }
+    if (name !== "") last = this.expectEndOfLine("AGENT", last);
+    const { props, last: endLast } = this.parsePropBlockBody("AGENT", opener);
+    this.blockStack.pop();
+    return { kind: "Agent", name, props, span: spanBetween(opener.span, (endLast ?? last).span) };
   }
 
   /** Parse an OPENHOURS badge (spec 3.6): HOURS/OPEN/CLOSED prop block. */

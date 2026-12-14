@@ -94,18 +94,22 @@ export function settingsHtml(version = "") {
     <option value="anthropic">Anthropic (Claude)</option>
     <option value="google">Google (Gemini — free API key available)</option>
     <option value="groq">Groq (free API key available)</option>
+    <option value="openrouter">OpenRouter</option>
+    <option value="ollama">Ollama (local model, no key)</option>
     <option value="azure">Azure</option>
     <option value="other">Other</option>
   </select>
   <label for="modelName">Model name</label>
-  <input id="modelName" placeholder="e.g. the model name from your provider">
+  <input id="modelName" placeholder="Leave blank for the provider default (a vision model)">
   <label for="apiKey">API key</label>
   <input id="apiKey" type="password" autocomplete="off" placeholder="Paste your API key">
   <p class="hint" id="apiKeyHint">Saved only on this computer, in Kelik's local settings file. It is never sent to Kelik, never shown back, and never included in a settings backup. Leave blank to keep the saved key.</p>
   <label class="check"><input id="apiKeyRemove" type="checkbox"> Remove the saved API key</label>
   <label for="apiKeyReference">API key reference name (optional)</label>
   <input id="apiKeyReference" placeholder="e.g. OPENAI_API_KEY">
-  <p class="hint">Kelik Mini needs no key and no internet. Gemini and Groq offer free API keys; other providers may be paid. Heavy reasoning uses the model you choose.</p>
+  <label for="modelBaseUrl">Base URL (only for Other / custom endpoints)</label>
+  <input id="modelBaseUrl" placeholder="e.g. https://api.example.com/v1">
+  <p class="hint">This model is Kelik's real brain: it sees a screenshot of your screen, thinks, and uses the mouse and keyboard step by step until the job is done. Gemini and Groq offer free API keys. Your key and screenshots go only to the provider you choose here, never to Kelik. Kelik Mini alone is only shortcuts — it cannot do this.</p>
 </section>
 
 <section><h2>Shortcut</h2>
@@ -151,7 +155,7 @@ function fill(s){S=s;
   el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;el("continuous").checked=s.voice.continuous!==false;el("wakeWord").value=s.voice.wakeWord||"Kelik";
   el("defaultDuration").value=s.permissions.defaultDuration;el("askEveryTime").checked=s.permissions.askEveryTime;
   el("language").value=s.language;el("theme").value=s.theme;
-  el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";
+  el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";el("modelBaseUrl").value=s.model.baseUrl||"";
   el("apiKeyReference").value=s.model.apiKeyReference||"";el("apiKey").value="";el("apiKeyRemove").checked=false;el("apiKeyHint").textContent=s.model.apiKeySaved?("API key saved on this computer ("+(s.model.apiKeyHint||"••••")+"). Paste a new key to replace it, or tick remove. It is never sent to Kelik and never in a backup."):"No API key saved yet. It will be saved only on this computer, never sent to Kelik, and never included in a settings backup.";
   el("shortcut").value=s.shortcut;
   el("telemetry").checked=s.privacy.telemetry;el("screenCapture").checked=s.privacy.screenCapture;el("saveHistory").checked=s.privacy.saveHistory;
@@ -165,7 +169,7 @@ function collect(){return{version:1,
   voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:el("continuous").checked,wakeWord:el("wakeWord").value},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   language:el("language").value,theme:el("theme").value,
-  model:{provider:el("modelProvider").value,name:el("modelName").value,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
+  model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},

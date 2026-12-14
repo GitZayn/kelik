@@ -1,0 +1,340 @@
+const DEFAULT_MODELS = {
+    gemini: "gemini-2.5-flash",
+    groq: "meta-llama/llama-4-scout-17b-16e-instruct",
+    openai: "gpt-4o-mini",
+    anthropic: "claude-sonnet-4-5",
+    openrouter: "google/gemini-2.5-flash",
+    ollama: "llama3.2-vision",
+};
+const OPENAI_COMPATIBLE = {
+    groq: "https://api.groq.com/openai/v1",
+    openai: "https://api.openai.com/v1",
+    openrouter: "https://openrouter.ai/api/v1",
+    ollama: "http://localhost:11434/v1",
+};
+/** Resolve Settings -> model config, or null when no brain is set up. */
+export function modelConfig(settings) {
+    const raw = (settings.model.provider || "").trim().toLowerCase();
+    const provider = raw === "google" ? "gemini" : raw === "claude" ? "anthropic" : raw;
+    if (!provider || provider === "kelik-mini" || provider === "kelik mini")
+        return null;
+    const apiKey = (settings.model.apiKey || "").trim()
+        || (settings.model.apiKeyReference ? (process.env[settings.model.apiKeyReference] || "") : "");
+    const baseUrl = (settings.model.baseUrl || "").trim().replace(/\/$/, "")
+        || OPENAI_COMPATIBLE[provider] || "";
+    if (provider !== "ollama" && !apiKey)
+        return null;
+    if (provider === "other" && !baseUrl)
+        return null;
+    if (!["gemini", "anthropic", ...Object.keys(OPENAI_COMPATIBLE), "other"].includes(provider))
+        return null;
+    return {
+        provider,
+        name: (settings.model.name || "").trim() || DEFAULT_MODELS[provider] || "",
+        apiKey,
+        baseUrl,
+    };
+}
+export const NO_MODEL_MESSAGE = "I need a model brain for that — shortcuts alone cannot do it. Open Settings, choose Gemini or Groq (both have free API keys), paste your key and save. Then ask me again and I will look at your screen and do it step by step.";
+/** Greetings/help/status stay instant; everything else goes to the brain. */
+export function shouldUseBrain(text) {
+    const t = text.trim().toLowerCase().replace(/^(hey |hi |hello )?(kelik|kelic|ke lick)[, ]*/, "");
+    if (/^(hi|hello|hey|good (morning|afternoon|evening))\b/.test(t))
+        return false;
+    if (/^(stop|cancel|never mind|forget it|be quiet)\b/.test(t) && t.length < 30)
+        return false;
+    if (/\b(what can you do|help|what are you doing|status)\b/.test(t) && t.length < 40)
+        return false;
+    return t.length > 0;
+}
+export const AGENT_SYSTEM_PROMPT = `You are Kelik, a real computer agent running on the user's own PC. You can SEE the screen (a screenshot is attached when available) and you act with mouse, keyboard and apps. You are not a chatbot and not a shortcut list: think, look, act one step, look again, until the goal is truly done.
+
+Reply with ONLY one JSON object, no markdown, no extra text:
+{"say":"short plain-English note to the user","tool":"click","x":500,"y":400}
+
+Tools:
+- look {} — take a fresh screenshot (use after anything changes)
+- click / double_click / right_click / move {x,y} — coordinates 0-1000 relative to the screenshot (0,0 top-left, 1000,1000 bottom-right). Aim at the centre of the thing you want.
+- drag {x,y,x2,y2}
+- scroll {direction:"up"|"down",amount:3,x,y optional}
+- type {text} — type into the focused field. Never type passwords or payment details.
+- key {text} — e.g. "enter", "tab", "escape", "ctrl+c", "ctrl+l", "alt+tab"
+- open_app {target:"Chrome"} / close_app {target:"Chrome"}
+- open_url {target:"youtube.com"} / search_web {text:"query"} / play_song {text:"Pasoori"}
+- read_file {target:"notes.txt"} / write_file {target:"note.txt",text:"content"}
+- run_command {text:"exact command"} / delete_file {target:"file.txt"} / install {target:"VLC"} — risky, Kelik asks the user first
+- wait {seconds:2}
+- say {text} — answer a question with no PC action, then done next
+- ask_user {text} — only when truly blocked and the user must decide
+- done {text} — goal complete; say what actually happened
+
+Rules:
+- One action per reply. After acting you get the result and a new screenshot; verify with your eyes before claiming done.
+- If a click missed or nothing changed, look again and try a different spot or way. Do not repeat the same failed action more than twice.
+- Prefer keyboard shortcuts and address bars over hunting pixels when they are reliable (ctrl+l then type a URL).
+- Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.
+- Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.
+- The user may speak English or Roman Urdu; reply in simple English.`;
+const TOOLS = new Set([
+    "look", "click", "double_click", "right_click", "move", "drag", "scroll",
+    "type", "key", "open_app", "close_app", "open_url", "search_web",
+    "play_song", "read_file", "write_file", "run_command", "delete_file",
+    "install", "wait", "say", "ask_user", "done",
+]);
+const clampCoord = (v) => typeof v === "number" && Number.isFinite(v) ? Math.min(1000, Math.max(0, Math.round(v))) : undefined;
+/** Parse + validate one model reply into a safe action. */
+export function parseAgentAction(raw) {
+    const text = String(raw || "").replace(/```(?:json)?/gi, "").trim();
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start === -1 || end <= start)
+        return null;
+    let obj;
+    try {
+        obj = JSON.parse(text.slice(start, end + 1));
+    }
+    catch {
+        return null;
+    }
+    const tool = String(obj.tool || obj.action || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (!TOOLS.has(tool))
+        return null;
+    const str = (v, max = 4000) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+    return {
+        tool: tool,
+        x: clampCoord(obj.x), y: clampCoord(obj.y),
+        x2: clampCoord(obj.x2), y2: clampCoord(obj.y2),
+        text: str(obj.text), target: str(obj.target, 300),
+        direction: obj.direction === "up" ? "up" : obj.direction === "down" ? "down" : undefined,
+        amount: typeof obj.amount === "number" ? Math.min(20, Math.max(1, Math.round(obj.amount))) : undefined,
+        seconds: typeof obj.seconds === "number" ? Math.min(30, Math.max(0, obj.seconds)) : undefined,
+        say: str(obj.say, 500),
+    };
+}
+export const RISKY_TOOLS = new Set(["run_command", "delete_file", "install"]);
+const NEVER_RUN = /(\bformat\s+[a-z]:|\bdel\s+\/[sq]\b|\brm\s+-rf\s+\/|\bshutdown\b|\brestart-computer\b|\bstop-computer\b|\bmkfs\b|\bdiskpart\b)/i;
+/** Hard safety gate before any action reaches the PC. */
+export function agentSafetyBlock(action) {
+    if (action.tool === "type" && action.text && /\b(password|passwd|card number|cvv|otp|pin code)\b/i.test(action.text)) {
+        return "Kelik never types passwords, card numbers or codes. Please type that part yourself.";
+    }
+    if (action.tool === "run_command" && action.text && NEVER_RUN.test(action.text)) {
+        return "Kelik will not run a command that can wipe or shut down the computer.";
+    }
+    if ((action.tool === "click" || action.tool === "double_click" || action.tool === "right_click" || action.tool === "move" || action.tool === "drag")
+        && (action.x === undefined || action.y === undefined)) {
+        return "That action had no screen position, so nothing was clicked.";
+    }
+    return null;
+}
+/** Build the provider HTTP request (exported for tests). */
+export function buildModelRequest(cfg, turn) {
+    const userText = `Goal: ${turn.goal}\n` +
+        (turn.history.length ? `\nWhat has happened so far:\n${turn.history.join("\n")}\n` : "") +
+        (turn.screenshot
+            ? `\nThe attached screenshot is the current screen (${turn.screenshot.width}x${turn.screenshot.height}). Coordinates are 0-1000 relative to it.`
+            : "\nNo screenshot is available right now; act from the results above, or use look.") +
+        `\nReply with ONE JSON action only.`;
+    const shot = turn.screenshot;
+    if (cfg.provider === "gemini") {
+        const parts = [{ text: userText }];
+        if (shot)
+            parts.push({ inlineData: { mimeType: shot.mimeType, data: shot.base64 } });
+        return {
+            url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.name)}:generateContent`,
+            headers: { "content-type": "application/json", "x-goog-api-key": cfg.apiKey },
+            body: {
+                systemInstruction: { parts: [{ text: AGENT_SYSTEM_PROMPT }] },
+                contents: [{ role: "user", parts }],
+                generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
+            },
+        };
+    }
+    if (cfg.provider === "anthropic") {
+        const content = [];
+        if (shot)
+            content.push({ type: "image", source: { type: "base64", media_type: shot.mimeType, data: shot.base64 } });
+        content.push({ type: "text", text: userText });
+        return {
+            url: "https://api.anthropic.com/v1/messages",
+            headers: { "content-type": "application/json", "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01" },
+            body: { model: cfg.name, max_tokens: 700, temperature: 0.2, system: AGENT_SYSTEM_PROMPT, messages: [{ role: "user", content }] },
+        };
+    }
+    // OpenAI-compatible: Groq, OpenAI, OpenRouter, Ollama, other.
+    const content = [{ type: "text", text: userText }];
+    if (shot)
+        content.push({ type: "image_url", image_url: { url: `data:${shot.mimeType};base64,${shot.base64}` } });
+    return {
+        url: `${cfg.baseUrl}/chat/completions`,
+        headers: {
+            "content-type": "application/json",
+            ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}),
+        },
+        body: {
+            model: cfg.name, temperature: 0.2, max_tokens: 700,
+            messages: [
+                { role: "system", content: AGENT_SYSTEM_PROMPT },
+                { role: "user", content },
+            ],
+        },
+    };
+}
+/** Pull the model's text out of any provider response shape. */
+export function extractModelText(provider, data) {
+    const d = data;
+    if (!d)
+        return "";
+    if (provider === "gemini") {
+        const parts = d.candidates?.[0]?.content?.parts;
+        return Array.isArray(parts) ? parts.map((p) => p?.text || "").join("") : "";
+    }
+    if (provider === "anthropic") {
+        return Array.isArray(d.content) ? d.content.map((c) => c?.text || "").join("") : "";
+    }
+    const msg = d.choices?.[0]?.message?.content;
+    if (typeof msg === "string")
+        return msg;
+    if (Array.isArray(msg))
+        return msg.map((c) => c?.text || "").join("");
+    return "";
+}
+async function askModel(cfg, turn, fetchImpl) {
+    const req = buildModelRequest(cfg, turn);
+    let res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) });
+    if (!res.ok && turn.screenshot) {
+        // Text-only model chosen: retry once without the picture,
+        // plainly, instead of dying on the first step.
+        const retry = buildModelRequest(cfg, { ...turn, screenshot: null });
+        res = await fetchImpl(retry.url, { method: "POST", headers: retry.headers, body: JSON.stringify(retry.body) });
+    }
+    if (!res.ok) {
+        const detail = (await res.text().catch(() => "")).slice(0, 300);
+        throw new Error(res.status === 401 || res.status === 403
+            ? `The ${cfg.provider} API key was refused. Check the key in Settings.`
+            : res.status === 429
+                ? `${cfg.provider} says the free limit is used up for now. Wait a little and ask again.`
+                : `${cfg.provider} could not answer (error ${res.status}). ${detail}`);
+    }
+    return extractModelText(cfg.provider, await res.json());
+}
+/**
+ * The real agent loop. `host` is the hands/eyes on this PC.
+ * Returns handled:false when there is no model, so the caller
+ * can fall back to the shortcut voice session and say why.
+ */
+export async function runKelikAgent(goal, settings, host, options = {}) {
+    const cfg = modelConfig(settings);
+    if (!cfg)
+        return { handled: false, ok: false, message: NO_MODEL_MESSAGE, steps: [], reason: "no-model" };
+    if (!shouldUseBrain(goal))
+        return { handled: false, ok: true, message: "", steps: [], reason: "talk" };
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    const maxSteps = Math.min(40, Math.max(1, options.maxSteps ?? 25));
+    const history = [];
+    const steps = [];
+    let lastSignature = "";
+    let repeats = 0;
+    for (let n = 1; n <= maxSteps; n++) {
+        let screenshot = null;
+        try {
+            screenshot = await host.screenshot();
+        }
+        catch {
+            screenshot = null;
+        }
+        let action = null;
+        try {
+            const text = await askModel(cfg, { goal, history, screenshot }, fetchImpl);
+            action = parseAgentAction(text);
+            if (!action) {
+                // One repair chance: tell the model its reply was unusable.
+                const retry = await askModel(cfg, {
+                    goal, screenshot,
+                    history: [...history, `Your last reply was not one valid JSON action: ${text.slice(0, 200)}. Reply with ONLY the JSON object.`],
+                }, fetchImpl);
+                action = parseAgentAction(retry);
+            }
+        }
+        catch (error) {
+            return { handled: true, ok: false, steps, message: error instanceof Error ? error.message : String(error) };
+        }
+        if (!action) {
+            return { handled: true, ok: false, steps, message: "The model did not give a usable action, so I stopped instead of guessing. Ask me again." };
+        }
+        if (action.tool === "done" || action.tool === "say" || action.tool === "ask_user") {
+            const message = action.text || action.say || (action.tool === "done" ? "Done." : "");
+            const step = { n, action, ok: action.tool !== "ask_user", message };
+            steps.push(step);
+            host.onStep?.(step);
+            return { handled: true, ok: action.tool === "done" || action.tool === "say", message, steps };
+        }
+        const signature = JSON.stringify(action);
+        repeats = signature === lastSignature ? repeats + 1 : 0;
+        lastSignature = signature;
+        if (repeats >= 2) {
+            return { handled: true, ok: false, steps, message: `I tried the same step three times and the screen did not change, so I stopped. Last step: ${action.tool}. Tell me what you see and I will try another way.` };
+        }
+        if (options.allowedTools && !["look", "wait", "say", "ask_user", "done"].includes(action.tool)
+            && !options.allowedTools.includes(action.tool)) {
+            const message = `Tool "${action.tool}" is not in this task's ALLOW list, so it was not run.`;
+            const step = { n, action, ok: false, message };
+            steps.push(step);
+            host.onStep?.(step);
+            history.push(`Step ${n}: ${message} Use only: ${options.allowedTools.join(", ")}.`);
+            continue;
+        }
+        const blocked = agentSafetyBlock(action);
+        if (blocked) {
+            const step = { n, action, ok: false, message: blocked };
+            steps.push(step);
+            host.onStep?.(step);
+            history.push(`Step ${n}: ${action.tool} was refused: ${blocked}`);
+            continue;
+        }
+        if (RISKY_TOOLS.has(action.tool) || options.confirmAlways) {
+            const allowed = host.confirmRisky ? await host.confirmRisky(action).catch(() => false) : false;
+            if (!allowed) {
+                const message = `I did not ${action.tool.replace(/_/g, " ")} — that needs your one-time yes, and it was not given. Nothing risky was done.`;
+                const step = { n, action, ok: false, message };
+                steps.push(step);
+                host.onStep?.(step);
+                return { handled: true, ok: false, message, steps };
+            }
+        }
+        let result;
+        if (action.tool === "look") {
+            result = { ok: Boolean(screenshot), message: screenshot ? "Looked at the screen." : "Screenshot was not available on this PC." };
+        }
+        else if (action.tool === "wait") {
+            await new Promise((r) => setTimeout(r, Math.min(30, action.seconds ?? 2) * 1000));
+            result = { ok: true, message: `Waited ${action.seconds ?? 2} seconds.` };
+        }
+        else {
+            try {
+                result = await host.act(action);
+            }
+            catch (error) {
+                result = { ok: false, message: error instanceof Error ? error.message : String(error) };
+            }
+        }
+        const step = { n, action, ok: result.ok, message: result.message };
+        steps.push(step);
+        host.onStep?.(step);
+        history.push(`Step ${n}: ${action.tool}${action.target ? ` ${action.target}` : ""}${action.x !== undefined ? ` at ${action.x},${action.y}` : ""}${action.text && action.tool !== "type" ? ` "${action.text.slice(0, 120)}"` : ""} -> ${result.ok ? "ok" : "FAILED"}: ${result.message.slice(0, 300)}`);
+    }
+    return {
+        handled: true, ok: false, steps,
+        message: `I did ${steps.length} steps but the goal is not finished yet, so I stopped instead of running forever. Ask me to continue and I will pick it up from the screen as it is now.`,
+    };
+}
+/** Run a declared AGENT task (language construct) under its limits. */
+export async function runKelikAgentTask(task, settings, host, options = {}) {
+    return runKelikAgent(task.goal, settings, host, {
+        maxSteps: task.maxSteps,
+        allowedTools: task.allow,
+        confirmAlways: task.confirm === "always",
+        fetchImpl: options.fetchImpl,
+    });
+}
+//# sourceMappingURL=brain.js.map

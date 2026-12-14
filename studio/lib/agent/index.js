@@ -14,4 +14,5 @@ export * from "./desktop-features.js";
 export * from "./settings.js";
 export * from "./settings-page.js";
 export * from "./kelik-mini.js";
+export * from "./brain.js";
 //# sourceMappingURL=index.js.map
