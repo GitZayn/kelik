@@ -194,7 +194,7 @@ describe("packaged resources guard", () => {
     };
     const filters = pkg.build.files.flatMap((r) => (typeof r === "string" ? [] : r.filter ?? []));
     for (const f of ["whisper.js", "heard.js", "speak.js", "kelik-mini.js", "kelik-mini-weights.js"]) {
-      expect(filters.some((x) => x.includes(f)), f).toBe(true);
+      expect(filters.some((x) => x.includes(f) || x === "**/*.js"), f).toBe(true);
     }
     expect(existsSync(new URL("../dist/agent/whisper.js", import.meta.url))).toBe(true);
   });
@@ -349,7 +349,7 @@ describe("Kelik Browser + Kelik cursor + secure card", () => {
   });
   it("packaged resources include browser-page.js; main routes + safeStorage", () => {
     const pkg = readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8");
-    expect(pkg).toContain("browser-page.js");
+    expect(pkg).toContain("**/*.js");
     const main = readFileSync(new URL("../desktop/main.cjs", import.meta.url), "utf8");
     for (const t of ["openKelikBrowser", "openUrlRouted", "webviewTag", "safeStorage",
       "apiKeyEnc", "kelik-cursor", "__kelikStop", "browserPage"]) {

@@ -290,6 +290,9 @@ export function searchFirstQuestion(message) {
   // "Who is X" wants a biography, not today's headline about
   // X ("who is imran khan" answered with a news story).
   if (personQuestion(message)) return true;
+  // "Who is owner of YouTube" wants the owner, not a headline
+  // about YouTube: search first and extract the owner.
+  if (ownerQuestion(message)) return true;
   if (/^[a-z0-9\u20B9$#@._-]{3,30}$/.test(t) && /\d/.test(t) && /[a-z]/.test(t)) return true;
   return false;
 }
@@ -508,6 +511,75 @@ export function personQuestion(message) {
   if (name.split(/\s+/).length > 5) return null;
   return name;
 }
+/** "Who is owner of X" / "who owns X" / "X ka owner kon hai":
+ * the entity whose owner is asked. A headline about X is not
+ * an answer ("who is owner of youtube" answered with news). */
+export function ownerQuestion(message) {
+  const t = String(message || "").trim().replace(/^(hey |hi )?(kelik[, ]*)/i, "")
+    .replace(/[?.!]+$/, "").trim();
+  const m = /^who (?:is|was) (?:the )?owner of (.+)$/i.exec(t)
+    || /^who owns (.+)$/i.exec(t)
+    || /^who is (.+?) owned by$/i.exec(t)
+    || /^(?:the )?owner of (.+?)(?: kon hai| kaun hai)?$/i.exec(t)
+    || /^(.+?) (?:ka|ke|ki) (?:owner|malik) (?:kon|kaun) (?:hai|hain)$/i.exec(t)
+    || /^(.+?) kis ki hai$/i.exec(t);
+  if (!m) return null;
+  const entity = m[1].trim().replace(/^(the|a|an)\s+/i, "")
+    .replace(/\s+(please|batao)$/i, "").replace(/^["']|["']$/g, "").trim();
+  if (!entity || entity.length < 2 || entity.split(/\s+/).length > 6) return null;
+  if (/^(you|it|this|that|me|him|her|them|kelik ki|meri|tumhari)$/i.test(entity)) return null;
+  if (/\b(owner|owns|owned|founder|ceo)\b/i.test(entity)) return null;
+  return entity;
+}
+function cleanOwnerName(raw, entity) {
+  let owner = String(raw || "").trim()
+    .replace(/^(the|a|an)\s+/i, "")
+    .split(/\s+(?:through|via|since|which|who|and operates|and is|as part of)\b/i)[0]
+    .replace(/\s+in\s+\d{4}.*$/, "").replace(/[\s,;:]+$/, "").trim();
+  if (!owner || owner.split(/\s+/).length > 5) return null;
+  if (/^(it|its|this|that|they|he|she|you|we)$/i.test(owner)) return null;
+  if (/\b(announced|said|reported|according|news|today|yesterday)\b/i.test(owner)) return null;
+  if (entity && normText(owner) === normText(entity)) return null;
+  return owner;
+}
+/** Extract the owner from a source text about the entity:
+ * "owned by Y", "subsidiary of Y", "parent company is Y",
+ * "owner is Y", "Y owns X". Null when the text does not say. */
+export function extractOwner(text, entity) {
+  const s = String(text || "").replace(/\s+/g, " ");
+  const patterns = [
+    /\bowned (?:and operated )?by\s+([^.,;()]+)/i,
+    /\bparent company (?:is|:)\s+([^.,;()]+)/i,
+    /\bowner (?:is|:)\s+([^.,;()]+)/i,
+    /\bsubsidiary of\s+([^.,;()]+)/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(s);
+    const owner = m && cleanOwnerName(m[1], entity);
+    if (owner) return owner;
+  }
+  if (entity) {
+    const esc = entity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`\\b([A-Z][\\w&.'-]*(?:\\s+[A-Z][\\w&.'-]*){0,3})\\s+owns\\s+(?:the\\s+)?${esc}\\b`, "i").exec(s);
+    const owner = m && cleanOwnerName(m[1], entity);
+    if (owner) return owner;
+  }
+  return null;
+}
+/** Direct owner answer. Google-owned means Alphabet/Google:
+ * the extract usually says "owned by Google" while the owner
+ * of record is Alphabet Inc. — state both, never one alone. */
+export function composeOwnerAnswer(entity, owner, text, urdu) {
+  let shown = String(entity || "").trim();
+  if (shown && shown === shown.toLowerCase()) shown = shown.charAt(0).toUpperCase() + shown.slice(1);
+  if (/^google( llc| inc\.?)?$/i.test(owner))
+    return urdu ? `${shown} ka owner Google hai, jo Alphabet Inc. ka hissa hai.`
+      : `${shown} is owned by Google, part of Alphabet Inc.`;
+  if (/^alphabet( inc\.?)?$/i.test(owner) && /\bgoogle\b/i.test(String(text || "")))
+    return urdu ? `${shown} ka owner Alphabet Inc. (Google) hai.`
+      : `${shown} is owned by Alphabet Inc. (Google).`;
+  return urdu ? `${shown} ka owner ${owner} hai.` : `${shown} is owned by ${owner}.`;
+}
 /** Correction after a who-question (Zain screenshot): "i said
  * who is" / "maine poocha kon hai" / "who is he" must
  * re-answer the original who-question with a biography and a
@@ -655,6 +727,50 @@ export async function webAnswer(message) {
   if (person && !current) {
     const bio = await wikipediaAnswer(person, urdu);
     if (bio) return { ...bio, query };
+  }
+  // Owner question: extract "owned by Y" from a source about
+  // the entity and answer directly with that source. Never a
+  // news headline or a raw snippet dump; if no source states
+  // the owner, say not found instead of guessing.
+  const ownerEntity = ownerQuestion(message);
+  if (ownerEntity && !current) {
+    const direct = (owner, text, sourceName, url, display) => ({ ok: true, query,
+      answer: `${urdu ? "Internet par dekha hai. " : "I checked the internet. "}${composeOwnerAnswer(display || ownerEntity, owner, text, urdu)} (Source: ${sourceName} — ${url})`,
+      sources: [{ name: sourceName, url, title: display || ownerEntity }] });
+    const wiki = await wikipediaAnswer(ownerEntity, urdu);
+    if (wiki) {
+      const owner = extractOwner(wiki.answer, ownerEntity);
+      if (owner) return direct(owner, wiki.answer, "Wikipedia",
+        wiki.sources[0].url, wiki.sources[0].title);
+    }
+    const ownedQuery = `${ownerEntity} owned by`;
+    const [proxyText, iaText, braveText, ddgText, bingText] = await Promise.all([
+      fetchText(`https://kelik.zee-developers.co.uk/api/search?q=${encodeURIComponent(ownedQuery)}`, 15000),
+      fetchText(`https://api.duckduckgo.com/?q=${encodeURIComponent(`who owns ${ownerEntity}`)}&format=json&no_html=1&skip_disambig=1`),
+      fetchText(`https://search.brave.com/search?q=${encodeURIComponent(ownedQuery)}&source=web`),
+      fetchText(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(ownedQuery)}`),
+      fetchText(`https://www.bing.com/search?format=rss&q=${encodeURIComponent(ownedQuery)}`),
+    ]);
+    const candidates = [
+      ...parseProxyItems(proxyText),
+      ...parseBraveResults(braveText),
+      ...parseDuckResults(ddgText),
+      ...parseNewsRss(bingText),
+    ].filter((r) => relevant(`${r.title} ${r.snippet || ""}`, ownerEntity));
+    try {
+      const ia = JSON.parse(iaText || "{}");
+      const text = String(ia.AbstractText || ia.Answer || "").trim();
+      if (text && relevant(text, ownerEntity)) candidates.unshift(
+        { title: ia.Heading || ownerEntity, snippet: text,
+          url: ia.AbstractURL || "https://duckduckgo.com",
+          source: ia.AbstractSource || "DuckDuckGo" });
+    } catch { /* candidates above still stand */ }
+    for (const r of candidates) {
+      const text = `${r.title}. ${r.snippet || ""}`;
+      const owner = extractOwner(text, ownerEntity);
+      if (owner) return direct(owner, text, r.source, r.url);
+    }
+    return { ok: false, query };
   }
   // 1) News first for trending/current. Pakistan + India + US
   // regions and every amount spelling: "232cr" trending was

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 // @ts-expect-error plain JS worker
-import { handle, needsWebSearch, searchFirstQuestion, topicQuery, parseNewsRss, expandTopicQueries, ambiguousPerson, rankNewsClusters, parseBraveResults, resolveFollowUp, parseProxyItems, parseGdeltItems } from "../cloud/accounts/src/index.js";
+import { handle, needsWebSearch, searchFirstQuestion, topicQuery, parseNewsRss, expandTopicQueries, ambiguousPerson, rankNewsClusters, parseBraveResults, resolveFollowUp, parseProxyItems, parseGdeltItems, ownerQuestion, extractOwner, composeOwnerAnswer } from "../cloud/accounts/src/index.js";
+import { answerFromWeb, ownerQuestion as desktopOwnerQuestion, extractOwner as desktopExtractOwner, personName } from "../src/agent/web-answer.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -206,5 +207,88 @@ describe("web knowledge: internet answer with source", () => {
     expect(j.answer).toContain("232 crore");
     expect(j.answer).not.toContain("Lenskart");
     expect(j.sources[0].name).toBe("Geo Super");
+  });
+});
+
+describe("owner questions: direct answer, never a headline", () => {
+  const wikiFetch = (title: string, extract: string) => async (url: string) => {
+    const u = String(url);
+    if (u.includes("wikipedia.org/w/api.php"))
+      return new Response(JSON.stringify({ query: { pages: { 1: { title, extract } } } }), { status: 200 });
+    if (u.includes("wikipedia.org/api/rest_v1/page/summary"))
+      return new Response(JSON.stringify({ title, extract,
+        content_urls: { desktop: { page: `https://en.wikipedia.org/wiki/${title}` } } }), { status: 200 });
+    // A fresh headline about the entity is available everywhere
+    // else — it must never become the answer.
+    return new Response(`<rss><channel><item><title>${title} announces big new feature today</title><link>https://example.com/news</link><source>NewsSite</source><pubDate>${rssDate(Date.now())}</pubDate><description>${title} headline story</description></item></channel></rss>`, { status: 200 });
+  };
+  it("parses who-owns phrasings, rejects non-owner questions", () => {
+    expect(ownerQuestion("who is owner of youtube")).toBe("youtube");
+    expect(ownerQuestion("Who is the owner of YouTube?")).toBe("YouTube");
+    expect(ownerQuestion("who owns instagram")).toBe("instagram");
+    expect(ownerQuestion("who is whatsapp owned by")).toBe("whatsapp");
+    expect(ownerQuestion("youtube ka owner kon hai")).toBe("youtube");
+    expect(ownerQuestion("who is imran khan")).toBeNull();
+    expect(ownerQuestion("who is the prime minister")).toBeNull();
+    expect(desktopOwnerQuestion("who is owner of youtube")).toBe("youtube");
+    expect(personName("who is owner of youtube")).toBeNull();
+    expect(searchFirstQuestion("who is owner of youtube")).toBe(true);
+  });
+  it("extracts the owner from source text", () => {
+    expect(extractOwner("YouTube is an online video platform owned by Google.", "youtube")).toBe("Google");
+    expect(extractOwner("Instagram is a social media service owned by Meta Platforms, Inc.", "instagram")).toBe("Meta Platforms");
+    expect(extractOwner("WhatsApp is a subsidiary of Meta Platforms.", "whatsapp")).toBe("Meta Platforms");
+    expect(extractOwner("YouTube announces a big new feature today.", "youtube")).toBeNull();
+    expect(desktopExtractOwner("owned by Alphabet Inc. through Google", "youtube")).toBe("Alphabet Inc");
+    expect(composeOwnerAnswer("YouTube", "Google", "owned by Google", false))
+      .toBe("YouTube is owned by Google, part of Alphabet Inc.");
+  });
+  it("/chat answers who is owner of youtube with Alphabet/Google + source, not a headline", async () => {
+    vi.stubGlobal("fetch", wikiFetch("YouTube",
+      "YouTube is an American online video-sharing platform owned by Google. It was launched in 2005."));
+    const env = { DB: mockDb() };
+    const token = await signup(env);
+    const r = await handle(req("/chat", { message: "who is owner of youtube" }, token), env);
+    const j = await r.json();
+    expect(j.answer).toContain("YouTube is owned by Google, part of Alphabet Inc.");
+    expect(j.answer).toContain("Source: Wikipedia");
+    expect(j.answer).not.toContain("announces big new feature");
+    expect(j.sources[0].name).toBe("Wikipedia");
+    expect(j.sources[0].url).toContain("en.wikipedia.org/wiki/YouTube");
+  });
+  it("/chat answers who owns instagram generally (Meta), Roman Urdu too", async () => {
+    vi.stubGlobal("fetch", wikiFetch("Instagram",
+      "Instagram is a photo and video sharing social networking service owned by Meta Platforms."));
+    const env = { DB: mockDb() };
+    const token = await signup(env);
+    const j = await (await handle(req("/chat", { message: "who owns instagram" }, token), env)).json();
+    expect(j.answer).toContain("Instagram is owned by Meta Platforms.");
+    expect(j.answer).not.toContain("announces");
+    const j2 = await (await handle(req("/chat", { message: "instagram ka owner kon hai" }, token), env)).json();
+    expect(j2.answer).toContain("Instagram ka owner Meta Platforms hai.");
+  });
+  it("/chat owner question with only a headline available says not found, never the headline", async () => {
+    vi.stubGlobal("fetch", wikiFetch("YouTube",
+      "YouTube is an American online video-sharing platform. It was launched in 2005."));
+    const env = { DB: mockDb() };
+    const token = await signup(env);
+    const j = await (await handle(req("/chat", { message: "who is owner of youtube" }, token), env)).json();
+    expect(j.answer).not.toContain("announces big new feature");
+    expect(j.answer).toContain("could not find a clear answer");
+  });
+  it("desktop answerFromWeb answers owner directly with source", async () => {
+    const fetchImpl = async (url: string) => ({
+      ok: true, status: 200,
+      text: async () => "",
+      json: async () => String(url).includes("wikipedia")
+        ? { title: "YouTube", extract: "YouTube is an American online video-sharing platform owned by Google.",
+            content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/YouTube" } } }
+        : {},
+    });
+    const web = await answerFromWeb("who is owner of youtube", { fetchImpl: fetchImpl as any });
+    expect(web.ok).toBe(true);
+    expect(web.answer).toContain("YouTube is owned by Google, part of Alphabet Inc.");
+    expect(web.answer).toContain("Source: Wikipedia");
+    expect(web.sourceUrl).toContain("en.wikipedia.org/wiki/YouTube");
   });
 });
