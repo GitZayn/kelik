@@ -439,7 +439,11 @@ export function planFromMini(request, intent, slots) {
                 return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Kya search karun? Bas naam bata do." : "What should I search for? Just tell me the name." };
             return mk("search-web", "browser.use", q);
         }
-        case "open_browser": return mk("open-browser", "browser.use", slots.url ?? "https://www.google.com");
+        case "open_browser": {
+            if (!/\bbrowser\b/i.test(request) && !slots.url)
+                return null;
+            return mk("open-browser", "browser.use", slots.url ?? "https://www.google.com");
+        }
         case "open_website": {
             // Combined open+play must never shrink to open-only.
             const combined = parseCombinedPlayQuery(request);
@@ -450,7 +454,12 @@ export function planFromMini(request, intent, slots) {
             // no destination slot -> no plan, caller clarifies.
             return dest ? mk("open-website", "browser.use", dest) : null;
         }
-        case "create_website": return mk("create-website", "files.write", slots.websiteType ?? request);
+        case "create_website": {
+            // Mini 6.7 guard (below): a website/site word must be spoken.
+            if (!/\b(website|web site|site|page|shop|store)\b/i.test(request))
+                return null;
+            return mk("create-website", "files.write", slots.websiteType ?? request);
+        }
         case "mouse_control": {
             // "Shift mouse, hack" / "Next mouse" faked mouse done:
             // nonsense with no click/scroll/move/test word is not a
@@ -461,7 +470,11 @@ export function planFromMini(request, intent, slots) {
         }
         case "keyboard_type": return slots.textToType || /\btype\b/i.test(request)
             ? mk("keyboard", "pc.keyboard", slots.textToType ?? request.replace(/^type\s+/i, "")) : null;
-        case "read_file": return mk("read-file", "files.read", request);
+        case "read_file": {
+            if (!/\b(file|folder|document|notes?|parho|read)\b/i.test(request))
+                return null;
+            return mk("read-file", "files.read", request);
+        }
         case "write_file": {
             // "facebook registeration" became write-file: writing a
             // file needs a file/note word actually spoken.
@@ -469,20 +482,66 @@ export function planFromMini(request, intent, slots) {
                 return null;
             return mk("write-file", "files.write", request);
         }
-        case "settings": return mk("open-app", "pc.apps.open", "settings");
+        case "settings": {
+            if (!/\bsettings?\b/i.test(request))
+                return null;
+            return mk("open-app", "pc.apps.open", "settings");
+        }
         case "conversation_chat": return { kind: "conversation", request, summary: conversationReply(request) };
         case "greeting_help": return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Ji, main Kelik hun. Bolo, kya karna hai?" : "Hey, I'm Kelik. What shall we do?" };
-        case "test_mouse": return mk("mouse", "pc.mouse", "test mouse");
-        case "test_microphone":
+        // Mini 6.7 regression: "Shift mouse, hack" / "Next mouse"
+        // predict test_mouse at 0.93-0.98 confidence, so a confidence
+        // threshold cannot stop them faking a mouse action. Same gate
+        // as close_app/play_music/write_file above: the action verb
+        // AND its target must be in what was actually said; Mini's
+        // guess alone never acts. No plan -> caller clarifies.
+        case "test_mouse": {
+            if (!/\b(test|check|show|try)\b[^.]*\bmouse\b/i.test(request)
+                && !/\bmouse\b[^.]*\b(test|check)\b/i.test(request))
+                return null;
+            return mk("mouse", "pc.mouse", "test mouse");
+        }
+        case "test_microphone": {
+            if (!/\b(test|check|try)\b[^.]*\b(microphone|mic)\b/i.test(request)
+                && !/\b(microphone|mic)\b[^.]*\b(test|check)\b/i.test(request))
+                return null;
             return { kind: "greeting", request, summary: "Microphone test: I can hear you. Use the Test my microphone button to see the live level and what I heard." };
-        case "network_devices": return mk("network-devices", "network.access", request);
-        case "take_screenshot": return mk("see-screen", "pc.screen.view", request);
-        case "delete_file": return mk("delete-file", "files.delete", request);
-        case "install_app": return mk("install-software", "install.software", request);
-        case "run_command": return mk("run-command", "terminal.run", request);
-        case "open_and_type":
+        }
+        case "network_devices": {
+            if (!/\b(network|wi-?fi|devices?)\b/i.test(request))
+                return null;
+            return mk("network-devices", "network.access", request);
+        }
+        case "take_screenshot": {
+            if (!/\b(screenshot|screen)\b/i.test(request))
+                return null;
+            return mk("see-screen", "pc.screen.view", request);
+        }
+        case "delete_file": {
+            if (!/\b(delete|remove|erase|trash|wipe|mita|hata)\b/i.test(request))
+                return null;
+            return mk("delete-file", "files.delete", request);
+        }
+        case "install_app": {
+            if (!/\b(install|set ?up)\b/i.test(request))
+                return null;
+            return mk("install-software", "install.software", request);
+        }
+        case "run_command": {
+            if (!/\b(run|execute|command|terminal|script|powershell|cmd)\b/i.test(request))
+                return null;
+            return mk("run-command", "terminal.run", request);
+        }
+        case "open_and_type": {
+            if (!/\b(type|likho|likh do)\b/i.test(request) && !slots.textToType)
+                return null;
             return mk("open-and-type", "pc.keyboard", `${slots.app ?? "notepad"}|${slots.textToType ?? "hello"}`);
-        case "stop_listening": return { kind: "stop", request, summary: "Okay, I will stop listening. Tap the microphone when you want me again." };
+        }
+        case "stop_listening": {
+            if (!/\b(stop|band|chup|quiet)\b/i.test(request))
+                return null;
+            return { kind: "stop", request, summary: "Okay, I will stop listening. Tap the microphone when you want me again." };
+        }
         default: return null;
     }
 }
