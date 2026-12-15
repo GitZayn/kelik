@@ -68,8 +68,12 @@ export const PLAN_KIND_TO_INTENT = {
     "mouse": "mouse_control", "keyboard": "keyboard_type",
     "open-and-type": "open_and_type", "network-devices": "network_devices",
     "settings": "settings", "delete-file": "delete_file",
-    "install-app": "install_app", "run-command": "run_command",
-    "take-screenshot": "take_screenshot",
+    // Voice plan kinds are "install-software" / "see-screen" —
+    // mapping only the Mini names meant those successes never
+    // became learning signals at all.
+    "install-app": "install_app", "install-software": "install_app",
+    "run-command": "run_command",
+    "take-screenshot": "take_screenshot", "see-screen": "take_screenshot",
 };
 /** Only successful commands teach; failures are not labelled
  * as correct examples. The reply/result is never included. */

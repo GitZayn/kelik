@@ -37,6 +37,19 @@ export declare function parseDuckResults(html: string): {
 /** Bare first name is ambiguous: ask which one, never guess. */
 export declare function ambiguousNameQuestion(raw: string): string | null;
 export declare function personName(raw: string): string | null;
+/** "Who is owner of X" / "who owns X" / "X ka owner kon hai":
+ * the entity whose owner is asked. A headline about X is not
+ * an answer ("who is owner of youtube" answered with news).
+ * Mirrors the web worker. */
+export declare function ownerQuestion(raw: string): string | null;
+/** Extract the owner from a source text about the entity:
+ * "owned by Y", "subsidiary of Y", "parent company is Y",
+ * "owner is Y", "Y owns X". Null when the text does not say. */
+export declare function extractOwner(text: string, entity: string): string | null;
+/** Direct owner answer. Google-owned means Alphabet/Google:
+ * the extract usually says "owned by Google" while the owner
+ * of record is Alphabet Inc. — state both, never one alone. */
+export declare function composeOwnerAnswer(entity: string, owner: string, text: string, urdu: boolean): string;
 /** Search the web (no key) and answer in simple words + source. */
 export declare function answerFromWeb(query: string, options?: {
     fetchImpl?: FetchImpl;

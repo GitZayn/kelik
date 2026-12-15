@@ -24,7 +24,7 @@ export function defaultSettings() {
         privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
         account: { name: "", email: "" },
         history: [],
-        learning: { enabled: true, corrections: [], history: [], shareSignals: false },
+        learning: { enabled: true, corrections: [], history: [], shareSignals: false, shareChats: false },
         screenLearning: { enabled: false, notes: [] },
         connectors: {},
         longMemory: defaultLongMemory(),
@@ -88,6 +88,7 @@ export function normalizeSettings(input) {
         learning: {
             enabled: s.learning?.enabled !== false,
             shareSignals: s.learning?.shareSignals === true,
+            shareChats: s.learning?.shareChats === true,
             corrections: Array.isArray(s.learning?.corrections)
                 ? s.learning.corrections
                     .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
@@ -98,7 +99,9 @@ export function normalizeSettings(input) {
                 ? s.learning.history
                     .filter((h) => h && typeof h.heard === "string")
                     .slice(0, 200)
-                    .map((h) => ({ at: Number(h.at) || 0, heard: String(h.heard).slice(0, 200), understood: String(h.understood ?? "").slice(0, 120), result: String(h.result ?? "").slice(0, 200), ok: h.ok === true }))
+                    .map((h) => ({ at: Number(h.at) || 0, heard: String(h.heard).slice(0, 200), understood: String(h.understood ?? "").slice(0, 120), result: String(h.result ?? "").slice(0, 200), ok: h.ok === true,
+                    ...(typeof h.firstKind === "string" && h.firstKind ? { firstKind: h.firstKind.slice(0, 60) } : {}),
+                    ...(typeof h.alternate === "string" && h.alternate ? { alternate: h.alternate.slice(0, 60) } : {}) }))
                 : [],
         },
         screenLearning: {
@@ -107,7 +110,12 @@ export function normalizeSettings(input) {
                 ? s.screenLearning.notes
                     .filter((n) => n && typeof n.text === "string")
                     .slice(0, 200)
-                    .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined }))
+                    .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined,
+                    app: typeof n.app === "string" ? n.app.slice(0, 40) : undefined,
+                    action: typeof n.action === "string" ? n.action.slice(0, 60) : undefined,
+                    result: typeof n.result === "string" ? n.result.slice(0, 200) : undefined,
+                    ok: typeof n.ok === "boolean" ? n.ok : undefined,
+                    screenshot: n.screenshot === true ? true : undefined }))
                 : [],
         },
         connectors: normalizeConnectors(s.connectors),
@@ -135,6 +143,9 @@ export function clearHistory(s) { return { ...s, history: [] }; }
 /** Backup = one JSON file the user owns. Restore validates everything. */
 export function exportSettings(s) {
     const clean = normalizeSettings(s);
+    // Chat-sharing consent is given on this device only: a
+    // backup must never switch it on somewhere else.
+    clean.learning.shareChats = false;
     delete clean.model.apiKey; // a backup may be shared; the key never travels
     delete clean.voice.azureKey;
     for (const c of Object.values(clean.connectors)) {
@@ -193,7 +204,11 @@ export function mergeSettingsSave(current, incoming) {
 }
 export function importSettings(json) {
     const parsed = JSON.parse(json);
-    return normalizeSettings(parsed.settings ?? parsed);
+    const restored = normalizeSettings(parsed.settings ?? parsed);
+    // Restoring a backup is not consent: chat sharing stays off
+    // until the user turns it on themselves in Settings.
+    restored.learning.shareChats = false;
+    return restored;
 }
 export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"];
 //# sourceMappingURL=settings.js.map

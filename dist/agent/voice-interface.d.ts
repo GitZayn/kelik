@@ -15,12 +15,14 @@
  * an approved PC action is the host/agent's job — the interface
  * returns an approved action plan and never fakes having run it.
  */
+import { type LearnedCorrection } from "./learning.js";
+export { alternatePlanFor, applyLearned, applyLearnedRoute, isReplayRequest, learnCorrection, learnedRouteFor, parseCorrection, runWithAlternateRetry, shouldRetryAlternate, workflowToRepeat, type LearnedCorrection, } from "./learning.js";
 export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
 export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "conversation" | "question" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "register-account" | "conversation" | "question" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -34,7 +36,24 @@ export interface VoiceActionPlan {
     target?: string;
     /** Why Kelik needs the scope — shown on the permission card. */
     reason?: string;
+    /**
+     * Where a browser action should happen. Zain 2026-12-15:
+     * "kisi bhi message main chrome ka nam lo to sirf chrome
+     * kholta hai" — a Chrome mention is the DESTINATION, never
+     * the action. "chrome" = do the other action in the user's
+     * Chrome (extension); if that is not connected the executor
+     * does it in Kelik Browser and says so honestly. Only an
+     * explicit whole command ("open chrome", "chrome kholo")
+     * opens Chrome itself.
+     */
+    destination?: "chrome" | "kelik-browser";
 }
+/** Chrome named as a place ("in my chrome", "mere chrome pe",
+ * "chrome mein …"), or named at all alongside another action. */
+export declare function chromeDestination(text: string): boolean;
+/** Stamp destination="chrome" on a browser plan whose request
+ * names Chrome as the place; never turn it into open-Chrome. */
+export declare function applyChromeDestination(plan: VoiceActionPlan): VoiceActionPlan;
 export interface VoiceSession {
     policy: PermissionPolicy;
     /** Action waiting for the user's yes/no. */
@@ -51,6 +70,13 @@ export interface VoiceSession {
         heard: string;
         reply: string;
     }[];
+    /**
+     * Corrections learned on this PC (host seeds these from
+     * Settings; a correction made in this session is added here
+     * too). Applied to every later utterance, so the learning
+     * list changes what Kelik does — not just what Settings shows.
+     */
+    learnedCorrections?: LearnedCorrection[];
 }
 export interface VoiceTurn {
     /** Correction Kelik learned this turn (persist locally). */
@@ -68,7 +94,7 @@ export interface VoiceTurn {
     /** True when the action is approved and ready for the host to run. */
     readyToRun: boolean;
 }
-export declare function createVoiceSession(policy?: PermissionPolicy): VoiceSession;
+export declare function createVoiceSession(policy?: PermissionPolicy, learnedCorrections?: LearnedCorrection[]): VoiceSession;
 /**
  * Zain's rule: search ONLY what he said to search — never his
  * whole prompt. Strip instruction words (search/open/play/
@@ -120,7 +146,21 @@ export declare function planFromMini(request: string, intent: string, slots: {
 export declare function isEverydayCommand(raw: string): boolean;
 /** Simple maths, answered locally and instantly: "what is 2+2". */
 export declare function solveMath(raw: string): string | null;
-/** Understand one full spoken English sentence. */
+/** Understand one full spoken sentence. Chrome named in the
+ * message is stamped as the destination of the real action —
+ * it never replaces the action with "open Chrome". */
+/**
+ * SCOPE LOCK (Zain, 3.20.51): Kelik stays inside the Kelik app
+ * and Chrome/Kelik Browser. Installed-app/PC commands
+ * (Notepad/notebook, other PC apps, files outside the browser,
+ * shell, Windows search, PC keyboard) do not run in this
+ * version — honest next-update reply in the user's language,
+ * never a fake-open. Chrome itself and web destinations still
+ * work. The executor (desktop/execute.cjs) enforces the same
+ * gate, so no route (voice, Mini, brain, replay) can spawn one.
+ */
+export declare function nextUpdateReply(request: string): string;
+export declare function pcScopeBlockedReply(plan: VoiceActionPlan): string | null;
 export declare function parseVoiceIntent(raw: string): VoiceActionPlan;
 /** Read a spoken yes/no (and for how long) from an answer. */
 export declare function parsePermissionAnswer(raw: string): {

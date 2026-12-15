@@ -59,6 +59,10 @@ export interface KelikSettings {
          * private chat) with the central Cloudflare dataset so Mini
          * retrains for everyone. Off by default. */
         shareSignals: boolean;
+        /** Explicit consent: share masked chat text for Thursday
+         * Mini training, deleted after the run (max 14 days).
+         * Off by default; off = chats stay on this device. */
+        shareChats: boolean;
     };
     /** Opt-in screen learning, OFF by default. */
     screenLearning: {

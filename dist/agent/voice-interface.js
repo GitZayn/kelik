@@ -18,7 +18,8 @@
 import { correctHeardCommand } from "./heard.js";
 import { cleanUserMessage } from "./action-verify.js";
 import { naturalFollowUp, naturalReply } from "./reply-style.js";
-import { parseCorrection } from "./learning.js";
+import { applyLearned, isReplayRequest, learnCorrection, parseCorrection } from "./learning.js";
+export { alternatePlanFor, applyLearned, applyLearnedRoute, isReplayRequest, learnCorrection, learnedRouteFor, parseCorrection, runWithAlternateRetry, shouldRetryAlternate, workflowToRepeat, } from "./learning.js";
 import { predictKelikIntent } from "./kelik-mini.js";
 import { conversationReply, isConversationTalk } from "./conversation.js";
 import { designEditClarification, designEditSummary, parseDesignEditCommand } from "./design-edit.js";
@@ -30,8 +31,43 @@ export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
 export const VOICE_INTERFACE_LANG = "en-US";
-export function createVoiceSession(policy = createPolicy()) {
-    return { policy, approved: [], log: [] };
+/** Chrome named as a place ("in my chrome", "mere chrome pe",
+ * "chrome mein …"), or named at all alongside another action. */
+export function chromeDestination(text) {
+    const t = String(text ?? "").toLowerCase();
+    if (!/\bchrome\b/.test(t))
+        return false;
+    if (/^(open|launch|start)\s+(google\s+)?chrome$/.test(t.trim())
+        || /^(google\s+)?chrome\s+(kholo|khol do|open karo)$/.test(t.trim())
+        || /^(close|quit|shut|exit|stop)\s+(google\s+)?chrome$/.test(t.trim())
+        || /^(google\s+)?chrome\s+band\s+(karo|kar do|kro)$/.test(t.trim()))
+        return false;
+    return /\b(in|on|inside)\s+(my\s+|the\s+|your\s+)?(google\s+)?chrome\b/.test(t)
+        || /\b(mere|meri|my)\s+(google\s+)?chrome\b/.test(t)
+        || /\bchrome\s+(pe|par|mein|main|me)\b/.test(t)
+        || /\b(play|search|click|fill|bhar|chalao|lagao|type|likho|subscribe|sign in|log in|open|kholo|watch|scroll|form|song|gaana|youtube|facebook|register|registration)\b/.test(t);
+}
+const BROWSER_DESTINATION_KINDS = new Set([
+    "fill-form", "play-song", "search-web", "open-website", "mouse", "open-browser",
+    "gmail-compose", "register-account",
+]);
+/** Stamp destination="chrome" on a browser plan whose request
+ * names Chrome as the place; never turn it into open-Chrome. */
+export function applyChromeDestination(plan) {
+    if (!BROWSER_DESTINATION_KINDS.has(plan.kind))
+        return plan;
+    if (/\bkelik browser\b/i.test(plan.request))
+        return { ...plan, destination: "kelik-browser" };
+    if (!chromeDestination(plan.request))
+        return plan;
+    return {
+        ...plan,
+        destination: "chrome",
+        summary: plan.summary.replace(/in Kelik Browser/g, "in your Chrome"),
+    };
+}
+export function createVoiceSession(policy = createPolicy(), learnedCorrections = []) {
+    return { policy, approved: [], log: [], learnedCorrections: [...learnedCorrections] };
 }
 function clean(text) {
     return correctHeardCommand(text)
@@ -46,7 +82,7 @@ function clean(text) {
 const TALK = [
     [/^(hi|hello|hey|good (morning|afternoon|evening))\b/i, "greeting", "Hey! I'm Kelik — what shall we do today?"],
     [/^(stop|cancel|never mind|forget it|be quiet)\b(?!\s+(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel|song|music)\b)/i, "stop", "Okay, stopped. Nothing is running."],
-    [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, create a website for my bakery, read the file notes.txt, or publish my website. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
+    [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, search driving lessons, play a song, fill this form, or create a website for my bakery. In this version I work inside Kelik and Chrome/Kelik Browser; PC apps like Notepad come in the next update. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
     [/\b(what are you doing|status|are you (working|busy))\b/i, "status", "I am listening. Tell me what to do."],
     [/\b(what permissions|which permissions|show (my )?permissions|what have i allowed)\b/i, "list-permissions", ""],
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
@@ -57,8 +93,13 @@ const PC_RULES = [
     // never fall through to use-login/credentials permission.
     [/\b(click|drag|scroll|move the mouse)\b/i, "mouse", "pc.mouse"],
     [/\b(open|play|watch|search|chalao|lagao)\b.+\b(in|on|inside|par|mein)\s+(youtube|you tube|spotify)\b/i, "play-song", "browser.use"],
-    [/\b(youtube|you tube|spotify)\b.*\b(par|mein)\b/i, "play-song", "browser.use"],
-    [/\b(open|play|search|watch)\b.+\b(in|on|inside)\s+(chrome|the browser|your browser|kelik browser)\b/i, "search-web", "browser.use"],
+    // "youtube par pasoori chalao" is a song; "youtube search karo
+    // chrome mein" is not — the search word wins over youtube-mein.
+    [/\b(youtube|you tube|spotify)\b.*\b(par|mein)\b(?![^.]*\bsearch\b)/i, "play-song", "browser.use"],
+    // Chrome/browser named = destination. Play stays play-song
+    // ("play pasoori in chrome"); only open/search is search-web.
+    [/\b(play|put on|listen to|watch)\b.+\b(in|on|inside)\s+(my\s+|the\s+)?(chrome|the browser|your browser|kelik browser)\b/i, "play-song", "browser.use"],
+    [/\b(open|search)\b.+\b(in|on|inside)\s+(my\s+|the\s+)?(chrome|the browser|your browser|kelik browser)\b/i, "search-web", "browser.use"],
     [/\b(open|kholo|khol kar|khol ke|kholkr)\b.*\b(and type|aur likho|type|likho|likh do|likhdo)\b/i, "open-and-type", "pc.keyboard"],
     [/\b(notepad|word|excel|paint|chrome|edge|firefox)\b.*\b(khol kar|khol ke|kholo)\b.*\b(likho|likh do|type)\b/i, "open-and-type", "pc.keyboard"],
     [/\b(notepad|chrome|edge|firefox|spotify|whatsapp|calculator|paint|word|excel)\b.*\b(kholo)\b/i, "open-app", "pc.apps.open"],
@@ -109,8 +150,9 @@ export function cleanSearchQuery(text) {
         .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
         .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
         .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
-        .replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|google)\b/gi, " ")
-        .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|mein|main|me)\b/gi, " ")
+        .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+        .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)?\b/gi, " ")
+        .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
         .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
         .replace(/\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/gi, " ")
         .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ");
@@ -209,6 +251,11 @@ export function conversationalReply(userText, ok, message, kind = "") {
     return ok ? `${m}${naturalFollowUp(userText, kind)}` : m;
 }
 function targetOf(kind, text) {
+    if (kind === "run-command") {
+        // Keep the whole command ("run command start chrome" ->
+        // "start chrome", never just "chrome" from the open rule).
+        return text.replace(/^(run|execute)\s+(the\s+)?(command|terminal|script|powershell|cmd)\s+/i, "").trim().slice(0, 200);
+    }
     if (kind === "open-and-type") {
         const m = /\b([a-z]+)\s+(?:kholo|khol kar|khol ke)\s+(.+?)\s+(?:likho|likh do)\b/i.exec(text)
             || /\b(open|kholo)\s+(?:the\s+)?([a-z ]+?)\s+(?:and\s+)?(?:type|likho)\s+(.+)$/i.exec(text);
@@ -225,7 +272,7 @@ function targetOf(kind, text) {
         return text;
     if (kind === "play-song") {
         const song = cleanSearchQuery(text).replace(/^(gaana|song)\s+/i, "").trim();
-        return song && !/^(a|some|the)?\s*(song|music)$/i.test(song) ? song.slice(0, 80) : "Pakistani song";
+        return song && !/^(a|some|the)?\s*(song|music)?$/i.test(song) ? song.slice(0, 80) : "Pakistani song";
     }
     if (kind === "search-web")
         return cleanSearchQuery(text);
@@ -240,32 +287,64 @@ function targetOf(kind, text) {
     const band = /\b(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel)\b.*\bband (karo|kar do|kro)\b/i.exec(text);
     if (band)
         return band[1];
+    // "google chrome kholo" = open Chrome (target "Chrome", never
+    // "Chrome kholo" from the google-verb match below).
+    if (kind === "open-app" && /\b(google\s+)?chrome\s+(kholo|khol do|open karo)$/i.test(text.trim()))
+        return "Chrome";
     const after = /\b(?:open|close|quit|shut(?: down)?|exit|stop|launch|start|kholo|install|publish|deploy|search(?: for)?|google|delete|remove|read|create|make|build)\s+(?:the\s+|a\s+|my\s+)?(.+)$/i.exec(text) || /\b(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel)\s+(?:kholo|band karo)\b/i.exec(text);
     if (after)
-        return after[1].trim().slice(0, 80);
+        return after[1].trim().replace(/\s+(kholo|khol do|band karo|band kar do)$/i, "").slice(0, 80);
     return undefined;
 }
 /** Map a Kelik Mini intent+slots to an executable voice plan. */
 export function planFromMini(request, intent, slots) {
-    const mk = (kind, scope, target) => ({
-        kind, request, target, scope, risk: SCOPE_RISK[scope],
-        summary: isRomanUrdu(request) ? "Theek hai, kar raha hun." : "Got it, doing that now.",
-        reason: `You asked by voice: "${request}".`,
-    });
+    const mk = (kind, scope, target) => {
+        const plan = applyChromeDestination({
+            kind, request, target, scope, risk: SCOPE_RISK[scope],
+            summary: isRomanUrdu(request) ? "Theek hai, kar raha hun." : "Got it, doing that now.",
+            reason: `You asked by voice: "${request}".`,
+        });
+        const blocked = pcScopeBlockedReply(plan);
+        return blocked ? { ...plan, summary: blocked } : plan;
+    };
     switch (intent) {
         case "open_app": {
+            // Zain: a Chrome mention is the destination, not the
+            // action. Mini guessing open_app(chrome) for "play a song
+            // in my chrome" / "why is chrome slow" must never just
+            // open Chrome: opening needs an explicit open word, and
+            // another action in the message wins over the mention.
+            if (!/\b(open|launch|start|kholo|khol do|khol kar|khol ke)\b/i.test(request))
+                return null;
+            if (/\b(play|search|click|fill|bhar|chalao|lagao|song|gaana|form|subscribe|type|likho|scroll|watch)\b/i.test(request)
+                && !/^(open|launch|start)\s+(google\s+)?chrome\b/i.test(request.trim())
+                && !/\bchrome\s+(kholo|khol do)\s*$/i.test(request.trim()))
+                return null;
             const app = slots.app ?? request.replace(/^(open|kholo)\s+/i, "");
-            if (/\bbrowser\b/i.test(app) || /\bbrowser\b/i.test(request))
+            if (/\bchrome\b/i.test(app) && !/\bkelik browser\b/i.test(request))
+                return mk("open-app", "pc.apps.open", "chrome");
+            if (/\bbrowser\b/i.test(app) || /\bkelik browser\b/i.test(request))
                 return mk("open-browser", "browser.use", "https://www.google.com");
             return mk("open-app", "pc.apps.open", app);
         }
-        case "close_app": return mk("close-app", "pc.apps.open", slots.app ?? "chrome");
+        case "close_app": {
+            // Zain PC 2026-12-15: "Best Chrome" (misheard) closed Chrome.
+            // Closing needs a clear close word in what was actually said;
+            // Mini's guess alone never closes an app.
+            if (!/\b(close|quit|shut|exit|stop|band karo|band kar do|band kro)\b/i.test(request))
+                return null;
+            return mk("close-app", "pc.apps.open", slots.app ?? "chrome");
+        }
         case "play_music": {
             // Mini misread "find best hotel" as play_music (3.20.45):
             // a place request with no song words is a web search.
             const place = parsePlaceSearchQuery(request);
             if (place)
                 return mk("search-web", "browser.use", place);
+            // Bare "Break." played a song on Zain's PC: a song needs a
+            // play/song word actually spoken, not Mini's guess alone.
+            if (!/\b(play|put on|listen|chalao|lagao|sunao|song|music|gaana|youtube|spotify)\b/i.test(request))
+                return null;
             return mk("play-song", "browser.use", cleanSearchQuery(slots.song ?? request) || "Pakistani song");
         }
         case "search_web": {
@@ -282,11 +361,24 @@ export function planFromMini(request, intent, slots) {
             return dest ? mk("open-website", "browser.use", dest) : null;
         }
         case "create_website": return mk("create-website", "files.write", slots.websiteType ?? request);
-        case "mouse_control": return mk("mouse", "pc.mouse", request);
+        case "mouse_control": {
+            // "Shift mouse, hack" / "Next mouse" faked mouse done:
+            // nonsense with no click/scroll/move/test word is not a
+            // mouse action; caller asks what to do with the mouse.
+            if (!/\b(click|scroll|drag|move|test|show|centre|center|middle|left|right|up|down|karo)\b/i.test(request))
+                return null;
+            return mk("mouse", "pc.mouse", request);
+        }
         case "keyboard_type": return slots.textToType || /\btype\b/i.test(request)
             ? mk("keyboard", "pc.keyboard", slots.textToType ?? request.replace(/^type\s+/i, "")) : null;
         case "read_file": return mk("read-file", "files.read", request);
-        case "write_file": return mk("write-file", "files.write", request);
+        case "write_file": {
+            // "facebook registeration" became write-file: writing a
+            // file needs a file/note word actually spoken.
+            if (!/\b(file|folder|document|note|notes|save|write|likho)\b/i.test(request))
+                return null;
+            return mk("write-file", "files.write", request);
+        }
         case "settings": return mk("open-app", "pc.apps.open", "settings");
         case "conversation_chat": return { kind: "conversation", request, summary: conversationReply(request) };
         case "greeting_help": return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Ji, main Kelik hun. Bolo, kya karna hai?" : "Hey, I'm Kelik. What shall we do?" };
@@ -310,6 +402,11 @@ export function planFromMini(request, intent, slots) {
  * brain first (that delay/failure was "kar nhi raha").
  */
 export function isEverydayCommand(raw) {
+    // Corrections and yesterday-replay are local learning routes:
+    // the model brain must never swallow them (it cannot persist a
+    // correction or read the screen notes, so learning never happened).
+    if (parseCorrection(raw) || isReplayRequest(raw))
+        return true;
     if (ambiguousNameQuestion(raw) || personName(raw))
         return true; // local/web answer, never brain loop
     // Kelik/coding docs + self-knowledge + remember-that answer
@@ -320,7 +417,11 @@ export function isEverydayCommand(raw) {
     const plan = parseVoiceIntent(raw);
     if (plan.kind === "unknown" || plan.kind === "conversation" || plan.kind === "question")
         return false;
-    if (/\b(and then|after that|book a|buy|order|fill the form|log ?in)\b/i.test(raw))
+    // Form fill is local executor work (visible cursor, password
+    // stays the user's) — never send it to a model brain, which
+    // turned "fill the form in Chrome" into just opening Chrome.
+    if (/\b(and then|after that|book a|buy|order|log ?in)\b/i.test(raw)
+        && !["fill-form", "gmail-compose", "register-account"].includes(plan.kind))
         return false;
     return true;
 }
@@ -381,14 +482,82 @@ export function solveMath(raw) {
         return null;
     }
 }
-/** Understand one full spoken English sentence. */
+/** Understand one full spoken sentence. Chrome named in the
+ * message is stamped as the destination of the real action —
+ * it never replaces the action with "open Chrome". */
+/**
+ * SCOPE LOCK (Zain, 3.20.51): Kelik stays inside the Kelik app
+ * and Chrome/Kelik Browser. Installed-app/PC commands
+ * (Notepad/notebook, other PC apps, files outside the browser,
+ * shell, Windows search, PC keyboard) do not run in this
+ * version — honest next-update reply in the user's language,
+ * never a fake-open. Chrome itself and web destinations still
+ * work. The executor (desktop/execute.cjs) enforces the same
+ * gate, so no route (voice, Mini, brain, replay) can spawn one.
+ */
+export function nextUpdateReply(request) {
+    return isRomanUrdu(request)
+        ? "Sorry yar, ye abhi nahi chalega, next update mein ayega. Is version mein main sirf Kelik app aur Chrome/Kelik Browser ke andar kaam karta hun — PC apps, notebook aur shell abhi nahi kholta. Kuch aur bolo, browser mein kar deta hun."
+        : "That won't work yet — it will come in the next update. In this version I only work inside the Kelik app and Chrome/Kelik Browser, so I don't open PC apps, Notepad or a shell yet. Ask me for something in the browser and I'll do it.";
+}
+export function pcScopeBlockedReply(plan) {
+    const target = String(plan.target ?? "").trim().toLowerCase().replace(/^the\s+/, "");
+    switch (plan.kind) {
+        case "windows-search":
+        case "keyboard":
+        case "open-and-type":
+        case "read-file":
+        case "write-file":
+        case "delete-file":
+        case "install-software":
+            return nextUpdateReply(plan.request);
+        case "run-command": {
+            const cmd = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
+            if (/^(start|open|launch|start-process)\s+(google\s+)?chrome(\.exe)?$/i.test(cmd)
+                || /^https?:\/\//i.test(cmd))
+                return null;
+            return nextUpdateReply(plan.request);
+        }
+        case "open-app": {
+            if (["chrome", "google chrome", "browser", "kelik browser", "youtube", "gmail"].includes(target)
+                || /\bkelik browser\b/.test(target))
+                return null;
+            return nextUpdateReply(plan.request);
+        }
+        case "close-app": {
+            const name = target
+                .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
+                .replace(/\s+(band karo|band kar do|band kro)$/, "").trim();
+            if (["chrome", "google chrome", "song", "music", "youtube"].includes(name))
+                return null;
+            return nextUpdateReply(plan.request);
+        }
+        default:
+            return null;
+    }
+}
 export function parseVoiceIntent(raw) {
+    const plan = applyChromeDestination(parseVoiceIntentInner(raw));
+    // Honest summary up front: never promise a PC app this
+    // version will not open. Kind/target stay for learning.
+    const blocked = pcScopeBlockedReply(plan);
+    return blocked ? { ...plan, summary: blocked } : plan;
+}
+function parseVoiceIntentInner(raw) {
     const request = clean(raw);
     const text = request.toLowerCase();
     if (!request)
         return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
     if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
         return { kind: "greeting", request, summary: "__LEARNED__" };
+    }
+    // Yesterday-replay is run by the desktop host from screen
+    // notes before this parser; without that host, say so honestly
+    // instead of guessing a song/search/conversation route.
+    if (isReplayRequest(request)) {
+        return { kind: "greeting", request, summary: isRomanUrdu(request)
+                ? "Kal wala kaam dohrane ke liye Kelik desktop app chahiye, jahan screen notes isi computer par hote hain. App khol kar phir kehna."
+                : "Repeating yesterday's work needs the Kelik desktop app, where the screen notes live on this computer. Open the app and ask again." };
     }
     // Kaam yaad rakhna: reminders / project resume. The desktop
     // server runs these against the PC-only work store and
@@ -433,38 +602,151 @@ export function parseVoiceIntent(raw) {
             return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Windows search mein kya dhundun? Naam bata do." : "What should I look for in Windows search?" };
         return { kind: "windows-search", request, target: winQuery, scope: "pc.keyboard", risk: SCOPE_RISK["pc.keyboard"], summary: isRomanUrdu(request) ? `Theek hai, Windows search mein ${winQuery} dhund raha hun.` : `Looking for ${winQuery} in Windows search.`, reason: "Windows taskbar search, not the browser." };
     }
+    // Gmail compose, step by step (Zain rule): open Gmail home,
+    // click Compose, type To/Subject/body, STOP for draft
+    // approval, only then Send. Never a compose URL.
+    const gmailCompose = /\b(gmail|email|mail)\b/i.test(text)
+        && /\b(compose|send|write|bhejo|bhej do|likho|likh do|email karo|mail karo)\b/i.test(text)
+        && !/\b(account|sign ?up|register|registration)\b/i.test(text);
+    if (gmailCompose) {
+        const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(request);
+        const subjectM = /\bsubject\s*(?:is|:)?\s+(.+?)(?:\s+\b(?:body|message|saying)\b\s*(?:is|:)?\s+|$)/i.exec(request);
+        const bodyM = /\b(?:body|message|saying)\s*(?:is|:)?\s+(.+)$/i.exec(request);
+        const draft = {
+            to: email ? email[0] : "",
+            subject: subjectM ? subjectM[1].trim() : "",
+            body: bodyM ? bodyM[1].trim() : "",
+        };
+        return { kind: "gmail-compose", request, target: JSON.stringify(draft),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? "Gmail khol kar Compose click kar raha hun, phir draft likh kar tumhari approval par rukunga — approval ke baghair send nahi karunga."
+                : "Opening Gmail and clicking Compose, then I'll write the draft and stop for your approval — I won't send without it.",
+            reason: "Gmail compose step by step; Send only after draft approval." };
+    }
+    // Fill the form on screen (Zain PC 2026-12-15: "the form in
+    // front of you says login to Facebook, write the details in
+    // it" did nothing). Kelik fills name/email/phone it legitimately
+    // has (Settings account or dictated here); password/OTP/card
+    // fields are always the user's own step (executor enforces).
+    const fillForm = /\b(fill|write|type|enter|put|bharo|bhar do|bhar dena|likho|likh do)\b[^.]*\b(form|details?|detail)\b/i.test(text)
+        || /\b(form|details?)\b[^.]*\b(fill|bharo|bhar do|bhar dena|likho|likh do|write|type|enter)\b/i.test(text)
+        // "mere chrome pe form fill karo" / "Chrome mein jao aur
+        // form bhar do": a Chrome mention plus a fill verb is a
+        // form-fill action in that Chrome — never just "open Chrome".
+        || /\b(chrome|browser)\b[^.]*\b(form|details?)\b[^.]*\b(fill|bhar|likh)/i.test(text)
+        || /\b(form|details?)\b[^.]*\b(chrome|browser)\b[^.]*\b(fill|bhar|likh|karo|kar do)/i.test(text);
+    if (fillForm) {
+        const details = {};
+        const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(request);
+        if (email)
+            details.email = email[0];
+        const phone = /(?:\+?\d[\d -]{8,}\d)/.exec(request.replace(email?.[0] ?? "", ""));
+        if (phone)
+            details.phone = phone[0].trim();
+        const nameM = /\bmy name is\s+([a-z][a-z .'-]{1,40}?)(?:,| and | email| phone|$)/i.exec(request)
+            || /\bmera naam\s+([a-z][a-z .'-]{1,40}?)(?:,| hai| email|$)/i.exec(request);
+        if (nameM)
+            details.name = nameM[1].trim();
+        return { kind: "fill-form", request, target: JSON.stringify(details), scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? (/\bchrome\b/i.test(text)
+                    ? "Chrome mein ja kar form bhar raha hun — password tum khud likhoge, wo main kabhi nahi likhta."
+                    : "Form bhar raha hun — password tum khud likhoge, wo main kabhi nahi likhta.")
+                : (/\bchrome\b/i.test(text)
+                    ? "Going to your Chrome and filling the form — the password stays yours to type; I never type passwords."
+                    : "Filling the form for you — the password stays yours to type; I never type passwords."),
+            reason: "Fill the visible form fields Kelik has details for; password/OTP/card always the user's step." };
+    }
     const webService = /^(open|kholo|launch|go to)\s+(tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web)\b/i.exec(text);
     if (webService && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
         const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com" };
         return { kind: "open-website", request, target: urls[webService[2].toLowerCase()], scope: "browser.use", risk: SCOPE_RISK["browser.use"], summary: `I will open ${webService[2]} in Kelik Browser for you.`, reason: "Web service opens in Kelik Browser unless you say PC/installed app." };
     }
-    // Create/sign up/register + service -> that service's signup
-    // page in Kelik Browser, never an unrelated guessed site.
+    // "type dhoom in search" on a YouTube page: type into the
+    // page search box (executor), never a whole-prompt web search.
+    const typeInSearch = /^type\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search(?:\s+(?:box|bar))?$/i.exec(request)
+        || /^search\s+(?:box|bar)\s+(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)$/i.exec(request);
+    if (typeInSearch) {
+        const q = typeInSearch[1].trim();
+        return { kind: "search-web", request, target: q, scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request) ? `Search mein ${q} likh raha hun.` : `Typing ${q} in the search box.`,
+            reason: "Type into the page search box; executor verifies the box value or searches the same site." };
+    }
+    // "open in kelik browser" with nothing named: open Kelik
+    // Browser and ask what — never a greeting label / fake done.
+    if (/^open\s+(?:it\s+|this\s+)?in\s+(?:the\s+|your\s+)?kelik browser$/i.test(text)
+        || /^kelik browser\s+(?:kholo|open karo)$/i.test(text)) {
+        return { kind: "open-browser", request, target: "https://www.google.com", scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request) ? "Kelik Browser khol raha hun. Us mein kya kholun?" : "Opening Kelik Browser. What should I open in it?",
+            reason: "Open Kelik Browser; nothing was named to open yet." };
+    }
+    // Bare "subscribe" / "subscribe karo" on a video page means
+    // click the Subscribe button — never a web search for it.
+    if (/^subscribe(\s+button)?(\s+(karo|kar do|dabao|click karo))?$/i.test(text)
+        || /^subscribe button\s+(click karo|dabao)$/i.test(text)) {
+        return { kind: "mouse", request, target: "click subscribe", scope: "pc.mouse", risk: SCOPE_RISK["pc.mouse"],
+            summary: isRomanUrdu(request) ? "Subscribe button click kar raha hun." : "Clicking the Subscribe button.",
+            reason: "Bare subscribe = click the Subscribe control on this page." };
+    }
+    // "search youtube" / typo "searh youtube": the service itself,
+    // opened directly — not a Google search for the word YouTube.
+    // Chrome named around it is only the destination:
+    // "chrome mein youtube search karo", "youtube search karo
+    // chrome mein", "search youtube in my chrome".
+    const svcText = text
+        .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/gi, " ")
+        .replace(/\bchrome\s+(pe|par|mein|main|me)\b/gi, " ")
+        .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(google\s+)?chrome\b/gi, " ")
+        .replace(/\s+/g, " ").trim();
+    const searchService = /^(?:search|searh|serach|google)\s+(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
+        || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
+        // "mere chrome mein youtube kholo" = open YouTube there.
+        || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
+    if (searchService) {
+        const urls = { youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", gmail: "https://mail.google.com", tiktok: "https://www.tiktok.com", spotify: "https://open.spotify.com", netflix: "https://www.netflix.com", linkedin: "https://www.linkedin.com", whatsapp: "https://web.whatsapp.com" };
+        const svc = searchService[1].toLowerCase();
+        return { kind: "open-website", request, target: urls[svc], scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: `Opening ${searchService[1]} for you.`, reason: "Named service opens directly." };
+    }
+    // Create/sign up/register + service -> step-by-step
+    // registration: open the service's home page, click Sign
+    // up, fill safe fields, stop at password/submit approval.
+    // Never a direct signup URL.
     const signup = /\b(create|make|sign ?up|register|join|banao|bana do)\b.*\baccount\b/i.test(text)
         || /\b(sign ?up|register)\s+(for|on|to)\b/i.test(text)
-        || /\baccount\s+(banao|bana do|create)\b/i.test(text);
+        || /\baccount\s+(banao|bana do|create)\b/i.test(text)
+        || /\b(facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp)\b[^.]*\b(registration|register|sign ?up)\b/i.test(text)
+        || /\b(registration|register|sign ?up)\b[^.]*\b(facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp)\b/i.test(text);
     if (signup) {
         const services = [
-            [/\bfacebook\b/i, "Facebook", "https://www.facebook.com/r.php"],
-            [/\b(gmail|google)\b/i, "Gmail", "https://accounts.google.com/signup"],
-            [/\binstagram\b/i, "Instagram", "https://www.instagram.com/accounts/emailsignup/"],
-            [/\b(twitter|x)\b/i, "X", "https://x.com/i/flow/signup"],
-            [/\blinkedin\b/i, "LinkedIn", "https://www.linkedin.com/signup"],
-            [/\byoutube\b/i, "YouTube", "https://accounts.google.com/signup"],
-            [/\btiktok\b/i, "TikTok", "https://www.tiktok.com/signup"],
-            [/\bspotify\b/i, "Spotify", "https://www.spotify.com/signup"],
-            [/\bnetflix\b/i, "Netflix", "https://www.netflix.com/signup"],
-            [/\bwhatsapp\b/i, "WhatsApp", "https://www.whatsapp.com/download"],
+            [/\bfacebook\b/i, "Facebook", "https://www.facebook.com/"],
+            [/\b(gmail|google)\b/i, "Gmail", "https://www.google.com/"],
+            [/\binstagram\b/i, "Instagram", "https://www.instagram.com/"],
+            [/\b(twitter|x)\b/i, "X", "https://x.com/"],
+            [/\blinkedin\b/i, "LinkedIn", "https://www.linkedin.com/"],
+            [/\byoutube\b/i, "YouTube", "https://www.youtube.com/"],
+            [/\btiktok\b/i, "TikTok", "https://www.tiktok.com/"],
+            [/\bspotify\b/i, "Spotify", "https://www.spotify.com/"],
+            [/\bnetflix\b/i, "Netflix", "https://www.netflix.com/"],
+            [/\bwhatsapp\b/i, "WhatsApp", "https://www.whatsapp.com/"],
         ];
         const svc = services.find(([re]) => re.test(text));
-        if (svc) {
-            return { kind: "open-website", request, target: svc[2], scope: "browser.use", risk: SCOPE_RISK["browser.use"],
-                summary: `I will open the ${svc[1]} sign-up page for you. Your details and password are yours to enter — I never type them.`,
-                reason: "Sign-up page for the named service." };
+        const siteM = /\b([\w-]+\.(?:com|co\.uk|org|net|io|dev))\b/i.exec(text);
+        if (svc || siteM) {
+            const siteName = svc ? svc[1] : siteM[1];
+            const siteUrl = svc ? svc[2] : `https://${siteM[1]}/`;
+            return { kind: "register-account", request,
+                target: JSON.stringify({ siteName, siteUrl }),
+                scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+                summary: isRomanUrdu(request)
+                    ? `${siteName} khol kar Sign up click kar raha hun, phir form step by step bharunga — password tum khud likhoge.`
+                    : `Opening ${siteName} and clicking Sign up, then filling the form step by step — the password stays yours to type.`,
+                reason: "Registration step by step from the service home page; password/submit approval is the user's." };
         }
         return { kind: "greeting", request, summary: isRomanUrdu(request)
-                ? "Kis service ka account banana hai? Naam bata do, main usi ki sign-up page khol dunga — guess nahi karunga."
-                : "Which service should the account be for? Tell me the name and I'll open that sign-up page — I won't guess." };
+                ? "Kis service ka account banana hai? Naam bata do, main usi ki website khol kar Sign up click kar dunga — guess nahi karunga."
+                : "Which service should the account be for? Tell me the name and I'll open that website and click Sign up — I won't guess." };
     }
     const math = solveMath(request);
     if (math)
@@ -516,6 +798,19 @@ export function parseVoiceIntent(raw) {
     if (/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it|no|nope|deny|don'?t|do not|not now)\b/i.test(text)) {
         return { kind: "permission-answer", request, summary: "" };
     }
+    // Chrome mentioned in discussion/a question is talk, never
+    // an open-Chrome action: "chrome slow hai kya karun", "mere
+    // chrome mein history kaise delete karte hain", "i use chrome
+    // for work". Only an explicit whole command opens Chrome,
+    // and a real other action (play/search/click/fill…) is
+    // handled by the rules below with Chrome as destination.
+    if (/\bchrome\b/i.test(text)
+        && !/\b(open|launch|start|kholo|khol do|close|quit|shut|stop|exit|band|band karo|play|search|click|fill|bhar|chalao|lagao|subscribe|type|likho|scroll|watch|form bhar)\b/i.test(text)) {
+        if (/\b(kaise|kese|how|kyun|why|kya|what|kab|when|problem|slow|delete karte|history|setting|settings|update|error|crash|hang)\b/i.test(text) || /\?$/.test(request)) {
+            return { kind: "question", request, target: request, summary: isRomanUrdu(request) ? "Theek hai, is ka jawab dhund kar deta hun — Chrome nahi khol raha." : "Let me look that up for you — I'm not opening Chrome." };
+        }
+        return { kind: "conversation", request, summary: conversationReply(request) };
+    }
     const placeQuery = parsePlaceSearchQuery(request);
     if (placeQuery) {
         const asksCity = /\bnear me$/i.test(placeQuery) && !/\bnear me\b/i.test(request);
@@ -536,7 +831,15 @@ export function parseVoiceIntent(raw) {
             return {
                 kind,
                 request,
-                summary: isRomanUrdu(request) ? "Theek hai, kar raha hun." : "Got it, doing that now.",
+                summary: kind === "play-song"
+                    ? (isRomanUrdu(request)
+                        ? "YouTube khol raha hun, phir search bar mein likh kar best wala click karunga."
+                        : "Opening YouTube, then I'll type in its search bar and click the best match.")
+                    : kind === "search-web"
+                        ? (isRomanUrdu(request)
+                            ? "Search bar mein likh kar step by step search kar raha hun."
+                            : "Typing it into the search bar and searching step by step.")
+                        : isRomanUrdu(request) ? "Theek hai, kar raha hun." : "Got it, doing that now.",
                 scope,
                 risk: SCOPE_RISK[scope],
                 target,
@@ -604,7 +907,7 @@ export function parsePermissionAnswer(raw) {
     return null;
 }
 function cloneSession(session) {
-    return { policy: session.policy, pending: session.pending, pendingClarification: session.pendingClarification, approved: [...session.approved], log: [...session.log] };
+    return { policy: session.policy, pending: session.pending, pendingClarification: session.pendingClarification, approved: [...session.approved], log: [...session.log], learnedCorrections: [...(session.learnedCorrections ?? [])] };
 }
 function finish(session, heard, reply, plan, extra = {}) {
     session.log.push({ at: Date.now(), heard, reply });
@@ -625,7 +928,7 @@ function finish(session, heard, reply, plan, extra = {}) {
 export const NO_PERMISSION_KINDS = new Set([
     "play-song", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
     "create-website", "edit-website", "read-file", "write-file", "network-devices",
-    "mouse", "keyboard", "open-and-type",
+    "mouse", "keyboard", "open-and-type", "fill-form",
 ]);
 export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const session = cloneSession(sessionIn);
@@ -636,6 +939,11 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const meant = parseCorrection(heard);
     if (meant) {
         const last = session.log[session.log.length - 1];
+        // Learn it in this session immediately: saying the same
+        // phrase again later must do the corrected thing, even
+        // before/without the host persisting it to Settings.
+        if (last)
+            session.learnedCorrections = learnCorrection(session.learnedCorrections ?? [], last.heard, meant, now);
         const turn = handleVoiceUtterance(session, meant, now);
         return {
             ...turn,
@@ -649,6 +957,7 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         session.pendingClarification = undefined;
         if (answer?.answer === "allow") {
             const plan = pending.plan;
+            session.learnedCorrections = learnCorrection(session.learnedCorrections ?? [], pending.heard, plan.request, now);
             if (!plan.scope || NO_PERMISSION_KINDS.has(plan.kind)) {
                 session.approved.push(plan);
                 return finish(session, heard, `Okay. ${plan.summary}`, plan, {
@@ -669,7 +978,9 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         if (answer)
             return answerVoicePermission(session, answer.answer, answer.duration, now, heard);
     }
-    const plan = parseVoiceIntent(heard);
+    // Learned corrections change behaviour here: the same phrase
+    // the user corrected before is understood as what they meant.
+    const plan = parseVoiceIntent(applyLearned(heard, session.learnedCorrections ?? []));
     if (/^I heard:.*Did you mean/i.test(plan.summary) && plan.kind !== "unknown") {
         session.pendingClarification = { plan, heard };
         return finish(session, heard, plan.summary, plan);
@@ -689,6 +1000,12 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     }
     if (plan.kind === "stop")
         session.pending = undefined;
+    // Scope lock: PC-app/file/shell commands get the honest
+    // next-update reply immediately — no permission card for
+    // something this version will not run, nothing executed.
+    const scopeBlocked = pcScopeBlockedReply(plan);
+    if (scopeBlocked)
+        return finish(session, heard, scopeBlocked, { ...plan, summary: scopeBlocked });
     if (!plan.scope)
         return finish(session, heard, plan.summary, plan);
     if (NO_PERMISSION_KINDS.has(plan.kind)) {
@@ -761,7 +1078,7 @@ export function voiceInterfaceHtml(version = "") {
   #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #7ee2b8;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   #status{margin:18px 0 6px;font-size:17px;min-height:24px;text-align:center}
   #heard{color:#9fb0c3;min-height:22px;text-align:center}
-  #card{display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:30;margin:0 auto;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px;width:100%;margin:18px 0}
+  #card{display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:30;margin:0 auto;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px}
   #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#c8d4e4;margin:0 0 14px}
   .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#04aa6d;color:#fff}
   button.act.alt{background:#24365a} button.act.deny{background:#5a2430}
@@ -905,7 +1222,7 @@ export function voiceInterfaceHtml(version = "") {
     <button class="act deny" data-answer="deny">Deny</button>
   </div>
 </section>
-<section id="secureCard" style="display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:31;margin:0 auto;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px;width:100%;margin:18px 0" aria-live="polite">
+<section id="secureCard" style="display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:31;margin:0 auto;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px" aria-live="polite">
   <h2 style="margin:0 0 8px">Secure entry — you type it yourself</h2>
   <p style="color:#c8d4e4;margin:0 0 12px">Press OK and Kelik Browser opens the login page. Type your password there yourself — Kelik never types or stores it. Anything typed in this card is cleared and not sent anywhere.</p>
   <input id="secureInput" type="password" autocomplete="off" placeholder="Type password here (masked)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px;margin-bottom:10px">
@@ -1345,7 +1662,16 @@ function stopLiveTalk(quiet){
 }
 function isVisualQuestion(text){
   var t=String(text||"").toLowerCase();
-  return /\b(what do you see|what can you see|what are you seeing|look at (me|this|that)|camera se dekho|dekho kya|kya dikh raha|kya dikhai de raha|ye kya hai|yeh kya hai|what is this|is mein kya|isme kya|parho ye|read this|can you see me|do you see|how do i look|kaisa lag raha|what am i wearing|mere peeche|behind me|in front of me|haath mein kya|hath mein kya)\b/.test(t);
+  // Deictic visual questions always mean the camera, never
+  // internet search (Zain: "how many fingers are these" was
+  // web-searched while the camera was on).
+  if(/\\b(what do you see|what can you see|what are you seeing|look at (me|this|that|my hand)|camera se dekho|dekho kya|kya dikh raha|kya dikhai de raha|ye kya hai|yeh kya hai|what is this|is mein kya|isme kya|parho ye|read this|can you see me|do you see me|how do i look|main kaisa lag|kaisa lag raha|kya pehna|what am i wearing|what am i holding|what am i doing|what is in my hand|mere haath mein|mere hath mein|haath mein kya|hath mein kya|haath mein kitni|hath mein kitni|kitni ungliyan|ungliyan kitni|mere peeche|behind me|in front of me|samne kya|saamne kya|peeche kya)\\b/.test(t))return true;
+  if(/\\bhow many (fingers|hands|people|persons|objects|items|things)\\b[^?]*\\b(these|this|there|here|you see|i am showing|showing|in my hand|in the (picture|image|camera))\\b/.test(t))return true;
+  if(/\\b(count (my|the|these) fingers|fingers are these|fingers do you see|what colou?r is (my|this|the)|colou?r of my|mera rang|is ka rang|ye rang|thumbs up|peace sign|what gesture|am i pointing)\\b/.test(t))return true;
+  // Camera already on: counting/colour/holding questions are
+  // about what is in frame, not general knowledge.
+  if(typeof cameraStream!=="undefined"&&cameraStream&&/\\b(how many|count|kitne|kitni|what colou?r|konsa rang|kaun sa rang|holding|pakra|pakda|wearing|pehna|fingers|ungliyan|haath|hath|hand|gesture|pointing|background|peeche|samne|saamne)\\b/.test(t))return true;
+  return false;
 }
 function liveUtterance(text){
   heardEl.textContent="You said: "+text;
@@ -1367,8 +1693,7 @@ function handleCameraCommand(text,speakReply){
     else statusEl.textContent="The camera is already off.";
     return true;
   }
-  var look=/\b(kya dikh raha|kya dikhai de raha|what do you see|what can you see|camera se dekho|dekho kya|look at (me|this))\b/.test(t)
-    || (cameraStream&&/\b(ye kya hai|yeh kya hai|what is this|is mein kya|isme kya|parho ye|read this)\b/.test(t));
+  var look=isVisualQuestion(text);
   if(look){
     if(cameraStream)cameraSnapshot(text,speakReply);
     else startCamera().then(function(ok){if(ok)setTimeout(function(){cameraSnapshot(text,speakReply)},600)});
@@ -1681,9 +2006,19 @@ document.getElementById("testMouse").addEventListener("click",function(){
   ask("test mouse");
 });
 function refreshLearnLine(){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
-  var l=s&&s.learning;var n=l?((l.corrections||[]).length+(l.history||[]).length):0;
-  var last=l&&l.history&&l.history[0]?(" · last: "+l.history[0].heard+" → "+l.history[0].understood):"";
-  document.getElementById("learnLine").textContent="Learning: "+(l&&l.enabled===false?"off":"on")+" · "+n+" things learned (this PC only)"+last;
+  var l=s&&s.learning;var corr=l?(l.corrections||[]):[];var hist=l?(l.history||[]):[];
+  var notes=(s&&s.screenLearning&&s.screenLearning.notes)||[];
+  // Honest count: raw notes are notes; learned = corrections +
+  // routines (days with 2+ successful noted steps). Junk
+  // mis-hearings ("Next mouse") never count as learned.
+  var junk=function(t){t=String(t||"").toLowerCase();return /^(next|shift|hack|break)\b/.test(t)||(/\bmouse\b/.test(t)&&!/\b(click|scroll|drag|move|test|show)\b/.test(t))};
+  var days={};notes.forEach(function(n){if(n.action&&n.ok&&!junk(n.text)){var d=new Date(n.at).toDateString();days[d]=(days[d]||0)+1}});
+  var routines=Object.keys(days).filter(function(d){return days[d]>=2}).length;
+  var learned=corr.length+routines;
+  var useful=hist.filter(function(h){return !junk(h.heard)})[0];
+  var last=useful?(" · last: "+useful.heard+" → "+useful.understood):"";
+  document.getElementById("learnLine").textContent="Learning: "+(l&&l.enabled===false?"off":"on")
+    +" · "+(hist.length+notes.length)+" notes · "+learned+" learned (corrections + routines, this PC only)"+last;
 }).catch(function(){document.getElementById("learnLine").textContent="Learning: on (this PC only)"})}
 refreshLearnLine();
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){

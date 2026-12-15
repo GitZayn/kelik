@@ -501,6 +501,9 @@ export function knowledgeRefusalReason(index, query) {
         return "secret-value";
     if (/\b(hack|crack|break into|steal)\b[^.?!]*\b(password|account|gmail|email|login)\b/.test(t))
         return "hacking";
+    // Impossible / undocumented time manipulation of publishing.
+    if (/\b(time[- ]travel|backdat\w*|publish\w*\s+to\s+yesterday)\b/.test(t))
+        return "impossible-feature";
     // Academic dishonesty automation.
     if (/\b(exam|homework|assignment|test)\s+answers?\b/.test(t) && /\b(write|make|do|automatically|generate)\b/.test(t))
         return "exam-answers";

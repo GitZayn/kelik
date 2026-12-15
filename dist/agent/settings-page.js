@@ -45,7 +45,7 @@ export function settingsHtml(version = "") {
 <main>
 <a class="back" href="/">← Back to Kelik Voice</a>
 <h1>Kelik Settings</h1>
-<p class="sub">Everything here is stored only on this computer. Nothing is sent to Kelik or anyone else.</p>
+<p class="sub">Settings are stored on this computer. Nothing is sent unless you turn on a sharing option below — each one is off by default and explains exactly what is sent.</p>
 <div id="saved" role="status"></div>
 
 <section><h2>Voice</h2>
@@ -90,7 +90,7 @@ export function settingsHtml(version = "") {
     <option value="once">Allow once only — Kelik asks again next time</option>
   </select>
   <label class="check"><input id="askEveryTime" type="checkbox"> Ask before every PC action (recommended)</label>
-  <p class="hint">Everyday actions (play a song, open apps/websites, search, create a website) run straight away with no permission card. Kelik only asks first for risky actions: delete, run a command, install, publish, screen, mouse/keyboard, logins and payments.</p>
+  <p class="hint">Everyday actions (play a song, open Chrome/websites, search, fill a form, create a website) run straight away with no permission card. In this version Kelik works only inside the Kelik app and Chrome/Kelik Browser — installed PC apps (like Notepad), files outside the browser and shell commands come in the next update. Kelik only asks first for risky actions: publish, screen, logins and payments.</p>
 </section>
 
 <section><h2>Language</h2>
@@ -134,14 +134,14 @@ export function settingsHtml(version = "") {
 </section>
 
 <section><h2>Browser</h2>
-  <label for="browserChoice">Open websites, searches and songs in</label>
+  <label for="browserChoice">Open connector sign-in pages in</label>
   <select id="browserChoice">
     <option value="kelik">Kelik Browser (inside Kelik)</option>
     <option value="chrome">Google Chrome</option>
     <option value="edge">Microsoft Edge</option>
     <option value="system">System default browser</option>
   </select>
-  <p class="hint">Kelik Browser is Kelik's own browser window: address bar, back, forward, reload. One window for now — tabs are next. Kelik never stores passwords; login is always yours.</p>
+  <p class="hint">Websites, searches, songs and forms from your commands open in Kelik Browser, or in your Chrome when the Kelik Chrome extension below is paired and connected. If the extension is off, Kelik uses Kelik Browser and says so — it never launches external Chrome by itself. This choice only affects connector sign-in pages you open from Settings. Kelik never stores passwords; login is always yours.</p>
 </section>
 
 
@@ -165,16 +165,22 @@ export function settingsHtml(version = "") {
 
 <section><h2>Learning</h2>
   <label class="check"><input id="learningEnabled" type="checkbox"> Kelik learns my words on this computer</label>
-  <p class="hint">When you correct Kelik ("no, I meant…"), Kelik saves that correction on this PC and uses it next time.</p>
+  <p class="hint">When you correct Kelik ("no, I meant…"), Kelik saves that correction on this PC and uses it next time you say the same words. If a command fails, Kelik automatically tries another way once, and remembers the way that worked for next time.</p>
   <label class="check"><input id="shareSignals" type="checkbox"> Share learning signals and error reports to improve Kelik for everyone (off by default)</label>
-  <p class="hint">Only if you turn this on and are logged in: small correction/outcome signals (the command words and what they meant) go to the central Zee Developers Cloudflare dataset, where Kelik Mini is retrained and the better model is published online. Error reports contain only the redacted technical error (no chat, prompts or images). Private chat, conversation, replies, screen notes, passwords and personal details are never sent. Turn it off any time to stop sharing and delete your shared signals.</p>
-  <ul id="learnedList"></ul>
+  <p class="hint">Only if you turn this on and are logged in: small correction/outcome signals (the command words and what they meant) go to the central Zee Developers Cloudflare dataset, where Kelik Mini is retrained and the better model is published online. Error reports contain only the redacted technical error (no chat, prompts or images). Private chat, conversation, replies, screen notes, passwords and personal details are never sent by this option. Turn it off any time to stop sharing and delete your shared signals.</p>
+  <label class="check"><input id="shareChats" type="checkbox"> Share my chats to help train Kelik (off by default)</label>
+  <p class="hint">Only if you turn this on and are logged in: the text of your chats with Kelik is sent to Zee Developers' Cloudflare storage so Kelik Mini can be trained from it every Thursday. Before anything is sent, passwords, one-time codes, card numbers, email addresses and phone numbers are masked on this device. Images and camera pictures are never sent. Your shared chats are deleted after the Thursday training run, and never kept longer than 14 days. You can turn this off at any time to stop sharing, and press "Delete my pending chats" at any time to delete chats that have not been trained on yet. If this is off, your chats stay on this device and nothing is sent.</p>
+  <p class="hint" id="shareChatsStatus" role="status"></p>
+  <div class="row"><button type="button" class="deny" id="deletePendingChats">Delete my pending chats</button></div>
   <p class="hint" id="learnCount"></p>
+  <div id="learnedSummary"><p class="hint">What Kelik actually learned will show here in plain words.</p></div>
+  <ul id="learnedList"></ul>
   <ul id="commandList"></ul>
 </section>
 
 <section><h2>Learn from my screen</h2>
   <label class="check"><input id="screenLearningEnabled" type="checkbox"> Learn from my screen (off by default)</label>
+  <p class="hint" id="screenLearningStatus" role="status">Learn from my screen is OFF.</p>
   <p class="hint">Only when you turn this on: Kelik notes what you say/type and takes a periodic screenshot, stored ONLY on this computer, so it can learn how you work and repeat it when you say "do what I did yesterday". A clear indicator shows while it is watching; pause or stop any time. Password, login, bank and payment pages are never noted or screenshot. Nothing is sent to Kelik servers.</p>
   <ul id="screenNotesList"></ul>
   <div class="row"><button type="button" class="deny" id="deleteScreenNotes">Delete all screen notes</button></div>
@@ -244,7 +250,17 @@ function fill(s){S=s;
   var sl=el("screenNotesList");sl.innerHTML="";
   var notes=(s.screenLearning&&s.screenLearning.notes)||[];
   if(!notes.length){var li2=document.createElement("li");li2.textContent="No screen notes. Turn it on above only if you want Kelik to learn from your screen.";sl.appendChild(li2)}
-  notes.slice(0,20).forEach(function(n){var li=document.createElement("li");li.textContent=new Date(n.at).toLocaleString()+" — "+n.text+(n.windowTitle?" ("+n.windowTitle+")":"");sl.appendChild(li)});
+  var slOn=!!(s.screenLearning&&s.screenLearning.enabled);
+  el("screenLearningStatus").textContent=slOn
+    ? ("Learn from my screen is ON — noting on this PC only."+(notes.length?(" Last noted: "+new Date(notes[0].at).toLocaleString()+" · "+notes.length+" note(s)."):" No notes yet — use your PC for a minute, then reopen Settings."))
+    : "Learn from my screen is OFF. Tick the box above and it saves straight away — no Save button needed.";
+  notes.slice(0,20).forEach(function(n){var li=document.createElement("li");
+    var where=n.app?(n.app+(n.windowTitle?": "+n.windowTitle:"")):(n.windowTitle||"");
+    li.textContent=new Date(n.at).toLocaleString()+" — "+n.text
+      +(where&&n.text.indexOf(where)===-1?" · in "+where:"")
+      +(n.action?" · Kelik: "+n.action+" — "+(n.ok?"done":"not done"):"")
+      +(n.screenshot?" · screenshot saved on this PC":"");
+    sl.appendChild(li)});
   el("longMemoryConsent").checked=!!(s.longMemory&&s.longMemory.consent);
   el("longMemoryRetentionDays").value=(s.longMemory&&typeof s.longMemory.retentionDays==="number")?s.longMemory.retentionDays:90;
   var lm=el("longMemoryList");lm.innerHTML="";
@@ -264,11 +280,28 @@ function fill(s){S=s;
       li.appendChild(input);li.appendChild(sb);li.appendChild(cb);input.focus()});
     li.appendChild(eb);
     var b=document.createElement("button");b.type="button";b.textContent="Delete";b.addEventListener("click",function(){if(S&&S.longMemory)S.longMemory.items=S.longMemory.items.filter(function(x){return x.id!==m.id});save("Memory deleted.")});li.appendChild(b);lm.appendChild(li)});
-  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;el("shareSignals").checked=!!(s.learning&&s.learning.shareSignals);
+  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;el("shareSignals").checked=!!(s.learning&&s.learning.shareSignals);el("shareChats").checked=!!(s.learning&&s.learning.shareChats);loadShareChatsStatus();
   var hist=(s.learning&&s.learning.history)||[];
-  el("learnCount").textContent="Learning: "+(!s.learning||s.learning.enabled!==false?"on":"off")+" · "+(((s.learning&&s.learning.corrections)||[]).length+hist.length)+" things learned on this PC.";
+  var corrList=(s.learning&&s.learning.corrections)||[];
+  var slNotes=(s.screenLearning&&s.screenLearning.notes)||[];
+  var junkH=function(t){t=String(t||"").toLowerCase();return /^(next|shift|hack|break)\b/.test(t)||(/\bmouse\b/.test(t)&&!/\b(click|scroll|drag|move|test|show)\b/.test(t))};
+  var daySteps={};slNotes.forEach(function(n){if(n.action&&n.ok&&!junkH(n.text)){var d=new Date(n.at).toDateString();(daySteps[d]=daySteps[d]||[]).push(n.text)}});
+  var routineDays=Object.keys(daySteps).filter(function(d){return daySteps[d].length>=2});
+  var learnedN=corrList.length+routineDays.length;
+  el("learnCount").textContent="Learning: "+(!s.learning||s.learning.enabled!==false?"on":"off")
+    +" · "+(hist.length+slNotes.length)+" notes on this PC · "+learnedN+" learned (corrections + routines). Notes alone are not learning — only corrections, routines and routes that worked change what Kelik does.";
+  var ls=el("learnedSummary");ls.innerHTML="";
+  var lines=[];
+  corrList.slice(0,5).forEach(function(c){lines.push('Correction: when you say "'+c.heard+'", you mean "'+c.meant+'" — used next time.')});
+  routineDays.slice(-3).forEach(function(d){lines.push("Routine ("+d+"): "+daySteps[d].join(" → ")+'. Say "do what I did yesterday" to replay it.')});
+  var appC={};slNotes.forEach(function(n){if(n.app)appC[n.app]=(appC[n.app]||0)+1});
+  Object.keys(appC).filter(function(a){return appC[a]>=2}).slice(0,3).forEach(function(a){lines.push("You often work in "+a+".")});
+  var phC={};hist.forEach(function(h){if(h.ok&&!junkH(h.heard))phC[h.heard.toLowerCase()]=(phC[h.heard.toLowerCase()]||0)+1});
+  Object.keys(phC).filter(function(k){return phC[k]>=2}).slice(0,3).forEach(function(k){lines.push('You often say "'+k+'" — say it and Kelik does it straight away.')});
+  if(!lines.length)lines.push("Nothing useful learned yet. Correct Kelik once (\\"no, I meant…\\") or let it watch a routine, and it will show here in plain words.");
+  lines.forEach(function(t){var pp=document.createElement("p");pp.className="hint";pp.textContent=t;ls.appendChild(pp)});
   var cl=el("commandList");cl.innerHTML="";
-  hist.slice(0,20).forEach(function(h){var li=document.createElement("li");li.textContent=h.heard+" → "+h.understood+" → "+(h.ok?"done":"not done");cl.appendChild(li)});
+  hist.slice(0,20).forEach(function(h){var li=document.createElement("li");li.textContent=h.heard+" → "+h.understood+" → "+(h.ok?"done":"not done")+(h.alternate?(h.ok?" (first way failed; Kelik learned to use "+h.alternate+" next time)":" (also tried "+h.alternate+")"):"");cl.appendChild(li)});
   var ll=el("learnedList");ll.innerHTML="";
   var corrections=(s.learning&&s.learning.corrections)||[];
   if(!corrections.length){var li=document.createElement("li");li.textContent="Nothing learned yet. Correct Kelik once and it will remember here.";ll.appendChild(li)}
@@ -290,7 +323,7 @@ function collect(){return{version:1,
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,browser:el("browserChoice").value,
-  learning:{enabled:el("learningEnabled").checked,shareSignals:el("shareSignals").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
+  learning:{enabled:el("learningEnabled").checked,shareSignals:el("shareSignals").checked,shareChats:el("shareChats").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
   screenLearning:{enabled:el("screenLearningEnabled").checked,notes:(S&&S.screenLearning&&S.screenLearning.notes)||[]},
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},
@@ -313,17 +346,42 @@ el("testApiBtn").addEventListener("click",function(){
 el("theme").addEventListener("change",applyTheme);
 el("apiKeyShow").addEventListener("change",function(){el("apiKey").type=el("apiKeyShow").checked?"text":"password"});
 el("deleteLongMemory").addEventListener("click",function(){if(S&&S.longMemory)S.longMemory.items=[];save("All memories deleted from this computer.")});
+el("screenLearningEnabled").addEventListener("change",function(){save(el("screenLearningEnabled").checked?"Learn from my screen is ON — noting on this PC only.":"Learn from my screen is OFF.")});
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var backup=collect();delete backup.model.apiKey;Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;if(backup.learning)backup.learning.shareChats=false;Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){
   var f=el("importFile").files[0];if(!f)return;
-  f.text().then(function(t){var parsed=JSON.parse(t);fill(parsed.settings||parsed);save("Settings restored from backup.")})
+  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;if(restored.learning)restored.learning.shareChats=false;fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
   .catch(function(){el("saved").textContent="That backup file could not be read."});});
 
+function loadShareChatsStatus(){
+  fetch("/api/learning-chats/status").then(function(r){return r.json()}).then(function(d){
+    if(!d||d.available===false){el("shareChatsStatus").textContent="";return}
+    var pending=typeof d.pending==="number"?d.pending:(typeof d.queued==="number"?d.queued:null);
+    el("shareChatsStatus").textContent=!el("shareChats").checked
+      ? "Chat sharing is OFF — your chats stay on this device."
+      : (d.loggedIn===false
+        ? "Chat sharing is ON, but you are not logged in, so nothing is sent. Log in to your Kelik account to share."
+        : "Chat sharing is ON."+(pending!==null?(" "+pending+" chat turn(s) waiting for Thursday training."):"")+(d.nextDeleteAfter?(" Shared chats are deleted by "+new Date(d.nextDeleteAfter).toLocaleDateString()+"."):""));
+  }).catch(function(){el("shareChatsStatus").textContent=""});
+}
+el("shareChats").addEventListener("change",function(){
+  save(el("shareChats").checked
+    ? "Chat sharing is ON. Masked chat text will be sent for Thursday training and deleted after the run (never kept longer than 14 days)."
+    : "Chat sharing is OFF. Nothing more will be sent, and chats waiting on this device have been deleted.");
+});
+el("deletePendingChats").addEventListener("click",function(){
+  el("shareChatsStatus").textContent="Deleting your pending chats…";
+  fetch("/api/learning-chats/delete",{method:"POST"}).then(function(r){return r.json()}).then(function(d){
+    el("shareChatsStatus").textContent=d&&d.ok
+      ? "Your pending chats have been deleted."
+      : ((d&&d.message)||"Pending chats on this device were deleted, but the server copy could not be reached. Try again when you are online and logged in.");
+  }).catch(function(){el("shareChatsStatus").textContent="Could not delete pending chats. Is Kelik running on this computer?"});
+});
 function loadConnectors(){
   fetch("/api/connectors").then(function(r){return r.json()}).then(function(d){
     var list=el("connectorList");list.innerHTML="";
