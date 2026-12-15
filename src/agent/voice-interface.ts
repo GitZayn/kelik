@@ -1625,7 +1625,7 @@ function bubblePoint(text,imageDataUrl,point){
   var wrap=document.createElement("div");wrap.className="pointWrap";
   var im=document.createElement("img");im.src=imageDataUrl;im.alt="Attached image with Kelik cursor";wrap.appendChild(im);
   var cur=document.createElement("div");cur.className="pointCursor";
-  cur.innerHTML='<svg viewBox="0 0 24 24" width="34" height="34"><path d="M4 2 L20 12 L12 13 L9 21 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg>';
+  cur.innerHTML='<svg viewBox="0 0 24 24" width="34" height="34"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg>';
   cur.style.left="4%";cur.style.top="88%";wrap.appendChild(cur);d.appendChild(wrap);
   var b=document.createElement("span");b.textContent=text;d.appendChild(b);
   logEl.appendChild(d);window.scrollTo(0,document.body.scrollHeight);

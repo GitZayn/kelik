@@ -455,7 +455,7 @@
     ].join(";");
     cursorEl.innerHTML =
       '<svg width="34" height="34" viewBox="0 0 24 24" fill="#22c55e" stroke="#052e16" stroke-width="1.4">' +
-      '<path d="M4 2 L20 12 L12.5 13.5 L16 21 L13 22.5 L9.5 14.5 L4 19 Z"/></svg>' +
+      '<path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z"/></svg>' +
       '<span id="kelik-cursor-label" style="position:absolute;left:30px;top:22px;background:#052e16;color:#fff;' +
       'font:600 12px system-ui,sans-serif;padding:3px 8px;border-radius:999px;white-space:nowrap"></span>';
     document.documentElement.appendChild(cursorEl);

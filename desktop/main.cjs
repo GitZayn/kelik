@@ -592,7 +592,7 @@ const browserPage = {
       + "var c=document.getElementById('kelik-cursor');"
       + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
       + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left 1.1s ease,top 1.1s ease';"
-      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"34\" height=\"34\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
+      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"34\" height=\"34\"><path d=\"M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
       + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
       + "document.body.appendChild(c);}"
       + "c.querySelector('span').textContent='Kelik: click result '+((el.innerText||'').trim().slice(0,40));"
