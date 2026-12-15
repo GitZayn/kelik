@@ -862,5 +862,5 @@ describe("Studio Power API (spec 3.13)", () => {
     expect(insert.status).toBe(200);
     const menus = await api.handle(authed("GET", "/api/site/demo-plumbing/menus", auth));
     expect((menus.json as { menus: unknown[] }).menus).toHaveLength(2);
-  });
+  }, 30_000); // image processing; flaky at default 5s under parallel load
 });

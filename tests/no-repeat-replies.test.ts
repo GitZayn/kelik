@@ -1,0 +1,74 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { planFromMini, voiceInterfaceHtml } from "../src/agent/voice-interface.js";
+
+const page = voiceInterfaceHtml("test");
+const web = readFileSync(
+  new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url), "utf8");
+
+// Zain (15 Dec, live-talk screenshot): "Es main har bat repeat
+// kyun Kar Raha hai" — every reply must appear once and be
+// spoken once.
+describe("no repeated replies — desktop", () => {
+  it("identical bubbles and identical speech are dropped", () => {
+    expect(page).toContain("lastBubbleKey");
+    expect(page).toContain("bnow-lastBubbleAt<5000");
+    expect(page).toContain("Skipped a repeated spoken reply.");
+    expect(page).toContain("now-lastSpokenAt<5000");
+    // Saved-history render is forced, so real repeated turns in
+    // an old chat still show.
+    expect(page).toContain("t.image?t.image.dataUrl:null,true)");
+  });
+
+  it("speech is serialised and browser-TTS fallback cannot double-speak", () => {
+    expect(page).toContain("speakChain=speakChain.then");
+    expect(page).toContain("function fallback(){if(started||fellBack)");
+    expect(page).toContain("u.onerror=fallback;");
+  });
+
+  it("no spoken ack on every turn, no reply repeated in status/step log", () => {
+    expect(page).not.toContain('speak("Ji, kar raha hun.")');
+    expect(page).not.toContain('step("Reply: "');
+    expect(page).toContain('heardEl.textContent="";statusEl.textContent=continuous?');
+  });
+
+  it("Kelik ignores its own voice echo and duplicate hearings", () => {
+    expect(page).toContain("function isOwnEcho(text)");
+    expect(page).toContain("Ignored Kelik's own voice echo");
+    expect(page).toContain("Ignored a duplicate hearing of the same words.");
+    // Own speaker voice must not barge-in over Kelik itself.
+    expect(page).toContain("kelikSpeaking?Math.max(0.06,noiseFloor*6)");
+  });
+
+  it("same turn cannot be sent twice while in flight", () => {
+    expect(page).toContain("if(busy&&skey&&skey===inFlightKey)return Promise.resolve();");
+    expect(page).toContain('if(busy){statusEl.textContent="Still working on the last thing');
+  });
+
+  it("consecutive duplicate sentences collapse in bubble and speech", () => {
+    expect(page).toContain("function dedupeSentences(t)");
+    expect(page).toContain("text=dedupeSentences(text);");
+  });
+
+  it("greeting does not literally repeat itself", () => {
+    const plan = planFromMini("tum kaun ho", "greeting_help", {});
+    expect(plan?.summary).toBe("Ji, main Kelik hun. Bolo, kya karna hai?");
+  });
+});
+
+describe("no repeated replies — website agent", () => {
+  it("bubble/speech dedupe, double-submit and snapshot guards", () => {
+    expect(web).toContain("lastBubbleKey");
+    expect(web).toContain("const dedupeSentences=");
+    expect(web).toContain("if(sending)return;");
+    expect(web).toContain("if(snapshotBusy)return;");
+    expect(web).toContain("history.forEach(m=>bubble(m.role,m.content,null,true))");
+  });
+
+  it("live talk ignores its own spoken voice, one greeting only", () => {
+    expect(web).toContain("function isOwnEcho(text)");
+    expect(web).toContain("if(!text||liveBusy||isOwnEcho(text))return;");
+    expect(web).not.toContain("Live talk started. Speak");
+    expect(web).toContain("await startCamera(true)");
+  });
+});

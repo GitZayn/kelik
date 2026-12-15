@@ -10,10 +10,11 @@
 import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
 import type { LearnedCorrection, ScreenNote, CommandNote } from "./learning.js";
 import { PC_SCOPES, type GrantDuration, type PcScope } from "./permissions.js";
+import { normalizeConnectors, type ConnectorsState } from "./connectors.js";
 
 export interface KelikSettings {
   version: 1;
-  voice: { language: string; rate: number; pitch: number; speakReplies: boolean; microphone: boolean; continuous: boolean; wakeWord: string };
+  voice: { language: string; rate: number; pitch: number; speakReplies: boolean; microphone: boolean; continuous: boolean; voiceName: string; engine: "auto" | "windows" | "azure"; azureRegion: string; azureVoice: string; azureKey?: string };
   permissions: { defaultDuration: GrantDuration; askEveryTime: boolean; deniedScopes: PcScope[] };
   language: string;
   theme: "dark" | "light" | "system";
@@ -22,18 +23,24 @@ export interface KelikSettings {
   /** Where websites/search/songs open. */
   browser: "kelik" | "chrome" | "edge" | "system";
   privacy: { telemetry: boolean; screenCapture: boolean; saveHistory: boolean; localOnly: true };
-  account: { name: string; email: string };
+  account: { name: string; email: string; accountsUrl?: string };
   history: { at: number; request: string; reply: string }[];
   /** Local learning: your corrections, this PC only. */
-  learning: { enabled: boolean; corrections: LearnedCorrection[]; history: CommandNote[] };
+  learning: { enabled: boolean; corrections: LearnedCorrection[]; history: CommandNote[];
+    /** Explicit consent: share correction/outcome signals (never
+     * private chat) with the central Cloudflare dataset so Mini
+     * retrains for everyone. Off by default. */
+    shareSignals: boolean };
   /** Opt-in screen learning, OFF by default. */
   screenLearning: { enabled: boolean; notes: ScreenNote[] };
+  /** Connected apps (Gmail/Calendar/Drive/YouTube/Facebook). Tokens local-only, redacted. */
+  connectors: ConnectorsState;
 }
 
 export function defaultSettings(): KelikSettings {
   return {
     version: 1,
-    voice: { language: "en-US", rate: 1, pitch: 1, speakReplies: true, microphone: true, continuous: true, wakeWord: "Kelik" },
+    voice: { language: "en-GB", rate: 0.96, pitch: 1, speakReplies: true, microphone: true, continuous: false, voiceName: "", engine: "auto", azureRegion: "", azureVoice: "" },
     permissions: { defaultDuration: "once", askEveryTime: true, deniedScopes: [] },
     language: "en",
     theme: "dark",
@@ -43,8 +50,9 @@ export function defaultSettings(): KelikSettings {
     privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
     account: { name: "", email: "" },
     history: [],
-    learning: { enabled: true, corrections: [], history: [] },
+    learning: { enabled: true, corrections: [], history: [], shareSignals: false },
     screenLearning: { enabled: false, notes: [] },
+    connectors: {},
   };
 }
 
@@ -66,10 +74,18 @@ export function normalizeSettings(input: unknown): KelikSettings {
     version: 1,
     voice: {
       language: typeof v.language === "string" && v.language ? v.language : d.voice.language,
-      rate: clamp(v.rate, 0.5, 2, 1), pitch: clamp(v.pitch, 0.5, 2, 1),
+      rate: clamp(v.rate, 0.5, 2, 0.96), pitch: clamp(v.pitch, 0.5, 2, 1),
       speakReplies: v.speakReplies !== false, microphone: v.microphone !== false,
-      continuous: v.continuous !== false,
-      wakeWord: typeof v.wakeWord === "string" && /^[A-Za-z][A-Za-z ]{1,24}$/.test(v.wakeWord.trim()) ? v.wakeWord.trim() : d.voice.wakeWord,
+      // Listening starts only from the call button; there is no
+      // always-listening / wake-word mode to restore.
+      continuous: false,
+      voiceName: typeof v.voiceName === "string" ? v.voiceName.trim().slice(0, 120) : "",
+      engine: ["auto", "windows", "azure"].includes(v.engine) ? v.engine : "auto",
+      azureRegion: typeof v.azureRegion === "string" && /^[a-z0-9-]{2,40}$/i.test(v.azureRegion.trim()) ? v.azureRegion.trim().toLowerCase() : "",
+      azureVoice: typeof v.azureVoice === "string" && /^[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural$/.test(v.azureVoice.trim()) ? v.azureVoice.trim() : "",
+      // User's own Azure Speech key, local file only; redacted by
+      // the settings API and deleted from backups, like the model key.
+      azureKey: typeof v.azureKey === "string" && v.azureKey.trim().length >= 8 ? v.azureKey.trim().slice(0, 200) : undefined,
     },
     permissions: {
       defaultDuration: durations.includes(p.defaultDuration) ? p.defaultDuration : "once",
@@ -93,9 +109,12 @@ export function normalizeSettings(input: unknown): KelikSettings {
     account: {
       name: typeof a.name === "string" ? a.name.slice(0, 80) : "",
       email: typeof a.email === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email) ? a.email : "",
+      // Optional override for the built-in Kelik Accounts endpoint.
+      accountsUrl: typeof a.accountsUrl === "string" && /^https:\/\/[^\s]{3,200}$/.test(a.accountsUrl.trim()) ? a.accountsUrl.trim().replace(/\/$/, "") : undefined,
     },
     learning: {
       enabled: (s.learning as Record<string, any> | undefined)?.enabled !== false,
+      shareSignals: (s.learning as Record<string, any> | undefined)?.shareSignals === true,
       corrections: Array.isArray((s.learning as Record<string, any> | undefined)?.corrections)
         ? ((s.learning as Record<string, any>).corrections as any[])
             .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
@@ -118,6 +137,7 @@ export function normalizeSettings(input: unknown): KelikSettings {
             .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined }))
         : [],
     },
+    connectors: normalizeConnectors(s.connectors),
     history: Array.isArray(s.history)
       ? s.history.filter((h: any) => h && typeof h.request === "string").slice(-200).map((h: any) => ({ at: Number(h.at) || 0, request: String(h.request).slice(0, 500), reply: String(h.reply ?? "").slice(0, 500) }))
       : [],
@@ -144,15 +164,22 @@ export function clearHistory(s: KelikSettings): KelikSettings { return { ...s, h
 export function exportSettings(s: KelikSettings): string {
   const clean = normalizeSettings(s);
   delete clean.model.apiKey; // a backup may be shared; the key never travels
+  delete clean.voice.azureKey;
+  for (const c of Object.values(clean.connectors)) { if (c) { delete c.accessToken; delete c.refreshToken; } }
   return JSON.stringify({ kelikSettingsBackup: 1, exportedAt: new Date().toISOString(), settings: clean }, null, 2);
 }
 
 /** What the settings page/API may see: never the key itself. */
-export function redactSettings(s: KelikSettings): KelikSettings & { model: KelikSettings["model"] & { apiKeySaved: boolean; apiKeyHint?: string } } {
+export function redactSettings(s: KelikSettings): KelikSettings & { model: KelikSettings["model"] & { apiKeySaved: boolean; apiKeyHint?: string }; voice: KelikSettings["voice"] & { azureKeySaved: boolean; azureKeyHint?: string } } {
   const clean = normalizeSettings(s);
   const key = clean.model.apiKey;
   delete clean.model.apiKey;
-  return { ...clean, model: { ...clean.model, apiKeySaved: Boolean(key), ...(key ? { apiKeyHint: `••••${key.slice(-4)}` } : {}) } };
+  const azureKey = clean.voice.azureKey;
+  delete clean.voice.azureKey;
+  for (const c of Object.values(clean.connectors)) { if (c) { delete c.accessToken; delete c.refreshToken; } }
+  return { ...clean,
+    model: { ...clean.model, apiKeySaved: Boolean(key), ...(key ? { apiKeyHint: `••••${key.slice(-4)}` } : {}) },
+    voice: { ...clean.voice, azureKeySaved: Boolean(azureKey), ...(azureKey ? { azureKeyHint: `••••${azureKey.slice(-4)}` } : {}) } };
 }
 
 /**
@@ -165,6 +192,15 @@ export function mergeSettingsSave(current: KelikSettings, incoming: unknown): Ke
   const raw = (incoming as Record<string, any> | null)?.model?.apiKey;
   if (raw === "__REMOVE__") delete next.model.apiKey;
   else if (!next.model.apiKey && current.model.apiKey) next.model.apiKey = current.model.apiKey;
+  const rawAzure = (incoming as Record<string, any> | null)?.voice?.azureKey;
+  // Connector tokens never round-trip through the page: keep stored ones.
+  next.connectors = normalizeConnectors((incoming as Record<string, any> | null)?.connectors ?? current.connectors);
+  for (const [id, stored] of Object.entries(current.connectors)) {
+    const n = (next.connectors as Record<string, any>)[id];
+    if (n && stored && !n.accessToken && stored.accessToken && n.connected) { n.accessToken = stored.accessToken; n.refreshToken = stored.refreshToken; n.expiresAt = stored.expiresAt; }
+  }
+  if (rawAzure === "__REMOVE__") delete next.voice.azureKey;
+  else if (!next.voice.azureKey && current.voice.azureKey) next.voice.azureKey = current.voice.azureKey;
   return next;
 }
 export function importSettings(json: string): KelikSettings {
@@ -172,4 +208,4 @@ export function importSettings(json: string): KelikSettings {
   return normalizeSettings(parsed.settings ?? parsed);
 }
 
-export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Shortcut", "Privacy", "Backup", "History", "Account"] as const;
+export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"] as const;

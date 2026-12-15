@@ -13,7 +13,7 @@
  *
  * Hearing accuracy (Zain: "bolo kuch sunta kuch hai" / "kam kar
  * raha hai sun nhi raha"): plain DictationGrammar alone is weak
- * on short commands, app names and the wake word "Kelik", so
+ * on short commands and app names, so
  * 3.20.39 also loads a Kelik command grammar (known phrases +
  * verb-then-dictation, e.g. "close Chrome", "play <song>"),
  * lowers the confidence-rejection threshold so quiet/accented
@@ -21,8 +21,8 @@
  * alternates with confidence, and picks the alternate that
  * actually looks like a Kelik command instead of blindly taking
  * the top guess. Common mis-hearings (kelic, crome, you tube)
- * are normalised. Background speech still needs the wake word
- * in the page, so hearing more does not mean acting on noise.
+ * are normalised. Listening only runs during a call started
+ * from the call button, and no wake word is required.
  *
  * macOS/Linux have no built-in command-line dictation engine, so
  * listenOnce reports native-unavailable there and the page falls
@@ -88,7 +88,7 @@ export function windowsListenScript(language = "en-US", mode: "full" | "simple" 
     "    $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($culture)",
     "  }",
     // Hear quiet / accented speech instead of rejecting it;
-    // the wake-word gate in the page filters background noise.
+    // Listening only runs during a call (call button), no wake word.
     "  try { $engine.UpdateRecognizerSetting('CFGConfidenceRejectionThreshold', 10) } catch {}",
     "  try { $engine.UpdateRecognizerSetting('AdaptationOn', 1) } catch {}",
     // Known Kelik commands get their own grammar: dictation

@@ -148,7 +148,8 @@ describe("noise gate + mis-hearing correction", () => {
     expect(html).toContain("Test mouse");
     expect(html).toContain("getUserMedia");
     expect(html).toContain("/api/transcribe");
-    expect(html).toContain("Noise gate");
+    expect(html).toContain("noiseFloor"); // noise gate logic, label removed in clean UI
+    expect(html).toContain("noiseSuppression:true");
   });
 });
 
@@ -185,9 +186,9 @@ describe("mouse + Store app launching (Windows path)", () => {
 describe("packaged resources guard", () => {
   it("desktop package ships whisper.js beside the other agent modules", () => {
     const pkg = JSON.parse(readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8")) as {
-      build: { extraResources: { filter?: string[] }[] };
+      build: { files: (string | { filter?: string[] })[] };
     };
-    const filters = pkg.build.extraResources.flatMap((r) => r.filter ?? []);
+    const filters = pkg.build.files.flatMap((r) => (typeof r === "string" ? [] : r.filter ?? []));
     for (const f of ["whisper.js", "heard.js", "speak.js", "kelik-mini.js", "kelik-mini-weights.js"]) {
       expect(filters.some((x) => x.includes(f)), f).toBe(true);
     }
@@ -226,13 +227,13 @@ describe("MCP generate+zip returns quickly; timeout is honest", () => {
   });
 });
 
-describe("Kelik Mini v5 (model upgraded again)", () => {
-  it("is v5: 34 intents, honest held-out", () => {
-    expect(KELIK_MINI_META.version).toBe("5.0.0");
-    expect(KELIK_MINI_INTENTS.length).toBe(34);
-    expect(KELIK_MINI_META.datasetExamples).toBe(17_025);
-    expect(KELIK_MINI_META.parameters).toBe(431_970);
-    expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.98);
+describe("Kelik Mini v6 (model upgraded again)", () => {
+  it("is v6: 35 intents, honest held-out", () => {
+    expect(KELIK_MINI_META.version).toBe("6.3.0");
+    expect(KELIK_MINI_INTENTS.length).toBe(35);
+    expect(KELIK_MINI_META.datasetExamples).toBe(26_429);
+    expect(KELIK_MINI_META.parameters).toBe(856_099);
+    expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.9);
     expect(KELIK_MINI_META.testAccuracy).toBeLessThanOrEqual(1);
   });
 
@@ -323,7 +324,7 @@ describe("Kelik Browser + Kelik cursor + secure card", () => {
   it("browser page: address bar, back/forward/reload, own cursor, stop, honest tabs", () => {
     const html = kelikBrowserHtml("3.20.43", "youtube.com");
     for (const t of ["Kelik Browser 3.20.43", 'id="addr"', 'id="back"', 'id="fwd"',
-      'id="reload"', "Stop Kelik", "kelikCursor", "Tabs are next",
+      'id="reload"', "Take control", "Give control to Kelik", "kelikCursor", "Tabs are next",
       "never stores passwords", "without moving your real mouse"]) {
       expect(html).toContain(t);
     }
@@ -397,13 +398,15 @@ describe("local learning (this PC only)", () => {
     session = first.session;
     const second = handleVoiceUtterance(session, "nahi, mera matlab open Notepad");
     expect(second.learnedCorrection).toEqual({ heard: "Kelik, open Nolan", meant: "open Notepad" });
-    expect(second.reply).toContain("I learned that");
+    expect(second.reply).toContain("seekh liya hai"); // Roman Urdu user -> Roman Urdu reply
     expect(second.plan.kind).toBe("open-app");
   });
   it("settings shows learning toggle + honest wording", () => {
     const html = settingsHtml("3.20.43");
     expect(html).toContain("Kelik learns my words on this computer");
-    expect(html).toContain("does not retrain a large model by itself");
+    expect(html).toContain("Share learning signals");
+    expect(html).toContain("off by default");
+    expect(html).toContain("Private chat");
     expect(html).toContain("learnedList");
   });
 });

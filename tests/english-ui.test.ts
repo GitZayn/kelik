@@ -1,0 +1,44 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { voiceInterfaceHtml, parseVoiceIntent } from "../src/agent/voice-interface.js";
+import { conversationReply } from "../src/agent/conversation.js";
+import { NO_IMAGE_GEN_MESSAGE } from "../src/agent/image-generation.js";
+import { NO_VISION_MESSAGE } from "../src/agent/image-understanding.js";
+
+// Zain (2026-12-15): "Urdu kyun kardia hai sb" — Kelik is a world
+// product. All UI is English; Urdu appears only as a reply when
+// the user themselves speaks Urdu.
+const URDU_UI = [
+  "Live baat karo", "Camera band karo", "Dekho —", "baat-cheet",
+  "tasveer banana", "samajh nahi aaya", "Kelik dekh sakta hai",
+  "Kelik se baat karo", "Soch raha hun", "Dekh raha hun",
+];
+
+describe("English UI, Urdu only in reply to Urdu", () => {
+  it("desktop page UI is English", () => {
+    const page = voiceInterfaceHtml("test");
+    for (const s of URDU_UI) expect(page, s).not.toContain(s);
+    expect(page).toContain("Live talk");
+    expect(page).toContain("Turn camera off");
+    expect(page).toContain('"conversation":"conversation"');
+  });
+
+  it("website agent UI is English", () => {
+    const web = readFileSync(
+      new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url), "utf8");
+    for (const s of URDU_UI) expect(web, s).not.toContain(s);
+    expect(web).toContain("Talk to Kelik");
+    expect(web).toContain("Live talk");
+  });
+
+  it("English user gets English replies; Urdu user gets Urdu", () => {
+    expect(parseVoiceIntent("hello").summary).toMatch(/I'm Kelik/);
+    expect(parseVoiceIntent("search in your browser").summary)
+      .toMatch(/What should I search for/);
+    expect(conversationReply("thank you so much")).toMatch(/Anytime/);
+    expect(conversationReply("shukriya yar")).toMatch(/Koi baat nahi/);
+    expect(conversationReply("koi joke sunao")).not.toMatch(/computer go to the doctor/);
+    expect(NO_IMAGE_GEN_MESSAGE).toMatch(/can't make an image/);
+    expect(NO_VISION_MESSAGE).toMatch(/can't read this image/);
+  });
+});

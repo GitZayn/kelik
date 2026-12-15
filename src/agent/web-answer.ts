@@ -24,10 +24,34 @@ type FetchImpl = (url: string, init?: { headers?: Record<string, string> }) =>
 /** Is this a clear knowledge question (not a PC command)? */
 export function isKnowledgeQuestion(raw: string): boolean {
   const t = String(raw ?? "").trim().toLowerCase().replace(/^(hey |hi )?(kelik[, ]*)/, "");
-  if (/\b(open|close|play|search for|google|click|scroll|type|create|make a website|band karo|kholo|chalao)\b/.test(t)) return false;
-  return /^(what|who|when|where|why|how|which|is|are|was|were|do|does|did|can|could|tell me|explain|kya|kaun|kab|kahan|kyun|kaise)\b/.test(t)
-    || /\b(kya hai|kaun hai|kab hai|batao|samjhao)\b/.test(t)
+  if (/\b(open|close|play|search for|google|click|scroll|type|create|make a website|band karo|kholo|chalao|shukriya|thank you|bye|thak gaya|udaas|bore ho raha)\b/.test(t)) return false;
+  if (/\b(tumhara din|tum kese|your day|how are you|what do you think|kya sochte ho)\b/.test(t)) return false;
+  return /^(what|who|when|where|why|which|how (do|does|did|can|to|much|many|old)|is|are|was|were|do|does|did|can|could|tell me|explain|kya|kaun|kab|kahan|kyun|kaise)\b/.test(t)
+    || /\b(kya hai|kaun hai|kab hai|kitne ka|kitne ki|qeemat|price of|mausam|weather|latest news|score batao|batao|samjhao)\b/.test(t)
     || t.endsWith("?");
+}
+
+/** Clean a spoken question into a search query (keep the topic). */
+export function cleanWebQuery(raw: string): string {
+  let q = String(raw ?? "").trim()
+    .replace(/^(hey |hi )?(kelik[, ]*)/i, "")
+    .replace(/^(tumhe pata hai|pata hai kya|bata sakte ho|mujhe batao|zara batao|batao)\s+/i, "")
+    .replace(/\s+(batao|samjhao|please)\s*$/i, "")
+    .replace(/\?+$/, "").trim();
+  // Roman Urdu question -> search-friendly query: search engines
+  // answer "pakistan capital" but not "pakistan ka capital kya hai".
+  if (/\b(kya|kaun|kab|kahan|kyun|kaise|kitne|kitna|mausam|khabren|sona|qeemat|batao|hai|hain|tha|thi)\b/i.test(q) && !/[\u0600-\u06FF]/.test(q)) {
+    q = q
+      .replace(/\bmausam\b/gi, "weather").replace(/\bkhabren\b/gi, "news")
+      .replace(/\bsona\b/gi, "gold").replace(/\bqeemat\b/gi, "price")
+      .replace(/\bkitne ka hai\b/gi, "price").replace(/\bkitne ki hai\b/gi, "price")
+      .replace(/\bkitne ka\b/gi, "price").replace(/\baaj\b/gi, "today")
+      .replace(/\bkaise banate hain\b/gi, "recipe").replace(/\bkaise banti hai\b/gi, "recipe")
+      .replace(/\b(kya hai|kya hota hai|kaun hai|kaun tha|kab hai|kab tha|kahan hai|kyun hai|kis ne|jeeta|kaisa hai|kesa hai)\b/gi, " ")
+      .replace(/\b(kya|kaun|kab|kahan|kyun|kaise|kitne|kitna|kitni|hai|hain|tha|thi|ka|ki|ke|mein|main|batao)\b/gi, " ")
+      .replace(/\s+/g, " ").trim();
+  }
+  return q;
 }
 
 function stripTags(html: string): string {
@@ -83,7 +107,7 @@ export async function answerFromWeb(
   query: string,
   options: { fetchImpl?: FetchImpl; timeoutMs?: number } = {},
 ): Promise<WebAnswer> {
-  const q = String(query ?? "").trim().replace(/^(hey |hi )?(kelik[, ]*)/i, "");
+  const q = cleanWebQuery(query);
   if (!q) return { ok: false, answer: "Ask me a question and I will search the internet for the answer." };
   const fetchImpl = options.fetchImpl || (globalThis.fetch as unknown as FetchImpl);
   const timeoutMs = options.timeoutMs ?? 12_000;
@@ -101,16 +125,44 @@ export async function answerFromWeb(
       if (results.length) return simpleAnswer(q, results);
     }
   } catch { /* fall through to Wikipedia */ }
+  // DuckDuckGo Instant Answer (definitions/facts, with source).
   try {
-    const title = encodeURIComponent(q.replace(/\?+$/, "").trim());
     const res = await withTimeout(fetchImpl(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${title}`,
-      { headers: { "user-agent": "Kelik/3.20.43 (local voice assistant)" } },
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`,
+      { headers: { "user-agent": "Kelik (local voice assistant)" } },
+    ));
+    if (res.ok) {
+      const data = await res.json() as { AbstractText?: string; AbstractSource?: string; AbstractURL?: string; Answer?: string };
+      const text = (data.AbstractText || data.Answer || "").trim();
+      if (text.length > 30 && data.AbstractURL) {
+        return { ok: true, answer: `${text.slice(0, 420)} (Source: ${data.AbstractSource || "DuckDuckGo"} — ${data.AbstractURL})`, sourceName: data.AbstractSource || "DuckDuckGo", sourceUrl: data.AbstractURL };
+      }
+    }
+  } catch { /* fall through to Wikipedia */ }
+  try {
+    // Wikipedia search first (exact title not required), Urdu
+    // Wikipedia for Urdu-script questions.
+    const lang = /[\u0600-\u06FF]/.test(q) ? "ur" : "en";
+    let title = q.replace(/\?+$/, "").trim();
+    try {
+      const sres = await withTimeout(fetchImpl(
+        `https://${lang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(title)}&limit=1&namespace=0&format=json`,
+        { headers: { "user-agent": "Kelik (local voice assistant)" } },
+      ));
+      if (sres.ok) {
+        const sdata = await sres.json() as unknown[];
+        const titles = sdata[1] as string[] | undefined;
+        if (titles?.[0]) title = titles[0];
+      }
+    } catch { /* exact-title fallback below */ }
+    const res = await withTimeout(fetchImpl(
+      `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,
+      { headers: { "user-agent": "Kelik (local voice assistant)" } },
     ));
     if (res.ok) {
       const data = await res.json() as { extract?: string; content_urls?: { desktop?: { page?: string } } };
       if (data.extract) {
-        const url = data.content_urls?.desktop?.page ?? "https://en.wikipedia.org";
+        const url = data.content_urls?.desktop?.page ?? `https://${lang}.wikipedia.org`;
         return {
           ok: true,
           answer: `${data.extract.slice(0, 420)} (Source: Wikipedia — ${url})`,

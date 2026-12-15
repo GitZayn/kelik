@@ -21,16 +21,16 @@ describe("3.20.44 browser + reply", () => {
     );
     expect(r.ok).toBe(true); expect(r.message).toMatch(/Kelik Browser/); expect(opened.length).toBe(1);
   });
-  it("voice page: Browser button, Test voice, desktop SAPI first, credits", () => {
+  it("voice page: Browser button, Test voice, desktop SAPI first, clean chat (no credits)", () => {
     const html = voiceInterfaceHtml("3.20.44");
     expect(html).toContain("Open Kelik Browser");
     expect(html).toContain("Test voice");
     expect(html).toContain("kelikDesktop");
-    expect(html).toContain("Kelik by Zee Developers");
+    expect(html).not.toContain("Kelik by Zee Developers"); // credits only in Settings > About, never in chat
   });
   it("settings: Test voice, credits/licence, Whisper hint", () => {
     const html = settingsHtml("3.20.44");
-    expect(html).toContain("Test voice");
+    expect(html).toContain("Preview voice");
     expect(html).toContain("Kelik by Zee Developers");
     expect(html).toContain("Whisper offline");
     expect(html).not.toContain("speech recognizer built into Windows");
@@ -53,7 +53,7 @@ describe("search in your browser", () => {
     expect(cleanSearchQuery("search in your browser")).toBe("");
     expect(cleanSearchQuery("search pasoori in your browser")).toBe("pasoori");
     expect(cleanSearchQuery("apne browser mein pasoori search karo")).toContain("pasoori");
-    expect(parseVoiceIntent("search in your browser").summary).toMatch(/What should I search/);
+    expect(parseVoiceIntent("search in your browser").summary).toMatch(/What should I search for/);
     expect(parseVoiceIntent("search pasoori in your browser").target).toBe("Pasoori");
   });
 });
@@ -97,7 +97,8 @@ describe("brain routing", () => {
 describe("typed input", () => {
   it("typed = text reply only, spoken = spoken reply", () => {
     const html = voiceInterfaceHtml("3.20.44");
-    expect(html).toContain("ask(box.value.trim(),true)");
+    expect(html).toContain("ask(text,true)"); // typed submit passes typed=true
     expect(html).toContain("typed?Promise.resolve():speak(data.reply)");
+    expect(html).toContain('busy=false;inFlightKey="";setState(continuous?"Listening":"Ready")'); // state resets, never stuck on Thinking / working
   });
 });

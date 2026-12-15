@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generateSite } from "../src/engine/generate.js";
-import { designForBrief, designSimilarity } from "../src/engine/design.js";
+import { designForBrief, designSimilarity, DESIGN_PRIORS } from "../src/engine/design.js";
 import { validateBrief } from "../src/engine/brief.js";
 import { PACK_IDS } from "../src/engine/packs.js";
 
@@ -91,8 +91,32 @@ describe("design-thinking stage", () => {
     expect(g.files["kelik.json"]).toContain("#123456");
   });
 
+  it("dataset priors nudge emphasis with rationale", () => {
+    const g = generateSite(PLUMBER);
+    expect(DESIGN_PRIORS["trades-home"]?.n).toBeGreaterThanOrEqual(25);
+    expect(g.design?.rationale.join(" ")).toContain("Dataset check (WebSight sample");
+    expect(g.design?.emphasis.join(" ")).toContain("photo gallery");
+  });
+
   it("deterministic: same brief, same design", () => {
     const brief = validateBrief(RESTAURANT, PACK_IDS).brief!;
     expect(designForBrief(brief).fingerprint).toBe(designForBrief(brief).fingerprint);
+  });
+});
+
+describe("synthetic design briefs (labelled synthetic)", () => {
+  it("archetype + uniqueness on generated briefs", async () => {
+    const fs = await import("node:fs");
+    const rows = fs.readFileSync(new URL("../model/synthetic-design-briefs.jsonl", import.meta.url), "utf8")
+      .trim().split("\n").map((l) => JSON.parse(l));
+    let correct = 0; const prints = new Set<string>();
+    for (const row of rows) {
+      expect(row.source).toBe("synthetic");
+      const g = generateSite(row.brief);
+      if (g.design?.archetype === row.expectedArchetype) correct += 1;
+      prints.add(g.design?.fingerprint as string);
+    }
+    expect(correct / rows.length).toBeGreaterThanOrEqual(0.9);
+    expect(prints.size).toBe(rows.length);
   });
 });

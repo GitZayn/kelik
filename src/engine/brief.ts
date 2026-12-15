@@ -89,6 +89,10 @@ export interface Brief {
   /** Page kinds to generate; default: the pack's full set. */
   pages?: string[];
   tone?: "friendly" | "professional" | "premium" | "playful";
+  /** Programming stack to export: html | php | python | react | next | vue | wordpress. */
+  stack?: string;
+  /** The user's own request words; the stack is detected from them when stack is absent. */
+  request?: string;
   form?: {
     /** "web3forms" preset or an https endpoint URL. */
     action?: string;
@@ -170,7 +174,7 @@ const KNOWN_KEYS = new Set([
   "name", "type", "tagline", "description", "location", "contact",
   "services", "hours", "hoursText", "photos", "reviews", "brand",
   "pages", "tone", "form", "analytics", "domain", "socials",
-  "established", "priceRange", "effects", "features", "design",
+  "established", "priceRange", "effects", "features", "design", "stack", "request",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -271,6 +275,8 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
   brief.hoursText = str(input.hoursText, "hoursText");
   brief.established = str(input.established, "established");
   brief.priceRange = str(input.priceRange, "priceRange");
+  brief.stack = str(input.stack, "stack");
+  brief.request = str(input.request, "request");
 
   if (input.location !== undefined && input.location !== null) {
     if (!isRecord(input.location)) {

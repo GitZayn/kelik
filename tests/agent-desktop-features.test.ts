@@ -31,7 +31,7 @@ describe("desktop features", () => {
 
 describe("settings", () => {
   it("all sections, defaults safe, raw API key refused", () => {
-    expect(SETTINGS_SECTIONS).toEqual(["Voice", "Permissions", "Language", "Theme", "Model", "Shortcut", "Privacy", "Backup", "History", "Account"]);
+    expect(SETTINGS_SECTIONS).toEqual(["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"]);
     const s = normalizeSettings({ theme: "light", model: { provider: "x", name: "y", apiKeyReference: "sk-secret123" }, privacy: { telemetry: false }, shortcut: "bad" });
     expect(s.theme).toBe("light");
     expect(s.model.apiKeyReference).toBeUndefined();

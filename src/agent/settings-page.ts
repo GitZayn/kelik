@@ -60,13 +60,28 @@ export function settingsHtml(version = ""): string {
   <input id="voiceRate" type="range" min="0.5" max="2" step="0.1">
   <label for="voicePitch">Voice pitch</label>
   <input id="voicePitch" type="range" min="0.5" max="2" step="0.1">
+  <label for="voiceName">Kelik voice</label>
+  <select id="voiceName"><option value="">Best natural voice on this PC (recommended)</option></select>
+  <p class="hint">Kelik picks the most natural installed Windows voice first (Natural/neural voices before the old robotic ones). Pick one yourself if you like, then press Preview voice to hear it before saving.</p>
+  <label for="voiceEngine">Voice engine</label>
+  <select id="voiceEngine">
+    <option value="auto">Automatic — Azure neural if keyed, else Windows voice</option>
+    <option value="windows">Windows voice only (free, offline)</option>
+    <option value="azure">Azure neural voice (your own Azure Speech key)</option>
+  </select>
+  <label for="azureRegion">Azure region (only for Azure voice)</label>
+  <input id="azureRegion" placeholder="e.g. uksouth" autocomplete="off">
+  <label for="azureVoice">Azure voice (blank = best for your language)</label>
+  <input id="azureVoice" placeholder="e.g. en-GB-SoniaNeural or ur-PK-UzmaNeural" autocomplete="off">
+  <label for="azureKey">Azure Speech key (secure entry — typed by you)</label>
+  <input id="azureKey" type="password" autocomplete="off" placeholder="Type or paste your Azure Speech key here">
+  <p class="hint" id="azureKeyHint">Optional. Azure neural voices sound the most human. Your key is saved only on this computer, shown back only masked (••••last4), never sent to Kelik and never in a backup. Leave blank to keep the saved key.</p>
+  <label class="check"><input id="azureKeyRemove" type="checkbox"> Remove the saved Azure key</label>
   <label class="check"><input id="speakReplies" type="checkbox"> Kelik answers out loud</label>
-  <div class="row"><button type="button" id="testVoiceBtn" class="alt">Test voice</button></div>
-  <p class="hint" id="voiceTestResult" role="status">Test voice makes Kelik speak one sentence through Windows. If you hear nothing, check Windows sound output and volume.</p>
+  <div class="row"><button type="button" id="testVoiceBtn" class="alt">Preview voice</button></div>
+  <p class="hint" id="voiceTestResult" role="status">Preview voice makes Kelik speak one sentence with the voice, speed and pitch chosen above. If you hear nothing, check Windows sound output and volume.</p>
   <label class="check"><input id="microphone" type="checkbox"> Microphone on</label>
-  <label class="check"><input id="continuous" type="checkbox"> Always listening — say “Kelik, …” any time, no tap needed (like Alexa)</label>
-  <label for="wakeWord">Wake word</label>
-  <input id="wakeWord" type="text" autocomplete="off">
+  <p class="hint">Listening starts only when you tap the call button. No wake word is needed — just speak.</p>
   <p class="hint">On Windows, Kelik hears with Whisper offline on this PC (first run downloads about 69 MB once). If Kelik cannot hear you, use Test my microphone on the voice page and check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
 </section>
 
@@ -130,9 +145,18 @@ export function settingsHtml(version = ""): string {
   <p class="hint">Kelik Browser is Kelik's own browser window: address bar, back, forward, reload. One window for now — tabs are next. Kelik never stores passwords; login is always yours.</p>
 </section>
 
+
+<section><h2>Connectors</h2>
+  <p class="hint">Connect your apps so Kelik can work inside them with your permission. Kelik never sees or types your password — you approve access on the provider's own sign-in page. Tokens stay only on this computer and are never in a backup. If one-tap connect is not switched on for an app yet, Kelik says so and you can open it in Kelik Browser instead.</p>
+  <div id="connectorList"><p class="hint">Loading connectors…</p></div>
+  <p class="hint" id="connectorResult" role="status"></p>
+</section>
+
 <section><h2>Learning</h2>
   <label class="check"><input id="learningEnabled" type="checkbox"> Kelik learns my words on this computer</label>
-  <p class="hint">When you correct Kelik ("nahi, mera matlab…"), Kelik saves that correction only on this PC and uses it next time. Nothing is sent to Kelik servers. Kelik learns your words and preferences locally — it does not retrain a large model by itself.</p>
+  <p class="hint">When you correct Kelik ("no, I meant…"), Kelik saves that correction on this PC and uses it next time.</p>
+  <label class="check"><input id="shareSignals" type="checkbox"> Share learning signals to improve Kelik for everyone (off by default)</label>
+  <p class="hint">Only if you turn this on and are logged in: small correction/outcome signals (the command words and what they meant) go to the central Zee Developers Cloudflare dataset, where Kelik Mini is retrained and the better model is published online. Private chat, conversation, replies, screen notes, passwords and personal details are never sent. Turn it off any time to stop sharing and delete your shared signals.</p>
   <ul id="learnedList"></ul>
   <p class="hint" id="learnCount"></p>
   <ul id="commandList"></ul>
@@ -140,7 +164,7 @@ export function settingsHtml(version = ""): string {
 
 <section><h2>Learn from my screen</h2>
   <label class="check"><input id="screenLearningEnabled" type="checkbox"> Learn from my screen (off by default)</label>
-  <p class="hint">Only when you turn this on: Kelik notes what you say/type and takes a periodic screenshot, stored ONLY on this computer, so it can learn how you work and repeat it when you say "jo kal kiya tha wahi karo". A clear indicator shows while it is watching; pause or stop any time. Password, login, bank and payment pages are never noted or screenshot. Nothing is sent to Kelik servers.</p>
+  <p class="hint">Only when you turn this on: Kelik notes what you say/type and takes a periodic screenshot, stored ONLY on this computer, so it can learn how you work and repeat it when you say "do what I did yesterday". A clear indicator shows while it is watching; pause or stop any time. Password, login, bank and payment pages are never noted or screenshot. Nothing is sent to Kelik servers.</p>
   <ul id="screenNotesList"></ul>
   <div class="row"><button type="button" class="deny" id="deleteScreenNotes">Delete all screen notes</button></div>
 </section>
@@ -154,7 +178,7 @@ export function settingsHtml(version = ""): string {
   <label class="check"><input id="telemetry" type="checkbox"> Send anonymous usage data (off by default)</label>
   <label class="check"><input id="screenCapture" type="checkbox"> Allow screen capture when Kelik asks</label>
   <label class="check"><input id="saveHistory" type="checkbox"> Save voice history on this computer</label>
-  <p class="hint">Your data, keys and logins are never held centrally.</p>
+  <p class="hint">Your keys stay on this computer. Your Kelik account login is separate from your website Studio logins.</p>
 </section>
 
 <section><h2>Backup</h2>
@@ -186,7 +210,11 @@ function el(id){return document.getElementById(id)}
 function applyTheme(){document.body.classList.toggle("light",el("theme").value==="light")}
 function fill(s){S=s;
   el("voiceLanguage").value=s.voice.language;el("voiceRate").value=s.voice.rate;el("voicePitch").value=s.voice.pitch;
-  el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;el("continuous").checked=s.voice.continuous!==false;el("wakeWord").value=s.voice.wakeWord||"Kelik";
+  el("voiceEngine").value=s.voice.engine||"auto";el("azureRegion").value=s.voice.azureRegion||"";el("azureVoice").value=s.voice.azureVoice||"";
+  el("azureKey").value="";el("azureKeyRemove").checked=false;
+  el("azureKeyHint").textContent=s.voice.azureKeySaved?("Azure key saved on this computer ("+(s.voice.azureKeyHint||"••••")+"). Paste a new key to replace it, or tick remove. It is never sent to Kelik and never in a backup."):"Optional. Azure neural voices sound the most human. Your key is saved only on this computer, shown back only masked (••••last4), never sent to Kelik and never in a backup.";
+  loadVoices(s.voice.voiceName||"");
+  el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;
   el("defaultDuration").value=s.permissions.defaultDuration;el("askEveryTime").checked=s.permissions.askEveryTime;
   el("language").value=s.language;el("theme").value=s.theme;
   el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";el("modelBaseUrl").value=s.model.baseUrl||"";
@@ -197,7 +225,7 @@ function fill(s){S=s;
   var notes=(s.screenLearning&&s.screenLearning.notes)||[];
   if(!notes.length){var li2=document.createElement("li");li2.textContent="No screen notes. Turn it on above only if you want Kelik to learn from your screen.";sl.appendChild(li2)}
   notes.slice(0,20).forEach(function(n){var li=document.createElement("li");li.textContent=new Date(n.at).toLocaleString()+" — "+n.text+(n.windowTitle?" ("+n.windowTitle+")":"");sl.appendChild(li)});
-  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;
+  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;el("shareSignals").checked=!!(s.learning&&s.learning.shareSignals);
   var hist=(s.learning&&s.learning.history)||[];
   el("learnCount").textContent="Learning: "+(!s.learning||s.learning.enabled!==false?"on":"off")+" · "+(((s.learning&&s.learning.corrections)||[]).length+hist.length)+" things learned on this PC.";
   var cl=el("commandList");cl.innerHTML="";
@@ -218,15 +246,16 @@ function fill(s){S=s;
   applyTheme();
 }
 function collect(){return{version:1,
-  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:el("continuous").checked,wakeWord:el("wakeWord").value},
+  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:false,voiceName:el("voiceName").value,engine:el("voiceEngine").value,azureRegion:el("azureRegion").value.trim(),azureVoice:el("azureVoice").value.trim(),azureKey:el("azureKeyRemove").checked?"__REMOVE__":(el("azureKey").value.trim()||undefined)},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,browser:el("browserChoice").value,
-  learning:{enabled:el("learningEnabled").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
+  learning:{enabled:el("learningEnabled").checked,shareSignals:el("shareSignals").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
   screenLearning:{enabled:el("screenLearningEnabled").checked,notes:(S&&S.screenLearning&&S.screenLearning.notes)||[]},
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},
+  connectors:(S&&S.connectors)||{},
   history:(S&&S.history)||[]};}
 function save(msg){fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
   .then(function(r){return r.json()}).then(function(s){fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
@@ -246,21 +275,66 @@ el("apiKeyShow").addEventListener("change",function(){el("apiKey").type=el("apiK
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var backup=collect();delete backup.model.apiKey;var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){
   var f=el("importFile").files[0];if(!f)return;
   f.text().then(function(t){var parsed=JSON.parse(t);fill(parsed.settings||parsed);save("Settings restored from backup.")})
   .catch(function(){el("saved").textContent="That backup file could not be read."});});
+
+function loadConnectors(){
+  fetch("/api/connectors").then(function(r){return r.json()}).then(function(d){
+    var list=el("connectorList");list.innerHTML="";
+    ((d&&d.connectors)||[]).forEach(function(c){
+      var card=document.createElement("div");card.style.cssText="border:1px solid #2b3d5f;border-radius:12px;padding:14px;margin:10px 0";
+      var title=document.createElement("strong");title.textContent=c.name;card.appendChild(title);
+      var status=document.createElement("span");status.style.cssText="float:right;font-size:13px;color:"+(c.connected?"#7ee2b8":"#9fb0c3");
+      status.textContent=c.connected?("Connected"+(c.accountLabel?" — "+c.accountLabel:"")):(c.oauthConfigured?"Not connected":"Browser only for now");
+      card.appendChild(status);
+      var can=document.createElement("p");can.className="hint";can.textContent=c.canDo;card.appendChild(can);
+      var row=document.createElement("div");row.className="row";
+      if(c.connected){
+        var dis=document.createElement("button");dis.type="button";dis.className="deny";dis.textContent="Disconnect "+c.name;
+        dis.addEventListener("click",function(){fetch("/api/connectors/"+c.id+"/disconnect",{method:"POST"}).then(function(){el("connectorResult").textContent=c.name+" disconnected. Its tokens are deleted from this PC.";loadConnectors()})});
+        row.appendChild(dis);
+      }else{
+        var con=document.createElement("button");con.type="button";con.textContent="Connect "+c.name;
+        con.addEventListener("click",function(){
+          fetch("/api/connectors/"+c.id+"/connect",{method:"POST"}).then(function(r){return r.json()}).then(function(t){
+            if(t.ok&&t.authUrl){el("connectorResult").textContent="Opening "+c.name+" sign-in — approve access there, then come back here.";window.open(t.authUrl,"_blank")}
+            else{el("connectorResult").textContent=t.reason||"Connect is not available yet."}
+          }).catch(function(){el("connectorResult").textContent="Could not start connect. Is Kelik running on this computer?"});
+        });
+        row.appendChild(con);
+      }
+      var open=document.createElement("button");open.type="button";open.className="alt";open.textContent="Open in browser";
+      open.addEventListener("click",function(){window.open(c.fallbackUrl,"_blank")});
+      row.appendChild(open);
+      card.appendChild(row);list.appendChild(card);
+    });
+    if(!((d&&d.connectors)||[]).length)list.innerHTML='<p class="hint">Connectors are not available in this Kelik build.</p>';
+  }).catch(function(){el("connectorList").innerHTML='<p class="hint">Could not load connectors. Is Kelik running on this computer?</p>'});
+}
+loadConnectors();
 fetch("/api/settings").then(function(r){return r.json()}).then(fill)
   .catch(function(){el("saved").textContent="Could not load settings. Is Kelik running on this computer?"});
+function loadVoices(selected){
+  fetch("/api/voices").then(function(r){return r.json()}).then(function(d){
+    var sel=el("voiceName");var keep=sel.value;
+    sel.innerHTML='<option value="">Best natural voice on this PC (recommended)</option>';
+    ((d&&d.voices)||[]).forEach(function(v){var o=document.createElement("option");o.value=v.name;o.textContent=v.name+(v.culture?" ("+v.culture+")":"");sel.appendChild(o)});
+    sel.value=selected||keep||"";
+    if(!((d&&d.voices)||[]).length)el("voiceTestResult").textContent="No Windows voices listed here yet — Kelik will use the best voice it finds when it speaks.";
+  }).catch(function(){});
+}
 el("testVoiceBtn").addEventListener("click",function(){
-  el("voiceTestResult").textContent="Testing voice…";
-  fetch("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:"Hello, I am Kelik. I can speak."})})
+  el("voiceTestResult").textContent="Previewing voice…";
+  var v=collect().voice;
+  fetch("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:"Hello, I am Kelik. This is how I will sound when I talk with you.",preview:v})})
     .then(function(r){return r.json()}).then(function(d){
-      el("voiceTestResult").textContent=d&&d.ok?"Voice test sent to Windows. If you heard nothing, check Windows sound output and volume.":"Voice test failed: "+((d&&d.error)||"Windows voice could not speak.");
-    }).catch(function(){el("voiceTestResult").textContent="Voice test failed: Kelik local app is not connected."});
+      el("voiceTestResult").textContent=d&&d.ok?("That was "+(d.voice||"the chosen voice")+". Happy with it? Press Save settings below."):"Voice preview failed: "+((d&&d.error)||"Windows voice could not speak.");
+    }).catch(function(){el("voiceTestResult").textContent="Voice preview failed: Kelik local app is not connected."});
 });
 </script>
 </body>

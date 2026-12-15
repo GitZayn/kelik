@@ -93,7 +93,7 @@ describe("Settings page inside Kelik", () => {
       createKelikDesktopServer: (v: unknown, ver: string, cb: unknown, opts: unknown) => import("node:http").Server;
       listenLocal: (s: import("node:http").Server) => Promise<string>;
     };
-    const { createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard } =
+    const { createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard, conversationalReply } =
       await import("../src/agent/voice-interface.js");
     let stored = normalizeSettings(null);
     const server = createKelikDesktopServer(
@@ -127,7 +127,7 @@ describe("Settings page inside Kelik", () => {
       await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "delete the file old.pdf" }) });
       const denied = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: "once" }) })).json() as { reply: string; execution: { ok: boolean } };
       expect(denied.execution.ok).toBe(false);
-      expect(denied.reply).toContain("I could not do that");
+      expect(denied.reply).toContain("That didn't work"); expect(denied.reply).not.toContain("I could not do that");
     } finally {
       server.close();
     }
@@ -139,11 +139,11 @@ describe("Settings page inside Kelik", () => {
       createKelikDesktopServer: (v: unknown, ver: string, cb: unknown, opts: unknown) => import("node:http").Server;
       listenLocal: (s: import("node:http").Server) => Promise<string>;
     };
-    const { createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard } =
+    const { createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard, conversationalReply } =
       await import("../src/agent/voice-interface.js");
     const ran: string[] = [];
     const server = createKelikDesktopServer(
-      { voiceInterfaceHtml, createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard },
+      { voiceInterfaceHtml, createVoiceSession, handleVoiceUtterance, answerVoicePermission, pendingPermissionCard, conversationalReply },
       "3.20.37",
       async (plan: { kind: string }) => { ran.push(plan.kind); return { ok: true, message: "Opening Chrome." }; },
       {},
@@ -154,7 +154,7 @@ describe("Settings page inside Kelik", () => {
       expect(done.needsPermission).toBe(false);
       expect(ran).toEqual(["open-app"]);
       expect(done.execution.ok).toBe(true);
-      expect(done.reply).toBe("Done. Opening Chrome.");
+      expect(done.reply).toBe("Opening Chrome. Anything else?");
     } finally {
       server.close();
     }

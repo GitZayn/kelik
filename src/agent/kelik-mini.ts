@@ -1,5 +1,5 @@
 /**
- * Kelik Mini v5 (3.20.45, first trained 3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v6 (next after 3.20.45, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -51,7 +51,7 @@ export interface KelikMiniPrediction {
   needsClarification: boolean;
   /** Spoken clarification question when needsClarification. */
   clarification?: string;
-  model: typeof KELIK_MINI_META;
+  model: Omit<typeof KELIK_MINI_META, "version"> & { version: string };
 }
 
 const NEXT_STEPS: Record<KelikMiniIntent, string> = {
@@ -89,13 +89,64 @@ const NEXT_STEPS: Record<KelikMiniIntent, string> = {
   run_command: "Run the command (asks first).",
   unknown_noise: "That sounded like background noise, not a command.",
   open_browser: "Open Kelik Browser in the side panel.",
+  conversation_chat: "Talk naturally: chat, feelings, opinions and follow-ups, not only commands.",
 };
 
-const VOCAB_INDEX = new Map(KELIK_MINI_VOCAB.map((t, i) => [t, i]));
+/** Online-updated weights (central learning loop): the app may
+ * download a newer verified Mini artifact from Zee Developers
+ * Cloudflare and swap it in at runtime. Bundled weights remain
+ * the fallback; a bad artifact is rejected, never half-applied. */
+export interface KelikMiniWeightsArtifact {
+  version: string;
+  intents: string[];
+  vocab: string[];
+  embedDim: number;
+  hiddenDim: number;
+  embeddings: number[][];
+  w1: number[][]; b1: number[];
+  w2: number[][]; b2: number[];
+}
+interface ActiveWeights {
+  version: string;
+  vocabIndex: Map<string, number>;
+  embeddings: readonly (readonly number[])[];
+  w1: readonly (readonly number[])[]; b1: readonly number[];
+  w2: readonly (readonly number[])[]; b2: readonly number[];
+}
+let active: ActiveWeights = {
+  version: KELIK_MINI_META.version,
+  vocabIndex: new Map(KELIK_MINI_VOCAB.map((t, i) => [t, i])),
+  embeddings: KELIK_MINI_EMBEDDINGS, w1: KELIK_MINI_W1, b1: KELIK_MINI_B1,
+  w2: KELIK_MINI_W2, b2: KELIK_MINI_B2,
+};
+export function kelikMiniActiveVersion(): string { return active.version; }
+/** Validate + swap in downloaded weights. Same intents/dims only. */
+export function setKelikMiniWeights(a: KelikMiniWeightsArtifact): boolean {
+  try {
+    if (!a || typeof a.version !== "string" || !a.version) return false;
+    if (JSON.stringify(a.intents) !== JSON.stringify([...KELIK_MINI_INTENTS])) return false;
+    if (a.embedDim !== KELIK_MINI_EMBED_DIM || a.hiddenDim !== KELIK_MINI_HIDDEN_DIM) return false;
+    if (!Array.isArray(a.vocab) || a.vocab.length < 100) return false;
+    if (a.embeddings.length !== a.vocab.length) return false;
+    if (a.w1.length !== a.embedDim || a.b1.length !== a.hiddenDim) return false;
+    if (a.w2.length !== a.hiddenDim || a.b2.length !== KELIK_MINI_INTENTS.length) return false;
+    if (!a.embeddings.every((r) => Array.isArray(r) && r.length === a.embedDim && r.every(Number.isFinite))) return false;
+    if (!a.w1.every((r) => Array.isArray(r) && r.length === a.hiddenDim && r.every(Number.isFinite))) return false;
+    if (!a.w2.every((r) => Array.isArray(r) && r.length === KELIK_MINI_INTENTS.length && r.every(Number.isFinite))) return false;
+    if (!a.b1.every(Number.isFinite) || !a.b2.every(Number.isFinite)) return false;
+    active = {
+      version: a.version,
+      vocabIndex: new Map(a.vocab.map((t, i) => [t, i])),
+      embeddings: a.embeddings, w1: a.w1, b1: a.b1, w2: a.w2, b2: a.b2,
+    };
+    return true;
+  } catch { return false; }
+}
+
 
 /** Same tokenisation as training: words plus adjacent bigrams. */
 export function kelikMiniTokens(text: string): string[] {
-  const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const bigrams = words.slice(1).map((w, i) => `${words[i]}_${w}`);
   const chars: string[] = [];
   for (const w of words) {
@@ -121,13 +172,19 @@ export function extractKelikSlots(text: string, intent?: string): KelikMiniSlots
   const url = /\b((?:https?:\/\/)?[\w-]+\.(?:com|co\.uk|org|net|io|dev)(?:\/\S*)?)\b/i.exec(text);
   if (url) slots.url = url[1];
   if (intent === "play_music" || /\b(play|chalao|gaana|song)\b/i.test(text)) {
-    const song = text.replace(/^(kelik[, ]*)?(play|put on|listen to)\s+/i, "")
-      .replace(/\s+(song|music|gaana)\s*$/i, "").replace(/\s+chalao\s*$/i, "").trim();
+    const song = text.replace(/^(kelik[, ]*)?(open|play|watch|search|put on|listen to)(\s+(song|music|gaana))?\s+/i, "")
+      .replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|your browser|the browser)\b/gi, " ")
+      .replace(/\b(youtube|spotify)\s+(par|mein)\b/gi, " ")
+      .replace(/\s+(song|music|gaana)\s*$/i, "").replace(/\s+(chalao|lagao|sunao)\s*$/i, "").replace(/\s+/g, " ").trim();
     if (song && !/^(a|some|the)?\s*(song|music|gaana)$/i.test(song)) slots.song = song.slice(0, 80);
     if (/pasoori/i.test(text)) slots.song = "Pasoori";
   }
   if (intent === "search_web") {
-    const q = text.replace(/^(kelik[, ]*)?(search( for)?|google|look up|find online)\s+/i, "").replace(/^karo\s+/i, "").replace(/\s+karo\s*$/i, "").trim();
+    const q = text.replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
+      .replace(/\b(in|on|inside)\s+(youtube|spotify|chrome|google)\b/gi, " ")
+      .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
+      .replace(/^(kelik[, ]*)?(search( for)?|google|look up|find online|open|play)\s+/i, "")
+      .replace(/^karo\s+/i, "").replace(/\s+(search karo|karo)\s*$/i, "").replace(/\s+/g, " ").trim();
     if (q) slots.query = q.slice(0, 120);
   }
   if (intent === "create_website" || /\bwebsite\b/i.test(text)) {
@@ -137,8 +194,10 @@ export function extractKelikSlots(text: string, intent?: string): KelikMiniSlots
   }
   const placeM = /\b(centre|center|top left|top right|bottom left|bottom right|left side|right side)\b/i.exec(text);
   if (placeM) slots.place = (placeM[1] as string).toLowerCase();
-  const typeM = /\bkholo\s+(.+?)\s+likho\b/i.exec(text) || /\b(?:type|likho)\s+(.+)$/i.exec(text) || /\b(.+?)\s+likho\b/i.exec(text);
-  if (typeM && intent === "keyboard_type") slots.textToType = (typeM[1] as string).trim().slice(0, 200);
+  const typeM = /\b(?:kholo|khol kar|khol ke)\s+(.+?)\s+(?:likho|likh do)\b/i.exec(text)
+    || /\b[a-z]+\s+(?:khol kar|khol ke)\s+(.+?)\s+(?:likh do|likho)\b/i.exec(text)
+    || /\b(?:type|likho)\s+(.+)$/i.exec(text) || /\b(.+?)\s+(?:likho|likh do)\b/i.exec(text);
+  if (typeM && (intent === "keyboard_type" || intent === "open_and_type")) slots.textToType = (typeM[1] as string).trim().slice(0, 200);
   return slots;
 }
 
@@ -154,26 +213,26 @@ const CLARIFY_LABEL: Partial<Record<KelikMiniIntent, string>> = {
  * no network, no API key, no cost.
  */
 export function predictKelikIntent(text: string): KelikMiniPrediction {
-  const knownTokens = kelikMiniTokens(text).filter((t) => VOCAB_INDEX.has(t));
+  const knownTokens = kelikMiniTokens(text).filter((t) => active.vocabIndex.has(t));
   const pooled = new Array<number>(KELIK_MINI_EMBED_DIM).fill(0);
   for (const token of knownTokens) {
-    const row = KELIK_MINI_EMBEDDINGS[VOCAB_INDEX.get(token) as number] as readonly number[];
+    const row = active.embeddings[active.vocabIndex.get(token) as number] as readonly number[];
     for (let d = 0; d < KELIK_MINI_EMBED_DIM; d += 1) {
       pooled[d] = (pooled[d] as number) + (row[d] as number) / knownTokens.length;
     }
   }
   const hidden = new Array<number>(KELIK_MINI_HIDDEN_DIM).fill(0);
   for (let h = 0; h < KELIK_MINI_HIDDEN_DIM; h += 1) {
-    let sum = KELIK_MINI_B1[h] as number;
+    let sum = active.b1[h] as number;
     for (let d = 0; d < KELIK_MINI_EMBED_DIM; d += 1) {
-      sum += (pooled[d] as number) * ((KELIK_MINI_W1[d] as readonly number[])[h] as number);
+      sum += (pooled[d] as number) * ((active.w1[d] as readonly number[])[h] as number);
     }
     hidden[h] = Math.tanh(sum);
   }
   const logits = KELIK_MINI_INTENTS.map((_, c) => {
-    let sum = KELIK_MINI_B2[c] as number;
+    let sum = active.b2[c] as number;
     for (let h = 0; h < KELIK_MINI_HIDDEN_DIM; h += 1) {
-      sum += (hidden[h] as number) * ((KELIK_MINI_W2[h] as readonly number[])[c] as number);
+      sum += (hidden[h] as number) * ((active.w2[h] as readonly number[])[c] as number);
     }
     return sum;
   });
@@ -184,21 +243,36 @@ export function predictKelikIntent(text: string): KelikMiniPrediction {
     intent,
     confidence: (exps[c] as number) / total,
   })).sort((a, b) => b.confidence - a.confidence);
-  const best = scored[0] as { intent: KelikMiniIntent; confidence: number };
+  let best = scored[0] as { intent: KelikMiniIntent; confidence: number };
+  // Windows 10/11 PC guard: explicit PC commands must never be
+  // guessed as web/question/keyboard-only by the small model.
+  const pcText = text.toLowerCase();
+  const guard: KelikMiniIntent | null =
+    /\b(devices?|who is|what is)\b.*\b(network|wifi|wi-fi|connected)\b/.test(pcText) ? "network_devices"
+    : /\b(open|kholo|khol kar|khol ke)\b.*\b(type|likho|likh do)\b|\b(notepad|word|excel|paint)\b.*\b(khol kar|khol ke|kholo)\b.*\b(likho|likh do|type)\b/.test(pcText) ? "open_and_type"
+    : /\btest (the )?mouse\b/.test(pcText) ? "test_mouse"
+    : /\b(mouse|click|scroll|drag)\b.*\b(click|karo|centre|center|down|up|left|right|move|le jao)\b|\b(click karo|scroll karo)\b/.test(pcText) ? "mouse_control"
+    : /\b(pc|computer|windows|taskbar|start menu)\b.*\b(open|kholo|search|dhundo|find)\b|\b(open|kholo)\b.*\b(pc|computer|windows)\b/.test(pcText) ? "open_app"
+    : null;
+  if (guard && guard !== best.intent) {
+    best = { intent: guard, confidence: Math.max(best.confidence, 0.99) };
+    scored.sort((a, b) => (a.intent === guard ? -1 : b.intent === guard ? 1 : b.confidence - a.confidence));
+    const g = scored.find((x) => x.intent === guard); if (g) g.confidence = best.confidence;
+  }
   return {
     intent: best.intent,
     confidence: best.confidence,
     top: scored.slice(0, 3),
     nextStep: NEXT_STEPS[best.intent],
     knownTokens,
-    unknown: knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).length / 2)),
+    unknown: knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).length / 2)),
     slots: extractKelikSlots(text, best.intent),
-    needsClarification: knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).length / 2)) || best.confidence < 0.45,
+    needsClarification: knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).length / 2)) || best.confidence < 0.45,
     ...(knownTokens.length > 0 && best.confidence < 0.45
       ? { clarification: `I heard: "${text.trim()}". Did you mean ${CLARIFY_LABEL[best.intent] ?? best.intent.replace(/_/g, " ")}? Say yes or no.` }
-      : knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).length / 2))
+      : knownTokens.filter((t) => !t.includes("_") && !t.includes("#")).length < Math.max(1, Math.ceil((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).length / 2))
         ? { clarification: `I heard: "${text.trim()}". I did not understand that. Say it again slowly, or say help.` }
         : {}),
-    model: KELIK_MINI_META,
+    model: { ...KELIK_MINI_META, version: active.version },
   };
 }

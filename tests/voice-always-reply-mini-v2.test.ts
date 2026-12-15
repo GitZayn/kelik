@@ -115,7 +115,7 @@ describe("always reply (reply bhi nhi dy raha)", () => {
       expect(turn.reply.length).toBeGreaterThan(10);
     }
     const unknown = handleVoiceUtterance(createVoiceSession(), "blah blah nonsense");
-    expect(unknown.reply).toContain("I heard");
+    expect(unknown.reply).toContain("blah blah nonsense"); expect(unknown.reply).toContain("didn't quite understand"); expect(unknown.reply).not.toContain("Bas bata do"); // English in, English out
   });
 
   it("page speaks via Windows SAPI when browser voices are empty, and queues instead of dropping", () => {
@@ -123,7 +123,7 @@ describe("always reply (reply bhi nhi dy raha)", () => {
     expect(html).toContain("/api/speak");
     expect(html).toContain("speakNative");
     expect(html).toContain("queuedHeard");
-    expect(html).toContain("Noise gate"); // 3.20.43: background noise gets no spoken reply
+    expect(html).toContain("noiseFloor"); // noise gate logic; label removed in clean UI
   });
 
   it("SAPI script speaks the exact reply text (base64, quoting-proof)", async () => {
@@ -158,7 +158,7 @@ describe("always reply (reply bhi nhi dy raha)", () => {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ text: "close Chrome" }),
       })).json() as { reply: string };
-      expect(turn.reply).toContain("Done.");
+      expect(turn.reply).toContain("Closed Chrome."); expect(turn.reply).not.toContain("Done.");
       expect(brainCalls).toBe(0);
     } finally { server.close(); }
   });
@@ -186,8 +186,8 @@ describe("clarification flow (never silence)", () => {
 });
 
 describe("Kelik Mini v3 (was v2 in 3.20.42)", () => {
-  it("34 intents, slots extracted", () => {
-    expect(KELIK_MINI_INTENTS.length).toBe(34);
+  it("35 intents, slots extracted", () => {
+    expect(KELIK_MINI_INTENTS.length).toBe(35);
     expect(extractKelikSlots("close chrome", "close_app").app).toBe("chrome");
     expect(extractKelikSlots("play pasoori", "play_music").song).toBe("Pasoori");
     expect(extractKelikSlots("search karo cricket score", "search_web").query).toBe("cricket score");
@@ -222,7 +222,9 @@ describe("packaged desktop resources", () => {
   it("installer ships every module the voice page imports", async () => {
     const fs = await import("node:fs");
     const pkg = JSON.parse(fs.readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
-    const filter: string[] = pkg.build.extraResources[0].filter;
+    const filter: string[] = pkg.build.files.find(
+      (e: unknown) => typeof e !== "string" && (e as { to?: string }).to === "kelik/dist/agent",
+    ).filter;
     for (const m of ["voice-interface.js", "heard.js", "speak.js", "kelik-mini.js", "kelik-mini-weights.js", "listen.js", "brain.js"])
       expect(filter).toContain(m);
   });

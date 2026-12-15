@@ -140,16 +140,17 @@ import { voiceToKelik, voiceHelpText } from "./voice.js";
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { createRequire } from "node:module";
-import { answerVoicePermission, createVoiceSession, handleVoiceUtterance, isEverydayCommand, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
+import { answerVoicePermission, conversationalReply, createVoiceSession, handleVoiceUtterance, isEverydayCommand, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
 import { mergeSettingsSave, normalizeSettings, redactSettings } from "./agent/settings.js";
 import { settingsHtml } from "./agent/settings-page.js";
 import { answerFromWeb, isKnowledgeQuestion } from "./agent/web-answer.js";
 import { applyLearned, learnCorrection } from "./agent/learning.js";
 import { listenOnce } from "./agent/listen.js";
-import { speakOnce } from "./agent/speak.js";
+import { speakOnce, listVoices } from "./agent/speak.js";
 import { engineStatus, installWhisperEngine, transcribeWav } from "./agent/whisper.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { runKelikAgent, testModelApi, type AgentHost } from "./agent/brain.js";
+import { describeImage, parseAttachedImage } from "./agent/image-understanding.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 
 const VERSION = `kelik ${COMPILER_VERSION}`;
@@ -1847,7 +1848,7 @@ export function commandModel(args: string[]): number {
     process.stdout.write(
       "Kelik Mini — Kelik's own small model, trained from scratch\n\n" +
         '  kelik model "create a website for my bakery"\n' +
-        '  kelik model "gaana chalao" --json\n\n' +
+        '  kelik model "play a song" --json\n\n' +
         "Understands English and Roman Urdu requests and says what Kelik\n" +
         "would do next. Runs offline on your computer: no internet, no\n" +
         "API key, no cost. It is a small intent model, not a large\n" +
@@ -1867,7 +1868,7 @@ export function commandModel(args: string[]): number {
   if (result.unknown) {
     process.stdout.write(
       `Kelik Mini did not recognise that yet. Try English or Roman Urdu, ` +
-        `for example: kelik model "website banao mere bakery ke liye"\n`,
+        `for example: kelik model "create a website for my bakery"\n`,
     );
     return 1;
   }
@@ -2068,6 +2069,13 @@ async function commandVoiceApp(args: string[]): Promise<number> {
       res.end(settingsHtml(COMPILER_VERSION));
       return;
     }
+    if (req.method === "GET" && req.url === "/api/voices") {
+      void listVoices({ language: loadSettings().voice.language }).catch(() => []).then((voices) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ voices }));
+      });
+      return;
+    }
     if (req.method === "GET" && req.url === "/api/settings") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(redactSettings(loadSettings())));
@@ -2087,8 +2095,11 @@ async function commandVoiceApp(args: string[]): Promise<number> {
       req.on("data", (c) => { body += c; if (body.length > 262144) req.destroy(); });
       req.on("end", async () => {
         if (req.url === "/api/speak") {
-          let text = ""; try { text = String(JSON.parse(body || "{}").text ?? ""); } catch { /* empty */ }
-          const result = await speakOnce(text);
+          let text = ""; let preview: Record<string, unknown> | undefined;
+          try { const parsed = JSON.parse(body || "{}"); text = String(parsed.text ?? ""); if (parsed.preview && typeof parsed.preview === "object") preview = parsed.preview; } catch { /* empty */ }
+          const voice = { ...loadSettings().voice, ...(preview ?? {}) } as typeof loadSettings extends () => { voice: infer V } ? V : never;
+          if (!voice.azureKey || voice.azureKey === "__REMOVE__") voice.azureKey = loadSettings().voice.azureKey;
+          const result = await speakOnce(text, voice);
           res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
           return;
@@ -2105,6 +2116,24 @@ async function commandVoiceApp(args: string[]): Promise<number> {
         } catch {
           res.writeHead(400, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: "Settings could not be saved." }));
+        }
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/image") {
+      // Attached image: brain vision here; Cloudflare vision
+      // needs the desktop app login, said honestly in the reply.
+      let body = "";
+      req.on("data", (c) => { body += c; if (body.length > 9437184) req.destroy(); });
+      req.on("end", async () => {
+        try {
+          const data = JSON.parse(body || "{}") as { text?: string; image?: unknown };
+          const result = await describeImage(loadSettings(), parseAttachedImage(data.image), String(data.text || ""));
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: result.ok, reply: result.answer, route: result.route, model: result.model || "" }));
+        } catch (e) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, reply: e instanceof Error ? e.message : "That image could not be read." }));
         }
       });
       return;
@@ -2147,7 +2176,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
           let execution: { ok: boolean; message: string } | null = null;
           if (turn.readyToRun && turn.plan) {
             execution = await runVoicePlanHere(turn.plan);
-            reply = execution.ok ? `Done. ${execution.message}` : `I could not do that. ${execution.message}`;
+            reply = conversationalReply(String(data.text || turn.plan.request || ""), execution.ok, execution.message, turn.plan.kind);
           }
           if (turn.plan.kind === "unknown" && typeof data.text === "string" && isKnowledgeQuestion(data.text)) {
             const web = await answerFromWeb(data.text).catch(() => null);

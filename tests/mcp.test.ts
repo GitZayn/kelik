@@ -305,7 +305,7 @@ describe("MCP stdio subprocess", () => {
         if (entry.isDirectory()) walk(full);
         else if (entry.name.endsWith(".js")) {
           const code = readFileSync(full, "utf8");
-          for (const m of code.matchAll(/from\s+"(\.[^"]+)"/g)) {
+          for (const m of code.matchAll(/(?:from\s+|import\s+)"(\.[^"$]+\.js)"/g)) {
             const target = resolve(dirname(full), m[1] as string);
             if (!existsSync(target)) missing.push(`${full} -> ${m[1]}`);
           }

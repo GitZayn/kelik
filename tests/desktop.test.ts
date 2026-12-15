@@ -27,8 +27,9 @@ const desktopPkg = JSON.parse(read("desktop/package.json")) as {
   build: {
     appId: string;
     productName: string;
-    files: string[];
-    extraResources: { from: string; to: string; filter?: string[] }[];
+    asar?: boolean;
+    files: (string | { from: string; to: string; filter?: string[] })[];
+    extraResources?: { from: string; to: string; filter?: string[] }[];
     win: { target: string[] };
     nsis: { artifactName: string; shortcutName: string };
     mac: { target: string[]; extendInfo: Record<string, string> };
@@ -57,29 +58,57 @@ describe("desktop app package", () => {
     expect(desktopPkg.scripts["dist:linux"]).toContain("--linux");
   });
 
-  it("bundles the real voice interface build, not a copy of the page", () => {
-    const extra = desktopPkg.build.extraResources[0];
-    expect(extra?.from).toBe("../dist/agent");
-    expect(extra?.filter).toContain("voice-interface.js");
-    expect(extra?.filter).toContain("permissions.js");
+  it("bundles the real voice interface build INSIDE app.asar, never as plain files", () => {
+    // Anti-copy hardening (Zain, 2026-12-15): the agent build must
+    // not sit as readable JS in resources/ where anyone can copy
+    // the install folder. It ships inside app.asar via "files";
+    // extraResources (plain copy next to the app) stays empty.
+    expect(desktopPkg.build.asar).toBe(true);
+    expect(desktopPkg.build.extraResources ?? []).toEqual([]);
+    const entries = desktopPkg.build.files.filter(
+      (f): f is { from: string; to: string; filter?: string[] } => typeof f !== "string",
+    );
+    const agent = entries.find((e) => e.to === "kelik/dist/agent");
+    expect(agent?.from).toBe("../dist/agent");
+    expect(agent?.filter).toContain("voice-interface.js");
+    expect(agent?.filter).toContain("permissions.js");
+    expect(agent?.filter).toContain("kelik-mini-weights.js");
+    // local-login.js imports ../editor/auth.js — ship it too, or the
+    // packaged app dies loading the login module.
+    const editor = entries.find((e) => e.to === "kelik/dist/editor");
+    expect(editor?.filter).toContain("auth.js");
+    // No sourcemaps in the package, ever.
+    for (const e of entries) {
+      for (const f of e.filter ?? []) expect(f.endsWith(".map")).toBe(false);
+    }
+    expect(desktopPkg.build.files).toContain("!**/*.map");
     expect(desktopPkg.build.files).toContain("assets/icon.png");
     expect(existsSync(join(root, "desktop/assets/icon.png"))).toBe(true);
+    // main.cjs resolves the packaged agent from inside the asar,
+    // not from a plain resources/kelik folder.
+    const main = read("desktop/main.cjs");
+    expect(main).toContain('path.join(__dirname, "kelik", "dist", "agent", "voice-interface.js")');
+    expect(main).not.toContain("process.resourcesPath");
   });
 
   it("packaged voice build is marked as ES modules (no import-outside-module crash)", async () => {
-    // Regression: the installer copies dist/agent/*.js (ES modules) to
-    // resources/kelik/dist/agent, outside the app archive. Without a
-    // package.json there, Electron's Node treats .js as CommonJS and the
-    // app dies on start: "Cannot use import statement outside a module".
-    const marker = desktopPkg.build.extraResources.find((e) => e.to === "kelik/package.json");
-    expect(marker?.from).toBe("esm/package.json");
-    const esmPkg = JSON.parse(read("desktop/esm/package.json")) as { type?: string };
-    expect(esmPkg.type).toBe("module");
+    // Regression: dist/agent/*.js are ES modules. Without a
+    // package.json marking them, Electron's Node treats .js as
+    // CommonJS and the app dies on start: "Cannot use import
+    // statement outside a module". electron-builder will not ship
+    // a nested kelik/package.json marker inside the asar, so the
+    // desktop package itself is type:module — safe because every
+    // desktop source file is .cjs (extension wins).
+    const pkg = JSON.parse(read("desktop/package.json")) as { type?: string };
+    expect(pkg.type).toBe("module");
+    for (const f of ["main.cjs", "preload.cjs", "server.cjs", "execute.cjs", "agent-host.cjs", "browser-control.cjs"]) {
+      expect(existsSync(join(root, "desktop", f))).toBe(true);
+    }
     // Simulate the packaged layout and load it the way main.cjs does.
     const resources = mkdtempSync(join(tmpdir(), "kelik-packaged-"));
     const agentDir = join(resources, "kelik", "dist", "agent");
     mkdirSync(agentDir, { recursive: true });
-    copyFileSync(join(root, "desktop/esm/package.json"), join(resources, "kelik", "package.json"));
+    copyFileSync(join(root, "desktop/package.json"), join(resources, "package.json"));
     writeFileSync(join(agentDir, "permissions.js"), "export const ok = 41;\n");
     writeFileSync(
       join(agentDir, "voice-interface.js"),

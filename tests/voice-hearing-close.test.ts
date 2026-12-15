@@ -45,7 +45,7 @@ describe("Windows hearing accuracy", () => {
       { text: "clothes crome", confidence: 0.62 },
       { text: "kelic close chrome", confidence: 0.41 },
     ]);
-    expect(best?.text).toBe("Kelik close Chrome");
+    expect(best?.text).toBe("Kelik close Chrome"); // addressed alternate wins over corrected mangle
   });
 
   it("normalises common mis-hearings", () => {
@@ -61,7 +61,7 @@ describe("Windows hearing accuracy", () => {
         cb(null, "KELIK_ALT:0.62:clothes crome\nKELIK_ALT:0.41:kelik close chrome\nKELIK_TEXT:clothes crome\n", ""),
     });
     expect(result.ok).toBe(true);
-    expect(result.text).toBe("Kelik close Chrome");
+    expect(result.text).toBe("Kelik close Chrome"); // addressed alternate beats corrected mangle
     expect(result.confidence).toBe(0.41);
   });
 
@@ -208,10 +208,12 @@ describe("hearing never dies (3.20.40)", () => {
     expect(broken.error).toContain("Windows said: No audio input device found");
   });
 
-  it("voice page shows what it heard, accepts commands without the wake word, and keeps listening after an error", () => {
+  it("voice page shows what it heard, accepts any speech during a call with no wake word, and keeps listening after an error", () => {
     const html = voiceInterfaceHtml("3.20.40");
     expect(html).toContain('heardEl.textContent="You said: "+text');
-    expect(html).toContain("open|close|shut|quit|play");
+    expect(html).not.toContain("wakeWord");
+    expect(html).not.toContain("Not dispatched: no wake word");
+    expect(html).toContain("everything heard during the call is for Kelik");
     expect(html).toContain("Kelik keeps trying");
     expect(html).not.toContain("if(out.blocked){continuous=false");
   });

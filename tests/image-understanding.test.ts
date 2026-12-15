@@ -1,0 +1,189 @@
+import { describe, it, expect } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  parseAttachedImage, describeImage, brainCanSee, buildVisionRequest, NO_VISION_MESSAGE,
+} from "../src/agent/image-understanding.js";
+import { normalizeSettings } from "../src/agent/settings.js";
+import { voiceInterfaceHtml } from "../src/agent/voice-interface.js";
+import { ChatHistoryStore } from "../src/agent/chat-history.js";
+// @ts-expect-error plain JS worker
+import { handle } from "../cloud/accounts/src/index.js";
+// @ts-ignore CJS desktop server
+import serverMod from "../desktop/server.cjs";
+
+// 1x1 transparent PNG.
+const PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+const img = () => parseAttachedImage({ dataUrl: `data:image/png;base64,${PNG_B64}`, name: "test.png" });
+const settings = (model: Record<string, string>) => normalizeSettings({ model });
+const jsonRes = (status: number, data: unknown) => ({
+  ok: status < 300, status,
+  json: async () => data, text: async () => JSON.stringify(data),
+});
+
+describe("image understanding", () => {
+  it("validates by magic bytes, size and type", () => {
+    expect(img().mimeType).toBe("image/png");
+    expect(() => parseAttachedImage({ base64: Buffer.from("not an image").toString("base64") }))
+      .toThrow(/not a PNG/);
+    expect(() => parseAttachedImage({})).toThrow(/No image/);
+    // Label lies, bytes win.
+    expect(parseAttachedImage({ dataUrl: `data:image/jpeg;base64,${PNG_B64}` }).mimeType).toBe("image/png");
+  });
+
+  it("brain vision: Gemini request carries image + OCR prompt", async () => {
+    let seen: any = null;
+    const fetchImpl = async (url: string, init: any) => {
+      seen = { url, body: JSON.parse(init.body) };
+      return jsonRes(200, { candidates: [{ content: { parts: [{ text: "A sign. Text in the image: KELIK" }] } }] });
+    };
+    const r = await describeImage(
+      settings({ provider: "gemini", name: "gemini-2.5-flash", apiKey: "test-key-123" }),
+      img(), "es mein kya likha hai?", { fetchImpl: fetchImpl as any });
+    expect(r.ok).toBe(true);
+    expect(r.route).toBe("brain");
+    expect(r.answer).toContain("KELIK");
+    expect(seen.url).toContain("generativelanguage.googleapis.com");
+    const parts = seen.body.contents[0].parts;
+    expect(parts[0].text).toContain("transcribe ALL visible text");
+    expect(parts[1].inlineData.mimeType).toBe("image/png");
+  });
+
+  it("text-only brain is skipped honestly, Cloudflare vision answers when logged in", async () => {
+    expect(brainCanSee({ provider: "groq", name: "openai/gpt-oss-120b", apiKey: "k", baseUrl: "x" })).toBe(false);
+    let seen: any = null;
+    const fetchImpl = async (url: string, init: any) => {
+      seen = { url, headers: init.headers };
+      return jsonRes(200, { ok: true, answer: "Tasveer mein ek dukaan hai.", model: "Cloudflare Workers AI (Llama 3.2 Vision)" });
+    };
+    const r = await describeImage(
+      settings({ provider: "groq", name: "openai/gpt-oss-120b", apiKey: "test-key-123" }),
+      img(), "ye kya hai?",
+      { fetchImpl: fetchImpl as any, accountToken: "tok", env: { KELIK_ACCOUNTS_URL: "https://accounts.test" } });
+    expect(r.route).toBe("cloudflare");
+    expect(seen.url).toBe("https://accounts.test/vision/describe");
+    expect(seen.headers.authorization).toBe("Bearer tok");
+  });
+
+  it("offline / no route: honest limit, never a fake description", async () => {
+    const r = await describeImage(settings({ provider: "", name: "" }), img(), "ye kya hai?",
+      { fetchImpl: (async () => { throw new Error("offline"); }) as any });
+    expect(r.ok).toBe(false);
+    expect(r.route).toBe("none");
+    expect(r.answer).toContain("chhota offline model tasveer nahi dekhta");
+    expect(NO_VISION_MESSAGE).toContain("Ollama");
+  });
+
+  it("OpenAI-compatible vision request shape", () => {
+    const req = buildVisionRequest(
+      { provider: "openrouter", name: "google/gemini-2.5-flash", apiKey: "k", baseUrl: "https://openrouter.ai/api/v1" },
+      img(), "read it");
+    const body = req.body as any;
+    expect(body.messages[0].content[1].image_url.url).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it("chat UI has attach button, preview, remove, paste/drop; history keeps preview on PC", () => {
+    const html = voiceInterfaceHtml("test");
+    expect(html).toContain('id="attachBtn"');
+    expect(html).toContain('aria-label="Attach image or file"');
+    expect(html).toContain('id="attachPreview"');
+    expect(html).toContain('id="attachRemove"');
+    expect(html).toContain("Remove attachment");
+    expect(html).toContain('accept="image/png,image/jpeg,image/webp,image/gif');
+    expect(html).toContain('"paste"');
+    expect(html).toContain('"drop"');
+    expect(html).toContain("/api/image");
+    // The inline page script must actually parse (template
+    // literal eats \/ escapes — regression guard).
+    const script = html.split("<script>")[1].split("</script>")[0];
+    expect(() => new Function(script)).not.toThrow();
+    const file = join(mkdtempSync(join(tmpdir(), "kelik-img-")), "kelik-chats.json");
+    const s = new ChatHistoryStore(file);
+    const c = s.append(null, "ye kya hai?", "Dukaan hai.", Date.now(),
+      { name: "a.jpg", mimeType: "image/jpeg", dataUrl: `data:image/jpeg;base64,${PNG_B64}` });
+    expect(new ChatHistoryStore(file).get(c.id)?.turns[0].image?.name).toBe("a.jpg");
+    // Oversized preview is dropped, turn still saved.
+    const c2 = s.append(null, "big", "ok", Date.now(),
+      { name: "b.jpg", mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64," + "A".repeat(500_000) });
+    expect(s.get(c2.id)?.turns[0].image).toBeUndefined();
+  });
+
+  it("desktop server /api/image records chat with preview", async () => {
+    const chats = new ChatHistoryStore(join(mkdtempSync(join(tmpdir(), "kelik-img-")), "kelik-chats.json"));
+    const voice = {
+      voiceInterfaceHtml: () => voiceInterfaceHtml("test"),
+      createVoiceSession: () => ({}),
+      handleVoiceUtterance: () => ({}),
+      answerVoicePermission: () => ({}),
+      pendingPermissionCard: () => null,
+    };
+    const server = serverMod.createKelikDesktopServer(voice, "test", null, {
+      chats,
+      describeImage: async (_image: any, q: string) => ({ ok: true, answer: `Parh liya: ${q}`, route: "brain", model: "gemini test" }),
+    });
+    const url: string = await serverMod.listenLocal(server);
+    try {
+      const r = await (await fetch(url + "api/image", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text: "es mein kya likha hai?",
+          image: { name: "sign.png", mimeType: "image/png", dataUrl: `data:image/png;base64,${PNG_B64}`, previewDataUrl: `data:image/png;base64,${PNG_B64}` },
+        }),
+      })).json();
+      expect(r.ok).toBe(true);
+      expect(r.reply).toContain("Parh liya");
+      expect(chats.get(r.chatId)?.turns[0].image?.name).toBe("sign.png");
+    } finally { server.close(); }
+  });
+
+  it("Cloudflare worker /vision/describe: login required, AI binding reads, image not stored", async () => {
+    const users: any[] = [], sessions: any[] = [];
+    const DB = {
+      prepare(sql: string) {
+        let args: any[] = [];
+        return {
+          bind(...a: any[]) { args = a; return this; },
+          async first() {
+            if (sql.includes("FROM users WHERE email")) return users.find((u) => u.email === args[0]) ?? null;
+            if (sql.includes("FROM sessions")) {
+              const s = sessions.find((x) => x.token_hash === args[0]);
+              if (!s) return null;
+              const u = users.find((x) => x.id === s.user_id);
+              return { id: u.id, email: u.email, display_name: u.display_name };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.startsWith("INSERT INTO users")) users.push({ id: args[0], email: args[1], display_name: args[2], password_hash: args[3], password_salt: args[4] });
+            if (sql.startsWith("INSERT INTO sessions")) sessions.push({ token_hash: args[0], user_id: args[1], expires_at: args[2] });
+            return { success: true };
+          },
+        };
+      },
+    };
+    let aiSeen: any = null;
+    const AI = { run: async (model: string, input: any) => { aiSeen = { model, input }; return { response: "A shop sign. Text in the image: KELIK" }; } };
+    const env = { DB, AI };
+    const req = (path: string, body?: unknown, token?: string) => new Request("https://accounts.test" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body ?? {}),
+    });
+    const anon = await handle(req("/vision/describe", { imageBase64: PNG_B64, mimeType: "image/png" }), env);
+    expect(anon.status).toBe(401);
+    const up = await handle(req("/signup", { email: "a@example.com", password: "correct horse battery" }), env);
+    const { token } = await up.json();
+    const r = await handle(req("/vision/describe",
+      { imageBase64: PNG_B64, mimeType: "image/png", question: "kya likha hai?" }, token), env);
+    expect(r.status).toBe(200);
+    const data = await r.json();
+    expect(data.answer).toContain("KELIK");
+    expect(aiSeen.model).toBe("@cf/meta/llama-3.2-11b-vision-instruct");
+    expect(aiSeen.input.messages[0].content[1].image_url.url).toMatch(/^data:image\/png;base64,/);
+    expect(users).toHaveLength(1); // nothing about the image stored
+    const noAi = await handle(req("/vision/describe", { imageBase64: PNG_B64, mimeType: "image/png" }, token), { DB });
+    expect(noAi.status).toBe(501);
+  });
+});

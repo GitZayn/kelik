@@ -84,7 +84,9 @@ describe("Kelik Voice interface page", () => {
     expect(html).toContain("SpeechRecognition");
     expect(html).toContain("SpeechSynthesisUtterance");
     expect(html).toContain("rec.lang=voicePrefs.language");
-    expect(html).toContain("Listening for");
+    expect(html).toContain("Listening — tap to end call");
+    expect(html).not.toContain("wakeWord");
+    expect(html).not.toContain("Say “Kelik”");
     expect(html).toContain("handleHeard");
     expect(html).toContain("startContinuous");
     expect(html).toContain("Allow once");
@@ -92,6 +94,17 @@ describe("Kelik Voice interface page", () => {
     expect(html).not.toContain("Always</button>");
     expect(html).toContain("Deny");
     expect(html).toContain("/api/voice");
+    // Zain: clear filled phone icon; listening only after call tap, never auto.
+    expect(html).toContain('fill="currentColor"');
+    expect(html).toContain('aria-label="Call Kelik"');
+    expect(html).toContain("var continuous=false");
+    expect(html).toContain("Tap the green call button to start listening.");
+    expect(html).not.toContain("always listening, no tap needed");
+    expect(html).not.toContain("}).catch(function(){startContinuous()});");
+    // Zain: chat bubbles — Kelik left, user right.
+    expect(html).toContain(".bubble.agent{align-self:flex-start");
+    expect(html).toContain(".bubble.user{align-self:flex-end");
+    expect(html).toContain('bubble("user",heard);bubble("agent",reply,imageDataUrl)');
   });
 });
 
@@ -107,5 +120,17 @@ describe("MCP kelik_voice", () => {
       action: "answer", answer: "once", policy: turn.data.policy, pending: turn.data.pending,
     });
     expect(yes.data.readyToRun).toBe(true);
+  });
+});
+
+describe("Kelik mascot", () => {
+  it("shows animated mascot with listening/thinking/speaking states", async () => {
+    const { voiceInterfaceHtml } = await import("../src/agent/voice-interface.js");
+    const html = voiceInterfaceHtml("test");
+    expect(html).toContain('id="mascot"');
+    expect(html).toContain('data-state="idle"');
+    expect(html).toContain('[data-state="listening"]');
+    expect(html).toContain('[data-state="thinking"]');
+    expect(html).toContain('[data-state="speaking"]');
   });
 });

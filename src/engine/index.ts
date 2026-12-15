@@ -103,3 +103,5 @@ export function repairProject(dir: string, options: RepairOptions = {}): RepairR
 export async function qaProject(dir: string, options: QaOptions = {}): Promise<QaReport> {
   return qaProjectFiles(readProjectFiles(dir), options);
 }
+
+export { STACKS, normalizeStack, detectStack, exportStack, type Stack, type StackExport, type ExportPage } from "./export.js";

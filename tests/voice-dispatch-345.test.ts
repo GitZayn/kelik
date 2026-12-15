@@ -1,19 +1,35 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { voiceInterfaceHtml, handleVoiceUtterance, createVoiceSession, solveMath, parseVoiceIntent } from "../src/agent/voice-interface.js";
+import { normalizeSettings } from "../src/agent/settings.js";
+import { settingsHtml } from "../src/agent/settings-page.js";
 
 describe("voice transcript dispatch (3.20.45)", () => {
-  it("step log shows heard/understood/doing/reply and timeouts unstick busy", () => {
+  it("step log shows heard/understood/doing and timeouts unstick busy", () => {
     const html = voiceInterfaceHtml("3.20.45");
     expect(html).toContain('id="stepLog"');
     expect(html).toContain('step("Heard: "');
     expect(html).toContain('step("Transcript: "');
     expect(html).toContain('step("Doing: "');
-    expect(html).toContain('step("Reply: "');
+    // Reply lives in its bubble only — repeating it in the
+    // step log was Zain's "har bat repeat" complaint.
+    expect(html).not.toContain('step("Reply: "');
     expect(html).toContain("fetchTimeout");
     expect(html).toContain("Previous job took too long");
     expect(html).toContain("Test is off now");
-    expect(html).toContain("Not dispatched: no wake word");
+    expect(html).not.toContain("Not dispatched: no wake word");
+    expect(html).not.toContain("wakeWord");
+    expect(html).toContain("No wake word: listening only starts from the call button");
+    expect(html).toContain("Listening. Tell me what to do.");
+  });
+  it("old wake-word settings are dropped and listening never auto-starts", () => {
+    const s = normalizeSettings({ voice: { continuous: true, wakeWord: "Kelik" } });
+    expect(s.voice.continuous).toBe(false);
+    expect(s.voice).not.toHaveProperty("wakeWord");
+    const page = settingsHtml();
+    expect(page).not.toContain('id="wakeWord"');
+    expect(page).not.toContain('id="continuous"');
+    expect(page).toContain("Listening starts only when you tap the call button");
   });
   it("simulated Whisper transcript dispatches to executor plan", () => {
     const turn = handleVoiceUtterance(createVoiceSession(), "open browser");
@@ -33,7 +49,7 @@ describe("question/math routing", () => {
   it("2+2 answered locally", () => {
     expect(solveMath("what is 2+2")).toContain("= 4");
     expect(parseVoiceIntent("what is 2+2").summary).toContain("= 4");
-    expect(parseVoiceIntent("hello kelik").summary).toContain("Hello");
+    expect(parseVoiceIntent("hello kelik").kind).toBe("greeting");
   });
 });
 

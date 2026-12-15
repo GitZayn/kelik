@@ -170,4 +170,45 @@ describe("approved plan execution", () => {
     });
     expect((await executePlan({ kind: "open-app", request: "open Chrome", target: "Chrome" }, failing)).ok).toBe(false);
   });
+
+  it("click sign in button searches for sign in, never dead-ends", async () => {
+    const seen: string[] = [];
+    const open = deps({ browserPage: {
+      ensureOpen: async () => ({ open: true, url: "https://www.google.com/" }),
+      clickText: async (t: string) => { seen.push(t); return t === "sign in"; },
+      clickVideo: async () => false,
+    }});
+    const r = await executePlan({ kind: "mouse", request: "click sign in button", target: "sign in button" }, open);
+    expect(r.ok).toBe(true);
+    expect(seen[0]).toBe("sign in");
+    // Browser closed, no last site: opens side browser and asks.
+    const asked = deps({ browserPage: {
+      ensureOpen: async () => ({ open: true, url: "", asked: true }),
+      clickText: async () => false, clickVideo: async () => false,
+    }});
+    const a = await executePlan({ kind: "mouse", request: "click sign in button", target: "sign in" }, asked);
+    expect(a.ok).toBe(true);
+    expect(a.message).toContain("Which website");
+    // Last site reopened, button missing: honest, asks for site name.
+    const missing = deps({ browserPage: {
+      ensureOpen: async () => ({ open: true, url: "https://example.com/", reopened: true }),
+      clickText: async () => false, clickVideo: async () => false,
+    }});
+    const m = await executePlan({ kind: "mouse", request: "click sign in button", target: "sign in" }, missing);
+    expect(m.ok).toBe(false);
+    expect(m.message).toContain("Tell me the website name");
+  });
+
+  it("click first hotel result clicks first result, also off Windows", async () => {
+    const seen: number[] = [];
+    const linux = deps({ platform: "linux", browserPage: {
+      ensureOpen: async () => ({ open: true, url: "https://www.google.com/search?q=best+hotel+near+me" }),
+      clickText: async () => false, clickVideo: async () => false,
+      clickFirstResult: async (n: number) => { seen.push(n); return true; },
+    }});
+    const r = await executePlan({ kind: "mouse", request: "click first hotel result", target: "first hotel result" }, linux);
+    expect(r.ok).toBe(true);
+    expect(seen).toEqual([0]);
+    expect(r.message).toContain("first result");
+  });
 });

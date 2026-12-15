@@ -31,6 +31,9 @@ import {
 } from "../agent/index.js";
 import {
   buildProject,
+  detectStack,
+  exportStack,
+  normalizeStack,
   generateSite,
   qaProjectFiles,
   repairProjectFiles,
@@ -528,7 +531,7 @@ function explainHandler(args: Record<string, unknown>): McpToolResult {
 const generateTool: McpToolDefinition = {
   name: "kelik_generate",
   description:
-    "Run the full Kelik Generation Engine from a structured business brief: analyse the company (industry, audience, tone, services, location) → choose a design for that business (palette, typography, hero layout, section order; every business gets a different design combination — pass brief.design.avoidFingerprints with fingerprints already issued to other users and Kelik re-varies until different; brief.design.reference {palette, headingFont, hero} only when the user supplied that website as a reference and wants it matched) → generate → repair → QA → compiled summary. The result design field explains the choices and carries the design fingerprint; tell the user why their site looks the way it does. Returns the generated project sources, owner TODOs (data the brief lacked — prices are never invented), the QA report, per-page compile summaries, and a downloadable ZIP attachment (compiled site + editable sources + attached images/files) as an MCP embedded resource — always offer that ZIP to the user as the download. Images: Kelik does not generate photos. If the user wants images in the website, YOU (the connected agent) generate them and pass them as attachments [{name, mimeType, dataBase64, alt}]; they become the site photos and ship in the ZIP. Declare agentCanGenerateImages honestly: if you cannot generate images, pass false and tell the user plainly the site has no photos because you cannot make them — never present placeholder art as real imagery. The result images.userMessage is the plain-words message for the user; pass it on. Brief fields: name, type (driving-school | trades | restaurant | salon | generic-business), tagline, description, location {city, areas, address}, contact {phone, whatsapp, email}, services [{name, description, price, duration}], hours, hoursText, photos [{src, alt}], reviews [{author, text, rating}], brand {primary, accent, background, ink, logo}, pages, tone, form {action, web3formsKey, subject}, effects {particles: bool|{count,color,speed,linked}, reveal: bool|{words}, parallax, gradient} (spec 3.11 decorative motion, reduced-motion safe, particle-budgeted), features {videoHero {src,poster,bytes}, counters [{value,suffix,label}], peekCarousel, modals, autoTabs, wizard, stickyLocations, consent, backToTop, steps, mosaic, hoverCards, megaMenu, videoLightbox} (spec 3.11 FitLab interaction pack; counter values and video files come only from the brief).",
+    "Run the full Kelik Generation Engine from a structured business brief: analyse the company (industry, audience, tone, services, location) → choose a design for that business (palette, typography, hero layout, section order; every business gets a different design combination — pass brief.design.avoidFingerprints with fingerprints already issued to other users and Kelik re-varies until different; brief.design.reference {palette, headingFont, hero} only when the user supplied that website as a reference and wants it matched) → generate → repair → QA → compiled summary. The result design field explains the choices and carries the design fingerprint; tell the user why their site looks the way it does. Returns the generated project sources, owner TODOs (data the brief lacked — prices are never invented), the QA report, per-page compile summaries, and a downloadable ZIP attachment (compiled site + editable sources + attached images/files) as an MCP embedded resource — always offer that ZIP to the user as the download. Images: Kelik does not generate photos. If the user wants images in the website, YOU (the connected agent) generate them and pass them as attachments [{name, mimeType, dataBase64, alt}]; they become the site photos and ship in the ZIP. Declare agentCanGenerateImages honestly: if you cannot generate images, pass false and tell the user plainly the site has no photos because you cannot make them — never present placeholder art as real imagery. The result images.userMessage is the plain-words message for the user; pass it on. Brief fields: name, type (driving-school | trades | restaurant | salon | generic-business), tagline, description, location {city, areas, address}, contact {phone, whatsapp, email}, services [{name, description, price, duration}], hours, hoursText, photos [{src, alt}], reviews [{author, text, rating}], brand {primary, accent, background, ink, logo}, pages, tone, form {action, web3formsKey, subject}, effects {particles: bool|{count,color,speed,linked}, reveal: bool|{words}, parallax, gradient} (spec 3.11 decorative motion, reduced-motion safe, particle-budgeted), features {videoHero {src,poster,bytes}, counters [{value,suffix,label}], peekCarousel, modals, autoTabs, wizard, stickyLocations, consent, backToTop, steps, mosaic, hoverCards, megaMenu, videoLightbox} (spec 3.11 FitLab interaction pack; counter values and video files come only from the brief). Programming stack: if the user asks for the website in a programming language/framework (HTML/CSS/JS, PHP, Python, React, Next.js, Vue, WordPress), pass stack (or brief.stack / brief.request with their words) and Kelik exports a runnable project in that stack inside the ZIP under export-<stack>/; tell the user how to run it from the result export field.",
   inputSchema: {
     type: "object",
     properties: {
@@ -556,6 +559,7 @@ const generateTool: McpToolDefinition = {
         description: "Declare honestly whether you, the connected agent, can generate images. true: generate hero/gallery images and pass them as attachments. false: the user is told plainly the site has no photos because you cannot make them.",
       },
       zip: { type: "boolean", description: "Include the downloadable ZIP attachment (default true). Set false only when the user does not want a download." },
+      stack: { type: "string", enum: ["html", "php", "python", "react", "next", "vue", "wordpress"], description: "Programming language/framework the user asked for. When set (or detected from brief.request words like 'React mein website banao'), the ZIP also contains a runnable export-<stack>/ project in that stack and the result export field explains how to run it." },
     },
     required: ["brief"],
     additionalProperties: false,
@@ -619,6 +623,21 @@ async function generateHandler(args: Record<string, unknown>): Promise<McpToolRe
   ]);
   await new Promise((r) => setImmediate(r));
   const build = buildProject(files);
+  const stack = normalizeStack(typeof args.stack === "string" ? args.stack : undefined)
+    ?? normalizeStack(typeof briefInput.stack === "string" ? briefInput.stack : undefined)
+    ?? detectStack(typeof briefInput.request === "string" ? briefInput.request : undefined);
+  const stackExport = stack
+    ? exportStack(
+        stack,
+        build.pages.filter((pg) => pg.result.output).map((pg) => ({
+          path: pg.path,
+          label: generated.pages.find((gp) => gp.path === pg.path)?.label ?? pg.path,
+          html: pg.result.output as string,
+        })),
+        String(briefInput.name ?? "Kelik website"),
+        Object.fromEntries(Object.entries(files).filter(([path]) => /\.(svg|png|jpe?g|webp|gif|ico)$/i.test(path))),
+      )
+    : null;
   const includeOutput = args.output === "full";
   const images = imagesReport({
     attachments,
@@ -647,6 +666,11 @@ async function generateHandler(args: Record<string, unknown>): Promise<McpToolRe
     for (const [path, content] of Object.entries(files)) {
       add(`project/${path}`, encoder.encode(content));
     }
+    if (stackExport) {
+      for (const [path, content] of Object.entries(stackExport.files)) {
+        add(`export-${stackExport.stack}/${path}`, encoder.encode(content));
+      }
+    }
     add("README.txt", encoder.encode(
       `${String(briefInput.name ?? briefInput.businessName ?? "Kelik website")}\n\nOpen index.html to see the website. The editable Kelik project is in project/.\n${images.userMessage}\n`,
     ));
@@ -660,6 +684,7 @@ async function generateHandler(args: Record<string, unknown>): Promise<McpToolRe
       userMessage: images.userMessage,
       ...(attachment ? { attachment } : {}),
       pack: generated.pack,
+      ...(stackExport ? { export: { stack: stackExport.stack, run: stackExport.run, notes: stackExport.notes, files: Object.keys(stackExport.files).sort() } } : {}),
       design: generated.design,
       pages: generated.pages.map((p) => ({ kind: p.kind, path: p.path, label: p.label })),
       files,
