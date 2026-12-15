@@ -20,7 +20,9 @@ const KNOWN_KEYS = new Set([
     "name", "type", "tagline", "description", "location", "contact",
     "services", "hours", "hoursText", "photos", "reviews", "brand",
     "pages", "tone", "form", "analytics", "domain", "socials",
-    "established", "priceRange", "effects", "features",
+    "typography", "hero", "trustItems", "whyItems", "steps",
+    "pricingPlans", "faqs", "finalCta", "about", "imagery",
+    "established", "priceRange", "effects", "features", "design", "stack", "request",
 ]);
 function isRecord(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -108,6 +110,8 @@ export function validateBrief(input, knownTypes) {
     brief.hoursText = str(input.hoursText, "hoursText");
     brief.established = str(input.established, "established");
     brief.priceRange = str(input.priceRange, "priceRange");
+    brief.stack = str(input.stack, "stack");
+    brief.request = str(input.request, "request");
     if (input.location !== undefined && input.location !== null) {
         if (!isRecord(input.location)) {
             err("KB1005", `"location" must be an object`, "location");
@@ -137,8 +141,10 @@ export function validateBrief(input, knownTypes) {
         else {
             brief.contact = {
                 phone: phoneStr(input.contact.phone, "contact.phone", "Phone"),
+                phoneDisplay: typeof input.contact.phone === "string" && input.contact.phone.trim() !== "" ? input.contact.phone.trim() : undefined,
                 whatsapp: phoneStr(input.contact.whatsapp, "contact.whatsapp", "WhatsApp"),
                 email: str(input.contact.email, "contact.email"),
+                address: str(input.contact.address, "contact.address"),
             };
             if (brief.contact.email !== undefined && !isEmail(brief.contact.email)) {
                 err("KB1006", `Email address does not look right — please check it, for example hello@example.co.uk.`, "contact.email");
@@ -199,7 +205,7 @@ export function validateBrief(input, knownTypes) {
                 if (!/^(https:\/\/|assets\/|images\/|\/)/.test(src)) {
                     warn("KB1010", `Photo src "${src}" should be an https URL or a project path under assets/ or images/`, `${path}.src`);
                 }
-                brief.photos?.push({ src, alt, caption: str(entry.caption, `${path}.caption`) });
+                brief.photos?.push({ src, alt, caption: str(entry.caption, `${path}.caption`), ...(entry.attached === true ? { attached: true } : {}) });
             });
         }
     }
@@ -239,7 +245,7 @@ export function validateBrief(input, knownTypes) {
         }
         else {
             brief.brand = {};
-            for (const field of ["primary", "accent", "background", "ink"]) {
+            for (const field of ["primary", "secondary", "accent", "background", "light", "ink", "text"]) {
                 const value = str(input.brand[field], `brand.${field}`);
                 if (value !== undefined) {
                     if (!isHexColour(value)) {
@@ -254,26 +260,107 @@ export function validateBrief(input, knownTypes) {
         }
     }
     if (input.pages !== undefined && input.pages !== null) {
-        if (!Array.isArray(input.pages) || input.pages.some((p) => typeof p !== "string")) {
-            err("KB1013", `"pages" must be an array of page kinds`, "pages");
+        if (!Array.isArray(input.pages)) {
+            err("KB1013", `"pages" must be an array of page kinds or page objects`, "pages");
         }
         else {
-            const pages = input.pages.map((p) => p.trim()).filter((p) => p !== "");
-            for (const page of pages) {
-                if (!PAGE_KINDS.includes(page)) {
-                    err("KB1013", `Unknown page kind "${page}": expected one of ${PAGE_KINDS.join(", ")}`, "pages");
+            const pages = [];
+            const seen = new Set();
+            input.pages.forEach((entry, i) => {
+                const path = `pages[${i}]`;
+                let page;
+                if (typeof entry === "string" && entry.trim() !== "") {
+                    page = slugifyName(entry.trim());
                 }
-            }
-            // An empty list means "no preference": leave pages unset so
-            // the pack's full set is generated (never a zero-page site).
+                else if (isRecord(entry)) {
+                    const slugRaw = str(entry.slug, `${path}.slug`) ?? str(entry.label, `${path}.label`);
+                    if (slugRaw !== undefined) {
+                        page = {
+                            slug: slugifyName(slugRaw),
+                            label: str(entry.label, `${path}.label`),
+                            title: str(entry.title, `${path}.title`),
+                            description: str(entry.description, `${path}.description`),
+                            heading: str(entry.heading, `${path}.heading`),
+                            service: str(entry.service, `${path}.service`),
+                            paragraphs: Array.isArray(entry.paragraphs)
+                                ? entry.paragraphs.filter((x) => typeof x === "string" && x.trim() !== "").map((x) => x.trim())
+                                : undefined,
+                            ...(entry.nav === false ? { nav: false } : {}),
+                        };
+                    }
+                }
+                else if (entry !== null && entry !== "") {
+                    err("KB1013", `"${path}" must be a page kind string or an object with "slug"`, path);
+                }
+                if (page === undefined)
+                    return;
+                const key = typeof page === "string" ? page : page.slug;
+                if (seen.has(key))
+                    return;
+                seen.add(key);
+                pages.push(page);
+            });
             if (pages.length > 0) {
-                if (!pages.includes("home")) {
+                if (!pages.some((p) => (typeof p === "string" ? p : p.slug) === "home")) {
                     warn("KB1013", `Generated sites should include a "home" page`, "pages");
                 }
-                brief.pages = [...new Set(pages)];
+                brief.pages = pages;
             }
         }
     }
+    const strList = (value) => Array.isArray(value)
+        ? value.filter((x) => typeof x === "string" && x.trim() !== "").map((x) => x.trim())
+        : undefined;
+    brief.trustItems = strList(input.trustItems);
+    brief.whyItems = strList(input.whyItems);
+    if (isRecord(input.typography)) {
+        brief.typography = { heading: str(input.typography.heading, "typography.heading"), body: str(input.typography.body, "typography.body") };
+    }
+    if (isRecord(input.hero)) {
+        brief.hero = {
+            headline: str(input.hero.headline, "hero.headline"),
+            subtext: str(input.hero.subtext, "hero.subtext"),
+            primaryCta: str(input.hero.primaryCta, "hero.primaryCta"),
+            secondaryCta: str(input.hero.secondaryCta, "hero.secondaryCta"),
+            secondaryHref: str(input.hero.secondaryHref, "hero.secondaryHref"),
+        };
+    }
+    if (Array.isArray(input.steps)) {
+        brief.steps = input.steps.flatMap((e) => {
+            if (!isRecord(e))
+                return [];
+            const title = str(e.title, "steps.title");
+            return title ? [{ title, text: str(e.text, "steps.text") }] : [];
+        });
+    }
+    if (Array.isArray(input.pricingPlans)) {
+        brief.pricingPlans = input.pricingPlans.flatMap((e) => {
+            if (!isRecord(e))
+                return [];
+            const name = str(e.name, "pricingPlans.name");
+            const price = str(e.price, "pricingPlans.price");
+            return name && price ? [{ name, price, details: str(e.details, "pricingPlans.details"), ...(e.popular === true ? { popular: true } : {}) }] : [];
+        });
+    }
+    if (Array.isArray(input.faqs)) {
+        brief.faqs = input.faqs.flatMap((e) => {
+            if (!isRecord(e))
+                return [];
+            const question = str(e.question, "faqs.question");
+            const answer = str(e.answer, "faqs.answer");
+            return question && answer ? [{ question, answer }] : [];
+        });
+    }
+    if (isRecord(input.finalCta)) {
+        brief.finalCta = { headline: str(input.finalCta.headline, "finalCta.headline"), text: str(input.finalCta.text, "finalCta.text"), cta: str(input.finalCta.cta, "finalCta.cta") };
+    }
+    if (isRecord(input.about)) {
+        brief.about = { heading: str(input.about.heading, "about.heading"), paragraphs: strList(input.about.paragraphs) };
+    }
+    if (input.imagery === true || input.imagery === false)
+        brief.imagery = input.imagery;
+    else if (isRecord(input.imagery))
+        brief.imagery = { subjects: strList(input.imagery.subjects) };
     if (input.tone !== undefined && input.tone !== null && !(typeof input.tone === "string" && input.tone.trim() === "")) {
         if (typeof input.tone === "string" && TONES.includes(input.tone)) {
             brief.tone = input.tone;
@@ -291,6 +378,14 @@ export function validateBrief(input, knownTypes) {
                 action: str(input.form.action, "form.action"),
                 web3formsKey: str(input.form.web3formsKey, "form.web3formsKey"),
                 subject: str(input.form.subject, "form.subject"),
+                fields: Array.isArray(input.form.fields)
+                    ? input.form.fields.flatMap((e) => {
+                        if (!isRecord(e))
+                            return [];
+                        const name = str(e.name, "form.fields.name");
+                        return name ? [{ name, type: str(e.type, "form.fields.type"), placeholder: str(e.placeholder, "form.fields.placeholder"), ...(e.required === true ? { required: true } : {}), options: strList(e.options) }] : [];
+                    })
+                    : undefined,
             };
             if (brief.form.action !== undefined && brief.form.action !== "web3forms" && !brief.form.action.startsWith("https://")) {
                 err("KB1015", `"form.action" must be "web3forms" or an https endpoint URL`, "form.action");
@@ -491,6 +586,36 @@ export function validateBrief(input, knownTypes) {
                 }
             }
             brief.features = features;
+        }
+    }
+    if (input.design !== undefined && input.design !== null) {
+        if (!isRecord(input.design)) {
+            err("KB1021", `"design" must be an object`, "design");
+        }
+        else {
+            const design = {};
+            if (Array.isArray(input.design.avoidFingerprints)) {
+                design.avoidFingerprints = input.design.avoidFingerprints
+                    .filter((f) => typeof f === "string" && f.trim() !== "")
+                    .map((f) => f.trim());
+            }
+            if (isRecord(input.design.reference)) {
+                const ref = input.design.reference;
+                const palette = isRecord(ref.palette) ? ref.palette : {};
+                design.reference = {
+                    fingerprint: str(ref.fingerprint, "design.reference.fingerprint"),
+                    palette: {
+                        brand: str(palette.brand, "design.reference.palette.brand"),
+                        accent: str(palette.accent, "design.reference.palette.accent"),
+                        paper: str(palette.paper, "design.reference.palette.paper"),
+                        ink: str(palette.ink, "design.reference.palette.ink"),
+                    },
+                    headingFont: str(ref.headingFont, "design.reference.headingFont"),
+                    bodyFont: str(ref.bodyFont, "design.reference.bodyFont"),
+                    hero: ref.hero === "split" || ref.hero === "centred" || ref.hero === "dark-band" ? ref.hero : undefined,
+                };
+            }
+            brief.design = design;
         }
     }
     // Drop undefined keys so the normalised brief serialises cleanly.

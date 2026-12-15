@@ -49,7 +49,10 @@ const drivingSchool = {
     cta: "Book your first lesson",
     formTitle: "Lesson enquiry",
     extraFields: [
-        { name: "Test Date", type: "DATE", placeholder: "If you have a test booked" },
+        { name: "Postcode", type: "TEXT", placeholder: "Your postcode", required: true },
+        { name: "Lesson Type", type: "SELECT", placeholder: "Choose a lesson type", required: true },
+        { name: "Preferred Date", type: "DATE", placeholder: "Preferred date" },
+        { name: "Preferred Time", type: "TIME", placeholder: "Preferred time" },
         { name: "Experience", type: "TEXT", placeholder: "Complete beginner, some lessons, test soon..." },
     ],
     heroHeadline: (b) => `Learn to drive${inCity(b)} — calmly, at your pace`,
