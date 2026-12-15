@@ -119,4 +119,3 @@ export { BOOKING_REMINDER_NOTE, DEFAULT_REMINDER_CONFIG, reminderKey, validateRe
 export { cleanAbsoluteHref, cleanAbsoluteUrl, cleanPageHref, cleanPagePath, legacyPagePath, legacyRedirectHtml, pageOutputPath, rewriteCleanUrls, rewriteReference } from "./urls.js";
 export { isLiveApiUrlAllowed, liveApiScript } from "./live/api-runtime.js";
 // Kelik AI agent framework (3.20.27) + PC-use permissions.
-export * from "./agent/index.js";

@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.49";
+export const COMPILER_VERSION = "3.20.51";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -33,6 +33,7 @@ export const INPUT_TYPES = [
     "NUMBER",
     "TEL",
     "DATE",
+    "TIME",
     "SELECT",
     "TEXTAREA",
     "PILLS",
@@ -1832,7 +1833,7 @@ export const ERROR_CODES = [
     { code: "KL3005", meaning: "Duplicate block: a second HEAD, STYLE, BODY or SCRIPT in one page (the first wins)." },
     { code: "KL3006", meaning: "Unknown property for the enclosing block; the property is ignored (warning)." },
     { code: "KL3007", meaning: "Duplicate property; the first occurrence wins (warning)." },
-    { code: "KL3008", meaning: "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE." },
+    { code: "KL3008", meaning: "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE and TIME." },
     { code: "KL3009", meaning: "Missing TITLE in HEAD (warning)." },
     { code: "KL3010", meaning: "ITEM outside LIST (warning); also invalid plugin property value kind or value outside its allowlist (error)." },
     { code: "KL3011", meaning: "INPUT outside FORM: inputs only submit inside a FORM (warning)." },

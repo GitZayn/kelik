@@ -255,6 +255,7 @@ const INPUT_TYPES = {
     NUMBER: "number",
     TEL: "tel",
     DATE: "date",
+    TIME: "time",
     URL: "url",
     SEARCH: "search",
 };
