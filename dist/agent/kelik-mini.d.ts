@@ -1,5 +1,5 @@
 /**
- * Kelik Mini v5 (3.20.45, first trained 3.20.32) — Kelik's own small model, trained from scratch.
+ * Kelik Mini v6 (next after 3.20.45, first trained 3.20.32) — Kelik's own small model, trained from scratch.
  *
  * A tiny neural network (word+bigram embeddings -> mean pooling -> one
  * tanh hidden layer -> softmax) trained locally on CPU with NumPy only:
@@ -40,8 +40,29 @@ export interface KelikMiniPrediction {
     needsClarification: boolean;
     /** Spoken clarification question when needsClarification. */
     clarification?: string;
-    model: typeof KELIK_MINI_META;
+    model: Omit<typeof KELIK_MINI_META, "version"> & {
+        version: string;
+    };
 }
+/** Online-updated weights (central learning loop): the app may
+ * download a newer verified Mini artifact from Zee Developers
+ * Cloudflare and swap it in at runtime. Bundled weights remain
+ * the fallback; a bad artifact is rejected, never half-applied. */
+export interface KelikMiniWeightsArtifact {
+    version: string;
+    intents: string[];
+    vocab: string[];
+    embedDim: number;
+    hiddenDim: number;
+    embeddings: number[][];
+    w1: number[][];
+    b1: number[];
+    w2: number[][];
+    b2: number[];
+}
+export declare function kelikMiniActiveVersion(): string;
+/** Validate + swap in downloaded weights. Same intents/dims only. */
+export declare function setKelikMiniWeights(a: KelikMiniWeightsArtifact): boolean;
 /** Same tokenisation as training: words plus adjacent bigrams. */
 export declare function kelikMiniTokens(text: string): string[];
 export interface KelikMiniSlots {

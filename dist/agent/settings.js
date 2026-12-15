@@ -9,10 +9,12 @@
  */
 import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
 import { PC_SCOPES } from "./permissions.js";
+import { normalizeConnectors } from "./connectors.js";
+import { defaultLongMemory, normalizeLongMemory } from "./long-memory.js";
 export function defaultSettings() {
     return {
         version: 1,
-        voice: { language: "en-US", rate: 1, pitch: 1, speakReplies: true, microphone: true, continuous: true, wakeWord: "Kelik" },
+        voice: { language: "en-GB", rate: 0.96, pitch: 1, speakReplies: true, microphone: true, continuous: false, voiceName: "", engine: "auto", azureRegion: "", azureVoice: "" },
         permissions: { defaultDuration: "once", askEveryTime: true, deniedScopes: [] },
         language: "en",
         theme: "dark",
@@ -22,8 +24,10 @@ export function defaultSettings() {
         privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
         account: { name: "", email: "" },
         history: [],
-        learning: { enabled: true, corrections: [], history: [] },
+        learning: { enabled: true, corrections: [], history: [], shareSignals: false },
         screenLearning: { enabled: false, notes: [] },
+        connectors: {},
+        longMemory: defaultLongMemory(),
     };
 }
 const clamp = (n, lo, hi, fallback) => typeof n === "number" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
@@ -43,10 +47,18 @@ export function normalizeSettings(input) {
         version: 1,
         voice: {
             language: typeof v.language === "string" && v.language ? v.language : d.voice.language,
-            rate: clamp(v.rate, 0.5, 2, 1), pitch: clamp(v.pitch, 0.5, 2, 1),
+            rate: clamp(v.rate, 0.5, 2, 0.96), pitch: clamp(v.pitch, 0.5, 2, 1),
             speakReplies: v.speakReplies !== false, microphone: v.microphone !== false,
-            continuous: v.continuous !== false,
-            wakeWord: typeof v.wakeWord === "string" && /^[A-Za-z][A-Za-z ]{1,24}$/.test(v.wakeWord.trim()) ? v.wakeWord.trim() : d.voice.wakeWord,
+            // Listening starts only from the call button; there is no
+            // always-listening / wake-word mode to restore.
+            continuous: false,
+            voiceName: typeof v.voiceName === "string" ? v.voiceName.trim().slice(0, 120) : "",
+            engine: ["auto", "windows", "azure"].includes(v.engine) ? v.engine : "auto",
+            azureRegion: typeof v.azureRegion === "string" && /^[a-z0-9-]{2,40}$/i.test(v.azureRegion.trim()) ? v.azureRegion.trim().toLowerCase() : "",
+            azureVoice: typeof v.azureVoice === "string" && /^[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural$/.test(v.azureVoice.trim()) ? v.azureVoice.trim() : "",
+            // User's own Azure Speech key, local file only; redacted by
+            // the settings API and deleted from backups, like the model key.
+            azureKey: typeof v.azureKey === "string" && v.azureKey.trim().length >= 8 ? v.azureKey.trim().slice(0, 200) : undefined,
         },
         permissions: {
             defaultDuration: durations.includes(p.defaultDuration) ? p.defaultDuration : "once",
@@ -70,9 +82,12 @@ export function normalizeSettings(input) {
         account: {
             name: typeof a.name === "string" ? a.name.slice(0, 80) : "",
             email: typeof a.email === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email) ? a.email : "",
+            // Optional override for the built-in Kelik Accounts endpoint.
+            accountsUrl: typeof a.accountsUrl === "string" && /^https:\/\/[^\s]{3,200}$/.test(a.accountsUrl.trim()) ? a.accountsUrl.trim().replace(/\/$/, "") : undefined,
         },
         learning: {
             enabled: s.learning?.enabled !== false,
+            shareSignals: s.learning?.shareSignals === true,
             corrections: Array.isArray(s.learning?.corrections)
                 ? s.learning.corrections
                     .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
@@ -95,6 +110,8 @@ export function normalizeSettings(input) {
                     .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined }))
                 : [],
         },
+        connectors: normalizeConnectors(s.connectors),
+        longMemory: normalizeLongMemory(s.longMemory),
         history: Array.isArray(s.history)
             ? s.history.filter((h) => h && typeof h.request === "string").slice(-200).map((h) => ({ at: Number(h.at) || 0, request: String(h.request).slice(0, 500), reply: String(h.reply ?? "").slice(0, 500) }))
             : [],
@@ -119,6 +136,13 @@ export function clearHistory(s) { return { ...s, history: [] }; }
 export function exportSettings(s) {
     const clean = normalizeSettings(s);
     delete clean.model.apiKey; // a backup may be shared; the key never travels
+    delete clean.voice.azureKey;
+    for (const c of Object.values(clean.connectors)) {
+        if (c) {
+            delete c.accessToken;
+            delete c.refreshToken;
+        }
+    }
     return JSON.stringify({ kelikSettingsBackup: 1, exportedAt: new Date().toISOString(), settings: clean }, null, 2);
 }
 /** What the settings page/API may see: never the key itself. */
@@ -126,7 +150,17 @@ export function redactSettings(s) {
     const clean = normalizeSettings(s);
     const key = clean.model.apiKey;
     delete clean.model.apiKey;
-    return { ...clean, model: { ...clean.model, apiKeySaved: Boolean(key), ...(key ? { apiKeyHint: `••••${key.slice(-4)}` } : {}) } };
+    const azureKey = clean.voice.azureKey;
+    delete clean.voice.azureKey;
+    for (const c of Object.values(clean.connectors)) {
+        if (c) {
+            delete c.accessToken;
+            delete c.refreshToken;
+        }
+    }
+    return { ...clean,
+        model: { ...clean.model, apiKeySaved: Boolean(key), ...(key ? { apiKeyHint: `••••${key.slice(-4)}` } : {}) },
+        voice: { ...clean.voice, azureKeySaved: Boolean(azureKey), ...(azureKey ? { azureKeyHint: `••••${azureKey.slice(-4)}` } : {}) } };
 }
 /**
  * Merge a settings-page save with what is stored: a blank key
@@ -140,11 +174,26 @@ export function mergeSettingsSave(current, incoming) {
         delete next.model.apiKey;
     else if (!next.model.apiKey && current.model.apiKey)
         next.model.apiKey = current.model.apiKey;
+    const rawAzure = incoming?.voice?.azureKey;
+    // Connector tokens never round-trip through the page: keep stored ones.
+    next.connectors = normalizeConnectors(incoming?.connectors ?? current.connectors);
+    for (const [id, stored] of Object.entries(current.connectors)) {
+        const n = next.connectors[id];
+        if (n && stored && !n.accessToken && stored.accessToken && n.connected) {
+            n.accessToken = stored.accessToken;
+            n.refreshToken = stored.refreshToken;
+            n.expiresAt = stored.expiresAt;
+        }
+    }
+    if (rawAzure === "__REMOVE__")
+        delete next.voice.azureKey;
+    else if (!next.voice.azureKey && current.voice.azureKey)
+        next.voice.azureKey = current.voice.azureKey;
     return next;
 }
 export function importSettings(json) {
     const parsed = JSON.parse(json);
     return normalizeSettings(parsed.settings ?? parsed);
 }
-export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Shortcut", "Privacy", "Backup", "History", "Account"];
+export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"];
 //# sourceMappingURL=settings.js.map

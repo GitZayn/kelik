@@ -1,5 +1,7 @@
 import type { LearnedCorrection, ScreenNote, CommandNote } from "./learning.js";
 import { type GrantDuration, type PcScope } from "./permissions.js";
+import { type ConnectorsState } from "./connectors.js";
+import { type LongMemoryState } from "./long-memory.js";
 export interface KelikSettings {
     version: 1;
     voice: {
@@ -9,7 +11,11 @@ export interface KelikSettings {
         speakReplies: boolean;
         microphone: boolean;
         continuous: boolean;
-        wakeWord: string;
+        voiceName: string;
+        engine: "auto" | "windows" | "azure";
+        azureRegion: string;
+        azureVoice: string;
+        azureKey?: string;
     };
     permissions: {
         defaultDuration: GrantDuration;
@@ -37,6 +43,7 @@ export interface KelikSettings {
     account: {
         name: string;
         email: string;
+        accountsUrl?: string;
     };
     history: {
         at: number;
@@ -48,12 +55,20 @@ export interface KelikSettings {
         enabled: boolean;
         corrections: LearnedCorrection[];
         history: CommandNote[];
+        /** Explicit consent: share correction/outcome signals (never
+         * private chat) with the central Cloudflare dataset so Mini
+         * retrains for everyone. Off by default. */
+        shareSignals: boolean;
     };
     /** Opt-in screen learning, OFF by default. */
     screenLearning: {
         enabled: boolean;
         notes: ScreenNote[];
     };
+    /** Connected apps (Gmail/Calendar/Drive/YouTube/Facebook). Tokens local-only, redacted. */
+    connectors: ConnectorsState;
+    /** Long-term memory: consent OFF by default, PC only, view/delete anytime. */
+    longMemory: LongMemoryState;
 }
 export declare function defaultSettings(): KelikSettings;
 /** Validate + repair any settings object; unknown fields are dropped. */
@@ -69,6 +84,10 @@ export declare function redactSettings(s: KelikSettings): KelikSettings & {
         apiKeySaved: boolean;
         apiKeyHint?: string;
     };
+    voice: KelikSettings["voice"] & {
+        azureKeySaved: boolean;
+        azureKeyHint?: string;
+    };
 };
 /**
  * Merge a settings-page save with what is stored: a blank key
@@ -77,4 +96,4 @@ export declare function redactSettings(s: KelikSettings): KelikSettings & {
  */
 export declare function mergeSettingsSave(current: KelikSettings, incoming: unknown): KelikSettings;
 export declare function importSettings(json: string): KelikSettings;
-export declare const SETTINGS_SECTIONS: readonly ["Voice", "Permissions", "Language", "Theme", "Model", "Shortcut", "Privacy", "Backup", "History", "Account"];
+export declare const SETTINGS_SECTIONS: readonly ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"];

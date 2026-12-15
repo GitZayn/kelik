@@ -197,10 +197,13 @@ export function classifyAction(action) {
     const rules = [
         [/\b(rm\s+-rf|del\s+\/|format\s|wipe|erase|delete|remove|trash|uninstall)\b/, "files.delete", "deletes things"],
         [/\b(pay|payment|checkout|buy|purchase|transfer money|bank)\b/, "payments.make", "moves money"],
-        [/\b(password|credential|login|sign in|api key|token|secret)\b/, "credentials.use", "touches logins or secrets"],
+        // Own-browser click first: "click sign in" clicks the visible
+        // Sign in button in Kelik Browser — it never uses saved
+        // logins, so it must not trigger credentials permission.
+        [/\b(click|drag|scroll|mouse)\b/, "pc.mouse", "controls the mouse"],
+        [/\b(password|credential|api key|token|secret|saved logins?|log in as me|sign in as me)\b/, "credentials.use", "touches logins or secrets"],
         [/\b(install|setup\.exe|msi|apt(-get)? install|brew install|winget|pip install|npm i(nstall)?\s+-g)\b/, "install.software", "installs software"],
         [/\b(sudo|powershell|cmd\.exe|terminal|shell|bash|command line|run command|exec)\b/, "terminal.run", "runs terminal commands"],
-        [/\b(click|drag|mouse|scroll)\b/, "pc.mouse", "controls the mouse"],
         [/\b(play .*song|youtube|music)\b/, "browser.use", "plays music in the browser"],
         [/\b(devices? .*network|network devices?)\b/, "network.access", "lists devices on your network"],
         [/\b(type|typing|keyboard|press keys?|hotkey)\b/, "pc.keyboard", "types on the keyboard"],

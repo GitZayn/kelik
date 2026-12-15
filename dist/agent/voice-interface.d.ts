@@ -15,9 +15,12 @@
  * an approved PC action is the host/agent's job — the interface
  * returns an approved action plan and never fakes having run it.
  */
+export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
+export { conversationReply } from "./conversation.js";
+export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "conversation" | "question" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -66,9 +69,40 @@ export interface VoiceTurn {
     readyToRun: boolean;
 }
 export declare function createVoiceSession(policy?: PermissionPolicy): VoiceSession;
-/** Strip "in your browser / apne browser mein" — that phrase means
- * use Kelik Browser, it is never part of the search query. */
+/**
+ * Zain's rule: search ONLY what he said to search — never his
+ * whole prompt. Strip instruction words (search/open/play/
+ * chalao…) and destination phrases (in your browser, on
+ * YouTube, windows search bar mein…) from every route, while
+ * keeping words that are part of the query itself ("how to
+ * open paint" keeps "open").
+ */
 export declare function cleanSearchQuery(text: string): string;
+/**
+ * "search windows in search bar" = the Windows taskbar search,
+ * not Google. Returns the query, or null when this is not a
+ * Windows/taskbar search request. A bare "search bar" counts:
+ * on Zain's PC that is the taskbar search box.
+ */
+export declare function parseWindowsSearchQuery(text: string): string | null;
+/**
+ * "find best hotel" (Zain PC, 3.20.45) was understood as
+ * play-song: bare "find" matched no search rule, so Mini
+ * guessed play_music and asked "did you mean play a song?".
+ * A place/service request is a web search, never a song —
+ * deterministic guard before the song rules and before Mini.
+ * Returns the search query, or null. No location given ->
+ * "near me" is added and Kelik asks which city.
+ */
+export declare function parsePlaceSearchQuery(text: string): string | null;
+/** Roman Urdu markers — reply in the user's own mix. */
+export declare function isRomanUrdu(text: string): boolean;
+/**
+ * Talk like a person, not a template: warm, short, in the
+ * user's English/Roman Urdu mix, with a natural follow-up.
+ * The executor message stays the factual core.
+ */
+export declare function conversationalReply(userText: string, ok: boolean, message: string, kind?: string): string;
 /** Map a Kelik Mini intent+slots to an executable voice plan. */
 export declare function planFromMini(request: string, intent: string, slots: {
     app?: string;

@@ -1,32 +1,145 @@
 /**
- * Native speaking for Kelik Voice (3.20.42).
+ * Natural speaking for Kelik Voice.
  *
- * Why: in the Electron desktop app, speechSynthesis often has
- * NO voices, so Kelik "replied" on screen but said nothing —
- * Zain: "reply bhi nhi dy raha". On Windows, Kelik now speaks
- * through Windows' own SAPI voice (System.Speech synthesis,
- * free/offline/no key) whenever the page voice is missing or
- * fails. The page still tries browser TTS first in Chrome/Edge.
+ * Zain: "Robotic voice hai kelik ki." The old path spoke with
+ * whatever Windows SAPI voice was the system default (often the
+ * old, flat Microsoft David) at a fixed rate, whole reply in one
+ * breath. Now Kelik:
+ *  - picks the most natural installed voice (Windows "Natural"
+ *    neural voices first, then Aria/Jenny/Sonia/Ryan/Neerja/Uzma
+ *    class voices; old David/Zira only as a last resort),
+ *  - speaks with SSML prosody: slightly slower than default,
+ *    gentle pitch, real pauses at commas and between sentences,
+ *  - lets the user pick any installed voice in Settings and
+ *    preview it before saving,
+ *  - optionally uses Azure neural TTS (en-GB-SoniaNeural,
+ *    ur-PK-UzmaNeural, …) when the user adds their own Azure
+ *    Speech key + region in Settings. The key stays on their PC,
+ *    is never shown back, and never travels in a backup. If Azure
+ *    fails, Kelik falls back to the Windows voice and says so in
+ *    the result engine field instead of staying silent.
+ *
+ * Electron speechSynthesis often has no voices, so the desktop
+ * app still speaks through this native path first.
  */
 import { execFile } from "node:child_process";
-/** PowerShell script that speaks one sentence with Windows SAPI. */
-export function windowsSpeakScript(text, rate = 0) {
-    const safe = String(text ?? "").slice(0, 600);
-    const b64 = Buffer.from(safe, "utf8").toString("base64");
-    const r = Math.max(-5, Math.min(5, Math.round(rate)));
+import { writeFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+/**
+ * How natural a voice sounds, higher is better. Neural/natural
+ * voices first; the old flat SAPI voices last. Language match
+ * matters most after naturalness, so Urdu replies get an Urdu
+ * voice when one is installed.
+ */
+export function rankVoice(voice, language = "en-GB") {
+    const name = String(voice.name || "");
+    const culture = String(voice.culture || "");
+    const lang = language.slice(0, 2).toLowerCase();
+    let score = 0;
+    if (/natural|neural/i.test(name))
+        score += 100;
+    if (/\b(aria|jenny|sonia|ryan|libby|maisie|guy|christopher|eric|michelle|ana|neerja|prabhat|uzma|asad|gul|emma|brian|amy|joanna|matthew)\b/i.test(name))
+        score += 60;
+    if (/google/i.test(name))
+        score += 40;
+    if (/microsoft/i.test(name))
+        score += 10;
+    if (/\b(david|zira|hazel|george|helen|ravi|heera|kalpana)\b/i.test(name))
+        score -= 50; // old flat SAPI voices
+    if (culture.toLowerCase().startsWith(lang))
+        score += 120; // speaking the right language beats a fancier wrong-language voice
+    if (culture.toLowerCase() === language.toLowerCase())
+        score += 15;
+    if (/desktop/i.test(name))
+        score -= 5;
+    return score;
+}
+export function pickBestVoice(voices, language = "en-GB", preferred) {
+    if (!voices.length)
+        return undefined;
+    if (preferred) {
+        const exact = voices.find((v) => v.name.toLowerCase() === preferred.trim().toLowerCase());
+        if (exact)
+            return exact;
+    }
+    return [...voices].sort((a, b) => rankVoice(b, language) - rankVoice(a, language))[0];
+}
+const xmlEscape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+/**
+ * SSML with human prosody: a breath between sentences, a short
+ * pause at commas, gentle rate/pitch. This is most of what makes
+ * the same voice stop sounding like a robot reading a list.
+ */
+export function prosodySsml(text, options = {}) {
+    const rate = Math.max(0.5, Math.min(2, options.rate ?? 0.96));
+    const pitch = Math.max(0.5, Math.min(2, options.pitch ?? 1));
+    const ratePct = `${rate >= 1 ? "+" : ""}${Math.round((rate - 1) * 100)}%`;
+    const pitchPct = `${pitch >= 1 ? "+" : ""}${Math.round((pitch - 1) * 50)}%`;
+    const sentences = String(text ?? "").trim().split(/(?<=[.!?…])\s+/).filter(Boolean);
+    const body = sentences.map((sentence) => xmlEscape(sentence).replace(/,\s+/g, ', <break time="140ms"/> ')
+        .replace(/\s+[—–-]\s+/g, ' <break time="180ms"/> ')).join(' <break time="380ms"/> ');
+    const voice = options.voiceName ? `<voice name="${xmlEscape(options.voiceName)}">${body}</voice>` : body;
+    return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${xmlEscape(options.language || "en-GB")}"><prosody rate="${ratePct}" pitch="${pitchPct}">${voice}</prosody></speak>`;
+}
+/** Name fragments, best first, for the in-script voice pick. */
+export const NATURAL_VOICE_PATTERNS = [
+    "Natural", "Aria", "Jenny", "Sonia", "Ryan", "Libby", "Guy",
+    "Christopher", "Michelle", "Emma", "Neerja", "Uzma", "Asad",
+    "Google", "Microsoft",
+];
+/** PowerShell script that speaks with the best Windows voice. */
+export function windowsSpeakScript(text, rateOrOptions = {}) {
+    const options = typeof rateOrOptions === "number" ? { rate: 1 + rateOrOptions / 4 } : rateOrOptions;
+    const safe = String(text ?? "").slice(0, 900);
+    const ssml = prosodySsml(safe, options);
+    const b64 = Buffer.from(ssml, "utf8").toString("base64");
+    const preferred = Buffer.from(String(options.voiceName || ""), "utf8").toString("base64");
+    const lang = (options.language || "en-GB").slice(0, 2).toLowerCase();
+    const patterns = NATURAL_VOICE_PATTERNS.map((p) => `'${p}'`).join(",");
     return [
         "$ErrorActionPreference = 'Stop'",
         "try {",
         "  Add-Type -AssemblyName System.Speech",
-        `  $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))`,
+        `  $ssml = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))`,
+        `  $preferred = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${preferred}'))`,
         "  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer",
-        `  $synth.Rate = ${r}`,
+        "  $voices = @($synth.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })",
+        "  $chosen = $null",
+        "  if ($preferred) { $chosen = $voices | Where-Object { $_.Name -eq $preferred } | Select-Object -First 1 }",
+        `  if (-not $chosen) { foreach ($p in @(${patterns})) { $cands = @($voices | Where-Object { $_.Name -like ('*' + $p + '*') }); if ($cands.Count) { $same = @($cands | Where-Object { $_.Culture.Name -like '${lang}*' }); $chosen = if ($same.Count) { $same[0] } else { $cands[0] }; break } } }`,
+        `  if (-not $chosen) { $chosen = $voices | Where-Object { $_.Culture.Name -like '${lang}*' } | Select-Object -First 1 }`,
+        "  if ($chosen) { try { $synth.SelectVoice($chosen.Name) } catch {} }",
         "  $synth.SetOutputToDefaultAudioDevice()",
-        "  $synth.Speak($text)",
+        "  try { $synth.SpeakSsml($ssml) } catch { $synth.Speak(($ssml -replace '<[^>]+>', ' ')) }",
+        "  $used = if ($chosen) { $chosen.Name } else { $synth.Voice.Name }",
         "  $synth.Dispose()",
-        "  Write-Output 'KELIK_SPOKEN'",
+        "  Write-Output ('KELIK_SPOKEN:' + $used)",
         "} catch { Write-Output ('KELIK_SPEAK_ERROR:' + $_.Exception.Message) }",
     ].join("\n");
+}
+/** PowerShell script listing installed Windows voices as JSON lines. */
+export function windowsVoicesScript() {
+    return [
+        "$ErrorActionPreference = 'Stop'",
+        "try {",
+        "  Add-Type -AssemblyName System.Speech",
+        "  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer",
+        "  $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object {",
+        "    $v = $_.VoiceInfo",
+        "    Write-Output ('KELIK_VOICE:' + $v.Name + '|' + $v.Culture.Name + '|' + $v.Gender + '|' + $v.Age)",
+        "  }",
+        "} catch { Write-Output ('KELIK_VOICE_ERROR:' + $_.Exception.Message) }",
+    ].join("\n");
+}
+export function parseVoicesOutput(stdout) {
+    return String(stdout || "").split(/\r?\n/)
+        .filter((line) => line.startsWith("KELIK_VOICE:"))
+        .map((line) => {
+        const [name, culture, gender, age] = line.slice("KELIK_VOICE:".length).split("|");
+        return { name: name || "", culture: culture || undefined, gender: gender || undefined, age: age || undefined };
+    })
+        .filter((v) => v.name);
 }
 let currentSpeakChild = null;
 const defaultExec = (file, args, options, callback) => {
@@ -46,25 +159,113 @@ export function stopSpeaking() {
     currentSpeakChild = null;
     return true;
 }
-/** Speak one sentence using the OS voice. Windows SAPI; 501 elsewhere. */
-export function speakOnce(text, options = {}) {
-    const platform = options.platform ?? process.platform;
-    if (platform !== "win32") {
-        return Promise.resolve({ ok: false, unavailable: true, engine: "unavailable", error: "Native speaking is Windows-only for now." });
+function runPowerShell(script, options) {
+    const run = options.execFileImpl ?? defaultExec;
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    return new Promise((resolve) => {
+        run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { timeout: options.timeoutMs ?? 30_000, windowsHide: true }, (_error, stdout) => resolve(String(stdout ?? "")));
+    });
+}
+/** Installed Windows voices, most natural first. Empty elsewhere. */
+export async function listVoices(options = {}) {
+    if ((options.platform ?? process.platform) !== "win32")
+        return [];
+    const stdout = await runPowerShell(windowsVoicesScript(), options);
+    const language = options.language || "en-GB";
+    return parseVoicesOutput(stdout).sort((a, b) => rankVoice(b, language) - rankVoice(a, language));
+}
+/** Default Azure neural voice for a language. */
+export function azureVoiceFor(language = "en-GB", chosen) {
+    if (chosen && /^[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural$/.test(chosen.trim()))
+        return chosen.trim();
+    if (/^ur/i.test(language))
+        return "ur-PK-UzmaNeural";
+    if (/^en-US/i.test(language))
+        return "en-US-AriaNeural";
+    if (/^hi/i.test(language))
+        return "hi-IN-SwaraNeural";
+    return "en-GB-SoniaNeural";
+}
+/**
+ * Azure neural TTS with the user's own key. Returns the WAV;
+ * playback is the caller's job. Never logs or returns the key.
+ */
+export async function azureSynthesize(text, options) {
+    const voice = azureVoiceFor(options.language, options.azureVoice);
+    const region = String(options.azureRegion || "").trim().toLowerCase();
+    if (!options.azureKey || !/^[a-z0-9-]{2,40}$/.test(region)) {
+        return { ok: false, voice, error: "Azure voice needs your Azure Speech key and region in Settings." };
     }
+    const doFetch = options.fetchImpl ?? fetch;
+    try {
+        const res = await doFetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+            method: "POST",
+            headers: {
+                "Ocp-Apim-Subscription-Key": options.azureKey,
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
+                "User-Agent": "Kelik",
+            },
+            body: prosodySsml(String(text).slice(0, 900), { ...options, voiceName: voice }),
+        });
+        if (!res.ok)
+            return { ok: false, voice, error: `Azure voice failed (${res.status}). Check the key and region in Settings.` };
+        return { ok: true, voice, wav: Buffer.from(await res.arrayBuffer()) };
+    }
+    catch {
+        return { ok: false, voice, error: "Azure voice could not be reached. Kelik used the Windows voice instead." };
+    }
+}
+async function playWav(wav, options) {
+    const file = join(tmpdir(), `kelik-voice-${process.pid}-${Date.now()}.wav`);
+    try {
+        writeFileSync(file, wav);
+        const script = [
+            "$ErrorActionPreference = 'Stop'",
+            "try {",
+            `  $player = New-Object System.Media.SoundPlayer '${file.replace(/'/g, "''")}'`,
+            "  $player.PlaySync()",
+            "  Write-Output 'KELIK_SPOKEN:azure'",
+            "} catch { Write-Output ('KELIK_SPEAK_ERROR:' + $_.Exception.Message) }",
+        ].join("\n");
+        return (await runPowerShell(script, options)).includes("KELIK_SPOKEN");
+    }
+    catch {
+        return false;
+    }
+    finally {
+        try {
+            unlinkSync(file);
+        }
+        catch { /* already gone */ }
+    }
+}
+/** Speak one reply: Azure neural if keyed/chosen, else best Windows voice. */
+export async function speakOnce(text, options = {}) {
+    const platform = options.platform ?? process.platform;
     const clean = String(text ?? "").trim();
     if (!clean)
-        return Promise.resolve({ ok: true, engine: "windows-sapi" });
-    const run = options.execFileImpl ?? defaultExec;
-    const encoded = Buffer.from(windowsSpeakScript(clean, options.rate), "utf16le").toString("base64");
-    return new Promise((resolve) => {
-        run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { timeout: options.timeoutMs ?? 30_000, windowsHide: true }, (error, stdout) => {
-            if (String(stdout).includes("KELIK_SPOKEN"))
-                resolve({ ok: true, engine: "windows-sapi" });
-            else
-                resolve({ ok: false, engine: "windows-sapi", error: "Windows voice could not speak. The reply is on screen." });
-            void error;
-        });
-    });
+        return { ok: true, engine: "windows-voice" };
+    const wantAzure = options.engine === "azure" || (options.engine !== "windows" && Boolean(options.azureKey && options.azureRegion));
+    if (wantAzure && platform === "win32") {
+        const azure = await azureSynthesize(clean, options);
+        if (azure.ok && azure.wav && await playWav(azure.wav, options)) {
+            return { ok: true, engine: "azure-neural", voice: azure.voice };
+        }
+        // Fall through to the Windows voice; never stay silent.
+        const fallback = await speakWindows(clean, options);
+        return { ...fallback, error: fallback.ok ? azure.error : fallback.error };
+    }
+    if (platform !== "win32") {
+        return { ok: false, unavailable: true, engine: "unavailable", error: "Native speaking is Windows-only for now." };
+    }
+    return speakWindows(clean, options);
+}
+async function speakWindows(clean, options) {
+    const stdout = await runPowerShell(windowsSpeakScript(clean, options), options);
+    const spoken = stdout.match(/KELIK_SPOKEN(?::(.*))?/);
+    if (spoken)
+        return { ok: true, engine: "windows-voice", voice: (spoken[1] || "").trim() || undefined };
+    return { ok: false, engine: "windows-voice", error: "Windows voice could not speak. The reply is on screen." };
 }
 //# sourceMappingURL=speak.js.map
