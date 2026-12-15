@@ -734,7 +734,7 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
             conv = 0
             for line in syn.read_text().splitlines():
                 j = json.loads(line)
-                if j["intent"] == "conversation_chat" and not str(j.get("category", "")).endswith(("v62", "v63")):
+                if j["intent"] == "conversation_chat" and not str(j.get("category", "")).endswith(("v62", "v63", "v64")):
                     conv += 1
                     if conv > 450:
                         continue
@@ -908,7 +908,7 @@ def main() -> None:
 
     metrics = {
         "model": "kelik-mini",
-        "version": "6.3.0",
+        "version": "6.4.0",
         "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
         "architecture": f"word+bigram embeddings ({EMBED_DIM}d) -> mean pool -> tanh hidden ({HIDDEN_DIM}) -> softmax over {len(intents)} intents",
         "datasetExamples": len(rows),
@@ -962,7 +962,7 @@ export const KELIK_MINI_B2: readonly number[] = {fmt(b2)};
 
 export const KELIK_MINI_META = {{
   name: "kelik-mini",
-  version: "6.3.0",
+  version: "6.4.0",
   parameters: {param_count},
   datasetExamples: {len(rows)},
   testAccuracy: {round(test_acc, 4)},

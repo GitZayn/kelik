@@ -112,12 +112,28 @@ export function loginHtml(version = ""): string {
 <label>Email<input id="u" type="email" autocomplete="email"></label>
 <label>Password<input id="p" type="password" autocomplete="current-password"></label>
 <button id="go">Log in</button>
+<button id="forgot" class="ghost" type="button">Forgot password?</button>
+<div id="verifyBox" hidden>
+<label>Verification code<input id="vc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code from your email"></label>
+<button id="verifyGo" type="button">Verify code</button>
+<button id="resendGo" class="ghost" type="button">Resend code</button>
+</div>
+<div id="resetBox" hidden>
+<label>Reset code<input id="rc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit reset code from your email"></label>
+<label>New password<input id="np" type="password" autocomplete="new-password" placeholder="At least 10 characters"></label>
+<button id="resetGo" type="button">Set new password</button>
+</div>
 </main><script>
 let mode='login';const $=id=>document.getElementById(id);
-function setMode(m){mode=m;$('nameWrap').hidden=m!=='create';$('tabLogin').classList.toggle('on',m==='login');$('tabCreate').classList.toggle('on',m==='create');$('go').textContent=m==='create'?'Create account':'Log in';$('p').autocomplete=m==='create'?'new-password':'current-password';$('msg').textContent='';}
+function setMode(m){mode=m;$('nameWrap').hidden=m!=='create';$('tabLogin').classList.toggle('on',m==='login');$('tabCreate').classList.toggle('on',m==='create');$('go').textContent=m==='create'?'Create account':'Log in';$('p').autocomplete=m==='create'?'new-password':'current-password';$('forgot').hidden=m!=='login';if(m!=='login')$('resetBox').hidden=true;$('msg').textContent='';}
 $('tabLogin').onclick=()=>setMode('login');$('tabCreate').onclick=()=>setMode('create');
 fetch('/api/account/status').then(r=>r.json()).then(s=>{if(s.user){location.href='/';}else if(s.email){$('u').value=s.email;}}).catch(()=>{});
-async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw new Error(d.error||'Something went wrong.');return d;}
-$('go').onclick=async()=>{try{await post(mode==='create'?'/api/account/signup':'/api/account/login',{email:$('u').value,displayName:$('n').value,password:$('p').value});location.href='/';}catch(e){$('msg').textContent=e.message;}};
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok){const e=new Error(d.error||'Something went wrong.');e.data=d;throw e;}return d;}
+function showVerify(msg){$('verifyBox').hidden=false;if(msg)$('msg').textContent=msg;$('vc').focus();}
+$('go').onclick=async()=>{try{const d=await post(mode==='create'?'/api/account/signup':'/api/account/login',{email:$('u').value,displayName:$('n').value,password:$('p').value});if(d.verificationRequired){showVerify(d.message||'We sent a 6-digit verification code to your email. Enter it to finish.');return;}location.href='/';}catch(e){if(e.data&&e.data.verificationRequired)showVerify(e.message);else $('msg').textContent=e.message;}};
+$('verifyGo').onclick=async()=>{try{await post('/api/account/verify',{email:$('u').value,code:$('vc').value.trim()});location.href='/';}catch(e){$('msg').textContent=e.message;}};
+$('resendGo').onclick=async()=>{try{const d=await post('/api/account/verify/resend',{email:$('u').value});$('msg').textContent=d.message||'If that account still needs verification, a new code is on its way.';}catch(e){$('msg').textContent=e.message;}};
+$('forgot').onclick=async()=>{if(!$('u').value.trim()){$('msg').textContent='Enter your email first, then press Forgot password.';$('u').focus();return;}try{const d=await post('/api/account/forgot',{email:$('u').value});$('resetBox').hidden=false;$('rc').focus();$('msg').textContent=d.message||'If that email has a Kelik account, a 6-digit reset code is on its way.';}catch(e){$('msg').textContent=e.message;}};
+$('resetGo').onclick=async()=>{try{const d=await post('/api/account/reset',{email:$('u').value,code:$('rc').value.trim(),newPassword:$('np').value});$('resetBox').hidden=true;$('rc').value='';$('np').value='';$('p').value='';setMode('login');$('msg').textContent=d.message||'Password changed. Log in with your new password.';}catch(e){$('msg').textContent=e.message;}};
 </script></body></html>`;
 }

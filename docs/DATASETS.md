@@ -166,3 +166,33 @@ third-party data above keeps its own licence.
 - Reviewed and not used this cycle: BANKING77 (CC-BY-4.0, banking
   domain — would pollute general search routing), ATIS (GPL),
   Roman Urdu sentiment embeddings (CC-BY-NC, no raw text).
+
+## Mini v6.4 additions (understanding curriculum, small to large)
+
+- **Curriculum synthetic data** — labelled `category:
+  curriculum-l1..l6-*-v64` in `model/synthetic-examples.jsonl`
+  (325 examples, Kelik's own, created where no licence-clear
+  corpus covers the gap): L1 greetings/thanks/feelings, L2
+  maths in digits and English/Roman Urdu words ("do jama do"),
+  L3 abbreviations and known entities ("what is psl",
+  "Pakistan super league"), L4 context follow-ups and
+  corrections ("that's why i am asking", "nahi psl ka matlab
+  Pakistan super league hai"), L5 knowledge/current questions,
+  L6 command-vs-question contrast ("open browser" vs "what is
+  a browser"). The same curriculum order runs deterministically
+  in the web worker and desktop (maths → abbreviation/entity
+  with context → correction → ambiguous name → follow-up →
+  internet search → model → free fallback), so a small clear
+  thing is never swallowed by the previous topic. External
+  licence-checked datasets above (MASSIVE en-US/ur-PK, CLINC150,
+  HWU64, SNIPS, OASST, RUEmoCorp, Roman Urdu corpora) continue
+  to train/held-out exactly as in v6.3; quality is reported on
+  the same held-out sets, and a candidate that is not better
+  does not ship.
+  A second candidate trained with 60 extra add_page examples
+  scored worse on the same held-out sets (external 80.24%,
+  Urdu 77.29%) and was rejected — the shipped v6.4 weights are
+  the better candidate (external 82.11%, Urdu 81.44%); the
+  add_page examples stay in the synthetic file for the next
+  retrain, and a deterministic page+add guard covers routing
+  meanwhile.

@@ -20,6 +20,7 @@
  * voice session (deny by default, Allow once / Deny, once only).
  */
 const { createServer } = require("node:http");
+const { cleanUserError } = require("./error-log.cjs");
 
 function withTimeout(promise, ms, label) {
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms/1000) + " seconds.")), ms))]);
@@ -96,6 +97,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   let session = voice.createVoiceSession();
   // Hearing engine (Whisper) install state for progress polling.
   const engineState = { installing: false, percent: 0, error: "" };
+  // Error log: real error to the log file (options.onError),
+  // clean message to the user — never internal detail.
+  const logError = (code, e, route, token) => {
+    try { if (typeof options.onError === "function") options.onError(code, e, route, token || null); } catch {}
+  };
   const server = createServer((req, res) => {
     // Local login: profile lives only on this PC (options.login).
     // Gate only when the user created a profile and turned lock on.
@@ -117,7 +123,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (req.url === "/api/login/lock") { json(res, 200, login.store.setLock(Boolean(d.enabled))); return; }
           const r = login.store.login(d.username || "", d.password || "");
           res.writeHead(200, { "content-type": "application/json", ...setSession(r.token) }); res.end(JSON.stringify({ ok: true, status: r.status }));
-        } catch (e) { json(res, 400, { error: String((e && e.message) || e) }); }
+        } catch (e) { logError("local_login_failed", e, req.url); json(res, 400, { error: cleanUserError(e) }); }
       });
       return;
     }
@@ -144,13 +150,35 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             res.writeHead(200, { "content-type": "application/json", "set-cookie": "kelik_account_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" });
             res.end(JSON.stringify({ ok: true })); return;
           }
+          if (req.url === "/api/account/forgot") {
+            const r = await account.forgot(d.email || "");
+            json(res, 200, { ok: true, message: r.message }); return;
+          }
+          if (req.url === "/api/account/reset") {
+            const r = await account.reset(d.email || "", d.code || "", d.newPassword || "");
+            json(res, 200, { ok: true, message: r.message }); return;
+          }
+          if (req.url === "/api/account/verify/resend") {
+            const r = await account.resendVerification(d.email || "");
+            json(res, 200, { ok: true, message: r.message }); return;
+          }
           const r = req.url === "/api/account/signup"
             ? await account.signup(d.email || "", d.password || "", d.displayName || "")
-            : await account.login(d.email || "", d.password || "");
+            : req.url === "/api/account/verify"
+              ? await account.verify(d.email || "", d.code || "")
+              : await account.login(d.email || "", d.password || "");
+          if (r.verificationRequired) { // register: emailed code still to enter, no session yet
+            json(res, 200, { ok: true, verificationRequired: true, email: r.email, message: r.message }); return;
+          }
           if (account.remember && r.user) account.remember(r.user);
           res.writeHead(200, { "content-type": "application/json", "set-cookie": `kelik_account_session=${encodeURIComponent(r.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30*24*60*60}` });
           res.end(JSON.stringify({ ok: true, user: r.user }));
-        } catch (e) { json(res, 400, { error: String((e && e.message) || e) }); }
+        } catch (e) {
+          logError("account_failed", e, req.url, accountToken());
+          if (e && e.data && e.data.verificationRequired)
+            json(res, 403, { error: cleanUserError(e), verificationRequired: true, email: e.data.email });
+          else json(res, 400, { error: cleanUserError(e) });
+        }
       });
       return;
     }
@@ -187,7 +215,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         try {
           const r = m[2] === "connect" ? conn.connect(m[1]) : conn.disconnect(m[1]);
           json(res, 200, r);
-        } catch (e) { json(res, 400, { ok: false, reason: String((e && e.message) || e) }); }
+        } catch (e) { logError("connector_failed", e, req.url); json(res, 400, { ok: false, reason: cleanUserError(e) }); }
         return;
       }
       json(res, 404, { ok: false, reason: "Unknown connector route." }); return;
@@ -215,13 +243,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       if (typeof options.testApi !== "function") { json(res, 501, { ok: false, status: "error", message: "API test is not available here." }); return; }
       readBody(req, async () => {
         try { json(res, 200, await options.testApi()); }
-        catch (e) { json(res, 200, { ok: false, status: "error", provider: "", model: "", keySaved: false, ms: 0, message: "API test could not run: " + String((e && e.message) || e) }); }
+        catch (e) { logError("api_test_failed", e, req.url); json(res, 200, { ok: false, status: "error", provider: "", model: "", keySaved: false, ms: 0, message: cleanUserError(e) }); }
       });
       return;
     }
     if (req.method === "GET" && req.url === "/api/engine") {
       if (!options.engine) { json(res, 501, { available: false, installed: false }); return; }
-      json(res, 200, { ...options.engine.status(), installing: engineState.installing, percent: engineState.percent, error: engineState.error });
+      json(res, 200, { ...options.engine.status(), installing: engineState.installing, percent: engineState.percent, error: engineState.error ? cleanUserError(engineState.error) : "" });
       return;
     }
     if (req.method === "POST" && req.url === "/api/engine/install") {
@@ -231,10 +259,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           engineState.installing = true; engineState.percent = 0; engineState.error = "";
           options.engine.install((p) => { engineState.percent = p.percent || 0; })
             .then(() => { engineState.percent = 100; })
-            .catch((e) => { engineState.error = String((e && e.message) || e || "download failed"); })
+            .catch((e) => { engineState.error = String((e && e.message) || e || "download failed"); logError("engine_install_failed", e, req.url); })
             .finally(() => { engineState.installing = false; });
         }
-        json(res, 200, { ...options.engine.status(), installing: engineState.installing, percent: engineState.percent, error: engineState.error });
+        json(res, 200, { ...options.engine.status(), installing: engineState.installing, percent: engineState.percent, error: engineState.error ? cleanUserError(engineState.error) : "" });
       });
       return;
     }
@@ -461,7 +489,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               try {
                 execution = await withTimeout(onApproved(turn.plan), 60000, "Action");
               } catch (error) {
-                execution = { ok: false, message: String((error && error.message) || error || "The action failed.") };
+                logError("action_failed", error, "/api/voice");
+                execution = { ok: false, message: cleanUserError(error) };
               }
             } else {
               execution = { ok: false, message: "Kelik cannot use your PC from this page alone. Start the Kelik desktop app, or kelik voice-app, on this computer." };
@@ -502,7 +531,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             plan: turn.plan,
             card: voice.pendingPermissionCard(session),
           });
-        } catch {
+        } catch (e) {
+          logError("voice_turn_failed", e, "/api/voice");
           json(res, 400, { reply: "Sorry, I could not understand that. Please try again." });
         }
       });

@@ -22,6 +22,7 @@
       "execute.cjs",
       "agent-host.cjs",
       "browser-control.cjs",
+      "error-log.cjs",
       {
         "filter": [
           "voice-interface.js",
@@ -52,7 +53,8 @@
           "chat-history.js",
           "local-login.js",
           "conversation.js",
-          "connectors.js"
+          "connectors.js",
+          "error-log.js"
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
@@ -128,5 +130,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.46"
+  "version": "3.20.47"
 }

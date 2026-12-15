@@ -66,3 +66,34 @@ never stored. Deploy additions: `[ai]` binding in
 wrangler.toml (already added) and the one-time Meta license
 agreement for the vision model on this Cloudflare account —
 until then the LLaVA fallback answers.
+
+## Error log
+
+Internal failures are logged (redacted) to D1 `error_logs`;
+users only ever see a clean message. Read the log with the
+admin token: `GET /admin/errors` (grouped by fingerprint).
+Client reports: `POST /errors/report`, login + sharing
+consent required, re-redacted server-side. Migration
+`0004_error_logs.sql` (worker also creates the table).
+
+## Email verification on register
+
+`POST /signup` creates the account unverified and emails a
+6-digit code (hashed at rest, 15 min expiry, 5 attempts, 60s
+resend cooldown). `POST /verify {email, code}` finishes
+registration and returns the session token;
+`POST /verify/resend {email}` sends a new code (generic
+reply, no account enumeration). Unverified login gets 403
+`verificationRequired`. Existing users stay verified.
+
+Deploy addition: configure ONE mail sender secret, otherwise
+signup falls back to the old no-code flow and logs
+`verification_sender_missing` (never fakes a sent code):
+- Brevo: `BREVO_API_KEY` (+ optional `MAIL_FROM_EMAIL`,
+  default info@zee-developers.co.uk — sender must be verified
+  in Brevo), or
+- Resend: `RESEND_API_KEY` (+ `MAIL_FROM_EMAIL`), or
+- Cloudflare `send_email` binding named `SEND_EMAIL`.
+Migration `0005_verification.sql` (worker also creates the
+table/column itself). Meta model licence is agreed
+internally on first use; users never see it.

@@ -134,7 +134,7 @@ describe("image generation", () => {
     expect(ok.status).toBe(200);
     const data = await ok.json();
     expect(data.imageBase64).toBe(PNG_B64);
-    expect(data.model).toContain("Schnell");
+    expect(data.model).toBe("Kelik"); // clean user-facing name, internal model not exposed
     // Per-user daily cap: 5 standard images, then 429.
     usage = 5;
     const capped = await handle(new Request("https://x/image/generate", {

@@ -20,6 +20,7 @@ import { correctHeardCommand } from "./heard.js";
 import { parseCorrection } from "./learning.js";
 import { predictKelikIntent } from "./kelik-mini.js";
 import { conversationReply, isConversationTalk } from "./conversation.js";
+import { entityAnswer } from "./web-answer.js";
 export { conversationReply } from "./conversation.js";
 import {
   SCOPE_LABEL,
@@ -407,9 +408,15 @@ export function isEverydayCommand(raw: string): boolean {
 /** Simple maths, answered locally and instantly: "what is 2+2". */
 export function solveMath(raw: string): string | null {
   let text = raw.toLowerCase().replace(/^(kelik[, ]*)?(what is|what's|calculate|solve|kitna hota hai|kitne hote hain)\s+/i, "")
+    .replace(/\s+(kitna hota hai|kitne hote hain|kitna hoga|batao)\s*\??$/i, "")
     .replace(/\?+$/, "").replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-")
     .replace(/\b(times|multiplied by|into)\b/g, "*").replace(/\b(divided by|over)\b/g, "/")
-    .replace(/\bjama\b/g, "+").replace(/\btafreeq\b/g, "-").trim();
+    .replace(/\bjama\b/g, "+").replace(/\btafreeq\b/g, "-")
+    .replace(/\bzarb\b/g, "*").replace(/\btaqseem\b/g, "/").trim();
+  if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return null; // a date, not maths
+  const WORD_NUMBERS: Record<string, number> = { zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, twenty:20, thirty:30, forty:40, fifty:50, hundred:100,
+    sifar:0, ek:1, do:2, teen:3, char:4, chaar:4, panch:5, paanch:5, chhe:6, saat:7, aath:8, nau:9, dus:10, das:10, gyarah:11, barah:12, bees:20, tees:30, chalees:40, pachaas:50, sau:100 };
+  text = text.replace(/[a-z]+/g, (w) => w in WORD_NUMBERS ? String(WORD_NUMBERS[w]) : w);
   if (!/^[0-9+\-*/(). ]+$/.test(text) || !/[+\-*/]/.test(text) || !/\d/.test(text)) return null;
   try {
     const tokens = text.match(/\d+(?:\.\d+)?|[+\-*/()]/g) ?? [];
@@ -450,6 +457,11 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
   }
   const math = solveMath(request);
   if (math) return { kind: "greeting", request, summary: math };
+  // Known abbreviation/entity with context (PSL = Pakistan
+  // Super League here), answered locally, never a random
+  // same-letters web result.
+  const entity = entityAnswer(request);
+  if (entity) return { kind: "greeting", request, summary: entity };
   // Conversation first (feelings/thanks/bye/joke/personal): a
   // natural reply in the user's mix, never "unknown" and never
   // a web search. Commands are excluded inside isConversationTalk.
@@ -753,7 +765,7 @@ export function voiceInterfaceHtml(version = ""): string {
   .bubble.agent .who{color:#7ee2b8}
   .bubble.user{align-self:flex-end;background:#04aa6d;color:#fff;border-bottom-right-radius:6px}
   @media (max-width:480px){.bubble{max-width:88%}}
-  .bubble img.attached{display:block;max-width:240px;max-height:240px;width:auto;height:auto;border-radius:12px;margin:4px 0 6px}
+  .bubble img.attached{display:block;max-width:180px;max-height:135px;object-fit:cover;width:auto;height:auto;border-radius:12px;margin:4px 0 6px}
   #attachPreview{display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
   #attachPreview .chip{display:flex;gap:10px;align-items:center;max-width:560px;margin:0 auto;background:#16213a;border:1px solid #2b3d5f;border-radius:14px;padding:8px 10px;text-align:left}
   #attachPreview img{width:52px;height:52px;object-fit:cover;border-radius:10px;display:block}
@@ -862,7 +874,7 @@ export function voiceInterfaceHtml(version = ""): string {
 <section id="cameraPanel" aria-live="polite">
   <p class="live">● Camera on — Kelik can see you</p>
   <video id="cameraVideo" autoplay playsinline muted aria-label="Camera preview"></video>
-  <p class="privacy">The camera only turns on when you turn it on. Kelik never records or saves video. "Look" sends one snapshot. In Live talk, Kelik listens continuously and sends a fresh snapshot with each thing you say so it can reply naturally — video is never saved. Pressing "Stop live talk" or "Turn camera off" stops the camera and microphone straight away.</p>
+  <p class="privacy">The camera only turns on when you turn it on. Kelik never records or saves video. "Look" sends one snapshot. In Live talk, Kelik listens continuously and sends a snapshot only when you ask about what it can see — video is never saved. Pressing "Stop live talk" or "Turn camera off" stops the camera and microphone straight away.</p>
   <p id="liveStatus" style="color:#7ee2b8;font-size:14px;margin:0 0 10px"></p>
   <div class="row">
     <button class="act" id="liveTalkBtn" type="button">Live talk</button>
@@ -915,6 +927,8 @@ function speakNative(text){
 }
 function speak(text){
   text=dedupeSentences(text);
+  if(liveTalk&&text){var sentences=String(text).match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[text];
+    if(sentences.length>2)text=sentences.slice(0,2).join(" ").trim()}
   if(!text)return Promise.resolve();
   var key=normText(text),now=Date.now();
   if(key&&key===lastSpokenKey&&now-lastSpokenAt<5000){step("Skipped a repeated spoken reply.");return Promise.resolve()}
@@ -1064,10 +1078,12 @@ document.getElementById("attachRemove").addEventListener("click",function(){clea
 document.addEventListener("paste",function(e){var items=(e.clipboardData&&e.clipboardData.files)||[];if(items.length&&/^image[/]/.test(items[0].type)){e.preventDefault();setAttachFile(items[0])}});
 document.addEventListener("dragover",function(e){e.preventDefault()});
 document.addEventListener("drop",function(e){e.preventDefault();var f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(f)setAttachFile(f)});
-function sendImage(att,question,speakReply,displayText){
+function sendImage(att,question,speakReply,displayText,hideImage){
   if(busy){statusEl.textContent="Still working on the last thing — one moment.";return Promise.resolve()}
   busy=true;busySince=Date.now();statusEl.textContent="Reading the image...";setState("Thinking / working");step("Doing: read attached image "+att.name);
-  bubble("user",displayText!==undefined?displayText:(question||""),att.previewDataUrl);
+  // Live talk: chat shows only the spoken text, never the
+  // snapshot image. Manual attachments still show normally.
+  bubble("user",displayText!==undefined?displayText:(question||""),hideImage?null:att.previewDataUrl);
   return fetchTimeout("/api/image",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:question,chatId:currentChatId,image:{name:att.name,mimeType:att.mimeType,dataUrl:att.dataUrl,previewDataUrl:att.previewDataUrl}})},120000)
     .then(function(r){return r.json()})
     .then(function(data){
@@ -1132,17 +1148,17 @@ function startCamera(){
 function captureFrame(){
   var v=document.getElementById("cameraVideo");
   if(!cameraStream||!v||!v.videoWidth)return null;
-  var scale=Math.min(1,1024/Math.max(v.videoWidth,v.videoHeight));
+  var scale=Math.min(1,768/Math.max(v.videoWidth,v.videoHeight));
   var c=document.createElement("canvas");c.width=Math.max(1,Math.round(v.videoWidth*scale));c.height=Math.max(1,Math.round(v.videoHeight*scale));
   var ctx=c.getContext("2d");ctx.translate(c.width,0);ctx.scale(-1,1);ctx.drawImage(v,0,0,c.width,c.height);
   var tc=document.createElement("canvas");var ts=Math.min(1,320/Math.max(c.width,c.height));tc.width=Math.max(1,Math.round(c.width*ts));tc.height=Math.max(1,Math.round(c.height*ts));tc.getContext("2d").drawImage(c,0,0,tc.width,tc.height);
-  return {name:"camera.jpg",mimeType:"image/jpeg",dataUrl:c.toDataURL("image/jpeg",0.82),previewDataUrl:tc.toDataURL("image/jpeg",0.8),at:Date.now()};
+  return {name:"camera.jpg",mimeType:"image/jpeg",dataUrl:c.toDataURL("image/jpeg",0.75),previewDataUrl:tc.toDataURL("image/jpeg",0.8),at:Date.now()};
 }
-function cameraSnapshot(question,speakReply,displayText){
+function cameraSnapshot(question,speakReply,displayText,silent){
   var att=captureFrame()||liveFrame;
   if(!att){statusEl.textContent="The camera is not ready yet — wait a moment and press Look.";return Promise.resolve()}
   step("Camera snapshot taken — sending to vision.");
-  return sendImage(att,question||"What can you see through the camera? Describe what is visible, and read any text you can see. Reply in English.",speakReply,displayText);
+  return sendImage(att,question||"What can you see through the camera? Describe what is visible, and read any text you can see. Reply in English.",speakReply,displayText,silent||liveTalk);
 }
 // Live talk: camera + continuous listening. A frame is
 // refreshed in memory every 4 seconds (never sent or saved);
@@ -1163,7 +1179,7 @@ function startLiveTalk(){
     liveTimer=setInterval(function(){if(liveTalk){var f=captureFrame();if(f)liveFrame=f}},4000);
     if(!continuous)startContinuous();
     statusEl.textContent="Live talk started. Speak — I am listening and watching through the camera.";
-    step("Live talk on: continuous voice + fresh snapshot with each utterance.");
+    step("Live talk on: continuous voice; snapshot only for visual questions.");
     speak("I can see and hear you. What would you like to talk about?");
     return true;
   });
@@ -1176,10 +1192,17 @@ function stopLiveTalk(quiet){
   if(!quiet)statusEl.textContent="Live talk is off.";
   step("Live talk off.");
 }
+function isVisualQuestion(text){
+  var t=String(text||"").toLowerCase();
+  return /\b(what do you see|what can you see|what are you seeing|look at (me|this|that)|camera se dekho|dekho kya|kya dikh raha|kya dikhai de raha|ye kya hai|yeh kya hai|what is this|is mein kya|isme kya|parho ye|read this|can you see me|do you see|how do i look|kaisa lag raha|what am i wearing|mere peeche|behind me|in front of me|haath mein kya|hath mein kya)\b/.test(t);
+}
 function liveUtterance(text){
   heardEl.textContent="You said: "+text;
+  // Snapshot ONLY for visual questions. Knowledge/maths/general
+  // ("what is psl") answer normally — no snapshot, no vision error.
+  if(!isVisualQuestion(text))return ask(text,false);
   var prompt="Live camera conversation. The user just said: \\\""+text+"\\\". The attached image was taken from the camera at this moment. Reply naturally, warmly and briefly (1-3 sentences), like a friend sitting opposite. Reply in English unless the user spoke Urdu (Roman Urdu or Urdu script), in which case reply in Urdu. Mention what is visible only when it is relevant; do not describe the image in every reply. Never identify a person by name.";
-  return cameraSnapshot(prompt,true,text);
+  return cameraSnapshot(prompt,true,text,true);
 }
 function handleCameraCommand(text,speakReply){
   var t=String(text||"").toLowerCase();
@@ -1351,12 +1374,12 @@ function startCapture(){
         var frameMs=input.length/rate*1000;
         if(!speaking){
           noiseFloor=noiseFloor*0.95+rms*0.05;
-          if(rms>(kelikSpeaking?Math.max(0.06,noiseFloor*6):Math.max(0.018,noiseFloor*3.2))){if(kelikSpeaking){stopSpeakingNow();step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening")}speaking=true;speechChunks=[new Float32Array(input)];speechMs=frameMs;silenceMs=0;if(liveTalk){var lf=captureFrame();if(lf)liveFrame=lf}}
+          if(rms>(kelikSpeaking?Math.max(0.06,noiseFloor*6):Math.max(0.018,noiseFloor*3.2))){if(kelikSpeaking){stopSpeakingNow();step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening")}speaking=true;speechChunks=[new Float32Array(input)];speechMs=frameMs;silenceMs=0;statusEl.textContent="● Hearing you…";setState("Listening");if(liveTalk){var lf=captureFrame();if(lf)liveFrame=lf}}
           return;
         }
         speechChunks.push(new Float32Array(input));speechMs+=frameMs;
         if(rms<Math.max(0.012,noiseFloor*2))silenceMs+=frameMs;else silenceMs=0;
-        if((silenceMs>800&&speechMs>350)||speechMs>12000){
+        if((silenceMs>550&&speechMs>300)||speechMs>12000){
           var chunks=speechChunks;speaking=false;speechChunks=[];silenceMs=0;speechMs=0;
           transcribeUtterance(chunks,rate);
         }

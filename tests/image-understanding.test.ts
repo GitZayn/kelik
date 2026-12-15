@@ -184,6 +184,6 @@ describe("image understanding", () => {
     expect(aiSeen.input.messages[0].content[1].image_url.url).toMatch(/^data:image\/png;base64,/);
     expect(users).toHaveLength(1); // nothing about the image stored
     const noAi = await handle(req("/vision/describe", { imageBase64: PNG_B64, mimeType: "image/png" }, token), { DB });
-    expect(noAi.status).toBe(501);
+    expect(noAi.status).toBe(502);
   });
 });

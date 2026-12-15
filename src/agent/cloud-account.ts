@@ -20,7 +20,11 @@ async function call(path: string, body?: unknown, token?: string, env?: Record<s
   try { res = await fetchCall(base, path, body, token); }
   catch { throw new Error("Kelik Accounts could not be reached. Check your internet connection and try again."); }
   const data = await res.json().catch(() => ({})) as Record<string, unknown>;
-  if (!res.ok) throw new Error(String(data.error || `Accounts service error (${res.status}).`));
+  if (!res.ok) {
+    const err = new Error(String(data.error || `Accounts service error (${res.status}).`)) as Error & { data?: unknown };
+    err.data = data; // e.g. verificationRequired, so the UI can ask for the code
+    throw err;
+  }
   return data;
 }
 async function fetchCall(base: string, path: string, body?: unknown, token?: string) {
@@ -31,10 +35,20 @@ async function fetchCall(base: string, path: string, body?: unknown, token?: str
   });
 }
 export const cloudSignup = (email: string, password: string, displayName = "", env?: Record<string, string | undefined>, settingsUrl = "") =>
-  call("/signup", { email, password, displayName }, undefined, env, settingsUrl) as Promise<{ token: string; user: CloudUser }>;
+  call("/signup", { email, password, displayName }, undefined, env, settingsUrl) as Promise<{ token?: string; user?: CloudUser; verificationRequired?: boolean; email?: string; message?: string }>;
 export const cloudLogin = (email: string, password: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
   call("/login", { email, password }, undefined, env, settingsUrl) as Promise<{ token: string; user: CloudUser }>;
 export const cloudMe = (token: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
   call("/me", undefined, token, env, settingsUrl) as Promise<{ user: CloudUser }>;
 export const cloudLogout = (token: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
   call("/logout", {}, token, env, settingsUrl) as Promise<{ ok: boolean }>;
+/** Register finishes with the emailed 6-digit code (Zain). */
+export const cloudVerify = (email: string, code: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
+  call("/verify", { email, code }, undefined, env, settingsUrl) as Promise<{ token: string; user: CloudUser }>;
+export const cloudResendVerification = (email: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
+  call("/verify/resend", { email }, undefined, env, settingsUrl) as Promise<{ ok: boolean; message: string }>;
+/** Forgot password: emailed 6-digit reset code, then set a new password. */
+export const cloudForgot = (email: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
+  call("/forgot", { email }, undefined, env, settingsUrl) as Promise<{ ok: boolean; message: string }>;
+export const cloudReset = (email: string, code: string, newPassword: string, env?: Record<string, string | undefined>, settingsUrl = "") =>
+  call("/reset", { email, code, newPassword }, undefined, env, settingsUrl) as Promise<{ ok: boolean; message: string }>;

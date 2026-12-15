@@ -30,9 +30,23 @@ const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
 const { executePlan } = require("./execute.cjs");
 const { createAgentHost } = require("./agent-host.cjs");
 const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
+const { createErrorLog, cleanUserError } = require("./error-log.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
+
+// Error log file (userData/kelik-errors.log): internal
+// errors go here, redacted; users see a clean message only.
+let errorLog = null;
+function getErrorLog() {
+  if (!errorLog) {
+    try { errorLog = createErrorLog(path.join(app.getPath("userData"), "kelik-errors.log"), kelikVersion()); }
+    catch { errorLog = { log: () => null }; }
+  }
+  return errorLog;
+}
+process.on("uncaughtException", (e) => { getErrorLog().log("desktop", "uncaught_exception", e); });
+process.on("unhandledRejection", (e) => { getErrorLog().log("desktop", "unhandled_rejection", e); });
 
 let mainWindow = null;
 let browserWindow = null;
@@ -735,6 +749,12 @@ if (!gotLock) {
       const imageGenMod = await loadAgentModule("image-generation.js");
       const miniMod = await loadAgentModule("kelik-mini.js");
       const connectorsMod = await loadAgentModule("connectors.js");
+      const errorLogMod = await loadAgentModule("error-log.js");
+      // Settings helpers first: the online-Mini check below reads
+      // the account URL through loadNorm() during startup, so it
+      // must exist before that block runs (TDZ crash fixed here).
+      const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
+      const loadNorm = () => normalize(loadSettings());
       // Online Mini: load the newest verified cached artifact,
       // then check Cloudflare for a newer shipped model. Any
       // failure keeps the bundled Mini — never a fake update.
@@ -780,15 +800,27 @@ if (!gotLock) {
       };
       const hearingDir = path.join(app.getPath("userData"), "hearing-engine");
       const brainMod = await loadAgentModule("brain.js");
-      const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
-      const loadNorm = () => normalize(loadSettings());
       startScreenLearning();
       server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
+        // Local log always; central copy only with sharing
+        // consent + login (server re-checks both).
+        onError: (code, e, route, token) => {
+          const entry = getErrorLog().log("desktop", code, e, route);
+          const s = loadNorm();
+          if (entry && errorLogMod && token && s.learning && s.learning.shareSignals) {
+            errorLogMod.reportErrorCentral(entry, token, true, process.env,
+              (s.account || {}).accountsUrl || "").catch(() => {});
+          }
+        },
         chats: chatsMod ? new chatsMod.ChatHistoryStore(path.join(app.getPath("userData"), "kelik-chats.json")) : undefined,
         login: loginMod ? { store: new loginMod.LocalLoginStore(path.join(app.getPath("userData"), "kelik-local-login.json")), html: loginMod.loginHtml } : undefined,
         account: accountMod ? {
           signup: (email, password, displayName) => accountMod.cloudSignup(email, password, displayName, process.env, (loadNorm().account || {}).accountsUrl || ""),
           login: (email, password) => accountMod.cloudLogin(email, password, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          verify: (email, code) => accountMod.cloudVerify(email, code, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          resendVerification: (email) => accountMod.cloudResendVerification(email, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          forgot: (email) => accountMod.cloudForgot(email, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          reset: (email, code, newPassword) => accountMod.cloudReset(email, code, newPassword, process.env, (loadNorm().account || {}).accountsUrl || ""),
           me: (token) => accountMod.cloudMe(token, process.env, (loadNorm().account || {}).accountsUrl || ""),
           logout: (token) => accountMod.cloudLogout(token, process.env, (loadNorm().account || {}).accountsUrl || ""),
           email: () => (loadNorm().account || {}).email || "",
@@ -934,10 +966,8 @@ if (!gotLock) {
       });
       localUrl = await listenLocal(server);
     } catch (err) {
-      dialog.showErrorBox(
-        "Kelik could not start",
-        err && err.message ? err.message : "Kelik could not start its local voice interface.",
-      );
+      getErrorLog().log("desktop", "startup_failed", err);
+      dialog.showErrorBox("Kelik could not start", cleanUserError(err));
       app.quit();
       return;
     }

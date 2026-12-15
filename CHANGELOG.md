@@ -1,5 +1,137 @@
 # Changelog
 
+## [3.20.47] — App starts again, live talk without chat snapshots, Mini v6.4 (2026-12-15)
+
+- **Desktop app start fixed**: 3.20.46 could fail to open with
+  "Cannot access 'loadNorm' before initialization" — a startup
+  block used the function before its definition. Definitions now
+  come first, a regression test guards the order, and the built
+  app entry was launched and stayed up with no start error.
+  Install 3.20.47 over the old version; settings and chats stay.
+
+- **Live talk: no snapshot in chat**: during a voice/camera
+  call the chat bubble shows only your words. A camera snapshot
+  is sent silently only when the question is about what Kelik
+  can see; knowledge and maths questions ("what is psl",
+  "3 - 2") answer normally instead of going to vision.
+  Manually attached images still show, small.
+
+- **Closer to realtime voice**: shorter silence wait before
+  Kelik answers (800ms to 550ms on desktop), a hearing
+  indicator while you speak, speaking stops Kelik voice
+  straight away (barge-in), and spoken replies are the first
+  two sentences with the full text in the bubble. Honest
+  limit: camera understanding is still a snapshot per
+  utterance, not continuous video.
+
+- **Who-is answers + corrections**: "who is <person>" answers
+  with a biography and source, not a news headline; news is
+  used for current/trending questions. Correcting Kelik
+  ("i said who is") re-answers the original question instead
+  of a generic prompt.
+
+- **Registration verification + forgot password**: a new Kelik
+  account gets a six-digit email verification code (enter and
+  resend in the desktop app and on the website), and forgot
+  password sends a six-digit reset code to set a new password.
+
+- **Kelik Mini v6.4 numbers, honestly**: 26,760 examples,
+  866,531 parameters, external held-out 82.11% (was 81.17%),
+  search 70.20% (was 64.24%), Urdu held-out 81.44% (was
+  81.16%), mixed test 94.94%. Conversation 75.84% (was
+  77.53%) and booking 83.33% (was 86.67%) dipped — not every
+  area improved.
+
+- **Understanding curriculum, small to large + Kelik Mini
+  v6.4**: maths (digits and English/Roman Urdu words, "do
+  jama do"), known abbreviations/entities with conversation
+  context (PSL = Pakistan Super League, never a random
+  same-letters search result), correction acknowledgement
+  ("Pakistan super league" after a wrong meaning), ambiguous
+  names, context follow-ups, then internet search, model and
+  free fallback — in that order on web and desktop, so "2+2"
+  after a 232cr search answers 4 instead of searching
+  PSL(2,q). Mini retrained with 325 curriculum examples
+  (L1 greetings → L6 command-vs-question contrast) on top of
+  the licence-checked external datasets; see docs/DATASETS.md.
+
+- **Backend search alternative (free sources)**: direct search
+  engines also block Brave/Bing from Cloudflare IPs, so the
+  Kelik site now runs a backend search function
+  (`/api/search`, Vercel) that fetches Google News
+  (Pakistan/India/US, every amount spelling), Brave, Bing
+  News and GDELT server-side from a different network and
+  returns parsed items; the accounts worker merges them with
+  its direct fetches plus GDELT and DuckDuckGo Instant
+  Answer, then ranks fresh multi-source stories first.
+  "why 232cr is trending" answers the PSL Mitchell Marsh
+  PKR 232 crore deal even when every direct engine is
+  blocked (tested in that condition). No API key, no cost.
+
+- **Live web search fixed on Cloudflare + context follow-ups**:
+  Google News returns nothing from Cloudflare datacenter IPs,
+  so trending/current questions now also search Brave and
+  Bing News in parallel (relative dates parsed for ranking,
+  stronger recency so a 1-day story beats a 5-day same-figure
+  story) — "why 232cr is trending" answers the PSL Mitchell
+  Marsh PKR 232 crore deal even with Google blocked, verified
+  by simulating the blocked-Google condition. Empty searches
+  log per-source result counts to the error log (no user
+  content). Follow-ups keep context: "That's why I am
+  asking" after a not-found re-searches the original
+  question, and a short context word ("PSL") is added to it
+  instead of a generic reply.
+
+- **Internet answer accuracy + ambiguous-person clarification**:
+  trending amounts are searched in every spelling and region
+  ("232cr", "232 crore", "PKR 232 crore", "Rs 232 crore";
+  Pakistan/India/US news), relevance reads title and snippet,
+  and fresh multi-source stories outrank a single old report —
+  "why 232cr is trending" now answers the fresh PSL Mitchell
+  Marsh PKR 232 crore deal (14 Dec, Geo Super/Tapmad/ETV
+  Bharat), not the old Lenskart profit story; a dated story
+  older than 45 days is never sold as today's trending reason,
+  "31,232 crore" no longer matches "232 crore", and a second
+  close fresh story is shown ranked instead of silently
+  picked. A bare common first name ("who is Zain") asks which
+  person first (cricketer/actor/singer/politician…), then
+  searches with the clarified context. Source links on the
+  web agent are short tappable links, never raw long URLs.
+
+- **Web knowledge from the internet, with source**: trending,
+  current, price, weather and unknown-token questions (e.g.
+  "why 232cr is trending") are searched on the internet first
+  and answered with the source named — never a generic reply
+  and never a guess. General knowledge tries the model first
+  and searches when it does not know, is unavailable, or the
+  free pool is used up. Irrelevant results (e.g. tariff pages
+  for "232cr") are filtered out; if nothing clear is found,
+  Kelik says so honestly and asks for context.
+
+- **Error log file + clean user messages**: internal errors
+  ("Failed to fetch", model-licence/binding messages) no
+  longer reach users — they see one clean message. The real
+  error is written, redacted (no emails, tokens, keys, URLs,
+  prompts, chat or images), to a local log file
+  (`kelik-errors.log` in the desktop app data folder) and,
+  for cloud failures, to a central Cloudflare D1 `error_logs`
+  table readable only with the admin token
+  (`GET /admin/errors`, grouped by fingerprint). Client error
+  reports (`POST /errors/report`) are consent-gated by the
+  same Settings sharing toggle (off by default) and
+  re-redacted server-side. Web agent, desktop server and
+  accounts worker all route failures through it.
+
+- **Web camera live talk voice reply fix**: the website agent
+  now primes speech synthesis inside the Live talk tap (Android
+  Chrome silently dropped later replies), no longer calls
+  `cancel()` in the same tick as `speak()`, queues replies
+  sentence by sentence, picks an installed voice with an
+  English fallback when no Urdu voice exists (never silent),
+  retries once with the default voice on a voice/language
+  error, and speaks live-talk errors too. Status shows
+  "Speaking…" while Kelik talks.
+
 ## [3.20.46] — Call-button listening, camera live talk, images, accounts, Mini v6.3 (2026-12-15)
 
 - **Integration fixes (2026-12-15)**: "test mouse" routes to the

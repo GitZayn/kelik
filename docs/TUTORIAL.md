@@ -659,3 +659,24 @@ Calendar, Drive, YouTube and Facebook (browser fallback until one-tap
 connect registration is configured). Ask a knowledge question and
 Kelik answers from the internet with the source. Say PC/computer for
 Windows 10/11 app search and mouse work.
+
+## 26. New in 3.20.47: app starts again, calmer live talk
+
+Install 3.20.47 over your old version — settings, chats and login
+stay. This fixes a startup bug that could stop the 3.20.46 app
+opening at all. In a voice or camera call, the chat now shows only
+your words: no camera snapshot is posted into the chat, and a
+snapshot is sent silently only when you ask what Kelik can see.
+Knowledge and maths questions during a call answer normally.
+Kelik answers sooner after you stop speaking, shows that it is
+hearing you, stops talking the moment you speak, and keeps spoken
+replies short with the full text in the bubble. Ask "who is" about
+a person and Kelik tells you who they are, with the source; if it
+gets something wrong, correct it ("I said who is") and it answers
+your original question again. Trending and unknown questions are
+answered from the internet with the source named, and a name that
+could be several people gets a which-one question first. Errors
+you see stay clean and plain; the technical detail goes to a
+redacted local error log instead. New accounts confirm a six-digit code sent to their email, and
+forgot password sends a reset code the same way. Kelik Mini is
+now v6.4.

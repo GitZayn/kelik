@@ -1,12 +1,12 @@
 {
   "model": "kelik-mini",
-  "version": "6.3.0",
+  "version": "6.4.0",
   "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
   "architecture": "word+bigram embeddings (64d) -> mean pool -> tanh hidden (128) -> softmax over 35 intents",
-  "datasetExamples": 26429,
-  "trainExamples": 22448,
-  "testExamples": 3981,
-  "vocabulary": 13176,
+  "datasetExamples": 26760,
+  "trainExamples": 22729,
+  "testExamples": 4031,
+  "vocabulary": 13339,
   "intents": [
     "add_booking",
     "add_form",
@@ -44,13 +44,13 @@
     "unknown_noise",
     "write_file"
   ],
-  "parameters": 856099,
-  "trainAccuracy": 0.9996,
-  "testAccuracy": 0.943,
+  "parameters": 866531,
+  "trainAccuracy": 0.9991,
+  "testAccuracy": 0.9494,
   "templateOnlyTestAccuracy": 0.9969,
   "templateOnlyTestExamples": 2224,
   "perIntentTestAccuracy": {
-    "add_booking": 0.9189,
+    "add_booking": 0.9054,
     "add_form": 1.0,
     "add_page": 1.0,
     "add_shop": 1.0,
@@ -58,47 +58,47 @@
     "change_design": 1.0,
     "check_status": 1.0,
     "close_app": 1.0,
-    "conversation_chat": 0.8258,
+    "conversation_chat": 0.8679,
     "create_website": 1.0,
     "delete_file": 1.0,
     "fix_problem": 1.0,
-    "greeting_help": 0.9636,
+    "greeting_help": 0.8727,
     "install_app": 1.0,
-    "keyboard_type": 0.9815,
-    "mouse_control": 0.9748,
+    "keyboard_type": 0.9259,
+    "mouse_control": 0.9917,
     "network_devices": 1.0,
-    "open_and_type": 0.88,
-    "open_app": 1.0,
-    "open_browser": 0.9375,
+    "open_and_type": 1.0,
+    "open_app": 0.9916,
+    "open_browser": 1.0,
     "open_website": 1.0,
     "permissions": 1.0,
-    "play_music": 0.9565,
+    "play_music": 0.9529,
     "publish_site": 1.0,
     "read_file": 1.0,
     "run_command": 1.0,
-    "search_web": 0.8645,
+    "search_web": 0.8983,
     "seo_help": 1.0,
-    "settings": 0.9338,
+    "settings": 0.9706,
     "stop_listening": 1.0,
     "take_screenshot": 1.0,
     "test_microphone": 1.0,
     "test_mouse": 1.0,
-    "unknown_noise": 0.8197,
-    "write_file": 0.9167
+    "unknown_noise": 0.7787,
+    "write_file": 0.9219
   },
   "externalHeldout": {
     "examples": 749,
-    "accuracy": 0.8117,
+    "accuracy": 0.8211,
     "perIntent": {
       "add_booking": {
-        "correct": 78,
+        "correct": 75,
         "examples": 90,
-        "accuracy": 0.8667
+        "accuracy": 0.8333
       },
       "conversation_chat": {
-        "correct": 138,
+        "correct": 135,
         "examples": 178,
-        "accuracy": 0.7753
+        "accuracy": 0.7584
       },
       "keyboard_type": {
         "correct": 14,
@@ -106,19 +106,19 @@
         "accuracy": 1.0
       },
       "mouse_control": {
-        "correct": 61,
+        "correct": 63,
         "examples": 63,
-        "accuracy": 0.9683
+        "accuracy": 1.0
       },
       "play_music": {
-        "correct": 63,
+        "correct": 64,
         "examples": 73,
-        "accuracy": 0.863
+        "accuracy": 0.8767
       },
       "search_web": {
-        "correct": 97,
+        "correct": 106,
         "examples": 151,
-        "accuracy": 0.6424
+        "accuracy": 0.702
       },
       "settings": {
         "correct": 84,
@@ -126,55 +126,55 @@
         "accuracy": 0.9333
       },
       "write_file": {
-        "correct": 73,
+        "correct": 74,
         "examples": 90,
-        "accuracy": 0.8111
+        "accuracy": 0.8222
       }
     }
   },
   "urduHeldout": {
     "examples": 361,
-    "accuracy": 0.8116,
+    "accuracy": 0.8144,
     "perIntent": {
       "add_booking": {
-        "correct": 49,
+        "correct": 46,
         "examples": 60,
-        "accuracy": 0.8167
+        "accuracy": 0.7667
       },
       "conversation_chat": {
-        "correct": 43,
+        "correct": 45,
         "examples": 60,
-        "accuracy": 0.7167
+        "accuracy": 0.75
       },
       "greeting_help": {
-        "correct": 0,
+        "correct": 1,
         "examples": 1,
-        "accuracy": 0.0
+        "accuracy": 1.0
       },
       "play_music": {
-        "correct": 47,
-        "examples": 60,
-        "accuracy": 0.7833
-      },
-      "search_web": {
-        "correct": 56,
-        "examples": 60,
-        "accuracy": 0.9333
-      },
-      "settings": {
         "correct": 54,
         "examples": 60,
         "accuracy": 0.9
       },
-      "write_file": {
-        "correct": 44,
+      "search_web": {
+        "correct": 54,
         "examples": 60,
-        "accuracy": 0.7333
+        "accuracy": 0.9
+      },
+      "settings": {
+        "correct": 55,
+        "examples": 60,
+        "accuracy": 0.9167
+      },
+      "write_file": {
+        "correct": 39,
+        "examples": 60,
+        "accuracy": 0.65
       }
     }
   },
   "syntheticExamples": "model/synthetic-examples.jsonl (labelled synthetic; capped conversation rows in training)",
-  "trainingSeconds": 372.68,
+  "trainingSeconds": 275.16,
   "seed": 42,
   "honestLimits": "Intent classifier only. Not a large language model: it does not write text or code and has no world knowledge. A user-chosen big model still does heavy reasoning."
 }

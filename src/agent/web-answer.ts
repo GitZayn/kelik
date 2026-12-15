@@ -177,3 +177,41 @@ export async function answerFromWeb(
     answer: `I searched the internet for "${q}" but I could not find a clear answer. Check your internet connection, or ask in different words.`,
   };
 }
+
+/** Known abbreviations/entities, answered from context first
+ * (small to large curriculum): PSL in a Pakistan/cricket
+ * conversation is the Pakistan Super League, never a random
+ * same-letters search result. Mirrors the web worker. */
+const KNOWN_ENTITIES: { abbr: string; name: string; en: string; ur: string; other?: string }[] = [
+  { abbr: "PSL", name: "Pakistan Super League",
+    en: "Pakistan's professional Twenty20 cricket league, played between city-based franchise teams.",
+    ur: "Pakistan ki professional Twenty20 cricket league hai, sheheron ki franchise teams ke darmiyan kheli jati hai.",
+    other: "PSL can also mean the Party for Socialism and Liberation in the United States — if you meant that one, tell me." },
+  { abbr: "IPL", name: "Indian Premier League", en: "India's professional Twenty20 cricket league.", ur: "India ki professional Twenty20 cricket league hai." },
+  { abbr: "PCB", name: "Pakistan Cricket Board", en: "the governing body of cricket in Pakistan.", ur: "Pakistan mein cricket chalane wala idara hai." },
+  { abbr: "ICC", name: "International Cricket Council", en: "the global governing body of cricket.", ur: "cricket ki aalmi governing body hai." },
+  { abbr: "AI", name: "Artificial Intelligence", en: "computer systems that can learn, reason and generate answers, text or images.", ur: "computer systems jo seekh kar jawab, text ya tasveer bana sakte hain." },
+  { abbr: "SEO", name: "Search Engine Optimization", en: "making a website rank higher on Google so more people find it.", ur: "website ko Google par upar lana taake zyada log use dhund saken." },
+];
+export function entityAnswer(message: string, historyText = ""): string | null {
+  const raw = String(message ?? "").trim().replace(/\?+$/, "").trim();
+  const low = raw.toLowerCase();
+  const urdu = /[؀-ۿ]/.test(raw) || /\b(kya|hai|hain|batao|nahi|matlab|wala|wali)\b/i.test(raw);
+  const cricketCtx = /\b(cricket|psl|pakistan|232\s?cr|crore|marsh|kingsmen)\b/i.test(historyText);
+  for (const e of KNOWN_ENTITIES) {
+    const a = e.abbr.toLowerCase();
+    const asks = new RegExp(`^(?:what is|what's|what does|tell me about)?\\s*${a}(?:\\s+(?:kya hai|ka matlab|matlab|meaning|full form|stands for))?$`).test(low)
+      || new RegExp(`^${a}\\s+(?:kya hai|ka matlab kya hai|ka full form kya hai)$`).test(low);
+    const nameRe = e.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const says = new RegExp(`^(?:nahi[, ]*)?(?:${a}\\s+ka matlab\\s+)?${nameRe}(?:\\s+hai)?$`).test(low);
+    if (!asks && !says) continue;
+    const correcting = says && (historyText.toLowerCase().includes(a) || /^nahi\b/.test(low) || low.includes("ka matlab"));
+    const head = correcting
+      ? (urdu ? `Sahi keh rahe ho — yahan ${e.abbr} ka matlab ${e.name} hai. ` : `You're right — here ${e.abbr} means ${e.name}. `)
+      : (urdu ? `${e.abbr} ka matlab hai ${e.name}. ` : `${e.abbr} stands for ${e.name}. `);
+    let answer = head + (urdu ? e.ur : e.en);
+    if (e.other && asks && !cricketCtx && !urdu) answer += " " + e.other;
+    return answer;
+  }
+  return null;
+}

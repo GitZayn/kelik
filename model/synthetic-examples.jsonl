@@ -2127,3 +2127,388 @@
 {"text":"scroll down karo","intent":"mouse_control","source":"synthetic","category":"windows-pc"}
 {"text":"what devices are connected to my network","intent":"network_devices","source":"synthetic","category":"windows-pc"}
 {"text":"wifi par konsi devices connected hain","intent":"network_devices","source":"synthetic","category":"windows-pc"}
+{"text": "hi", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "hello", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "hey kelik", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "salam", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "assalam o alaikum", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "shukriya", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "boht shukriya yar", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "allah hafiz", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "bye kelik", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "kaise ho", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "kya haal hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "how are you today", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "acha theek hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "haan bilkul", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "nahi yar rehne do", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "ok samajh gaya", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "theek hai samajh aa gaya", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "wah zabardast", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "boht acha laga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "maza aa gaya", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "thak gaya hun yar", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "aaj din boht lamba tha", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "bas baat karni thi tum se", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "ek joke sunao", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "hasao mujhe", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "hi kelik what can you do", "intent": "greeting_help", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "hello kelik help me", "intent": "greeting_help", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "kelik tum kya kar sakte ho", "intent": "greeting_help", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "tumhari madad chahiye mujhe", "intent": "greeting_help", "source": "synthetic", "category": "curriculum-l1-small-v64"}
+{"text": "2+2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 2+2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2 plus 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2 jama 2 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2-2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2 minus 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2 times 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2 x 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2 zarb 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "4 divided by 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "4 taqseem 2", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3+4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 3+4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3 plus 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3 jama 4 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3-4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3 minus 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3 times 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3 x 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "3 zarb 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 divided by 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 taqseem 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5+6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 5+6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5 plus 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5 jama 6 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5-6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5 minus 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5 times 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5 x 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "5 zarb 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "30 divided by 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "30 taqseem 6", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7+8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 7+8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7 plus 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7 jama 8 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7-8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7 minus 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7 times 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7 x 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "7 zarb 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "56 divided by 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "56 taqseem 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9+3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 9+3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9 plus 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9 jama 3 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9-3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9 minus 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9 times 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9 x 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "9 zarb 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "27 divided by 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "27 taqseem 3", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12+5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 12+5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 plus 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 jama 5 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12-5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 minus 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 times 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 x 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "12 zarb 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "60 divided by 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "60 taqseem 5", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15+4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 15+4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15 plus 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15 jama 4 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15-4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15 minus 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15 times 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15 x 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "15 zarb 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "60 divided by 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "60 taqseem 4", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20+7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 20+7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20 plus 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20 jama 7 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20-7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20 minus 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20 times 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20 x 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "20 zarb 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "140 divided by 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "140 taqseem 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100+25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 100+25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100 plus 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100 jama 25 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100-25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100 minus 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100 times 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100 x 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "100 zarb 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2500 divided by 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "2500 taqseem 25", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45+9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 45+9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45 plus 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45 jama 9 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45-9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45 minus 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45 times 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45 x 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "45 zarb 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "405 divided by 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "405 taqseem 9", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8+8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 8+8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8 plus 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8 jama 8 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8-8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8 minus 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8 times 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8 x 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "8 zarb 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "64 divided by 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "64 taqseem 8", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6+7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is 6+7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6 plus 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6 jama 7 kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6-7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6 minus 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6 times 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6 x 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "6 zarb 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "42 divided by 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "42 taqseem 7", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "do jama do kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "do plus do kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "do zarb do kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "teen jama char kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "teen plus char kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "teen zarb char kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "panch jama panch kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "panch plus panch kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "panch zarb panch kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "dus jama panch kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "dus plus panch kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "dus zarb panch kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "bees jama dus kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "bees plus dus kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "bees zarb dus kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "two jama three kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "two plus three kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "two zarb three kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "five jama six kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "five plus six kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "five zarb six kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "ten jama four kitne hote hain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "ten plus four kitna hota hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "ten zarb four kitna hoga", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l2-math-v64"}
+{"text": "what is psl", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "psl kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "psl ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does psl stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "psl full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is ipl", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "ipl kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "ipl ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does ipl stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "ipl full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is pcb", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pcb kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pcb ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does pcb stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pcb full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is icc", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "icc kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "icc ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does icc stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "icc full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is bbl", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "bbl kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "bbl ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does bbl stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "bbl full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is ai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "ai kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "ai ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does ai stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "ai full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is seo", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "seo kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "seo ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does seo stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "seo full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is url", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "url kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "url ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does url stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "url full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is cpu", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "cpu kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "cpu ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does cpu stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "cpu full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is uk", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "uk kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "uk ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does uk stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "uk full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is usa", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "usa kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "usa ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does usa stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "usa full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is nasa", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "nasa kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "nasa ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does nasa stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "nasa full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is fifa", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "fifa kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "fifa ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does fifa stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "fifa full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is cricket", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "cricket kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "cricket ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does cricket stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "cricket full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what is football", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "football kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "football ka matlab kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "what does football stand for", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "football full form batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pakistan super league", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pakistan super league kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "indian premier league", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "indian premier league kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pakistan cricket board", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pakistan cricket board kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "mitchell marsh", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "mitchell marsh kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "hyderabad kingsmen", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "hyderabad kingsmen kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pakistan cricket team", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "pakistan cricket team kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "lahore qalandars", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "lahore qalandars kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "karachi kings", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "karachi kings kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "islamabad united", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "islamabad united kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l3-abbrev-v64"}
+{"text": "that's why i am asking", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "isi liye to pooch raha hun", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "is liye pooch raha tha", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "phir batao", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "aur batao", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "detail mein batao", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "samjhao zara", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "kyun", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "kaise", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "cricketer wala", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "actor wala", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "singer wala zain", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "politician wala", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "nahi mera matlab wo nahi tha", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "nahi psl ka matlab pakistan super league hai", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "mera matlab pakistan super league tha", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "galat samjhe ho tum", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "wo wala nahi dusra wala", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "haan wahi wala", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "usi ke baare mein batao", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "is ka jawab do pehle", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "pehle wale sawal ka jawab do", "intent": "conversation_chat", "source": "synthetic", "category": "curriculum-l4-context-v64"}
+{"text": "why 232cr is trending", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "232cr kyun trend kar raha hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "sona ki qeemat kya hai aaj", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "aaj mausam kaisa hai lahore mein", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "who is zain ali", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "who is shakespeare", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "capital of france kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "lahore mein acha hotel batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "who won the match yesterday", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "kal match kaun jeeta", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "psl ka score batao", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "aaj psl match kaun jeeta", "intent": "search_web", "source": "synthetic", "category": "curriculum-l5-knowledge-v64"}
+{"text": "open browser", "intent": "open_browser", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "browser kholo", "intent": "open_browser", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "play a song", "intent": "play_music", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "search best hotel", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "best hotel search karo", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "what is a browser", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "browser kya hota hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "song ka naam kya hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ye gaana kis ka hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "create a website for my bakery", "intent": "create_website", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "meri bakery ki website banao", "intent": "create_website", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website kaise banti hai", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "how to make a website", "intent": "search_web", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "prices ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek prices wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "prices ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein prices ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more prices page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "prices page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "about ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek about wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "about ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein about ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more about page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "about page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "contact ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek contact wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "contact ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein contact ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more contact page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "contact page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "services ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek services wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "services ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein services ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more services page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "services page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "gallery ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek gallery wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "gallery ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein gallery ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more gallery page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "gallery page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "reviews ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek reviews wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "reviews ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein reviews ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more reviews page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "reviews page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "menu ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek menu wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "menu ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein menu ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more menu page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "menu page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "offers ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek offers wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "offers ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein offers ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more offers page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "offers page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "team ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek team wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "team ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein team ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more team page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "team page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "faq ka page add karo website par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "ek faq wala page aur lagao site par", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "faq ke liye naya page bana do", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "website mein faq ka page shamil karo", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "add one more faq page please", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}
+{"text": "faq page bhi add kar do menu mein", "intent": "add_page", "source": "synthetic", "category": "curriculum-l6-commands-v64"}

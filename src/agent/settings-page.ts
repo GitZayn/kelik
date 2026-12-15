@@ -155,8 +155,8 @@ export function settingsHtml(version = ""): string {
 <section><h2>Learning</h2>
   <label class="check"><input id="learningEnabled" type="checkbox"> Kelik learns my words on this computer</label>
   <p class="hint">When you correct Kelik ("no, I meant…"), Kelik saves that correction on this PC and uses it next time.</p>
-  <label class="check"><input id="shareSignals" type="checkbox"> Share learning signals to improve Kelik for everyone (off by default)</label>
-  <p class="hint">Only if you turn this on and are logged in: small correction/outcome signals (the command words and what they meant) go to the central Zee Developers Cloudflare dataset, where Kelik Mini is retrained and the better model is published online. Private chat, conversation, replies, screen notes, passwords and personal details are never sent. Turn it off any time to stop sharing and delete your shared signals.</p>
+  <label class="check"><input id="shareSignals" type="checkbox"> Share learning signals and error reports to improve Kelik for everyone (off by default)</label>
+  <p class="hint">Only if you turn this on and are logged in: small correction/outcome signals (the command words and what they meant) go to the central Zee Developers Cloudflare dataset, where Kelik Mini is retrained and the better model is published online. Error reports contain only the redacted technical error (no chat, prompts or images). Private chat, conversation, replies, screen notes, passwords and personal details are never sent. Turn it off any time to stop sharing and delete your shared signals.</p>
   <ul id="learnedList"></ul>
   <p class="hint" id="learnCount"></p>
   <ul id="commandList"></ul>

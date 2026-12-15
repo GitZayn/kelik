@@ -250,6 +250,7 @@ export function predictKelikIntent(text: string): KelikMiniPrediction {
   const guard: KelikMiniIntent | null =
     /\b(devices?|who is|what is)\b.*\b(network|wifi|wi-fi|connected)\b/.test(pcText) ? "network_devices"
     : /\b(open|kholo|khol kar|khol ke)\b.*\b(type|likho|likh do)\b|\b(notepad|word|excel|paint)\b.*\b(khol kar|khol ke|kholo)\b.*\b(likho|likh do|type)\b/.test(pcText) ? "open_and_type"
+    : /\bpage\b.*\b(add|lagao|shamil|bana do|banao)\b|\b(add|lagao|shamil karo)\b.*\bpage\b/.test(pcText) ? "add_page"
     : /\btest (the )?mouse\b/.test(pcText) ? "test_mouse"
     : /\b(mouse|click|scroll|drag)\b.*\b(click|karo|centre|center|down|up|left|right|move|le jao)\b|\b(click karo|scroll karo)\b/.test(pcText) ? "mouse_control"
     : /\b(pc|computer|windows|taskbar|start menu)\b.*\b(open|kholo|search|dhundo|find)\b|\b(open|kholo)\b.*\b(pc|computer|windows)\b/.test(pcText) ? "open_app"

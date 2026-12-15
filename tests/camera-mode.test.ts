@@ -4,8 +4,8 @@ import { voiceInterfaceHtml } from "../src/agent/voice-interface.js";
 
 const page = voiceInterfaceHtml("test");
 const main = readFileSync(new URL("../desktop/main.cjs", import.meta.url), "utf8");
-const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url); // sibling repo; skip its checks when absent (e.g. CI)
-  const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
+const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url);
+const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
 
 describe("camera mode — desktop", () => {
   it("camera button + preview panel + privacy wording, off by default", () => {
@@ -49,7 +49,7 @@ describe("camera mode — desktop", () => {
   });
 });
 
-describe.skipIf(!web)("camera mode — website agent", () => {
+describe("camera mode — website agent", () => {
   it("same camera: button, preview, privacy, stop", () => {
     expect(web).toContain('id="cameraBtn"');
     expect(web).toContain('id="cameraVideo"');
@@ -77,11 +77,29 @@ describe("live talk — continuous voice + fresh snapshot", () => {
     expect(page).toContain("if(liveTalk){stopLiveTalk(true);stopCamera(true)}");
     expect(page).toContain("video is never saved");
   });
-  it.skipIf(!web)("website: live recognition loop, spoken reply, stop", () => {
+  it("website: live recognition loop, spoken reply, stop", () => {
     expect(web).toContain('id="liveTalkBtn"');
     expect(web).toContain("liveRec.continuous=true");
     expect(web).toContain("speakLive");
     expect(web).toContain("stopLiveTalk");
+  });
+  it("website: voice reply actually speaks (Android TTS quirks)", () => {
+    // Primed inside the tap, before any await, or Android
+    // Chrome silently drops later replies.
+    expect(web).toContain("primeSpeech");
+    expect(web).toContain('$("liveTalkBtn").onclick=()=>{primeSpeech();');
+    // No cancel()+speak() in one tick; only cancel real speech.
+    expect(web).toContain("speechSynthesis.speaking||speechSynthesis.pending");
+    expect(web).toContain("setTimeout(()=>queue(true),90)");
+    // Sentence-chunked queue, voice picked with fallback so a
+    // missing Urdu voice never means silence.
+    expect(web).toContain("speakChunks");
+    expect(web).toContain("pickVoice");
+    expect(web).toContain('u.lang=voice?(voice.lang||lang):"en-GB"');
+    // Errors in live talk are spoken too, not text-only —
+    // clean message only, raw error goes to the error log.
+    expect(web).toContain("if(liveTalk)speakLive(clean)");
+    expect(web).toContain("● Speaking…");
   });
 });
 
@@ -89,6 +107,6 @@ describe("video call overlay", () => {
   it("camera floats on top, chat behind is not pushed down", () => {
     expect(page).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
     expect(page).toContain("z-index:60");
-    if (web) expect(web).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
+    expect(web).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
   });
 });

@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { planFromMini, voiceInterfaceHtml } from "../src/agent/voice-interface.js";
 
 const page = voiceInterfaceHtml("test");
-const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url); // sibling repo; skip its checks when absent (e.g. CI)
-  const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
+const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url);
+const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
 
 // Zain (15 Dec, live-talk screenshot): "Es main har bat repeat
 // kyun Kar Raha hai" — every reply must appear once and be
@@ -56,7 +56,7 @@ describe("no repeated replies — desktop", () => {
   });
 });
 
-describe.skipIf(!web)("no repeated replies — website agent", () => {
+describe("no repeated replies — website agent", () => {
   it("bubble/speech dedupe, double-submit and snapshot guards", () => {
     expect(web).toContain("lastBubbleKey");
     expect(web).toContain("const dedupeSentences=");
