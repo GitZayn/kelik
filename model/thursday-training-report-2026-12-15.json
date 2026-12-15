@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-15",
+  "dry_run": true,
+  "failures": [],
+  "exported": 67,
+  "exported_without_id": 0,
+  "counts": {
+    "exported": 67,
+    "ineligible_action_ask": 1,
+    "ineligible_action_none": 1,
+    "rejected_unmasked_suspect": 1,
+    "rejected_consent_false_BACKEND_BUG": 1,
+    "rejected_sealed_flag": 1,
+    "duplicate_or_conflict_dropped": 1,
+    "train_eligible": 61,
+    "corrections": 4
+  },
+  "eligible_by_intent": {
+    "keyboard_type": 4,
+    "mouse_control": 17,
+    "open_app": 6,
+    "open_website": 17,
+    "play_music": 7,
+    "search_web": 10
+  },
+  "training_sources": {
+    "own_templates_rows": 14787,
+    "own_synthetic_examples": 2514,
+    "own_roman_urdu_train": 767,
+    "consented_masked_chats_train_split": 50,
+    "external_datasets": "NONE (locked scope; Mind2Web not used, WebLINX/Multimodal/ScreenSpot/OS-Atlas/ShowUI/WebShop/WebArena/VisualWebArena blocked)"
+  },
+  "eval_skipped_ineligible": {
+    "synthetic_test": 9,
+    "dev_seen": 3
+  },
+  "candidate_internal_test_accuracy": 0.9961,
+  "ship": true,
+  "gate_primary": "synthetic_test",
+  "gate_reasons": [
+    "candidate beats current on synthetic_test, no regression"
+  ],
+  "published": "dry-run: would publish, did not",
+  "delete": {
+    "simulated": true,
+    "deleted": 67,
+    "exported": 67,
+    "verified": true
+  },
+  "ttl_purge": {
+    "simulated": true,
+    "older_than_days": 14,
+    "purged": 0
+  },
+  "proposals_for_zain_approval": [
+    "1 chats had action `ask` with no Mini intent \u2014 prompt/tool handling proposal for Zain, not training data.",
+    "1 chats had action `none` with no Mini intent \u2014 prompt/tool handling proposal for Zain, not training data.",
+    "1 chats arrived with consent=false \u2014 backend consent gate needs fixing.",
+    "1 chats rejected as unmasked \u2014 check client-side masking before upload."
+  ]
+}

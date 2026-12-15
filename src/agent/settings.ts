@@ -31,7 +31,11 @@ export interface KelikSettings {
     /** Explicit consent: share correction/outcome signals (never
      * private chat) with the central Cloudflare dataset so Mini
      * retrains for everyone. Off by default. */
-    shareSignals: boolean };
+    shareSignals: boolean;
+    /** Explicit consent: share masked chat text for Thursday
+     * Mini training, deleted after the run (max 14 days).
+     * Off by default; off = chats stay on this device. */
+    shareChats: boolean };
   /** Opt-in screen learning, OFF by default. */
   screenLearning: { enabled: boolean; notes: ScreenNote[] };
   /** Connected apps (Gmail/Calendar/Drive/YouTube/Facebook). Tokens local-only, redacted. */
@@ -53,7 +57,7 @@ export function defaultSettings(): KelikSettings {
     privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
     account: { name: "", email: "" },
     history: [],
-    learning: { enabled: true, corrections: [], history: [], shareSignals: false },
+    learning: { enabled: true, corrections: [], history: [], shareSignals: false, shareChats: false },
     screenLearning: { enabled: false, notes: [] },
     connectors: {},
     longMemory: defaultLongMemory(),
@@ -119,6 +123,7 @@ export function normalizeSettings(input: unknown): KelikSettings {
     learning: {
       enabled: (s.learning as Record<string, any> | undefined)?.enabled !== false,
       shareSignals: (s.learning as Record<string, any> | undefined)?.shareSignals === true,
+      shareChats: (s.learning as Record<string, any> | undefined)?.shareChats === true,
       corrections: Array.isArray((s.learning as Record<string, any> | undefined)?.corrections)
         ? ((s.learning as Record<string, any>).corrections as any[])
             .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
@@ -129,7 +134,9 @@ export function normalizeSettings(input: unknown): KelikSettings {
         ? ((s.learning as Record<string, any>).history as any[])
             .filter((h) => h && typeof h.heard === "string")
             .slice(0, 200)
-            .map((h) => ({ at: Number(h.at) || 0, heard: String(h.heard).slice(0, 200), understood: String(h.understood ?? "").slice(0, 120), result: String(h.result ?? "").slice(0, 200), ok: h.ok === true }))
+            .map((h) => ({ at: Number(h.at) || 0, heard: String(h.heard).slice(0, 200), understood: String(h.understood ?? "").slice(0, 120), result: String(h.result ?? "").slice(0, 200), ok: h.ok === true,
+              ...(typeof h.firstKind === "string" && h.firstKind ? { firstKind: h.firstKind.slice(0, 60) } : {}),
+              ...(typeof h.alternate === "string" && h.alternate ? { alternate: h.alternate.slice(0, 60) } : {}) }))
         : [],
     },
     screenLearning: {
@@ -138,7 +145,12 @@ export function normalizeSettings(input: unknown): KelikSettings {
         ? ((s.screenLearning as Record<string, any>).notes as any[])
             .filter((n) => n && typeof n.text === "string")
             .slice(0, 200)
-            .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined }))
+            .map((n) => ({ at: Number(n.at) || 0, text: String(n.text).slice(0, 300), windowTitle: typeof n.windowTitle === "string" ? n.windowTitle.slice(0, 120) : undefined,
+              app: typeof n.app === "string" ? n.app.slice(0, 40) : undefined,
+              action: typeof n.action === "string" ? n.action.slice(0, 60) : undefined,
+              result: typeof n.result === "string" ? n.result.slice(0, 200) : undefined,
+              ok: typeof n.ok === "boolean" ? n.ok : undefined,
+              screenshot: n.screenshot === true ? true : undefined }))
         : [],
     },
     connectors: normalizeConnectors(s.connectors),
@@ -168,6 +180,9 @@ export function clearHistory(s: KelikSettings): KelikSettings { return { ...s, h
 /** Backup = one JSON file the user owns. Restore validates everything. */
 export function exportSettings(s: KelikSettings): string {
   const clean = normalizeSettings(s);
+  // Chat-sharing consent is given on this device only: a
+  // backup must never switch it on somewhere else.
+  clean.learning.shareChats = false;
   delete clean.model.apiKey; // a backup may be shared; the key never travels
   delete clean.voice.azureKey;
   for (const c of Object.values(clean.connectors)) { if (c) { delete c.accessToken; delete c.refreshToken; } }
@@ -210,7 +225,11 @@ export function mergeSettingsSave(current: KelikSettings, incoming: unknown): Ke
 }
 export function importSettings(json: string): KelikSettings {
   const parsed = JSON.parse(json) as Record<string, any>;
-  return normalizeSettings(parsed.settings ?? parsed);
+  const restored = normalizeSettings(parsed.settings ?? parsed);
+  // Restoring a backup is not consent: chat sharing stays off
+  // until the user turns it on themselves in Settings.
+  restored.learning.shareChats = false;
+  return restored;
 }
 
 export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"] as const;

@@ -91,13 +91,16 @@ third-party data above keeps its own licence.
   `conversation_chat`; every 5th sampled row held out. Emotion labels
   are not used as Kelik intents.
 - **Mind2Web** — OSU NLP Group. Licence: CC-BY-4.0 for annotations.
-  https://huggingface.co/datasets/osunlp/Mind2Web — sampled through the
-  compact `tasksource/mind2web-dom` repack. Only action labels/element
-  names are distilled into click/type/select command examples; raw HTML,
-  screenshots and benchmark test data are not used. Note: the upstream
-  card also says "released solely for research purposes", so Kelik uses
-  only aggregate action-pattern examples with attribution and does not
-  redistribute Mind2Web data.
+  https://huggingface.co/datasets/osunlp/Mind2Web
+  "This work is licensed under a Creative Commons Attribution 4.0 International License."
+  Historical note: Mini v6 sampled action labels through the compact
+  `tasksource/mind2web-dom` repack (only action labels/element names
+  distilled into click/type/select examples; no raw HTML or
+  screenshots). That sample's split provenance was not recorded, so
+  it is superseded by the train-only derived build below
+  (2026-12-15) and should not be relied on for new training. Note:
+  the upstream card also says "released solely for research
+  purposes"; see the lawyer-review note in the section below.
 - **Synthetic gap data** — Kelik's own generated examples, labelled
   `source: "synthetic"` in `model/synthetic-examples.jsonl` and
   `model/synthetic-design-briefs.jsonl`: Roman Urdu directed
@@ -232,3 +235,41 @@ LLM benchmark claim.
 ## Resource links shared by Zain (2026-12-15)
 Local LLM/Ollama dropped for now by Zain decision. Keep for future: Qwen3, Qwen2.5-Coder, Llama 3.2 via Ollama; PyTorch, HF Transformers/Datasets, FastAPI, Pydantic, LiteLLM; CodeSearchNet, The Stack, StarCoderData (licence check); SWE-bench/SWE-smith, Playwright, Tree-sitter, MCP, Docker; SQLite FTS5, Sentence Transformers, FAISS, ChromaDB; Whisper (already used), Piper; HumanEval/IFEval eval only; Colab/Kaggle/HF Jobs free compute.
 Next adopted: knowledge/RAG (SQLite FTS first), long-term memory with consent, Kelik own dataset, benchmark gate.
+
+## Mind2Web derived use (2026-12-15, Zain decision)
+
+Zain reversed the earlier do-not-use decision ("karo istamal
+mind2web") within the audit guardrails in
+`model/browser-agent-dataset-audit-2026-12-15.md`:
+
+- **Attribution:** Mind2Web — OSU NLP Group.
+  Dataset card: https://huggingface.co/datasets/osunlp/Mind2Web
+  Licence: CC-BY-4.0. "This work is licensed under a Creative Commons Attribution 4.0 International License."
+- **Train split only** (1,009 tasks, streamed via the Hugging Face
+  datasets-server rows API by `scripts/build-mind2web-derived.py`).
+  Test splits are eval-only forever: never trained on and not
+  downloaded.
+- **Derived labels only:** task instruction + action type
+  (CLICK/TYPE/SELECT) + target element name/role patterns, distilled
+  into Mini action-choice/intent examples and licence-clean
+  few-shot patterns in `model/mind2web-derived-2026-12-15.jsonl`.
+  No raw or cleaned HTML and no screenshots in any commercial
+  prompt, test set, repo file or redistribution; HTML in the rows
+  payload is processed in memory and discarded, never saved.
+- **Masking:** personal-looking typed/selected values (names,
+  emails, phones, cards, values in personal fields) and personal
+  details inside instructions are masked before any use; counts are
+  in `model/mind2web-use-report-2026-12-15.md`.
+- **Main English signal:** Kelik is an English-primary world
+  product; Roman Urdu is a bonus, never a blocker or gate.
+  Mind2Web's English derived action-choice patterns are the main
+  external signal for English browser commands. Evaluation is
+  reported English-first, with Roman Urdu/Urdu numbers labelled
+  bonus.
+  A Mini candidate trained with this data ships only if it beats
+  the without-Mind2Web candidate on the measured gate; otherwise
+  the shipped Mini is unchanged (see the use report).
+- **Lawyer review still open** before any commercial or Play Store
+  release, especially because the upstream card also carries a
+  "released solely for research purposes" disclaimer. Nothing here
+  is a legal clearance.

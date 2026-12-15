@@ -20,6 +20,7 @@ const data = {
     "Read images, point at a colour/object in an image, generate images",
     "Answer knowledge questions from its docs with sources, and search the internet",
     "Remember preferences/projects only with consent, on the user's PC",
+    "Optional Thursday learning (off by default): masked chat text trains Kelik Mini every Thursday, then raw chats are deleted within 14 days; user can turn off and delete pending chats any time",
     "Connect Gmail/Calendar/Drive/YouTube/Facebook in the browser (user logs in)",
   ],
   cannot: [

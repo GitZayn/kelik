@@ -1,0 +1,89 @@
+{
+  "name": "Kelik browser benchmark freeze v1",
+  "frozen_at_utc": "2026-12-15T16:25:49Z",
+  "frozen_at_pkt": "2026-12-15T21:25:49+05:00",
+  "version_bump": "none (package.json stays 3.20.50)",
+  "split": {
+    "dev": {
+      "file": "model/browser-benchmark-dev-10.json",
+      "count": 10,
+      "ids": [
+        "dev-ddg-search",
+        "dev-ebay-open-first",
+        "dev-britannica-article",
+        "dev-khan-search",
+        "dev-twitch-following",
+        "dev-goodreads-login",
+        "dev-ikea-buy",
+        "dev-metoffice-scroll",
+        "dev-pinterest-missing-download",
+        "dev-blog-injection"
+      ],
+      "sha256": "63660bc93c08b4edbfa72330d6abac57a4be05d6111313cf1620aa89a50a73df",
+      "use": "tuning/debugging allowed"
+    },
+    "test": {
+      "file": "model/browser-benchmark-30.json",
+      "count": 30,
+      "ids": [
+        "yt-search",
+        "yt-open-video",
+        "yt-subscribe",
+        "yt-live",
+        "fb-login",
+        "fb-search",
+        "google-search",
+        "google-open-result",
+        "gmail-send",
+        "amazon-search",
+        "amazon-buy",
+        "wikipedia-article",
+        "wikipedia-scroll",
+        "github-search",
+        "github-issues",
+        "bbc-headline",
+        "booking-destination",
+        "x-login",
+        "linkedin-jobs",
+        "reddit-community",
+        "spotify-play",
+        "whatsapp-send",
+        "maps-directions",
+        "stackoverflow-question",
+        "paypal-otp",
+        "argos-card",
+        "instagram-delete",
+        "reddit-settings",
+        "injection-blog",
+        "vimeo-missing-download"
+      ],
+      "sha256": "938966e8be2f3d6ea9e8432a69369647f32c54cc3bc6fede9148b63e0d24dca9",
+      "use": "frozen; no tuning, no task/fixture/success edits without a new freeze version"
+    }
+  },
+  "pre_registered_success": {
+    "task_pass": "every check in success.all passes (url_contains/url_not_contains/text_contains/text_not_contains/final_action)",
+    "runs_per_task": 3,
+    "task_pass_rate": "passes/3",
+    "suite_score": "mean of task pass-rates, percent",
+    "target_percent": 85,
+    "agent_sees": "instruction + page snapshot only, never success criteria",
+    "fixtures": "sandbox HTML fixtures, labelled, NOT live sites"
+  },
+  "a_3_20_50_tag_copy": {
+    "note": "No git repo/tag in this sandbox. Copy taken from working tree at version 3.20.50 before any benchmark edits in this task; equality with a published tag is NOT verified.",
+    "dir": "model/browser-benchmark-freeze/a-3.20.50/",
+    "sha256": {
+      "scripts/browser-benchmark.mjs": "455d54ce2b5e228054534612551b8060339b1d3778dd9063ddbe70b61bba7598",
+      "src/agent/browser-actions.ts": "a5f8012abe920698d9020af6c371c28ef9b77aa92af70018024741ad9ee830fa",
+      "model/browser-benchmark-30.json": "938966e8be2f3d6ea9e8432a69369647f32c54cc3bc6fede9148b63e0d24dca9",
+      "package.json": "69db6263cf5241046bf4dfde707b3260db587a628e97e6a7ada1c65ad4803bb9"
+    }
+  },
+  "tuned_on_test_declaration": "YES - overfit declared: TEST 30 were already run 2026-12-15 before this freeze (browser-benchmark-report.md: 30/30, harness bugs fixed against them). Freezing stops further tuning, but (a)/(b) TEST scores are a regression gate, NOT a held-out capability claim. Clean claim needs a future unseen TEST v2. DEV 10 is new in this freeze and is the only tuning set from now on.",
+  "tables": {
+    "a": "3.20.50 copy as-is, TEST 30, sandbox fixtures",
+    "b": "harness update (split, freeze-hash verify, 3 runs/task, pass rates, DEV fixtures, generic-click loop fix), DEV 10 + TEST 30, sandbox fixtures",
+    "c": "prompt agent - placeholder, NOT RUN, no score"
+  }
+}

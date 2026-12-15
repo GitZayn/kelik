@@ -31,6 +31,11 @@ export const KELIK_COMMAND_PHRASES: readonly string[] = [
   "create a website", "create website", "make a website", "website banao",
   "search google", "google search karo",
   "click", "double click", "right click", "scroll down", "scroll up",
+  "click subscribe", "click subscribe button", "subscribe", "click sign in",
+  "click any video", "click live", "click google play", "click youtube",
+  "search youtube", "facebook registration", "type in search",
+  "open in kelik browser", "form fill karo", "mere chrome pe form fill karo",
+  "play a song in my chrome", "chrome mein youtube search karo",
   "move the mouse to the centre", "move the mouse to the center",
   "move the mouse to the top left", "move the mouse to the top right",
   "move the mouse to the bottom left", "move the mouse to the bottom right",
@@ -73,7 +78,9 @@ const MISHEARD: [RegExp, string][] = [
   [/\bdouble (clock|clik)\b/gi, "double click"],
   [/\bright (clock|clik)\b/gi, "right click"],
   [/\b(scrol|skroll|scrolls) (down|up|karo)\b/gi, "scroll $2"],
-  [/\b(church|serch|sarch|searchh) (for|google|youtube)\b/gi, "search $2"],
+  [/\b(church|serch|sarch|searchh|searh|serach|saerch|seach) (for|google|youtube|facebook|instagram)\b/gi, "search $2"],
+  [/\b(registeration|registaration|regstration)\b/gi, "registration"],
+  [/\b(subscrib|subcribe|subsribe|subscibe)\b/gi, "subscribe"],
   [/\b(google|search) (church|serch)\b/gi, "search"],
   [/\b(tipe|typ|right) hello\b/gi, "type hello"],
   [/\b(calculater|calculater app)\b/gi, "calculator"],
@@ -105,6 +112,9 @@ function editDistance(a: string, b: string): number {
 
 const COMMAND_WORDS = ["open","close","shut","quit","play","search","create","make","build","click","scroll","type","press","move","drag","read","write","delete","publish","stop","help","hello","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","paint","paint 3d","word","excel","mouse","pasoori","song","music","website","google","centre","center","left","right","down","up","double"];
 const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","spotify",
+  // "i use chrome for work" must not fuzzy-correct work->word;
+  // subscribe/live/registration are real command words.
+  "work","subscribe","live","registration","facebook","browser","form",
   // Kelik language keywords are never mis-hearings of commands:
   // HEAD must not fuzzy-correct to "read", PAGE/FORM/IMAGE/SOURCE
   // questions are knowledge questions, not PC commands.

@@ -1,6 +1,6 @@
 {
-  "version": "3.20.50",
-  "syncedFrom": "package.json + docs/engine-tools.json @ 3.20.50",
+  "version": "3.20.51",
+  "syncedFrom": "package.json + docs/engine-tools.json @ 3.20.51",
   "can": [
     "Generate complete multi-page websites from a brief, with unique design, QA and repair",
     "Talk by voice and text, English and Roman Urdu, with context",
@@ -8,6 +8,7 @@
     "Read images, point at a colour/object in an image, generate images",
     "Answer knowledge questions from its docs with sources, and search the internet",
     "Remember preferences/projects only with consent, on the user's PC",
+    "Optional Thursday learning (off by default): masked chat text trains Kelik Mini every Thursday, then raw chats are deleted within 14 days; user can turn off and delete pending chats any time",
     "Connect Gmail/Calendar/Drive/YouTube/Facebook in the browser (user logs in)"
   ],
   "cannot": [

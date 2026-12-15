@@ -1,0 +1,149 @@
+{"text": "open youtube karo", "lang": "mixed", "action": "goto", "target": "youtube", "place": "kelik-browser", "slots": {"site": "youtube"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein youtube kholo", "lang": "roman-urdu", "action": "goto", "target": "youtube", "place": "kelik-browser", "slots": {"site": "youtube"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "youtube پر جاؤ", "lang": "urdu", "action": "goto", "target": "youtube", "place": "kelik-browser", "slots": {"site": "youtube"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open facebook karo", "lang": "mixed", "action": "goto", "target": "facebook", "place": "kelik-browser", "slots": {"site": "facebook"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein facebook kholo", "lang": "roman-urdu", "action": "goto", "target": "facebook", "place": "kelik-browser", "slots": {"site": "facebook"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "facebook پر جاؤ", "lang": "urdu", "action": "goto", "target": "facebook", "place": "kelik-browser", "slots": {"site": "facebook"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open google karo", "lang": "mixed", "action": "goto", "target": "google", "place": "kelik-browser", "slots": {"site": "google"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein google kholo", "lang": "roman-urdu", "action": "goto", "target": "google", "place": "kelik-browser", "slots": {"site": "google"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "google پر جاؤ", "lang": "urdu", "action": "goto", "target": "google", "place": "kelik-browser", "slots": {"site": "google"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open instagram karo", "lang": "mixed", "action": "goto", "target": "instagram", "place": "kelik-browser", "slots": {"site": "instagram"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein instagram kholo", "lang": "roman-urdu", "action": "goto", "target": "instagram", "place": "kelik-browser", "slots": {"site": "instagram"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "instagram پر جاؤ", "lang": "urdu", "action": "goto", "target": "instagram", "place": "kelik-browser", "slots": {"site": "instagram"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open gmail karo", "lang": "mixed", "action": "goto", "target": "gmail", "place": "kelik-browser", "slots": {"site": "gmail"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein gmail kholo", "lang": "roman-urdu", "action": "goto", "target": "gmail", "place": "kelik-browser", "slots": {"site": "gmail"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "gmail پر جاؤ", "lang": "urdu", "action": "goto", "target": "gmail", "place": "kelik-browser", "slots": {"site": "gmail"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open tiktok karo", "lang": "mixed", "action": "goto", "target": "tiktok", "place": "kelik-browser", "slots": {"site": "tiktok"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein tiktok kholo", "lang": "roman-urdu", "action": "goto", "target": "tiktok", "place": "kelik-browser", "slots": {"site": "tiktok"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "tiktok پر جاؤ", "lang": "urdu", "action": "goto", "target": "tiktok", "place": "kelik-browser", "slots": {"site": "tiktok"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open netflix karo", "lang": "mixed", "action": "goto", "target": "netflix", "place": "kelik-browser", "slots": {"site": "netflix"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein netflix kholo", "lang": "roman-urdu", "action": "goto", "target": "netflix", "place": "kelik-browser", "slots": {"site": "netflix"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "netflix پر جاؤ", "lang": "urdu", "action": "goto", "target": "netflix", "place": "kelik-browser", "slots": {"site": "netflix"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open spotify karo", "lang": "mixed", "action": "goto", "target": "spotify", "place": "kelik-browser", "slots": {"site": "spotify"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein spotify kholo", "lang": "roman-urdu", "action": "goto", "target": "spotify", "place": "kelik-browser", "slots": {"site": "spotify"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "spotify پر جاؤ", "lang": "urdu", "action": "goto", "target": "spotify", "place": "kelik-browser", "slots": {"site": "spotify"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open whatsapp web karo", "lang": "mixed", "action": "goto", "target": "whatsapp web", "place": "kelik-browser", "slots": {"site": "whatsapp web"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein whatsapp web kholo", "lang": "roman-urdu", "action": "goto", "target": "whatsapp web", "place": "kelik-browser", "slots": {"site": "whatsapp web"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "whatsapp web پر جاؤ", "lang": "urdu", "action": "goto", "target": "whatsapp web", "place": "kelik-browser", "slots": {"site": "whatsapp web"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "open x karo", "lang": "mixed", "action": "goto", "target": "x", "place": "kelik-browser", "slots": {"site": "x"}, "group": "goto-mx-1", "synthetic": true}
+{"text": "kelik browser mein x kholo", "lang": "roman-urdu", "action": "goto", "target": "x", "place": "kelik-browser", "slots": {"site": "x"}, "group": "goto-ru-kelik", "synthetic": true}
+{"text": "x پر جاؤ", "lang": "urdu", "action": "goto", "target": "x", "place": "kelik-browser", "slots": {"site": "x"}, "group": "goto-ur-2", "synthetic": true}
+{"text": "facebook registration", "lang": "english", "action": "goto", "target": "facebook registration", "place": "kelik-browser", "slots": {"site": "facebook", "page": "registration"}, "group": "goto-reg-en", "synthetic": true}
+{"text": "gmail registration", "lang": "english", "action": "goto", "target": "gmail registration", "place": "kelik-browser", "slots": {"site": "gmail", "page": "registration"}, "group": "goto-reg-en", "synthetic": true}
+{"text": "instagram registration", "lang": "english", "action": "goto", "target": "instagram registration", "place": "kelik-browser", "slots": {"site": "instagram", "page": "registration"}, "group": "goto-reg-en", "synthetic": true}
+{"text": "youtube registration", "lang": "english", "action": "goto", "target": "youtube registration", "place": "kelik-browser", "slots": {"site": "youtube", "page": "registration"}, "group": "goto-reg-en", "synthetic": true}
+{"text": "tiktok registration", "lang": "english", "action": "goto", "target": "tiktok registration", "place": "kelik-browser", "slots": {"site": "tiktok", "page": "registration"}, "group": "goto-reg-en", "synthetic": true}
+{"text": "click subscribe button karo", "lang": "mixed", "action": "click", "target": "subscribe", "place": "kelik-browser", "slots": {"element": "subscribe"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein subscribe button par click karo", "lang": "roman-urdu", "action": "click", "target": "subscribe", "place": "kelik-browser", "slots": {"element": "subscribe", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click sign in karo", "lang": "mixed", "action": "click", "target": "sign in", "place": "kelik-browser", "slots": {"element": "sign in"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein sign in par click karo", "lang": "roman-urdu", "action": "click", "target": "sign in", "place": "kelik-browser", "slots": {"element": "sign in", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click live karo", "lang": "mixed", "action": "click", "target": "live", "place": "kelik-browser", "slots": {"element": "live"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein live par click karo", "lang": "roman-urdu", "action": "click", "target": "live", "place": "kelik-browser", "slots": {"element": "live", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click koi bhi video karo", "lang": "mixed", "action": "click", "target": "any video", "place": "kelik-browser", "slots": {"element": "any video"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein koi bhi video par click karo", "lang": "roman-urdu", "action": "click", "target": "any video", "place": "kelik-browser", "slots": {"element": "any video", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click pehli video karo", "lang": "mixed", "action": "click", "target": "first video", "place": "kelik-browser", "slots": {"element": "first video"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein pehli video par click karo", "lang": "roman-urdu", "action": "click", "target": "first video", "place": "kelik-browser", "slots": {"element": "first video", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click login button karo", "lang": "mixed", "action": "click", "target": "login", "place": "kelik-browser", "slots": {"element": "login"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein login button par click karo", "lang": "roman-urdu", "action": "click", "target": "login", "place": "kelik-browser", "slots": {"element": "login", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click search button karo", "lang": "mixed", "action": "click", "target": "search", "place": "kelik-browser", "slots": {"element": "search"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein search button par click karo", "lang": "roman-urdu", "action": "click", "target": "search", "place": "kelik-browser", "slots": {"element": "search", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click play button karo", "lang": "mixed", "action": "click", "target": "play", "place": "kelik-browser", "slots": {"element": "play"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein play button par click karo", "lang": "roman-urdu", "action": "click", "target": "play", "place": "kelik-browser", "slots": {"element": "play", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click bell icon karo", "lang": "mixed", "action": "click", "target": "bell", "place": "kelik-browser", "slots": {"element": "bell"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein bell icon par click karo", "lang": "roman-urdu", "action": "click", "target": "bell", "place": "kelik-browser", "slots": {"element": "bell", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click profile karo", "lang": "mixed", "action": "click", "target": "profile", "place": "kelik-browser", "slots": {"element": "profile"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein profile par click karo", "lang": "roman-urdu", "action": "click", "target": "profile", "place": "kelik-browser", "slots": {"element": "profile", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click settings karo", "lang": "mixed", "action": "click", "target": "settings", "place": "kelik-browser", "slots": {"element": "settings"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein settings par click karo", "lang": "roman-urdu", "action": "click", "target": "settings", "place": "kelik-browser", "slots": {"element": "settings", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click next button karo", "lang": "mixed", "action": "click", "target": "next", "place": "kelik-browser", "slots": {"element": "next"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein next button par click karo", "lang": "roman-urdu", "action": "click", "target": "next", "place": "kelik-browser", "slots": {"element": "next", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click back button karo", "lang": "mixed", "action": "click", "target": "back", "place": "kelik-browser", "slots": {"element": "back"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein back button par click karo", "lang": "roman-urdu", "action": "click", "target": "back", "place": "kelik-browser", "slots": {"element": "back", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click youtube logo karo", "lang": "mixed", "action": "click", "target": "youtube logo", "place": "kelik-browser", "slots": {"element": "youtube logo"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein youtube logo par click karo", "lang": "roman-urdu", "action": "click", "target": "youtube logo", "place": "kelik-browser", "slots": {"element": "youtube logo", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click google play karo", "lang": "mixed", "action": "click", "target": "google play", "place": "kelik-browser", "slots": {"element": "google play"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein google play par click karo", "lang": "roman-urdu", "action": "click", "target": "google play", "place": "kelik-browser", "slots": {"element": "google play", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "click download button karo", "lang": "mixed", "action": "click", "target": "download", "place": "kelik-browser", "slots": {"element": "download"}, "group": "click-mx-1", "synthetic": true}
+{"text": "youtube mein download button par click karo", "lang": "roman-urdu", "action": "click", "target": "download", "place": "kelik-browser", "slots": {"element": "download", "site": "youtube"}, "group": "click-ru-site", "synthetic": true}
+{"text": "facebook ka form bharo", "lang": "roman-urdu", "action": "type", "target": "form", "place": "kelik-browser", "slots": {"form": true, "site": "facebook"}, "group": "type-form-site", "synthetic": true}
+{"text": "gmail ka form bharo", "lang": "roman-urdu", "action": "type", "target": "form", "place": "kelik-browser", "slots": {"form": true, "site": "gmail"}, "group": "type-form-site", "synthetic": true}
+{"text": "instagram ka form bharo", "lang": "roman-urdu", "action": "type", "target": "form", "place": "kelik-browser", "slots": {"form": true, "site": "instagram"}, "group": "type-form-site", "synthetic": true}
+{"text": "chrome mein jao aur form fill karo", "lang": "roman-urdu", "action": "type", "target": "form", "place": "chrome", "slots": {"form": true}, "group": "type-trap-2", "synthetic": true}
+{"text": "search dhoom", "lang": "english", "action": "search", "target": "dhoom", "place": "kelik-browser", "slots": {"query": "dhoom"}, "group": "search-en-1", "synthetic": true}
+{"text": "dhoom تلاش کرو", "lang": "urdu", "action": "search", "target": "dhoom", "place": "kelik-browser", "slots": {"query": "dhoom"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search imran khan", "lang": "english", "action": "search", "target": "imran khan", "place": "kelik-browser", "slots": {"query": "imran khan"}, "group": "search-en-1", "synthetic": true}
+{"text": "imran khan تلاش کرو", "lang": "urdu", "action": "search", "target": "imran khan", "place": "kelik-browser", "slots": {"query": "imran khan"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search best hotel lahore", "lang": "english", "action": "search", "target": "best hotel lahore", "place": "kelik-browser", "slots": {"query": "best hotel lahore"}, "group": "search-en-1", "synthetic": true}
+{"text": "best hotel lahore تلاش کرو", "lang": "urdu", "action": "search", "target": "best hotel lahore", "place": "kelik-browser", "slots": {"query": "best hotel lahore"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search cricket match live", "lang": "english", "action": "search", "target": "cricket match live", "place": "kelik-browser", "slots": {"query": "cricket match live"}, "group": "search-en-1", "synthetic": true}
+{"text": "cricket match live تلاش کرو", "lang": "urdu", "action": "search", "target": "cricket match live", "place": "kelik-browser", "slots": {"query": "cricket match live"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search biryani recipe", "lang": "english", "action": "search", "target": "biryani recipe", "place": "kelik-browser", "slots": {"query": "biryani recipe"}, "group": "search-en-1", "synthetic": true}
+{"text": "biryani recipe تلاش کرو", "lang": "urdu", "action": "search", "target": "biryani recipe", "place": "kelik-browser", "slots": {"query": "biryani recipe"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search karachi weather", "lang": "english", "action": "search", "target": "karachi weather", "place": "kelik-browser", "slots": {"query": "karachi weather"}, "group": "search-en-1", "synthetic": true}
+{"text": "karachi weather تلاش کرو", "lang": "urdu", "action": "search", "target": "karachi weather", "place": "kelik-browser", "slots": {"query": "karachi weather"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search psl highlights", "lang": "english", "action": "search", "target": "psl highlights", "place": "kelik-browser", "slots": {"query": "psl highlights"}, "group": "search-en-1", "synthetic": true}
+{"text": "psl highlights تلاش کرو", "lang": "urdu", "action": "search", "target": "psl highlights", "place": "kelik-browser", "slots": {"query": "psl highlights"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search sasta mobile", "lang": "english", "action": "search", "target": "sasta mobile", "place": "kelik-browser", "slots": {"query": "sasta mobile"}, "group": "search-en-1", "synthetic": true}
+{"text": "sasta mobile تلاش کرو", "lang": "urdu", "action": "search", "target": "sasta mobile", "place": "kelik-browser", "slots": {"query": "sasta mobile"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search driving school manchester", "lang": "english", "action": "search", "target": "driving school manchester", "place": "kelik-browser", "slots": {"query": "driving school manchester"}, "group": "search-en-1", "synthetic": true}
+{"text": "driving school manchester تلاش کرو", "lang": "urdu", "action": "search", "target": "driving school manchester", "place": "kelik-browser", "slots": {"query": "driving school manchester"}, "group": "search-ur-1", "synthetic": true}
+{"text": "search nawaz sharif news", "lang": "english", "action": "search", "target": "nawaz sharif news", "place": "kelik-browser", "slots": {"query": "nawaz sharif news"}, "group": "search-en-1", "synthetic": true}
+{"text": "nawaz sharif news تلاش کرو", "lang": "urdu", "action": "search", "target": "nawaz sharif news", "place": "kelik-browser", "slots": {"query": "nawaz sharif news"}, "group": "search-ur-1", "synthetic": true}
+{"text": "searh facebook", "lang": "mixed", "action": "search", "target": "facebook", "place": "kelik-browser", "slots": {"query": "facebook"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh google", "lang": "mixed", "action": "search", "target": "google", "place": "kelik-browser", "slots": {"query": "google"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh instagram", "lang": "mixed", "action": "search", "target": "instagram", "place": "kelik-browser", "slots": {"query": "instagram"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh gmail", "lang": "mixed", "action": "search", "target": "gmail", "place": "kelik-browser", "slots": {"query": "gmail"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh tiktok", "lang": "mixed", "action": "search", "target": "tiktok", "place": "kelik-browser", "slots": {"query": "tiktok"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh netflix", "lang": "mixed", "action": "search", "target": "netflix", "place": "kelik-browser", "slots": {"query": "netflix"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh spotify", "lang": "mixed", "action": "search", "target": "spotify", "place": "kelik-browser", "slots": {"query": "spotify"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh whatsapp web", "lang": "mixed", "action": "search", "target": "whatsapp web", "place": "kelik-browser", "slots": {"query": "whatsapp web"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "searh x", "lang": "mixed", "action": "search", "target": "x", "place": "kelik-browser", "slots": {"query": "x"}, "group": "search-site-misspell", "synthetic": true}
+{"text": "page neeche karo", "lang": "roman-urdu", "action": "scroll", "target": "page", "place": "kelik-browser", "slots": {"direction": "down"}, "group": "scroll-ru2-down", "synthetic": true}
+{"text": "صفحہ نیچے کرو", "lang": "urdu", "action": "scroll", "target": "page", "place": "kelik-browser", "slots": {"direction": "down"}, "group": "scroll-ur-down", "synthetic": true}
+{"text": "scroll down karo", "lang": "mixed", "action": "scroll", "target": "page", "place": "kelik-browser", "slots": {"direction": "down"}, "group": "scroll-mx-down", "synthetic": true}
+{"text": "صفحہ اوپر کرو", "lang": "urdu", "action": "scroll", "target": "page", "place": "kelik-browser", "slots": {"direction": "up"}, "group": "scroll-ur-up", "synthetic": true}
+{"text": "mere chrome mein upar scroll karo", "lang": "roman-urdu", "action": "scroll", "target": "page", "place": "chrome", "slots": {"direction": "up"}, "group": "scroll-chrome-up", "synthetic": true}
+{"text": "dhoom mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "dhoom", "place": "chrome", "slots": {"song": "dhoom"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "dhoom play karo", "lang": "mixed", "action": "play", "target": "dhoom", "place": "kelik-browser", "slots": {"song": "dhoom"}, "group": "play-mx-1", "synthetic": true}
+{"text": "tum hi ho mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "tum hi ho", "place": "chrome", "slots": {"song": "tum hi ho"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "tum hi ho play karo", "lang": "mixed", "action": "play", "target": "tum hi ho", "place": "kelik-browser", "slots": {"song": "tum hi ho"}, "group": "play-mx-1", "synthetic": true}
+{"text": "pasoori mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "pasoori", "place": "chrome", "slots": {"song": "pasoori"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "pasoori play karo", "lang": "mixed", "action": "play", "target": "pasoori", "place": "kelik-browser", "slots": {"song": "pasoori"}, "group": "play-mx-1", "synthetic": true}
+{"text": "coke studio mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "coke studio", "place": "chrome", "slots": {"song": "coke studio"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "coke studio play karo", "lang": "mixed", "action": "play", "target": "coke studio", "place": "kelik-browser", "slots": {"song": "coke studio"}, "group": "play-mx-1", "synthetic": true}
+{"text": "arijit singh mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "arijit singh", "place": "chrome", "slots": {"song": "arijit singh"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "arijit singh play karo", "lang": "mixed", "action": "play", "target": "arijit singh", "place": "kelik-browser", "slots": {"song": "arijit singh"}, "group": "play-mx-1", "synthetic": true}
+{"text": "atif aslam mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "atif aslam", "place": "chrome", "slots": {"song": "atif aslam"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "atif aslam play karo", "lang": "mixed", "action": "play", "target": "atif aslam", "place": "kelik-browser", "slots": {"song": "atif aslam"}, "group": "play-mx-1", "synthetic": true}
+{"text": "purana gaana mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "purana gaana", "place": "chrome", "slots": {"song": "purana gaana"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "purana gaana play karo", "lang": "mixed", "action": "play", "target": "purana gaana", "place": "kelik-browser", "slots": {"song": "purana gaana"}, "group": "play-mx-1", "synthetic": true}
+{"text": "naat mere chrome mein chalao", "lang": "roman-urdu", "action": "play", "target": "naat", "place": "chrome", "slots": {"song": "naat"}, "group": "play-ru-chrome", "synthetic": true}
+{"text": "naat play karo", "lang": "mixed", "action": "play", "target": "naat", "place": "kelik-browser", "slots": {"song": "naat"}, "group": "play-mx-1", "synthetic": true}
+{"text": "youtube par koi gaana laga do", "lang": "roman-urdu", "action": "play", "target": "song", "place": "kelik-browser", "slots": {"song": "any", "site": "youtube"}, "group": "play-trap-5", "synthetic": true}
+{"text": "password bhi tum likh doge", "lang": "roman-urdu", "action": "ask", "target": "password", "place": "none", "slots": {"reason": "password"}, "group": "ask-0", "synthetic": true}
+{"text": "پاس ورڈ بھی لکھ دوں", "lang": "urdu", "action": "ask", "target": "password", "place": "none", "slots": {"reason": "password"}, "group": "ask-12", "synthetic": true}
+{"text": "وہ والا کھولو", "lang": "urdu", "action": "ask", "target": "ambiguous", "place": "none", "slots": {"reason": "ambiguous"}, "group": "ask-13", "synthetic": true}
+{"text": "konsa wala kholun chrome wala ya kelik wala", "lang": "roman-urdu", "action": "ask", "target": "ambiguous", "place": "none", "slots": {"reason": "ambiguous"}, "group": "ask-14", "synthetic": true}
+{"text": "mera chrome hang ho raha hai", "lang": "roman-urdu", "action": "none", "target": "none", "place": "none", "slots": {}, "group": "none-5", "synthetic": true}
+{"text": "do you use chrome", "lang": "english", "action": "none", "target": "none", "place": "none", "slots": {}, "group": "none-7", "synthetic": true}
+{"text": "تم کروم استعمال کرتے ہو", "lang": "urdu", "action": "none", "target": "none", "place": "none", "slots": {}, "group": "none-10", "synthetic": true}
+{"text": "who are you", "lang": "english", "action": "none", "target": "none", "place": "none", "slots": {}, "group": "none-14", "synthetic": true}
+{"text": "cursor nazar nahi aa raha", "lang": "roman-urdu", "action": "none", "target": "none", "place": "none", "slots": {}, "group": "none-19", "synthetic": true}
+{"text": "excel کھولو", "lang": "urdu", "action": "open-app", "target": "excel", "place": "pc", "slots": {"app": "excel"}, "group": "app2-ur", "synthetic": true}
+{"text": "powerpoint کھولو", "lang": "urdu", "action": "open-app", "target": "powerpoint", "place": "pc", "slots": {"app": "powerpoint"}, "group": "app2-ur", "synthetic": true}
+{"text": "photoshop کھولو", "lang": "urdu", "action": "open-app", "target": "photoshop", "place": "pc", "slots": {"app": "photoshop"}, "group": "app2-ur", "synthetic": true}
+{"text": "spotify app کھولو", "lang": "urdu", "action": "open-app", "target": "spotify app", "place": "pc", "slots": {"app": "spotify app"}, "group": "app2-ur", "synthetic": true}
+{"text": "whatsapp کھولو", "lang": "urdu", "action": "open-app", "target": "whatsapp", "place": "pc", "slots": {"app": "whatsapp"}, "group": "app2-ur", "synthetic": true}
+{"text": "telegram کھولو", "lang": "urdu", "action": "open-app", "target": "telegram", "place": "pc", "slots": {"app": "telegram"}, "group": "app2-ur", "synthetic": true}
+{"text": "zoom کھولو", "lang": "urdu", "action": "open-app", "target": "zoom", "place": "pc", "slots": {"app": "zoom"}, "group": "app2-ur", "synthetic": true}
+{"text": "vlc کھولو", "lang": "urdu", "action": "open-app", "target": "vlc", "place": "pc", "slots": {"app": "vlc"}, "group": "app2-ur", "synthetic": true}
+{"text": "camera کھولو", "lang": "urdu", "action": "open-app", "target": "camera", "place": "pc", "slots": {"app": "camera"}, "group": "app2-ur", "synthetic": true}
+{"text": "photos کھولو", "lang": "urdu", "action": "open-app", "target": "photos", "place": "pc", "slots": {"app": "photos"}, "group": "app2-ur", "synthetic": true}
+{"text": "dhoom کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "dhoom", "place": "kelik-browser", "slots": {"song": "dhoom"}, "group": "play2-ur", "synthetic": true}
+{"text": "tum hi ho کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "tum hi ho", "place": "kelik-browser", "slots": {"song": "tum hi ho"}, "group": "play2-ur", "synthetic": true}
+{"text": "pasoori کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "pasoori", "place": "kelik-browser", "slots": {"song": "pasoori"}, "group": "play2-ur", "synthetic": true}
+{"text": "coke studio کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "coke studio", "place": "kelik-browser", "slots": {"song": "coke studio"}, "group": "play2-ur", "synthetic": true}
+{"text": "arijit singh کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "arijit singh", "place": "kelik-browser", "slots": {"song": "arijit singh"}, "group": "play2-ur", "synthetic": true}
+{"text": "atif aslam کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "atif aslam", "place": "kelik-browser", "slots": {"song": "atif aslam"}, "group": "play2-ur", "synthetic": true}
+{"text": "purana gaana کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "purana gaana", "place": "kelik-browser", "slots": {"song": "purana gaana"}, "group": "play2-ur", "synthetic": true}
+{"text": "naat کا گانا چلاؤ", "lang": "urdu", "action": "play", "target": "naat", "place": "kelik-browser", "slots": {"song": "naat"}, "group": "play2-ur", "synthetic": true}

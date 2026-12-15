@@ -106,6 +106,9 @@ export function conversationReply(text: string): string {
 export function isConversationTalk(text: string): boolean {
   const low = String(text ?? "").toLowerCase();
   if (/\b(kholo|band karo|chalao|search karo|website banao|click|likho)\b/i.test(low)) return false;
+  // Chrome named with a real action is a command with Chrome
+  // as destination ("mere chrome pe form fill karo"), not talk.
+  if (/\bchrome\b/i.test(low) && /\b(play|search|click|fill|bhar|chalao|subscribe|type|form)\b/i.test(low)) return false;
   return /\b(shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|i am happy|i'm happy|good news)\b/i.test(low)
     || /شکریہ|اداس|تھک گیا|خوش ہوں|لطیفہ/.test(String(text ?? ""));
 }

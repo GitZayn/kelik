@@ -8,6 +8,25 @@
  * everything; user takeover in the tab also pauses clicks.
  */
 const BRIDGE = "http://127.0.0.1:47653";
+// Sub-frame unified snapshots (all-frames effort): tabId ->
+// Map(frameId -> page). Merged into read-page so the brain sees
+// ONE eID list, same format as Kelik Browser.
+const frameSnapshots = new Map();
+function mergeFrameSnapshots(main, frames) {
+  if (!main || !frames.length) return main;
+  const all = [];
+  const pushAll = (page, frameId) => {
+    for (const el of page.elements || []) {
+      all.push({ ...el, frame: frameId === 0 ? (el.frame || "main") : "iframe",
+        frameId, frameElementId: el.id });
+    }
+  };
+  pushAll(main, 0);
+  for (const f of frames) pushAll(f.page, f.frameId);
+  const elements = all.slice(0, 80).map((el, i) => ({ ...el, id: `e${i + 1}` }));
+  return { ...main, elements, totalElements: all.length,
+    truncated: all.length > elements.length };
+}
 let polling = false;
 let stopped = false;
 
@@ -37,8 +56,15 @@ async function activeTab() {
 async function runInTab(command) {
   if (command.type === "open-url") {
     const tab = await activeTab();
-    if (tab && tab.id != null && /^https?:/.test(tab.url || "")) {
-      await chrome.tabs.update(tab.id, { url: command.url, active: true });
+    // Reuse the existing tab/window (even a new-tab page):
+    // creating a fresh tab per command was part of the
+    // "Chrome opens unlimited times" loop. Only create when
+    // there is genuinely no tab at all.
+    if (tab && tab.id != null) {
+      if (tab.url !== command.url)
+        await chrome.tabs.update(tab.id, { url: command.url, active: true });
+      else if (tab.windowId != null)
+        await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
     } else {
       await chrome.tabs.create({ url: command.url, active: true });
     }
@@ -51,6 +77,23 @@ async function runInTab(command) {
     return { ok: false, error: "Kelik cannot work on this Chrome page. Open a normal website tab first." };
   }
   try {
+    if (command.type === "read-page") {
+      // Ask sub-frames to refresh, give them a moment, then merge.
+      try { await chrome.tabs.sendMessage(tab.id, { kelikRefreshFrame: true }); } catch {}
+      await new Promise((r) => setTimeout(r, 450));
+      const main = await chrome.tabs.sendMessage(tab.id, { kelikCommand: true, command });
+      if (main && main.ok && main.page) {
+        const frames = [...(frameSnapshots.get(tab.id) || new Map()).entries()]
+          .map(([frameId, page]) => ({ frameId, page }));
+        main.page = mergeFrameSnapshots(main.page, frames);
+      }
+      return main;
+    }
+    if (command.type === "click" && command.frameId) {
+      return await chrome.tabs.sendMessage(tab.id,
+        { kelikCommand: true, command: { ...command, __frameTargeted: true } },
+        { frameId: command.frameId });
+    }
     return await chrome.tabs.sendMessage(tab.id, { kelikCommand: true, command });
   } catch (e) {
     // A navigating click closes the message port before replying.
@@ -63,7 +106,7 @@ async function runInTab(command) {
     // Content script not in this tab yet (opened before install):
     // inject once, then retry.
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] });
       return await chrome.tabs.sendMessage(tab.id, { kelikCommand: true, command });
     } catch {
       return { ok: false, error: `Kelik could not reach this tab. Reload the page once, then ask again. (${String((e && e.message) || e).slice(0, 120)})` };
@@ -93,12 +136,18 @@ async function pollLoop() {
   polling = false;
 }
 
+chrome.tabs.onRemoved.addListener((tabId) => frameSnapshots.delete(tabId));
 chrome.runtime.onInstalled.addListener(() => { pollLoop(); });
 chrome.runtime.onStartup.addListener(() => { pollLoop(); });
 pollLoop();
 
 // Popup messages: pair / status / stop / resume / disconnect.
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.kelikFrameSnapshot === true && sender.tab && sender.frameId) {
+    if (!frameSnapshots.has(sender.tab.id)) frameSnapshots.set(sender.tab.id, new Map());
+    frameSnapshots.get(sender.tab.id).set(sender.frameId, msg.page);
+    return false;
+  }
   (async () => {
     try {
       if (msg.type === "kelik-status") {

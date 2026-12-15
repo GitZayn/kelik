@@ -63,9 +63,9 @@ for (const entry of ENTRIES) {
 function importsOf(file) {
   const source = readFileSync(file, "utf8");
   const found = [];
-  const pattern = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
+  const pattern = /^\s*(?:import|export)[^\n;]*?from\s+["']([^"']+)["']|^\s*import\s*\(\s*["']([^"']+)["']|^\s*import\s+["']([^"']+)["']/gm;
   let match;
-  while ((match = pattern.exec(source)) !== null) found.push(match[1]);
+  while ((match = pattern.exec(source)) !== null) { const spec = match[1] ?? match[2] ?? match[3]; if (spec && !spec.includes("${")) found.push(spec); } // generated-code import strings are not real imports
   return found;
 }
 
@@ -79,7 +79,7 @@ function importsOf(file) {
 // registry installer, and Studio server modules other than the
 // pure shop/ops models. Pruning them (instead of shimming) keeps
 // the browser lib honest: nothing here pretends to work offline.
-const PRUNED_PREFIXES = ["mcp/", "lsp/", "figma/", "plugins-sdk/"];
+const PRUNED_PREFIXES = ["mcp/", "lsp/", "figma/", "plugins-sdk/", "agent/"]; // agent = desktop/voice Node code, Studio never calls it
 const PRUNED_FILES = new Set(["registry.js"]);
 const STUDIO_BROWSER_FILES = new Set([
   "studio/shop.js", "studio/ops.js", "studio/inbox.js", "studio/versions.js", "studio/head-footer-pure.js", "studio/badge-pure.js",
@@ -289,7 +289,7 @@ const PATCHES = {
       .split("\n")
       .filter(
         (line) =>
-          !/from\s+"\.\/(mcp|lsp|figma|plugins-sdk)\//.test(line) &&
+          !/from\s+"\.\/(mcp|lsp|figma|plugins-sdk|agent)\//.test(line) &&
           // Keep in step with STUDIO_BROWSER_FILES above: stripping an
           // export app.js imports (theme-apply.js) kills the whole
           // hosted Studio module at load — live shell, no app.

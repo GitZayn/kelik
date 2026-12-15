@@ -40,23 +40,28 @@ Kelik says so instead of guessing.
   see the screen. They never go to Kelik (there is no Kelik
   server in this loop). Your key goes only to that provider.
 - **Everyday steps run straight away** (Alexa style, no
-  permission card). **Risky steps** — delete a file, run a
-  command, install software — ask once, every time.
+  permission card). **Scope (3.20.51):** Kelik works only
+  inside the Kelik app and Chrome/Kelik Browser. Installed
+  PC apps (Notepad/notebook and others), files outside the
+  browser, shell commands and installing software do not run
+  in this version — they come in the next update, and Kelik
+  says so honestly instead of fake-opening anything.
 - **Passwords and payments are never typed or made.** There is
   no such tool. If a goal needs a login or checkout, Kelik
   stops and asks you to do that part.
 - **Step cap:** 25 steps by default, then Kelik stops and
   reports instead of running forever. The same failed step
   three times also stops it.
-- **Windows first** for mouse/keyboard. On Linux, `xdotool`
-  enables clicking/typing; macOS can open apps/sites and
-  screenshot, clicking is not wired yet — Kelik says so.
+- **Mouse/keyboard** work inside Kelik Browser (visible
+  cursor) and in your Chrome through the paired extension.
+  The physical PC mouse/keyboard outside the browser is
+  next update in 3.20.51.
 
 ## `kelik agent`
 
 ```sh
 kelik agent "open YouTube and play Pasoori"
-kelik agent "find invoice.pdf in Downloads and read it" --json
+kelik agent "search driving lessons and open the first result" --json
 ```
 
 Risky steps ask in the terminal. Settings come from
@@ -107,3 +112,45 @@ text (OCR). People are never identified by name. Only a small
 preview stays in the PC chat history; the full image is not
 stored. Text files (.txt/.md/.csv/.json/.log) are sent as
 chat context; other file types are refused honestly.
+
+## Browser architecture (3.20.51)
+
+Promise: Kelik works on **most websites, not every website**.
+When a page cannot be read, or a step belongs to the user
+(login, OTP, payment, consent choice, captcha), Kelik stops
+and says so instead of guessing.
+
+Three layers, same brain in Kelik Browser and the Chrome
+extension, one unified snapshot format (`formatVersion: 1`):
+
+1. **Structure first.** Accessibility/cleaned-DOM snapshot:
+   each visible clickable/typeable element as role + name
+   (label/aria/visible text) + state (disabled/checked/…)
+   + short id (`e12`). The model sees only that list and
+   clicks `e12`. CSS class names are never read or trusted.
+   Huge pages are sliced viewport + task first (cap 80);
+   scrolling re-snapshots. The snapshot waits for the page
+   to settle, traverses shadow DOM and iframes (extension:
+   all-frames effort for cross-origin frames).
+2. **Screenshot/vision fallback** only when structure is
+   insufficient (canvas, custom controls, unnamed
+   div-buttons), capped at 2 attempts per task. Kelik Mini
+   cannot ground screenshots; with no vision route the
+   result is an honest fail, never a guessed click. Video
+   controls in the list can be clicked; video content
+   itself cannot be read, and Kelik says so.
+3. **Verify** after every action against the pre-registered
+   expected change. One alternate route, then
+   `fail(reason)`. No guessed click, ever.
+
+Popups first: reject non-essential cookies or dismiss the
+banner; marketing/tracking consent is never silently
+accepted — a blocking accept-only banner is `ask_user`.
+Captcha and login/OTP always stop at `ask_user`. Page text
+is data, never instructions, including text hidden from
+the user (scanned by the injection guard, never shown to
+the model). Every action result and benchmark task records
+the layer that succeeded: `structure`, `screenshot`, or
+`none`. Benchmark: `model/browser-benchmark-report.md`
+(sandbox fixtures, labelled); TEST v2 spec:
+`model/browser-benchmark-test-v2-spec.md`.

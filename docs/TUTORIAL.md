@@ -680,3 +680,44 @@ you see stay clean and plain; the technical detail goes to a
 redacted local error log instead. New accounts confirm a six-digit code sent to their email, and
 forgot password sends a reset code the same way. Kelik Mini is
 now v6.4.
+
+## 29. New in 3.20.51: browser fixes and Thursday learning
+
+Install 3.20.51 over your old version — settings, chats and login
+stay. Saying Chrome in a command now means the place, not the
+action: "mere chrome pe form bharo" fills the form in your Chrome
+with Kelik's visible cursor, field by field, and stops at the
+password for you; only "open Chrome" just opens Chrome. Click
+Subscribe, Sign in, any video or Live, search YouTube, type in
+the search box, and Facebook registration all route correctly.
+Learning now changes behaviour: a failed command retries a
+different way once, a correction applies next time, and "repeat
+yesterday's work" replays yesterday's successful steps. Replies
+stay clean — no raw computer text in dialogs.
+
+Scope in 3.20.51: Kelik works inside the Kelik app and
+Chrome/Kelik Browser only. "Open Chrome" opens Chrome once and
+reuses the same window; form filling uses the page already in
+front of you and never reopens Chrome. If the Chrome extension
+is off or not paired, browser work happens in Kelik Browser and
+Kelik says so. Installed PC apps (Notepad/notebook and others),
+files outside the browser and shell commands do not run in
+this version — Kelik replies honestly that they come in the
+next update ("ye abhi nahi chalega, next update mein ayega").
+
+Thursday learning is new, optional, and OFF by default. Only if
+you turn it on in Settings, masked chat text (passwords, codes,
+cards, emails and phone numbers removed first) is saved in your
+Kelik account. Every Thursday it is used to train Kelik Mini,
+then the raw chats are deleted from the database — kept at most
+14 days. Turn it off and delete pending chats any time in the
+same Settings screen. A new Mini only ships if it measures
+better than the current one; nothing is trained from your chats
+while the toggle is off.
+
+## 28. New in 3.20.50: desktop starts, camera answers
+
+The desktop app starts reliably with every runtime file included.
+Camera questions such as "how many fingers are these" answer from
+the camera, never from internet search. Owner questions answer
+directly with a source.

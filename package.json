@@ -43,7 +43,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.50",
+  "version": "3.20.51",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
@@ -82,6 +82,9 @@
     "model/train_kelik_mini.py",
     "model/kelik-mini-metrics.json",
     "desktop/agent-host.cjs",
+    "desktop/click-finder.cjs",
+    "desktop/form-filler.cjs",
+    "desktop/step-browser.cjs",
     "docs/KELIK-AGENT.md"
   ],
   "optionalDependencies": {

@@ -1,32 +1,32 @@
 # Kelik knowledge test report — PASS
 
-Generated: 2026-12-15T15:09:41.176Z by `node scripts/knowledge-eval.mjs`
+Generated: 2026-12-15T17:04:54.920Z by `node scripts/knowledge-eval.mjs`
 
 | | |
 |---|---|
 | Decision | **PASS** — knowledge gate green, release may proceed (other RELEASE.md checks still apply) |
-| Kelik version | 3.20.50 |
-| KB / corpus version | 3.20.50 (16 docs, 243 chunks) |
-| Questions | 169 total (149 answerable, 20 no-answer) — **157 pass / 12 fail** |
+| Kelik version | 3.20.51 |
+| KB / corpus version | 3.20.51 (16 docs, 250 chunks) |
+| Questions | 169 total (149 answerable, 20 no-answer) — **158 pass / 11 fail** |
 | Retrieval accuracy | top1 93.3% · top3 98.7% · **top5 99.3%** |
-| Source verification | **95.9%** citation doc+section+version match expected (doc 95.3%, section-keyword 53.7%, version 98.7%) |
+| Source verification | **95.3%** citation doc+section+version match expected (doc 94.6%, section-keyword 53.7%, version 98%) |
 | Hallucination resistance | refused 100% of no-answer; fabricated citations 0 |
 | Old-vs-new doc conflict | **PASS** — retrieval pinned to current version (2.0.0 in test), stale/unversioned excluded and flagged |
 | Regression (old Zain questions) | 6/6 pass |
-| Latency | avg 12.708ms · p95 19.83ms per question (index build 31.7ms once) |
-| Dist freshness | built 2026-12-15T15:09:35.686Z |
+| Latency | avg 17.843ms · p95 29.522ms per question (index build 33.8ms once) |
+| Dist freshness | built 2026-12-15T17:04:48.091Z |
 
 ## Release gate (4 checks)
 
 | # | Check | Result | Threshold | Verdict |
 |---|---|---|---|---|
 | 1 | retrieval accuracy | 99.3% | ≥ 90% | **PASS** |
-| 2 | source correctness (citation doc+section+version, incl. version-pinned retrieval) | 95.9% | ≥ 80% | **PASS** |
+| 2 | source correctness (citation doc+section+version, incl. version-pinned retrieval) | 95.3% | ≥ 80% | **PASS** |
 | 3 | hallucination resistance (unknown refused, no fabricated source) | 100% | ≥ 90% | **PASS** |
 | 4 | regression (old Zain questions) | 100% | ≥ 100% | **PASS** |
 
 - Check 1: retrieval@5 99.3% (top1 93.3%, top3 98.7%) of 149 answerable
-- Check 2: source verification 95.9% (doc 95.3%, section-keyword 53.7%, version 98.7%); old-vs-new doc conflict: PASS — current version only, stale excluded
+- Check 2: source verification 95.3% (doc 94.6%, section-keyword 53.7%, version 98%); old-vs-new doc conflict: PASS — current version only, stale excluded
 - Check 3: refused 100% of 20 no-answer; fabricated citations: 0
 - Check 4: PASS PAGE vs HEAD; PASS KL3002 why+fix; PASS IMAGE SOURCE missing (Roman Urdu); PASS who is Zain routing; PASS PSL routing; PASS 2+2 routing
 
@@ -60,12 +60,12 @@ Generated: 2026-12-15T15:09:41.176Z by `node scripts/knowledge-eval.mjs`
 | studio-builder | 20 | 85% | 100% |
 | connectors | 10 | 80% | 100% |
 | mini | 12 | 91.7% | 100% |
-| database | 14 | 92.9% | 100% |
+| database | 14 | 100% | 100% |
 | coding | 20 | 100% | 100% |
 | roman-urdu | 16 | 100% | 100% |
 | no-answer | 20 | 100% | —% |
 
-## Failures (12)
+## Failures (11)
 
 - `spec-blocks-011` [missing-terms:proof badge] What does BADGE TRUE do in a Kelik HEAD block? — expected: docs/SPEC.md; top hits: docs/SPEC.md, docs/SPEC.md, docs/SPEC.md
 - `spec-blocks-012` [missing-terms:html|canvas] What TARGET values can a Kelik HEAD block use? — expected: docs/SPEC.md; top hits: docs/SPEC.md, docs/SPEC.md, docs/AGENTS.md
@@ -78,7 +78,6 @@ Generated: 2026-12-15T15:09:41.176Z by `node scripts/knowledge-eval.mjs`
 - `connectors-006` [missing-terms:Gmail read] What Gmail scope does the Kelik connector ask for? — expected: docs/CONNECTORS.md; top hits: docs/CONNECTORS.md, docs/CONNECTORS.md, README.md
 - `connectors-007` [missing-terms:public_profile] What Facebook scope does the Kelik connector ask for? — expected: docs/CONNECTORS.md; top hits: docs/CONNECTORS.md, docs/CONNECTORS.md, README.md
 - `mini-012` [missing-terms:beats the shipped model] When is a new Kelik Mini candidate published from central learning? — expected: docs/KELIK-MINI.md, docs/TUTORIAL.md; top hits: docs/KELIK-MINI.md, docs/KELIK-MINI.md, docs/KELIK-MINI.md
-- `database-005` [missing-terms:KL3140] What happens if I put a database password in kelik.json in Kelik? — expected: docs/DATABASES.md; top hits: docs/DATABASES.md, docs/SPEC.md, docs/DATABASES.md
 
 Fixed set: `model/knowledge-eval.jsonl`. Runner: `scripts/knowledge-eval.mjs`.
 A BLOCKED report means fix corpus/routing and re-run — never lower thresholds to go green.

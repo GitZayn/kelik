@@ -104,3 +104,46 @@ in both Cloudflare and GitHub, the D1 migration
 created. Until those deploy steps are done, sharing fails honestly
 and the bundled Mini keeps working. Fewer than 50 central signals
 means no retrain yet.
+
+## Thursday chat learning (separate opt-in, off by default)
+
+Separate from learning signals, Settings has "Share my chats to
+help train Kelik", off by default. Only with that toggle on and
+logged in, masked chat text (passwords, one-time codes, cards,
+emails and phone numbers removed on the device and again on the
+server; images and camera pictures never) is saved in Kelik
+Accounts on Cloudflare. Every Thursday a training run reviews
+the pending masked chats, builds training examples, trains a
+candidate Mini, and publishes it only if it beats the shipped
+model on the measured gate — a candidate that is not better does
+not replace the shipped model. After the Thursday run the raw
+chats are deleted from the database and the deletion count is
+verified; raw chats are never kept longer than 14 days, even if
+a run fails. Turning the toggle off stops sharing and deletes
+pending chats; "Delete my pending chats" deletes them any time.
+The online brain model is not fine-tuned by this; only Kelik
+Mini candidates train, and prompt or tool improvements are
+proposed in the training report for approval.
+
+## Credits — dataset attribution
+
+Kelik Mini training data and its licences are listed in
+[DATASETS.md](DATASETS.md). In particular:
+
+- **Mind2Web** — OSU NLP Group.
+  https://huggingface.co/datasets/osunlp/Mind2Web
+  "This work is licensed under a Creative Commons Attribution 4.0 International License."
+  Kelik uses derived labels only from the Mind2Web **train** split
+  (1,009 tasks; test splits are never trained on or downloaded):
+  task instruction + action type (CLICK/TYPE/SELECT) + target
+  element name/role patterns, with personal-looking values masked.
+  No raw or cleaned HTML and no screenshots are used in any prompt,
+  test set or shipped file. Kelik is English-primary (Roman Urdu
+  is a bonus, never a gate), and Mind2Web's English derived
+  action-choice patterns are the main external signal for English
+  browser commands; a
+  candidate trained with it ships only if it beats the
+  without-Mind2Web candidate on the measured gate. Lawyer review
+  of this use is still open before any commercial or Play Store
+  release — this credit is attribution, not a legal clearance.
+  Details: `model/mind2web-use-report-2026-12-15.md`.

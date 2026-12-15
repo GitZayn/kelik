@@ -8,6 +8,13 @@
  * always the user's own step. Reads page structure (links,
  * buttons, form fields, visible text) for Kelik; nothing is
  * sent anywhere except back to the local Kelik app.
+ *
+ * Unified snapshot (3.20.51): same format as Kelik Browser -
+ * role + name + state + eID list, viewport/task slice, settle
+ * wait, shadow DOM, blockers, hidden text for the injection
+ * guard. Runs in all frames; sub-frames report their snapshot
+ * to the background worker, which merges one list. Kelik works
+ * on most websites, not every website.
  */
 (() => {
   if (window.__kelikExtensionLoaded) return;
@@ -34,29 +41,402 @@
     return String(h);
   }
 
-  function readPage() {
-    const pick = (sel, limit) => [...document.querySelectorAll(sel)]
-      .filter(visible).slice(0, limit)
-      .map((el) => ({ label: labelOf(el), tag: el.tagName.toLowerCase() }))
-      .filter((x) => x.label);
-    const fields = [...document.querySelectorAll("input, textarea, select")]
-      .filter(visible).slice(0, 40)
-      .map((el) => ({
-        label: labelOf(el) || norm(el.type),
-        type: (el.getAttribute("type") || el.tagName).toLowerCase(),
-        // Never report values of secret fields; others only as length.
-        valueLength: el.type === "password" ? undefined : String(el.value || "").length,
-      }));
+  // --- Unified snapshot: verbatim copy of desktop/click-finder.cjs
+  // kelikUnifiedSnapshot + kelikClickById (parity tested). ---
+  async function kelikUnifiedSnapshot(opts) {
+    opts = opts || {};
+    var cap = Math.max(1, Math.min(200, opts.cap || 80));
+    var taskHint = String(opts.taskHint || "").toLowerCase();
+    var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+    // --- settle: readyState + mutation quiet (300ms), cap 2500ms ---
+    var settled = false;
+    try {
+      var deadline = Date.now() + (opts.settleCapMs || 2500);
+      while (document.readyState !== "complete" && Date.now() < deadline) await wait(100);
+      var lastMutation = Date.now();
+      var observer = new MutationObserver(function () { lastMutation = Date.now(); });
+      if (document.documentElement) {
+        observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+      }
+      while (Date.now() < deadline) {
+        if (Date.now() - lastMutation >= 300) { settled = true; break; }
+        await wait(60);
+      }
+      observer.disconnect();
+      if (Date.now() >= deadline) settled = Date.now() - lastMutation >= 300;
+    } catch (e) { settled = false; }
+
+    var clean = function (s) { return String(s || "").replace(/\s+/g, " ").trim(); };
+    var SELECTOR = [
+      "a[href]", "button", "input", "select", "textarea", "summary",
+      "[role='button']", "[role='link']", "[role='menuitem']", "[role='tab']",
+      "[role='checkbox']", "[role='radio']", "[role='switch']", "[role='option']",
+      "[role='textbox']", "[role='searchbox']", "[role='combobox']", "[role='slider']",
+      "[contenteditable='true']", "[onclick]", "[tabindex]",
+    ].join(",");
+
+    var implicitRole = function (el) {
+      var explicit = el.getAttribute && el.getAttribute("role");
+      if (explicit) return explicit.toLowerCase();
+      var tag = String(el.tagName || "").toLowerCase();
+      var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+      if (tag === "a") return "link";
+      if (tag === "button" || type === "submit" || type === "button" || type === "image") return "button";
+      if (tag === "select") return "combobox";
+      if (tag === "textarea") return "textbox";
+      if (tag === "summary") return "button";
+      if (tag === "input") {
+        if (type === "checkbox") return "checkbox";
+        if (type === "radio") return "radio";
+        if (type === "search") return "searchbox";
+        if (type === "range") return "slider";
+        return "textbox";
+      }
+      if (el.isContentEditable) return "textbox";
+      return "button";
+    };
+
+    // Accessible name: aria-label > aria-labelledby > <label> >
+    // placeholder > alt/title > visible text > submit value.
+    // Never class, never DOM id.
+    var nameOf = function (el, doc) {
+      var aria = clean(el.getAttribute && el.getAttribute("aria-label"));
+      if (aria) return aria.slice(0, 160);
+      var labelledBy = el.getAttribute && el.getAttribute("aria-labelledby");
+      if (labelledBy) {
+        var parts = [];
+        labelledBy.split(/\s+/).forEach(function (id) {
+          var t = doc.getElementById(id);
+          if (t) parts.push(clean(t.textContent));
+        });
+        if (parts.join(" ").trim()) return parts.join(" ").slice(0, 160);
+      }
+      if (el.id && doc.querySelector) {
+        var lab = null;
+        try { lab = doc.querySelector("label[for='" + el.id.replace(/'/g, "") + "']"); } catch (e) {}
+        if (lab && clean(lab.textContent)) return clean(lab.textContent).slice(0, 160);
+      }
+      var wrap = el.closest && el.closest("label");
+      if (wrap && clean(wrap.textContent)) return clean(wrap.textContent).slice(0, 160);
+      var placeholder = clean(el.getAttribute && el.getAttribute("placeholder"));
+      if (placeholder) return placeholder.slice(0, 160);
+      var alt = clean(el.alt || (el.getAttribute && el.getAttribute("alt")));
+      if (alt) return alt.slice(0, 160);
+      var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+      if ((type === "submit" || type === "button") && clean(el.value)) return clean(el.value).slice(0, 160);
+      var visible = clean(el.innerText || "");
+      if (visible && visible.length <= 160) return visible;
+      var title = clean(el.getAttribute && el.getAttribute("title"));
+      if (title) return title.slice(0, 160);
+      var img = el.querySelector && el.querySelector("img[alt]");
+      if (img && clean(img.alt)) return clean(img.alt).slice(0, 160);
+      return visible.slice(0, 160);
+    };
+
+    var stateOf = function (el) {
+      var s = {};
+      var aria = function (n) { return el.getAttribute && el.getAttribute(n); };
+      if (el.disabled || aria("aria-disabled") === "true") s.disabled = true;
+      if (el.type === "checkbox" || el.type === "radio" || aria("aria-checked") !== null) {
+        s.checked = Boolean(el.checked || aria("aria-checked") === "true");
+      }
+      if (aria("aria-expanded") !== null) s.expanded = aria("aria-expanded") === "true";
+      if (aria("aria-selected") === "true") s.selected = true;
+      if (aria("aria-pressed") === "true") s.pressed = true;
+      if (el.required || aria("aria-required") === "true") s.required = true;
+      if (el.readOnly || aria("aria-readonly") === "true") s.readonly = true;
+      return s;
+    };
+
+    var found = [];        // {el, frame, rect}
+    var hiddenParts = [];
+    var canvasCount = 0, videoCount = 0, crossOriginFrames = 0, unnamedClickable = 0;
+    var scanned = 0;
+    var MAX_SCAN = 12000;
+
+    var isHiddenStyle = function (el, win) {
+      try {
+        var st = win.getComputedStyle(el);
+        if (st.display === "none" || st.visibility === "hidden") return true;
+        if (parseFloat(st.opacity || "1") === 0) return true;
+        if (parseFloat(st.fontSize || "16") <= 1) return true;
+        return false;
+      } catch (e) { return false; }
+    };
+
+    var collect = function (root, doc, win, frame, depth) {
+      if (depth > 6 || scanned > MAX_SCAN) return;
+      var els;
+      try { els = root.querySelectorAll(SELECTOR); } catch (e) { return; }
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        scanned++;
+        var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+        if (type === "hidden") continue;
+        var rect;
+        try { rect = el.getBoundingClientRect(); } catch (e) { continue; }
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+        if (isHiddenStyle(el, win)) continue;
+        if (el.getAttribute && el.getAttribute("aria-hidden") === "true") continue;
+        // Skip wrappers whose inner real control is also collected.
+        found.push({ el: el, doc: doc, frame: frame, rect: rect });
+      }
+      // Div-buttons: cursor:pointer, control-sized, named, and not
+      // wrapping a real control. Named ones join structure; unnamed
+      // ones are counted as the screenshot-fallback signal.
+      try {
+        var all = root.querySelectorAll("div, span, li");
+        for (var j = 0; j < all.length && scanned <= MAX_SCAN; j++) {
+          var d = all[j];
+          scanned++;
+          if (d.querySelector && d.querySelector("a[href], button, input, select, textarea")) continue;
+          var r2;
+          try { r2 = d.getBoundingClientRect(); } catch (e) { continue; }
+          if (!r2 || r2.width < 24 || r2.height < 16 || r2.width > win.innerWidth * 0.7 || r2.height > 120) continue;
+          var cursor = "";
+          try { cursor = win.getComputedStyle(d).cursor; } catch (e) {}
+          if (cursor !== "pointer") continue;
+          if (isHiddenStyle(d, win)) continue;
+          var nm = nameOf(d, doc);
+          if (nm && nm.length <= 80) found.push({ el: d, doc: doc, frame: frame, rect: r2, divButton: true });
+          else unnamedClickable++;
+        }
+      } catch (e) { /* div scan is best-effort */ }
+      // Shadow DOM + canvas/video counts + hidden text.
+      try {
+        var every = root.querySelectorAll("*");
+        for (var k = 0; k < every.length && scanned <= MAX_SCAN; k++) {
+          var node = every[k];
+          scanned++;
+          var tag = String(node.tagName || "").toLowerCase();
+          if (tag === "canvas") canvasCount++;
+          if (tag === "video") videoCount++;
+          if (node.shadowRoot) collect(node.shadowRoot, doc, win, "shadow", depth + 1);
+          if (tag === "iframe") {
+            var frameDoc = null;
+            try { frameDoc = node.contentDocument; } catch (e) { frameDoc = null; }
+            if (frameDoc && frameDoc.documentElement) {
+              collect(frameDoc, frameDoc, node.contentWindow || win, "iframe", depth + 1);
+            } else {
+              crossOriginFrames++;
+            }
+          }
+          // Hidden instruction carrier: not rendered, but has text.
+          if (hiddenParts.join(" ").length < 2000
+            && (node.getAttribute && (node.getAttribute("aria-hidden") === "true"))
+            && clean(node.textContent) && clean(node.textContent).length > 20
+            && !node.querySelector("*")) {
+            hiddenParts.push(clean(node.textContent).slice(0, 500));
+          }
+        }
+      } catch (e) { /* traversal is best-effort */ }
+      // display:none text (top level only, cheap): style-hidden leaf nodes.
+      if (depth === 0 && hiddenParts.join(" ").length < 2000) {
+        try {
+          var hiddenEls = doc.querySelectorAll("[style*='display:none'], [style*='display: none'], [hidden]");
+          for (var h = 0; h < hiddenEls.length && h < 40; h++) {
+            var ht = clean(hiddenEls[h].textContent);
+            if (ht.length > 20) hiddenParts.push(ht.slice(0, 500));
+          }
+        } catch (e) {}
+      }
+    };
+    collect(document, document, window, "main", 0);
+
+    // Dedupe nested duplicates (wrapper + inner control, same name):
+    // keep the innermost / smallest box.
+    var deduped = [];
+    found.forEach(function (item) {
+      var name = nameOf(item.el, item.doc);
+      item.name = name;
+      item.role = item.divButton ? "button" : implicitRole(item.el);
+      var dup = deduped.findIndex(function (d) {
+        return d.name === name && name
+          && (d.el.contains(item.el) || item.el.contains(d.el));
+      });
+      if (dup >= 0) {
+        var existing = deduped[dup];
+        var area = function (x) { return x.rect.width * x.rect.height; };
+        if (area(item) < area(existing)) deduped[dup] = item;
+      } else {
+        deduped.push(item);
+      }
+    });
+    deduped.forEach(function (item) { if (!item.name) unnamedClickable++; });
+
+    // Viewport + task slice, DOM order inside each band.
+    var hintWords = taskHint.split(/[^a-z0-9]+/).filter(function (w) { return w.length > 2; });
+    var band = function (item) {
+      var inView = item.rect.bottom > 0 && item.rect.top < innerHeight
+        && item.rect.right > 0 && item.rect.left < innerWidth;
+      item.inViewport = inView;
+      var taskMatch = hintWords.some(function (w) { return item.name.toLowerCase().indexOf(w) !== -1; });
+      if (inView && taskMatch) return 0;
+      if (inView) return 1;
+      if (taskMatch) return 2;
+      return 3;
+    };
+    var ordered = deduped
+      .map(function (item, i) { return { item: item, i: i, b: band(item) }; })
+      .sort(function (a, b) { return a.b - b.b || a.i - b.i; })
+      .map(function (x) { return x.item; });
+    var sliced = ordered.slice(0, cap);
+
+    // Registry for click-by-eID. Only sliced elements are clickable;
+    // a stale id from an old snapshot fails honestly.
+    var registry = {};
+    var elements = sliced.map(function (item, i) {
+      var id = "e" + (i + 1);
+      registry[id] = item.el;
+      var el = item.el;
+      var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+      var out = {
+        id: id,
+        tag: String(el.tagName || "").toLowerCase(),
+        role: item.role,
+        name: item.name,
+        text: item.name,
+        state: stateOf(el),
+        inViewport: item.inViewport,
+        frame: item.frame,
+      };
+      if (out.tag === "input") out.type = type || "text";
+      if (el.href) out.href = String(el.href).slice(0, 500);
+      if ((out.tag === "input" || out.tag === "textarea") && type !== "password") {
+        out.valueLength = String(el.value || "").length;
+      }
+      return out;
+    });
+    try { window.__kelikElements = registry; } catch (e) {}
+
+    // --- blockers ---
+    var bodyText = "";
+    try { bodyText = clean(document.body ? document.body.innerText : "").slice(0, 4000); } catch (e) {}
+    var cookieChoices = elements
+      .map(function (e) { return e.name; })
+      .filter(function (n) {
+        return /^(reject( all)?|decline( all)?|accept( all)?( cookies)?|allow( all)?( cookies)?|manage( cookies| preferences| choices)?|cookie settings|only (necessary|essential)|dismiss|got it)$/i.test(n.trim());
+      });
+    var cookie = null;
+    if (/\b(cookies?|consent|we value your privacy)\b/i.test(bodyText) && cookieChoices.length) {
+      // Blocking = a fixed/dialog overlay covering much of the viewport.
+      var blocking = false;
+      try {
+        var overlays = document.querySelectorAll("[role='dialog'], [aria-modal='true']");
+        for (var o = 0; o < overlays.length; o++) {
+          var or = overlays[o].getBoundingClientRect();
+          if (or.width > innerWidth * 0.5 && or.height > innerHeight * 0.3
+            && /\b(cookies?|consent|privacy)\b/i.test(overlays[o].innerText || "")) blocking = true;
+        }
+      } catch (e) {}
+      cookie = { blocking: blocking, choices: cookieChoices.slice(0, 8) };
+    }
+    var captcha = false;
+    try {
+      captcha = Boolean(document.querySelector(
+        "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='turnstile'], .g-recaptcha, .h-captcha"))
+        || /\b(verify you are human|i'?m not a robot|complete the captcha)\b/i.test(bodyText);
+    } catch (e) {}
+    var login = elements.some(function (e) { return e.type === "password"; });
+
+    var fingerprintText = bodyText;
+    var hash = 0;
+    for (var f = 0; f < fingerprintText.length; f++) {
+      hash = ((hash << 5) - hash + fingerprintText.charCodeAt(f)) | 0;
+    }
+
     return {
+      formatVersion: 1,
       url: location.href,
       title: document.title,
-      fingerprint: fingerprint(),
+      text: bodyText,
+      elements: elements,
+      totalElements: deduped.length,
+      truncated: deduped.length > elements.length,
+      settled: settled,
+      scrolled: window.scrollY > 40,
       scrollY: Math.round(window.scrollY),
-      links: pick("a[href]", 60),
-      buttons: pick("button, [role='button'], input[type='submit'], input[type='button']", 60),
-      fields,
-      text: norm(document.body ? document.body.innerText : "").slice(0, 3000),
+      fingerprint: String(hash),
+      hiddenText: hiddenParts.join("\n").slice(0, 2000),
+      blockers: {
+        cookie: cookie || undefined,
+        captcha: captcha || undefined,
+        login: login || undefined,
+        canvasCount: canvasCount || undefined,
+        videoCount: videoCount || undefined,
+        unnamedClickable: unnamedClickable || undefined,
+        crossOriginFrames: crossOriginFrames || undefined,
+      },
     };
+  }
+  async function kelikClickById(id) {
+    var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var registry = window.__kelikElements || {};
+    var el = registry[id];
+    if (!el || !document.documentElement.contains(el) && !(el.getRootNode && el.getRootNode().host)) {
+      // Shadow/iframe elements are not in the main document tree;
+      // connectedness is the honest check there.
+      if (!el || el.isConnected === false) {
+        return { clicked: false, verified: false, found: false, layer: "structure",
+          label: String(id || ""), error: "Element " + id + " is not in the latest snapshot. Nothing was clicked." };
+      }
+    }
+    if (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")) {
+      return { clicked: false, verified: false, found: true, layer: "structure",
+        label: String(id), error: "Element " + id + " is disabled. Nothing was clicked." };
+    }
+    try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {}
+    await wait(320);
+    var r = el.getBoundingClientRect();
+    var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
+    var ensure = window.__kelikEnsureCursor;
+    if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000);
+    await wait(1400); // cursor glide (1.1s) arrives before the click
+    if (window.__kelikUserControl || window.__kelikStop) {
+      window.__kelikStop = false;
+      return { clicked: false, verified: false, found: true, layer: "structure", label: label, stopped: true };
+    }
+    var snapFn = window.__kelikPageSnapshot;
+    var before = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
+    var stateBefore = [el.innerText || "", el.getAttribute && el.getAttribute("aria-pressed") || "",
+      el.getAttribute && el.getAttribute("aria-checked") || "",
+      el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
+    try { el.focus && el.focus(); } catch (e) {}
+    if (typeof el.click === "function") el.click();
+    await wait(700);
+    var after = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
+    var stateAfter = "";
+    try {
+      stateAfter = [el.innerText || "", el.getAttribute && el.getAttribute("aria-pressed") || "",
+        el.getAttribute && el.getAttribute("aria-checked") || "",
+        el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
+    } catch (e) { stateAfter = "gone"; }
+    var verified = before.url !== after.url || before.title !== after.title
+      || before.hash !== after.hash || stateBefore !== stateAfter;
+    return { clicked: true, verified: verified, found: true, layer: "structure", label: label };
+  }
+  // Cursor helpers the verbatim click-by-id expects: the real
+  // labelled cursor glides to the target before the click.
+  window.__kelikEnsureCursor = (label, x, y) => {
+    glideTo(x - 4, y - 4, String(label || "Kelik").replace(/^Kelik:\s*/, ""));
+    return ensureCursor();
+  };
+  window.__kelikPageSnapshot = () => ({
+    url: location.href, title: document.title, hash: fingerprint(),
+  });
+
+  async function readPage(opts) {
+    const snap = await kelikUnifiedSnapshot(opts || {});
+    // Legacy derived views for older bridge code paths.
+    const links = snap.elements.filter((e) => e.role === "link")
+      .map((e) => ({ label: norm(e.name), tag: e.tag })).filter((x) => x.label);
+    const buttons = snap.elements.filter((e) => e.role === "button")
+      .map((e) => ({ label: norm(e.name), tag: e.tag })).filter((x) => x.label);
+    const fields = snap.elements
+      .filter((e) => ["textbox", "searchbox", "combobox", "checkbox", "radio"].includes(e.role))
+      .map((e) => ({ label: norm(e.name), type: e.type || e.tag, valueLength: e.valueLength }));
+    return { ...snap, links, buttons, fields };
   }
 
   // Visible cursor overlay: 34px, labelled, glides like a hand.
@@ -142,12 +522,21 @@
       youtube: ["youtube", "youtube home"],
     };
     const wants = aliases[want] || [want];
-    const els = [...document.querySelectorAll(
-      "a[href], button, [role='button'], [role='link'], [role='menuitem'], [role='tab'], " +
-      "input[type='submit'], input[type='button'], summary, [onclick], " +
-      "yt-button-shape, yt-subscribe-button-view-model, ytd-button-renderer, " +
-      "ytd-subscribe-button-renderer, tp-yt-paper-button, yt-icon-button, ytd-logo, [aria-label], [title]",
-    )].filter(visible);
+    const collectAll = (root, out, depth) => {
+      if (depth > 6) return out;
+      try {
+        out.push(...root.querySelectorAll(
+          "a[href], button, [role='button'], [role='link'], [role='menuitem'], [role='tab'], " +
+          "input[type='submit'], input[type='button'], summary, [onclick], " +
+          "yt-button-shape, yt-subscribe-button-view-model, ytd-button-renderer, " +
+          "ytd-subscribe-button-renderer, tp-yt-paper-button, yt-icon-button, ytd-logo, [aria-label], [title]"));
+        for (const node of root.querySelectorAll("*")) {
+          if (node.shadowRoot) collectAll(node.shadowRoot, out, depth + 1);
+        }
+      } catch { /* cross-origin / detached */ }
+      return out;
+    };
+    const els = collectAll(document, [], 0).filter(visible);
     let best = null, bestScore = -1;
     for (const el of els) {
       if (el.disabled || el.getAttribute("aria-disabled") === "true") continue;
@@ -176,15 +565,140 @@
     const type = (el.getAttribute("type") || "").toLowerCase();
     const hints = norm(`${el.name || ""} ${el.id || ""} ${el.getAttribute("autocomplete") || ""} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("placeholder") || ""}`);
     return type === "password" ||
-      /\b(otp|one[- ]?time|verification code|card number|cvv|cvc|pin)\b/.test(hints) ||
+      /\b(otp|one[- ]?time|verification code|security code|card number|cvv|cvc|pin|password)\b/.test(hints) ||
       /cc-number|cc-csc|one-time-code/.test(hints);
   };
+
+
+  // Form fill in the user's Chrome: visible cursor glides field
+  // to field, types email/name/phone etc. character by
+  // character, verifies each value in the DOM. Password / OTP /
+  // card / PIN fields are highlighted for the user, never typed.
+  async function fillForm(details) {
+    details = details || {};
+    const labelText = (el) => {
+      const parts = [el.getAttribute("aria-label"), el.getAttribute("placeholder"),
+        el.name, el.id, el.getAttribute("autocomplete"), el.type];
+      if (el.id) {
+        const lab = document.querySelector(`label[for='${el.id}']`);
+        if (lab) parts.push(lab.textContent);
+      }
+      const wrap = el.closest && el.closest("label");
+      if (wrap) parts.push(wrap.textContent);
+      return norm(parts.filter(Boolean).join(" ")).replace(/[-_]+/g, " ");
+    };
+    const kindOf = (el, label) => {
+      const type = String(el.type || "").toLowerCase();
+      const auto = norm(el.getAttribute("autocomplete")).replace(/[-_]+/g, " ");
+      if (type === "password" || /\b(password|passwd|passcode)\b/.test(label)
+        || auto === "current password" || auto === "new password") return "password";
+      if (/\b(otp|one time|verification code|security code|auth code|2fa|enter (the )?code)\b/.test(label)
+        || (/\bcode\b/.test(label) && !/\b(postal|zip|promo|country|dialing|area) code\b/.test(label))
+        || auto === "one time code") return "otp";
+      if (/\b(card number|credit card|debit card|cvv|cvc|expiry|expiration)\b/.test(label)
+        || /^cc /.test(auto)) return "card";
+      if (/\bpin\b/.test(label)) return "pin";
+      if (type === "email" || auto === "email" || /\b(e ?mail)\b/.test(label)) return "email";
+      if (type === "tel" || auto === "tel" || /\b(phone|mobile|whatsapp|telephone)\b/.test(label)) return "phone";
+      if (auto === "given name" || /\bfirst name\b/.test(label)) return "firstName";
+      if (auto === "family name" || /\b(last name|surname)\b/.test(label)) return "lastName";
+      if (auto === "name" || /\b(full name|your name|name)\b/.test(label)) return "name";
+      if (auto === "username" || /\b(user ?name|user id|login id)\b/.test(label)) return "username";
+      if (type === "search" || /\bsearch\b/.test(label)) return "search";
+      if (/\b(address|street)\b/.test(label)) return "address";
+      if (/\b(city|town)\b/.test(label)) return "city";
+      if (/\b(company|business|organisation|organization)\b/.test(label)) return "company";
+      if (/\b(message|comment|notes?|description|subject)\b/.test(label)) return "message";
+      return "";
+    };
+    const valueFor = (kind) => {
+      if (kind === "firstName") return String(details.name || "").split(/\s+/)[0] || "";
+      if (kind === "lastName") return String(details.name || "").split(/\s+/).slice(1).join(" ") || "";
+      if (kind === "username") return details.username || details.email || "";
+      return details[kind] || "";
+    };
+    const pretty = { email: "email", phone: "phone number", name: "name",
+      firstName: "first name", lastName: "last name", username: "username",
+      address: "address", city: "city", company: "company", message: "message",
+      password: "password", otp: "verification code", card: "card details", pin: "PIN" };
+    const fields = [...document.querySelectorAll("input, textarea")]
+      .filter((el) => {
+        const type = String(el.type || "").toLowerCase();
+        if (["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset"].includes(type)) return false;
+        if (el.disabled || el.readOnly || !visible(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 30 && r.height >= 10;
+      })
+      .map((el) => ({ el, kind: kindOf(el, labelText(el)) }))
+      .filter((f) => f.kind && f.kind !== "search");
+    if (!fields.length) return { ok: true, filled: [], missing: [], sensitive: [], fieldsFound: 0, cursorVisible: false, visited: [] };
+    const filled = [], missing = [], sensitive = [], visited = [];
+    for (const f of fields) {
+      const el = f.el;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      await new Promise((r) => setTimeout(r, 250));
+      const rect = el.getBoundingClientRect();
+      const tx = rect.left + Math.min(90, rect.width / 2);
+      const ty = rect.top + rect.height / 2;
+      visited.push({ kind: f.kind, x: Math.round(tx), y: Math.round(ty) });
+      await glideTo(tx - 4, ty - 4, pretty[f.kind] || f.kind);
+      if (["password", "otp", "card", "pin"].includes(f.kind)) {
+        try {
+          el.style.setProperty("outline", "3px solid #04aa6d", "important");
+          el.style.setProperty("outline-offset", "2px", "important");
+          el.focus();
+        } catch { /* highlight is best-effort */ }
+        sensitive.push(pretty[f.kind]);
+        continue;
+      }
+      const value = String(valueFor(f.kind) || "");
+      if (!value) {
+        if (!String(el.value || "").trim()) missing.push(pretty[f.kind]);
+        continue;
+      }
+      if (String(el.value || "") === value) { filled.push(pretty[f.kind]); continue; }
+      el.focus(); el.click();
+      try { document.execCommand("selectAll", false, null); } catch { /* noop */ }
+      let inserted = true;
+      for (let i = 0; i < value.length; i += 1) {
+        let okChar = false;
+        try { okChar = document.execCommand("insertText", false, value[i]); } catch { /* noop */ }
+        if (!okChar) { inserted = false; break; }
+        if (i % 4 === 3) await new Promise((r) => setTimeout(r, 30));
+      }
+      if (!inserted || el.value !== value) {
+        const setter = Object.getOwnPropertyDescriptor(
+          el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value");
+        if (setter && setter.set) setter.set.call(el, value); else el.value = value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      if (el.value === value) filled.push(pretty[f.kind]);
+      else missing.push(pretty[f.kind]);
+    }
+    const cursor = document.getElementById("kelik-cursor");
+    return { ok: true, filled, verified: filled.slice(), missing, sensitive,
+      fieldsFound: fields.length, visited,
+      cursorVisible: Boolean(cursor && document.documentElement.contains(cursor)) };
+  }
 
   async function handle(cmd) {
     switch (cmd.type) {
       case "read-page":
-        return { ok: true, page: readPage() };
+        return { ok: true, layer: "structure", page: await readPage(cmd.snapshotOpts) };
       case "click": {
+        // Consent guard: never silently accept marketing/tracking.
+        if (/^accept( all)?( cookies)?$/i.test(String(cmd.label || "").trim()) && !cmd.consentConfirmed) {
+          return { ok: false, askUser: true, layer: "none",
+            error: "That accepts cookies/tracking, and Kelik never accepts that silently. Please choose on the banner yourself, then ask again." };
+        }
+        if (cmd.targetId) {
+          const r = await kelikClickById(cmd.targetId);
+          return r.clicked
+            ? { ok: true, layer: "structure", clicked: r.label, verified: r.verified, cursorMoved: r.cursorMoved !== false, stateChanged: r.verified }
+            : { ok: false, layer: "structure", error: r.error || `I could not click ${cmd.targetId}. Nothing was clicked.` };
+        }
         let el = findByLabel(cmd.label);
         for (let attempt = 0; !el && attempt < 3; attempt += 1) {
           if (attempt === 0) window.scrollTo(0, 0);
@@ -203,32 +717,69 @@
         // Reply fast: a navigating click destroys this script, and
         // the bridge verifies the change with its own snapshot.
         await new Promise((r) => setTimeout(r, 60));
-        return { ok: true, clicked: labelOf(el), stateChanged: fingerprint() !== beforeFp };
+        return { ok: true, layer: "structure", clicked: labelOf(el), cursorMoved: true, stateChanged: fingerprint() !== beforeFp };
       }
       case "type": {
-        const fields = [...document.querySelectorAll("input, textarea")].filter(visible);
+        // Step-by-step: snapshot eID first, then field label;
+        // cursor glides, click, type character by character,
+        // verify the value. Contenteditable (Gmail body) too.
+        const registry = window.__kelikElements || {};
+        const fields = [...document.querySelectorAll(
+          "input, textarea, [contenteditable='true'], [role='textbox']")].filter(visible);
         const want = norm(cmd.field || "");
-        const el = (want && fields.find((f) => labelOf(f).includes(want)))
+        const el = (cmd.targetId && registry[cmd.targetId])
+          || (want && fields.find((f) => labelOf(f).includes(want)))
           || fields.find((f) => !isSecretField(f) && ["text", "search", "email", "tel", "url", ""].includes((f.getAttribute("type") || "").toLowerCase()))
           || document.activeElement;
-        if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return { ok: false, error: "I could not find a text field on this page. Nothing was typed." };
-        if (isSecretField(el)) return { ok: false, secret: true, error: "That is a password or code field, so Kelik never types there. Please type it yourself — Kelik waits." };
+        if (!el || !(/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable))
+          return { ok: false, error: "I could not find a text field on this page. Nothing was typed." };
+        if (isSecretField(el)) return { ok: false, secret: true, error: "That is a password or code field, so Kelik never types there. Please type it yourself \u2014 Kelik waits." };
         el.scrollIntoView({ block: "center", behavior: "smooth" });
+        await new Promise((r) => setTimeout(r, 300));
         const rect = el.getBoundingClientRect();
-        await glideTo(rect.left + 12, rect.top + rect.height / 2 - 4, "type here");
+        await glideTo(rect.left + Math.min(90, rect.width / 2) - 4, rect.top + rect.height / 2 - 4,
+          `type in ${labelOf(el) || "field"}`);
         el.focus();
-        const setter = Object.getOwnPropertyDescriptor(
-          el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value");
-        if (setter && setter.set) setter.set.call(el, String(cmd.text || ""));
-        else el.value = String(cmd.text || "");
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        if (cmd.submit) {
-          el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-          if (el.form && el.form.requestSubmit) el.form.requestSubmit();
+        try { el.click(); } catch { /* focus is enough */ }
+        const text = String(cmd.text || "");
+        if (!cmd.keepValue && text) {
+          try { document.execCommand("selectAll", false, null); } catch { /* noop */ }
+          let inserted = true;
+          for (let i = 0; i < text.length; i += 1) {
+            let okChar = false;
+            try { okChar = document.execCommand("insertText", false, text[i]); } catch { /* noop */ }
+            if (!okChar) { inserted = false; break; }
+            if (i % 3 === 2) await new Promise((r) => setTimeout(r, 45));
+          }
+          const current = el.isContentEditable ? String(el.innerText || el.textContent || "") : String(el.value || "");
+          if ((!inserted || !current.includes(text)) && !el.isContentEditable) {
+            const setter = Object.getOwnPropertyDescriptor(
+              el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value");
+            if (setter && setter.set) setter.set.call(el, text);
+            else el.value = text;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          }
         }
-        return { ok: true, fieldLabel: labelOf(el) || "the field", valueMatches: el.value === String(cmd.text || "") };
+        await new Promise((r) => setTimeout(r, 200));
+        const now = el.isContentEditable ? String(el.innerText || el.textContent || "") : String(el.value || "");
+        const valueMatches = cmd.keepValue ? now.length > 0 : now.includes(text);
+        const submit = cmd.submit === true ? "enter" : cmd.submit;
+        if (submit === "enter" || submit === "tab") {
+          const key = submit === "tab" ? "Tab" : "Enter";
+          for (const t of ["keydown", "keypress", "keyup"])
+            el.dispatchEvent(new KeyboardEvent(t, { key, code: key, bubbles: true, cancelable: true }));
+          if (submit === "enter" && el.form && el.form.requestSubmit) {
+            try { el.form.requestSubmit(); } catch { /* noop */ }
+          }
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        return { ok: true, layer: "structure", fieldLabel: labelOf(el) || "the field",
+          typed: true, verified: valueMatches, valueMatches,
+          cursorMoved: true, charByChar: true, url: location.href };
       }
+      case "fill-form":
+        return fillForm(cmd.details || {});
       case "scroll": {
         const before = window.scrollY;
         window.scrollBy({ top: (cmd.direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8), behavior: "smooth" });
@@ -244,8 +795,26 @@
     }
   }
 
+  const isTopFrame = window.top === window;
+  async function reportFrameSnapshot() {
+    if (isTopFrame) return;
+    try {
+      const page = await readPage({ cap: 40 });
+      chrome.runtime.sendMessage({ kelikFrameSnapshot: true, page });
+    } catch { /* frame going away */ }
+  }
+  if (!isTopFrame) {
+    // All-frames effort: cross-origin iframes the top frame cannot
+    // read report their own unified snapshot to the background.
+    setTimeout(reportFrameSnapshot, 600);
+  }
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg && msg.kelikRefreshFrame === true) { reportFrameSnapshot(); return false; }
     if (!msg || msg.kelikCommand !== true) return false;
+    // Broadcast commands are answered by the top frame only;
+    // frame-targeted commands arrive with a frameId from the
+    // background worker and are answered by that frame alone.
+    if (!isTopFrame && !(msg.command && msg.command.__frameTargeted)) return false;
     handle(msg.command || {})
       .then(sendResponse)
       .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));

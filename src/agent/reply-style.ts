@@ -28,6 +28,9 @@ const cap = (s: string): string => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 /** Strip command-log / internal tails from any user-facing text. */
 export function stripCommandLog(message: string): string {
   return String(message ?? "")
+    // PowerShell CLIXML/progress XML is shell plumbing, never a reply.
+    .replace(/#<\s*CLIXML[\s\S]*?(?:<\/Objs>|$)/gi, " ")
+    .replace(/<Objs\b[\s\S]*?<\/Objs>/gi, " ")
     .replace(/^\s*(?:Doing|Understood|Last step|Step|Status):[^.]*\.\s*/gi, "")
     .replace(/\b(?:Last step|Doing|Understood):\s*[\w -]+\.\s*/gi, "")
     .replace(/^\s*Done[.!]\s*/i, "")
