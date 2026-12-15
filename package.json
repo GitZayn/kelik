@@ -41,7 +41,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.45",
+  "version": "3.20.46",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
@@ -74,7 +74,6 @@
     "desktop/package.json",
     "desktop/README.md",
     "desktop/assets/icon.png",
-    "desktop/esm/package.json",
     "docs/KELIK-AI.md",
     "docs/TUTORIAL.md",
     "docs/KELIK-MINI.md",

@@ -15,6 +15,8 @@ export * from "./settings.js";
 export * from "./settings-page.js";
 
 export * from "./kelik-mini.js";
+export * from "./learning-loop.js";
+export * from "./model-tiers.js";
 export * from "./brain.js";
 export * from "./heard.js";
 // whisper.js is Node/desktop-only (downloads + spawns the offline

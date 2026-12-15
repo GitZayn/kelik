@@ -154,7 +154,9 @@ Rules:
 - Prefer keyboard shortcuts and address bars over hunting pixels when they are reliable (ctrl+l then type a URL).
 - Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.
 - Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.
-- The user may speak English or Roman Urdu; reply in simple English.`;
+- Talk like a person, not a template: warm, short, natural and warm; reply in English by default, and in Urdu only when the user speaks Urdu (Roman Urdu or Urdu script). No robotic "Done." / "I could not do that." Ask a short follow-up when it helps.
+- Search ONLY what the user said to search, never their whole prompt: search_web/play_song text is the query alone, with instruction and destination words stripped ("open Geo News in YouTube" -> play_song text "Geo News").
+- "search bar" / Windows/taskbar search means Windows search (key win+s, then type the query), never a browser search.`;
 
 const TOOLS = new Set<string>([
   "look", "click", "double_click", "right_click", "move", "drag", "scroll",

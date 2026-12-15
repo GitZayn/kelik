@@ -20,7 +20,11 @@ export function normalizeBrowserUrl(input: string): string {
   if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(text) && !text.includes(" ")) {
     return `https://${text}`;
   }
-  return `https://www.google.com/search?q=${encodeURIComponent(text)}`;
+  const q = text
+    .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
+    .replace(/^(search|google|look up)(\s+for)?\s+/i, "")
+    .replace(/\s+(search karo|karo)\s*$/i, "").replace(/\s+/g, " ").trim() || text;
+  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 }
 
 export function kelikBrowserHtml(version = "", startUrl = ""): string {
@@ -41,6 +45,10 @@ export function kelikBrowserHtml(version = "", startUrl = ""): string {
   #title{padding:6px 12px;color:#9fb0c3;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   webview{flex:1;width:100%;background:#fff}
   #note{padding:6px 12px;color:#9fb0c3;font-size:12px;background:#111c31}
+  #controlToggle{background:#04aa6d;border-color:#04aa6d;color:#fff;white-space:nowrap}
+  #controlToggle.user{background:#b7791f;border-color:#b7791f}
+  #controlBanner{display:none;padding:9px 12px;background:#3a2b12;color:#ffd98a;font-weight:700;font-size:14px;border-bottom:1px solid #b7791f}
+  #controlBanner.show{display:block}
 </style>
 </head>
 <body>
@@ -52,13 +60,14 @@ export function kelikBrowserHtml(version = "", startUrl = ""): string {
   <button id="reload" type="button">Reload</button>
   <input id="addr" type="text" autocomplete="off" spellcheck="false" placeholder="Type a website or search, then Enter">
   <button id="go" type="button">Go</button>
-  <button id="stopKelik" type="button" style="background:#5a2430">Stop Kelik</button>
+  <button id="controlToggle" type="button" aria-pressed="false" title="Pause Kelik in this browser and take control yourself">Take control</button>
   <button id="closePanel" type="button" aria-label="Close browser panel">✕ Close</button>
 </div>
+<div id="controlBanner" role="status">You have control — Kelik is paused in this browser and will not click, type or navigate. Press “Give control to Kelik” and it continues from this same page.</div>
 <div id="title">Loading…</div>
 <webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups></webview>
 <div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2 L20 12 L12 13 L9 21 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#04aa6d;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
-<div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press Stop Kelik any time. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
+<div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press “Take control” any time: Kelik pauses in this browser, and “Give control to Kelik” resumes from the same page, with nothing reloaded. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
 <script>
 var page=document.getElementById("page"),addr=document.getElementById("addr"),title=document.getElementById("title");
 function norm(t){t=String(t||"").trim();if(!t)return "https://www.google.com";
@@ -85,11 +94,34 @@ h.addEventListener("mousedown",function(e){drag=true;lastX=e.clientX;e.preventDe
 window.addEventListener("mousemove",function(e){if(!drag)return;var dx=e.clientX-lastX;lastX=e.clientX;if(window.kelikDesktop&&window.kelikDesktop.browserPanel)window.kelikDesktop.browserPanel({action:"resize",deltaX:dx})});
 window.addEventListener("mouseup",function(){drag=false});})();
 var kelikStopped=false;
-document.getElementById("stopKelik").addEventListener("click",function(){
-  kelikStopped=true;
-  document.getElementById("kelikCursor").style.display="none";
-  title.textContent="Kelik stopped. Your mouse and browser are yours.";
-  try{page.executeJavaScript("window.__kelikStop=true;var c=document.getElementById('kelik-cursor');if(c)c.remove();")}catch(e){}
+var controlToggle=document.getElementById("controlToggle");
+var controlBanner=document.getElementById("controlBanner");
+function setControlUi(userHasControl){
+  kelikStopped=Boolean(userHasControl);
+  controlToggle.textContent=userHasControl?"Give control to Kelik":"Take control";
+  controlToggle.classList.toggle("user",Boolean(userHasControl));
+  controlToggle.setAttribute("aria-pressed",userHasControl?"true":"false");
+  controlToggle.title=userHasControl
+    ?"Give the browser back to Kelik — it continues from this same page"
+    :"Pause Kelik in this browser and take control yourself";
+  controlBanner.classList.toggle("show",Boolean(userHasControl));
+  if(userHasControl){
+    document.getElementById("kelikCursor").style.display="none";
+    title.textContent="You have control — Kelik is paused in this browser.";
+  }
+}
+window.__kelikBrowserControl=function(state){setControlUi(Boolean(state&&state.userHasControl));};
+controlToggle.addEventListener("click",function(){
+  var taking=!kelikStopped;
+  // Update the button immediately; the host confirms the state.
+  setControlUi(taking);
+  try{page.executeJavaScript(taking
+    ?"window.__kelikUserControl=true;window.__kelikStop=true;var c=document.getElementById('kelik-cursor');if(c)c.remove();"
+    :"window.__kelikUserControl=false;window.__kelikStop=false;");}catch(e){}
+  if(window.kelikDesktop&&window.kelikDesktop.browserPanel){
+    window.kelikDesktop.browserPanel({action:taking?"take-control":"give-control"});
+  }
+  if(!taking)title.textContent="Kelik has control again — continuing from this same page.";
 });
 window.__kelikCursorGlide=function(x,y,label){
   if(kelikStopped)return false;

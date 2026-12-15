@@ -140,7 +140,7 @@ export const KNOWN_COMMAND_WORDS =
 /**
  * Pick the alternate that is most likely what was meant: the
  * recognizer's confidence, plus a bonus when the words look
- * like a Kelik command (wake word, known verb/app). This is
+ * like a Kelik command (known verb/app). This is
  * what fixes "bolo kuch sunta kuch hai" when the right words
  * were the recognizer's second guess.
  */
@@ -152,8 +152,13 @@ export function chooseBestTranscript(alternates: HeardAlternate[]): HeardAlterna
     if (!text) continue;
     const lower = text.toLowerCase();
     let score = Number.isFinite(alt.confidence) ? alt.confidence : 0;
-    if (/\bkelik\b/.test(lower)) score += 1.0; // wake word: without it the page ignores the command
     if (/^(kelik[ ,]+)?(open|close|shut|quit|play|put on|listen to|search|google|create|make|build|read|write|delete|publish|stop|yes|no|allow|deny|help)\b/.test(lower)) score += 0.3;
+    // Addressing Kelik by name is the strongest signal this
+    // alternate is the real command, and an alternate that only
+    // looks like a command AFTER mis-hearing correction
+    // ("clothes chrome" -> "close Chrome") must not outrank it.
+    if (/^(hey |hi |hello |salam )?kelik\b/.test(lower)) score += 0.5;
+    if (text.toLowerCase() !== alt.text.trim().replace(/\s+/g, " ").toLowerCase()) score -= 0.2;
     if (KNOWN_COMMAND_WORDS.test(lower)) score += 0.15;
     if (KELIK_COMMAND_PHRASES.includes(lower)) score += 0.25;
     if (score > bestScore) {
