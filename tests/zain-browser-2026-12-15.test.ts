@@ -59,10 +59,15 @@ describe("Zain browser failures 2026-12-15", () => {
 
   it("create account opens that service signup, never youtube guess", () => {
     const fb = parseVoiceIntent("create facebook account");
-    expect(fb.kind).toBe("open-website");
-    expect(fb.target).toContain("facebook.com/r.php");
-    expect(parseVoiceIntent("create gmail account").target).toContain("accounts.google.com/signup");
-    expect(parseVoiceIntent("sign up for instagram").target).toContain("instagram.com/accounts/emailsignup");
+    // Step-by-step registration: home page + Sign up click,
+    // never a direct signup URL.
+    expect(fb.kind).toBe("register-account");
+    expect(fb.target).toContain("facebook.com/");
+    expect(fb.target).not.toContain("r.php");
+    expect(parseVoiceIntent("create gmail account").target).toContain("google.com/");
+    expect(parseVoiceIntent("create gmail account").target).not.toContain("signup");
+    expect(parseVoiceIntent("sign up for instagram").target).toContain("instagram.com/");
+    expect(parseVoiceIntent("sign up for instagram").target).not.toContain("emailsignup");
     const unknown = parseVoiceIntent("create account");
     expect(unknown.target ?? "").not.toContain("youtube");
     expect(unknown.summary).toContain("Which service");

@@ -111,7 +111,7 @@ describe("agent loop", () => {
     expect(refused.ok).toBe(false);
     expect(acted).toEqual([]);
     expect(agentSafetyBlock({ tool: "type", text: "my password is hunter2" })).toContain("never types passwords");
-    expect(agentSafetyBlock({ tool: "run_command", text: "format c:" })).toContain("will not run");
+    expect(agentSafetyBlock({ tool: "run_command", text: "format c:" })).toMatch(/next update/i);
     expect(parseAgentAction('```json {"tool":"click","x":1500,"y":-5} ```')).toMatchObject({ tool: "click", x: 1000, y: 0 });
     expect(parseAgentAction('{"tool":"pay","x":1}')).toBeNull();
   });
@@ -146,19 +146,20 @@ describe("agent hands (desktop host)", () => {
     };
   }
 
-  it("glides the mouse to relative coordinates and clicks", async () => {
+  it("physical mouse is next update in 3.20.51 (scope lock, no spawn)", async () => {
     const d = winDeps();
     const r = await executeAgentAction({ tool: "click", x: 500, y: 250 }, d);
-    expect(r.ok).toBe(true);
-    const script = Buffer.from(d.ran[0]?.split(" ").pop() as string, "base64").toString("utf16le");
-    expect(script).toContain("Move-KelikMouse");
-    expect(script).toContain("KelikX 500");
-    expect(script).toContain("mouse_event");
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/next update/i);
+    expect(d.ran).toEqual([]);
   });
 
-  it("types and presses key combos", async () => {
+  it("physical keyboard is next update in 3.20.51; key mapping stays correct", async () => {
     const d = winDeps();
-    expect((await executeAgentAction({ tool: "type", text: "hello (world)" }, d)).ok).toBe(true);
+    const typed = await executeAgentAction({ tool: "type", text: "hello (world)" }, d);
+    expect(typed.ok).toBe(false);
+    expect(typed.message).toMatch(/next update/i);
+    expect(d.ran).toEqual([]);
     expect(sendKeysFor("ctrl+l")).toBe("^l");
     expect(sendKeysFor("alt+tab")).toBe("%{TAB}");
     expect(sendKeysFor("enter")).toBe("{ENTER}");

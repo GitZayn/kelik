@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
+import { makeFakeStepPage } from "./helpers/step-page.js";
 
 const require = createRequire(import.meta.url);
 const { executePlan } = require("../desktop/execute.cjs") as {
@@ -23,87 +24,69 @@ const decodeRan = (ran: string[]) => ran.map((line) => {
 function deps(extra: Record<string, unknown> = {}) {
   const opened: string[] = [];
   const ran: string[] = [];
+  const fake = makeFakeStepPage();
   return {
-    opened, ran,
-    platform: "win32",
+    opened, ran, fake,
+    platform: "win32", chromeGuard: {}, stepSettleMs: 0,
     home: mkdtempSync(join(tmpdir(), "kelik-exec-")),
-    openExternal: async (url: string) => { opened.push(url); },
+    openExternal: async (url: string) => { opened.push(url); await fake.openExternal(url); },
+    browserPage: fake.browserPage,
     execFile: (file: string, args: string[], _o: unknown, cb: (e: Error | null, out: string, err: string) => void) => {
       ran.push(`${file} ${args.join(" ")}`);
       cb(null, "done-output", "");
     },
     showMessage: () => {},
-    // Realistic YouTube results shape: pickSongVideo requires the
-    // result TITLE to match the song (a bare videoId can be an ad /
-    // kids video — Zain got phonics instead of his song), so the
-    // mock must carry a matching title like the real page does.
-    fetchImpl: async () => ({ text: async () => JSON.stringify({ contents: [{ videoRenderer: {
-      videoId: "abc123XYZ_-", title: { runs: [{ text: "Pasoori - Official Audio" }] },
-    } }] }) }),
     trashItem: async () => {},
     ...extra,
   };
 }
 
 describe("approved plan execution", () => {
-  it("opens apps, websites, search and songs for real", async () => {
+  it("opens Chrome, websites, search and songs for real", async () => {
     const d = deps();
     expect((await executePlan({ kind: "open-app", request: "open Chrome", target: "Chrome" }, d)).ok).toBe(true);
     expect(d.ran.join(" ")).toContain("chrome");
     await executePlan({ kind: "open-website", request: "open youtube.com", target: "youtube.com" }, d);
-    expect(d.opened).toContain("https://youtube.com");
-    await executePlan({ kind: "search-web", request: "search driving lessons", target: "driving lessons" }, d);
-    expect(d.opened.some((u) => u.includes("google.com/search"))).toBe(true);
+    expect(d.opened).toContain("https://youtube.com/");
+    // Step-by-step search: Google home only, then cursor/type/click.
+    const searched = await executePlan({ kind: "search-web", request: "search driving lessons", target: "driving lessons" }, d);
+    expect(searched.ok).toBe(true);
+    expect(d.opened).toContain("https://www.google.com/");
+    expect(d.opened.some((u) => u.includes("google.com/search"))).toBe(false);
     const played = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, d);
     expect(played.ok).toBe(true);
-    // Natural reply (reply-style): "Enjoy — Pasoori … is playing."
     expect(played.message).toMatch(/Pasoori.*(is playing|is on)/);
-    expect(d.opened).toContain("https://www.youtube.com/watch?v=abc123XYZ_-&autoplay=1");
-    const noLookup = deps({ fetchImpl: async () => { throw new Error("offline"); } });
-    const fallback = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, noLookup);
-    expect(fallback.message).toContain("could not start");
-    expect(noLookup.opened.some((u) => u.includes("youtube.com/results"))).toBe(true);
+    // Only YouTube home was navigated to — results/watch were
+    // reached by clicking, never by URL.
+    expect(d.opened.filter((u) => u.includes("youtube"))).toEqual(["https://youtube.com/", "https://www.youtube.com/"]);
+    expect(d.opened.some((u) => /results|watch/.test(u))).toBe(false);
   });
 
-  it("writes, reads and trashes real files without overwriting", async () => {
+  it("files outside the browser are next update in 3.20.51 (scope lock)", async () => {
     const d = deps();
-    const w = await executePlan({ kind: "write-file", request: "write notes.txt", target: "notes.txt" }, d);
-    expect(w.ok).toBe(true);
-    const file = join(d.home as string, "Documents", "notes.txt");
-    expect(readFileSync(file, "utf8")).toContain("Created by Kelik Voice");
-    const w2 = await executePlan({ kind: "write-file", request: "write notes.txt", target: "notes.txt" }, d);
-    expect(w2.message).toContain("notes-1.txt");
-    let shown = "";
-    const r = await executePlan(
+    for (const plan of [
+      { kind: "write-file", request: "write notes.txt", target: "notes.txt" },
       { kind: "read-file", request: "read notes.txt", target: "notes.txt" },
-      { ...d, showMessage: (_t: string, _m: string, detail: string) => { shown = detail; } },
-    );
-    expect(r.ok).toBe(true);
-    expect(shown).toContain("Created by Kelik Voice");
-    let trashed = "";
-    const del = await executePlan(
       { kind: "delete-file", request: "delete notes.txt", target: "notes.txt" },
-      { ...d, trashItem: async (f: string) => { trashed = f; const { unlinkSync } = await import("node:fs"); unlinkSync(f); } },
-    );
-    expect(del.ok).toBe(true);
-    expect(trashed).toBe(file);
-    // Natural reply: "Notes.txt is in the bin — you can bring it back…"
-    expect(del.message).toContain("is in the bin");
-    expect(del.message).toContain("bring it back");
+    ]) {
+      const r = await executePlan(plan, d);
+      expect(r.ok, plan.kind).toBe(false);
+      expect(r.message, plan.kind).toMatch(/next update/i);
+    }
+    expect(existsSync(join(d.home as string, "Documents", "notes.txt"))).toBe(false);
+    expect(d.ran).toEqual([]);
   });
 
-  it("runs commands and installs with winget, showing output", async () => {
+  it("shell commands and installs are next update in 3.20.51 (scope lock)", async () => {
     const d = deps();
-    let detail = "";
     const r = await executePlan(
-      { kind: "run-command", request: "run command ipconfig", target: "ipconfig" },
-      { ...d, showMessage: (_t: string, _m: string, x: string) => { detail = x; } },
-    );
-    expect(r.ok).toBe(true);
-    expect(detail).toContain("done-output");
+      { kind: "run-command", request: "run command ipconfig", target: "ipconfig" }, d);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/next update/i);
     const i = await executePlan({ kind: "install-software", request: "install VLC", target: "VLC" }, d);
-    expect(i.ok).toBe(true);
-    expect(d.ran.join(" ")).toContain("winget install");
+    expect(i.ok).toBe(false);
+    expect(i.message).toMatch(/next update/i);
+    expect(d.ran).toEqual([]); // no shell, no winget
   });
 
   it("creates a real website starter and opens it", async () => {
@@ -115,23 +98,27 @@ describe("approved plan execution", () => {
     expect(readFileSync(file, "utf8")).toContain("My Bakery");
   });
 
-  it("mouse and keyboard run on Windows, honestly unavailable elsewhere", async () => {
+  it("physical mouse/keyboard are next update; in-browser scroll still works", async () => {
     const d = deps();
-    expect((await executePlan({ kind: "mouse", request: "click", target: "click" }, d)).ok).toBe(true);
-    expect(decodeRan(d.ran)).toContain("mouse_event");
-    expect((await executePlan({ kind: "keyboard", request: "type hello", target: "type hello" }, d)).ok).toBe(true);
-    expect(decodeRan(d.ran)).toContain("SendKeys");
-    const linux = deps({ platform: "linux" });
-    expect((await executePlan({ kind: "mouse", request: "click" }, linux)).ok).toBe(false);
-    // Agent-style mouse: glides smoothly instead of teleporting, drag works.
-    const glide = deps();
-    const moved = await executePlan({ kind: "mouse", request: "move the mouse to the centre and click", target: "centre" }, glide);
-    expect(moved.ok).toBe(true);
-    expect(decodeRan(glide.ran)).toContain("Move-KelikMouse");
-    expect(decodeRan(glide.ran)).toContain("GetCursorPos");
-    const drag = deps();
-    expect((await executePlan({ kind: "mouse", request: "drag to the top left", target: "top left" }, drag)).ok).toBe(true);
-    expect(decodeRan(drag.ran)).toContain("Move-KelikMouse");
+    for (const plan of [
+      { kind: "mouse", request: "click", target: "click" },
+      { kind: "mouse", request: "move the mouse to the centre and click", target: "centre" },
+      { kind: "mouse", request: "drag to the top left", target: "top left" },
+      { kind: "keyboard", request: "type hello", target: "type hello" },
+    ]) {
+      const r = await executePlan(plan, d);
+      expect(r.ok, plan.request).toBe(false);
+      expect(r.message, plan.request).toMatch(/next update/i);
+    }
+    expect(d.ran).toEqual([]); // no PowerShell mouse/keyboard spawn
+    const scrolled = await executePlan(
+      { kind: "mouse", request: "scroll down", target: "scroll down" },
+      deps({ browserPage: {
+        ensureOpen: async () => ({ open: true, url: "https://example.com/" }),
+        scroll: async () => ({ ok: true, verified: true }),
+      } }));
+    expect(scrolled.ok).toBe(true);
+    expect(scrolled.message).toContain("Kelik Browser");
   });
 
   it("never enters passwords or makes payments", async () => {
@@ -144,7 +131,7 @@ describe("approved plan execution", () => {
     expect(pay.message).toContain("never makes payments");
   });
 
-  it("GUI apps launch detached, browser failures and file URLs are honest", async () => {
+  it("PC apps are next update; browser failures and file URLs are honest", async () => {
     const spawned: string[] = [];
     const { EventEmitter } = await import("node:events");
     const d = deps({
@@ -157,13 +144,14 @@ describe("approved plan execution", () => {
       },
     });
     const note = await executePlan({ kind: "open-app", request: "open Notepad", target: "Notepad" }, d);
-    expect(note.ok).toBe(true);
-    expect(d.ran.join(" ")).toContain("start");
-    expect(d.ran.join(" ")).toContain("notepad"); // shell-start: Store/UWP-safe (3.20.43)
+    expect(note.ok).toBe(false);
+    expect(note.message).toMatch(/next update/i);
+    expect(d.ran).toEqual([]);
+    expect(spawned).toEqual([]);
     const noBrowser = deps({ openExternal: async () => { throw new Error("no browser"); } });
     const site = await executePlan({ kind: "open-website", request: "open youtube.com", target: "youtube.com" }, noBrowser);
     expect(site.ok).toBe(false);
-    expect(site.message).toContain("couldn't open https://youtube.com");
+    expect(site.message).toContain("couldn't open https://youtube.com/");
     const created = await executePlan({ kind: "create-website", request: "create a website for my bakery", target: "my bakery" }, d);
     expect(created.ok).toBe(true);
     expect(d.opened.some((u) => u.startsWith("file:") && u.includes("Kelik%20Websites"))).toBe(true);

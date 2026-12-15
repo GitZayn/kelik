@@ -26,23 +26,20 @@ describe("Windows 10/11 PC routing", () => {
     expect(parseVoiceIntent("mouse centre le jao aur click karo").kind).toBe("mouse");
     expect(predictKelikIntent("scroll down karo").intent).toBe("mouse_control");
   });
-  it("unknown app searched in Start apps (Win10/11) before shell fallback", async () => {
+  it("installed PC app does not run in 3.20.51 (scope lock, next update)", async () => {
     const ran: string[] = [];
     const r = await execute.executePlan({kind:"open-app",request:"open my app",target:"My App"},
       {platform:"win32",execFile:(f:string,a:string[],_o:unknown,cb:(e:null,o:string,e2:string)=>void)=>{ran.push(f+" "+a.join(" "));cb(null,"My App\n","");}});
-    expect(r.ok).toBe(true);
-    const script = Buffer.from(/-EncodedCommand\s+(\S+)/.exec(ran.join(" "))![1]!,"base64").toString("utf16le");
-    expect(script).toContain("Get-StartApps");
-    expect(script).toContain("shell:AppsFolder");
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/next update/i);
+    expect(ran).toEqual([]); // no Start-apps search, no shell spawn
   });
-  it("open-and-type executor opens then types", async () => {
+  it("open-and-type (Notepad) is next update in 3.20.51, nothing spawns", async () => {
     const ran: string[] = [];
     const r = await execute.executePlan({kind:"open-and-type",request:"notepad khol kar hello likh do",target:"notepad|hello"},
       {platform:"win32",typeDelayMs:0,execFile:(f:string,a:string[],_o:unknown,cb:(e:null,o:string,e2:string)=>void)=>{ran.push(f+" "+a.join(" "));cb(null,"","");}});
-    expect(r.ok).toBe(true);
-    expect(r.message).toBe("Notepad is open and I typed that in.");
-    expect(ran.join(" ")).toContain("notepad");
-    const scripts = ran.map((line) => { const m = /-EncodedCommand\s+(\S+)/.exec(line); return m ? Buffer.from(m[1]!, "base64").toString("utf16le") : line; }).join(" ");
-    expect(scripts).toContain("SendWait('hello')");
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("ye abhi nahi chalega, next update mein ayega");
+    expect(ran).toEqual([]);
   });
 });

@@ -70,10 +70,15 @@ describe("execute without a model key (kar nhi raha)", () => {
     expect(turn.plan.kind).toBe(kind);
     expect(turn.needsPermission).toBe(false);
     expect(turn.reply.length).toBeGreaterThan(5);
-    if (kind !== "greeting") expect(turn.readyToRun).toBe(true);
+    // Scope lock 3.20.51: PC-app/keyboard kinds reply honestly
+    // (next update) and never run; browser kinds run straight away.
+    if (["open-and-type", "keyboard"].includes(kind)) {
+      expect(turn.readyToRun).toBe(false);
+      expect(turn.reply).toMatch(/next update/i);
+    } else if (kind !== "greeting") expect(turn.readyToRun).toBe(true);
   });
 
-  it("open-and-type really opens then types (executor)", async () => {
+  it("open-and-type (Notepad) is next update in 3.20.51, nothing spawns (executor)", async () => {
     const calls: string[] = [];
     const result = await executePlan(
       { kind: "open-and-type", target: "notepad|hello", request: "open notepad and type hello" },
@@ -89,13 +94,9 @@ describe("execute without a model key (kar nhi raha)", () => {
         openExternal: async () => {},
       },
     );
-    expect(result.ok).toBe(true);
-    expect(result.message).toMatch(/typed/i);
-    expect(calls.some((c) => {
-      const m = /-EncodedCommand\s+(\S+)/.exec(c);
-      const decoded = m ? Buffer.from(m[1] as string, "base64").toString("utf16le") : c;
-      return decoded.includes("SendKeys");
-    })).toBe(true);
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/next update/i);
+    expect(calls).toEqual([]);
   });
 
   it("never types passwords", async () => {
@@ -104,7 +105,8 @@ describe("execute without a model key (kar nhi raha)", () => {
       { platform: "win32" },
     );
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("never types passwords");
+    // Scope lock refuses PC keyboard before any typing at all.
+    expect(result.message).toMatch(/next update/i);
   });
 });
 
@@ -168,7 +170,7 @@ describe("clarification flow (never silence)", () => {
   it("unsure speech asks did-you-mean, yes executes, no asks again", () => {
     // Force a low-confidence Mini plan via a vague command.
     const vague = parseVoiceIntent("chrome");
-    expect(["open-app", "close-app", "unknown"]).toContain(vague.kind);
+    expect(["open-app", "close-app", "unknown", "conversation"]).toContain(vague.kind);
     let session = createVoiceSession();
     session.pendingClarification = {
       heard: "crome",

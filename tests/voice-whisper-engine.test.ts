@@ -321,9 +321,11 @@ describe("Settings Test API button", () => {
 
 describe("Kelik Browser + Kelik cursor + secure card", () => {
   it("normalizeBrowserUrl: site, url, search", () => {
-    expect(normalizeBrowserUrl("youtube.com")).toBe("https://youtube.com");
-    expect(normalizeBrowserUrl("https://example.com/x")).toBe("https://example.com/x");
-    expect(normalizeBrowserUrl("best driving school")).toContain("google.com/search?q=best%20driving%20school");
+    // Step-by-step rule: direct navigation only opens the
+    // named site's home page; search words open Google home.
+    expect(normalizeBrowserUrl("youtube.com")).toBe("https://youtube.com/");
+    expect(normalizeBrowserUrl("https://example.com/x")).toBe("https://example.com/");
+    expect(normalizeBrowserUrl("best driving school")).toBe("https://www.google.com/");
   });
   it("browser page: address bar, back/forward/reload, own cursor, stop, honest tabs", () => {
     const html = kelikBrowserHtml("3.20.43", "youtube.com");

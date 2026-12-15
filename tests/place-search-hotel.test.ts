@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cleanSearchQuery, parsePlaceSearchQuery, parseVoiceIntent, planFromMini } from "../src/agent/voice-interface.js";
 // @ts-expect-error plain CJS executor
 import execute from "../desktop/execute.cjs";
+import { makeFakeStepPage } from "./helpers/step-page.js";
 
 // Zain PC 3.20.45: "kelik find best hotel" -> Understood:
 // play-song, "Did you mean play a song?" Never again.
@@ -34,14 +35,17 @@ describe("find best hotel is a web search, never a song", () => {
     expect(cleanSearchQuery("find best hotel")).toBe("best hotel");
   });
   it("executor searches best hotel near me, not the prompt, not YouTube", async () => {
-    const opened: string[] = [];
+    const fake = makeFakeStepPage();
     const r = await execute.executePlan(
       { kind: "search-web", request: "find best hotel", target: "best hotel near me" },
-      { platform: "win32", openExternal: async (u: string) => { opened.push(u); } },
+      { platform: "win32", stepSettleMs: 0, openExternal: fake.openExternal, browserPage: fake.browserPage },
     );
     expect(r.ok).toBe(true);
-    expect(opened[0]).toContain("google.com/search?q=best%20hotel%20near%20me");
-    expect(opened[0]).not.toContain("youtube");
+    // Step-by-step: Google home opened, query typed in its
+    // search bar — never a direct results URL.
+    expect(fake.opened).toEqual(["https://www.google.com/"]);
+    expect(fake.commands).toContainEqual(expect.objectContaining({ type: "type", text: "best hotel near me" }));
+    expect(fake.opened[0]).not.toContain("youtube");
     expect(execute.cleanQuery("find best hotel")).toBe("best hotel");
   });
 });

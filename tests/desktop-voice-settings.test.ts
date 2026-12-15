@@ -124,7 +124,7 @@ describe("Settings page inside Kelik", () => {
       const heard = await (await fetch(`${base}api/listen`, { method: "POST", body: "{}" })).json() as { text: string };
       expect(heard.text).toBe("open Chrome");
       // No executor wired: approval must say so, never "I will do it now" + silence.
-      await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "delete the file old.pdf" }) });
+      await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "publish my website" }) });
       const denied = await (await fetch(`${base}api/voice`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: "once" }) })).json() as { reply: string; execution: { ok: boolean } };
       expect(denied.execution.ok).toBe(false);
       expect(denied.reply).toContain("That didn't work"); expect(denied.reply).not.toContain("I could not do that");

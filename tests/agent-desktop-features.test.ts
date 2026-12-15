@@ -14,7 +14,7 @@ describe("desktop features", () => {
     expect(updateCheck("3.20.31", "3.20.31").message).toContain("up to date");
   });
   it("song, mouse, network devices", () => {
-    expect(songPlan("play a Pakistani song").url).toContain("youtube.com/results");
+    expect(songPlan("play a Pakistani song").url).toBe("https://www.youtube.com/"); // step-by-step: home only, never results URL
     expect(() => mousePlan("click", -1, 5)).toThrow();
     expect(mousePlan("click", 10, 20).scope).toBe("pc.mouse");
     const devices = parseArpDevices("router (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0\n? (192.168.1.5) at incomplete on en0");

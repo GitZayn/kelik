@@ -72,7 +72,11 @@ describe("no repeated replies — website agent", () => {
 
   webIt("live talk ignores its own spoken voice, one greeting only", () => {
     expect(web).toContain("function isOwnEcho(text)");
-    expect(web).toContain("if(!text||isOwnEcho(text))return;");
+    // Live talk now routes through the stronger echoGuard
+    // (mute while Kelik speaks + barge-in only for clearly
+    // different speech), which wraps isOwnEcho.
+    expect(web).toContain("function echoGuard(text,interim)");
+    expect(web).toContain("if(!text||echoGuard(text,false))return;");
     // Busy live talk queues the turn instead of dropping it.
     expect(web).toContain("if(liveBusy){liveQueued=text;return}");
     expect(web).not.toContain("Live talk started. Speak");

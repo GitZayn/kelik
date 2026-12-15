@@ -67,7 +67,7 @@ describe("training visible", () => {
     expect(L.applyLearned("open nolan", c)).toBe("open notepad");
     expect(parseVoiceIntent(L.applyLearned("open nolan", c)).kind).toBe("open-app");
     expect(voiceInterfaceHtml("3.20.44")).toContain("Learning:");
-    expect(settingsHtml("3.20.44")).toContain("things learned");
+    expect(settingsHtml("3.20.44")).toContain("<h2>Learning</h2>");
   });
 });
 

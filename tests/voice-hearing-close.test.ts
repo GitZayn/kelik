@@ -144,7 +144,7 @@ describe("API key saved in Settings (local only)", () => {
 });
 
 describe("mouse control", () => {
-  it("clicks, double-clicks, scrolls and moves on Windows", async () => {
+  it("physical PC mouse is scope-locked in 3.20.51: honest next-update, no spawn", async () => {
     const run = async (request: string) => {
       const ran: string[] = [];
       const r = await executePlan({ kind: "mouse", request, target: request }, {
@@ -159,14 +159,11 @@ describe("mouse control", () => {
       }).join(" ");
       return { r, script };
     };
-    expect((await run("click")).r.message).toContain("Clicked");
-    const dbl = await run("double click");
-    expect(dbl.r.message).toContain("Double-clicked");
-    expect(dbl.script.match(/mouse_event\(0x0002/g)).toHaveLength(2);
-    expect((await run("scroll down")).r.message).toBe("Scrolled down a bit.");
-    const move = await run("move the mouse to the centre");
-    expect(move.r.message).toContain("centre");
-    expect(move.script).toContain("SetCursorPos");
+    for (const req of ["click", "double click", "scroll down", "move the mouse to the centre"]) {
+      const { r, script } = await run(req);
+      expect(r.message).toContain("next update");
+      expect(script).toBe("");
+    }
     expect(parseVoiceIntent("scroll down").kind).toBe("mouse");
     expect(parseVoiceIntent("move the mouse to the centre").kind).toBe("mouse");
   });

@@ -18,23 +18,23 @@ const FIXTURE = `<!doctype html><html><head><title>Watch</title><style>
   .sub{background:#000;color:#fff;border-radius:999px;padding:10px 18px;border:0}
 </style></head><body>
 <header>
-  <a id="logo" href="https://www.youtube.com/" aria-label="YouTube Home" onclick="window.__clicked='logo';return false">
+  <a id="logo" href="https://www.youtube.com/" aria-label="YouTube Home" onclick="window.__clicked='logo';document.title='YouTube Home';return false">
     <svg width="110" height="28"><title>YouTube</title><rect width="110" height="28" fill="red"/></svg>
   </a>
-  <a class="signin" href="/signin" onclick="window.__clicked='signin';return false"><span>Sign in</span></a>
+  <a class="signin" href="/signin" onclick="window.__clicked='signin';document.title='Sign in';return false"><span>Sign in</span></a>
 </header>
 <main>
   <h1>Desi Call Center</h1>
   <div class="card" onclick="window.__clicked='card'">Subscribe to our channel for more videos like this one, subscribe now</div>
   <yt-subscribe-button-view-model>
     <yt-button-shape>
-      <button class="sub" aria-label="Subscribe to Take A Break." onclick="window.__clicked='subscribe'">
+      <button class="sub" aria-label="Subscribe to Take A Break." onclick="window.__clicked='subscribe';this.querySelector('span').textContent='Subscribed'">
         <span>Subscribe</span>
       </button>
     </yt-button-shape>
   </yt-subscribe-button-view-model>
   <button style="display:none" onclick="window.__clicked='hidden'">Subscribe</button>
-  <ytd-compact-video-renderer><a id="thumbnail" style="display:block;width:168px;height:94px" href="/watch?v=next123" onclick="window.__clicked='video';return false">
+  <ytd-compact-video-renderer><a id="thumbnail" style="display:block;width:168px;height:94px" href="/watch?v=next123" onclick="window.__clicked='video';document.title='Next video';return false">
     <img alt="" width="168" height="94"></a>
     <a id="video-title" href="/watch?v=next123" onclick="window.__clicked='video-title';return false">Next video</a>
   </ytd-compact-video-renderer>
@@ -64,7 +64,8 @@ describe("Kelik Browser click finder on YouTube-like DOM (Zain 2026-12-15)", () 
   it("click subscribe finds the custom-element Subscribe button", async () => {
     const ran = await withPage(async (page) => {
       const ok = await page.evaluate(buildClickScript("subscribe"));
-      expect(ok).toBe(true);
+      expect(ok.clicked).toBe(true);
+      expect(ok.verified).toBe(true);
       expect(await page.evaluate("window.__clicked")).toBe("subscribe");
     });
     if (!ran) return; // browser unavailable here
@@ -73,7 +74,8 @@ describe("Kelik Browser click finder on YouTube-like DOM (Zain 2026-12-15)", () 
   it("click youtube finds the logo (aria-label YouTube Home)", async () => {
     const ran = await withPage(async (page) => {
       const ok = await page.evaluate(buildClickScript("youtube"));
-      expect(ok).toBe(true);
+      expect(ok.clicked).toBe(true);
+      expect(ok.verified).toBe(true);
       expect(await page.evaluate("window.__clicked")).toBe("logo");
     });
     if (!ran) return;
@@ -82,7 +84,8 @@ describe("Kelik Browser click finder on YouTube-like DOM (Zain 2026-12-15)", () 
   it("click sign in finds the Sign in link", async () => {
     const ran = await withPage(async (page) => {
       const ok = await page.evaluate(buildClickScript("sign in"));
-      expect(ok).toBe(true);
+      expect(ok.clicked).toBe(true);
+      expect(ok.verified).toBe(true);
       expect(await page.evaluate("window.__clicked")).toBe("signin");
     });
     if (!ran) return;
@@ -91,7 +94,8 @@ describe("Kelik Browser click finder on YouTube-like DOM (Zain 2026-12-15)", () 
   it("missing label stays honest false", async () => {
     const ran = await withPage(async (page) => {
       const ok = await page.evaluate(buildClickScript("banana"));
-      expect(ok).toBe(false);
+      expect(ok.clicked).toBe(false);
+      expect(ok.verified).toBe(false);
       expect(await page.evaluate("window.__clicked")).toBeUndefined();
     });
     if (!ran) return;
@@ -100,7 +104,8 @@ describe("Kelik Browser click finder on YouTube-like DOM (Zain 2026-12-15)", () 
   it("any video clicks first visible thumbnail, not a link named video", async () => {
     const ran = await withPage(async (page) => {
       const ok = await page.evaluate(buildVideoClickScript());
-      expect(ok).toBe(true);
+      expect(ok.clicked).toBe(true);
+      expect(ok.verified).toBe(true);
       expect(await page.evaluate("window.__clicked")).toBe("video");
     });
     if (!ran) return;

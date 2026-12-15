@@ -2948,7 +2948,7 @@ class Analyzer {
         const phone = getProp(business.props, "PHONE");
         if (phone !== undefined &&
             (typeof phone.value !== "string" || !/^\+?[0-9][0-9 ()-]{5,}$/.test(phone.value.trim()))) {
-            this.reportError("KL3042", `Invalid BUSINESS PHONE "${String(phone.value)}": expected a phone number such as "+447729820644"`, phone.span);
+            this.reportError("KL3042", `Invalid BUSINESS PHONE "${String(phone.value)}": expected a phone number such as "+44 7700 900123"`, phone.span);
         }
         const email = getProp(business.props, "EMAIL");
         if (email !== undefined &&
@@ -6417,7 +6417,7 @@ class Analyzer {
                 const value = typeof type.value === "string" ? type.value.trim().toUpperCase() : "";
                 if (!ALLOWED_INPUT_TYPES.has(value)) {
                     const closest = closestMatch(value, INPUT_TYPES);
-                    this.reportError("KL3008", `Invalid INPUT TYPE "${String(type.value)}": allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE`, type.span, closest === null
+                    this.reportError("KL3008", `Invalid INPUT TYPE "${String(type.value)}": allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE and TIME`, type.span, closest === null
                         ? undefined
                         : {
                             description: `Change TYPE to "${closest}"`,

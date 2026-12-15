@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cleanSearchQuery, conversationalReply, parseVoiceIntent, parseWindowsSearchQuery } from "../src/agent/voice-interface.js";
 // @ts-expect-error plain CJS executor
 import execute from "../desktop/execute.cjs";
+import { makeFakeStepPage } from "./helpers/step-page.js";
 
 describe("Windows taskbar search, not browser", () => {
   it("routes search-bar phrases to windows-search with query only", () => {
@@ -14,20 +15,17 @@ describe("Windows taskbar search, not browser", () => {
     expect(parseWindowsSearchQuery("search pasoori in your browser")).toBeNull();
     expect(parseVoiceIntent("search pasoori in your browser").kind).toBe("search-web");
   });
-  it("executor presses Win+S and types only the query, opens no browser", async () => {
+  it("executor: Windows search is next update in 3.20.51, no Win+S, no browser", async () => {
     const opened: string[] = []; const ran: string[] = [];
     const r = await execute.executePlan(
       { kind: "windows-search", request: "search windows in search bar", target: "windows" },
       { platform: "win32", openExternal: async (u: string) => { opened.push(u); },
         execFile: (f: string, a: string[], _o: unknown, cb: (e: null, o: string, e2: string) => void) => { ran.push(`${f} ${a.join(" ")}`); cb(null, "", ""); } },
     );
-    expect(r.ok).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/next update/i);
     expect(opened).toEqual([]);
-    const script = Buffer.from(/-EncodedCommand\s+(\S+)/.exec(ran.join(" "))![1]!, "base64").toString("utf16le");
-    expect(script).toContain("keybd_event(0x5B");
-    expect(script).toContain("keybd_event(0x53");
-    expect(script).toContain("SendWait('windows')");
-    expect(script).not.toContain("google");
+    expect(ran).toEqual([]);
   });
 });
 
@@ -43,12 +41,16 @@ describe("search only what he said, never the whole prompt", () => {
     expect(parseVoiceIntent("open geo news in youtube").target?.toLowerCase()).toBe("geo news");
   });
   it("executor last gate cleans a whole-prompt target", async () => {
-    const opened: string[] = [];
+    const fake = makeFakeStepPage();
     await execute.executePlan(
       { kind: "search-web", request: "search driving lessons in your browser", target: "search driving lessons in your browser" },
-      { platform: "win32", openExternal: async (u: string) => { opened.push(u); } },
+      { platform: "win32", stepSettleMs: 0, openExternal: fake.openExternal, browserPage: fake.browserPage },
     );
-    expect(opened[0]).toContain("q=driving%20lessons");
+    // Step-by-step: Google home opened, cleaned query typed in
+    // its search bar — never a direct results URL.
+    expect(fake.opened).toEqual(["https://www.google.com/"]);
+    expect(fake.commands).toContainEqual(
+      expect.objectContaining({ type: "type", text: "driving lessons" }));
     expect(execute.cleanQuery("play song pasoori on youtube")).toBe("pasoori");
   });
 });
