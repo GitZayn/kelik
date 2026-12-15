@@ -36,7 +36,7 @@ export declare const KNOWN_COMMAND_WORDS: RegExp;
 /**
  * Pick the alternate that is most likely what was meant: the
  * recognizer's confidence, plus a bonus when the words look
- * like a Kelik command (wake word, known verb/app). This is
+ * like a Kelik command (known verb/app). This is
  * what fixes "bolo kuch sunta kuch hai" when the right words
  * were the recognizer's second guess.
  */

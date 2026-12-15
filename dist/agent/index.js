@@ -6,14 +6,28 @@
  * the agent never touches the user's computer without a grant. */
 export * from "./types.js";
 export * from "./memory.js";
+export * from "./knowledge.js";
+export * from "./knowledge-corpus.js";
+export * from "./knowledge-routing.js";
+export * from "./long-memory.js";
+export * from "./self-knowledge.js";
+export * from "./provider-adapter.js";
 export * from "./verify.js";
+export * from "./action-verify.js";
+export * from "./reply-style.js";
+export * from "./image-point.js";
 export * from "./orchestrate.js";
 export * from "./permissions.js";
 export * from "./voice-interface.js";
+export * from "./design-edit.js";
+// design-edit-fs.js is Node/desktop-only (reads/writes the project
+// on disk); loaded directly by the executor, like whisper.js.
 export * from "./desktop-features.js";
 export * from "./settings.js";
 export * from "./settings-page.js";
 export * from "./kelik-mini.js";
+export * from "./learning-loop.js";
+export * from "./model-tiers.js";
 export * from "./brain.js";
 export * from "./heard.js";
 // whisper.js is Node/desktop-only (downloads + spawns the offline

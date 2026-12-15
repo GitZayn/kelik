@@ -36,7 +36,9 @@ export function notificationFor(kind, detail = "") {
 }
 /** "Play a Pakistani song" -> YouTube search in the browser, after permission. */
 export function songPlan(query) {
-    const q = query.replace(/^(play|put on|listen to)\s+/i, "").trim() || "Pakistani song";
+    const q = query.replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|your browser|the browser)\b/gi, " ")
+        .replace(/^(kelik[, ]*)?(open|play|watch|search|put on|listen to)(\s+(song|music|gaana))?\s+/i, "")
+        .replace(/\s+(song|music|gaana|chalao|lagao)\s*$/i, "").replace(/\s+/g, " ").trim() || "Pakistani song";
     return {
         kind: "play-song", scope: "browser.use", target: q,
         summary: `Play "${q}" on YouTube in your browser.`,

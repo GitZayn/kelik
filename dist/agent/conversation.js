@@ -1,0 +1,116 @@
+export const MAX_CONTEXT_TURNS = 12;
+const FOLLOW_UP = /\b(usko|usey|use|wo|woh|wahi|phir|aur|or|uske|uski|iska|iski|yeh|ye|it|that|this|them|those|same|again|more|other|next|phle|pehle wala|dusra|doosra)\b/i;
+const SHORT_FOLLOW = /^(haan|han|yes|ok|okay|theek|acha|accha|phir|aur|or|kyun|kyu|why|how|kaise|kese|kab|when|kahan|where|kitna|kitne|really|sach|acha\?|phir\?)[\s.!?]*$/i;
+export function isFollowUp(text) {
+    const t = String(text ?? "").trim();
+    if (!t)
+        return false;
+    if (SHORT_FOLLOW.test(t))
+        return true;
+    return t.split(/\s+/).length <= 8 && FOLLOW_UP.test(t);
+}
+/** Last turns as plain context for the brain / web answer. */
+export function conversationContext(turns, max = MAX_CONTEXT_TURNS) {
+    if (!turns?.length)
+        return "";
+    return turns.slice(-max)
+        .map((t) => `${t.role === "user" ? "User" : "Kelik"}: ${t.text.slice(0, 300)}`)
+        .join("\n");
+}
+/** Goal for the brain: current message + earlier conversation. */
+export function goalWithContext(text, turns) {
+    const ctx = conversationContext(turns);
+    if (!ctx)
+        return text;
+    return `${text}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
+}
+/** Search query for a follow-up question: last topic + current ask. */
+export function queryWithContext(text, turns) {
+    if (!isFollowUp(text) || !turns?.length)
+        return text;
+    const lastUser = [...turns].reverse().find((t) => t.role === "user");
+    return lastUser ? `${lastUser.text} ${text}` : text;
+}
+/** Last thing Kelik said, for natural continuation replies. */
+export function lastTopic(turns) {
+    if (!turns?.length)
+        return "";
+    const lastUser = [...turns].reverse().find((t) => t.role === "user");
+    return lastUser ? lastUser.text.slice(0, 80) : "";
+}
+/** Urdu script (not Roman Urdu) detection. */
+export function isUrduScript(text) {
+    return /[\u0600-\u06FF]/.test(String(text ?? ""));
+}
+export function isRomanUrduText(text) {
+    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam)\b/i.test(String(text ?? ""));
+}
+const JOKES_UR = [
+    "Ek aadmi doctor ke paas gaya: 'Doctor sahab, mujhe bhoolne ki bimari hai.' Doctor: 'Kab se hai?' Aadmi: 'Kya kab se hai?' Aur sunaoon?",
+    "Teacher: 'Agar tumhare paas 10 aam hon aur main 3 le loon to kya bachega?' Bachcha: 'Larai bachegi sir, mere aam koi nahi leta!'",
+    "Ek cheenti haathi ke upar bethi thi, pul hilne laga. Cheenti boli: 'Dekha, hum dono ka wazan!'",
+];
+const JOKES_EN = [
+    "Why did the computer go to the doctor? It had a virus. Want another one?",
+    "Why do programmers prefer dark mode? Because light attracts bugs.",
+];
+/**
+ * Natural conversation reply (not one canned line for everything):
+ * feelings, thanks, bye, joke, opinion and personal questions get
+ * their own warm reply in the user's language mix. Deterministic.
+ * This is the offline reply; a configured brain answers richer.
+ */
+export function conversationReply(text) {
+    const t = String(text ?? "").trim();
+    const low = t.toLowerCase();
+    const ur = isRomanUrduText(t);
+    const script = isUrduScript(t);
+    const pick = (arr) => arr[[...low].reduce((a, c) => a + c.charCodeAt(0), 0) % arr.length];
+    if (script) {
+        if (/شکریہ|مہربانی/.test(t))
+            return "کوئی بات نہیں، خوشی ہوئی مدد کر کے۔ اور بتائیں، کیا کرنا ہے؟";
+        if (/اداس|تھک|پریشان|بور/.test(t))
+            return "اوہ، سن کر افسوس ہوا۔ تھوڑا آرام کریں، میں یہیں ہوں — بتائیں کیا ہوا؟";
+        if (/خوش|مزہ|بہت اچھا/.test(t))
+            return "واہ، یہ سن کر خوشی ہوئی! بتائیں، کیا خاص ہوا آج؟";
+        if (/لطیفہ|مذاق/.test(t))
+            return pick(JOKES_UR);
+        return "جی، میں سن رہا ہوں۔ اور بتائیں، کیا چل رہا ہے؟";
+    }
+    if (/\b(joke|funny|hasao|mazay ki baat|mazaq|latifa)\b/i.test(low))
+        return ur ? pick(JOKES_UR) : pick(JOKES_EN);
+    if (/\b(shukriya|thanks|thank you|meherbani|jazakallah)\b/i.test(low))
+        return ur ? "Koi baat nahi yar, khushi hui madad karke. Aur kuch karun?" : "Anytime! Glad that helped. Anything else?";
+    if (/\b(bye|chalta hun|chalti hun|allah hafiz|khuda hafiz|see you|good night|shab bakhair)\b/i.test(low))
+        return ur ? "Allah Hafiz yar, apna khayal rakhna. Jab zaroorat ho, bula lena." : "Goodbye, take care. Call me whenever you need me.";
+    if (/\b(udaas|sad|low feel|dil nahi lag|rona|depressed|lonely|akela)\b/i.test(low))
+        return ur ? "Oho yar, dil udaas hai to baat kar lete hain. Kya hua, batao mujhe — main sun raha hun." : "I'm sorry you're feeling low. Want to talk about what happened? I'm listening.";
+    if (/\b(thak gaya|thak gayi|tired|exhausted|neend aa rahi|sleepy)\b/i.test(low))
+        return ur ? "Thak gaye ho to thoda araam kar lo yar. Paani piyo, main yahin hun — kaam baad mein bhi ho jayega." : "Sounds like a long day. Rest a bit — I'm here when you're ready.";
+    if (/\b(bore|bored|boriyat|maza nahi aa raha)\b/i.test(low))
+        return ur ? "Bore ho rahe ho? Chalo kuch mazay ki baat karte hain, ya gaana chala dun?" : "Bored? We can chat, or I can put a song on for you.";
+    if (/\b(tension|pareshan|stress|exam|fikar)\b/i.test(low))
+        return ur ? "Tension na lo yar, ek ek karke ho jayega. Batao sab se pehle kya karna hai, mil kar karte hain." : "Don't stress — we'll take it one step at a time. What's first?";
+    if (/\b(khush|happy|great day|maza aa gaya|bohat acha din|good news)\b/i.test(low))
+        return ur ? "Wah yar, ye sun kar khushi hui! Batao, aaj kya khaas hua?" : "That's lovely to hear! What made today good?";
+    if (/\b(tumhara din|your day|tum kese ho|tum kaise ho|how are you|kese ho|kaise ho)\b/i.test(low))
+        return ur ? "Main theek hun yar, tum sunao — tumhara din kaisa guzra?" : "I'm doing well, thanks. How has your day been?";
+    if (/\b(kya sochte ho|kya kehte ho|your opinion|what do you think|tumhari raaye)\b/i.test(low))
+        return ur ? "Meri raaye ye hai ke jo cheez dil ko sahi lage aur nuqsan na de, wahi behtar hoti hai. Tum kya soch rahe ho is bare mein?" : "My honest take: go with what feels right and does no harm. What are you leaning towards?";
+    if (/^(phir kya hua|aur phir|uske baad|acha phir|aur batao|hmm|acha|sahi keh rahe|bilkul theek)/i.test(low))
+        return ur ? "Haan yar, phir wahi hua jo hona tha. Tum batao, tumhare saath kya chal raha hai?" : "And then it carried on from there. Tell me, what's happening at your end?";
+    if (/\b(baat karni|just talk|talk to me|baat karte hain|gup shap)\b/i.test(low))
+        return ur ? "Bilkul yar, baat karte hain. Bolo, aaj kal kya chal raha hai zindagi mein?" : "Of course, let's talk. What's been going on with you lately?";
+    return ur
+        ? "Haan yar, bolo — main sun raha hun. Aur batao, kya chal raha hai?"
+        : "I'm listening — tell me more. How has your day been?";
+}
+/** Strong conversation signals (feelings/social), never a PC command. */
+export function isConversationTalk(text) {
+    const low = String(text ?? "").toLowerCase();
+    if (/\b(kholo|band karo|chalao|search karo|website banao|click|likho)\b/i.test(low))
+        return false;
+    return /\b(shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|i am happy|i'm happy|good news)\b/i.test(low)
+        || /شکریہ|اداس|تھک گیا|خوش ہوں|لطیفہ/.test(String(text ?? ""));
+}
+//# sourceMappingURL=conversation.js.map

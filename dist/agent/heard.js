@@ -95,7 +95,11 @@ function editDistance(a, b) {
     return dp[a.length][b.length];
 }
 const COMMAND_WORDS = ["open", "close", "shut", "quit", "play", "search", "create", "make", "build", "click", "scroll", "type", "press", "move", "drag", "read", "write", "delete", "publish", "stop", "help", "hello", "chrome", "edge", "firefox", "youtube", "notepad", "calculator", "spotify", "whatsapp", "settings", "terminal", "paint", "paint 3d", "word", "excel", "mouse", "pasoori", "song", "music", "website", "google", "centre", "center", "left", "right", "down", "up", "double"];
-const PROTECTED = new Set(["pasoori", "youtube", "chrome", "notepad", "whatsapp", "spotify"]);
+const PROTECTED = new Set(["pasoori", "youtube", "chrome", "notepad", "whatsapp", "spotify",
+    // Kelik language keywords are never mis-hearings of commands:
+    // HEAD must not fuzzy-correct to "read", PAGE/FORM/IMAGE/SOURCE
+    // questions are knowledge questions, not PC commands.
+    "page", "head", "body", "form", "image", "source", "alt", "title", "block", "style", "button", "link", "input", "video", "section", "header", "footer", "kelik", "compiler", "studio", "builder", "error", "missing", "diagnostic"]);
 /**
  * Phonetic/fuzzy correction (3.20.42): a near-miss command word
  * ("cloze crome", "place pasoori", "mouth centre") becomes the
@@ -112,6 +116,10 @@ export function correctHeardCommand(raw) {
             return word;
         const bare = word.toLowerCase().replace(/[^a-z]/g, "");
         if (!bare || COMMAND_WORDS.includes(bare) || PROTECTED.has(bare))
+            return word;
+        // All-caps tokens are code identifiers (PAGE, HEAD, KL3002),
+        // never dictation near-misses of a command word.
+        if (/^[A-Z][A-Z0-9_-]{2,}$/.test(word.replace(/[^A-Za-z0-9_-]/g, "")))
             return word;
         let best = "";
         let bestD = 99;
@@ -133,7 +141,7 @@ export const KNOWN_COMMAND_WORDS = /\b(kelik|open|close|shut|quit|play|song|musi
 /**
  * Pick the alternate that is most likely what was meant: the
  * recognizer's confidence, plus a bonus when the words look
- * like a Kelik command (wake word, known verb/app). This is
+ * like a Kelik command (known verb/app). This is
  * what fixes "bolo kuch sunta kuch hai" when the right words
  * were the recognizer's second guess.
  */
@@ -146,10 +154,16 @@ export function chooseBestTranscript(alternates) {
             continue;
         const lower = text.toLowerCase();
         let score = Number.isFinite(alt.confidence) ? alt.confidence : 0;
-        if (/\bkelik\b/.test(lower))
-            score += 1.0; // wake word: without it the page ignores the command
         if (/^(kelik[ ,]+)?(open|close|shut|quit|play|put on|listen to|search|google|create|make|build|read|write|delete|publish|stop|yes|no|allow|deny|help)\b/.test(lower))
             score += 0.3;
+        // Addressing Kelik by name is the strongest signal this
+        // alternate is the real command, and an alternate that only
+        // looks like a command AFTER mis-hearing correction
+        // ("clothes chrome" -> "close Chrome") must not outrank it.
+        if (/^(hey |hi |hello |salam )?kelik\b/.test(lower))
+            score += 0.5;
+        if (text.toLowerCase() !== alt.text.trim().replace(/\s+/g, " ").toLowerCase())
+            score -= 0.2;
         if (KNOWN_COMMAND_WORDS.test(lower))
             score += 0.15;
         if (KELIK_COMMAND_PHRASES.includes(lower))
