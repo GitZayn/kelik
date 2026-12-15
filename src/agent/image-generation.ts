@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { modelConfig, type ModelConfig } from "./brain.js";
 import type { KelikSettings } from "./settings.js";
 import { accountsUrl } from "./cloud-account.js";
+import { parsePaintCommand } from "./painting.js";
 
 export interface GeneratedImage {
   ok: boolean;
@@ -48,6 +49,8 @@ const MAKE_VERB = /\b(make|generate|create|draw|design|banao|bana do|bana|banado
 export function parseImageRequest(text: string): { prompt: string; forWebsite: boolean } | null {
   const raw = String(text || "").trim();
   if (!raw || raw.length > 600) return null;
+  // Realtime cursor painting is its own canvas flow, never image generation.
+  if (parsePaintCommand(raw)) return null;
   const t = raw.replace(/^(hey |hi |hello )?(kelik|kelic|ke lick)[, ]*/i, "").trim();
   if (!IMAGE_NOUN.test(t) || !MAKE_VERB.test(t)) return null;
   // "website banao" with no picture asked for is not this.
@@ -194,7 +197,32 @@ export async function generateImageFromChat(
 ): Promise<GeneratedImage | null> {
   const parsed = parseImageRequest(text);
   if (!parsed) return null;
-  const { prompt, forWebsite } = parsed;
+  return generateImageForPrompt(settings, parsed.prompt, { ...options, forWebsite: parsed.forWebsite, sourceText: text });
+}
+
+/**
+ * Make one image for a direct prompt (realtime painting uses
+ * this: generate first, then the brush paints it on canvas).
+ * Same honest routes: user's key, Kelik account, then the
+ * small anonymous Kelik Accounts allowance (per-IP cap on the
+ * server) so painting works before login too.
+ */
+export async function generateImageForPrompt(
+  settings: KelikSettings,
+  promptIn: string,
+  options: {
+    fetchImpl?: FetchImpl;
+    accountToken?: string | null;
+    env?: Record<string, string | undefined>;
+    timeoutMs?: number;
+    saveDir?: string;
+    forWebsite?: boolean;
+    sourceText?: string;
+  } = {},
+): Promise<GeneratedImage> {
+  const prompt = String(promptIn || "").trim().slice(0, 500);
+  const forWebsite = Boolean(options.forWebsite);
+  const text = options.sourceText || prompt;
   const fetchImpl = options.fetchImpl || (globalThis.fetch as unknown as FetchImpl);
   const timeoutMs = options.timeoutMs ?? 120_000;
   const call = async (url: string, headers: Record<string, string>, body: unknown) =>
@@ -242,11 +270,12 @@ export async function generateImageFromChat(
     problems.push(`the chosen brain (${cfg.provider} ${cfg.name}) cannot make pictures`);
   }
 
-  if (options.accountToken) {
+  {
     try {
       const base = accountsUrl(options.env || process.env, settings.account?.accountsUrl || "");
-      const res = await call(`${base}/image/generate`,
-        { "content-type": "application/json", authorization: `Bearer ${options.accountToken}` },
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (options.accountToken) headers.authorization = `Bearer ${options.accountToken}`;
+      const res = await call(`${base}/image/generate`, headers,
         { prompt: enhanceRealisticPrompt(prompt) });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (res.ok) {

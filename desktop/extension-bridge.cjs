@@ -19,7 +19,9 @@
 const { createServer } = require("node:http");
 const { createHash, randomBytes, randomInt, timingSafeEqual } = require("node:crypto");
 const fs = require("node:fs");
+const path = require("node:path");
 const stepBrowser = require("./step-browser.cjs");
+const googleRouting = require("./google-routing.cjs");
 
 const EXTENSION_PORT = 47653;
 const PAIR_TTL_MS = 5 * 60 * 1000;
@@ -56,6 +58,8 @@ const NAMED_SITES = [
   [/\byoutube|you tube\b/i, "https://www.youtube.com/"],
   [/\bfacebook\b/i, "https://www.facebook.com/"],
   [/\bgmail\b/i, "https://mail.google.com/"],
+  [/\bgoogle drive\b/i, "https://drive.google.com/"],
+  [/\bgoogle calendar\b/i, "https://calendar.google.com/"],
   [/\bgoogle\b/i, "https://www.google.com/"],
   [/\binstagram\b/i, "https://www.instagram.com/"],
   [/\btiktok\b/i, "https://www.tiktok.com/"],
@@ -82,6 +86,12 @@ function cleanCombinedQuery(t) {
 /** General combined site+action gate for Chrome route. */
 function combinedActionPlan(plan) {
   const req = String(plan.request || "");
+  const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+  if (googleNeed && ["sign-in","plan-target"].includes(googleNeed.reason)) {
+    return { ...plan, kind: "google-sign-in", destination: "chrome",
+      target: JSON.stringify({ service: googleNeed.service.id,
+        email: googleNeed.email || "", submit: true, googleSignIn: true }) };
+  }
   if (!namedSiteFromRequest(req)) return null;
   const combined = combinedPlayQuery(req);
   if (combined) return { ...plan, kind: "play-song", target: combined };
@@ -116,19 +126,38 @@ function combinedActionPlan(plan) {
 function createExtensionBridge(options = {}) {
   const storePath = options.storePath || null;
   let tokenHash = null;
-  try {
-    if (storePath && fs.existsSync(storePath)) {
-      const saved = JSON.parse(fs.readFileSync(storePath, "utf8"));
-      if (saved && typeof saved.tokenHash === "string") tokenHash = saved.tokenHash;
-    }
-  } catch { tokenHash = null; }
+  let pairedAt = 0;
+  // Pairing persistence (Zain: "Chrome sahi sy connect hojae"):
+  // token hash lives in userData, survives app restart/update;
+  // a .bak copy guards a torn write. Atomic tmp+rename persist.
+  const loadStore = (file) => {
+    try {
+      const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (saved && typeof saved.tokenHash === "string" && saved.tokenHash)
+        return { tokenHash: saved.tokenHash, pairedAt: Number(saved.pairedAt) || 0 };
+    } catch {}
+    return null;
+  };
+  if (storePath) {
+    const saved = loadStore(storePath) || loadStore(`${storePath}.bak`);
+    if (saved) { tokenHash = saved.tokenHash; pairedAt = saved.pairedAt; }
+  }
   const persist = () => {
     if (!storePath) return;
-    try { fs.writeFileSync(storePath, JSON.stringify({ tokenHash }), { mode: 0o600 }); } catch {}
+    try {
+      fs.mkdirSync(path.dirname(storePath), { recursive: true });
+      const body = JSON.stringify({ tokenHash, pairedAt });
+      const tmp = `${storePath}.tmp`;
+      fs.writeFileSync(tmp, body, { mode: 0o600 });
+      fs.renameSync(tmp, storePath);
+      try { fs.copyFileSync(storePath, `${storePath}.bak`); } catch {}
+    } catch {}
   };
 
   let pairCode = null; // { code, expiresAt, attempts }
   let lastSeenAt = 0;
+  let listening = false;
+  let listenError = "";
   let paused = false; // user takeover / Stop pressed in popup
   const queue = []; // { id, command, resolve, timer }
   const waiting = new Map(); // id -> entry (sent, awaiting result)
@@ -142,10 +171,24 @@ function createExtensionBridge(options = {}) {
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 45000;
 
   function status() {
+    const isConnected = connected();
+    const state = !tokenHash ? "not-paired"
+      : paused ? "paused"
+      : isConnected ? "connected"
+      : "paired-offline";
     return {
       paired: Boolean(tokenHash),
-      connected: connected(),
+      connected: isConnected,
       paused,
+      state,
+      statusLabel: state === "connected" ? "Chrome connected — Kelik works in your Chrome"
+        : state === "paused" ? "Chrome connected but paused — press Resume in the extension popup"
+        : state === "paired-offline" ? "Chrome paired — open Chrome to reconnect (pairing is saved)"
+        : "Chrome not paired yet",
+      pairedAt: pairedAt || undefined,
+      lastSeenAt: lastSeenAt || undefined,
+      listening,
+      listenError: listenError || undefined,
       port: EXTENSION_PORT,
       pairCodeActive: Boolean(pairCode && pairCode.expiresAt > Date.now()),
     };
@@ -167,6 +210,7 @@ function createExtensionBridge(options = {}) {
     pairCode = null; // single use
     const token = randomBytes(32).toString("hex");
     tokenHash = hash(token);
+    pairedAt = Date.now();
     persist();
     lastSeenAt = Date.now();
     paused = false;
@@ -174,7 +218,7 @@ function createExtensionBridge(options = {}) {
   }
 
   function disconnect() {
-    tokenHash = null; pairCode = null; paused = false; persist();
+    tokenHash = null; pairedAt = 0; pairCode = null; paused = false; persist();
     for (const e of [...queue, ...waiting.values()]) { clearTimeout(e.timer); e.resolve({ ok: false, error: "Extension disconnected." }); }
     queue.length = 0; waiting.clear();
     return status();
@@ -313,8 +357,8 @@ function createExtensionBridge(options = {}) {
       if (!filled.length)
         return { ok: false, verified: false, ...r, message: sensitive.length
           ? (urdu
-            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Main password kabhi nahi likhta.`
-            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome. I never type passwords.`)
+            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Neeche secure card mein password likh kar OK dabao, main field mein bhar dunga — store kabhi nahi karunga.`
+            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome. Type your password in the secure card below and press OK — I will fill it in and never store it.`)
           : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
             : "I found the form but there was nothing I could fill. Nothing was typed.") };
       let message = urdu
@@ -324,9 +368,21 @@ function createExtensionBridge(options = {}) {
         ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
         : ` I still need your ${missing[0]} — tell me and I'll add it.`;
       if (sensitive.length) message += urdu
-        ? ` Ab ${sensitive[0]} tum khud highlight wale field mein likho — main password kabhi nahi likhta.`
-        : ` Now type your ${sensitive[0]} yourself in the highlighted field — I never type passwords.`;
+        ? ` Ab ${sensitive[0]} neeche secure card mein likh kar OK dabao — main highlight wale field mein bhar dunga, store kabhi nahi karunga.`
+        : ` Now type your ${sensitive[0]} in the secure card below and press OK — I will fill the highlighted field and never store it.`;
       return { ok: true, verified: true, layer: "structure", ...r, message };
+    }
+    if (cmd.type === "secure-password") {
+      // Password only from the secure card; booleans back.
+      const r = await command(cmd, 60000);
+      if (!r || !r.filled) return { ok: false, filled: false, submitted: false,
+        found: Boolean(r && r.found), verified: false,
+        message: (r && r.error) || "Password field nahi mila your Chrome mein. Login page khula ho to dobara bhejo." };
+      return { ok: true, filled: true, submitted: Boolean(r.submitted),
+        found: true, verified: true,
+        message: r.submitted
+          ? "Password bhar kar sign in try kar diya hai in your Chrome — result screen par dekho."
+          : "Password field mein bhar diya hai in your Chrome. Login nahi dabaya." };
     }
     const r = await command(cmd);
     return r.ok ? { ...r, message: r.message || "Done in your Chrome." } : { ...r, message: r.error || "That did not work in Chrome." };
@@ -376,12 +432,17 @@ function createExtensionBridge(options = {}) {
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
       scroll: async (direction) => act({ type: "scroll", direction }),
+      tryCaptchaCheckbox: async () => {
+        const r = await command({ type: "captcha-checkbox" }, 20000);
+        return r && typeof r === "object" ? r : { attempted: false, solved: false };
+      },
       narrate: options2.narrate || options.narrate,
       askApproval: options2.askApproval || options.askApproval,
     };
     const stepOut = (result) => ({ ok: result.ok,
       message: result.ok ? `${result.message} (in your Chrome)` : result.message,
       steps: result.steps, askUser: result.askUser,
+      secureCard: Boolean(result.secureCard), sensitive: result.sensitive,
       stoppedBeforeSend: result.stoppedBeforeSend,
       verification: result.verification });
     if (plan.kind === "open-website" || plan.kind === "open-browser") {
@@ -397,6 +458,18 @@ function createExtensionBridge(options = {}) {
       // result click, verify playing. No results/watch URL.
       const song = target && !/^(a|some|the)?\s*(song|music)?$/i.test(target) ? target : "Pakistani song";
       return stepOut(await stepBrowser.playSongStepByStep(stepAdapter, song));
+    }
+    if (plan.kind === "google-sign-in"
+        || (plan.kind === "fill-form" && ["sign-in","plan-target"].includes(googleRouting.detectGoogleSignInNeed(plan)?.reason))) {
+      let info = {};
+      try { info = JSON.parse(target || "{}"); } catch {}
+      const need = googleRouting.detectGoogleSignInNeed(plan);
+      const svc = googleRouting.SERVICES[info.service] || (need && need.service)
+        || googleRouting.SERVICES.google;
+      return stepOut(await stepBrowser.googleSignInStepByStep(stepAdapter, {
+        serviceName: svc.name, homeUrl: svc.homeUrl,
+        email: info.email || (need && need.email) || formDetails.email || "",
+      }));
     }
     if (plan.kind === "gmail-compose") {
       let draft = {};
@@ -529,13 +602,42 @@ function createExtensionBridge(options = {}) {
   });
 
   function listen(port = EXTENSION_PORT) {
+    if (listening) return Promise.resolve(true);
     return new Promise((resolve) => {
-      server.once("error", () => resolve(false)); // port busy: honest status, app still starts
-      server.listen(port, "127.0.0.1", () => resolve(true));
+      const onError = (err) => {
+        listening = false;
+        listenError = String((err && err.code) || (err && err.message) || "listen failed");
+        resolve(false); // port busy: honest status, app still starts; repair retries
+      };
+      server.once("error", onError);
+      server.listen(port, "127.0.0.1", () => {
+        server.removeListener("error", onError);
+        listening = true; listenError = "";
+        resolve(true);
+      });
     });
   }
 
-  return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, setPaused: (p) => { paused = Boolean(p); } };
+  /** One-tap repair: restart bridge listener if down, report
+   * clear state. Pairing itself is never wiped by repair. */
+  async function repair() {
+    if (!listening) await listen();
+    const st = status();
+    return { ...st, ok: listening,
+      message: !listening
+        ? "Kelik could not start the Chrome bridge (port busy). Close any other Kelik window, then press Repair again."
+        : st.connected ? "Chrome is connected. Pairing is saved — it survives restart and update."
+        : st.paired ? "Pairing is saved. Open your Chrome (Kelik extension enabled) and it reconnects by itself — no new code needed."
+        : "Chrome is not paired yet. Make a pairing code and type it into the Kelik extension popup in Chrome." };
+  }
+
+  /** Secure-card password into the user's Chrome tab. */
+  async function fillSecurePassword(password, submit) {
+    if (!connected() && typeof options.sendCommand !== "function") return null;
+    return act({ type: "secure-password", password: String(password || ""), submit: Boolean(submit) });
+  }
+
+  return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword, setPaused: (p) => { paused = Boolean(p); } };
 }
 
 module.exports = { createExtensionBridge, EXTENSION_PORT };

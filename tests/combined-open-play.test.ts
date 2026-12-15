@@ -221,3 +221,71 @@ describe("facebook email login-box (Zain PC 3.20.52 fail)", () => {
     expect(JSON.parse(p.target || "{}").email).toBe("misterali164@gmail.com");
   });
 });
+
+describe("google sign-in email then secure card (Zain 2026-12-16)", () => {
+  it("routes fill-form with email", () => {
+    const p = parseVoiceIntent(
+      "open Google sign in add email misterali164@gmail.com");
+    expect(p.kind).toBe("fill-form");
+    expect(JSON.parse(p.target || "{}").email)
+      .toBe("misterali164@gmail.com");
+  });
+
+  it("unpaired: pairing card, Kelik Browser Google sign-in never attempted", async () => {
+    const clicks: string[] = [];
+    let fills = 0;
+    const browserPage = {
+      ensureOpen: async () => ({ open: true }),
+      clickText: async (want: string) => {
+        clicks.push(want);
+        return { clicked: true, verified: true, found: true };
+      },
+      fillForm: async () => {
+        fills++;
+        if (fills === 1) return { filled: [], missing: [],
+          sensitive: [], fieldsFound: 0 };
+        if (fills === 2) return { filled: ["email"], missing: [],
+          sensitive: [], fieldsFound: 1, cursorVisible: true };
+        return { filled: [], missing: [], sensitive: ["password"],
+          fieldsFound: 1 };
+      },
+    };
+    const r = await executePlan(
+      { kind: "fill-form",
+        request: "open Google sign in add email misterali164@gmail.com",
+        target: JSON.stringify({ email: "misterali164@gmail.com" }),
+        scope: "browser.use" },
+      { browserPage, openExternal: async () => ({ ok: true }) });
+    expect(clicks).toEqual([]);
+    expect(r.ok).toBe(false);
+    expect((r as any).pairingCard).toBe(true);
+    expect(r.message).toContain("Make pairing code");
+    expect(r.message).toContain("your own Chrome");
+  }, 20000);
+});
+
+describe("google sign-in rejection + captcha honesty", () => {
+  it("email domain does not hijack site; unpaired opens nothing", async () => {
+    const opened: string[] = [];
+    const browserPage = {
+      ensureOpen: async () => ({ open: true }),
+      clickText: async () => ({ clicked: true, verified: true, found: true }),
+      fillForm: async () => ({ filled: ["email"], missing: [],
+        sensitive: [], fieldsFound: 1 }),
+      snapshot: async () => ({ title: "Couldn't sign you in",
+        text: "This browser or app may not be secure.",
+        url: "https://accounts.google.com/v3/signin/rejected" }),
+    };
+    const r = await executePlan(
+      { kind: "fill-form",
+        request: "open Google sign in add email misterali164@gmail.com",
+        target: JSON.stringify({ email: "misterali164@gmail.com" }),
+        scope: "browser.use" },
+      { browserPage,
+        openExternal: async (url: string) => { opened.push(url); return { ok: true }; } });
+    expect(opened).toEqual([]);
+    expect(r.ok).toBe(false);
+    expect((r as any).pairingCard).toBe(true);
+    expect(r.message).toContain("Google sign-in happens in your own Chrome");
+  }, 20000);
+});

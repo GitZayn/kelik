@@ -109,7 +109,7 @@ describe("chrome extension bridge", () => {
     const manifest = JSON.parse(readFileSync(join(root, "extension/manifest.json"), "utf8"));
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.host_permissions).toEqual(["http://127.0.0.1:47653/*"]);
-    expect(manifest.permissions.sort()).toEqual(["scripting", "storage", "tabs"]);
+    expect(manifest.permissions.sort()).toEqual(["alarms", "scripting", "storage", "tabs"]);
     expect(manifest.action.default_popup).toBe("popup.html");
     const content = readFileSync(join(root, "extension/content.js"), "utf8");
     expect(content).toContain("isSecretField");

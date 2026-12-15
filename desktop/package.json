@@ -27,6 +27,9 @@
       "form-filler.cjs",
       "step-browser.cjs",
       "extension-bridge.cjs",
+      "captcha.cjs",
+      "secure-password.cjs",
+      "google-routing.cjs",
       "error-log.cjs",
       {
         "filter": [
@@ -100,5 +103,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.53"
+  "version": "3.20.54"
 }

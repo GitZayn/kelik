@@ -40,23 +40,23 @@ export function kelikBrowserHtml(version = "", startUrl = ""): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kelik Browser${version ? ` ${version}` : ""}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#eef2f7;height:100vh;display:flex;flex-direction:column}
-  #bar{display:flex;gap:8px;align-items:center;padding:10px 12px;background:#16213a;border-bottom:1px solid #2b3d5f;flex-wrap:wrap}
-  #bar button{padding:9px 13px;border-radius:10px;border:1px solid #2b3d5f;background:#24365a;color:#eef2f7;font-weight:600;cursor:pointer}
+  *{box-sizing:border-box} body{margin:0;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;height:100vh;display:flex;flex-direction:column}
+  #bar{display:flex;gap:8px;align-items:center;padding:10px 12px;background:#fffdf8;border-bottom:1px solid #f0ddc2;flex-wrap:wrap}
+  #bar button{padding:9px 13px;border-radius:10px;border:1px solid #f0ddc2;background:#ffedd6;color:#17352b;font-weight:600;cursor:pointer}
   #bar button:disabled{opacity:.45;cursor:default}
-  #addr{flex:1;min-width:180px;padding:10px 12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:15px}
-  #brand{font-weight:800;color:#7ee2b8;white-space:nowrap}
-  #title{padding:6px 12px;color:#9fb0c3;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #addr{flex:1;min-width:180px;padding:10px 12px;border-radius:10px;border:1px solid #f0ddc2;background:#fff6ea;color:#17352b;font-size:15px}
+  #brand{font-weight:800;color:#e85d3d;white-space:nowrap}
+  #title{padding:6px 12px;color:#6f7d72;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   webview{flex:1;width:100%;background:#fff}
-  #note{padding:6px 12px;color:#9fb0c3;font-size:12px;background:#111c31}
-  #controlToggle{background:#04aa6d;border-color:#04aa6d;color:#fff;white-space:nowrap}
+  #note{padding:6px 12px;color:#6f7d72;font-size:12px;background:#fff6ea}
+  #controlToggle{background:#ff7a59;border-color:#ff7a59;color:#fff;white-space:nowrap}
   #controlToggle.user{background:#b7791f;border-color:#b7791f}
   #controlBanner{display:none;padding:9px 12px;background:#3a2b12;color:#ffd98a;font-weight:700;font-size:14px;border-bottom:1px solid #b7791f}
   #controlBanner.show{display:block}
 </style>
 </head>
 <body>
-<div id="dragHandle" title="Drag to resize" style="position:fixed;left:0;top:0;width:8px;height:100vh;cursor:ew-resize;background:#2b3d5f;z-index:10000"></div>
+<div id="dragHandle" title="Drag to resize" style="position:fixed;left:0;top:0;width:8px;height:100vh;cursor:ew-resize;background:#f0ddc2;z-index:10000"></div>
 <div id="bar" style="margin-left:8px">
   <span id="brand">Kelik Browser${version ? ` ${version}` : ""}</span>
   <button id="back" type="button" aria-label="Back">←</button>
@@ -70,7 +70,7 @@ export function kelikBrowserHtml(version = "", startUrl = ""): string {
 <div id="controlBanner" role="status">You have control — Kelik is paused in this browser and will not click, type or navigate. Press “Give control to Kelik” and it continues from this same page.</div>
 <div id="title">Loading…</div>
 <webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups></webview>
-<div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#04aa6d;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
+<div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#ff7a59" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#ff7a59;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
 <div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press “Take control” any time: Kelik pauses in this browser, and “Give control to Kelik” resumes from the same page, with nothing reloaded. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
 <script>
 var page=document.getElementById("page"),addr=document.getElementById("addr"),title=document.getElementById("title");

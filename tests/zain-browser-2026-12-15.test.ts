@@ -112,13 +112,14 @@ describe("Zain secure card + who-is 2026-12-15", () => {
     expect(web.answer).toContain("Source: Wikipedia");
   });
 
-  it("secure card: bottom, OK button, Enter, clears, opens service, no internal logs", () => {
+  it("secure card: bottom-left, OK fills password, Enter, clears, no internal logs", () => {
     const html = voiceInterfaceHtml("3.20.47");
-    expect(html).toContain("OK — open login page");
+    expect(html).toContain("OK — fill password");
+    expect(html).toContain("/api/secure-password");
     expect(html).toContain('#card,#secureCard{display:none;position:fixed;left:16px;right:auto;'); // 3.20.53 bottom-left absolute until select
     expect(html).toContain('e.key==="Enter"');
     expect(html).toContain("secureOk");
-    expect(html).toContain('document.getElementById("secureInput").value=""');
+    expect(html).toContain('var pw=i.value;i.value=""');
     expect(html).not.toContain("Doing: ");
     expect(html).not.toContain("Understood: ");
     expect(html).toContain('id="stepLog" aria-hidden="true" style="display:none;');

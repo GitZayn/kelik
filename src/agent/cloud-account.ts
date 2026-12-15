@@ -9,7 +9,7 @@ export interface CloudUser { id: string; email: string; displayName: string; }
 /** Built-in endpoint: the app ships connected. Zain points this
  * hostname at the deployed Worker (custom domain) at deploy time;
  * KELIK_ACCOUNTS_URL or Settings account.accountsUrl override it. */
-export const DEFAULT_ACCOUNTS_URL = "https://accounts.kelik.zee-developers.co.uk";
+export const DEFAULT_ACCOUNTS_URL = "https://kelik-accounts.pages.dev";
 export function accountsUrl(env: Record<string, string | undefined> = process.env, settingsUrl = ""): string {
   const pick = env.KELIK_ACCOUNTS_URL || settingsUrl || DEFAULT_ACCOUNTS_URL;
   return pick.replace(/\/$/, "");

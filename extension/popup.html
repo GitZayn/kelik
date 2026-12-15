@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <title>Kelik for Chrome</title>
 <style>
-  body { font: 14px/1.45 system-ui, sans-serif; width: 300px; margin: 0; padding: 16px; color: #0f172a; background: #fff; }
+  body { font: 14px/1.45 system-ui, sans-serif; width: 300px; margin: 0; padding: 16px; color: #17352b; background: #fff6ea; }
   h1 { font-size: 16px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
   h1 img { width: 28px; height: 28px; }
   p { margin: 6px 0; color: #334155; }
   .status { font-weight: 600; }
-  .ok { color: #15803d; } .warn { color: #b45309; } .off { color: #64748b; }
+  .ok { color: #1d6b4f; } .warn { color: #b45309; } .off { color: #6f7d72; }
   input { width: 100%; box-sizing: border-box; font-size: 20px; letter-spacing: 6px; text-align: center;
-          padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; margin: 8px 0; }
+          padding: 8px; border: 1px solid #f0ddc2; background:#fffdf8; color:#17352b; border-radius: 8px; margin: 8px 0; }
   button { width: 100%; padding: 10px; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; margin-top: 8px; }
-  .primary { background: #16a34a; color: #fff; }
+  .primary { background: #e85d3d; color: #fff; }
   .stop { background: #dc2626; color: #fff; font-size: 16px; }
-  .ghost { background: #f1f5f9; color: #0f172a; }
+  .ghost { background: #fffdf8; color: #17352b; border:1px solid #f0ddc2; }
   .hidden { display: none; }
   .small { font-size: 12px; color: #64748b; }
 </style>
@@ -32,13 +32,15 @@
   </div>
 
   <div id="pairedBox" class="hidden">
-    <p>Kelik works in this Chrome with a visible cursor. Your logins stay yours — Kelik never types passwords or codes.</p>
+    <p>Kelik works in this Chrome with a visible cursor. Your logins stay yours — Google sign-in happens here in your Chrome; passwords only come from Kelik secure card, never stored.</p>
     <button class="stop" id="stopBtn">Stop Kelik in Chrome</button>
     <button class="primary hidden" id="resumeBtn">Resume Kelik</button>
+    <button class="primary" id="reconnectBtn">Reconnect / Repair connection</button>
+    <p class="small" id="reconnectResult" role="status"></p>
     <button class="ghost" id="disconnectBtn">Disconnect this Chrome</button>
   </div>
 
-  <p class="small">Local only: this extension talks only to the Kelik app on this computer (127.0.0.1). Nothing is sent to the internet by Kelik.</p>
+  <p class="small">Pairing is saved and reconnects by itself after restart or update. Local only: talks only to Kelik on this computer (127.0.0.1).</p>
   <script src="popup.js"></script>
 </body>
 </html>

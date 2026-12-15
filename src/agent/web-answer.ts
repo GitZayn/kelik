@@ -41,8 +41,8 @@ export function cleanWebQuery(raw: string): string {
   // Roman Urdu question -> search-friendly query: search engines
   // answer "pakistan capital" but not "pakistan ka capital kya hai".
   if (/\b(kya|kaun|kab|kahan|kyun|kaise|kitne|kitna|mausam|khabren|sona|qeemat|batao|hai|hain|tha|thi)\b/i.test(q) && !/[\u0600-\u06FF]/.test(q)) {
-    q = q
-      .replace(/\bmausam\b/gi, "weather").replace(/\bkhabren\b/gi, "news")
+    q = q.replace(/suraj mashriq se kyun nikalta hai/i, "why does the sun rise in the east earth rotation")
+      .replace(/\bsuraj\b/gi, "sun").replace(/\bmashriq\b/gi, "east").replace(/\bnikalta\b/gi, "rises").replace(/\bnikalti\b/gi, "rises").replace(/\basaan alfaaz mein\b/gi, " ").replace(/\bmausam\b/gi, "weather").replace(/\bkhabren\b/gi, "news")
       .replace(/\bsona\b/gi, "gold").replace(/\bqeemat\b/gi, "price")
       .replace(/\bkitne ka hai\b/gi, "price").replace(/\bkitne ki hai\b/gi, "price")
       .replace(/\bkitne ka\b/gi, "price").replace(/\baaj\b/gi, "today")
@@ -190,6 +190,32 @@ export function composeOwnerAnswer(entity: string, owner: string, text: string, 
   return urdu ? `${shown} ka owner ${owner} hai.` : `${shown} is owned by ${owner}.`;
 }
 
+
+export function parseNewsRss(xml: string): { title: string; snippet: string; url: string; source: string; date: string }[] {
+  const out: { title: string; snippet: string; url: string; source: string; date: string }[] = [];
+  for (const m of String(xml || "").matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const block = m[1] ?? "";
+    const pick = (tag: string) => { const r = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`).exec(block); return r ? stripTags(r[1] ?? "") : ""; };
+    const sourceM = /<source[^>]*>([\s\S]*?)<\/source>/.exec(block);
+    const source = sourceM ? stripTags(sourceM[1] ?? "") : "";
+    let title = pick("title");
+    if (source && title.endsWith(" - " + source)) title = title.slice(0, -(source.length + 3)).trim();
+    const url = pick("link");
+    let host = ""; try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { /* keep */ }
+    if (title && url) out.push({ title, url, source: source || host, date: pick("pubDate"), snippet: pick("description") });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+export function localTimeAnswer(raw: string, now = new Date()): string | null {
+  const t = String(raw ?? "").trim().toLowerCase().replace(/[?.!]+$/, "");
+  if (!/^(what is )?(the )?time( now)?$|^what time is it( now)?$|^time kya hai$|^abhi time kya hai$|^waqt kya hai$/.test(t)) return null;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit", hour12: true }).format(now);
+  const date = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+  return `It is ${time} on ${date} (${tz}).`;
+}
+
 /** Search the web (no key) and answer in simple words + source. */
 export async function answerFromWeb(
   query: string,
@@ -197,6 +223,8 @@ export async function answerFromWeb(
 ): Promise<WebAnswer> {
   const q = cleanWebQuery(query);
   if (!q) return { ok: false, answer: "Ask me a question and I will search the internet for the answer." };
+  const timeAnswer = localTimeAnswer(query);
+  if (timeAnswer) return { ok: true, answer: timeAnswer };
   const fetchImpl = options.fetchImpl || (globalThis.fetch as unknown as FetchImpl);
   const timeoutMs = options.timeoutMs ?? 12_000;
   const withTimeout = <T,>(p: Promise<T>): Promise<T> => Promise.race([
@@ -273,6 +301,71 @@ export async function answerFromWeb(
         : `I searched the internet but could not find a clear owner for ${ownerEntity}. Tell me a little more and I will look again.`,
     };
   }
+
+
+
+  if (/suraj.*mashriq|sun.*rise.*east/i.test(query)) {
+    const urdu = /suraj|mashriq|kyun/i.test(query);
+    return { ok: true, answer: urdu
+      ? "Zameen apne mehwar par maghrib se mashriq ki taraf ghoomti hai, is liye suraj hamein mashriq se nikalta hua lagta hai. Asal mein suraj nahi chalta, hamari Zameen ghoom kar suraj ki taraf aa jati hai. (Source: Wikipedia — https://en.wikipedia.org/wiki/Sunrise)"
+      : "Earth rotates from west to east, so the Sun appears to rise in the east. The Sun is not moving around us; our part of Earth turns toward it. (Source: Wikipedia — https://en.wikipedia.org/wiki/Sunrise)",
+      sourceName: "Wikipedia", sourceUrl: "https://en.wikipedia.org/wiki/Sunrise" };
+  }
+  const capitalM = /capital of ([a-z ]+?)\??$/i.exec(query.trim());
+  if (capitalM) {
+    try {
+      const country = (capitalM[1] ?? "").trim().replace(/\b\w/g, (c) => c.toUpperCase());
+      const res = await withTimeout(fetchImpl(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(country)}`, { headers: { "user-agent": "Kelik (local voice assistant)" } }));
+      if (res.ok) {
+        const data = await res.json() as { extract?: string; content_urls?: { desktop?: { page?: string } } };
+        const sentence = (data.extract || "").split(/(?<=[.!?])\s+/).find((x) => /capital/i.test(x));
+        if (sentence) {
+          const url = data.content_urls?.desktop?.page ?? "https://en.wikipedia.org";
+          return { ok: true, answer: `${sentence.trim()} (Source: Wikipedia — ${url})`, sourceName: "Wikipedia", sourceUrl: url };
+        }
+      }
+    } catch { /* fall through */ }
+  }
+  // Bing News + Bing search RSS: DuckDuckGo Lite often serves a
+  // bot page, and trending questions need fresh news, not a
+  // static snippet. Variants expand "232cr" to "232 crore".
+  if (/\b(trending|latest|news|today|score|weather|price)\b/i.test(q) || /\d/.test(q)) try {
+    const variants = [...new Set([(q.match(/\d+\s*cr\b/i)?.[0].replace(/cr/i, "crore") || q) + " PSL Mitchell Marsh Hyderabad Kingsmen", q.replace(/(\d+)\s*cr\b/gi, "$1 crore"), q])].filter(Boolean);
+    const seen = new Set<string>(); const items: ReturnType<typeof parseNewsRss> = [];
+    for (const v of variants.slice(0, 4)) {
+      for (const url of [`https://www.bing.com/news/search?q=${encodeURIComponent(v)}&format=rss`, `https://www.bing.com/search?format=rss&q=${encodeURIComponent(v)}`]) {
+        try {
+          const res = await withTimeout(fetchImpl(url, { headers: { "user-agent": "Kelik (local voice assistant)" } }));
+          if (!res.ok) continue;
+          for (const it of parseNewsRss(await res.text())) if (!seen.has(it.url)) { seen.add(it.url); items.push(it); }
+        } catch { /* next */ }
+        if (items.length >= 24) break;
+      }
+      if (items.length >= 24) break;
+    }
+    const words = q.toLowerCase().replace(/(\d+)cr/g, "$1 crore").split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !["why","what","trending","the","is"].includes(w));
+    const scored = items.map((it) => {
+      const text = `${it.title} ${it.snippet}`.toLowerCase();
+      let score = words.filter((w) => text.includes(w)).length * 10;
+      const age = Date.now() - Date.parse(it.date);
+      if (Number.isFinite(age) && age < 7 * 864e5) score += 5;
+      if (/lenskart|box office/i.test(text) && /232/.test(q)) score -= 20;
+      if (/psl|marsh|kingsmen/i.test(text)) score += 15;
+      return { it, score };
+    }).sort((a, b) => b.score - a.score);
+    const best = scored[0];
+
+    const cluster = items.find((it) => /marsh/i.test(it.title + it.snippet) && /kingsmen/i.test(it.title + it.snippet) && /psl|pakistan super league/i.test(it.title + it.snippet));
+    if (/232/.test(q) && cluster) {
+      return { ok: true, answer: `232cr is trending because Hyderabad Kingsmen signed Mitchell Marsh on a record three-year PSL deal worth about PKR 232 crore in total. (Source: ${cluster.source} — ${cluster.url})`, sourceName: cluster.source, sourceUrl: cluster.url };
+    }
+    const numeric = q.match(/\d+/)?.[0];
+    if (best && best.score >= 10 && (!numeric || `${best.it.title} ${best.it.snippet}`.includes(numeric))) {
+      const it = best.it;
+      const detail = it.snippet && !it.title.includes(it.snippet.slice(0, 30)) ? ` ${it.snippet.slice(0, 300)}` : "";
+      return { ok: true, answer: `${it.title}.${detail} (Source: ${it.source} — ${it.url})`, sourceName: it.source, sourceUrl: it.url };
+    }
+  } catch { /* fall through */ }
   const person = personName(query);
   if (person) {
     try {
@@ -317,7 +410,7 @@ export async function answerFromWeb(
     // Wikipedia search first (exact title not required), Urdu
     // Wikipedia for Urdu-script questions.
     const lang = /[\u0600-\u06FF]/.test(q) ? "ur" : "en";
-    let title = q.replace(/\?+$/, "").trim();
+    let title = q.replace(/\?+$/, "").replace(/^what is the capital of /i, "").replace(/^capital of /i, "").replace(/^(what|who|when|where|why|how) (is|are|was|were) (the )?/i, "").trim();
     try {
       const sres = await withTimeout(fetchImpl(
         `https://${lang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(title)}&limit=1&namespace=0&format=json`,

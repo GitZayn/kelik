@@ -4,8 +4,11 @@
  * Only acts on commands relayed from the paired Kelik app on
  * this computer (via the extension background worker). Shows a
  * visible cursor that glides to the target before clicking.
- * Never types into password / OTP / card fields — that is
- * always the user's own step. Reads page structure (links,
+ * Passwords only ever come from Kelik's secure card (user
+ * typed it there, pressed OK) and go straight into the
+ * highlighted password field — never stored or read back.
+ * OTP / card fields are always the user's own step.
+ * Reads page structure (links,
  * buttons, form fields, visible text) for Kelik; nothing is
  * sent anywhere except back to the local Kelik app.
  *
@@ -791,6 +794,82 @@
       }
       case "fill-form":
         return fillForm(cmd.details || {});
+      case "secure-password": {
+        // Password from Kelik's secure card only (Zain
+        // 2026-12-16): user typed it there and pressed OK.
+        // Fill the highlighted password field masked, cursor
+        // visible, return booleans only. Submit (Next/Sign
+        // in click) only when the user said sign in.
+        const pw = String(cmd.password || "");
+        if (!pw) return { ok: false, filled: false, submitted: false, found: false };
+        const els = [...document.querySelectorAll("input[type='password']")].filter(visible);
+        if (!els.length) return { ok: false, filled: false, submitted: false, found: false };
+        const el = els.find((e) => /solid/.test(e.style.outline || "")) || els[0];
+        el.scrollIntoView({ block: "center", inline: "center" });
+        await new Promise((r) => setTimeout(r, 250));
+        const rect = el.getBoundingClientRect();
+        await glideTo(rect.left + Math.min(90, rect.width / 2) - 4,
+          rect.top + rect.height / 2 - 4, "password");
+        el.focus(); el.click();
+        try { document.execCommand("selectAll", false, null); } catch { /* noop */ }
+        let inserted = true;
+        for (let i = 0; i < pw.length; i += 1) {
+          let okChar = false;
+          try { okChar = document.execCommand("insertText", false, pw[i]); } catch { /* noop */ }
+          if (!okChar) { inserted = false; break; }
+          if (i % 4 === 3) await new Promise((r) => setTimeout(r, 25));
+        }
+        if (!inserted || el.value.length !== pw.length) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+          if (setter && setter.set) setter.set.call(el, pw); else el.value = pw;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        await new Promise((r) => setTimeout(r, 200));
+        const filled = el.value.length === pw.length;
+        if (!filled) return { ok: false, filled: false, submitted: false, found: true };
+        try {
+          el.style.setProperty("outline", "3px solid #04aa6d", "important");
+          el.style.setProperty("outline-offset", "2px", "important");
+        } catch { /* highlight best-effort */ }
+        if (!cmd.submit) return { ok: true, filled: true, submitted: false, found: true };
+        const btn = [...document.querySelectorAll("button, input[type='submit']")]
+          .filter(visible)
+          .find((b) => /^(log ?in|sign ?in|login|continue|next)$/.test(
+            norm(b.innerText || b.value || b.getAttribute("aria-label") || ""))
+            || b.type === "submit");
+        if (!btn) return { ok: true, filled: true, submitted: false, found: true, noButton: true };
+        btn.scrollIntoView({ block: "center", inline: "center" });
+        await new Promise((r) => setTimeout(r, 250));
+        const br = btn.getBoundingClientRect();
+        await glideTo(br.left + br.width / 2 - 4, br.top + br.height / 2 - 4, "sign in");
+        btn.focus(); btn.click();
+        await new Promise((r) => setTimeout(r, 600));
+        return { ok: true, filled: true, submitted: true, found: true };
+      }
+      case "captcha-checkbox": {
+        // Zain: user watches Kelik work — tick a simple
+        // checkbox; puzzle/unverified is reported honestly.
+        const box = [...document.querySelectorAll(
+          "input[type='checkbox'], [role='checkbox'], .recaptcha-checkbox-border, #recaptcha-anchor")]
+          .filter(visible)
+          .find((e) => /not a robot|verify|human|captcha|recaptcha/i.test(
+            `${labelOf(e)} ${e.id || ""} ${e.className || ""}`))
+          || [...document.querySelectorAll("input[type='checkbox'], [role='checkbox']")].filter(visible)[0];
+        if (!box) return { ok: false, attempted: false, solved: false };
+        box.scrollIntoView({ block: "center", inline: "center" });
+        await new Promise((r) => setTimeout(r, 250));
+        const rect = box.getBoundingClientRect();
+        await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, "captcha");
+        box.click();
+        await new Promise((r) => setTimeout(r, 1500));
+        const solved = box.checked === true
+          || box.getAttribute("aria-checked") === "true"
+          || /recaptcha-checkbox-checked/.test(String(box.className || ""));
+        const puzzle = Boolean(document.querySelector(
+          "iframe[src*='recaptcha'][title*='challenge'], .rc-imageselect, [class*='imageselect']"));
+        return { ok: solved, attempted: true, solved, puzzle };
+      }
       case "scroll": {
         const before = window.scrollY;
         window.scrollBy({ top: (cmd.direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8), behavior: "smooth" });

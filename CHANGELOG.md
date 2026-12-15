@@ -1,5 +1,47 @@
 # Changelog
 
+## [3.20.54] — TEST pre-release for Zain PC proof (2026-12-16)
+
+- Realtime cursor painting, anything you ask: "paint a cat"
+  first generates the picture through the image route (your
+  key, Kelik account, or a small anonymous allowance), then
+  the brush cursor paints that picture on the chat canvas
+  stroke by stroke, colour region by colour region, so the
+  finished painting matches it. Stop, Paint again and
+  Download PNG. Offline / no image route: honest fallback to
+  procedural scenes (sunset / landscape / sea / night /
+  flowers / abstract), said out loud.
+- Image attach always routes to a vision route, whatever the
+  text brain is: a text-only brain (e.g. Groq gpt-oss) now
+  reads the image with the same provider's vision model, and
+  Kelik Accounts vision (logged in or free-tier anonymous,
+  capped) is the fallback. No internal model/provider names
+  or settings lectures in the reply.
+- Secure-card password flow: type the password in the secure
+  card, press OK, and Kelik fills the highlighted password
+  field on the page and continues. The password is never
+  stored, logged or shown in chat. Login is pressed only
+  when the user asked for login; otherwise Kelik stops with
+  the field filled (masked).
+- Accounts endpoint default corrected to the live
+  kelik-accounts.pages.dev.
+- Google sign-in routing: Google blocks sign-in in embedded
+  browsers, so Google/Gmail/Drive/Calendar login routes to
+  the user's own Chrome via the paired extension (visible
+  cursor, email typed/verified, Next clicked, password from
+  the secure card into Chrome). Unpaired/offline shows a
+  clear pairing card — Kelik Browser is never attempted for
+  Google sign-in, and nothing is spoofed. Connectors stay
+  honest: one-tap OAuth only when Kelik's Google app is
+  configured, otherwise Chrome sign-in is the stated route.
+- Chrome pairing persistence: pairing survives app/Chrome
+  restart and update (atomic store + backup, extension
+  keepalive alarm auto-reconnect), clear connected/paused/
+  paired-offline/needs-repair status, one-tap Repair
+  connection in Settings and Reconnect/Repair in the
+  extension popup. Repair never wipes pairing.
+- Pre-release only until Zain PC proof passes.
+
 ## [3.20.53] — TEST pre-release for Zain PC proof (2026-12-16)
 
 - Facebook/email login-box combined commands now fill the

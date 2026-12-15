@@ -13,6 +13,7 @@ const { pathToFileURL } = require("node:url");
 const fsDefault = require("node:fs");
 const { cleanUserMessage } = require("./error-log.cjs");
 const stepBrowser = require("./step-browser.cjs");
+const googleRouting = require("./google-routing.cjs");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -172,7 +173,9 @@ const NAMED_SITES = [
 /** Combined site+action: direct navigation ONLY opens the
  * named site home; the action then happens step by step. */
 function namedSiteFromRequest(request) {
-  const t = String(request || "");
+  // Strip email addresses first: "add email x@gmail.com" must
+  // not turn a Google command into a Gmail open.
+  const t = String(request || "").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
   const openClause =
     /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t);
   if (!openClause) return null;
@@ -190,6 +193,12 @@ async function openSiteFirst(plan, openExternal) {
  * open-only partial done, any site, any task. */
 function combinedActionPlan(plan) {
   const req = String(plan.request || "");
+  const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+  if (googleNeed && ["sign-in","plan-target"].includes(googleNeed.reason)) {
+    return { ...plan, kind: "fill-form", destination: "chrome",
+      target: JSON.stringify({ googleSignIn: true, service: googleNeed.service.id,
+        email: googleNeed.email || "", submit: true }) };
+  }
   if (!namedSiteFromRequest(req)) return null;
   const combined = combinedPlayQuery(req);
   if (combined) return { ...plan, kind: "play-song", target: combined };
@@ -564,6 +573,9 @@ function kelikBrowserAdapter(deps, openExternal) {
         return page.typeInSearch(text).catch(() => null);
       return null;
     },
+    tryCaptchaCheckbox: async () =>
+      typeof page.tryCaptchaCheckbox === "function"
+        ? page.tryCaptchaCheckbox().catch(() => null) : null,
     scroll: async (dir) => typeof page.scroll === "function"
       ? page.scroll(dir).catch(() => null) : null,
     narrate: deps.narrate || deps.onNarration,
@@ -608,6 +620,18 @@ async function executePlanInner(plan, deps = {}) {
       && typeof deps.browserControl.userHasControl === "function"
       && deps.browserControl.userHasControl()) {
     return fail("You have control of the browser, so Kelik is paused and opened nothing. Press \"Give control to Kelik\" in the browser bar, then ask again — Kelik continues from the same page.");
+  }
+
+  // Google services last gate: Gmail/Drive/Calendar/Google
+  // login never opens in Kelik Browser when Chrome extension
+  // is not connected — pairing card instead (main routes
+  // connected Chrome first).
+  const googleGateNeed = googleRouting.detectGoogleSignInNeed(plan);
+  if (googleGateNeed && !deps.extensionConnected
+      && ["gmail-compose", "open-website", "fill-form"].includes(plan.kind)) {
+    const urduG = /\b(karo|kholo|mein|mere|bhar|likho)\b/i.test(String(plan.request || ""));
+    return { ok: false, askUser: true, pairingCard: true,
+      message: googleRouting.pairingCardMessage(googleGateNeed.service, { urdu: urduG }) };
   }
 
   try {
@@ -919,6 +943,13 @@ async function executePlanInner(plan, deps = {}) {
         : fail(`I could not open Kelik Studio (${opened.error}). Nothing was published.`);
     }
     case "fill-form": {
+      // Google sign-in never in Kelik Browser (embedded block):
+      // main routes paired Chrome first; here is the last gate.
+      const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+      if (googleNeed && !deps.extensionConnected) {
+        const urduG = /\b(karo|kholo|mein|mere|bhar|likho)\b/i.test(String(plan.request || ""));
+        return fail(googleRouting.pairingCardMessage(googleNeed.service, { urdu: urduG }));
+      }
       // Fill name/email/phone Kelik legitimately has; password/
       // OTP/card always the user's step. Done only for fields
       // verified in the DOM by the filler. A Chrome mention
@@ -956,7 +987,67 @@ async function executePlanInner(plan, deps = {}) {
       // Even when the browser was just opened fresh, try the
       // fill on the page in front of us instead of stopping at
       // "browser open" — the request was to fill, not to open.
-      const r = await deps.browserPage.fillForm(details).catch(() => null);
+      // Sign-in intent (Zain 2026-12-16 Google): homepage has no
+      // email field — click Sign in step by step first, fill
+      // email, click Next to reach the password page, then the
+      // secure card asks for the password. Never direct URLs
+      // past the site home.
+      const signInIntent = /\b(sign ?in|log ?in)\b/i.test(String(plan.request || ""))
+        && !/\b(dont|do not|mat)\b[^.]*\b(sign ?in|log ?in)\b/i.test(String(plan.request || ""));
+      const waitStep = (ms) => new Promise((res) => setTimeout(res, ms));
+      let r = await deps.browserPage.fillForm(details).catch(() => null);
+      if (signInIntent && (!r || !r.fieldsFound)
+          && typeof deps.browserPage.clickText === "function") {
+        const c = await deps.browserPage.clickText("sign in").catch(() => null);
+        if (c && c.clicked) {
+          await waitStep(3000);
+          r = await deps.browserPage.fillForm(details).catch(() => null);
+        }
+      }
+      if (signInIntent && r && r.filled && r.filled.length
+          && !(r.sensitive && r.sensitive.length)
+          && typeof deps.browserPage.clickText === "function") {
+        const c = await deps.browserPage.clickText("next").catch(() => null);
+        if (c && c.clicked) {
+          await waitStep(3000);
+          const r2 = await deps.browserPage.fillForm({}).catch(() => null);
+          if (r2 && r2.sensitive && r2.sensitive.length)
+            r = { ...r, sensitive: r2.sensitive };
+          else if (r2 && r2.fieldsFound && !(r2.filled && r2.filled.length))
+            r = { ...r, sensitive: ["password"] };
+        }
+      }
+      // After Next with no password page: read the screen.
+      // Captcha -> tick simple checkbox (user watching), puzzle
+      // asks user. Site rejection (Google "browser may not be
+      // secure") is reported honestly, never "email filled" only.
+      if (signInIntent && r && r.filled && r.filled.length
+          && !(r.sensitive && r.sensitive.length)
+          && typeof deps.browserPage.snapshot === "function") {
+        const snap = await deps.browserPage.snapshot().catch(() => null);
+        const screen = `${(snap && snap.title) || ""} ${(snap && snap.text) || ""} ${(snap && snap.url) || ""}`;
+        if ((snap && snap.blockers && snap.blockers.captcha)
+            || /verify you are human|not a robot|complete the captcha/i.test(screen)) {
+          const cap = typeof deps.browserPage.tryCaptchaCheckbox === "function"
+            ? await deps.browserPage.tryCaptchaCheckbox().catch(() => null) : null;
+          if (cap && cap.solved) {
+            await waitStep(2000);
+            const r3 = await deps.browserPage.fillForm({}).catch(() => null);
+            if (r3 && r3.sensitive && r3.sensitive.length)
+              r = { ...r, sensitive: r3.sensitive };
+          } else {
+            return fail(urdu
+              ? "Email bhar kar Next daba diya, phir captcha aa gaya. Checkbox tick karne ki koshish ki, lekin puzzle hal nahi hua — captcha tum khud solve karo, phir kehna, main wahin se continue karunga."
+              : "I filled your email and clicked Next, then a captcha appeared. I tried ticking the checkbox, but it needs a puzzle solved — please solve it yourself, then ask again and I'll continue from there.");
+          }
+        } else if (/couldn.t sign you in|browser or app may not be secure|signin\/rejected/i.test(screen)) {
+          return fail(urdu
+            ? "Email bhar kar Next daba diya, lekin Google ne sign in rok diya — kaha ye browser secure nahi lagta. Password wala page aya hi nahi, is liye password nahi manga. Ye Kelik Browser par Google ki rok hai, tumhare PC ke Chrome mein sign in chal sakta hai."
+            : "I filled your email and clicked Next, but Google blocked the sign-in — it said this browser may not be secure. The password page never appeared, so no password was asked. This is Google blocking Kelik Browser; signing in your own Chrome may work.");
+        } else if (/wrong password|incorrect password|couldn.t find your google account/i.test(screen)) {
+          return fail("Email bhar kar Next daba diya, lekin site ne account/password qabool nahi kiya — screen par wahi likha hai. Password wala step aage nahi barha.");
+        }
+      }
       if (!r || !r.fieldsFound)
         return fail((urdu
           ? (asked || chromeNamed
@@ -978,8 +1069,8 @@ async function executePlanInner(plan, deps = {}) {
       if (!filled.length)
         return fail(sensitive.length
           ? (urdu
-            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Main password kabhi nahi likhta.`
-            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it for you. I never type passwords.`)
+            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Neeche secure card mein password likh kar OK dabao, main field mein bhar dunga — store kabhi nahi karunga.`
+            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it for you. Type your password in the secure card below and press OK — I will fill it in and never store it.`)
           : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
             : "I found the form but there was nothing I could fill. Nothing was typed."));
       let message = urdu
@@ -989,8 +1080,8 @@ async function executePlanInner(plan, deps = {}) {
         ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
         : ` I still need your ${missing[0]} — tell me and I'll add it.`;
       if (sensitive.length) message += urdu
-        ? ` Ab ${sensitive[0]} tum khud highlight wale field mein likho — main password kabhi nahi likhta.`
-        : ` Now type your ${sensitive[0]} yourself in the highlighted field — I never type passwords.`;
+        ? ` Ab ${sensitive[0]} neeche secure card mein likh kar OK dabao — main highlight wale field mein bhar dunga, store kabhi nahi karunga.`
+        : ` Now type your ${sensitive[0]} in the secure card below and press OK — I will fill the highlighted field and never store it.`;
       return { ok: true, message: message + chromeFallbackNote(plan), verification: { verified: true,
         evidence: `field values verified in DOM: ${filled.join(", ")}${r.cursorVisible ? "; cursor glided field to field" : ""}` } };
     }

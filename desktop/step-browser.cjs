@@ -439,6 +439,16 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       if (typeof adapter.scroll === "function")
         await adapter.scroll(decision.direction || "down").catch(() => null);
       else if (typeof adapter.clickLabel === "function") { /* no scroll route: wait instead */ }
+    } else if (decision.type === "captcha") {
+      ctx.captchaTried = true;
+      const r = typeof adapter.tryCaptchaCheckbox === "function"
+        ? await adapter.tryCaptchaCheckbox().catch(() => null) : null;
+      record.captcha = r || { attempted: false, solved: false };
+      if (!r || !r.solved)
+        return { ok: false, snap, decisions, ctx, askUser: true,
+          message: r && r.puzzle
+            ? "The captcha turned into a picture puzzle — I won't guess those. Please solve it yourself, then ask me again and I'll continue from here."
+            : "I tried ticking the captcha checkbox, but it didn't verify, so I won't claim it's solved. Please complete it yourself, then ask me again and I'll continue." };
     } else if (decision.type === "wait") {
       ctx.waits++;
       if (decision.ad) ctx.adWaits++;
@@ -462,10 +472,16 @@ function unexpectedScreenDecision(snap, ctx) {
     return { type: "fail",
       reason: "Screen par page load error hai, website khuli hi nahi — search bar ka jhooth nahi bolunga.",
       message: "The page didn't load (browser load error on screen), so I couldn't search or play anything. Check the connection and ask me again." };
-  if (snap.blockers && snap.blockers.captcha)
+  if (snap.blockers && snap.blockers.captcha) {
+    // Zain: user watches Kelik work — tick a simple checkbox
+    // first; puzzle/unverified stops and asks the user.
+    if (!ctx.captchaTried)
+      return { type: "captcha", label: "captcha checkbox",
+        reason: "Screen par captcha hai, simple checkbox hai to main tick kar raha hun, tum dekh rahe ho." };
     return { type: "fail", askUser: true,
-      reason: "Screen par captcha hai, ye tumhara step hai.",
-      message: "This page is showing a captcha — please solve it yourself, then ask me again and I'll continue step by step." };
+      reason: "Captcha checkbox se hal nahi hua, puzzle tumhara step hai.",
+      message: "I tried the captcha checkbox, but it needs a puzzle solved — please solve it yourself, then ask me again and I'll continue step by step." };
+  }
   const cookie = snap.blockers && snap.blockers.cookie;
   if (cookie && cookie.blocking) {
     const reject = findElement(snap,
@@ -856,11 +872,138 @@ async function registrationStepByStep(adapter, opts = {}) {
         verification: { verified: false, evidence: "submit clicked after approval; no page change observed" } };
 }
 
+function googleSignInSteps(serviceName = "Google") {
+  return [
+    { action: "open", narration: `Opening ${serviceName} in your Chrome.` },
+    { action: "snapshot", narration: "Looking at the page." },
+    { action: "cursor+click", target: "Sign in", narration: "Clicking Sign in." },
+    { action: "cursor+click", target: "email box", narration: "Moving to the email box." },
+    { action: "type", target: "email box", narration: "Typing your email." },
+    { action: "cursor+click", target: "Next", narration: "Clicking Next." },
+    { action: "ask_user", target: "secure card password", narration: "Password secure card se ayega." },
+  ];
+}
+
+/**
+ * Google sign-in in the user's own Chrome (extension adapter):
+ * service home -> Sign in click -> email type/verify -> Next
+ * click -> password page = secure card (askUser, sensitive).
+ * Already signed in (inbox/Drive/Calendar visible) is done.
+ * Captcha: simple checkbox tick, puzzle asks the user.
+ * Never a direct accounts.google.com URL shortcut.
+ */
+async function googleSignInStepByStep(adapter, opts = {}) {
+  const run = makeRunner(adapter);
+  const serviceName = opts.serviceName || "Google";
+  const homeUrl = opts.homeUrl || "https://www.google.com/";
+  const email = String(opts.email || "").trim();
+  const opened = await run.open(homeUrl, `Opening ${serviceName} in your Chrome.`);
+  if (!opened.ok) return { ok: false, steps: run.steps,
+    message: `I couldn't open ${serviceName} in your Chrome. Nothing was typed.` };
+  let snap = await run.settle("sign in email", "google.com", "Looking at the page.");
+  if (!snap) return { ok: false, steps: run.steps,
+    message: `${serviceName} didn't load in your Chrome, so I stopped instead of guessing.` };
+  const screenText = (s) => `${(s && s.title) || ""} ${String((s && s.text) || "").slice(0, 1000)} ${(s && s.url) || ""}`;
+  const signedIn = (s) => Boolean(s) && !looksLikeLogin(s)
+    && (/mail\.google\.|drive\.google\.|calendar\.google\./i.test(String(s.url || ""))
+      && /inbox|compose|my drive|calendar|search mail|new event/i.test(screenText(s)));
+  if (signedIn(snap)) {
+    await run.verify("already signed in", true, "Already signed in.");
+    return { ok: true, steps: run.steps,
+      message: `You're already signed in to ${serviceName} in your Chrome — it's open there.`,
+      verification: { verified: true, evidence: "service inbox/home visible in user Chrome; no login wall" } };
+  }
+  const emailBox = (s) => findElement(s, [/email or phone/, /e ?mail/, /^email$/], { textbox: true })
+    || (s.elements || []).find((e) => e.type === "email" && isTextbox(e)) || null;
+  const passwordBox = (s) => (s.elements || []).some((e) => e.type === "password");
+  if (!emailBox(snap) && !passwordBox(snap)) {
+    const signIn = findElement(snap, [/^sign in$/, /^log in$/, /sign in/], { clickable: true });
+    if (signIn) {
+      const clicked = await run.click(signIn, "Sign in", "Clicking Sign in.");
+      if (!clicked.clicked) return { ok: false, steps: run.steps,
+        message: `I saw Sign in in your Chrome but couldn't click it. Nothing was typed.` };
+      snap = await run.settle("email or phone", "google.com", "Looking at the sign-in page.");
+    }
+  }
+  if (/couldn.t sign you in|browser or app may not be secure/i.test(screenText(snap))) {
+    return { ok: false, askUser: true, steps: run.steps,
+      message: `Google still blocked sign-in in this Chrome window ("browser may not be secure"). I won't spoof that. Try your normal Chrome profile, or connect ${serviceName} in Settings → Connectors.`,
+      verification: { verified: false, evidence: "Google secure-browser block seen in user Chrome" } };
+  }
+  if (snap && snap.blockers && snap.blockers.captcha) {
+    const cap = typeof adapter.tryCaptchaCheckbox === "function"
+      ? await adapter.tryCaptchaCheckbox().catch(() => null) : null;
+    if (!cap || !cap.solved) {
+      await run.ask("captcha", "Captcha puzzle tumhara step hai.");
+      return { ok: false, askUser: true, steps: run.steps,
+        message: "A captcha appeared in your Chrome. I tried the simple checkbox; please solve the puzzle yourself, then ask again and I'll continue from there." };
+    }
+    snap = await run.settle("email or phone", "google.com", "Checking after captcha.");
+  }
+  if (passwordBox(snap)) {
+    await run.ask("secure card password", "Password secure card se ayega.");
+    return { ok: true, askUser: true, secureCard: true, sensitive: ["password"], steps: run.steps,
+      message: `The ${serviceName} password page is open in your Chrome. Now type your password in the secure card below and press OK — I will fill the highlighted field in your Chrome and never store it.`,
+      verification: { verified: true, evidence: "password field reached in user Chrome; secure card asked" } };
+  }
+  const box = emailBox(snap);
+  if (!box) return { ok: false, steps: run.steps,
+    message: `I opened ${serviceName} in your Chrome but couldn't find the email box, so I didn't type anything. The page is on screen — tell me what you see.` };
+  if (!email) {
+    await run.ask("email address", "Email address chahiye.");
+    return { ok: false, askUser: true, steps: run.steps,
+      message: `The ${serviceName} sign-in page is open in your Chrome. Which email should I put in? Tell me and I'll type it step by step.` };
+  }
+  const typed = await run.type(box, "email box", email, "Typing your email.");
+  if (!typed.typed || !typed.verified) return { ok: false, steps: run.steps,
+    message: "I typed the email in your Chrome but couldn't confirm it's in the box, so I stopped before Next." };
+  snap = await run.snapshot("next", "Checking the email.");
+  const next = findElement(snap, [/^next$/], { clickable: true });
+  if (!next) return { ok: false, steps: run.steps,
+    message: "Your email is in the box in your Chrome, but I couldn't find the Next button. Press Next yourself, then ask again." };
+  const nextClick = await run.click(next, "Next", "Clicking Next.");
+  if (!nextClick.clicked) return { ok: false, steps: run.steps,
+    message: "Your email is typed in your Chrome, but I couldn't click Next. Press it yourself, then ask again." };
+  snap = await run.settle("password welcome", "google.com", "Looking for the password page.");
+  if (/couldn.t find your google account|enter a valid email/i.test(screenText(snap))) {
+    return { ok: false, steps: run.steps,
+      message: `Google says it couldn't find that account for ${email}. Check the email and ask again — nothing else was typed.` };
+  }
+  if (/couldn.t sign you in|browser or app may not be secure/i.test(screenText(snap))) {
+    return { ok: false, askUser: true, steps: run.steps,
+      message: `I filled your email and clicked Next in your Chrome, but Google still blocked sign-in ("browser may not be secure"). I won't spoof that — try your normal Chrome profile, or Settings → Connectors.` };
+  }
+  if (snap && snap.blockers && snap.blockers.captcha) {
+    const cap = typeof adapter.tryCaptchaCheckbox === "function"
+      ? await adapter.tryCaptchaCheckbox().catch(() => null) : null;
+    if (!cap || !cap.solved) {
+      await run.ask("captcha", "Captcha puzzle tumhara step hai.");
+      return { ok: false, askUser: true, steps: run.steps,
+        message: "Email bhar kar Next daba diya in your Chrome, then a captcha appeared. I tried the simple checkbox — please solve the puzzle yourself, then ask again and I'll continue." };
+    }
+    snap = await run.settle("password", "google.com", "Checking after captcha.");
+  }
+  if (passwordBox(snap) || /enter your password|welcome/i.test(screenText(snap))) {
+    await run.ask("secure card password", "Password secure card se ayega.");
+    return { ok: true, askUser: true, secureCard: true, sensitive: ["password"], steps: run.steps,
+      message: `Email bhar diya hai in your Chrome and clicked Next. Now type your password in the secure card below and press OK — I will fill the highlighted field in your Chrome and never store it.`,
+      verification: { verified: true, evidence: "email typed/verified in user Chrome, Next clicked, password page reached; secure card asked" } };
+  }
+  if (signedIn(snap)) {
+    return { ok: true, steps: run.steps,
+      message: `Signed in to ${serviceName} in your Chrome — it's open there.`,
+      verification: { verified: true, evidence: "service home visible after Next in user Chrome" } };
+  }
+  return { ok: false, steps: run.steps,
+    message: `I filled your email and clicked Next in your Chrome, but the next page isn't the password page I expected, so I stopped. The page is on screen — tell me what you see.` };
+}
+
 module.exports = {
   isShortcutUrl, namedSiteUrl,
   songSteps, searchSteps, gmailSteps, subscribeSteps, registrationSteps,
+  googleSignInSteps,
   findElement, bestVideoElement, titleScore, looksLikeLogin,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep,
   runDecisionLoop, unexpectedScreenDecision, screenSummary,
-  subscribeStepByStep, registrationStepByStep,
+  subscribeStepByStep, registrationStepByStep, googleSignInStepByStep,
 };

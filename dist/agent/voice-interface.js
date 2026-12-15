@@ -16,6 +16,7 @@
  * returns an approved action plan and never fakes having run it.
  */
 import { correctHeardCommand } from "./heard.js";
+import { kelikMascotSvg } from "./mascot.js";
 import { cleanUserMessage } from "./action-verify.js";
 import { naturalFollowUp, naturalReply } from "./reply-style.js";
 import { applyLearned, isReplayRequest, learnCorrection, parseCorrection } from "./learning.js";
@@ -26,6 +27,8 @@ import { designEditClarification, designEditSummary, parseDesignEditCommand } fr
 import { ambiguousNameQuestion, entityAnswer, personName } from "./web-answer.js";
 import { knowledgeRoute, parseRememberCommand } from "./knowledge-routing.js";
 import { parseWorkCommand } from "./work-memory.js";
+import { PAINTING_CLIENT_JS, parsePaintCommand } from "./painting.js";
+export { parsePaintCommand } from "./painting.js";
 export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
 export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
@@ -698,7 +701,17 @@ function parseVoiceIntentInner(raw) {
     if (!request)
         return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
     if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
-        return { kind: "greeting", request, summary: "__LEARNED__" };
+        return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Learning ki details Settings mein hain — wahan Learning section kholo." : "Learning details live in Settings — open the Learning section there." };
+    }
+    // Realtime cursor painting (Zain 2026-12-16): the chat page
+    // paints stroke by stroke on a canvas; no scope, no permission,
+    // never the model brain or image generation.
+    const paintCmd = parsePaintCommand(request);
+    if (paintCmd) {
+        return { kind: "paint", request, target: paintCmd.prompt,
+            summary: isRomanUrdu(request)
+                ? `Painting bana raha hun: ${paintCmd.prompt}. Brush dekho, canvas par realtime bane gi.`
+                : `Painting ${paintCmd.prompt} — watch the brush, I'll paint it live on the canvas.` };
     }
     // Yesterday-replay is run by the desktop host from screen
     // notes before this parser; without that host, say so honestly
@@ -773,6 +786,31 @@ function parseVoiceIntentInner(raw) {
                 : "Opening Gmail and clicking Compose, then I'll write the draft and stop for your approval — I won't send without it.",
             reason: "Gmail compose step by step; Send only after draft approval." };
     }
+    // Google sign-in routing (Zain 2026-12-16): Google blocks
+    // sign-in in embedded browsers, so Google/Gmail/Drive/
+    // Calendar login always routes to the user's own Chrome via
+    // the paired extension; unpaired shows a pairing card.
+    // Never Kelik Browser, never spoofing.
+    const googleText = text.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
+    const googleSvc = /\b(gmail|google mail)\b/i.test(googleText) ? ["gmail", "Gmail"]
+        : /\bgoogle drive\b/i.test(googleText) ? ["drive", "Google Drive"]
+            : /\b(google calendar|calendar|calender)\b/i.test(googleText) ? ["calendar", "Google Calendar"]
+                : /\bgoogle\b/i.test(googleText) ? ["google", "Google"] : null;
+    const googleSignIn = Boolean(googleSvc)
+        && /\b(sign ?in|log ?in|login)\b/i.test(text)
+        && !/\b(dont|do not|mat)\b[^.]*\b(sign ?in|log ?in|login)\b/i.test(text)
+        && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(text);
+    if (googleSignIn && googleSvc) {
+        const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(request);
+        return { kind: "fill-form", request, destination: "chrome",
+            target: JSON.stringify({ googleSignIn: true, service: googleSvc[0],
+                email: email ? email[0] : "", submit: true }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? `${googleSvc[1]} sign in tumhare apne Chrome mein kar raha hun — Google Kelik Browser mein sign in rok deta hai. Email cursor se bharunga, password secure card se ayega.`
+                : `Signing in to ${googleSvc[1]} in your own Chrome — Google blocks sign-in in Kelik Browser. I'll fill the email with the cursor; the password comes from the secure card.`,
+            reason: "Google sign-in routes to user Chrome via paired extension; pairing card if unpaired." };
+    }
     // Fill the form on screen (Zain PC 2026-12-15: "the form in
     // front of you says login to Facebook, write the details in
     // it" did nothing). Kelik fills name/email/phone it legitimately
@@ -845,15 +883,25 @@ function parseVoiceIntentInner(raw) {
                 : "Opening the site, then I'll do it step by step with the mouse.",
             reason: "Combined site+action: visible steps, never open-only partial done." };
     }
-    const webService = /^(open|kholo|launch|go to)\s+(google images|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
+    const webService = /^(open|kholo|launch|go to)\s+(google images|google drive|google calendar|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
     // A second action after the service ("open youtube and
     // subscribe") is not done by opening alone — let the rules
     // below run that action instead of claiming open = done.
     const webRemainder = webService ? text.slice(webService[0].length) : "";
     const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|add|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
     if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
-        const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "google images": "https://images.google.com", google: "https://www.google.com" };
-        return { kind: "open-website", request, target: urls[webService[2].toLowerCase()], scope: "browser.use", risk: SCOPE_RISK["browser.use"], summary: `I will open ${webService[2]} in Kelik Browser for you.`, reason: "Web service opens in Kelik Browser unless you say PC/installed app." };
+        const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "google images": "https://images.google.com", google: "https://www.google.com" };
+        const svcName = webService[2].toLowerCase();
+        const googleService = ["gmail", "google drive", "google calendar"].includes(svcName);
+        return { kind: "open-website", request, target: urls[svcName],
+            ...(googleService ? { destination: "chrome" } : {}),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: googleService
+                ? `Opening ${webService[2]} in your Chrome — Google sign-in only works there.`
+                : `I will open ${webService[2]} in Kelik Browser for you.`,
+            reason: googleService
+                ? "Gmail/Drive/Calendar route to user Chrome (Google blocks embedded sign-in); pairing card if unpaired."
+                : "Web service opens in Kelik Browser unless you say PC/installed app." };
     }
     // "type dhoom in search" on a YouTube page: type into the
     // page search box (executor), never a whole-prompt web search.
@@ -1265,37 +1313,37 @@ export function voiceInterfaceHtml(version = "") {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kelik Voice${version ? ` ${version}` : ""}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#eef2f7;height:100vh;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:24px 16px 96px}
-  h1{font-size:28px;margin:8px 0 4px} .sub{color:#9fb0c3;margin:0 0 24px;text-align:center}
-  #mic{width:52px;height:52px;flex:0 0 52px;padding:0;border-radius:50%;border:0;background:#04aa6d;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(4,170,109,.35)}
-  #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #7ee2b8;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  *{box-sizing:border-box} body{margin:0;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;height:100vh;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:24px 16px 96px}
+  h1{font-size:28px;margin:8px 0 4px} .sub{color:#6f7d72;margin:0 0 24px;text-align:center}
+  #mic{width:52px;height:52px;flex:0 0 52px;padding:0;border-radius:50%;border:0;background:#ff7a59;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(255,122,89,.35)}
+  #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #e85d3d;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   #status{margin:18px 0 6px;font-size:17px;min-height:24px;text-align:center}
-  #heard{color:#9fb0c3;min-height:22px;text-align:center}
-  #card,#secureCard{display:none;position:fixed;left:16px;right:auto;width:min(420px,calc(100vw - var(--kelik-panel-w,0px) - 32px));bottom:76px;z-index:30;margin:0;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:14px 16px;max-width:560px;max-height:calc(100vh - 96px);overflow-y:auto}
+  #heard{color:#6f7d72;min-height:22px;text-align:center}
+  #card,#secureCard{display:none;position:fixed;left:16px;right:auto;width:min(420px,calc(100vw - var(--kelik-panel-w,0px) - 32px));bottom:76px;z-index:30;margin:0;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#fffdf8;border:1px solid #f0ddc2;border-radius:16px;padding:14px 16px;max-width:560px;max-height:calc(100vh - 96px);overflow-y:auto}
   body.card-open{padding-bottom:360px} body.card-open #log{margin-bottom:340px} .bubble{scroll-margin-bottom:380px} @media(max-width:480px){#card,#secureCard{left:8px;width:calc(100vw - var(--kelik-panel-w,0px) - 16px);bottom:68px;padding:12px}body.card-open{padding-bottom:380px}}
-  #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#c8d4e4;margin:0 0 14px}
-  .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#04aa6d;color:#fff}
-  button.act.alt{background:#24365a} button.act.deny{background:#5a2430}
+  #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#52665a;margin:0 0 14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#ff7a59;color:#fff}
+  button.act.alt{background:#ffedd6;color:#17352b} button.act.deny{background:#c2410c}
   #log{width:100%;max-width:560px;margin-top:18px;display:flex;flex-direction:column;gap:8px}
   /* Chat bubbles: Kelik (agent) left, user right — Zain 2026-12-15 */
   .bubble{max-width:82%;padding:10px 14px 11px;border-radius:18px;line-height:1.45;font-size:15.5px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 8px rgba(0,0,0,.25)}
   .bubble .who{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;opacity:.72;margin-bottom:3px}
-  .bubble.agent{align-self:flex-start;background:#16213a;border:1px solid #2b3d5f;color:#eef2f7;border-bottom-left-radius:6px}
-  .bubble.agent .who{color:#7ee2b8}
-  .bubble.user{align-self:flex-end;background:#04aa6d;color:#fff;border-bottom-right-radius:6px}
+  .bubble.agent{align-self:flex-start;background:#fffdf8;border:1px solid #f0ddc2;color:#17352b;border-bottom-left-radius:6px}
+  .bubble.agent .who{color:#e85d3d}
+  .bubble.user{align-self:flex-end;background:#17352b;color:#fff6ea;border-bottom-right-radius:6px}
   @media (max-width:480px){.bubble{max-width:88%}}
   .pointWrap{position:relative;display:block;max-width:420px;margin:4px 0 6px}.pointWrap img{display:block;width:100%;border-radius:12px}.pointCursor{position:absolute;width:34px;height:34px;pointer-events:none;transition:left 1.1s ease,top 1.1s ease;filter:drop-shadow(0 2px 4px rgba(0,0,0,.45))}.bubble img.attached{display:block;max-width:180px;max-height:135px;object-fit:cover;width:auto;height:auto;border-radius:12px;margin:4px 0 6px}
   #attachPreview{display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
-  #attachPreview .chip{display:flex;gap:10px;align-items:center;max-width:560px;margin:0 auto;background:#16213a;border:1px solid #2b3d5f;border-radius:14px;padding:8px 10px;text-align:left}
+  #attachPreview .chip{display:flex;gap:10px;align-items:center;max-width:560px;margin:0 auto;background:#fffdf8;border:1px solid #f0ddc2;border-radius:14px;padding:8px 10px;text-align:left}
   #attachPreview img{width:52px;height:52px;object-fit:cover;border-radius:10px;display:block}
-  #attachPreview .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:#c8d4e4}
-  #attachRemove{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;background:#5a2430;color:#fff;font-size:17px;cursor:pointer;line-height:1}
-  #attachBtn{flex:0 0 52px;width:52px;height:52px;padding:0;border-radius:50%;border:1px solid #2b3d5f;background:#16213a;color:#7ee2b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  #attachPreview .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:#52665a}
+  #attachRemove{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;background:#c2410c;color:#fff;font-size:17px;cursor:pointer;line-height:1}
+  #attachBtn{flex:0 0 52px;width:52px;height:52px;padding:0;border-radius:50%;border:1px solid #f0ddc2;background:#fffdf8;color:#e85d3d;cursor:pointer;display:flex;align-items:center;justify-content:center}
   #attachBtn svg{width:24px;height:24px;display:block}
-  #attachBtn:focus-visible{outline:3px solid #7ee2b8;outline-offset:3px}
-  form{position:fixed;left:0;right:var(--kelik-panel-w,0px);bottom:0;z-index:20;display:flex;gap:10px;align-items:center;padding:12px 16px;background:rgba(11,18,32,.97);border-top:1px solid #2b3d5f} form input{min-width:0}
-  input{flex:1;padding:13px;border-radius:12px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px}
-  form button{padding:13px 20px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer}
+  #attachBtn:focus-visible{outline:3px solid #e85d3d;outline-offset:3px}
+  form{position:fixed;left:0;right:var(--kelik-panel-w,0px);bottom:0;z-index:20;display:flex;gap:10px;align-items:center;padding:12px 16px;background:rgba(255,246,234,.97);border-top:1px solid #f0ddc2} form input{min-width:0}
+  input{flex:1;padding:13px;border-radius:12px;border:1px solid #f0ddc2;background:#fff6ea;color:#17352b;font-size:16px}
+  form button{padding:13px 20px;border-radius:999px;border:0;background:#17352b;color:#fff;font-weight:600;cursor:pointer}
   /* Mobile message bar: compact 44px icon buttons, input keeps room */
   #typeForm{gap:6px;padding:10px}
   #typeForm button{flex:0 0 auto;min-height:44px;padding:10px 12px}
@@ -1304,20 +1352,24 @@ export function voiceInterfaceHtml(version = "") {
   #micLabel{display:none}
   #typeBox{flex:1 1 auto;min-width:72px}
   @media(max-width:480px){#typeForm{gap:5px;padding:8px}#typeForm button[type=submit]{padding:10px 12px}}
-  .hint{color:#7186a0;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
+  .hint{color:#6f7d72;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
   .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
-  .topbar a{color:#7ee2b8;font-weight:600;text-decoration:none;padding:8px}
-  #engineLine{color:#7ee2b8;font-size:14px;font-weight:600;text-align:center;margin:0 0 14px;max-width:560px}
-  #testMic,#testMouse,#openBrowser,#testVoice{margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer}
-  #levelWrap{display:none;width:100%;max-width:560px;height:14px;background:#16213a;border-radius:8px;overflow:hidden;margin-top:10px}
-  #levelBar{height:100%;width:0%;background:#04aa6d;transition:width .08s}
+  #sidebarSettings{display:flex;align-items:center;gap:10px;margin-top:16px;padding:12px;border-top:1px solid #f0ddc2;color:#17352b;font-weight:700;text-decoration:none;border-radius:0 0 12px 12px}
+  #sidebarSettings svg{width:22px;height:22px;color:#e85d3d}
+  #engineLine{color:#e85d3d;font-size:14px;font-weight:600;text-align:center;margin:0 0 14px;max-width:560px}
+  #testMic,#testMouse,#openBrowser,#testVoice{margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #f0ddc2;background:#fffdf8;color:#17352b;font-weight:600;cursor:pointer}
+  #levelWrap{display:none;width:100%;max-width:560px;height:14px;background:#fffdf8;border-radius:8px;overflow:hidden;margin-top:10px}
+  #levelBar{height:100%;width:0%;background:#ff7a59;transition:width .08s}
 
   /* Kelik mascot — Option C headphones, Zain final pick 2026-12-15 */
-  #mascot{width:148px;height:148px;margin:2px auto 0;display:block}
+  #mascot{width:min(228px,62vw);height:auto;aspect-ratio:1;margin:2px auto 0;display:block;flex:0 0 auto}
+  .card-mascot{width:92px;height:92px;flex:0 0 auto;display:block}
+  .card-mascot .rings,.card-mascot .think-dots,.card-mascot .mouth-bars{opacity:0}
+  .card-head{display:flex;gap:14px;align-items:center;margin-bottom:8px}.card-head h2{margin:0}
   #mascot .bob{animation:kBob 3.2s ease-in-out infinite;transform-origin:100px 110px}
   #mascot .eye{transform-origin:center;transform-box:fill-box;animation:kBlink 4.6s infinite}
   #mascot .mouth-bars{opacity:0} #mascot .smile{opacity:1} #mascot .think-dots{opacity:0} #mascot .rings{opacity:0}
-  #mascot .ant-ball{fill:#2ee6a8}
+  #mascot .ant-ball{fill:#ff7a59}
   #mascot[data-state="listening"] .rings{opacity:1}
   #mascot[data-state="listening"] .ring{transform-origin:100px 100px;animation:kRing 1.6s ease-out infinite}
   #mascot[data-state="listening"] .ring2{animation-delay:.55s}
@@ -1341,22 +1393,22 @@ export function voiceInterfaceHtml(version = "") {
   @media (prefers-reduced-motion:reduce){#mascot *{animation:none!important}}
 
   /* Chat history sidebar — hamburger opens it (Zain 2026-12-15) */
-  #chatsBtn{width:44px;height:44px;padding:0;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#7ee2b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  #chatsBtn{width:44px;height:44px;padding:0;border-radius:12px;border:1px solid #f0ddc2;background:#fffdf8;color:#e85d3d;cursor:pointer;display:flex;align-items:center;justify-content:center}
   #chatsBtn svg{width:24px;height:24px;display:block}
-  #chatsBtn:focus-visible{outline:3px solid #7ee2b8;outline-offset:2px}
-  #chatSidebar{position:fixed;top:0;left:0;bottom:0;width:min(320px,86vw);z-index:70;background:#0e1830;border-right:1px solid #2b3d5f;padding:16px 14px;text-align:left;transform:translateX(-105%);transition:transform .25s ease;overflow-y:auto;box-shadow:18px 0 50px rgba(0,0,0,.45)}
+  #chatsBtn:focus-visible{outline:3px solid #e85d3d;outline-offset:2px}
+  #chatSidebar{position:fixed;top:0;left:0;bottom:0;width:min(320px,86vw);z-index:70;background:#ffedd6;border-right:1px solid #f0ddc2;padding:16px 14px;text-align:left;transform:translateX(-105%);transition:transform .25s ease;overflow-y:auto;box-shadow:18px 0 50px rgba(0,0,0,.45)}
   body.sidebar-open #chatSidebar{transform:translateX(0)}
-  #sidebarScrim{display:none;position:fixed;inset:0;z-index:65;background:rgba(3,7,16,.55)}
+  #sidebarScrim{display:none;position:fixed;inset:0;z-index:65;background:rgba(23,53,43,.45)}
   body.sidebar-open #sidebarScrim{display:block}
   #chatSidebar h2{font-size:18px;margin:0}
-  #chatSidebar .side-note{color:#9fb0c3;font-size:13px;margin:6px 0 12px}
-  #newChat{width:100%;padding:12px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:700;cursor:pointer;margin-bottom:10px}
-  #closeSidebar{width:38px;height:38px;border-radius:10px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-size:18px;cursor:pointer;line-height:1}
+  #chatSidebar .side-note{color:#6f7d72;font-size:13px;margin:6px 0 12px}
+  #newChat{width:100%;padding:12px;border-radius:12px;border:0;background:#ff7a59;color:#fff;font-weight:700;cursor:pointer;margin-bottom:10px}
+  #closeSidebar{width:38px;height:38px;border-radius:10px;border:1px solid #f0ddc2;background:#fffdf8;color:#17352b;font-size:18px;cursor:pointer;line-height:1}
   .chat-row{display:flex;gap:6px;align-items:center;padding:4px;border-radius:12px}
-  .chat-row.current{background:#173a2e;outline:1px solid #04aa6d}
-  .chat-open{flex:1;min-width:0;text-align:left;background:none;border:0;color:#eef2f7;cursor:pointer;font-size:15px;padding:9px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:9px}
-  .chat-row.current .chat-open{color:#7ee2b8;font-weight:700}
-  .chat-del{flex:0 0 auto;background:#5a2430;border:0;color:#fff;border-radius:8px;padding:7px 10px;cursor:pointer}
+  .chat-row.current{background:#ffedd6;outline:1px solid #ff7a59}
+  .chat-open{flex:1;min-width:0;text-align:left;background:none;border:0;color:#17352b;cursor:pointer;font-size:15px;padding:9px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:9px}
+  .chat-row.current .chat-open{color:#e85d3d;font-weight:700}
+  .chat-del{flex:0 0 auto;background:#c2410c;border:0;color:#fff;border-radius:8px;padding:7px 10px;cursor:pointer}
   @media (min-width:900px){
     body{transition:padding-left .25s ease}
     body.sidebar-open{padding-left:336px}
@@ -1365,43 +1417,34 @@ export function voiceInterfaceHtml(version = "") {
     form{transition:left .25s ease}
   }
   @media (prefers-reduced-motion:reduce){#chatSidebar,body,form{transition:none}}
+  .paintCard{align-self:stretch;width:100%;max-width:560px;background:#fffdf8;border:1px solid #f0ddc2;border-radius:18px;padding:12px;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+  .paintHead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .paintTitle{flex:1;min-width:140px;font-weight:700;color:#17352b;text-align:left}
+  .paintBtn{padding:9px 14px;border-radius:999px;border:0;background:#17352b;color:#fff;font-weight:700;cursor:pointer}
+  .paintBtn.alt{background:#ffedd6;color:#17352b}.paintBtn.paintStop{background:#c2410c}
+  .paintBtn:disabled{opacity:.45;cursor:default}
+  .paintWrap{position:relative;width:100%;aspect-ratio:8/5;border-radius:12px;overflow:hidden;background:#fdf6ec}
+  .paintCanvas{display:block;width:100%;height:100%}
+  .paintBrush{position:absolute;width:34px;height:34px;margin:-2px 0 0 -3px;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4));z-index:2}
 </style>
 </head>
 <body>
-<div class="topbar" style="justify-content:space-between;align-items:center"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><a href="/settings">Settings</a></div>
+<div class="topbar" style="justify-content:flex-start;align-items:center"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
 <div id="sidebarScrim"></div>
-<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Your chats</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><button id="newChat" type="button">+ New chat</button><div id="chatList"></div></aside>
+<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Your chats</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><button id="newChat" type="button">+ New chat</button><div id="chatList"></div><a id="sidebarSettings" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a></aside>
 <h1>Kelik Voice</h1>
-<p class="sub">Tap the green call button to start.<br>Listening starts only when you call. Kelik only asks first for risky things.</p>
-<svg id="mascot" data-state="idle" viewBox="0 0 200 200" role="img" aria-label="Kelik mascot with headphones">
-<g class="rings" fill="none" stroke="#2ee6a8" stroke-width="3"><circle class="ring" cx="100" cy="100" r="86"/><circle class="ring ring2" cx="100" cy="100" r="86"/></g>
-<g class="bob">
-<path d="M42 94a58 58 0 0 1 116 0" fill="none" stroke="#04aa6d" stroke-width="12" stroke-linecap="round"/>
-<rect x="29" y="84" width="25" height="50" rx="12" fill="#04aa6d"/><rect x="146" y="84" width="25" height="50" rx="12" fill="#04aa6d"/>
-<circle class="ant-ball" cx="41" cy="109" r="5"/><circle class="ant-ball" cx="159" cy="109" r="5"/>
-<rect x="48" y="38" width="104" height="130" rx="52" fill="#e9fff5"/>
-<rect x="60" y="66" width="80" height="52" rx="26" fill="#0e1b31"/>
-<g class="eyes"><ellipse class="eye" cx="86" cy="92" rx="7" ry="10" fill="#2ee6a8"/><ellipse class="eye" cx="114" cy="92" rx="7" ry="10" fill="#2ee6a8"/><circle cx="88" cy="88" r="2.2" fill="#fff"/><circle cx="116" cy="88" r="2.2" fill="#fff"/></g>
-<circle cx="70" cy="126" r="5" fill="#ff9db1" opacity=".75"/><circle cx="130" cy="126" r="5" fill="#ff9db1" opacity=".75"/>
-<path class="smile" d="M88 132 Q100 141 112 132" fill="none" stroke="#04aa6d" stroke-width="5" stroke-linecap="round"/>
-<g class="mouth-bars" fill="#04aa6d"><rect class="bar" x="84" y="126" width="5" height="13" rx="2.5"/><rect class="bar bar2" x="94" y="123" width="5" height="19" rx="2.5"/><rect class="bar bar3" x="104" y="123" width="5" height="19" rx="2.5"/><rect class="bar bar4" x="114" y="126" width="5" height="13" rx="2.5"/></g>
-<text x="100" y="160" text-anchor="middle" font-family="system-ui,sans-serif" font-size="14" font-weight="800" letter-spacing="2" fill="#04aa6d">KELIK</text>
-</g>
-<g class="think-dots" fill="#ffb020"><circle class="tdot" cx="82" cy="24" r="5"/><circle class="tdot tdot2" cx="100" cy="18" r="5"/><circle class="tdot tdot3" cx="118" cy="24" r="5"/></g>
-</svg>
-<div id="brainLine" style="color:#c8d4e4;font-weight:600;margin-top:6px">Ready</div>
-<div id="learnLine" style="color:#7ee2b8;font-weight:600;margin-top:6px">Learning: checking…</div>
+<p class="sub">Tap the coral call button to start.<br>Listening starts only when you call. Kelik only asks first for risky things.</p>
+${kelikMascotSvg('id="mascot" data-state="idle"')}
+<div id="brainLine" style="color:#52665a;font-weight:600;margin-top:6px">Ready</div>
 <div id="engineLine">Kelik${version ? ` ${version}` : ""} · Tap call to start listening</div>
-<div id="stateLine" style="color:#7ee2b8;font-weight:700">● Ready</div>
-<div id="status">Tap the green call button to start listening.</div>
+<div id="stateLine" style="color:#e85d3d;font-weight:700">● Ready</div>
+<div id="status">Tap the coral call button to start listening.</div>
 <div id="heard"></div>
-<div id="stepLog" aria-hidden="true" style="display:none;width:100%;max-width:560px;margin-top:10px;background:#111c31;border:1px solid #2b3d5f;border-radius:12px;padding:10px 14px;color:#c8d4e4;font-size:14px;text-align:left">Steps: tap the call button when you are ready…</div>
+<div id="stepLog" aria-hidden="true" style="display:none;width:100%;max-width:560px;margin-top:10px;background:#fff6ea;border:1px solid #f0ddc2;border-radius:12px;padding:10px 14px;color:#52665a;font-size:14px;text-align:left">Steps: tap the call button when you are ready…</div>
 <div class="row" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
 <div id="levelWrap"><div id="levelBar"></div></div>
-<div id="screenLearnBar" style="display:none;background:#5a2430;border:1px solid #a33;border-radius:12px;padding:10px 14px;max-width:560px;width:100%;margin-top:12px;font-weight:700">● Kelik is learning from your whole screen — any app or website (this PC only). Ctrl+Shift+L or tray stops it. <button id="screenLearnStop" type="button" style="margin-left:8px;padding:6px 12px;border-radius:8px;border:0;background:#fff;color:#5a2430;font-weight:700;cursor:pointer">Stop</button></div>
-<div class="row" style="justify-content:center"><button id="screenLearnToggle" type="button" style="margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-weight:600;cursor:pointer">Learn from my whole screen: OFF</button></div>
 <section id="card" aria-live="polite">
-  <h2>Kelik needs your permission</h2>
+  <div class="card-head">${kelikMascotSvg('class="card-mascot"')}<h2>Kelik needs your permission</h2></div>
   <p id="cardText"></p>
   <div class="row">
     <button class="act" data-answer="once">Allow once</button>
@@ -1409,11 +1452,11 @@ export function voiceInterfaceHtml(version = "") {
   </div>
 </section>
 <section id="secureCard" style="z-index:31" aria-live="polite">
-  <h2 style="margin:0 0 8px">Secure entry — you type it yourself</h2>
-  <p style="color:#c8d4e4;margin:0 0 12px">Press OK and Kelik Browser opens the login page. Type your password there yourself — Kelik never types or stores it. Anything typed in this card is cleared and not sent anywhere.</p>
-  <input id="secureInput" type="password" autocomplete="off" placeholder="Type password here (masked)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px;margin-bottom:10px">
+  <div class="card-head">${kelikMascotSvg('class="card-mascot"')}<h2 style="margin:0">Secure entry — you type it yourself</h2></div>
+  <p style="color:#52665a;margin:0 0 12px">Type your password here and press OK — Kelik puts it into the highlighted password field on the page and continues. It is never stored, logged or shown in chat. Login is pressed only if you asked for login.</p>
+  <input id="secureInput" type="password" autocomplete="off" placeholder="Type password here (masked)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #f0ddc2;background:#fff6ea;color:#17352b;font-size:16px;margin-bottom:10px">
   <div class="row">
-    <button class="act" id="secureBrowser" type="button">OK — open login page</button>
+    <button class="act" id="secureBrowser" type="button">OK — fill password</button>
     <button class="act deny" id="secureClose" type="button">Clear and close</button>
   </div>
 </section>
@@ -1574,8 +1617,8 @@ function send(payload,heard,typed){
       if(data.chatId)currentChatId=data.chatId;awaitingPermission=!!(data.needsPermission&&data.card);
       show(heard,data.reply,data.imageDataUrl||null,turnId);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
-      if(/password|log ?in|sign ?in/i.test(data.reply||"")){var svc=((heard||"")+" "+(data.reply||"")).match(/facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify/i);window.secureService=svc?svc[0].toLowerCase():"";var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
-      refreshLearnLine();return typed?Promise.resolve():speak(data.reply);
+      if(/secure card/i.test(data.reply||"")&&!/never appeared|no password was asked|blocked the sign-in|pairing code|pair the|extension pair|not paired|not connected right now/i.test(data.reply||"")){var svc=((heard||"")+" "+(data.reply||"")).match(/facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify/i);window.secureService=svc?svc[0].toLowerCase():"";window.secureSubmit=/\b(log ?in|sign ?in)\b/i.test(heard||"")&&!/\b(dont|do not|mat)\b[^.]*\b(log ?in|sign ?in)\b/i.test(heard||"");var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
+      return typed?Promise.resolve():speak(data.reply);
     })
     .catch(function(e){
       var msg=(e&&e.kelikTimeout)
@@ -1595,7 +1638,166 @@ function sendPdf(att,question){
     .catch(function(){bubble("agent","That PDF could not be read here. Start the Kelik desktop app and try again.")})
     .then(function(){busy=false;setState("Ready")});
 }
-function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;if(handleCameraCommand(text,!typed))return Promise.resolve();return send({text:text},text,typed)}
+${PAINTING_CLIENT_JS}
+// Realtime cursor painting (Zain 2026-12-16): canvas opens in
+// chat, brush cursor paints stroke by stroke, Stop + PNG download.
+var paintState=null;
+function stopPainting(silent){
+  if(!paintState||paintState.done)return;
+  paintState.stopped=true;paintState.done=true;
+  if(paintState.raf)cancelAnimationFrame(paintState.raf);
+  paintState.card.setAttribute("data-painting-state","stopped");
+  paintState.title.textContent="Painting stopped — "+paintState.prompt;
+  paintState.brush.style.display="none";
+  paintState.stopBtn.disabled=true;
+  if(!silent){bubble("agent","Painting rok di. Jo ban gaya hai wo download kar sakte ho.");statusEl.textContent="Painting stopped."}
+}
+function startPainting(prompt){
+  if(paintState&&!paintState.done)stopPainting(true);
+  var card=document.createElement("div");card.className="paintCard";
+  card.setAttribute("data-painting-state","generating");
+  card.setAttribute("data-painting-scene","pending");
+  card.setAttribute("data-painting-strokes","0");
+  var head=document.createElement("div");head.className="paintHead";
+  var title=document.createElement("span");title.className="paintTitle";
+  title.textContent="Painting: "+prompt;
+  var stopBtn=document.createElement("button");stopBtn.type="button";
+  stopBtn.className="paintBtn paintStop";stopBtn.textContent="Stop";
+  var dlBtn=document.createElement("button");dlBtn.type="button";
+  dlBtn.className="paintBtn";dlBtn.textContent="Download PNG";
+  var againBtn=document.createElement("button");againBtn.type="button";
+  againBtn.className="paintBtn alt";againBtn.textContent="Paint again";
+  head.appendChild(title);head.appendChild(stopBtn);head.appendChild(dlBtn);head.appendChild(againBtn);
+  var wrap=document.createElement("div");wrap.className="paintWrap";
+  var canvas=document.createElement("canvas");canvas.width=1000;canvas.height=625;
+  canvas.className="paintCanvas";canvas.setAttribute("aria-label","Kelik painting: "+prompt);
+  var brush=document.createElement("div");brush.className="paintBrush";brush.setAttribute("aria-hidden","true");
+  brush.innerHTML='<svg viewBox="0 0 32 32" width="34" height="34"><path d="M4 2 L26 14 L15 17 L19 28 L14 30 L10 19 L4 25 Z" fill="#17352b" stroke="#fff6ea" stroke-width="1.6"/></svg>';
+  wrap.appendChild(canvas);wrap.appendChild(brush);
+  card.appendChild(head);card.appendChild(wrap);
+  logEl.appendChild(card);scrollChatBottom();
+  var ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fdf6ec";ctx.fillRect(0,0,1000,625);
+  ctx.lineCap="round";ctx.lineJoin="round";
+  var state={card:card,title:title,brush:brush,stopBtn:stopBtn,prompt:prompt,
+    done:false,stopped:false,raf:0};
+  paintState=state;
+  dlBtn.addEventListener("click",function(){
+    var a=document.createElement("a");
+    a.href=canvas.toDataURL("image/png");
+    a.download="kelik-painting.png";
+    document.body.appendChild(a);a.click();a.remove();
+  });
+  againBtn.addEventListener("click",function(){startPainting(prompt)});
+  stopBtn.addEventListener("click",function(){stopPainting(false)});
+  title.textContent="Painting tayyar kar raha hun: "+prompt;
+  // Anything the user asks: generate the picture first through
+  // the image route, then the brush paints THAT picture stroke
+  // by stroke. No route / offline: honest procedural fallback.
+  var paintFetch=(typeof fetchTimeout==="function")
+    ? fetchTimeout("/api/paint-image",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({prompt:prompt})},150000)
+    : Promise.reject(new Error("no fetch"));
+  paintFetch.then(function(r){return r.json()}).then(function(data){
+    if(state.stopped||state.done)return;
+    if(data&&data.ok&&data.imageDataUrl){
+      var img=new Image();
+      img.onload=function(){
+        if(state.stopped||state.done)return;
+        animatePainting(state,ctx,kelikTracePlan(img),prompt);
+      };
+      img.onerror=function(){fallbackPainting(state,ctx,prompt)};
+      img.src=data.imageDataUrl;
+    }else fallbackPainting(state,ctx,prompt);
+  }).catch(function(){
+    if(!state.stopped&&!state.done)fallbackPainting(state,ctx,prompt);
+  });
+  return card;
+}
+function fallbackPainting(state,ctx,prompt){
+  bubble("agent","Online painting abhi nahi mili, is liye offline style mein bana raha hun — ye asal "+prompt+" jaisi nahi hogi. Internet ya login ke saath jo kaho ge wahi bane gi.");
+  animatePainting(state,ctx,kelikPaintPlan(prompt),prompt);
+}
+function animatePainting(state,ctx,plan,prompt){
+  var card=state.card,title=state.title,brush=state.brush,stopBtn=state.stopBtn;
+  card.setAttribute("data-painting-state","painting");
+  card.setAttribute("data-painting-scene",plan.scene);
+  card.setAttribute("data-painting-strokes",String(plan.strokes.length));
+  title.textContent="Painting: "+prompt;
+  // Flatten to segments with lengths; animate by distance so the
+  // brush moves at a steady visible speed, stroke by stroke.
+  var segs=[],total=0;
+  plan.strokes.forEach(function(st){
+    for(var i=0;i+3<st.pts.length;i+=2){
+      var x1=st.pts[i],y1=st.pts[i+1],x2=st.pts[i+2],y2=st.pts[i+3];
+      var len=Math.hypot(x2-x1,y2-y1);
+      if(len<0.5)continue;
+      segs.push({c:st.c,w:st.w,a:st.a,x1:x1,y1:y1,x2:x2,y2:y2,len:len,at:total});
+      total+=len;
+    }
+  });
+  var reduced=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var speed=reduced?total*10:Math.max(900,total/14); // ~14s a painting
+  var drawn=0,idx=0,last=0;
+  function drawSeg(sg,frac){
+    var from=sg.drawnFrac||0;
+    if(frac<=from)return;
+    ctx.strokeStyle=sg.c;ctx.globalAlpha=sg.a;ctx.lineWidth=sg.w;
+    ctx.beginPath();
+    ctx.moveTo(sg.x1+(sg.x2-sg.x1)*from,sg.y1+(sg.y2-sg.y1)*from);
+    ctx.lineTo(sg.x1+(sg.x2-sg.x1)*frac,sg.y1+(sg.y2-sg.y1)*frac);ctx.stroke();
+    ctx.globalAlpha=1;sg.drawnFrac=frac;
+  }
+  function frame(ts){
+    if(state.stopped||state.done)return;
+    if(!last)last=ts;
+    var budget=drawn+speed*Math.min(0.1,(ts-last)/1000);last=ts;
+    var cur=null;
+    while(idx<segs.length&&segs[idx].at+segs[idx].len<=budget){
+      drawSeg(segs[idx],1);cur=segs[idx];idx++;
+    }
+    if(idx<segs.length){
+      var sg=segs[idx],frac=Math.max(0,(budget-sg.at)/sg.len);
+      if(frac>0)drawSeg(sg,frac);
+      cur={x1:sg.x1,y1:sg.y1,x2:sg.x1+(sg.x2-sg.x1)*frac,y2:sg.y1+(sg.y2-sg.y1)*frac};
+    }
+    drawn=budget;
+    if(cur){
+      var bx=(cur.x2!==undefined?cur.x2:cur.x1),by=(cur.y2!==undefined?cur.y2:cur.y1);
+      brush.style.left=(bx/10)+"%";brush.style.top=(by/6.25)+"%";
+    }
+    if(idx>=segs.length){
+      state.done=true;brush.style.display="none";stopBtn.disabled=true;
+      card.setAttribute("data-painting-state","done");
+      title.textContent="Done: "+prompt;
+      statusEl.textContent="Painting done. Download PNG se save kar lo.";
+      bubble("agent","Painting tayyar hai: "+prompt+". Download PNG dabao, save ho jayegi.");
+      scrollChatBottom();
+      return;
+    }
+    state.raf=requestAnimationFrame(frame);
+  }
+  state.raf=requestAnimationFrame(frame);
+  return card;
+}
+function handlePaintCommand(text,speakReply){
+  var lower=String(text||"").toLowerCase();
+  if(paintState&&!paintState.done&&
+     (lower.indexOf("stop painting")>=0||lower.indexOf("painting band")>=0||lower.indexOf("painting rok")>=0)){
+    bubble("user",text);stopPainting(false);return true;
+  }
+  var prompt=kelikParsePaint(text);
+  if(!prompt)return false;
+  bubble("user",text);
+  var ur=/banao|bana do|ki painting|ka painting/.test(lower);
+  var msg=ur?("Painting bana raha hun: "+prompt+". Brush dekho, canvas par realtime bane gi.")
+           :("Painting "+prompt+" — watch the brush, I will paint it live on the canvas.");
+  bubble("agent",msg);statusEl.textContent=msg;setState("Painting");
+  startPainting(prompt);
+  if(speakReply)speak(msg);
+  return true;
+}
+function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;if(handlePaintCommand(text,!typed))return Promise.resolve();if(handleCameraCommand(text,!typed))return Promise.resolve();return send({text:text},text,typed)}
 function handleHeard(raw){
   var text=(raw||"").trim();if(!text)return Promise.resolve();
   if(isOwnEcho(text)){step("Ignored Kelik's own voice echo — not repeating it.");return Promise.resolve()}
@@ -1716,7 +1918,7 @@ function bubblePoint(text,imageDataUrl,point){
   var wrap=document.createElement("div");wrap.className="pointWrap";
   var im=document.createElement("img");im.src=imageDataUrl;im.alt="Attached image with Kelik cursor";wrap.appendChild(im);
   var cur=document.createElement("div");cur.className="pointCursor";
-  cur.innerHTML='<svg viewBox="0 0 24 24" width="34" height="34"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg>';
+  cur.innerHTML='<svg viewBox="0 0 24 24" width="34" height="34"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#ff7a59" stroke="#fff" stroke-width="1.5"/></svg>';
   cur.style.left="4%";cur.style.top="88%";wrap.appendChild(cur);d.appendChild(wrap);
   var b=document.createElement("span");b.textContent=text;d.appendChild(b);
   logEl.appendChild(d);im.addEventListener("load",scrollChatBottom);scrollChatBottom();
@@ -1735,7 +1937,7 @@ function sendImage(att,question,speakReply,displayText,hideImage){
     .then(function(data){
       if(data.chatId)currentChatId=data.chatId;
       
-      if(data.point&&!hideImage)bubblePoint(data.reply,att.dataUrl,data.point);else bubble("agent",data.reply);statusEl.textContent=data.ok?"Image read — the answer is below.":"Could not read the image — the reason is below.";refreshLearnLine();
+      if(data.point&&!hideImage)bubblePoint(data.reply,att.dataUrl,data.point);else bubble("agent",data.reply);statusEl.textContent=data.ok?"Image read — the answer is below.":"Could not read the image — the reason is below.";
       if(speakReply)return speak(data.reply);
     })
     .catch(function(){
@@ -1940,7 +2142,7 @@ function stopContinuous(){
   continuous=false;loopGen++;whisperMode=false;setMicLabel();
   if(!testMode)stopCapture();
   if(rec&&recRunning)try{rec.stop()}catch(e){}
-  statusEl.textContent="Call ended. Tap the green call button to start listening again.";
+  statusEl.textContent="Call ended. Tap the coral call button to start listening again.";
 }
 mic.addEventListener("click",function(){continuous?stopContinuous():startContinuous()});
 var engineLine=document.getElementById("engineLine"),levelWrap=document.getElementById("levelWrap"),levelBar=document.getElementById("levelBar");
@@ -2118,21 +2320,8 @@ function bootEngine(){
     listenLoop();
   });
 }
-function refreshScreenLearn(){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
-  var on=!!(s.screenLearning&&s.screenLearning.enabled);
-  document.getElementById("screenLearnBar").style.display=on?"block":"none";
-  document.getElementById("screenLearnToggle").textContent="Learn from my whole screen: "+(on?"ON — tap to stop":"OFF");
-}).catch(function(){})}
-function setScreenLearn(on){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
-  s.screenLearning=s.screenLearning||{enabled:false,notes:[]};s.screenLearning.enabled=on;
-  return fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(s)});
-}).then(refreshScreenLearn).catch(function(){})}
-document.getElementById("screenLearnToggle").addEventListener("click",function(){
-  var on=document.getElementById("screenLearnBar").style.display!=="block";setScreenLearn(on);});
-document.getElementById("screenLearnStop").addEventListener("click",function(){setScreenLearn(false)});
-refreshScreenLearn();
 document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open")});
-function secureOk(){document.getElementById("secureInput").value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open");ask(window.secureService?("open "+window.secureService):"open browser")}
+function secureOk(){var i=document.getElementById("secureInput");var pw=i.value;i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open");if(!pw){ask(window.secureService?("open "+window.secureService):"open browser");return}statusEl.textContent="Working...";fetchTimeout("/api/secure-password",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({password:pw,submit:!!window.secureSubmit,service:window.secureService||""})},70000).then(function(r){return r.json()}).then(function(d){pw="";bubble("agent",d.reply||"Ho gaya.");statusEl.textContent="Ready"}).catch(function(){pw="";bubble("agent","Password nahi bhar saka. Dobara try karo.");statusEl.textContent="Ready"}) }
 document.getElementById("secureBrowser").addEventListener("click",secureOk);
 document.getElementById("secureInput").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();secureOk()}});
 document.getElementById("openBrowser").addEventListener("click",function(){ask("open browser")});
@@ -2151,29 +2340,13 @@ document.getElementById("testMic").addEventListener("click",function(){
     heardEl.textContent=lastHeardText?("Last heard: "+lastHeardText):"";
     startCapture().then(function(ok){if(!ok)statusEl.textContent="Microphone is blocked or missing. Check Windows Settings, Privacy and security, Microphone."});
   }else{
-    statusEl.textContent=continuous?"Listening. Tell me what to do.":"Tap the green call button to start listening.";
+    statusEl.textContent=continuous?"Listening. Tell me what to do.":"Tap the coral call button to start listening.";
     if(!continuous)stopCapture();
   }
 });
 document.getElementById("testMouse").addEventListener("click",function(){
   ask("test mouse");
 });
-function refreshLearnLine(){fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
-  var l=s&&s.learning;var corr=l?(l.corrections||[]):[];var hist=l?(l.history||[]):[];
-  var notes=(s&&s.screenLearning&&s.screenLearning.notes)||[];
-  // Honest count: raw notes are notes; learned = corrections +
-  // routines (days with 2+ successful noted steps). Junk
-  // mis-hearings ("Next mouse") never count as learned.
-  var junk=function(t){t=String(t||"").toLowerCase();return /^(next|shift|hack|break)\b/.test(t)||(/\bmouse\b/.test(t)&&!/\b(click|scroll|drag|move|test|show)\b/.test(t))};
-  var days={};notes.forEach(function(n){if(n.action&&n.ok&&!junk(n.text)){var d=new Date(n.at).toDateString();days[d]=(days[d]||0)+1}});
-  var routines=Object.keys(days).filter(function(d){return days[d]>=2}).length;
-  var learned=corr.length+routines;
-  var useful=hist.filter(function(h){return !junk(h.heard)})[0];
-  var last=useful?(" · last: "+useful.heard+" → "+useful.understood):"";
-  document.getElementById("learnLine").textContent="Learning: "+(l&&l.enabled===false?"off":"on")
-    +" · "+(hist.length+notes.length)+" notes · "+learned+" learned (corrections + routines, this PC only)"+last;
-}).catch(function(){document.getElementById("learnLine").textContent="Learning: on (this PC only)"})}
-refreshLearnLine();
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   var m=s&&s.model;
   document.getElementById("brainLine").textContent=m&&m.provider?"Ready for everyday commands and open-ended work.":"Ready for everyday commands. Add a free key in Settings for open-ended work.";
@@ -2181,8 +2354,8 @@ fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   if(s&&s.voice)voicePrefs=s.voice;
   continuous=false;setMicLabel();
-  statusEl.textContent=voicePrefs.microphone===false?"Microphone is off in Settings. Turn it on there, or type below.":"Tap the green call button to start listening.";
-}).catch(function(){continuous=false;setMicLabel();statusEl.textContent="Tap the green call button to start listening."});
+  statusEl.textContent=voicePrefs.microphone===false?"Microphone is off in Settings. Turn it on there, or type below.":"Tap the coral call button to start listening.";
+}).catch(function(){continuous=false;setMicLabel();statusEl.textContent="Tap the coral call button to start listening."});
 </script>
 </body>
 </html>`;

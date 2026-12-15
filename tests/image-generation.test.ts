@@ -99,7 +99,7 @@ describe("image generation", () => {
       { data: [{ b64_json: Buffer.from("not an image").toString("base64") }] })).toBeNull();
   });
 
-  it("worker /image/generate: login required, FLUX answers, prompt used once", async () => {
+  it("worker /image/generate: anonymous small cap, FLUX answers, prompt used once", async () => {
     let usage = 0;
     const db = {
       prepare: (sql: string) => ({
@@ -122,10 +122,11 @@ describe("image generation", () => {
         return { image: PNG_B64 };
       } },
     };
+    // Anonymous painting allowance: works before login, small cap.
     const noAuth = await handle(new Request("https://x/image/generate", {
       method: "POST", body: JSON.stringify({ prompt: "billi" }),
     }), env);
-    expect(noAuth.status).toBe(401);
+    expect(noAuth.status).toBe(200);
     const ok = await handle(new Request("https://x/image/generate", {
       method: "POST",
       headers: { authorization: `Bearer ${"a".repeat(64)}` },

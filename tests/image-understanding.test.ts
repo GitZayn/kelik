@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  parseAttachedImage, describeImage, brainCanSee, buildVisionRequest, NO_VISION_MESSAGE,
+  parseAttachedImage, describeImage, brainCanSee, visionConfig, buildVisionRequest, NO_VISION_MESSAGE,
 } from "../src/agent/image-understanding.js";
 import { normalizeSettings } from "../src/agent/settings.js";
 import { voiceInterfaceHtml } from "../src/agent/voice-interface.js";
@@ -51,29 +51,41 @@ describe("image understanding", () => {
     expect(parts[1].inlineData.mimeType).toBe("image/png");
   });
 
-  it("text-only brain is skipped honestly, Cloudflare vision answers when logged in", async () => {
+  it("text-only Groq brain routes image to Groq vision model, same key (Zain PC bug)", async () => {
     expect(brainCanSee({ provider: "groq", name: "openai/gpt-oss-120b", apiKey: "k", baseUrl: "x" })).toBe(false);
+    expect(visionConfig({ provider: "groq", name: "openai/gpt-oss-120b", apiKey: "k", baseUrl: "x" }).name)
+      .toBe("meta-llama/llama-4-scout-17b-16e-instruct");
     let seen: any = null;
     const fetchImpl = async (url: string, init: any) => {
-      seen = { url, headers: init.headers };
-      return jsonRes(200, { ok: true, answer: "Tasveer mein ek dukaan hai.", model: "Cloudflare Workers AI (Llama 3.2 Vision)" });
+      seen = { url, headers: init.headers, body: JSON.parse(init.body) };
+      return jsonRes(200, { choices: [{ message: { content: "A game screen. Text in the image: KELIK" } }] });
+    };
+    const r = await describeImage(
+      settings({ provider: "groq", name: "openai/gpt-oss-120b", apiKey: "test-key-123" }),
+      img(), "what is written in this image", { fetchImpl: fetchImpl as any });
+    expect(r.ok).toBe(true);
+    expect(r.route).toBe("brain");
+    expect(r.answer).toContain("KELIK");
+    expect(seen.url).toContain("api.groq.com");
+    expect(seen.body.model).toBe("meta-llama/llama-4-scout-17b-16e-instruct");
+    expect(seen.body.messages[0].content[1].image_url.url).toMatch(/^data:image\/png;base64,/);
+    expect(r.model).toBe("Kelik"); // no internal model/provider leak
+  });
+
+  it("vision route failure falls back to Kelik Accounts, logged in or anonymous", async () => {
+    const urls: string[] = [];
+    const fetchImpl = async (url: string, init: any) => {
+      urls.push(url);
+      if (url.includes("api.groq.com")) return jsonRes(500, {});
+      return jsonRes(200, { ok: true, answer: "Tasveer mein ek dukaan hai.", model: "Kelik" });
     };
     const r = await describeImage(
       settings({ provider: "groq", name: "openai/gpt-oss-120b", apiKey: "test-key-123" }),
       img(), "ye kya hai?",
-      { fetchImpl: fetchImpl as any, accountToken: "tok", env: { KELIK_ACCOUNTS_URL: "https://accounts.test" } });
+      { fetchImpl: fetchImpl as any, env: { KELIK_ACCOUNTS_URL: "https://accounts.test" } });
+    expect(r.ok).toBe(true);
     expect(r.route).toBe("cloudflare");
-    expect(seen.url).toBe("https://accounts.test/vision/describe");
-    expect(seen.headers.authorization).toBe("Bearer tok");
-  });
-
-  it("offline / no route: honest limit, never a fake description", async () => {
-    const r = await describeImage(settings({ provider: "", name: "" }), img(), "ye kya hai?",
-      { fetchImpl: (async () => { throw new Error("offline"); }) as any });
-    expect(r.ok).toBe(false);
-    expect(r.route).toBe("none");
-    expect(r.answer).toContain("chhota offline model tasveer nahi dekhta");
-    expect(NO_VISION_MESSAGE).toContain("Ollama");
+    expect(urls[1]).toBe("https://accounts.test/vision/describe");
   });
 
   it("OpenAI-compatible vision request shape", () => {
@@ -138,7 +150,7 @@ describe("image understanding", () => {
     } finally { server.close(); }
   });
 
-  it("Cloudflare worker /vision/describe: login required, AI binding reads, image not stored", async () => {
+  it("Cloudflare worker /vision/describe: anonymous free-tier capped, AI binding reads, image not stored", async () => {
     const users: any[] = [], sessions: any[] = [];
     const DB = {
       prepare(sql: string) {
@@ -172,7 +184,8 @@ describe("image understanding", () => {
       body: JSON.stringify(body ?? {}),
     });
     const anon = await handle(req("/vision/describe", { imageBase64: PNG_B64, mimeType: "image/png" }), env);
-    expect(anon.status).toBe(401);
+    expect(anon.status).toBe(200);
+    expect((await anon.json()).answer).toContain("KELIK");
     const up = await handle(req("/signup", { email: "a@example.com", password: "correct horse battery" }), env);
     const { token } = await up.json();
     const r = await handle(req("/vision/describe",

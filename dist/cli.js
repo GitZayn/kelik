@@ -84,6 +84,7 @@ import { engineStatus, installWhisperEngine, transcribeWav, warmWhisperServer } 
 import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { runKelikAgent, testModelApi } from "./agent/brain.js";
 import { describeImage, parseAttachedImage } from "./agent/image-understanding.js";
+import { generateImageForPrompt } from "./agent/image-generation.js";
 import { AVAILABLE_LANGS, isSupportedLang } from "./i18n/index.js";
 const VERSION = `kelik ${COMPILER_VERSION}`;
 const USAGE = `Usage:
@@ -1959,6 +1960,30 @@ async function commandVoiceApp(args) {
                 catch (e) {
                     res.writeHead(400, { "content-type": "application/json" });
                     res.end(JSON.stringify({ ok: false, reply: e instanceof Error ? e.message : "That image could not be read." }));
+                }
+            });
+            return;
+        }
+        if (req.method === "POST" && req.url === "/api/paint-image") {
+            // Realtime painting: generate first, brush paints it after.
+            let body = "";
+            req.on("data", (c) => { body += c; if (body.length > 65536)
+                req.destroy(); });
+            req.on("end", async () => {
+                try {
+                    const data = JSON.parse(body || "{}");
+                    const prompt = String(data.prompt || "").trim().slice(0, 300);
+                    const made = prompt.length >= 3
+                        ? await generateImageForPrompt(loadSettings(), prompt + ", detailed painting, clear subject, full subject visible, rich colour", {})
+                        : null;
+                    res.writeHead(200, { "content-type": "application/json" });
+                    res.end(JSON.stringify(made && made.ok && made.base64
+                        ? { ok: true, route: made.route, imageDataUrl: `data:${made.mimeType || "image/png"};base64,${made.base64}` }
+                        : { ok: false, reply: (made && made.reply) || "Tell me what to paint." }));
+                }
+                catch {
+                    res.writeHead(200, { "content-type": "application/json" });
+                    res.end(JSON.stringify({ ok: false, reply: "Painting image could not be made just now." }));
                 }
             });
             return;

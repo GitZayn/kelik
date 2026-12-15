@@ -1395,7 +1395,7 @@ async function handleInner(request, env) {
 // ---- Per-user daily AI caps (limit-saving, Zain approved) ----
 // Free pool is shared by all users, so one user must not eat
 // it all. Day resets 00:00 UTC (05:00 PKT).
-const AI_CAPS = { chat: 100, vision: 50, image: 5, image_quality: 1, learning_chats: 200 };
+const AI_CAPS = { chat: 100, vision: 50, vision_anon: 10, image: 5, image_anon: 3, image_quality: 1, learning_chats: 200 };
 async function aiCap(env, userId, kind) {
   const day = new Date().toISOString().slice(0, 10);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage (user_id TEXT, day TEXT, kind TEXT, count INTEGER, PRIMARY KEY(user_id, day, kind))").run();
@@ -1579,16 +1579,21 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
   }
 
   // ---- Image understanding (Workers AI free tier) ----
-  // Logged-in users only, so the free neuron budget is not an
-  // open public endpoint. The image is read for this one
-  // answer and never stored. First use of the Meta model needs
-  // the one-time license agreement on the Cloudflare account;
-  // until then the LLaVA fallback answers.
+  // Logged-in users get the full daily cap; free-tier
+  // anonymous callers get a smaller per-IP cap so image
+  // reading works before login without opening the whole
+  // neuron budget. The image is read for this one answer
+  // and never stored.
   if (request.method === "POST" && path === "/vision/describe") {
     const user = await sessionUser(env, request);
-    if (!user) return json(401, { error: "Log in to your Kelik account first, then send the image again." });
     if (!env.AI) { await logError(env, "cloud", "vision_binding_missing", "AI binding missing", "/vision/describe"); return json(502, { error: CLEAN_ERROR }); }
-    if (!(await aiCap(env, user.id, "vision"))) return capError("image-reading");
+    if (user) {
+      if (!(await aiCap(env, user.id, "vision"))) return capError("image-reading");
+    } else {
+      const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "unknown";
+      const anonId = "anon:" + (await sha256(ip)).slice(0, 24);
+      if (!(await aiCap(env, anonId, "vision_anon"))) return capError("image-reading");
+    }
     const imageBase64 = String(body.imageBase64 || "").replace(/^data:[^,]+,/, "").replace(/\s/g, "");
     let mimeType = String(body.mimeType || "image/png").toLowerCase();
     if (imageBase64.startsWith("/9j/")) mimeType = "image/jpeg";
@@ -1639,18 +1644,24 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
   }
 
   // ---- Image generation (Workers AI, FLUX.2 dev realistic) ----
-  // Logged-in users only, same neuron-budget rule as vision.
-  // The prompt is used for this one image; nothing is stored.
+  // Logged-in users get the full cap; anonymous callers a
+  // small per-IP cap (realtime painting works before login).
+  // High quality stays logged-in only. Nothing is stored.
   if (request.method === "POST" && path === "/image/generate") {
     const user = await sessionUser(env, request);
-    if (!user) return json(401, { error: "Log in to your Kelik account first, then ask for the image again." });
     if (!env.AI) { await logError(env, "cloud", "image_binding_missing", "AI binding missing", "/image/generate"); return json(502, { error: CLEAN_ERROR }); }
     const prompt = String(body.prompt || "").trim().slice(0, 1000);
     if (prompt.length < 3) return json(400, { error: "Tell me what picture to make." });
     // Limit-saving default: light FLUX.1 Schnell. Big realistic
     // FLUX.2 only when quality is asked for (1/day per user).
-    const quality = body.quality === "high" || /\b(high quality|best quality|bari quality|achi quality wali)\b/i.test(prompt);
-    if (!(await aiCap(env, user.id, quality ? "image_quality" : "image"))) return capError("image");
+    const quality = Boolean(user) && (body.quality === "high" || /\b(high quality|best quality|bari quality|achi quality wali)\b/i.test(prompt));
+    if (user) {
+      if (!(await aiCap(env, user.id, quality ? "image_quality" : "image"))) return capError("image");
+    } else {
+      const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "unknown";
+      const anonId = "anon:" + (await sha256(ip)).slice(0, 24);
+      if (!(await aiCap(env, anonId, "image_anon"))) return capError("image");
+    }
     try {
       if (quality) {
         const form = new FormData();

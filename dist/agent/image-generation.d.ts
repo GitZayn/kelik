@@ -71,4 +71,20 @@ export declare function generateImageFromChat(settings: KelikSettings, text: str
     timeoutMs?: number;
     saveDir?: string;
 }): Promise<GeneratedImage | null>;
+/**
+ * Make one image for a direct prompt (realtime painting uses
+ * this: generate first, then the brush paints it on canvas).
+ * Same honest routes: user's key, Kelik account, then the
+ * small anonymous Kelik Accounts allowance (per-IP cap on the
+ * server) so painting works before login too.
+ */
+export declare function generateImageForPrompt(settings: KelikSettings, promptIn: string, options?: {
+    fetchImpl?: FetchImpl;
+    accountToken?: string | null;
+    env?: Record<string, string | undefined>;
+    timeoutMs?: number;
+    saveDir?: string;
+    forWebsite?: boolean;
+    sourceText?: string;
+}): Promise<GeneratedImage>;
 export {};

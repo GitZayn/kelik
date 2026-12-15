@@ -11,6 +11,8 @@
  * in a settings backup.
  */
 
+import { kelikMascotSvg } from "./mascot.js";
+
 export function settingsHtml(version = ""): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -19,34 +21,38 @@ export function settingsHtml(version = ""): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kelik Settings${version ? ` ${version}` : ""}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#eef2f7;padding:24px 16px 48px}
+  *{box-sizing:border-box} body{margin:0;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;padding:24px 16px 48px}
   body.light{background:#f4f7fb;color:#12233a}
   main{max-width:680px;margin:0 auto}
-  h1{font-size:28px;margin:8px 0 4px} .sub{color:#9fb0c3;margin:0 0 20px}
+  h1{font-size:28px;margin:8px 0 4px}
+  .settings-head{display:flex;gap:18px;align-items:center;margin:6px 0 4px}
+  .settings-mascot{width:168px;height:168px;flex:0 0 auto;display:block}
+  .settings-mascot .rings,.settings-mascot .think-dots,.settings-mascot .mouth-bars{opacity:0}
+  @media(max-width:480px){.settings-mascot{width:128px;height:128px}.settings-head{gap:12px}} .sub{color:#6f7d72;margin:0 0 20px}
   body.light .sub{color:#52657c}
-  section{background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;margin:0 0 16px}
+  section{background:#fffdf8;border:1px solid #f0ddc2;border-radius:16px;padding:18px;margin:0 0 16px}
   body.light section{background:#fff;border-color:#d4dee9}
   h2{margin:0 0 12px;font-size:19px}
   label{display:block;margin:12px 0 6px;font-weight:600;font-size:14px}
-  .hint{color:#9fb0c3;font-size:13px;margin:6px 0 0} body.light .hint{color:#52657c}
-  input,select{width:100%;padding:12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:15px}
+  .hint{color:#6f7d72;font-size:13px;margin:6px 0 0} body.light .hint{color:#52657c}
+  input,select{width:100%;padding:12px;border-radius:10px;border:1px solid #f0ddc2;background:#fff6ea;color:#17352b;font-size:15px}
   body.light input,body.light select{background:#f4f7fb;color:#12233a;border-color:#c3d0df}
   input[type=checkbox]{width:auto;margin-right:8px}
   .check{display:flex;align-items:center;gap:4px;font-weight:500}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-  button{padding:12px 18px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#04aa6d;color:#fff}
-  button.alt{background:#24365a;color:#fff} body.light button.alt{background:#dbe7f3;color:#12233a}
-  button.deny{background:#5a2430;color:#fff}
-  a.back{color:#7ee2b8;font-weight:600;text-decoration:none}
-  #saved{min-height:22px;color:#7ee2b8;font-weight:600;margin:14px 0}
-  #historyList{margin:0;padding-left:18px;color:#c8d4e4} body.light #historyList{color:#33465e}
+  button{padding:12px 18px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#ff7a59;color:#fff}
+  button.alt{background:#ffedd6;color:#17352b} body.light button.alt{background:#dbe7f3;color:#12233a}
+  button.deny{background:#c2410c;color:#fff}
+  a.back{color:#e85d3d;font-weight:600;text-decoration:none}
+  #saved{min-height:22px;color:#e85d3d;font-weight:600;margin:14px 0}
+  #historyList{margin:0;padding-left:18px;color:#52665a} body.light #historyList{color:#33465e}
 </style>
 </head>
 <body>
 <main>
 <a class="back" href="/">← Back to Kelik Voice</a>
-<h1>Kelik Settings</h1>
-<p class="sub">Settings are stored on this computer. Nothing is sent unless you turn on a sharing option below — each one is off by default and explains exactly what is sent.</p>
+<div class="settings-head">${kelikMascotSvg('class="settings-mascot"')}<div><h1>Kelik Settings</h1>
+<p class="sub">Settings are stored on this computer. Nothing is sent unless you turn on a sharing option below — each one is off by default and explains exactly what is sent.</p></div></div>
 <div id="saved" role="status"></div>
 
 <section><h2>Voice</h2>
@@ -142,15 +148,16 @@ export function settingsHtml(version = ""): string {
     <option value="edge">Microsoft Edge</option>
     <option value="system">System default browser</option>
   </select>
-  <p class="hint">Websites, searches, songs and forms from your commands open in Kelik Browser, or in your Chrome when the Kelik Chrome extension below is paired and connected. If the extension is off, Kelik uses Kelik Browser and says so — it never launches external Chrome by itself. This choice only affects connector sign-in pages you open from Settings. Kelik never stores passwords; login is always yours.</p>
+  <p class="hint">Websites, searches, songs and forms from your commands open in Kelik Browser, or in your Chrome when the Kelik Chrome extension below is paired and connected. If the extension is off, other sites use Kelik Browser and Kelik says so — it never launches external Chrome by itself. Google sign-in (Gmail, Drive, Calendar) always goes to your Chrome via the extension, because Google blocks it in embedded browsers; if Chrome is not paired, Kelik shows a pairing card instead of trying. Passwords only come from the secure card and are never stored.</p>
 </section>
 
 
 <section><h2>Chrome extension</h2>
-  <p class="hint">Kelik can work inside your own Chrome — where you are already logged in — with a visible green cursor you can watch and a Stop button in the extension. Local only: the extension talks only to Kelik on this computer. Kelik never types passwords or codes.</p>
+  <p class="hint">Kelik works inside your own Chrome — where you are already logged in — with a visible cursor and a Stop button in the extension. Pairing is saved and reconnects by itself after Chrome/app restart or update; no new code unless you disconnect. Google sign-in happens here in your Chrome. Local only.</p>
   <p class="hint" id="extensionStatus" role="status">Checking extension…</p>
   <div class="row">
     <button type="button" id="extensionPairBtn">Make pairing code</button>
+    <button type="button" id="extensionRepairBtn">Repair connection</button>
     <button type="button" id="extensionTestBtn">Test cursor in Chrome</button>
     <button type="button" id="extensionDisconnectBtn">Disconnect Chrome</button>
   </div>
@@ -159,7 +166,7 @@ export function settingsHtml(version = ""): string {
 </section>
 
 <section><h2>Connectors</h2>
-  <p class="hint">Connect your apps so Kelik can work inside them with your permission. Kelik never sees or types your password — you approve access on the provider's own sign-in page. Tokens stay only on this computer and are never in a backup. If one-tap connect is not switched on for an app yet, Kelik says so and you can open it in Kelik Browser instead.</p>
+  <p class="hint">Connect your apps so Kelik can work inside them with your permission. Kelik never sees or types your password — you approve access on the provider's own sign-in page. Tokens stay only on this computer and are never in a backup. If one-tap connect is not switched on for an app yet, Kelik says so honestly and opens Google apps in your Chrome via the extension instead — never a fake connection.</p>
   <div id="connectorList"><p class="hint">Loading connectors…</p></div>
   <p class="hint" id="connectorResult" role="status"></p>
 </section>
@@ -182,7 +189,7 @@ export function settingsHtml(version = ""): string {
 <section><h2>Learn from my screen</h2>
   <label class="check"><input id="screenLearningEnabled" type="checkbox"> Learn from my screen (off by default)</label>
   <p class="hint" id="screenLearningStatus" role="status">Learn from my screen is OFF.</p>
-  <p class="hint">Only when you turn this on: Kelik notes what you say/type and takes a periodic screenshot, stored ONLY on this computer, so it can learn how you work and repeat it when you say "do what I did yesterday". A clear indicator shows while it is watching; pause or stop any time. Password, login, bank and payment pages are never noted or screenshot. Nothing is sent to Kelik servers.</p>
+  <p class="hint">Only when you turn this on: Kelik notes what you say/type and takes a periodic screenshot, stored ONLY on this computer, so it can learn how you work and repeat it when you say "do what I did yesterday". The tray icon and a notification show while it is watching; stop any time here, from the tray, or with Ctrl+Shift+L. Password, login, bank and payment pages are never noted or screenshot. Nothing is sent to Kelik servers.</p>
   <ul id="screenNotesList"></ul>
   <div class="row"><button type="button" class="deny" id="deleteScreenNotes">Delete all screen notes</button></div>
 </section>
@@ -387,9 +394,9 @@ function loadConnectors(){
   fetch("/api/connectors").then(function(r){return r.json()}).then(function(d){
     var list=el("connectorList");list.innerHTML="";
     ((d&&d.connectors)||[]).forEach(function(c){
-      var card=document.createElement("div");card.style.cssText="border:1px solid #2b3d5f;border-radius:12px;padding:14px;margin:10px 0";
+      var card=document.createElement("div");card.style.cssText="border:1px solid #f0ddc2;border-radius:12px;padding:14px;margin:10px 0";
       var title=document.createElement("strong");title.textContent=c.name;card.appendChild(title);
-      var status=document.createElement("span");status.style.cssText="float:right;font-size:13px;color:"+((c.connected||c.browserConnected)?"#7ee2b8":"#9fb0c3");
+      var status=document.createElement("span");status.style.cssText="float:right;font-size:13px;color:"+((c.connected||c.browserConnected)?"#e85d3d":"#6f7d72");
       status.textContent=c.statusLabel||(c.connected?"Connected":"Not connected");
       card.appendChild(status);
       var can=document.createElement("p");can.className="hint";can.textContent=c.canDo;card.appendChild(can);
@@ -404,7 +411,7 @@ function loadConnectors(){
           fetch("/api/connectors/"+c.id+"/connect",{method:"POST"}).then(function(r){return r.json()}).then(function(t){
             if(t.ok&&t.authUrl){el("connectorResult").textContent="I opened the "+c.name+" sign-in for you — approve access there, then come back here.";if(!t.opened)window.open(t.authUrl,"_blank")}
             else if(t.ok&&t.openUrl){el("connectorResult").textContent=t.reason||("Opening "+c.name+" in the browser — log in there yourself, then ask Kelik to help there.");if(!t.opened)window.open(t.openUrl,"_blank");loadConnectors()}
-            else{el("connectorResult").textContent=t.reason||"Connect is not available yet."}
+            else{el("connectorResult").textContent=t.reason||"Connect is not available yet.";loadExtension()}
           }).catch(function(){el("connectorResult").textContent="Could not start connect. Is Kelik running on this computer?"});
         });
         row.appendChild(con);
@@ -421,9 +428,7 @@ loadConnectors();
 function loadExtension(){
   fetch("/api/extension/status").then(function(r){return r.json()}).then(function(d){
     el("extensionStatus").textContent=!d||d.available===false?"Chrome extension bridge is not available in this Kelik build."
-      :d.connected?(d.paused?"Chrome extension connected, but paused — press Resume in the extension popup in Chrome.":"Chrome extension connected. Browser commands will run in your Chrome with a visible cursor.")
-      :d.paired?"Chrome extension paired, but Chrome is not connected right now. Open Chrome, then ask Kelik again — until then Kelik Browser is used."
-      :"Chrome extension not paired yet. Make a pairing code below.";
+      :(d.statusLabel||(d.connected?"Chrome connected.":d.paired?"Chrome paired — open Chrome to reconnect.":"Chrome not paired yet."));
   }).catch(function(){el("extensionStatus").textContent="Could not check the Chrome extension. Is Kelik running on this computer?"});
 }
 el("extensionPairBtn").addEventListener("click",function(){
@@ -431,6 +436,13 @@ el("extensionPairBtn").addEventListener("click",function(){
     el("extensionPairCode").textContent=d&&d.code?("Pairing code: "+d.code+" — type it into the Kelik extension popup in Chrome within 5 minutes. It works once."):"Could not make a pairing code.";
     loadExtension();
   }).catch(function(){el("extensionPairCode").textContent="Could not make a pairing code. Is Kelik running?"});
+});
+el("extensionRepairBtn").addEventListener("click",function(){
+  el("extensionPairCode").textContent="Repairing Chrome connection…";
+  fetch("/api/extension/repair",{method:"POST"}).then(function(r){return r.json()}).then(function(d){
+    el("extensionPairCode").textContent=(d&&d.message)||"Repair finished — check the status above.";
+    loadExtension();
+  }).catch(function(){el("extensionPairCode").textContent="Could not repair. Is Kelik running on this computer?"});
 });
 el("extensionTestBtn").addEventListener("click",function(){
   el("extensionPairCode").textContent="Moving the cursor in your Chrome…";
@@ -443,7 +455,7 @@ el("extensionDisconnectBtn").addEventListener("click",function(){
   fetch("/api/extension/disconnect",{method:"POST"}).then(function(){el("extensionPairCode").textContent="Chrome disconnected. Pair again any time with a new code.";loadExtension()})
     .catch(function(){el("extensionPairCode").textContent="Could not disconnect."});
 });
-loadExtension();
+loadExtension();setInterval(loadExtension,5000);
 fetch("/api/settings").then(function(r){return r.json()}).then(fill)
   .catch(function(){el("saved").textContent="Could not load settings. Is Kelik running on this computer?"});
 function loadVoices(selected){

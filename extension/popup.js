@@ -5,6 +5,13 @@ const send = (msg) => chrome.runtime.sendMessage(msg);
 async function refresh() {
   const s = await send({ type: "kelik-status" }).catch(() => null);
   const status = el("status");
+  if (s && s.needsRepair) {
+    status.textContent = "Pairing needs repair — make a new code in Kelik Settings";
+    status.className = "status warn";
+    el("pairBox").classList.remove("hidden");
+    el("pairedBox").classList.remove("hidden");
+    return;
+  }
   if (!s || !s.paired) {
     status.textContent = "Not paired yet";
     status.className = "status off";
@@ -37,5 +44,13 @@ el("pairBtn").addEventListener("click", async () => {
 el("code").addEventListener("keydown", (e) => { if (e.key === "Enter") el("pairBtn").click(); });
 el("stopBtn").addEventListener("click", async () => { await send({ type: "kelik-pause", paused: true }); refresh(); });
 el("resumeBtn").addEventListener("click", async () => { await send({ type: "kelik-pause", paused: false }); refresh(); });
+el("reconnectBtn").addEventListener("click", async () => {
+  el("reconnectResult").textContent = "Reconnecting…";
+  const r = await send({ type: "kelik-reconnect" }).catch(() => null);
+  el("reconnectResult").textContent = r && r.ok
+    ? "Connected. Pairing is saved — no new code needed."
+    : (r && r.error) || "Could not reconnect. Open the Kelik app, then try again.";
+  refresh();
+});
 el("disconnectBtn").addEventListener("click", async () => { await send({ type: "kelik-disconnect" }); refresh(); });
 refresh();

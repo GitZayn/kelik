@@ -68,7 +68,7 @@ describe("learned + web services", () => {
   it("tiktok opens website, learned answered locally", () => {
     expect(parseVoiceIntent("open tiktok").kind).toBe("open-website");
     expect(parseVoiceIntent("open tiktok").target).toContain("tiktok.com");
-    expect(parseVoiceIntent("what you have learned").summary).toBe("__LEARNED__");
+    expect(parseVoiceIntent("what you have learned").summary).toContain("Settings");
   });
 });
 

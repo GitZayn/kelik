@@ -13,7 +13,7 @@ export interface CloudUser {
 /** Built-in endpoint: the app ships connected. Zain points this
  * hostname at the deployed Worker (custom domain) at deploy time;
  * KELIK_ACCOUNTS_URL or Settings account.accountsUrl override it. */
-export declare const DEFAULT_ACCOUNTS_URL = "https://accounts.kelik.zee-developers.co.uk";
+export declare const DEFAULT_ACCOUNTS_URL = "https://kelik-accounts.pages.dev";
 export declare function accountsUrl(env?: Record<string, string | undefined>, settingsUrl?: string): string;
 export declare const cloudSignup: (email: string, password: string, displayName?: string, env?: Record<string, string | undefined>, settingsUrl?: string) => Promise<{
     token?: string;

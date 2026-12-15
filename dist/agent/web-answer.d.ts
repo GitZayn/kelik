@@ -50,6 +50,14 @@ export declare function extractOwner(text: string, entity: string): string | nul
  * the extract usually says "owned by Google" while the owner
  * of record is Alphabet Inc. — state both, never one alone. */
 export declare function composeOwnerAnswer(entity: string, owner: string, text: string, urdu: boolean): string;
+export declare function parseNewsRss(xml: string): {
+    title: string;
+    snippet: string;
+    url: string;
+    source: string;
+    date: string;
+}[];
+export declare function localTimeAnswer(raw: string, now?: Date): string | null;
 /** Search the web (no key) and answer in simple words + source. */
 export declare function answerFromWeb(query: string, options?: {
     fetchImpl?: FetchImpl;

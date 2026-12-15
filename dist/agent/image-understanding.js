@@ -3,18 +3,18 @@
  * image in chat and Kelik reads it — description + OCR (all
  * visible text) + the user's question about it.
  *
- * Honest routes, in order:
- *  1. The configured brain, when it can see (Gemini, Claude,
- *     OpenAI, OpenRouter vision models, Ollama vision models).
- *     The image goes only to the provider the user chose, with
- *     the user's own key — same rule as agent screenshots.
+ * Routes, in order (image attach ALWAYS goes to a vision
+ * route, whatever the text brain is — Zain PC 3.20.52 bug:
+ * text-only Groq brain refused the image outright):
+ *  1. The configured provider's VISION model with the user's
+ *     own key: the chosen model when it can see, otherwise a
+ *     vision model on the same provider/key (e.g. Groq text
+ *     brain -> Groq Llama 4 Scout for the image only).
  *  2. Kelik Accounts on Zee Developers Cloudflare (Workers AI
- *     free tier) when the user is logged in. The image is sent
- *     for that one answer and is not stored.
- *  3. Neither available -> Kelik says so plainly. The small
- *     offline Mini model cannot read images, and Kelik never
- *     pretends it did. Offline image reading needs a local
- *     vision model (Ollama llama3.2-vision) in Settings.
+ *     free tier), logged in or free-tier anonymous (capped).
+ *     The image is sent for that one answer, never stored.
+ *  3. Neither reachable -> one clean try-again line. Internal
+ *     model/provider names never reach the user.
  */
 import { modelConfig, extractModelText } from "./brain.js";
 import { accountsUrl } from "./cloud-account.js";
@@ -96,6 +96,19 @@ export function brainCanSee(cfg) {
     // OpenAI / OpenRouter / other: assume vision unless clearly text-only.
     return !/gpt-oss|text|embed/.test(name);
 }
+/** Vision model on the same provider/key when the text brain cannot see. */
+const VISION_MODELS = {
+    groq: "meta-llama/llama-4-scout-17b-16e-instruct",
+    openai: "gpt-4o-mini",
+    openrouter: "google/gemini-2.5-flash",
+    ollama: "llama3.2-vision",
+};
+export function visionConfig(cfg) {
+    if (brainCanSee(cfg))
+        return cfg;
+    const name = VISION_MODELS[cfg.provider];
+    return name ? { ...cfg, name } : cfg;
+}
 /** Provider request for one image + question (exported for tests). */
 export function buildVisionRequest(cfg, image, question) {
     const prompt = IMAGE_PROMPT(question);
@@ -140,14 +153,8 @@ export function buildVisionRequest(cfg, image, question) {
         },
     };
 }
-export const NO_VISION_MESSAGE = "I can't read this image right now — the small offline model can't see images. " +
-    "With an internet connection, either add a free Gemini key in Settings, " +
-    "or log in to your Kelik account and the online model will read it. " +
-    "For offline reading, choose an Ollama vision model (llama3.2-vision) in Settings.";
-export const NO_VISION_MESSAGE_UR = "Main ye tasveer abhi nahi parh sakta — chhota offline model tasveer nahi dekhta. " +
-    "Tasveer parhne ke liye internet ke saath ya to Settings mein Gemini ki free key lagao, " +
-    "ya Kelik account mein login karo (phir online model parhega). " +
-    "Offline parhna hai to Settings mein Ollama ka vision model (llama3.2-vision) chuno.";
+export const NO_VISION_MESSAGE = "I couldn't read that image just now. Please try again in a little while.";
+export const NO_VISION_MESSAGE_UR = "Main ye tasveer abhi nahi parh saka. Thodi dair baad dobara try karo.";
 /**
  * Read one attached image. Brain vision first, then the
  * Cloudflare accounts vision endpoint (login required), then
@@ -160,50 +167,44 @@ export async function describeImage(settings, image, question, options = {}) {
         fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body) }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
     ]);
-    const problems = [];
     const cfg = modelConfig(settings);
-    if (cfg && brainCanSee(cfg)) {
-        try {
-            const req = buildVisionRequest(cfg, image, question);
-            const res = await call(req.url, req.headers, req.body);
-            if (res.ok) {
-                const text = extractModelText(cfg.provider, await res.json()).trim();
-                if (text)
-                    return { ok: true, answer: text, route: "brain", model: `${cfg.provider} ${cfg.name}` };
-                problems.push(`${cfg.provider} answered with no text`);
+    if (cfg) {
+        const vcfg = visionConfig(cfg);
+        if (brainCanSee(vcfg)) {
+            try {
+                const req = buildVisionRequest(vcfg, image, question);
+                const res = await call(req.url, req.headers, req.body);
+                if (res.ok) {
+                    const text = extractModelText(vcfg.provider, await res.json()).trim();
+                    if (text)
+                        return { ok: true, answer: text, route: "brain", model: "Kelik" };
+                }
             }
-            else {
-                problems.push(res.status === 401 || res.status === 403
-                    ? `${cfg.provider} refused the saved key`
-                    : res.status === 429
-                        ? `${cfg.provider} free limit is used up for now`
-                        : `${cfg.provider} could not read the image (error ${res.status}) — the chosen model may not support pictures`);
-            }
-        }
-        catch {
-            problems.push(`could not reach ${cfg.provider} (internet?)`);
+            catch { /* fall through to Kelik Accounts vision */ }
         }
     }
-    else if (cfg) {
-        problems.push(`the chosen brain (${cfg.provider} ${cfg.name}) cannot see pictures`);
-    }
-    if (options.accountToken) {
-        try {
-            const base = accountsUrl(options.env || process.env, settings.account?.accountsUrl || "");
-            const res = await call(`${base}/vision/describe`, { "content-type": "application/json", authorization: `Bearer ${options.accountToken}` }, { imageBase64: image.base64, mimeType: image.mimeType, question: question.slice(0, 500) });
-            const data = (await res.json().catch(() => ({})));
-            if (res.ok && typeof data.answer === "string" && data.answer.trim()) {
-                return { ok: true, answer: data.answer.trim(), route: "cloudflare", model: String(data.model || "Cloudflare Workers AI") };
-            }
-            problems.push(typeof data.error === "string" ? data.error : `Cloudflare vision error (${res.status})`);
+    // Kelik Accounts vision: logged-in token when present,
+    // free-tier anonymous (server-capped) otherwise. Always
+    // attempted so a text-only brain never blocks image reading.
+    try {
+        const base = accountsUrl(options.env || process.env, settings.account?.accountsUrl || "");
+        const headers = { "content-type": "application/json" };
+        if (options.accountToken)
+            headers.authorization = `Bearer ${options.accountToken}`;
+        const res = await call(`${base}/vision/describe`, headers, { imageBase64: image.base64, mimeType: image.mimeType, question: question.slice(0, 500) });
+        const data = (await res.json().catch(() => ({})));
+        if (res.ok && typeof data.answer === "string" && data.answer.trim()) {
+            return { ok: true, answer: data.answer.trim(), route: "cloudflare", model: "Kelik" };
         }
-        catch {
-            problems.push("could not reach Kelik Accounts on Cloudflare (internet?)");
+        if (res.status === 429 && typeof data.error === "string" && data.error.trim()) {
+            return { ok: false, route: "none", answer: data.error.trim() };
         }
     }
+    catch { /* clean message below */ }
     return {
         ok: false, route: "none",
-        answer: (/[\u0600-\u06FF]|\b(tasveer|parho|kya dikh|batao|hai|nahi)\b/i.test(question) ? NO_VISION_MESSAGE_UR : NO_VISION_MESSAGE) + (problems.length ? ` (${problems.join("; ")}.)` : ""),
+        answer: /[\u0600-\u06FF]|\b(tasveer|parho|kya dikh|batao|hai|nahi)\b/i.test(question)
+            ? NO_VISION_MESSAGE_UR : NO_VISION_MESSAGE,
     };
 }
 //# sourceMappingURL=image-understanding.js.map

@@ -66,8 +66,21 @@ describe("training visible", () => {
     const c = L.learnCorrection([], "open nolan", "open notepad");
     expect(L.applyLearned("open nolan", c)).toBe("open notepad");
     expect(parseVoiceIntent(L.applyLearned("open nolan", c)).kind).toBe("open-app");
-    expect(voiceInterfaceHtml("3.20.44")).toContain("Learning:");
-    expect(settingsHtml("3.20.44")).toContain("<h2>Learning</h2>");
+    // Zain 2026-12-16: no learning details on main chat/screens,
+    // Settings holds them (consent toggle + pending delete).
+    const chat = voiceInterfaceHtml("3.20.54");
+    expect(chat).not.toContain("learnLine");
+    expect(chat).not.toContain("screenLearn");
+    expect(chat).not.toContain("Learning:");
+    const settings = settingsHtml("3.20.54");
+    expect(settings).toContain("<h2>Learning</h2>");
+    expect(settings).toContain('id="shareChats"');
+    expect(settings).toContain('id="deletePendingChats"');
+    // Settings lives inside the hamburger menu only.
+    expect(chat).toContain('id="sidebarSettings" href="/settings"');
+    expect(chat.indexOf('id="chatSidebar"')).toBeLessThan(chat.indexOf('id="sidebarSettings"'));
+    expect(chat.indexOf('id="sidebarSettings"')).toBeLessThan(chat.indexOf("</aside>"));
+    expect(chat.match(/href="\/settings"/g)).toHaveLength(1);
   });
 });
 

@@ -20,7 +20,7 @@
  * - Nothing is sent to any Kelik server. Your voice session,
  *   permissions and data stay on your computer.
  */
-const { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, net, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
 const { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } = require("node:fs");
 const { createHash } = require("node:crypto");
@@ -32,9 +32,12 @@ const { cleanUserAgent } = require("./browser-ua.cjs");
 const { createAgentHost } = require("./agent-host.cjs");
 const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
 const { createExtensionBridge } = require("./extension-bridge.cjs");
+const googleRouting = require("./google-routing.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
 const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript, buildCursorOverlayScript, buildTypeInSearchScript, buildSnapshotScript, buildClickByIdScript, buildTypeByIdScript, mergeSnapshots } = require("./click-finder.cjs");
 const { buildFillFormScript } = require("./form-filler.cjs");
+const { buildSecurePasswordScript } = require("./secure-password.cjs");
+const { buildCaptchaScript } = require("./captcha.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
@@ -616,8 +619,8 @@ const browserPage = {
       + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
       + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left 1.1s ease,top 1.1s ease';"
       + "var svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','34');svg.setAttribute('height','34');"
-      + "var path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z');path.setAttribute('fill','#04aa6d');path.setAttribute('stroke','#fff');path.setAttribute('stroke-width','1.5');svg.appendChild(path);c.appendChild(svg);"
-      + "var tag=document.createElement('span');tag.style.cssText='position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap';c.appendChild(tag);"
+      + "var path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z');path.setAttribute('fill','#ff7a59');path.setAttribute('stroke','#fff');path.setAttribute('stroke-width','1.5');svg.appendChild(path);c.appendChild(svg);"
+      + "var tag=document.createElement('span');tag.style.cssText='position:absolute;left:19px;top:15px;background:#ff7a59;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap';c.appendChild(tag);"
       + "document.body.appendChild(c);}"
       + "c.querySelector('span').textContent='Kelik: click result '+((el.innerText||'').trim().slice(0,40));"
       + "c.style.display='block';c.style.left='40px';c.style.top='40px';"
@@ -685,6 +688,51 @@ const browserPage = {
             try {
               const fr = await frame.executeJavaScript(script);
               if (fr && fr.fieldsFound) return fr;
+            } catch {}
+          }
+        } catch {}
+        return r;
+      } catch { return null; }
+    });
+  },
+  // Simple captcha checkbox (Zain: user watches Kelik work):
+  // tick it with visible cursor, verify checked/token; puzzle
+  // or unverified -> caller asks the user, never claims solved.
+  async tryCaptchaCheckbox() {
+    return browserControl.run(async () => {
+      if (!browserGuest) return null;
+      injectCursorOverlay(browserGuest);
+      const script = buildCaptchaScript();
+      try {
+        const r = await browserGuest.executeJavaScript(script);
+        if (r && (r.solved || r.puzzle || r.attempted)) return r;
+        try {
+          for (const frame of guestFrames()) {
+            try {
+              const fr = await frame.executeJavaScript(script);
+              if (fr && (fr.solved || fr.puzzle || fr.attempted)) return fr;
+            } catch {}
+          }
+        } catch {}
+        return r;
+      } catch { return null; }
+    });
+  },
+  // Secure-card password: user typed it in Kelik's card; put it
+  // into the highlighted password field. Never stored/logged.
+  async fillSecurePassword(password, submit) {
+    return browserControl.run(async () => {
+      if (!browserGuest || !password) return null;
+      injectCursorOverlay(browserGuest);
+      const script = buildSecurePasswordScript(password, Boolean(submit));
+      try {
+        const r = await browserGuest.executeJavaScript(script);
+        if (r && r.found) return r;
+        try {
+          for (const frame of guestFrames()) {
+            try {
+              const fr = await frame.executeJavaScript(script);
+              if (fr && fr.found) return fr;
             } catch {}
           }
         } catch {}
@@ -803,6 +851,23 @@ async function runApprovedPlan(plan) {
     // user's own Chrome (their logins, visible cursor, Stop in
     // the popup). Not connected -> Kelik Browser below, as before.
     const bridge = getExtensionBridge();
+    // Google sign-in routing (Zain 2026-12-16): Google blocks
+    // embedded-browser sign-in, so Gmail/Drive/Calendar/Google
+    // login NEVER runs in Kelik Browser. Paired+connected
+    // Chrome extension does it there; otherwise a clear
+    // pairing card — no spoofing, no Kelik Browser attempt.
+    const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+    if (googleNeed && !(bridge && bridge.status && bridge.status().connected)) {
+      const urdu = /\b(karo|kar do|kholo|mein|mere|meri|jao|bhar|likho)\b/i.test(String(plan.request || ""));
+      const paired = Boolean(bridge && bridge.status && bridge.status().paired);
+      const message = googleRouting.pairingCardMessage(googleNeed.service, { urdu, paired })
+        + googleRouting.connectorHint(googleNeed.service, {
+          oauthConfigured: Boolean(String(process.env.KELIK_GOOGLE_CLIENT_ID || "").trim()) });
+      notify("Kelik — Chrome pairing needed", message);
+      return { ok: false, askUser: true, pairingCard: true,
+        googleService: googleNeed.service.id, message,
+        verification: { verified: false, evidence: "Google sign-in needs user Chrome extension; pairing card shown, Kelik Browser not attempted" } };
+    }
     if (bridge) {
       const account = (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })();
       const routed = await bridge.routePlan(plan, account, {
@@ -870,7 +935,7 @@ function createWindow() {
     minHeight: 560,
     title: APP_NAME,
     icon: iconPath(),
-    backgroundColor: "#0b1220",
+    backgroundColor: "#fff6ea",
     autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -1157,9 +1222,30 @@ if (!gotLock) {
         } : undefined,
         connectors: connectorsMod ? {
           statuses: () => connectorsMod.connectorStatuses(loadNorm().connectors || {}, process.env),
-          connect: (id) => {
+          connect: async (id) => {
             const r = connectorsMod.startConnect(id, { env: process.env, redirectUri: "http://127.0.0.1/api/connectors/callback", state: require("node:crypto").randomBytes(16).toString("hex") });
             if (r && r.ok && r.mode === "browser" && r.openUrl) {
+              // Google services: sign-in only in user's Chrome
+              // via extension (Google blocks embedded). OAuth
+              // not configured is stated honestly in r.reason.
+              const svc = googleRouting.serviceFromUrl(r.openUrl);
+              if (svc) {
+                const bridge = getExtensionBridge();
+                if (bridge && bridge.status && bridge.status().connected) {
+                  const opened = await bridge.act({ type: "open-url", url: svc.homeUrl }).catch(() => null);
+                  if (opened && opened.ok) {
+                    const s = loadNorm();
+                    s.connectors = connectorsMod.markBrowserConnected(s.connectors || {}, id);
+                    saveSettings(s);
+                    return { ...r, opened: true,
+                      reason: `${r.reason} ${svc.name} is open in your Chrome — sign in there, Kelik helps with the cursor.` };
+                  }
+                }
+                return { ok: false, mode: "pairing", pairingCard: true,
+                  reason: googleRouting.pairingCardMessage(svc, {
+                    paired: Boolean(bridge && bridge.status && bridge.status().paired) })
+                    + googleRouting.connectorHint(svc, { oauthConfigured: false }) };
+              }
               const s = loadNorm();
               s.connectors = connectorsMod.markBrowserConnected(s.connectors || {}, id);
               saveSettings(s);
@@ -1252,10 +1338,19 @@ if (!gotLock) {
         } : undefined,
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
-        webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text) : null : undefined,
+        webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined }) : null : undefined,
         // Attached image: configured brain vision first, then
         // Kelik Accounts vision on Cloudflare (login token from
         // the HttpOnly cookie). Honest offline limit inside.
+        fillSecurePassword: async (password, submit) => {
+          const bridge = getExtensionBridge();
+          if (bridge && bridge.status && bridge.status().connected
+              && typeof bridge.fillSecurePassword === "function") {
+            const r = await bridge.fillSecurePassword(password, submit).catch(() => null);
+            if (r && r.found) return r;
+          }
+          return browserPage.fillSecurePassword(password, submit);
+        },
         describeImage: imageMod ? async (image, question, token) => {
           const parsed = imageMod.parseAttachedImage(image);
           // "jahan red color hai uder mouse point karo": find the
@@ -1291,6 +1386,12 @@ if (!gotLock) {
             accountToken: token,
             saveDir: path.join(app.getPath("userData"), "generated-images"),
           }) : undefined,
+        // Painting: same image route, direct prompt; the brush
+        // then paints the generated picture on the chat canvas.
+        paintImage: imageGenMod && imageGenMod.generateImageForPrompt ? async (prompt, token) =>
+          imageGenMod.generateImageForPrompt(loadNorm(),
+            prompt + ", detailed painting, clear subject, full subject visible, rich colour",
+            { accountToken: token }) : undefined,
         applyLearned: learningMod ? (text) => {
           const s = loadNorm();
           return s.learning && s.learning.enabled ? learningMod.applyLearned(text, s.learning.corrections || []) : text;

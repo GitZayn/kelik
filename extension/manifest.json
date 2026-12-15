@@ -25,7 +25,7 @@
       "match_about_blank": true
     }
   ],
-  "description": "Lets the Kelik app on this computer work in your Chrome \u2014 visible cursor, your logins stay yours, Stop any time. Local only.",
+  "description": "Lets the Kelik app on this computer work in your Chrome \u2014 visible cursor, Google sign-in in your Chrome, Stop any time. Local only.",
   "host_permissions": [
     "http://127.0.0.1:47653/*"
   ],
@@ -44,7 +44,8 @@
   "permissions": [
     "storage",
     "tabs",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

@@ -98,7 +98,7 @@ describe("Kelik Voice interface page", () => {
     expect(html).toContain('fill="currentColor"');
     expect(html).toContain('aria-label="Call Kelik"');
     expect(html).toContain("var continuous=false");
-    expect(html).toContain("Tap the green call button to start listening.");
+    expect(html).toContain("Tap the coral call button to start listening.");
     expect(html).not.toContain("always listening, no tap needed");
     expect(html).not.toContain("}).catch(function(){startContinuous()});");
     // Zain: chat bubbles — Kelik left, user right.

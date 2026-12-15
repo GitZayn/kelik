@@ -291,4 +291,21 @@ describe("owner questions: direct answer, never a headline", () => {
     expect(web.answer).toContain("Source: Wikipedia");
     expect(web.sourceUrl).toContain("en.wikipedia.org/wiki/YouTube");
   });
+
+  it("desktop answers time, capital, Roman Urdu sun and 232cr cluster", async () => {
+    const rss = `<rss><channel><item><title>Mitchell Marsh joins Hyderabad Kingsmen on record PSL deal</title><link>https://example.com/geo</link><source>Geo</source><pubDate>${new Date().toUTCString()}</pubDate><description>Three-year Pakistan Super League deal</description></item></channel></rss>`;
+    const fetchImpl = async (url: string) => ({
+      ok: true, status: 200,
+      text: async () => String(url).includes("bing.com") ? rss : "",
+      json: async () => String(url).includes("wikipedia")
+        ? { extract: "Pakistan is a country in South Asia. Islamabad is the nation's capital, while Karachi is its largest city.", content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Pakistan" } } }
+        : {},
+    });
+    expect((await answerFromWeb("what is time now", { fetchImpl: fetchImpl as any })).answer).toMatch(/It is \d/);
+    expect((await answerFromWeb("What is the capital of Pakistan?", { fetchImpl: fetchImpl as any })).answer).toContain("Islamabad is the nation's capital");
+    expect((await answerFromWeb("Suraj mashriq se kyun nikalta hai?", { fetchImpl: fetchImpl as any })).answer).toContain("Zameen apne mehwar");
+    const trend = await answerFromWeb("Why is 232cr trending?", { fetchImpl: fetchImpl as any });
+    expect(trend.answer).toContain("PKR 232 crore");
+    expect(trend.answer).toContain("Source:");
+  });
 });

@@ -260,10 +260,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       if (req.method === "GET" && req.url === "/api/connectors") { json(res, 200, { connectors: conn.statuses() }); return; }
       const m = req.url.match(/^\/api\/connectors\/([a-z]+)\/(connect|disconnect)$/);
       if (req.method === "POST" && m) {
+        readBody(req, async () => {
         try {
-          const r = m[2] === "connect" ? conn.connect(m[1]) : conn.disconnect(m[1]);
+          const r = await (m[2] === "connect" ? conn.connect(m[1]) : conn.disconnect(m[1]));
           json(res, 200, r);
         } catch (e) { logError("connector_failed", e, req.url); json(res, 400, { ok: false, reason: cleanUserError(e) }); }
+        });
         return;
       }
       json(res, 404, { ok: false, reason: "Unknown connector route." }); return;
@@ -277,6 +279,15 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       if (req.method === "GET" && req.url === "/api/extension/status") { json(res, 200, { ...bridge.status(), available: true }); return; }
       if (req.method === "POST" && req.url === "/api/extension/pair-code") { readBody(req, () => json(res, 200, { ok: true, ...bridge.startPairing() })); return; }
       if (req.method === "POST" && req.url === "/api/extension/disconnect") { readBody(req, () => json(res, 200, { ok: true, ...bridge.disconnect() })); return; }
+      if (req.method === "POST" && req.url === "/api/extension/repair") {
+        readBody(req, async () => {
+          const r = typeof bridge.repair === "function"
+            ? await bridge.repair().catch(() => null) : null;
+          json(res, 200, r || { ok: false, ...bridge.status(),
+            message: "Repair is not available in this build." });
+        });
+        return;
+      }
       if (req.method === "POST" && req.url === "/api/extension/test") {
         readBody(req, async () => {
           const r = await bridge.act({ type: "cursor-test" }).catch(() => null);
@@ -424,6 +435,37 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       if (req.method === "POST" && !chatId) { readBody(req, () => json(res, 200, { chat: options.chats.create() })); return; }
       json(res, 404, { error: "Not found" }); return;
     }
+    // Secure-card password fill (Zain 2026-12-16): password
+    // comes only from the secure card, goes straight into the
+    // highlighted password field, and is never stored, logged
+    // or recorded in chat. Login submits only if user said so.
+    if (req.method === "POST" && req.url === "/api/secure-password") {
+      readBody(req, async (body) => {
+        let password = "";
+        try {
+          const data = JSON.parse(body || "{}");
+          password = typeof data.password === "string" ? data.password : "";
+          const submit = data.submit === true;
+          if (!password) { json(res, 200, { ok: false, reply: "Type your password in the secure card first." }); return; }
+          if (typeof options.fillSecurePassword !== "function") {
+            json(res, 200, { ok: false, reply: "Open the login page first, then send the password again." }); return;
+          }
+          const r = await withTimeout(options.fillSecurePassword(password, submit), 60000, "Password fill");
+          password = "";
+          if (r && r.filled && r.submitted) {
+            json(res, 200, { ok: true, filled: true, submitted: true, reply: "Password bhar kar sign in try kar diya hai — result screen par dekho, galat password ho to site wahi batayegi." });
+          } else if (r && r.filled) {
+            json(res, 200, { ok: true, filled: true, submitted: false, reply: "Password field mein bhar diya hai. Login nahi dabaya — jab kaho ge tab karunga." });
+          } else {
+            json(res, 200, { ok: false, filled: false, reply: "Password wala field nahi mila. Login page khula ho to dobara bhejo." });
+          }
+        } catch {
+          password = "";
+          json(res, 200, { ok: false, reply: "Password nahi bhar saka. Dobara try karo." });
+        }
+      }, 65536);
+      return;
+    }
     // Image understanding: attached image -> brain vision or
     // Cloudflare Workers AI (options.describeImage). The image
     // is read once; only a small preview stays in the PC chat.
@@ -460,6 +502,36 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           json(res, 400, { ok: false, reply: String((e && e.message) || "That image could not be read.") });
         }
       }, 9437184);
+      return;
+    }
+    // Realtime painting: generate the picture first (user key /
+    // Kelik account / anonymous allowance via options.paintImage),
+    // the chat canvas then paints it stroke by stroke. No route
+    // -> ok:false and the page falls back to offline scenes,
+    // honestly labelled.
+    if (req.method === "POST" && req.url === "/api/paint-image") {
+      if (typeof options.paintImage !== "function") {
+        json(res, 200, { ok: false, reply: "Painting image route is not available in this build." });
+        return;
+      }
+      readBody(req, async (body) => {
+        try {
+          const data = JSON.parse(body || "{}");
+          const prompt = String(data.prompt || "").trim().slice(0, 300);
+          if (prompt.length < 3) { json(res, 200, { ok: false, reply: "Tell me what to paint." }); return; }
+          const made = await withTimeout(
+            options.paintImage(prompt, accountToken()), 150000, "Painting image");
+          if (made && made.ok && made.base64) {
+            json(res, 200, { ok: true, route: made.route,
+              imageDataUrl: `data:${made.mimeType || "image/png"};base64,${made.base64}` });
+          } else {
+            json(res, 200, { ok: false, reply: (made && made.reply) || "No painting image right now." });
+          }
+        } catch (e) {
+          logError("paint_image_failed", e, "/api/paint-image");
+          json(res, 200, { ok: false, reply: "Painting image could not be made just now." });
+        }
+      }, 65536);
       return;
     }
     // File summary (kaam yaad): PDF/text summarised locally on
@@ -540,19 +612,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // handled:false (no model / greeting) falls through to
           // the voice session below, honestly.
           if (typeof data.text === "string" && /\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(data.text)) {
-            let reply = "I have not learned anything yet. Correct me once and I will remember it on this PC.";
-            try {
-              const st = options.settings ? options.settings.load() : {};
-              const l = st.learning || {}; const hist = l.history || []; const corr = l.corrections || [];
-              const summary = typeof options.learningSummary === "function"
-                ? options.learningSummary() : null;
-              if (summary) {
-                reply = `Honestly: ${summary.notes} notes on this PC, ${summary.learned} actually learned (corrections + routines). `
-                  + summary.plainEnglish.join(" ");
-              } else if (hist.length + corr.length) {
-                reply = `I have ${hist.length} command notes and ${corr.length} correction${corr.length === 1 ? "" : "s"} on this PC. Full list is in Settings.`;
-              }
-            } catch {}
+            // Zain 2026-12-16: learning details live only in
+            // Settings — chat just points there, no list/counts.
+            const reply = /\b(kya seekha|seekha hai)\b/i.test(data.text)
+              ? "Learning ki details Settings mein hain — wahan Learning section kholo."
+              : "Learning details live in Settings — open the Learning section there.";
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
             return;
           }

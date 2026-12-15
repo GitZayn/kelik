@@ -31,8 +31,9 @@ let polling = false;
 let stopped = false;
 
 async function getState() {
-  const s = await chrome.storage.local.get(["kelikToken", "kelikPaused"]);
-  return { token: s.kelikToken || "", paused: Boolean(s.kelikPaused) };
+  const s = await chrome.storage.local.get(["kelikToken", "kelikPaused", "kelikNeedsRepair"]);
+  return { token: s.kelikToken || "", paused: Boolean(s.kelikPaused),
+    needsRepair: Boolean(s.kelikNeedsRepair) };
 }
 
 async function bridgeFetch(path, options = {}) {
@@ -41,7 +42,15 @@ async function bridgeFetch(path, options = {}) {
     ...options,
     headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(options.headers || {}) },
   });
-  return res.json().catch(() => ({ ok: false }));
+  const data = await res.json().catch(() => ({ ok: false }));
+  // Token rejected (app data reset / disconnected in app):
+  // stop pretending paired — popup shows Repair (new code).
+  if (res.status === 401 && token) {
+    await chrome.storage.local.set({ kelikNeedsRepair: true });
+    return { ...data, ok: false, needsRepair: true };
+  }
+  if (res.ok) await chrome.storage.local.set({ kelikNeedsRepair: false });
+  return data;
 }
 
 async function activeTab() {
@@ -118,8 +127,8 @@ async function pollLoop() {
   if (polling) return;
   polling = true;
   while (!stopped) {
-    const { token, paused } = await getState();
-    if (!token) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+    const { token, paused, needsRepair } = await getState();
+    if (!token || needsRepair) { await new Promise((r) => setTimeout(r, 3000)); continue; }
     try {
       const next = await bridgeFetch("/next");
       if (next && next.id && next.command) {
@@ -137,8 +146,24 @@ async function pollLoop() {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => frameSnapshots.delete(tabId));
-chrome.runtime.onInstalled.addListener(() => { pollLoop(); });
-chrome.runtime.onStartup.addListener(() => { pollLoop(); });
+// Pairing persistence: token in chrome.storage.local survives
+// Chrome restart + extension update. MV3 workers sleep, so an
+// alarm wakes us to reconnect by itself — no new code, ever,
+// unless the user disconnects or app data is reset.
+function ensureKeepalive() {
+  try {
+    chrome.alarms.create("kelik-keepalive", { periodInMinutes: 0.5 });
+  } catch { /* alarms optional in older Chrome */ }
+}
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === "kelik-keepalive") { polling = false; pollLoop(); }
+});
+chrome.runtime.onInstalled.addListener(() => { ensureKeepalive(); pollLoop(); });
+chrome.runtime.onStartup.addListener(() => { ensureKeepalive(); pollLoop(); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.kelikToken || changes.kelikNeedsRepair)) pollLoop();
+});
+ensureKeepalive();
 pollLoop();
 
 // Popup messages: pair / status / stop / resume / disconnect.
@@ -151,10 +176,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       if (msg.type === "kelik-status") {
-        const { token, paused } = await getState();
+        const { token, paused, needsRepair } = await getState();
         let connected = false;
-        if (token) { try { connected = Boolean((await bridgeFetch("/ping")).ok); } catch {} }
-        sendResponse({ paired: Boolean(token), connected, paused });
+        if (token && !needsRepair) { try { connected = Boolean((await bridgeFetch("/ping")).ok); } catch {} }
+        const st = await getState();
+        sendResponse({ paired: Boolean(token), connected, paused,
+          needsRepair: st.needsRepair,
+          state: !token ? "not-paired" : st.needsRepair ? "needs-repair"
+            : paused ? "paused" : connected ? "connected" : "paired-offline" });
       } else if (msg.type === "kelik-pair") {
         const res = await fetch(`${BRIDGE}/pair`, {
           method: "POST", headers: { "content-type": "application/json" },
@@ -162,7 +191,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         const data = await res.json().catch(() => ({}));
         if (data.ok && data.token) {
-          await chrome.storage.local.set({ kelikToken: data.token, kelikPaused: false });
+          await chrome.storage.local.set({ kelikToken: data.token, kelikPaused: false, kelikNeedsRepair: false });
           pollLoop();
           sendResponse({ ok: true });
         } else {
@@ -172,8 +201,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.storage.local.set({ kelikPaused: Boolean(msg.paused) });
         try { await bridgeFetch("/pause", { method: "POST", body: JSON.stringify({ paused: Boolean(msg.paused) }) }); } catch {}
         sendResponse({ ok: true, paused: Boolean(msg.paused) });
+      } else if (msg.type === "kelik-reconnect") {
+        // One-tap repair from popup: wake worker, ping bridge.
+        polling = false; ensureKeepalive(); pollLoop();
+        const { token } = await getState();
+        let connected = false;
+        if (token) { try { connected = Boolean((await bridgeFetch("/ping")).ok); } catch {} }
+        const st = await getState();
+        sendResponse({ ok: connected, connected, needsRepair: st.needsRepair,
+          error: connected ? "" : st.needsRepair
+            ? "Pairing needs repair: make a new code in Kelik Settings and type it here."
+            : "Kelik app is not reachable. Open Kelik, then press Reconnect again." });
       } else if (msg.type === "kelik-disconnect") {
-        await chrome.storage.local.remove(["kelikToken", "kelikPaused"]);
+        await chrome.storage.local.remove(["kelikToken", "kelikPaused", "kelikNeedsRepair"]);
         sendResponse({ ok: true });
       }
     } catch (e) {
