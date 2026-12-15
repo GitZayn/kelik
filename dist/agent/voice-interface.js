@@ -783,14 +783,14 @@ function parseVoiceIntentInner(raw) {
                 : "Opening the site, then I'll do it step by step with the mouse.",
             reason: "Combined site+action: visible steps, never open-only partial done." };
     }
-    const webService = /^(open|kholo|launch|go to)\s+(tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
+    const webService = /^(open|kholo|launch|go to)\s+(google images|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
     // A second action after the service ("open youtube and
     // subscribe") is not done by opening alone — let the rules
     // below run that action instead of claiming open = done.
     const webRemainder = webService ? text.slice(webService[0].length) : "";
     const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
     if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
-        const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", google: "https://www.google.com" };
+        const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "google images": "https://images.google.com", google: "https://www.google.com" };
         return { kind: "open-website", request, target: urls[webService[2].toLowerCase()], scope: "browser.use", risk: SCOPE_RISK["browser.use"], summary: `I will open ${webService[2]} in Kelik Browser for you.`, reason: "Web service opens in Kelik Browser unless you say PC/installed app." };
     }
     // "type dhoom in search" on a YouTube page: type into the
@@ -832,9 +832,9 @@ function parseVoiceIntentInner(raw) {
     const searchService = /^(?:search|searh|serach|google)\s+(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
         || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
         // "mere chrome mein youtube kholo" = open YouTube there.
-        || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
+        || /^(google images|youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
     if (searchService) {
-        const urls = { youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", gmail: "https://mail.google.com", tiktok: "https://www.tiktok.com", spotify: "https://open.spotify.com", netflix: "https://www.netflix.com", linkedin: "https://www.linkedin.com", whatsapp: "https://web.whatsapp.com", google: "https://www.google.com" };
+        const urls = { youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", gmail: "https://mail.google.com", tiktok: "https://www.tiktok.com", spotify: "https://open.spotify.com", netflix: "https://www.netflix.com", linkedin: "https://www.linkedin.com", whatsapp: "https://web.whatsapp.com", "google images": "https://images.google.com", google: "https://www.google.com" };
         const svc = searchService[1].toLowerCase();
         return { kind: "open-website", request, target: urls[svc], scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: `Opening ${searchService[1]} for you.`, reason: "Named service opens directly." };
@@ -1363,7 +1363,7 @@ var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:t
 var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="";
 var stepLines=[];var currentChatId=null;
 function step(msg){var t=new Date().toLocaleTimeString();stepLines.push(t+" · "+msg);if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el)el.innerHTML=stepLines.map(function(x){return x.replace(/&/g,"&amp;").replace(/</g,"&lt;")}).join("<br>")}
-function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timer=c?setTimeout(function(){c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);throw e})}
+function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);if(timedOut&&e)e.kelikTimeout=true;throw e})}
 function setMicLabel(){mic.classList.toggle("listening",continuous);mic.setAttribute("aria-pressed",continuous?"true":"false");mic.setAttribute("aria-label",continuous?"End call":"Call Kelik");mic.title=continuous?"End call":"Call Kelik";micLabel.textContent=continuous?"Listening — tap to end call":"Call Kelik";if(!continuous)setState("Ready")}
 var kelikSpeaking=false;
 // No-repeat guards (Zain: "har baat repeat kyun kar raha hai"):
@@ -1486,30 +1486,39 @@ function speakOnce(text){
     }catch(e){fallback()}
   });
 }
-function bubble(role,text,imageDataUrl,force){
+function scrollChatBottom(){var go=function(){window.scrollTo({top:document.documentElement.scrollHeight,behavior:"smooth"})};requestAnimationFrame(function(){requestAnimationFrame(go)});setTimeout(go,700)}
+var renderedMsgIds={},msgSeq=0;
+function bubble(role,text,imageDataUrl,force,msgId){
   text=dedupeSentences(text);
   if(!text&&!imageDataUrl)return;
+  // Dedupe by message id (Zain: messages copy kyun kar raha
+  // hai): the same turn rendered twice (send echo, history
+  // replay, re-render) shows once. Unique messages always show.
+  if(msgId&&renderedMsgIds[msgId])return;
   var bkey=role+"|"+normText(text)+"|"+(imageDataUrl?"img":""),bnow=Date.now();
-  if(!force&&bkey===lastBubbleKey&&bnow-lastBubbleAt<5000)return;
-  lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";d.appendChild(im)}if(text){var b=document.createElement("span");b.textContent=text;d.appendChild(b)}logEl.appendChild(d);window.scrollTo(0,document.body.scrollHeight)}
-function show(heard,reply,imageDataUrl){bubble("user",heard);bubble("agent",reply,imageDataUrl);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
+  if(!force&&!msgId&&bkey===lastBubbleKey&&bnow-lastBubbleAt<5000)return;
+  if(msgId)renderedMsgIds[msgId]=1;
+  lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";d.appendChild(im)}if(text){var b=document.createElement("span");b.textContent=text;d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
+function show(heard,reply,imageDataUrl,turnId){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
 function send(payload,heard,typed){
   var skey=normText(payload.text||payload.answer||heard);
   if(busy&&skey&&skey===inFlightKey)return Promise.resolve();
-  inFlightKey=skey;
+  inFlightKey=skey;var turnId="t"+Date.now()+"-"+(++msgSeq);
   busy=true;busySince=Date.now();statusEl.textContent="Working...";setState("Thinking / working");
-  payload.chatId=currentChatId;return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},90000)
+  payload.chatId=currentChatId;return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},180000)
     .then(function(r){return r.json()})
     .then(function(data){
       if(data.chatId)currentChatId=data.chatId;awaitingPermission=!!(data.needsPermission&&data.card);
-      show(heard,data.reply,data.imageDataUrl||null);
+      show(heard,data.reply,data.imageDataUrl||null,turnId);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
       if(/password|log ?in|sign ?in/i.test(data.reply||"")){var svc=((heard||"")+" "+(data.reply||"")).match(/facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify/i);window.secureService=svc?svc[0].toLowerCase():"";var sc=document.getElementById("secureCard");sc.style.display="block";sc.scrollIntoView({behavior:"smooth",block:"end"});document.getElementById("secureInput").focus()}
       refreshLearnLine();return typed?Promise.resolve():speak(data.reply);
     })
-    .catch(function(){
-      var msg="I heard you, but the local Kelik app is not connected, so I cannot use your PC from this page alone. Start Kelik Voice on your PC and open this page from there.";
-      show(heard,msg);return typed?Promise.resolve():speak(msg);
+    .catch(function(e){
+      var msg=(e&&e.kelikTimeout)
+        ? "That took too long and I stopped waiting — the local Kelik app is connected, the step just did not finish in time. Ask me again and I will continue from the page on screen."
+        : "I heard you, but the local Kelik app is not connected, so I cannot use your PC from this page alone. Start Kelik Voice on your PC and open this page from there.";
+      show(heard,msg,null,turnId);return typed?Promise.resolve():speak(msg);
     })
     .then(function(){busy=false;inFlightKey="";setState(continuous?"Listening":"Ready");if(queuedHeard){var q=queuedHeard;queuedHeard=null;return handleHeard(q)}if(continuous)statusEl.textContent="Listening. Tell me what to do."});
 }
@@ -1554,15 +1563,15 @@ function handleHeard(raw){
   return ask(command);
 }
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
-function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.className="chat-row"+(currentChatId===c.id?" current":"");row.setAttribute("aria-current",currentChatId===c.id?"true":"false");var open=document.createElement("button");open.type="button";open.textContent=c.title;open.className="chat-open";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.className="chat-del";del.setAttribute("aria-label","Delete chat: "+c.title);del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML=""}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
-function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;logEl.innerHTML="";d.chat.turns.forEach(function(t){bubble(t.role==="user"?"user":"agent",t.text,t.image?t.image.dataUrl:null,true)});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
+function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.className="chat-row"+(currentChatId===c.id?" current":"");row.setAttribute("aria-current",currentChatId===c.id?"true":"false");var open=document.createElement("button");open.type="button";open.textContent=c.title;open.className="chat-open";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.className="chat-del";del.setAttribute("aria-label","Delete chat: "+c.title);del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
+function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;logEl.innerHTML="";renderedMsgIds={};d.chat.turns.forEach(function(t,i){bubble(t.role==="user"?"user":"agent",t.text,t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"))});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
 function setSidebar(open){document.body.classList.toggle("sidebar-open",open);document.getElementById("chatsBtn").setAttribute("aria-expanded",open?"true":"false");document.getElementById("chatsBtn").setAttribute("aria-label",open?"Close chat history":"Open chat history");if(open)loadChats()}
 function closeSidebar(){setSidebar(false)}
 document.getElementById("chatsBtn").addEventListener("click",function(){setSidebar(!document.body.classList.contains("sidebar-open"))});
 document.getElementById("closeSidebar").addEventListener("click",closeSidebar);
 document.getElementById("sidebarScrim").addEventListener("click",closeSidebar);
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeSidebar()});
-document.getElementById("newChat").addEventListener("click",function(){fetch("/api/chats",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){currentChatId=d.chat?d.chat.id:null;logEl.innerHTML="";closeSidebar();statusEl.textContent="New chat. Tell me what to do."}).catch(function(){currentChatId=null;logEl.innerHTML=""})});
+document.getElementById("newChat").addEventListener("click",function(){fetch("/api/chats",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){currentChatId=d.chat?d.chat.id:null;logEl.innerHTML="";renderedMsgIds={};closeSidebar();statusEl.textContent="New chat. Tell me what to do."}).catch(function(){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}})});
 // Attach image/file: preview chip with remove, paste and
 // drag-drop too. Images are downscaled in the page (max
 // 1280px) before sending, so uploads stay small and fast.
@@ -1647,7 +1656,7 @@ function bubblePoint(text,imageDataUrl,point){
   cur.innerHTML='<svg viewBox="0 0 24 24" width="34" height="34"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg>';
   cur.style.left="4%";cur.style.top="88%";wrap.appendChild(cur);d.appendChild(wrap);
   var b=document.createElement("span");b.textContent=text;d.appendChild(b);
-  logEl.appendChild(d);window.scrollTo(0,document.body.scrollHeight);
+  logEl.appendChild(d);im.addEventListener("load",scrollChatBottom);scrollChatBottom();
   requestAnimationFrame(function(){requestAnimationFrame(function(){
     cur.style.left="calc("+(point.x*100)+"% - 4px)";cur.style.top="calc("+(point.y*100)+"% - 3px)";
   })});
