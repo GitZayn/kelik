@@ -14,7 +14,13 @@
 import type { Brief, PageKind } from "./brief.js";
 
 export interface PackPage {
-  kind: PageKind;
+  kind: PageKind | string;
+  title?: string;
+  description?: string;
+  heading?: string;
+  paragraphs?: string[];
+  service?: string;
+  nav?: boolean;
   /** Source file, e.g. "lessons.kelik". */
   file: string;
   /** Public path, e.g. "lessons.html". */
@@ -93,7 +99,10 @@ const drivingSchool: IndustryPack = {
   cta: "Book your first lesson",
   formTitle: "Lesson enquiry",
   extraFields: [
-    { name: "Test Date", type: "DATE", placeholder: "If you have a test booked" },
+    { name: "Postcode", type: "TEXT", placeholder: "Your postcode", required: true },
+    { name: "Lesson Type", type: "SELECT", placeholder: "Choose a lesson type", required: true },
+    { name: "Preferred Date", type: "DATE", placeholder: "Preferred date" },
+    { name: "Preferred Time", type: "TIME", placeholder: "Preferred time" },
     { name: "Experience", type: "TEXT", placeholder: "Complete beginner, some lessons, test soon..." },
   ],
   heroHeadline: (b) => `Learn to drive${inCity(b)} — calmly, at your pace`,

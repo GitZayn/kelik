@@ -648,7 +648,7 @@ const GUIDANCE: Record<string, string> = {
   KL3005: "Remove the duplicate block; a page has at most one HEAD, STYLE, BODY and SCRIPT.",
   KL3006: "Remove the unknown property, or check its spelling against kelik grammar.",
   KL3007: "Remove the duplicate property line; the first value wins.",
-  KL3008: "Use one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE for the INPUT TYPE.",
+  KL3008: "Use one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE, TIME for the INPUT TYPE.",
   KL3009: "Add TITLE \"...\" to HEAD — it is the browser-tab and search-result title.",
   KL3010: "Give the property a value of the right kind (string vs TRUE/FALSE) and within its allowed values.",
   KL3011: "Move the INPUT inside a FORM so it can submit.",

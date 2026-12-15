@@ -2181,7 +2181,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
           if (turn.plan.kind === "unknown" && typeof data.text === "string" && isKnowledgeQuestion(data.text)) {
             const web = await answerFromWeb(data.text).catch(() => null);
             if (web && web.answer) reply = web.answer;
-          } else if (turn.plan.kind === "unknown" && data.noModelMessage) reply = `${reply} For open-ended tasks I need a model key in Settings (Gemini/Groq free); everyday commands work without one.`;
+          } else if (turn.plan.kind === "unknown" && data.noModelMessage) reply = `${reply} For open-ended tasks I need a free model key in Settings; everyday commands work without one.`;
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ reply, execution, needsPermission: turn.needsPermission, readyToRun: turn.readyToRun, plan: turn.plan, card: pendingPermissionCard(session) }));
         } catch {

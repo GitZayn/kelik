@@ -28,6 +28,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cpus } from "node:os";
 import { correctHeardCommand } from "./heard.js";
 
 /** Pinned official downloads (verified 2026-12-14). */
@@ -291,6 +292,8 @@ export interface TranscribeResult {
   engine: "whisper" | "unavailable";
   error?: string;
   unavailable?: boolean;
+  /** Internal timing for latency checks; never user-facing. */
+  ms?: number;
 }
 
 /** Transcribe one 16 kHz mono WAV utterance, fully offline. */
@@ -318,6 +321,7 @@ export function transcribeWav(
   const wavPath = join(tmpDir, `utterance-${randomBytes(6).toString("hex")}.wav`);
   writeFileSync(wavPath, wav);
   const run = options.execImpl ?? defaultExec;
+  const startedAt = Date.now();
   return new Promise((resolve) => {
     run(
       paths.exe,
@@ -326,6 +330,12 @@ export function transcribeWav(
         "-f", wavPath,
         "-l", "en",
         "-nt", "-np",
+        // Hearing latency (Zain: "hearing main time ly raha
+        // hai"): greedy decode instead of beam search, no
+        // temperature-fallback retries, use the PC's cores.
+        // Same base.en model and accuracy class, much sooner.
+        "-bs", "1", "-bo", "1", "-nf",
+        "-t", String(Math.max(2, Math.min(8, (cpus()?.length || 4) - 1))),
         "--prompt", WHISPER_PROMPT,
       ],
       { timeout: options.timeoutMs ?? 30_000, windowsHide: true },
@@ -333,7 +343,7 @@ export function transcribeWav(
         try { rmSync(wavPath, { force: true }); } catch { /* temp file */ }
         const text = correctHeardCommand(parseWhisperOutput(stdout));
         if (text) {
-          resolve({ ok: true, text, engine: "whisper" });
+          resolve({ ok: true, text, engine: "whisper", ms: Date.now() - startedAt });
           return;
         }
         resolve({

@@ -146,6 +146,18 @@ export function settingsHtml(version = ""): string {
 </section>
 
 
+<section><h2>Chrome extension</h2>
+  <p class="hint">Kelik can work inside your own Chrome — where you are already logged in — with a visible green cursor you can watch and a Stop button in the extension. Local only: the extension talks only to Kelik on this computer. Kelik never types passwords or codes.</p>
+  <p class="hint" id="extensionStatus" role="status">Checking extension…</p>
+  <div class="row">
+    <button type="button" id="extensionPairBtn">Make pairing code</button>
+    <button type="button" id="extensionTestBtn">Test cursor in Chrome</button>
+    <button type="button" id="extensionDisconnectBtn">Disconnect Chrome</button>
+  </div>
+  <p class="hint" id="extensionPairCode" role="status"></p>
+  <p class="hint">First time: in Chrome open chrome://extensions, turn on Developer mode, press Load unpacked and choose the Kelik extension folder. Then press Make pairing code here and type the 6 digits into the Kelik extension popup in Chrome. The code lasts 5 minutes and works once.</p>
+</section>
+
 <section><h2>Connectors</h2>
   <p class="hint">Connect your apps so Kelik can work inside them with your permission. Kelik never sees or types your password — you approve access on the provider's own sign-in page. Tokens stay only on this computer and are never in a backup. If one-tap connect is not switched on for an app yet, Kelik says so and you can open it in Kelik Browser instead.</p>
   <div id="connectorList"><p class="hint">Loading connectors…</p></div>
@@ -289,20 +301,21 @@ function loadConnectors(){
     ((d&&d.connectors)||[]).forEach(function(c){
       var card=document.createElement("div");card.style.cssText="border:1px solid #2b3d5f;border-radius:12px;padding:14px;margin:10px 0";
       var title=document.createElement("strong");title.textContent=c.name;card.appendChild(title);
-      var status=document.createElement("span");status.style.cssText="float:right;font-size:13px;color:"+(c.connected?"#7ee2b8":"#9fb0c3");
-      status.textContent=c.connected?("Connected"+(c.accountLabel?" — "+c.accountLabel:"")):(c.oauthConfigured?"Not connected":"Browser only for now");
+      var status=document.createElement("span");status.style.cssText="float:right;font-size:13px;color:"+((c.connected||c.browserConnected)?"#7ee2b8":"#9fb0c3");
+      status.textContent=c.statusLabel||(c.connected?"Connected":"Not connected");
       card.appendChild(status);
       var can=document.createElement("p");can.className="hint";can.textContent=c.canDo;card.appendChild(can);
       var row=document.createElement("div");row.className="row";
-      if(c.connected){
+      if(c.connected||c.browserConnected){
         var dis=document.createElement("button");dis.type="button";dis.className="deny";dis.textContent="Disconnect "+c.name;
-        dis.addEventListener("click",function(){fetch("/api/connectors/"+c.id+"/disconnect",{method:"POST"}).then(function(){el("connectorResult").textContent=c.name+" disconnected. Its tokens are deleted from this PC.";loadConnectors()})});
+        dis.addEventListener("click",function(){fetch("/api/connectors/"+c.id+"/disconnect",{method:"POST"}).then(function(){el("connectorResult").textContent=c.name+" disconnected from Kelik on this PC.";loadConnectors()})});
         row.appendChild(dis);
       }else{
-        var con=document.createElement("button");con.type="button";con.textContent="Connect "+c.name;
+        var con=document.createElement("button");con.type="button";con.textContent=c.connectLabel||("Connect "+c.name);
         con.addEventListener("click",function(){
           fetch("/api/connectors/"+c.id+"/connect",{method:"POST"}).then(function(r){return r.json()}).then(function(t){
-            if(t.ok&&t.authUrl){el("connectorResult").textContent="Opening "+c.name+" sign-in — approve access there, then come back here.";window.open(t.authUrl,"_blank")}
+            if(t.ok&&t.authUrl){el("connectorResult").textContent="I opened the "+c.name+" sign-in for you — approve access there, then come back here.";if(!t.opened)window.open(t.authUrl,"_blank")}
+            else if(t.ok&&t.openUrl){el("connectorResult").textContent=t.reason||("Opening "+c.name+" in the browser — log in there yourself, then ask Kelik to help there.");if(!t.opened)window.open(t.openUrl,"_blank");loadConnectors()}
             else{el("connectorResult").textContent=t.reason||"Connect is not available yet."}
           }).catch(function(){el("connectorResult").textContent="Could not start connect. Is Kelik running on this computer?"});
         });
@@ -317,6 +330,32 @@ function loadConnectors(){
   }).catch(function(){el("connectorList").innerHTML='<p class="hint">Could not load connectors. Is Kelik running on this computer?</p>'});
 }
 loadConnectors();
+function loadExtension(){
+  fetch("/api/extension/status").then(function(r){return r.json()}).then(function(d){
+    el("extensionStatus").textContent=!d||d.available===false?"Chrome extension bridge is not available in this Kelik build."
+      :d.connected?(d.paused?"Chrome extension connected, but paused — press Resume in the extension popup in Chrome.":"Chrome extension connected. Browser commands will run in your Chrome with a visible cursor.")
+      :d.paired?"Chrome extension paired, but Chrome is not connected right now. Open Chrome, then ask Kelik again — until then Kelik Browser is used."
+      :"Chrome extension not paired yet. Make a pairing code below.";
+  }).catch(function(){el("extensionStatus").textContent="Could not check the Chrome extension. Is Kelik running on this computer?"});
+}
+el("extensionPairBtn").addEventListener("click",function(){
+  fetch("/api/extension/pair-code",{method:"POST"}).then(function(r){return r.json()}).then(function(d){
+    el("extensionPairCode").textContent=d&&d.code?("Pairing code: "+d.code+" — type it into the Kelik extension popup in Chrome within 5 minutes. It works once."):"Could not make a pairing code.";
+    loadExtension();
+  }).catch(function(){el("extensionPairCode").textContent="Could not make a pairing code. Is Kelik running?"});
+});
+el("extensionTestBtn").addEventListener("click",function(){
+  el("extensionPairCode").textContent="Moving the cursor in your Chrome…";
+  fetch("/api/extension/test",{method:"POST"}).then(function(r){return r.json()}).then(function(d){
+    el("extensionPairCode").textContent=(d&&d.message)||"Chrome extension did not answer.";
+    loadExtension();
+  }).catch(function(){el("extensionPairCode").textContent="Chrome extension did not answer. Is Chrome open and paired?"});
+});
+el("extensionDisconnectBtn").addEventListener("click",function(){
+  fetch("/api/extension/disconnect",{method:"POST"}).then(function(){el("extensionPairCode").textContent="Chrome disconnected. Pair again any time with a new code.";loadExtension()})
+    .catch(function(){el("extensionPairCode").textContent="Could not disconnect."});
+});
+loadExtension();
 fetch("/api/settings").then(function(r){return r.json()}).then(fill)
   .catch(function(){el("saved").textContent="Could not load settings. Is Kelik running on this computer?"});
 function loadVoices(selected){

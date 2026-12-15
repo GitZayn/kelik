@@ -1021,6 +1021,9 @@ export function generateCss(ast: ProgramNode): string {
       addDecl(footerNav, "gap", "2px 20px");
       const footerNavA = rule("footer nav a");
       addDecl(footerNavA, "margin-right", "0");
+      addDecl(footerNavA, "min-width", "0");
+      addDecl(footerNavA, "max-width", "100%");
+      addDecl(footerNavA, "overflow-wrap", "anywhere");
     }
   }
   if (used.has("CALLBAR")) {
@@ -1040,8 +1043,25 @@ export function generateCss(ast: ProgramNode): string {
       }
     });
     const cbFont = cbLinks >= 3 ? "clamp(12px,3.4vw,15px)" : "clamp(13px,4.2vw,17px)";
+    // Reserve space for the fixed bar so it can never cover the
+    // last heading/form field (390px audit): --k-callbar-h is the
+    // bar's real height — 10px top pad + tallest action (52px
+    // min-height, or a custom SIZE at the inherited 1.6
+    // line-height when that is taller) + 10px bottom pad + the
+    // safe-area inset. The old flat body{padding-bottom:96px}
+    // ignored the safe area, so on notched phones (34px inset)
+    // the 106px bar covered the last 10px of content, and with no
+    // scroll-padding an anchor jump or a focused form field could
+    // be scrolled to underneath the bar. Now: body reserves bar +
+    // 24px clearance at the page end, and html scroll-padding
+    // keeps anchor targets and focused fields 16px clear of the
+    // bar. Flat fallbacks first for engines without var()/env().
+    // Print drops the bar (fixed elements repeat on every page)
+    // and its reserve.
+    const cbActionH =
+      cbSize && isSafeValue(cbSize) ? `max(52px,(${minifyValue(cbSize)})*1.6)` : "52px";
     rawRules.push(
-      `@media(max-width:${cbBp}px){.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : `;font-size:${cbFont}`}}body{padding-bottom:96px}}`,
+      `@media(max-width:${cbBp}px){:root{--k-callbar-h:calc(20px + ${cbActionH} + env(safe-area-inset-bottom,0px))}.callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(5,15,38,.96)}.callbar a,.callbar button{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;min-height:52px;border-radius:${isSafeValue(cbRadius) ? minifyValue(cbRadius) : "14px"};font-weight:800;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px${cbSize && isSafeValue(cbSize) ? `;font-size:${minifyValue(cbSize)}` : `;font-size:${cbFont}`}}html{scroll-padding-bottom:88px;scroll-padding-bottom:calc(var(--k-callbar-h) + 16px)}body{padding-bottom:96px;padding-bottom:calc(var(--k-callbar-h) + 24px)}}@media print{.callbar{display:none!important}body{padding-bottom:0!important}}`,
     );
   }
   // Social icons + map embed styling must exist on every page that
@@ -1648,10 +1668,21 @@ export function generateCss(ast: ProgramNode): string {
       // the nav shrinks (min-width:0) and scrolls internally
       // rather than wrapping links 2x2 on desktop.
       addDecl(headerNav, "display", "flex");
-      addDecl(headerNav, "flex-wrap", "nowrap");
+      if (headerExact) {
+        // Exact-parity headers keep the one-line scrolling nav.
+        addDecl(headerNav, "flex-wrap", "nowrap");
+        addDecl(headerNav, "overflow-x", "auto");
+        addDecl(headerNav, "scrollbar-width", "none");
+      } else {
+        // Generated sites: nav links wrap to a second line instead
+        // of clipping/truncating ("Manua…") when many pages or long
+        // labels (12-page Apex) exceed the header width.
+        addDecl(headerNav, "flex-wrap", "wrap");
+        addDecl(headerNav, "overflow-x", "visible");
+        addDecl(headerNav, "justify-content", "flex-end");
+        addDecl(headerNav, "row-gap", "2px");
+      }
       addDecl(headerNav, "min-width", "0");
-      addDecl(headerNav, "overflow-x", "auto");
-      addDecl(headerNav, "scrollbar-width", "none");
       if (headerExact) {
         addDecl(headerNav, "gap", "4px");
       }
@@ -1690,6 +1721,11 @@ export function generateCss(ast: ProgramNode): string {
       const headerBrand = rule("header .wrap>a");
       addDecl(headerBrand, "padding", "10px 4px");
       addDecl(headerBrand, "display", "inline-block");
+      if (!headerExact) {
+        // Brand + call pill keep one line; nav wraps around them.
+        addDecl(headerBrand, "white-space", "nowrap");
+        addDecl(headerBrand, "flex", "none");
+      }
       const headerActive = rule("header nav a.active");
       const activeBg = ruleValue("LINK", "ACTIVEBACKGROUND");
       addDecl(headerActive, "background", activeBg && isSafeValue(activeBg) ? minifyValue(activeBg) : "rgba(43,127,255,0.18)");

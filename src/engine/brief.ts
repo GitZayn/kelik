@@ -48,6 +48,20 @@ export interface BriefPhoto {
   attached?: boolean;
 }
 
+export interface BriefPage {
+  /** Slug or known kind, e.g. "automatic-driving-lessons" or "privacy". */
+  slug: string;
+  label?: string;
+  title?: string;
+  description?: string;
+  heading?: string;
+  paragraphs?: string[];
+  /** Service name this page is about (content pulled from services[]). */
+  service?: string;
+  /** Keep out of main navigation (legal pages). */
+  nav?: boolean;
+}
+
 export interface BriefReview {
   author: string;
   text: string;
@@ -69,8 +83,11 @@ export interface Brief {
   };
   contact?: {
     phone?: string;
+    /** Display form exactly as supplied, e.g. "0161 555 0189". */
+    phoneDisplay?: string;
     whatsapp?: string;
     email?: string;
+    address?: string;
   };
   services?: BriefService[];
   /** schema.org shorthand, e.g. "Mo-Sa 08:00-20:00". */
@@ -81,13 +98,32 @@ export interface Brief {
   reviews?: BriefReview[];
   brand?: {
     primary?: string;
+    secondary?: string;
     accent?: string;
     background?: string;
+    light?: string;
     ink?: string;
+    text?: string;
     logo?: string;
   };
-  /** Page kinds to generate; default: the pack's full set. */
-  pages?: string[];
+  typography?: { heading?: string; body?: string };
+  hero?: {
+    headline?: string;
+    subtext?: string;
+    primaryCta?: string;
+    secondaryCta?: string;
+    secondaryHref?: string;
+  };
+  trustItems?: string[];
+  whyItems?: string[];
+  steps?: { title: string; text?: string }[];
+  pricingPlans?: { name: string; price: string; details?: string; popular?: boolean }[];
+  faqs?: { question: string; answer: string }[];
+  finalCta?: { headline?: string; text?: string; cta?: string };
+  about?: { heading?: string; paragraphs?: string[] };
+  imagery?: boolean | { subjects?: string[] };
+  /** Page kinds and/or custom pages to generate; default: pack set. */
+  pages?: (string | BriefPage)[];
   tone?: "friendly" | "professional" | "premium" | "playful";
   /** Programming stack to export: html | php | python | react | next | vue | wordpress. */
   stack?: string;
@@ -98,6 +134,7 @@ export interface Brief {
     action?: string;
     web3formsKey?: string;
     subject?: string;
+    fields?: { name: string; type?: string; placeholder?: string; required?: boolean; options?: string[] }[];
   };
   analytics?: string;
   /** Canonical site origin for sitemap/robots, e.g. "https://example.co.uk". */
@@ -174,6 +211,8 @@ const KNOWN_KEYS = new Set([
   "name", "type", "tagline", "description", "location", "contact",
   "services", "hours", "hoursText", "photos", "reviews", "brand",
   "pages", "tone", "form", "analytics", "domain", "socials",
+  "typography", "hero", "trustItems", "whyItems", "steps",
+  "pricingPlans", "faqs", "finalCta", "about", "imagery",
   "established", "priceRange", "effects", "features", "design", "stack", "request",
 ]);
 
@@ -304,8 +343,10 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
     } else {
       brief.contact = {
         phone: phoneStr(input.contact.phone, "contact.phone", "Phone"),
+        phoneDisplay: typeof input.contact.phone === "string" && input.contact.phone.trim() !== "" ? input.contact.phone.trim() : undefined,
         whatsapp: phoneStr(input.contact.whatsapp, "contact.whatsapp", "WhatsApp"),
         email: str(input.contact.email, "contact.email"),
+        address: str(input.contact.address, "contact.address"),
       };
       if (brief.contact.email !== undefined && !isEmail(brief.contact.email)) {
         err("KB1006", `Email address does not look right — please check it, for example hello@example.co.uk.`, "contact.email");
@@ -403,7 +444,7 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
       err("KB1012", `"brand" must be an object`, "brand");
     } else {
       brief.brand = {};
-      for (const field of ["primary", "accent", "background", "ink"] as const) {
+      for (const field of ["primary", "secondary", "accent", "background", "light", "ink", "text"] as const) {
         const value = str(input.brand[field], `brand.${field}`);
         if (value !== undefined) {
           if (!isHexColour(value)) {
@@ -418,25 +459,99 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
   }
 
   if (input.pages !== undefined && input.pages !== null) {
-    if (!Array.isArray(input.pages) || input.pages.some((p) => typeof p !== "string")) {
-      err("KB1013", `"pages" must be an array of page kinds`, "pages");
+    if (!Array.isArray(input.pages)) {
+      err("KB1013", `"pages" must be an array of page kinds or page objects`, "pages");
     } else {
-      const pages = (input.pages as string[]).map((p) => p.trim()).filter((p) => p !== "");
-      for (const page of pages) {
-        if (!(PAGE_KINDS as readonly string[]).includes(page)) {
-          err("KB1013", `Unknown page kind "${page}": expected one of ${PAGE_KINDS.join(", ")}`, "pages");
+      const pages: (string | BriefPage)[] = [];
+      const seen = new Set<string>();
+      input.pages.forEach((entry, i) => {
+        const path = `pages[${i}]`;
+        let page: string | BriefPage | undefined;
+        if (typeof entry === "string" && entry.trim() !== "") {
+          page = slugifyName(entry.trim());
+        } else if (isRecord(entry)) {
+          const slugRaw = str(entry.slug, `${path}.slug`) ?? str(entry.label, `${path}.label`);
+          if (slugRaw !== undefined) {
+            page = {
+              slug: slugifyName(slugRaw),
+              label: str(entry.label, `${path}.label`),
+              title: str(entry.title, `${path}.title`),
+              description: str(entry.description, `${path}.description`),
+              heading: str(entry.heading, `${path}.heading`),
+              service: str(entry.service, `${path}.service`),
+              paragraphs: Array.isArray(entry.paragraphs)
+                ? entry.paragraphs.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim())
+                : undefined,
+              ...(entry.nav === false ? { nav: false } : {}),
+            };
+          }
+        } else if (entry !== null && entry !== "") {
+          err("KB1013", `"${path}" must be a page kind string or an object with "slug"`, path);
         }
-      }
-      // An empty list means "no preference": leave pages unset so
-      // the pack's full set is generated (never a zero-page site).
+        if (page === undefined) return;
+        const key = typeof page === "string" ? page : page.slug;
+        if (seen.has(key)) return;
+        seen.add(key);
+        pages.push(page);
+      });
       if (pages.length > 0) {
-        if (!pages.includes("home")) {
+        if (!pages.some((p) => (typeof p === "string" ? p : p.slug) === "home")) {
           warn("KB1013", `Generated sites should include a "home" page`, "pages");
         }
-        brief.pages = [...new Set(pages)];
+        brief.pages = pages;
       }
     }
   }
+
+  const strList = (value: unknown): string[] | undefined =>
+    Array.isArray(value)
+      ? value.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim())
+      : undefined;
+  brief.trustItems = strList(input.trustItems);
+  brief.whyItems = strList(input.whyItems);
+  if (isRecord(input.typography)) {
+    brief.typography = { heading: str(input.typography.heading, "typography.heading"), body: str(input.typography.body, "typography.body") };
+  }
+  if (isRecord(input.hero)) {
+    brief.hero = {
+      headline: str(input.hero.headline, "hero.headline"),
+      subtext: str(input.hero.subtext, "hero.subtext"),
+      primaryCta: str(input.hero.primaryCta, "hero.primaryCta"),
+      secondaryCta: str(input.hero.secondaryCta, "hero.secondaryCta"),
+      secondaryHref: str(input.hero.secondaryHref, "hero.secondaryHref"),
+    };
+  }
+  if (Array.isArray(input.steps)) {
+    brief.steps = input.steps.flatMap((e) => {
+      if (!isRecord(e)) return [];
+      const title = str(e.title, "steps.title");
+      return title ? [{ title, text: str(e.text, "steps.text") }] : [];
+    });
+  }
+  if (Array.isArray(input.pricingPlans)) {
+    brief.pricingPlans = input.pricingPlans.flatMap((e) => {
+      if (!isRecord(e)) return [];
+      const name = str(e.name, "pricingPlans.name");
+      const price = str(e.price, "pricingPlans.price");
+      return name && price ? [{ name, price, details: str(e.details, "pricingPlans.details"), ...(e.popular === true ? { popular: true } : {}) }] : [];
+    });
+  }
+  if (Array.isArray(input.faqs)) {
+    brief.faqs = input.faqs.flatMap((e) => {
+      if (!isRecord(e)) return [];
+      const question = str(e.question, "faqs.question");
+      const answer = str(e.answer, "faqs.answer");
+      return question && answer ? [{ question, answer }] : [];
+    });
+  }
+  if (isRecord(input.finalCta)) {
+    brief.finalCta = { headline: str(input.finalCta.headline, "finalCta.headline"), text: str(input.finalCta.text, "finalCta.text"), cta: str(input.finalCta.cta, "finalCta.cta") };
+  }
+  if (isRecord(input.about)) {
+    brief.about = { heading: str(input.about.heading, "about.heading"), paragraphs: strList(input.about.paragraphs) };
+  }
+  if (input.imagery === true || input.imagery === false) brief.imagery = input.imagery;
+  else if (isRecord(input.imagery)) brief.imagery = { subjects: strList(input.imagery.subjects) };
 
   if (input.tone !== undefined && input.tone !== null && !(typeof input.tone === "string" && input.tone.trim() === "")) {
     if (typeof input.tone === "string" && (TONES as readonly string[]).includes(input.tone)) {
@@ -454,6 +569,13 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
         action: str(input.form.action, "form.action"),
         web3formsKey: str(input.form.web3formsKey, "form.web3formsKey"),
         subject: str(input.form.subject, "form.subject"),
+        fields: Array.isArray(input.form.fields)
+          ? input.form.fields.flatMap((e) => {
+              if (!isRecord(e)) return [];
+              const name = str(e.name, "form.fields.name");
+              return name ? [{ name, type: str(e.type, "form.fields.type"), placeholder: str(e.placeholder, "form.fields.placeholder"), ...(e.required === true ? { required: true } : {}), options: strList(e.options) }] : [];
+            })
+          : undefined,
       };
       if (brief.form.action !== undefined && brief.form.action !== "web3forms" && !brief.form.action.startsWith("https://")) {
         err("KB1015", `"form.action" must be "web3forms" or an https endpoint URL`, "form.action");

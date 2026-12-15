@@ -362,6 +362,7 @@ const INPUT_TYPES: Record<string, string> = {
   NUMBER: "number",
   TEL: "tel",
   DATE: "date",
+  TIME: "time",
   URL: "url",
   SEARCH: "search",
 };

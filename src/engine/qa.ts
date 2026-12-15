@@ -172,7 +172,7 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
       const raw = src.split(/[?#]/)[0] as string;
       const segments: string[] = raw.startsWith("/")
         ? []
-        : cleanPagePath(page.path).split("/").filter(Boolean);
+        : (page.path === "404.html" ? [] : cleanPagePath(page.path).split("/").filter(Boolean));
       for (const segment of raw.replace(/^\//, "").split("/")) {
         if (segment === "" || segment === ".") continue;
         if (segment === "..") segments.pop();
@@ -210,7 +210,7 @@ function staticChecks(files: ProjectFiles, build: ProjectBuild): QaCheck[] {
       // are ../contact/ etc. Compare clean page paths.
       const segments: string[] = rawTarget.startsWith("/")
         ? []
-        : cleanPagePath(page.path).split("/").filter(Boolean);
+        : (page.path === "404.html" ? [] : cleanPagePath(page.path).split("/").filter(Boolean));
       for (const segment of rawTarget.replace(/^\//, "").split("/")) {
         if (segment === "" || segment === ".") continue;
         if (segment === "..") segments.pop();
@@ -982,6 +982,9 @@ async function browserChecks(
               await new Promise<void>((r) => g.setTimeout(r, 80));
             }
             g.scrollTo(0, 0);
+            for (const el of g.document.querySelectorAll("[data-reveal]")) {
+              (el as unknown as { classList: { add: (c: string) => void } }).classList.add("k-in");
+            }
             const decodes: Promise<void>[] = [];
             for (const img of g.document.querySelectorAll("img")) {
               img.loading = "eager";
@@ -992,7 +995,7 @@ async function browserChecks(
               Promise.all(decodes),
               new Promise<void>((r) => g.setTimeout(r, 4000)),
             ]);
-            await new Promise<void>((r) => g.setTimeout(r, 250));
+            await new Promise<void>((r) => g.setTimeout(r, 1100));
           }).catch(() => undefined);
           const shotName = `${page.path.replace(/\.html$/, "")}-${viewport.id}.png`;
           const shotPath = path.join(options.outDir, "screenshots", shotName);

@@ -36,7 +36,7 @@ export function cleanWebQuery(raw: string): string {
   let q = String(raw ?? "").trim()
     .replace(/^(hey |hi )?(kelik[, ]*)/i, "")
     .replace(/^(tumhe pata hai|pata hai kya|bata sakte ho|mujhe batao|zara batao|batao)\s+/i, "")
-    .replace(/\s+(batao|samjhao|please)\s*$/i, "")
+    .replace(/\s+(batao|samjhao|please|search karo|search)\s*$/i, "")
     .replace(/\?+$/, "").trim();
   // Roman Urdu question -> search-friendly query: search engines
   // answer "pakistan capital" but not "pakistan ka capital kya hai".
@@ -102,6 +102,20 @@ function simpleAnswer(query: string, results: { title: string; snippet: string; 
   };
 }
 
+/** Bare first name is ambiguous: ask which one, never guess. */
+export function ambiguousNameQuestion(raw: string): string | null {
+  const m = /^who is ([a-z]+)\??$/i.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  const name = (m[1] as string).replace(/^./, (c) => c.toUpperCase());
+  return `There are many people named ${name}. Which ${name} do you mean — a cricketer, actor, singer, politician, or someone else? Tell me a little more and I will answer.`;
+}
+export function personName(raw: string): string | null {
+  const m = /^who is ([a-z]+(?: [a-z]+){1,3}?)(?: search)?\??$/i.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  if (/^(the|a|an)\b/i.test(m[1] as string)) return null;
+  return (m[1] as string).trim();
+}
+
 /** Search the web (no key) and answer in simple words + source. */
 export async function answerFromWeb(
   query: string,
@@ -115,6 +129,22 @@ export async function answerFromWeb(
     p,
     new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
   ]);
+  const person = personName(query);
+  if (person) {
+    try {
+      const res = await withTimeout(fetchImpl(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(person)}`,
+        { headers: { "user-agent": "Kelik (local voice assistant)" } },
+      ));
+      if (res.ok) {
+        const data = await res.json() as { extract?: string; content_urls?: { desktop?: { page?: string } } };
+        if (data.extract) {
+          const url = data.content_urls?.desktop?.page ?? "https://en.wikipedia.org";
+          return { ok: true, answer: `${data.extract.slice(0, 420)} (Source: Wikipedia — ${url})`, sourceName: "Wikipedia", sourceUrl: url };
+        }
+      }
+    } catch { /* fall through to search */ }
+  }
   try {
     const res = await withTimeout(fetchImpl(
       `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`,
