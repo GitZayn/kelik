@@ -228,3 +228,7 @@ LLM benchmark claim.
   as `conversation_chat` candidates for the next training round;
   every 5th row to be held out when wired in, same as OASST.
   Candidate only — shipped weights untouched.
+
+## Resource links shared by Zain (2026-12-15)
+Local LLM/Ollama dropped for now by Zain decision. Keep for future: Qwen3, Qwen2.5-Coder, Llama 3.2 via Ollama; PyTorch, HF Transformers/Datasets, FastAPI, Pydantic, LiteLLM; CodeSearchNet, The Stack, StarCoderData (licence check); SWE-bench/SWE-smith, Playwright, Tree-sitter, MCP, Docker; SQLite FTS5, Sentence Transformers, FAISS, ChromaDB; Whisper (already used), Piper; HumanEval/IFEval eval only; Colab/Kaggle/HF Jobs free compute.
+Next adopted: knowledge/RAG (SQLite FTS first), long-term memory with consent, Kelik own dataset, benchmark gate.
