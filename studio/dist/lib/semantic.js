@@ -28,6 +28,7 @@ import { a11yIssues } from "./a11y.js";
 import { LIVE_PROP_BLOCK_KINDS, LIVE_REFRESH_MAX, LIVE_REFRESH_MIN, LIVE_TEMPLATE_KINDS, bindingIsLive, extractPlaceholders, isLiveExposedField, resolveLiveReadUrl, tableIsLive, templatePlaceholders, } from "./live/model.js";
 import { extractDataSchema, isSupabaseSecretKey, jwtRoleClaim } from "./data/schema.js";
 import { CUSTOM_HEIGHT_RE, CUSTOM_NAME_RE, forbiddenCustomCode } from "./custom.js";
+import { AGENT_FORBIDDEN_TOOLS, AGENT_NAME_RE, AGENT_TOOLS } from "./agent-task.js";
 // Kelik Studio browser shim: base64url → UTF-8 without Buffer.
 const __kelikB64Utf8 = (value) => {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -2947,7 +2948,7 @@ class Analyzer {
         const phone = getProp(business.props, "PHONE");
         if (phone !== undefined &&
             (typeof phone.value !== "string" || !/^\+?[0-9][0-9 ()-]{5,}$/.test(phone.value.trim()))) {
-            this.reportError("KL3042", `Invalid BUSINESS PHONE "${String(phone.value)}": expected a phone number such as "+447729820644"`, phone.span);
+            this.reportError("KL3042", `Invalid BUSINESS PHONE "${String(phone.value)}": expected a phone number such as "+44 7700 900123"`, phone.span);
         }
         const email = getProp(business.props, "EMAIL");
         if (email !== undefined &&
@@ -3577,6 +3578,69 @@ class Analyzer {
         const forbidden = forbiddenCustomCode(node.code);
         if (forbidden !== null) {
             this.reportError("KL3174", `${label} CODE contains ${forbidden} — refused: sandboxed custom code still ships in the page, so secret keys stay in your own backend/hosting environment and script URLs never belong in CUSTOM code`, node.span);
+        }
+    }
+    /**
+     * AGENT task checks (KL3185): closed tool vocabulary, goal
+     * required, steps capped, risky steps always confirm.
+     * Payment/login/password tools do not exist — naming one is
+     * an error, never a capability.
+     */
+    checkAgent(node) {
+        const label = node.name ? `AGENT "${node.name}"` : "AGENT";
+        if (!AGENT_NAME_RE.test(node.name)) {
+            this.reportError("KL3185", `Invalid AGENT name "${node.name}": names are lowercase letters, digits and "-", starting with a letter, e.g. AGENT "book-table"`, node.span);
+        }
+        const allowed = new Set(["GOAL", "ALLOW", "MAXSTEPS", "CONFIRM", "LABEL"]);
+        const seen = new Set();
+        let goal = "";
+        for (const prop of node.props) {
+            if (!allowed.has(prop.name)) {
+                this.reportError("KL3185", `Unknown line ${prop.name} in ${label}: AGENT holds GOAL, ALLOW, MAXSTEPS, CONFIRM and LABEL lines only`, prop.span);
+                continue;
+            }
+            if (seen.has(prop.name)) {
+                this.reportError("KL3185", `Duplicate ${prop.name} in ${label}: keep one ${prop.name} line`, prop.span);
+                continue;
+            }
+            seen.add(prop.name);
+            if (typeof prop.value !== "string") {
+                this.reportError("KL3185", `${prop.name} in ${label} must be a quoted string`, prop.span);
+                continue;
+            }
+            const value = prop.value.trim();
+            if (prop.name === "GOAL")
+                goal = value;
+            if (prop.name === "ALLOW") {
+                for (const tool of value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)) {
+                    if (AGENT_FORBIDDEN_TOOLS.includes(tool)) {
+                        this.reportError("KL3185", `${label} ALLOW names "${tool}": Kelik never pays, logs in or types passwords — that tool does not exist. Remove it; the user does that part themselves`, prop.valueSpan ?? prop.span);
+                    }
+                    else if (!AGENT_TOOLS.includes(tool)) {
+                        this.reportError("KL3185", `${label} ALLOW names unknown tool "${tool}": allowed tools are ${AGENT_TOOLS.join(", ")}`, prop.valueSpan ?? prop.span);
+                    }
+                }
+                if (!value)
+                    this.reportError("KL3185", `${label} ALLOW is empty: list the tools, or remove ALLOW to allow all of them`, prop.valueSpan ?? prop.span);
+            }
+            if (prop.name === "MAXSTEPS") {
+                const n = Number(value);
+                if (!Number.isInteger(n) || n < 1 || n > 40) {
+                    this.reportError("KL3185", `${label} MAXSTEPS "${value}" is outside 1-40: the agent stops honestly at the cap instead of running forever`, prop.valueSpan ?? prop.span);
+                }
+            }
+            if (prop.name === "CONFIRM" && !["risky", "always"].includes(value.toLowerCase())) {
+                this.reportError("KL3185", `${label} CONFIRM "${value}" is not allowed: use "risky" (only delete/command/install ask) or "always" (every step asks). Risky steps always confirm`, prop.valueSpan ?? prop.span);
+            }
+            if (prop.name === "LABEL" && (value === "" || value.length > 80)) {
+                this.reportError("KL3185", `${label} LABEL must be 1-80 characters of button text`, prop.valueSpan ?? prop.span);
+            }
+        }
+        if (!goal) {
+            this.reportError("KL3185", `${label} has no GOAL: add GOAL "..." saying what the agent must achieve`, node.span);
+        }
+        else if (goal.length > 500) {
+            this.reportError("KL3185", `${label} GOAL is ${goal.length} characters: keep the goal under 500 so the agent and the user can both read it`, node.span);
         }
     }
     checkBody(page) {
@@ -5960,6 +6024,10 @@ class Analyzer {
                     this.checkCustom(node);
                     break;
                 }
+                case "Agent": {
+                    this.checkAgent(node);
+                    break;
+                }
                 case "Shop": {
                     this.checkShop(node);
                     break;
@@ -6349,7 +6417,7 @@ class Analyzer {
                 const value = typeof type.value === "string" ? type.value.trim().toUpperCase() : "";
                 if (!ALLOWED_INPUT_TYPES.has(value)) {
                     const closest = closestMatch(value, INPUT_TYPES);
-                    this.reportError("KL3008", `Invalid INPUT TYPE "${String(type.value)}": allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE`, type.span, closest === null
+                    this.reportError("KL3008", `Invalid INPUT TYPE "${String(type.value)}": allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE and TIME`, type.span, closest === null
                         ? undefined
                         : {
                             description: `Change TYPE to "${closest}"`,

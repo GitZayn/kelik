@@ -26,7 +26,7 @@ export const REVEAL_KINDS = ["fade", "slide", "zoom"];
 export const SHOWIF_OPS = ["EQUALS", "NOTEQUALS", "EMPTY", "NOTEMPTY"];
 /**
  * Parse an ONCLICK value such as "TOGGLE details" or
- * "COPY +44 7729 820644". Returns null when the verb is unknown or
+ * "COPY +44 7700 900123". Returns null when the verb is unknown or
  * a required argument is missing. The verb is case-insensitive;
  * the argument keeps its case (ids are case-sensitive).
  */

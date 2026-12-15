@@ -333,6 +333,11 @@ function summariseBlock(node) {
             return { kind: "SLOT", summary: `The "${node.name}" slot where page content goes in a layout.` };
         case "Pages":
             return { kind: "PAGES", summary: "Navigation generated from the project page list." };
+        case "Agent":
+            return {
+                kind: "AGENT",
+                summary: `An agent task "${node.name}": the visitor's own Kelik agent (model brain, screen, mouse and keyboard) works toward the declared goal using only the declared tools, capped steps, risky steps confirmed. Nothing runs from the page itself.`,
+            };
         case "Custom":
             return {
                 kind: "CUSTOM",
@@ -404,7 +409,7 @@ const GUIDANCE = {
     KL3005: "Remove the duplicate block; a page has at most one HEAD, STYLE, BODY and SCRIPT.",
     KL3006: "Remove the unknown property, or check its spelling against kelik grammar.",
     KL3007: "Remove the duplicate property line; the first value wins.",
-    KL3008: "Use one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE for the INPUT TYPE.",
+    KL3008: "Use one of TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE, TIME for the INPUT TYPE.",
     KL3009: "Add TITLE \"...\" to HEAD — it is the browser-tab and search-result title.",
     KL3010: "Give the property a value of the right kind (string vs TRUE/FALSE) and within its allowed values.",
     KL3011: "Move the INPUT inside a FORM so it can submit.",

@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.36";
+export const COMPILER_VERSION = "3.20.51";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS = ["html", "canvas"];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */
@@ -33,6 +33,7 @@ export const INPUT_TYPES = [
     "NUMBER",
     "TEL",
     "DATE",
+    "TIME",
     "SELECT",
     "TEXTAREA",
     "PILLS",
@@ -90,7 +91,7 @@ export const BUSINESS_TYPES = [
 export const BUSINESS_PROPS = [
     { name: "NAME", type: "string", required: true, description: "Business name for schema.org LocalBusiness JSON-LD (KL3042 when missing)." },
     { name: "TYPE", type: "string", required: false, values: [...BUSINESS_TYPES], description: "schema.org @type (default \"LocalBusiness\"). Other values are KL3042." },
-    { name: "PHONE", type: "string", required: false, description: "Contact telephone, e.g. \"+447729820644\" (KL3042 when malformed)." },
+    { name: "PHONE", type: "string", required: false, description: "Contact telephone, e.g. \"+44 7700 900123\" (KL3042 when malformed)." },
     { name: "AREA", type: "string", required: false, description: "Areas served, comma-separated, e.g. \"Luton, Dunstable\" → schema.org areaServed list." },
     { name: "HOURS", type: "string", required: false, description: "Opening hours in schema.org shorthand, e.g. \"Mo-Fr 08:00-20:00\" → openingHours." },
     { name: "PRICE", type: "string", required: false, description: "Price range, e.g. \"££\" → priceRange." },
@@ -543,7 +544,7 @@ export const BODY_COMMANDS = [
     "TABS", "TAB", "ACCORDION", "MODAL", "COUNTDOWN", "OPENHOURS", "LIVECONTENT",
     "PLAYGROUND", "PRESET",
     "EFFECT",
-    "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM",
+    "COUNTER", "STEP", "STEPS", "MOSAIC", "CONSENT", "BACKTOTOP", "BIND", "QUERY", "SHOP", "CUSTOM", "AGENT",
     // Builder block family: media, editorial and dynamic site blocks.
     // Each normalises onto an existing node shape at parse time (the
     // QUERY → BIND pattern), keeping an origin marker for validation.
@@ -674,7 +675,7 @@ export const COMMANDS = [
         kind: "container",
         props: [],
         children: ["LINK", "BUTTON"],
-        example: "CALLBAR\n    LINK\n        TEXT \"Call 07729 820644\"\n        URL \"tel:+447729820644\"\n        BACKGROUND \"#D90416\"\n    END\n    LINK\n        TEXT \"WhatsApp\"\n        URL \"https://wa.me/447729820644\"\n        BACKGROUND \"#1FAA55\"\n    END\nEND",
+        example: "CALLBAR\n    LINK\n        TEXT \"Call 07700 900123\"\n        URL \"tel:+44 7700 900123\"\n        BACKGROUND \"#D90416\"\n    END\n    LINK\n        TEXT \"WhatsApp\"\n        URL \"https://wa.me/447700900123\"\n        BACKGROUND \"#1FAA55\"\n    END\nEND",
         description: "Sticky mobile call bar (spec 3.1): a bottom-fixed row of LINK/BUTTON actions shown only on screens narrower than 760px (canvas: drawn fixed above the scrolling page; HTML: position:fixed in a max-width media query). Direct child of BODY; 2-4 actions share the bar width equally. Non-LINK/BUTTON children or a nested CALLBAR warn KL3029. The mirror and Reader view expose the same links as a \"Quick contact\" navigation landmark. Page content gains bottom padding so the bar never covers the footer.",
     },
     container("LIST", "LIST\n    ITEM \"One\"\n    ITEM \"Two\"\nEND", "List container; ITEM children render as list items."),
@@ -983,7 +984,7 @@ export const COMMANDS = [
             { name: "CLASS", type: "string", required: false, description: "Spec 3.4. Apply style classes from STYLES." },
         ],
         children: [...BODY_COMMANDS],
-        example: 'MODAL "book"\n    TITLE "Book a lesson"\n    P "Call 07729 820644 or send the form."\nEND',
+        example: 'MODAL "book"\n    TITLE "Book a lesson"\n    P "Call 07700 900123 or send the form."\nEND',
         description: "Modal dialog (spec 3.7): MODAL \"id\" plus content; a BUTTON opens it with ONCLICK \"OPEN <id>\" (KL3047 for unknown ids, KL3049 when nothing opens it and no TRIGGER is set). TRIGGER/FREQUENCY/DEVICE/REFERRER/SCHEDULE/CLOSEAFTERSUBMIT make it a popup with automatic opening rules, and SHOWWHEN/HIDEWHEN target where it may appear (KL3179/KL3180 when malformed). HTML uses the native <dialog> (Esc and backdrop close, focus returns to the opener); canvas draws a dimmed overlay card with trapped focus. Content is in the mirror.",
     },
     {
@@ -1128,6 +1129,19 @@ export const COMMANDS = [
         ],
         example: 'CUSTOM "my-widget"\n    HEIGHT "320px"\n    INPUT "title"\n    CODE "<div class=\\"box\\">Hello</div>"\nEND CUSTOM',
         description: "Custom-code escape hatch: author-supplied HTML/CSS/JS that Kelik does NOT verify. The HTML target renders it in a sandboxed iframe (sandbox=\"allow-scripts\", never allow-same-origin, so it cannot reach the parent page, its DOM, cookies or storage) with the code attribute-escaped into srcdoc and a TITLE accessible name; the canvas target draws a labelled placeholder box and never executes it. Every CUSTOM block warns KL3173: the code is sandboxed and unverified, and Kelik guarantees (links, prices, accessibility, budgets, mirror equivalence) cover the rest of the page, not the block. The proof record lists the block count and names marked unverified, and kelik verify re-derives them from the data-kelik-custom markers and checks the sandbox contract. Secret keys never belong in CUSTOM code — it ships in the page (KL3174). Prefer a declarative construct (SHOP, TABS, COUNTDOWN, COMPONENT) whenever one fits; CUSTOM is for the widget none of them can express.",
+    },
+    {
+        name: "AGENT",
+        kind: "propBlock",
+        props: [
+            { name: "GOAL", type: "string", required: true, description: "What the agent must achieve, in plain words, e.g. GOAL \"Book a table for two on Friday\". Required (KL3185 otherwise)." },
+            { name: "ALLOW", type: "string", required: false, description: "Comma list of tools the agent may use: look, click, double_click, right_click, move, drag, scroll, type, key, open_app, close_app, open_url, search_web, play_song, read_file, write_file, run_command, delete_file, install, wait. Default: all of them. Payment/login/password tools do not exist; naming one is KL3185." },
+            { name: "MAXSTEPS", type: "string", required: false, description: "Step cap, 1-40 (default 25). The agent stops honestly at the cap instead of running forever." },
+            { name: "CONFIRM", type: "string", required: false, values: ["risky", "always"], description: "risky (default): only delete/command/install ask first. always: every step asks. There is no never for risky steps." },
+            { name: "LABEL", type: "string", required: false, description: "Button/card label shown on the page (default \"Do it with Kelik\")." },
+        ],
+        example: 'AGENT "book-table"\n    GOAL "Book a table for two on Friday evening"\n    ALLOW "look,click,type,key,open_url"\n    MAXSTEPS "20"\n    CONFIRM "risky"\nEND AGENT',
+        description: "Declarative agent task (3.20.41): the page declares a goal and the exact tools allowed; the Kelik desktop/CLI agent (chosen model brain + screenshot + mouse/keyboard, step by step with verification) runs it under those limits. The HTML target renders a labelled card with the goal and a machine-readable task record (data-kelik-agent); the canvas target draws the same labelled card and never acts. Nothing runs from the web page itself — the visitor's own Kelik agent runs it, with their model and their confirmation for risky steps. Passwords and payments are never typed or made.",
     },
     {
         name: "AUDIO",
@@ -1616,7 +1630,7 @@ export const COMMANDS = [
         name: "BUSINESS",
         kind: "block",
         props: BUSINESS_PROPS,
-        example: 'BUSINESS\n    NAME "WH Driving School"\n    TYPE "DrivingSchool"\n    PHONE "+447729820644"\n    AREA "Luton, Dunstable"\nEND',
+        example: 'BUSINESS\n    NAME "WH Driving School"\n    TYPE "DrivingSchool"\n    PHONE "+44 7700 900123"\n    AREA "Luton, Dunstable"\nEND',
         description: "Business identity (spec 3.5): a page-level block emitted as schema.org LocalBusiness JSON-LD in both targets and recorded as a proof claim. NAME is required; TYPE must be a known schema.org business type (KL3042).",
     },
     {
@@ -1819,7 +1833,7 @@ export const ERROR_CODES = [
     { code: "KL3005", meaning: "Duplicate block: a second HEAD, STYLE, BODY or SCRIPT in one page (the first wins)." },
     { code: "KL3006", meaning: "Unknown property for the enclosing block; the property is ignored (warning)." },
     { code: "KL3007", meaning: "Duplicate property; the first occurrence wins (warning)." },
-    { code: "KL3008", meaning: "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE." },
+    { code: "KL3008", meaning: "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE and TIME." },
     { code: "KL3009", meaning: "Missing TITLE in HEAD (warning)." },
     { code: "KL3010", meaning: "ITEM outside LIST (warning); also invalid plugin property value kind or value outside its allowlist (error)." },
     { code: "KL3011", meaning: "INPUT outside FORM: inputs only submit inside a FORM (warning)." },
@@ -1982,6 +1996,7 @@ export const ERROR_CODES = [
     { code: "KL3182", meaning: "Invalid carousel controls: CONTROLS on a non-CAROUSEL element (error). Write CONTROLS \"overlay\" or CONTROLS \"below\" on the CAROUSEL." },
     { code: "KL3183", meaning: "Invalid global custom CSS: HEAD GLOBALCSS lines contain @import, an external url(), a javascript:/vbscript:/data:text/html URL, expression()/behavior/-moz-binding, HTML markup, a secret-key shape, unbalanced braces/brackets/quotes/comments, or more than 20000 characters (error). The message says in plain language what to remove; edit it in Studio under Appearance → Customizer / Global Styles." },
     { code: "KL3184", meaning: "Invalid LIVECONTENT: the slug is missing or not lowercase letters/numbers/hyphens, the snapshot TITLE is missing, or PHOTO is not an https address or site-relative image path (error). The slug must match the content slug in Studio → Live API → Content." },
+    { code: "KL3185", meaning: "Invalid AGENT task (3.20.41): missing/invalid task name, missing or overlong GOAL, ALLOW naming an unknown tool or a forbidden payment/login/password tool, MAXSTEPS outside 1-40, CONFIRM outside risky/always, or an unknown/duplicate prop (error). The agent runs only the declared tools, capped steps, risky steps always confirm." },
     { code: "KL4001", meaning: "Project file problem: kelik.json cannot be read or is not valid JSON." },
     { code: "KL4002", meaning: "Invalid project field value in kelik.json." },
     { code: "KL4080", meaning: "Registry transport problem (spec 3.10): invalid registry URL, a non-https registry URL (http is allowed only for localhost), or a failed registry fetch (error)." },
