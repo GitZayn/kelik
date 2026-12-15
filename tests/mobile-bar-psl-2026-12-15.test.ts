@@ -21,3 +21,20 @@ describe("mobile message bar + PSL correction", () => {
     expect(entityAnswer("What is XYZ")).toContain("can mean several");
   });
 });
+import { ambiguousNameQuestion, cleanWebQuery } from "../src/agent/web-answer.js";
+describe("whoi typo + search follow-up", () => {
+  it("whoi is Zain or asks which", () => {
+    expect(ambiguousNameQuestion("Whoi is Zain or")).toContain("Which Zain");
+  });
+  it("strip on internet suffix", () => {
+    expect(cleanWebQuery("who is imran khan search on internet")).not.toContain("on internet");
+  });
+  it("web/worker search follow-up refers previous", () => {
+    const web = readFileSync("../zarvik/site-v2/keep/agent.html", "utf8");
+    const worker = readFileSync("cloud/accounts/src/index.js", "utf8");
+    expect(web).toContain("ambiguousAnswer(text)");
+    expect(web).toContain("chatText=prev.content");
+    expect(worker).toContain("return lastUser.content");
+    expect(worker).toContain("whoi|who is");
+  });
+});

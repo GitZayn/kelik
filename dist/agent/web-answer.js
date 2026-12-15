@@ -26,7 +26,7 @@ export function cleanWebQuery(raw) {
     let q = String(raw ?? "").trim()
         .replace(/^(hey |hi )?(kelik[, ]*)/i, "")
         .replace(/^(tumhe pata hai|pata hai kya|bata sakte ho|mujhe batao|zara batao|batao)\s+/i, "")
-        .replace(/\s+(batao|samjhao|please|search karo|search)\s*$/i, "")
+        .replace(/\s+(batao|samjhao|please|search karo|search on internet|search online|on internet|online|search)\s*$/i, "")
         .replace(/\?+$/, "").trim();
     // Roman Urdu question -> search-friendly query: search engines
     // answer "pakistan capital" but not "pakistan ka capital kya hai".
@@ -99,14 +99,14 @@ function simpleAnswer(query, results) {
 }
 /** Bare first name is ambiguous: ask which one, never guess. */
 export function ambiguousNameQuestion(raw) {
-    const m = /^who is ([a-z]+)\??$/i.exec(String(raw ?? "").trim());
+    const m = /^(?:whoi is|whoi|who is|whos|who\'s) ([a-z]+)(?: or)?\??$/i.exec(String(raw ?? "").trim());
     if (!m)
         return null;
     const name = m[1].replace(/^./, (c) => c.toUpperCase());
     return `There are many people named ${name}. Which ${name} do you mean — a cricketer, actor, singer, politician, or someone else? Tell me a little more and I will answer.`;
 }
 export function personName(raw) {
-    const m = /^who is ([a-z]+(?: [a-z]+){1,3}?)(?: search)?\??$/i.exec(String(raw ?? "").trim());
+    const m = /^(?:whoi is|whoi|who is|whos|who\'s) ([a-z]+(?: [a-z]+){1,3}?)(?: search| or)?\??$/i.exec(String(raw ?? "").trim());
     if (!m)
         return null;
     if (/^(the|a|an)\b/i.test(m[1]))

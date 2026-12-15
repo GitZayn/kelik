@@ -317,7 +317,7 @@ export function expandTopicQueries(topic) {
 const COMMON_FIRST_NAMES = new Set(["zain","ali","ahmed","muhammad","mohammad","fatima","ayesha","sara","sarah","maryam","hassan","hussain","usman","bilal","hamza","umar","omar","khalid","imran","shahid","rashid","naveed","tariq","arif","asif","kamran","adnan","faisal","waqar","yasir","danish","ahsan","john","david","michael","james","robert","mary","anna","maria","alex","chris","raj","rahul","amit","priya","arjun","rohit","virat","sachin"]);
 export function ambiguousPerson(message) {
   const t = String(message || "").trim().replace(/\?+$/, "").trim();
-  const m = /^(?:who is|who's|tell me about)\s+([a-z]{3,20})$/i.exec(t)
+  const m = /^(?:whoi is|whoi|who is|whos|who's|tell me about)\s+([a-z]{3,20})(?: or)?$/i.exec(t)
     || /^([a-z]{3,20})\s+(?:kaun hai|kon hai|kaun hain)$/i.exec(t);
   if (!m) return null;
   const name = m[1].toLowerCase();
@@ -496,7 +496,7 @@ export function parseBraveResults(html, now = Date.now()) {
  * the prime minister", not "who are you"). Biography first. */
 export function personQuestion(message) {
   const t = String(message || "").trim().replace(/\?+$/, "").trim();
-  let m = /^(?:who is|who's|who was|tell me about)\s+(.+)$/i.exec(t);
+  let m = /^(?:whoi is|whoi|who is|whos|who's|who was|tell me about)\s+(.+?)(?: or)?$/i.exec(t);
   let name = m ? m[1].trim() : null;
   if (!name) {
     m = /^(.+?)\s+(?:kaun hai|kon hai|kaun hain|kon hain)$/i.exec(t);
@@ -548,6 +548,9 @@ export function resolveFollowUp(message, history) {
   if (/\b(open|close|play|click|kholo|band karo|chalao|banao|likho)\b/i.test(t)) return null;
   const notFound = Boolean(lastAssistant &&
     /could not find a clear answer|saaf jawab nahi mila/i.test(lastAssistant.content));
+  if (/^(search|google)(\s+(on|in|par))?(\s+(the\s+)?(internet|online|web))?[.!? ]*$/i.test(t)
+      || /^(internet|online)(\s+par)?\s+(search|dekho|dekh lo)(\s+karo)?[.!? ]*$/i.test(t)
+      || /^search karo[.!? ]*$/i.test(t)) return lastUser.content;
   const follow = /^(that'?s why i (?:am|'m) asking|that is why i asked|isi liye (?:to )?pooch\w*|is liye pooch\w*|phir batao|batao na|tell me|tell me more|why|kyun|how|kaise|and|phir|more|aur batao|detail|explain|samjhao)[.!? ]*$/i.test(t);
   if (follow && (needsWebSearch(lastUser.content) || notFound)) return lastUser.content;
   if (notFound && t.split(/\s+/).length <= 5 &&
@@ -599,25 +602,35 @@ const similarTitle = (a, b) => {
  * sources[] — never a long raw URL in the bubble. */
 async function wikipediaAnswer(topic, urdu) {
   const lang = /[\u0600-\u06FF]/.test(topic) ? "ur" : "en";
-  let titles = [topic];
-  try {
-    const data = JSON.parse(await fetchText(
-      `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch=${encodeURIComponent(topic)}`) || "{}");
-    const found = ((data.query && data.query.search) || []).map((x) => x.title).filter(Boolean);
-    if (found.length) titles = found;
-  } catch { /* exact title below */ }
+  const titled = String(topic).replace(/\b\w/g, (c) => c.toUpperCase());
+  let titles = [...new Set([topic, titled])];
   for (const title of titles) {
     try {
+      const ex = JSON.parse(await fetchText(
+        `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&format=json&titles=${encodeURIComponent(title)}`, 12000) || "{}");
+      const page = ex.query && ex.query.pages && Object.values(ex.query.pages)[0];
+      if (page && page.extract && relevant(page.title + " " + page.extract, topic)) {
+        return { ok: true,
+          answer: `${urdu ? "Internet par dekha hai. " : ""}${String(page.extract).slice(0, 520)} (Source: Wikipedia)`,
+          sources: [{ name: "Wikipedia", url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`, title: page.title }] };
+      }
+    } catch { /* summary below */ }
+    for (const base of [`https://${lang}.wikipedia.org/api/rest_v1/page/summary/`,
+        `https://api.wikimedia.org/core/v1/wikipedia/${lang}/page/`]) {
+    try {
       const data = JSON.parse(await fetchText(
-        `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`) || "{}");
+        base + encodeURIComponent(title.replace(/ /g, "_")) +
+        (base.includes("wikimedia") ? "/bare" : ""), 12000) || "{}");
+      if (!data.extract && data.excerpt) data.extract = String(data.excerpt).replace(/<[^>]+>/g, " ");
       if (data.extract && data.type !== "disambiguation"
           && relevant((data.title || "") + " " + data.extract, topic)) {
-        const url = (data.content_urls && data.content_urls.desktop && data.content_urls.desktop.page) || `https://${lang}.wikipedia.org`;
+        const url = (data.content_urls && data.content_urls.desktop && data.content_urls.desktop.page) || `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
         return { ok: true,
           answer: `${urdu ? "Internet par dekha hai. " : ""}${String(data.extract).slice(0, 520)} (Source: Wikipedia)`,
           sources: [{ name: "Wikipedia", url, title: data.title || title }] };
       }
     } catch { /* next title */ }
+    }
   }
   return null;
 }
@@ -754,7 +767,7 @@ export async function webAnswer(message) {
   // DuckDuckGo Instant Answer (programmatic API), then
   // Brave/DDG/Bing/Wikipedia direct as fallback.
   const proxyItems = parseProxyItems(await fetchText(
-    `https://kelik.zee-developers.co.uk/api/search?q=${encodeURIComponent(query)}`, 15000))
+    `https://kelik.zee-developers.co.uk/api/search?q=${encodeURIComponent(person || query)}`, 15000))
     .filter((r) => relevant(r.title + " " + (r.snippet || ""), query));
   const proxyBest = proxyItems.find((r) => (r.snippet || "").length > 40) || proxyItems[0];
   if (proxyBest && (proxyBest.snippet || proxyBest.title)) {
