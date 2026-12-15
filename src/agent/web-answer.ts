@@ -113,7 +113,81 @@ export function personName(raw: string): string | null {
   const m = /^(?:whoi is|whoi|who is|whos|who\'s) ([a-z]+(?: [a-z]+){1,3}?)(?: search| or)?\??$/i.exec(String(raw ?? "").trim());
   if (!m) return null;
   if (/^(the|a|an)\b/i.test(m[1] as string)) return null;
+  // "who is owner of youtube" is an owner question, not a person.
+  if (/\b(owner|owns|owned|founder of|ceo|prime minister|president|capital)\b/i.test(m[1] as string)) return null;
   return (m[1] as string).trim();
+}
+
+/** "Who is owner of X" / "who owns X" / "X ka owner kon hai":
+ * the entity whose owner is asked. A headline about X is not
+ * an answer ("who is owner of youtube" answered with news).
+ * Mirrors the web worker. */
+export function ownerQuestion(raw: string): string | null {
+  const t = String(raw ?? "").trim().replace(/^(hey |hi )?(kelik[, ]*)/i, "")
+    .replace(/[?.!]+$/, "").trim();
+  const m = /^who (?:is|was) (?:the )?owner of (.+)$/i.exec(t)
+    || /^who owns (.+)$/i.exec(t)
+    || /^who is (.+?) owned by$/i.exec(t)
+    || /^(?:the )?owner of (.+?)(?: kon hai| kaun hai)?$/i.exec(t)
+    || /^(.+?) (?:ka|ke|ki) (?:owner|malik) (?:kon|kaun) (?:hai|hain)$/i.exec(t)
+    || /^(.+?) kis ki hai$/i.exec(t);
+  if (!m) return null;
+  const entity = (m[1] as string).trim().replace(/^(the|a|an)\s+/i, "")
+    .replace(/\s+(please|batao)$/i, "").replace(/^["']|["']$/g, "").trim();
+  if (!entity || entity.length < 2 || entity.split(/\s+/).length > 6) return null;
+  if (/^(you|it|this|that|me|him|her|them|meri|tumhari)$/i.test(entity)) return null;
+  if (/\b(owner|owns|owned|founder|ceo)\b/i.test(entity)) return null;
+  return entity;
+}
+function cleanOwnerName(raw: string, entity: string): string | null {
+  const owner = String(raw ?? "").trim()
+    .replace(/^(the|a|an)\s+/i, "")
+    .split(/\s+(?:through|via|since|which|who|and operates|and is|as part of)\b/i)[0]!
+    .replace(/\s+in\s+\d{4}.*$/, "").replace(/[\s,;:]+$/, "").trim();
+  if (!owner || owner.split(/\s+/).length > 5) return null;
+  if (/^(it|its|this|that|they|he|she|you|we)$/i.test(owner)) return null;
+  if (/\b(announced|said|reported|according|news|today|yesterday)\b/i.test(owner)) return null;
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (entity && norm(owner) === norm(entity)) return null;
+  return owner;
+}
+/** Extract the owner from a source text about the entity:
+ * "owned by Y", "subsidiary of Y", "parent company is Y",
+ * "owner is Y", "Y owns X". Null when the text does not say. */
+export function extractOwner(text: string, entity: string): string | null {
+  const s = String(text ?? "").replace(/\s+/g, " ");
+  const patterns = [
+    /\bowned (?:and operated )?by\s+([^.,;()]+)/i,
+    /\bparent company (?:is|:)\s+([^.,;()]+)/i,
+    /\bowner (?:is|:)\s+([^.,;()]+)/i,
+    /\bsubsidiary of\s+([^.,;()]+)/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(s);
+    const owner = m && cleanOwnerName(m[1] as string, entity);
+    if (owner) return owner;
+  }
+  if (entity) {
+    const esc = entity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`\\b([A-Z][\\w&.'-]*(?:\\s+[A-Z][\\w&.'-]*){0,3})\\s+owns\\s+(?:the\\s+)?${esc}\\b`, "i").exec(s);
+    const owner = m && cleanOwnerName(m[1] as string, entity);
+    if (owner) return owner;
+  }
+  return null;
+}
+/** Direct owner answer. Google-owned means Alphabet/Google:
+ * the extract usually says "owned by Google" while the owner
+ * of record is Alphabet Inc. — state both, never one alone. */
+export function composeOwnerAnswer(entity: string, owner: string, text: string, urdu: boolean): string {
+  let shown = String(entity ?? "").trim();
+  if (shown && shown === shown.toLowerCase()) shown = shown.charAt(0).toUpperCase() + shown.slice(1);
+  if (/^google( llc| inc\.?)?$/i.test(owner))
+    return urdu ? `${shown} ka owner Google hai, jo Alphabet Inc. ka hissa hai.`
+      : `${shown} is owned by Google, part of Alphabet Inc.`;
+  if (/^alphabet( inc\.?)?$/i.test(owner) && /\bgoogle\b/i.test(String(text ?? "")))
+    return urdu ? `${shown} ka owner Alphabet Inc. (Google) hai.`
+      : `${shown} is owned by Alphabet Inc. (Google).`;
+  return urdu ? `${shown} ka owner ${owner} hai.` : `${shown} is owned by ${owner}.`;
 }
 
 /** Search the web (no key) and answer in simple words + source. */
@@ -129,6 +203,76 @@ export async function answerFromWeb(
     p,
     new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
   ]);
+  // Owner question: extract "owned by Y" from a source about
+  // the entity and answer directly with that source. Never a
+  // headline or raw snippet; no stated owner = honest not-found.
+  const ownerEntity = ownerQuestion(query);
+  if (ownerEntity) {
+    const urdu = /[\u0600-\u06FF]/.test(query)
+      || /\b(kya|kaise|hai|hain|kon|kaun|batao)\b/i.test(query);
+    const direct = (owner: string, text: string, sourceName: string, url: string, display?: string): WebAnswer => ({
+      ok: true,
+      answer: `${composeOwnerAnswer(display || ownerEntity, owner, text, urdu)} (Source: ${sourceName} — ${url})`,
+      sourceName, sourceUrl: url,
+    });
+    const wikiSummary = async (title: string): Promise<WebAnswer | null> => {
+      try {
+        const res = await withTimeout(fetchImpl(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,
+          { headers: { "user-agent": "Kelik (local voice assistant)" } },
+        ));
+        if (!res.ok) return null;
+        const data = await res.json() as { title?: string; extract?: string; content_urls?: { desktop?: { page?: string } } };
+        if (!data.extract) return null;
+        const owner = extractOwner(data.extract, ownerEntity);
+        if (!owner) return null;
+        const url = data.content_urls?.desktop?.page
+          ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
+        return direct(owner, data.extract, "Wikipedia", url, data.title);
+      } catch { return null; }
+    };
+    const titled = ownerEntity.replace(/\b\w/g, (c) => c.toUpperCase());
+    for (const title of [...new Set([ownerEntity, titled])]) {
+      const hit = await wikiSummary(title);
+      if (hit) return hit;
+    }
+    try {
+      const res = await withTimeout(fetchImpl(
+        `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(`${ownerEntity} owned by`)}`,
+        { headers: { "user-agent": "Kelik (local voice assistant)" } },
+      ));
+      if (res.ok) {
+        for (const r of parseDuckResults(await res.text())) {
+          const text = `${r.title}. ${r.snippet}`;
+          if (!text.toLowerCase().includes(ownerEntity.toLowerCase())) continue;
+          const owner = extractOwner(text, ownerEntity);
+          if (!owner) continue;
+          let host = r.url;
+          try { host = new URL(r.url).hostname.replace(/^www\./, ""); } catch { /* keep */ }
+          return direct(owner, text, host, r.url);
+        }
+      }
+    } catch { /* instant answer below */ }
+    try {
+      const res = await withTimeout(fetchImpl(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(`who owns ${ownerEntity}`)}&format=json&no_html=1&skip_disambig=1`,
+        { headers: { "user-agent": "Kelik (local voice assistant)" } },
+      ));
+      if (res.ok) {
+        const data = await res.json() as { AbstractText?: string; AbstractSource?: string; AbstractURL?: string; Answer?: string; Heading?: string };
+        const text = (data.AbstractText || data.Answer || "").trim();
+        const owner = text && extractOwner(text, ownerEntity);
+        if (owner && data.AbstractURL)
+          return direct(owner, text, data.AbstractSource || "DuckDuckGo", data.AbstractURL, data.Heading);
+      }
+    } catch { /* honest not-found below */ }
+    return {
+      ok: false,
+      answer: urdu
+        ? `Internet par dekha hai lekin ${ownerEntity} ka owner saaf nahi mila. Thora aur bata do, phir dobara dekhta hun.`
+        : `I searched the internet but could not find a clear owner for ${ownerEntity}. Tell me a little more and I will look again.`,
+    };
+  }
   const person = personName(query);
   if (person) {
     try {

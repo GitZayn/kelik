@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.20.50] — Desktop starts, camera answers, direct owner answers (2026-12-15)
+
+- Desktop app starts again: packaged installer now includes every runtime file.
+- Camera visual questions (how many fingers, what am I holding) answer from the camera, never internet search.
+- Owner questions answer directly with source (YouTube is owned by Google, part of Alphabet Inc.).
+
+
 ## [3.20.49] — Knowledge + memory, faster hearing, reminders, sidebar (2026-12-15)
 
 - Knowledge system: Kelik answers Kelik/documentation questions
