@@ -13,11 +13,35 @@
 /** Is this a clear knowledge question (not a PC command)? */
 export function isKnowledgeQuestion(raw) {
     const t = String(raw ?? "").trim().toLowerCase().replace(/^(hey |hi )?(kelik[, ]*)/, "");
-    if (/\b(open|close|play|search for|google|click|scroll|type|create|make a website|band karo|kholo|chalao)\b/.test(t))
+    if (/\b(open|close|play|search for|google|click|scroll|type|create|make a website|band karo|kholo|chalao|shukriya|thank you|bye|thak gaya|udaas|bore ho raha)\b/.test(t))
         return false;
-    return /^(what|who|when|where|why|how|which|is|are|was|were|do|does|did|can|could|tell me|explain|kya|kaun|kab|kahan|kyun|kaise)\b/.test(t)
-        || /\b(kya hai|kaun hai|kab hai|batao|samjhao)\b/.test(t)
+    if (/\b(tumhara din|tum kese|your day|how are you|what do you think|kya sochte ho)\b/.test(t))
+        return false;
+    return /^(what|who|when|where|why|which|how (do|does|did|can|to|much|many|old)|is|are|was|were|do|does|did|can|could|tell me|explain|kya|kaun|kab|kahan|kyun|kaise)\b/.test(t)
+        || /\b(kya hai|kaun hai|kab hai|kitne ka|kitne ki|qeemat|price of|mausam|weather|latest news|score batao|batao|samjhao)\b/.test(t)
         || t.endsWith("?");
+}
+/** Clean a spoken question into a search query (keep the topic). */
+export function cleanWebQuery(raw) {
+    let q = String(raw ?? "").trim()
+        .replace(/^(hey |hi )?(kelik[, ]*)/i, "")
+        .replace(/^(tumhe pata hai|pata hai kya|bata sakte ho|mujhe batao|zara batao|batao)\s+/i, "")
+        .replace(/\s+(batao|samjhao|please|search karo|search)\s*$/i, "")
+        .replace(/\?+$/, "").trim();
+    // Roman Urdu question -> search-friendly query: search engines
+    // answer "pakistan capital" but not "pakistan ka capital kya hai".
+    if (/\b(kya|kaun|kab|kahan|kyun|kaise|kitne|kitna|mausam|khabren|sona|qeemat|batao|hai|hain|tha|thi)\b/i.test(q) && !/[\u0600-\u06FF]/.test(q)) {
+        q = q
+            .replace(/\bmausam\b/gi, "weather").replace(/\bkhabren\b/gi, "news")
+            .replace(/\bsona\b/gi, "gold").replace(/\bqeemat\b/gi, "price")
+            .replace(/\bkitne ka hai\b/gi, "price").replace(/\bkitne ki hai\b/gi, "price")
+            .replace(/\bkitne ka\b/gi, "price").replace(/\baaj\b/gi, "today")
+            .replace(/\bkaise banate hain\b/gi, "recipe").replace(/\bkaise banti hai\b/gi, "recipe")
+            .replace(/\b(kya hai|kya hota hai|kaun hai|kaun tha|kab hai|kab tha|kahan hai|kyun hai|kis ne|jeeta|kaisa hai|kesa hai)\b/gi, " ")
+            .replace(/\b(kya|kaun|kab|kahan|kyun|kaise|kitne|kitna|kitni|hai|hain|tha|thi|ka|ki|ke|mein|main|batao)\b/gi, " ")
+            .replace(/\s+/g, " ").trim();
+    }
+    return q;
 }
 function stripTags(html) {
     return html
@@ -73,9 +97,25 @@ function simpleAnswer(query, results) {
         sourceUrl: best.url,
     };
 }
+/** Bare first name is ambiguous: ask which one, never guess. */
+export function ambiguousNameQuestion(raw) {
+    const m = /^who is ([a-z]+)\??$/i.exec(String(raw ?? "").trim());
+    if (!m)
+        return null;
+    const name = m[1].replace(/^./, (c) => c.toUpperCase());
+    return `There are many people named ${name}. Which ${name} do you mean — a cricketer, actor, singer, politician, or someone else? Tell me a little more and I will answer.`;
+}
+export function personName(raw) {
+    const m = /^who is ([a-z]+(?: [a-z]+){1,3}?)(?: search)?\??$/i.exec(String(raw ?? "").trim());
+    if (!m)
+        return null;
+    if (/^(the|a|an)\b/i.test(m[1]))
+        return null;
+    return m[1].trim();
+}
 /** Search the web (no key) and answer in simple words + source. */
 export async function answerFromWeb(query, options = {}) {
-    const q = String(query ?? "").trim().replace(/^(hey |hi )?(kelik[, ]*)/i, "");
+    const q = cleanWebQuery(query);
     if (!q)
         return { ok: false, answer: "Ask me a question and I will search the internet for the answer." };
     const fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -84,6 +124,20 @@ export async function answerFromWeb(query, options = {}) {
         p,
         new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
     ]);
+    const person = personName(query);
+    if (person) {
+        try {
+            const res = await withTimeout(fetchImpl(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(person)}`, { headers: { "user-agent": "Kelik (local voice assistant)" } }));
+            if (res.ok) {
+                const data = await res.json();
+                if (data.extract) {
+                    const url = data.content_urls?.desktop?.page ?? "https://en.wikipedia.org";
+                    return { ok: true, answer: `${data.extract.slice(0, 420)} (Source: Wikipedia — ${url})`, sourceName: "Wikipedia", sourceUrl: url };
+                }
+            }
+        }
+        catch { /* fall through to search */ }
+    }
     try {
         const res = await withTimeout(fetchImpl(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, { headers: { "user-agent": "Kelik/3.20.43 (local voice assistant)" } }));
         if (res.ok) {
@@ -93,13 +147,38 @@ export async function answerFromWeb(query, options = {}) {
         }
     }
     catch { /* fall through to Wikipedia */ }
+    // DuckDuckGo Instant Answer (definitions/facts, with source).
     try {
-        const title = encodeURIComponent(q.replace(/\?+$/, "").trim());
-        const res = await withTimeout(fetchImpl(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}`, { headers: { "user-agent": "Kelik/3.20.43 (local voice assistant)" } }));
+        const res = await withTimeout(fetchImpl(`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`, { headers: { "user-agent": "Kelik (local voice assistant)" } }));
+        if (res.ok) {
+            const data = await res.json();
+            const text = (data.AbstractText || data.Answer || "").trim();
+            if (text.length > 30 && data.AbstractURL) {
+                return { ok: true, answer: `${text.slice(0, 420)} (Source: ${data.AbstractSource || "DuckDuckGo"} — ${data.AbstractURL})`, sourceName: data.AbstractSource || "DuckDuckGo", sourceUrl: data.AbstractURL };
+            }
+        }
+    }
+    catch { /* fall through to Wikipedia */ }
+    try {
+        // Wikipedia search first (exact title not required), Urdu
+        // Wikipedia for Urdu-script questions.
+        const lang = /[\u0600-\u06FF]/.test(q) ? "ur" : "en";
+        let title = q.replace(/\?+$/, "").trim();
+        try {
+            const sres = await withTimeout(fetchImpl(`https://${lang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(title)}&limit=1&namespace=0&format=json`, { headers: { "user-agent": "Kelik (local voice assistant)" } }));
+            if (sres.ok) {
+                const sdata = await sres.json();
+                const titles = sdata[1];
+                if (titles?.[0])
+                    title = titles[0];
+            }
+        }
+        catch { /* exact-title fallback below */ }
+        const res = await withTimeout(fetchImpl(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`, { headers: { "user-agent": "Kelik (local voice assistant)" } }));
         if (res.ok) {
             const data = await res.json();
             if (data.extract) {
-                const url = data.content_urls?.desktop?.page ?? "https://en.wikipedia.org";
+                const url = data.content_urls?.desktop?.page ?? `https://${lang}.wikipedia.org`;
                 return {
                     ok: true,
                     answer: `${data.extract.slice(0, 420)} (Source: Wikipedia — ${url})`,
@@ -114,5 +193,44 @@ export async function answerFromWeb(query, options = {}) {
         ok: false,
         answer: `I searched the internet for "${q}" but I could not find a clear answer. Check your internet connection, or ask in different words.`,
     };
+}
+/** Known abbreviations/entities, answered from context first
+ * (small to large curriculum): PSL in a Pakistan/cricket
+ * conversation is the Pakistan Super League, never a random
+ * same-letters search result. Mirrors the web worker. */
+const KNOWN_ENTITIES = [
+    { abbr: "PSL", name: "Pakistan Super League",
+        en: "Pakistan's professional Twenty20 cricket league, played between city-based franchise teams.",
+        ur: "Pakistan ki professional Twenty20 cricket league hai, sheheron ki franchise teams ke darmiyan kheli jati hai.",
+        other: "PSL can also mean the Party for Socialism and Liberation in the United States — if you meant that one, tell me." },
+    { abbr: "IPL", name: "Indian Premier League", en: "India's professional Twenty20 cricket league.", ur: "India ki professional Twenty20 cricket league hai." },
+    { abbr: "PCB", name: "Pakistan Cricket Board", en: "the governing body of cricket in Pakistan.", ur: "Pakistan mein cricket chalane wala idara hai." },
+    { abbr: "ICC", name: "International Cricket Council", en: "the global governing body of cricket.", ur: "cricket ki aalmi governing body hai." },
+    { abbr: "AI", name: "Artificial Intelligence", en: "computer systems that can learn, reason and generate answers, text or images.", ur: "computer systems jo seekh kar jawab, text ya tasveer bana sakte hain." },
+    { abbr: "SEO", name: "Search Engine Optimization", en: "making a website rank higher on Google so more people find it.", ur: "website ko Google par upar lana taake zyada log use dhund saken." },
+];
+export function entityAnswer(message, historyText = "") {
+    const raw = String(message ?? "").trim().replace(/\?+$/, "").trim();
+    const low = raw.toLowerCase();
+    const urdu = /[؀-ۿ]/.test(raw) || /\b(kya|hai|hain|batao|nahi|matlab|wala|wali)\b/i.test(raw);
+    const cricketCtx = /\b(cricket|psl|pakistan|232\s?cr|crore|marsh|kingsmen)\b/i.test(historyText);
+    for (const e of KNOWN_ENTITIES) {
+        const a = e.abbr.toLowerCase();
+        const asks = new RegExp(`^(?:what is|what's|what does|tell me about)?\\s*${a}(?:\\s+(?:kya hai|ka matlab|matlab|meaning|full form|stands for))?$`).test(low)
+            || new RegExp(`^${a}\\s+(?:kya hai|ka matlab kya hai|ka full form kya hai)$`).test(low);
+        const nameRe = e.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const says = new RegExp(`^(?:nahi[, ]*)?(?:${a}\\s+ka matlab\\s+)?${nameRe}(?:\\s+hai)?$`).test(low);
+        if (!asks && !says)
+            continue;
+        const correcting = says && (historyText.toLowerCase().includes(a) || /^nahi\b/.test(low) || low.includes("ka matlab"));
+        const head = correcting
+            ? (urdu ? `Sahi keh rahe ho — yahan ${e.abbr} ka matlab ${e.name} hai. ` : `You're right — here ${e.abbr} means ${e.name}. `)
+            : (urdu ? `${e.abbr} ka matlab hai ${e.name}. ` : `${e.abbr} stands for ${e.name}. `);
+        let answer = head + (urdu ? e.ur : e.en);
+        if (e.other && asks && !cricketCtx && !urdu)
+            answer += " " + e.other;
+        return answer;
+    }
+    return null;
 }
 //# sourceMappingURL=web-answer.js.map

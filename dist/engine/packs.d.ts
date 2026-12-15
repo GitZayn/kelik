@@ -12,7 +12,13 @@
  */
 import type { Brief, PageKind } from "./brief.js";
 export interface PackPage {
-    kind: PageKind;
+    kind: PageKind | string;
+    title?: string;
+    description?: string;
+    heading?: string;
+    paragraphs?: string[];
+    service?: string;
+    nav?: boolean;
     /** Source file, e.g. "lessons.kelik". */
     file: string;
     /** Public path, e.g. "lessons.html". */

@@ -1,3 +1,30 @@
+/**
+ * Kelik hearing engine (3.20.43) — a genuinely better ear.
+ *
+ * Why this exists: Zain's Windows PC kept mis-hearing commands
+ * through Windows' built-in System.Speech recognizer across
+ * 3.20.39, 3.20.40, 3.20.41 and 3.20.42 ("nhi sun raha sahi").
+ * Grammar tweaks and mis-hearing correction could not fix an
+ * engine that hears the wrong words in the first place, so
+ * 3.20.43 changes the approach instead of tweaking again:
+ *
+ * Kelik now listens with Whisper (whisper.cpp, base.en model,
+ * 5-bit quantized) running entirely on the user's own PC.
+ * The voice page captures the microphone, cuts one spoken
+ * sentence, and the local server transcribes it offline.
+ * No key, no account, no voice leaves the computer.
+ *
+ * Size honesty: nothing Whisper-related ships in the installer
+ * (it stays the same size). On first run Kelik downloads the
+ * official whisper.cpp Windows build (9.2 MB) and the base.en
+ * quantized model (59.7 MB) — about 69 MB once, with progress
+ * on screen — verifies both SHA-256 hashes, caches them in the
+ * app data folder, and works offline after that. If the
+ * download or the engine fails, Kelik falls back to the old
+ * Windows recognizer and says so on screen; it never pretends
+ * the new engine is listening when it is not.
+ */
+import { type ChildProcess } from "node:child_process";
 /** Pinned official downloads (verified 2026-12-14). */
 export declare const WHISPER_ENGINE: {
     readonly name: "Whisper base.en (offline, on this PC)";
@@ -21,6 +48,8 @@ export interface WhisperPaths {
     dir: string;
     engineDir: string;
     exe: string;
+    /** Persistent server binary, shipped in the same official zip. */
+    serverExe: string;
     model: string;
     zip: string;
 }
@@ -81,13 +110,46 @@ export interface TranscribeResult {
     engine: "whisper" | "unavailable";
     error?: string;
     unavailable?: boolean;
+    /** Internal timing for latency checks; never user-facing. */
+    ms?: number;
+    /** Internal: persistent server or one-shot CLI fallback. */
+    via?: "server" | "cli";
 }
-/** Transcribe one 16 kHz mono WAV utterance, fully offline. */
-export declare function transcribeWav(dir: string, wav: Buffer, options?: {
+type SpawnImpl = (file: string, args: string[], options: {
+    windowsHide: boolean;
+    stdio: "ignore";
+}) => ChildProcess;
+type ServerFetchImpl = (url: string, init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: Buffer;
+    signal?: AbortSignal;
+}) => Promise<{
+    ok: boolean;
+    status: number;
+    text(): Promise<string>;
+}>;
+/** Warm the persistent server (call when a voice call starts). */
+export declare function warmWhisperServer(dir: string, platform?: string): Promise<boolean>;
+/** Stop the persistent server (app shutdown / tests). */
+export declare function stopWhisperServer(): void;
+export interface TranscribeOptions {
     platform?: string;
     execImpl?: ExecImpl;
     timeoutMs?: number;
-}): Promise<TranscribeResult>;
+    /** Test seams for the persistent server. */
+    spawnImpl?: SpawnImpl;
+    serverFetchImpl?: ServerFetchImpl;
+    /** Force the one-shot CLI path (benchmarks, diagnostics). */
+    forceCli?: boolean;
+}
+/**
+ * Transcribe one 16 kHz mono WAV utterance, fully offline.
+ * Persistent whisper-server first (model stays loaded); any
+ * failure falls back to the one-shot whisper-cli for the same
+ * utterance.
+ */
+export declare function transcribeWav(dir: string, wav: Buffer, options?: TranscribeOptions): Promise<TranscribeResult>;
 /** Read a WAV file the page saved, for tests and diagnostics. */
 export declare function readWavFile(path: string): Buffer;
 export {};

@@ -26,15 +26,21 @@ type FetchImpl = (url: string, init?: {
 }>;
 /** Is this a clear knowledge question (not a PC command)? */
 export declare function isKnowledgeQuestion(raw: string): boolean;
+/** Clean a spoken question into a search query (keep the topic). */
+export declare function cleanWebQuery(raw: string): string;
 /** Parse DuckDuckGo Lite results: first title/snippet/link. */
 export declare function parseDuckResults(html: string): {
     title: string;
     snippet: string;
     url: string;
 }[];
+/** Bare first name is ambiguous: ask which one, never guess. */
+export declare function ambiguousNameQuestion(raw: string): string | null;
+export declare function personName(raw: string): string | null;
 /** Search the web (no key) and answer in simple words + source. */
 export declare function answerFromWeb(query: string, options?: {
     fetchImpl?: FetchImpl;
     timeoutMs?: number;
 }): Promise<WebAnswer>;
+export declare function entityAnswer(message: string, historyText?: string): string | null;
 export {};

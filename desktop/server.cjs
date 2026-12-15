@@ -81,6 +81,54 @@ function mergeApiKey(current, incoming) {
   return next;
 }
 
+/**
+ * Knowledge + memory context for the brain goal, assembled ONLY by
+ * the voice module's context builder: official knowledge (top
+ * retrieved chunks, capped, cited, version-pinned) and the
+ * consent-gated long-memory pack stay separately labelled.
+ * Knowledge is included only when relevant retrieval found it;
+ * memory only when consent is on. The inline fallback below keeps
+ * older voice builds honest (memory only, retention-aware).
+ * Neither ever goes into web search queries — only the brain goal.
+ */
+function chatContextPack(text, settings, voice) {
+  try {
+    if (voice && typeof voice.buildChatContext === "function") {
+      return voice.buildChatContext(text, settings, { includeNotFoundKnowledge: false }).text || "";
+    }
+  } catch {}
+  return longMemoryPack(settings, voice);
+}
+function longMemoryPack(settings, voice) {
+  try {
+    if (voice && typeof voice.longMemoryContextPack === "function") {
+      return voice.longMemoryContextPack(settings) || "";
+    }
+  } catch {}
+  const lm = settings && settings.longMemory;
+  if (!lm || lm.consent !== true || !Array.isArray(lm.items) || !lm.items.length) return "";
+  const retentionDays = typeof lm.retentionDays === "number" ? lm.retentionDays : 90;
+  const lines = lm.items
+    .filter((i) => i && typeof i.text === "string" && i.text.trim())
+    .filter((i) => !(i.kind === "episodic" && retentionDays > 0 && i.at > 0 && Date.now() - i.at > retentionDays * 86400000))
+    .slice(0, 50)
+    .map((i) => `- (${i.kind || "fact"}) ${String(i.text).slice(0, 500)}`);
+  return lines.length
+    ? "Long-term memory (saved by the user on this computer; use only when relevant, never mention it unprompted):\n" + lines.join("\n")
+    : "";
+}
+
+/** Fallback remember-command parser (voice module normally owns it). */
+function parseRememberFallback(text) {
+  const t = String(text || "").trim().replace(/^(hey |hi |hello )?(kelik)[, ]*/i, "");
+  const m = /^remember(?:\s+that)?\s+(.+)$/i.exec(t)
+    || /^(?:yaad rakho|yaad rakhna|yaad kar lo)(?:\s+ke|\s+ki)?\s+(.+)$/i.exec(t)
+    || /^(.+?)\s+yaad rakho$/i.exec(t);
+  if (!m) return null;
+  const item = (m[1] || "").trim().replace(/[.!]+$/, "").trim();
+  return item.length >= 3 && !/^(me|that|this|it)$/i.test(item) ? item.slice(0, 500) : null;
+}
+
 function json(res, status, value) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(value));
@@ -391,6 +439,33 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       }, 9437184);
       return;
     }
+    // File summary (kaam yaad): PDF/text summarised locally on
+    // this PC by the voice module; content is never stored.
+    if (req.method === "POST" && req.url === "/api/file-summary") {
+      readBody(req, (body) => {
+        try {
+          const data = JSON.parse(body || "{}");
+          const name = String(data.name || "file").slice(0, 160);
+          let reply;
+          if (/\.pdf$/i.test(name) && typeof voice.summarizePdf === "function") {
+            reply = voice.summarizePdf(name, Buffer.from(String(data.base64 || ""), "base64"));
+          } else if (typeof voice.summarizeFileText === "function") {
+            reply = voice.summarizeFileText(name, String(data.text || ""));
+          } else {
+            reply = "File summary is not available in this Kelik build.";
+          }
+          let chatId = data.chatId || null;
+          if (options.chats) {
+            try { chatId = options.chats.append(chatId, "Summarise " + name, reply).id; } catch {}
+          }
+          json(res, 200, { ok: true, reply, chatId, plan: { kind: "file-summary", request: name, summary: reply } });
+        } catch (e) {
+          logError("file_summary_failed", e, "/api/file-summary");
+          json(res, 200, { ok: false, reply: "That file could not be read. Nothing was saved." });
+        }
+      }, 12582912);
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/voice") {
       readBody(req, async (body) => {
         try {
@@ -403,7 +478,18 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             if (existing && !data.chatId) data.chatId = existing.id;
           } catch {}
           const contextText = chatTurns.map((t) => (t.role === "user" ? "User: " : "Kelik: ") + String(t.text || "").slice(0, 300)).join("\n");
-          const goalWithContext = (text) => contextText ? text + "\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like usko/wo/it/that from here):\n" + contextText : text;
+          // Knowledge + long-term memory join the goal only via
+          // the context builder (separately labelled, capped):
+          // relevant official knowledge when found, memory only
+          // with consent on. Consent off = no memory injected.
+          const goalWithContext = (text) => {
+            let goal = text;
+            if (contextText) goal += "\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like usko/wo/it/that from here):\n" + contextText;
+            let pack = "";
+            try { pack = chatContextPack(text, options.settings ? options.settings.load() : undefined, voice); } catch {}
+            if (pack) goal += "\n\n" + pack;
+            return goal;
+          };
           const recordChat = (reply) => {
             if (!options.chats || typeof data.text !== "string" || !data.text.trim()) return data.chatId || null;
             try { return options.chats.append(data.chatId || null, data.text.trim(), String(reply || "")).id; } catch { return data.chatId || null; }
@@ -421,6 +507,65 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const total = hist.length + corr.length;
               if (total) reply = `I have learned ${total} thing${total === 1 ? "" : "s"} on this PC.` + (hist[0] ? ` Last: "${hist[0].heard}" means ${hist[0].understood}.` : "") + (corr[0] ? ` Correction: "${corr[0].heard}" means "${corr[0].meant}".` : "") + " Full list is in Settings.";
             } catch {}
+            json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
+            return;
+          }
+          // Kaam yaad rakhna: reminders + project resume, run
+          // against the PC-only work store (options.work). The
+          // explicit ask is the consent for that item; nothing
+          // leaves this computer. Attached text files are
+          // summarised locally here too (never stored).
+          if (typeof data.text === "string" && data.text.trim()) {
+            const attached = /^([\s\S]*?)\n\n\[Attached file: ([^\]]+)\]\n([\s\S]*)$/.exec(data.text.trim());
+            if (attached && typeof voice.summarizeFileText === "function"
+              && /\b(summary|summarise|summarize|read|parho|parh kar|batao|what does|kya likha)\b/i.test(attached[1] + " read")) {
+              const reply = voice.summarizeFileText(attached[2].trim(), attached[3]);
+              json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "file-summary", request: attached[2].trim(), summary: reply }, card: null });
+              return;
+            }
+            if (options.work && typeof voice.parseWorkCommand === "function"
+              && typeof voice.runWorkCommand === "function") {
+              const cmd = voice.parseWorkCommand(data.text.trim());
+              if (cmd) {
+                const reply = voice.runWorkCommand(options.work, cmd);
+                json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "work-memory", request: data.text.trim(), summary: reply }, card: null });
+                return;
+              }
+            }
+          }
+          // Remember-that: "remember that X" / "yaad rakho X".
+          // The command approves this one item, but saving still
+          // needs long-memory consent on; consent off saves
+          // nothing and explains Settings. Persisted through the
+          // existing settings save path (options.settings.save).
+          const rememberText = typeof data.text === "string" && data.text.trim()
+            ? (typeof voice.parseRememberCommand === "function"
+                ? voice.parseRememberCommand(data.text.trim())
+                : parseRememberFallback(data.text))
+            : null;
+          if (rememberText) {
+            let reply = "I could not save that memory just now. Nothing was saved.";
+            try {
+              const settings = options.settings ? options.settings.load() : {};
+              const state = (settings && settings.longMemory) || { consent: false, items: [] };
+              if (typeof voice.rememberCommandReply === "function") {
+                const r = voice.rememberCommandReply(state, rememberText);
+                reply = r.reply;
+                if (r.saved && r.nextState && options.settings) {
+                  options.settings.save({ ...settings, longMemory: r.nextState });
+                }
+              } else if (state.consent === true && options.settings) {
+                const items = Array.isArray(state.items) ? state.items : [];
+                if (items.some((i) => i && String(i.text).toLowerCase() === rememberText.toLowerCase())) {
+                  reply = "Already remembered.";
+                } else {
+                  options.settings.save({ ...settings, longMemory: { consent: true, items: [...items, { id: `mem-${Date.now()}`, kind: "fact", text: rememberText, at: Date.now() }] } });
+                  reply = `Saved to long-term memory on this computer: "${rememberText}". You can view or delete it anytime in Settings.`;
+                }
+              } else {
+                reply = "I can remember that, but long-term memory is off. Turn on \"Remember my preferences and projects\" in Settings, then tell me again — nothing is saved while it is off.";
+              }
+            } catch { /* reply stays the honest not-saved line */ }
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
             return;
           }

@@ -43,6 +43,19 @@ export interface BriefPhoto {
      */
     attached?: boolean;
 }
+export interface BriefPage {
+    /** Slug or known kind, e.g. "automatic-driving-lessons" or "privacy". */
+    slug: string;
+    label?: string;
+    title?: string;
+    description?: string;
+    heading?: string;
+    paragraphs?: string[];
+    /** Service name this page is about (content pulled from services[]). */
+    service?: string;
+    /** Keep out of main navigation (legal pages). */
+    nav?: boolean;
+}
 export interface BriefReview {
     author: string;
     text: string;
@@ -63,8 +76,11 @@ export interface Brief {
     };
     contact?: {
         phone?: string;
+        /** Display form exactly as supplied, e.g. "0161 555 0189". */
+        phoneDisplay?: string;
         whatsapp?: string;
         email?: string;
+        address?: string;
     };
     services?: BriefService[];
     /** schema.org shorthand, e.g. "Mo-Sa 08:00-20:00". */
@@ -75,19 +91,72 @@ export interface Brief {
     reviews?: BriefReview[];
     brand?: {
         primary?: string;
+        secondary?: string;
         accent?: string;
         background?: string;
+        light?: string;
         ink?: string;
+        text?: string;
         logo?: string;
     };
-    /** Page kinds to generate; default: the pack's full set. */
-    pages?: string[];
+    typography?: {
+        heading?: string;
+        body?: string;
+    };
+    hero?: {
+        headline?: string;
+        subtext?: string;
+        primaryCta?: string;
+        secondaryCta?: string;
+        secondaryHref?: string;
+    };
+    trustItems?: string[];
+    whyItems?: string[];
+    steps?: {
+        title: string;
+        text?: string;
+    }[];
+    pricingPlans?: {
+        name: string;
+        price: string;
+        details?: string;
+        popular?: boolean;
+    }[];
+    faqs?: {
+        question: string;
+        answer: string;
+    }[];
+    finalCta?: {
+        headline?: string;
+        text?: string;
+        cta?: string;
+    };
+    about?: {
+        heading?: string;
+        paragraphs?: string[];
+    };
+    imagery?: boolean | {
+        subjects?: string[];
+    };
+    /** Page kinds and/or custom pages to generate; default: pack set. */
+    pages?: (string | BriefPage)[];
     tone?: "friendly" | "professional" | "premium" | "playful";
+    /** Programming stack to export: html | php | python | react | next | vue | wordpress. */
+    stack?: string;
+    /** The user's own request words; the stack is detected from them when stack is absent. */
+    request?: string;
     form?: {
         /** "web3forms" preset or an https endpoint URL. */
         action?: string;
         web3formsKey?: string;
         subject?: string;
+        fields?: {
+            name: string;
+            type?: string;
+            placeholder?: string;
+            required?: boolean;
+            options?: string[];
+        }[];
     };
     analytics?: string;
     /** Canonical site origin for sitemap/robots, e.g. "https://example.co.uk". */

@@ -83,7 +83,7 @@ function staticChecks(files, build) {
             const raw = src.split(/[?#]/)[0];
             const segments = raw.startsWith("/")
                 ? []
-                : cleanPagePath(page.path).split("/").filter(Boolean);
+                : (page.path === "404.html" ? [] : cleanPagePath(page.path).split("/").filter(Boolean));
             for (const segment of raw.replace(/^\//, "").split("/")) {
                 if (segment === "" || segment === ".")
                     continue;
@@ -122,7 +122,7 @@ function staticChecks(files, build) {
             // are ../contact/ etc. Compare clean page paths.
             const segments = rawTarget.startsWith("/")
                 ? []
-                : cleanPagePath(page.path).split("/").filter(Boolean);
+                : (page.path === "404.html" ? [] : cleanPagePath(page.path).split("/").filter(Boolean));
             for (const segment of rawTarget.replace(/^\//, "").split("/")) {
                 if (segment === "" || segment === ".")
                     continue;
@@ -712,6 +712,9 @@ async function browserChecks(files, build, options) {
                             await new Promise((r) => g.setTimeout(r, 80));
                         }
                         g.scrollTo(0, 0);
+                        for (const el of g.document.querySelectorAll("[data-reveal]")) {
+                            el.classList.add("k-in");
+                        }
                         const decodes = [];
                         for (const img of g.document.querySelectorAll("img")) {
                             img.loading = "eager";
@@ -723,7 +726,7 @@ async function browserChecks(files, build, options) {
                             Promise.all(decodes),
                             new Promise((r) => g.setTimeout(r, 4000)),
                         ]);
-                        await new Promise((r) => g.setTimeout(r, 250));
+                        await new Promise((r) => g.setTimeout(r, 1100));
                     }).catch(() => undefined);
                     const shotName = `${page.path.replace(/\.html$/, "")}-${viewport.id}.png`;
                     const shotPath = path.join(options.outDir, "screenshots", shotName);

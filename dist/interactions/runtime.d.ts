@@ -17,7 +17,11 @@
  * <dialog> (Esc/backdrop close, focus returns to the opener);
  * reveal animations are disabled under prefers-reduced-motion and
  * content is visible when JavaScript is absent (the k-js class
- * gates the hidden initial state).
+ * gates the hidden initial state). Reveal is an enhancement, never
+ * a gate: threshold 0 + rootMargin, a stuck-element check, an
+ * absolute fallback timeout, beforeprint/focus/full-height-resize
+ * instant reveals and print CSS all guarantee no section can stay
+ * blank in a screenshot, in print, or if the observer never fires.
  */
 import type { InteractionInventory } from "./model.js";
 /**

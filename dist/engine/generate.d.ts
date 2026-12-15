@@ -37,11 +37,16 @@ export interface GenerateResult {
 }
 export interface Palette {
     brand: string;
+    secondary: string;
     accent: string;
     paper: string;
+    light: string;
     ink: string;
     /** Text colour that passes contrast on `brand`. */
     onBrand: string;
+    onAccent: string;
+    onSecondary: string;
+    secondaryButton: string;
     muted: string;
     cardBorder: string;
 }

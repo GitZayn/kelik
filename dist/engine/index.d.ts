@@ -31,3 +31,4 @@ export declare function validateBrief(input: unknown): BriefValidation;
 export declare function repairProject(dir: string, options?: RepairOptions): RepairReport;
 /** Run QA over a project on disk. */
 export declare function qaProject(dir: string, options?: QaOptions): Promise<QaReport>;
+export { STACKS, normalizeStack, detectStack, exportStack, type Stack, type StackExport, type ExportPage } from "./export.js";

@@ -24,10 +24,12 @@
  * Windows recognizer and says so on screen; it never pretends
  * the new engine is listening when it is not.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cpus } from "node:os";
 import { correctHeardCommand } from "./heard.js";
 /** Pinned official downloads (verified 2026-12-14). */
 export const WHISPER_ENGINE = {
@@ -56,6 +58,7 @@ export function whisperPaths(dir) {
         dir,
         engineDir,
         exe: join(engineDir, "Release", "whisper-cli.exe"),
+        serverExe: join(engineDir, "Release", "whisper-server.exe"),
         model: join(dir, WHISPER_ENGINE.modelFile),
         zip: join(dir, "whisper-bin-x64.zip"),
     };
@@ -196,8 +199,181 @@ export function parseWhisperOutput(stdout) {
         .replace(/\s+/g, " ")
         .trim();
 }
-/** Transcribe one 16 kHz mono WAV utterance, fully offline. */
-export function transcribeWav(dir, wav, options = {}) {
+let running = null;
+let serverBrokenUntil = 0;
+let requestQueue = Promise.resolve();
+function freePort() {
+    return new Promise((resolve, reject) => {
+        const srv = createServer();
+        srv.once("error", reject);
+        srv.listen(0, "127.0.0.1", () => {
+            const addr = srv.address();
+            const port = typeof addr === "object" && addr ? addr.port : 0;
+            srv.close(() => (port ? resolve(port) : reject(new Error("no free port"))));
+        });
+    });
+}
+async function waitReady(port, child, fetchImpl) {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+        if (child.exitCode !== null || child.killed)
+            return false;
+        try {
+            const res = await fetchImpl(`http://127.0.0.1:${port}/`, {
+                signal: AbortSignal.timeout(1_500),
+            });
+            if (res.status > 0)
+                return true; // any HTTP answer = model loaded, listening
+        }
+        catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 120));
+    }
+    return false;
+}
+function startServer(dir, spawnImpl, fetchImpl) {
+    if (running && running.dir === dir && running.child.exitCode === null) {
+        return running.ready.then((ok) => (ok ? running : null));
+    }
+    if (Date.now() < serverBrokenUntil)
+        return Promise.resolve(null);
+    const paths = whisperPaths(dir);
+    if (!existsSync(paths.serverExe))
+        return Promise.resolve(null);
+    return freePort().then((port) => {
+        const child = spawnImpl(paths.serverExe, [
+            "-m", paths.model,
+            "--host", "127.0.0.1",
+            "--port", String(port),
+            "-l", "en",
+            "-t", String(Math.max(2, Math.min(8, (cpus()?.length || 4) - 1))),
+            "-bs", "1", "-bo", "1", "-nf",
+            "--prompt", WHISPER_PROMPT,
+        ], { windowsHide: true, stdio: "ignore" });
+        const server = { dir, port, child, ready: Promise.resolve(false) };
+        server.ready = waitReady(port, child, fetchImpl).then((ok) => {
+            if (!ok) {
+                serverBrokenUntil = Date.now() + 60_000;
+                try {
+                    child.kill();
+                }
+                catch { /* already gone */ }
+                if (running === server)
+                    running = null;
+            }
+            return ok;
+        });
+        child.once("exit", () => { if (running === server)
+            running = null; });
+        running = server;
+        return server.ready.then((ok) => (ok ? server : null));
+    }).catch(() => {
+        serverBrokenUntil = Date.now() + 60_000;
+        return null;
+    });
+}
+/** Warm the persistent server (call when a voice call starts). */
+export async function warmWhisperServer(dir, platform = process.platform) {
+    if (platform !== "win32")
+        return false;
+    const status = engineStatus(dir, platform);
+    if (!status.installed)
+        return false;
+    const server = await startServer(dir, spawn, fetch);
+    return server !== null;
+}
+/** Stop the persistent server (app shutdown / tests). */
+export function stopWhisperServer() {
+    if (running) {
+        try {
+            running.child.kill();
+        }
+        catch { /* already gone */ }
+        running = null;
+    }
+    serverBrokenUntil = 0;
+}
+function inferenceBody(wav) {
+    const boundary = `kelik-${randomBytes(12).toString("hex")}`;
+    const field = (name, value) => Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`);
+    const body = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="utterance.wav"\r\n` +
+            `Content-Type: audio/wav\r\n\r\n`),
+        wav,
+        Buffer.from("\r\n"),
+        field("response_format", "json"),
+        field("temperature", "0.0"),
+        field("temperature_inc", "0.0"),
+        field("beam_size", "1"),
+        field("best_of", "1"),
+        field("language", "en"),
+        field("prompt", WHISPER_PROMPT),
+        Buffer.from(`--${boundary}--\r\n`),
+    ]);
+    return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+async function transcribeViaServer(dir, wav, timeoutMs, spawnImpl, fetchImpl) {
+    const server = await startServer(dir, spawnImpl, fetchImpl);
+    if (!server)
+        return null;
+    const { body, contentType } = inferenceBody(wav);
+    try {
+        const res = await fetchImpl(`http://127.0.0.1:${server.port}/inference`, {
+            method: "POST",
+            headers: { "Content-Type": contentType },
+            body,
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok)
+            throw new Error(`whisper-server HTTP ${res.status}`);
+        const parsed = JSON.parse(await res.text());
+        return typeof parsed.text === "string" ? parsed.text : null;
+    }
+    catch {
+        // Server died or hung: kill it, cool down, caller falls back to CLI.
+        serverBrokenUntil = Date.now() + 60_000;
+        try {
+            server.child.kill();
+        }
+        catch { /* already gone */ }
+        if (running === server)
+            running = null;
+        return null;
+    }
+}
+/**
+ * Transcribe one 16 kHz mono WAV utterance, fully offline.
+ * Persistent whisper-server first (model stays loaded); any
+ * failure falls back to the one-shot whisper-cli for the same
+ * utterance.
+ */
+export async function transcribeWav(dir, wav, options = {}) {
+    const platform = options.platform ?? process.platform;
+    const status = engineStatus(dir, platform);
+    const usableWav = wav && wav.length >= 44 && wav.toString("ascii", 0, 4) === "RIFF";
+    // Injected execImpl (tests) or forceCli keeps the exact old path.
+    if (status.installed && usableWav && !options.execImpl && !options.forceCli) {
+        const startedAt = Date.now();
+        // Serialize: one model, one utterance at a time, in order.
+        const run = () => transcribeViaServer(dir, wav, options.timeoutMs ?? 30_000, options.spawnImpl ?? spawn, options.serverFetchImpl ?? fetch);
+        const queued = requestQueue.then(run, run);
+        requestQueue = queued.catch(() => undefined);
+        const raw = await queued;
+        if (raw !== null) {
+            const text = correctHeardCommand(parseWhisperOutput(raw));
+            if (text)
+                return { ok: true, text, engine: "whisper", via: "server", ms: Date.now() - startedAt };
+            return {
+                ok: false, engine: "whisper", via: "server",
+                error: "I did not hear anything. Speak close to the microphone.",
+            };
+        }
+        // Server unavailable/failed: fall through to CLI below.
+    }
+    const result = await transcribeViaCli(dir, wav, options);
+    return { ...result, via: result.via ?? "cli" };
+}
+/** One-shot whisper-cli: spawns a process and reloads the model. */
+function transcribeViaCli(dir, wav, options = {}) {
     const platform = options.platform ?? process.platform;
     const status = engineStatus(dir, platform);
     if (!status.available || !status.installed) {
@@ -217,12 +393,19 @@ export function transcribeWav(dir, wav, options = {}) {
     const wavPath = join(tmpDir, `utterance-${randomBytes(6).toString("hex")}.wav`);
     writeFileSync(wavPath, wav);
     const run = options.execImpl ?? defaultExec;
+    const startedAt = Date.now();
     return new Promise((resolve) => {
         run(paths.exe, [
             "-m", paths.model,
             "-f", wavPath,
             "-l", "en",
             "-nt", "-np",
+            // Hearing latency (Zain: "hearing main time ly raha
+            // hai"): greedy decode instead of beam search, no
+            // temperature-fallback retries, use the PC's cores.
+            // Same base.en model and accuracy class, much sooner.
+            "-bs", "1", "-bo", "1", "-nf",
+            "-t", String(Math.max(2, Math.min(8, (cpus()?.length || 4) - 1))),
             "--prompt", WHISPER_PROMPT,
         ], { timeout: options.timeoutMs ?? 30_000, windowsHide: true }, (error, stdout) => {
             try {
@@ -231,7 +414,7 @@ export function transcribeWav(dir, wav, options = {}) {
             catch { /* temp file */ }
             const text = correctHeardCommand(parseWhisperOutput(stdout));
             if (text) {
-                resolve({ ok: true, text, engine: "whisper" });
+                resolve({ ok: true, text, engine: "whisper", ms: Date.now() - startedAt });
                 return;
             }
             resolve({

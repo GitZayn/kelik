@@ -47,4 +47,5 @@ export function repairProject(dir, options = {}) {
 export async function qaProject(dir, options = {}) {
     return qaProjectFiles(readProjectFiles(dir), options);
 }
+export { STACKS, normalizeStack, detectStack, exportStack } from "./export.js";
 //# sourceMappingURL=index.js.map

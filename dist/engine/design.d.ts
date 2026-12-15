@@ -21,8 +21,30 @@
  *   iterates (strengthens the plan) when the score says generic.
  */
 import type { Brief } from "./brief.js";
-export type HeroVariant = "split" | "centred" | "dark-band";
+/**
+ * Hero treatments. The first three are the original set (kept for
+ * backward compatibility — reference designs and old design.json
+ * files use them); the rest are the layout-archetype heroes added
+ * 2026-12-15 so same-industry sites stop sharing one template:
+ * - full-bleed: edge-to-edge photo hero, text overlaid low-left.
+ * - editorial: oversized serif headline, offset image, lots of air.
+ * - magazine: masthead-style headline block, counters/ticker feel.
+ * - bold-dark: near-black hero band, heavy condensed type, sharp.
+ * - minimal: quiet centred text hero, small image, maximum whitespace.
+ */
+export type HeroVariant = "split" | "centred" | "dark-band" | "full-bleed" | "editorial" | "magazine" | "bold-dark" | "minimal";
 export type SectionKey = "counters" | "services" | "steps" | "why" | "reviews" | "faq" | "areas";
+/** Shape language: how corners/frames feel across the site. */
+export type ShapeLanguage = "soft" | "sharp" | "pill" | "arch" | "editorial";
+/** How photography is treated, for the generator/image stage. */
+export type ImageryTreatment = "framed" | "full-bleed-photo" | "arch-crop" | "duotone" | "collage" | "minimal";
+export interface ImageryDirection {
+    /** One plain-words sentence: what the photos should feel like. */
+    direction: string;
+    /** Concrete subjects to photograph/generate, in priority order. */
+    subjects: string[];
+    treatment: ImageryTreatment;
+}
 export interface DesignPlan {
     /** Detected industry archetype, e.g. "restaurant", "barber". */
     archetype: string;
@@ -30,6 +52,15 @@ export interface DesignPlan {
     audience: string;
     /** Resolved tone after brief tone + signals. */
     tone: "friendly" | "professional" | "premium" | "playful" | "bold" | "calm";
+    /**
+     * Layout archetype chosen for THIS brief within its industry,
+     * e.g. "driving-editorial-calm" vs "driving-full-bleed-bold".
+     * Two businesses in one industry normally get different ids.
+     * Always set by planDesign/designForBrief.
+     */
+    layoutArchetype: string;
+    /** Human label for the layout archetype, e.g. "Editorial calm". */
+    layoutArchetypeLabel: string;
     palette: {
         brand: string;
         accent: string;
@@ -41,10 +72,17 @@ export interface DesignPlan {
         body: string;
         headingWeight: string;
         h1Size: string;
+        /** Optional pairing refinements (magazine/bold-dark use these). */
+        letterSpacing?: string;
+        headingTransform?: "none" | "uppercase";
     };
     layout: {
         hero: HeroVariant;
         sectionOrder: SectionKey[];
+        /** Named section composition, e.g. "menu-first", "proof-first". */
+        composition: string;
+        /** Shape language behind cardRadius/buttonRadius. */
+        shape: ShapeLanguage;
         /** Card corner radius — shape language (soft vs sharp). */
         cardRadius: string;
         buttonRadius: string;
@@ -53,6 +91,8 @@ export interface DesignPlan {
         headerDark: boolean;
         contentWidth: string;
     };
+    /** Photography direction for this business (see ImageryDirection). */
+    imagery: ImageryDirection;
     /** Sections this business should lead with, in words. */
     emphasis: string[];
     /** Why these choices — shown to the owner/agent. */
@@ -63,6 +103,42 @@ export interface DesignPlan {
     genericScore: number;
     iterations: number;
 }
+export interface LayoutVariant {
+    id: string;
+    label: string;
+    hero: HeroVariant;
+    palette: DesignPlan["palette"];
+    typography: DesignPlan["typography"];
+    sectionOrder: SectionKey[];
+    composition: string;
+    shape: ShapeLanguage;
+    cardRadius: string;
+    buttonRadius: string;
+    sectionPadding: string;
+    headerDark: boolean;
+    contentWidth: string;
+    imagery: ImageryDirection;
+    /** Brief words that pull toward this archetype. */
+    signals: string[];
+    /** Brief tones that pull toward this archetype. */
+    tones?: DesignPlan["tone"][];
+    /** High prices / premium tone pull toward this archetype. */
+    premiumBias?: boolean;
+    rationale: string;
+}
+/** All layout archetypes available for an industry id. */
+export declare function layoutArchetypesFor(industryId: string): LayoutVariant[];
+/** Seed from the business's own details — same brief, same seed. */
+export declare function designSeed(brief: Brief): number;
+/**
+ * Choose the layout archetype for a brief: signal words, tone and
+ * price level score first; the business seed breaks near-ties.
+ * `offset` picks the next-best archetype (uniqueness re-vary).
+ */
+export declare function selectLayoutVariant(industryId: string, brief: Brief, offset?: number): {
+    variant: LayoutVariant;
+    matchedSignals: string[];
+};
 /**
  * Dataset-trained design priors (2026-12-14): distilled from a
  * 1,000-row stratified sample of HuggingFaceM4/WebSight v0.2
@@ -100,10 +176,21 @@ export declare function designFingerprint(plan: DesignPlan): string;
 /** 0 = nothing alike, 1 = same design combination. */
 export declare function designSimilarity(a: DesignPlan, b: DesignPlan): number;
 /**
- * Vary a plan deterministically for THIS business (name + city +
- * services seed), so two businesses in the same industry do not
- * receive the same design. attempt>0 re-varies further (used when
- * a fingerprint collides with an already-issued design).
+ * Owner brand colours always win over the planned palette —
+ * applied exactly, never hue-shifted. Layout, type, shape and
+ * imagery still follow the chosen archetype.
+ */
+export declare function applyBrandColours(plan: DesignPlan, brief: Brief): DesignPlan;
+/**
+ * Vary a plan deterministically for THIS business, so two
+ * businesses in the same industry do not receive the same design.
+ * The archetype already differs per brief (see selectLayoutVariant);
+ * this adds a small seed-derived hue shift so even two businesses
+ * landing on the same archetype get their own palette variant —
+ * without breaking the archetype's type pairing or shape language,
+ * and never touching owner brand colours. attempt>0 (fingerprint
+ * already issued) moves to the next-best layout archetype instead
+ * of merely nudging colours.
  */
 export declare function varyDesign(plan: DesignPlan, brief: Brief, attempt?: number): DesignPlan;
 /**
